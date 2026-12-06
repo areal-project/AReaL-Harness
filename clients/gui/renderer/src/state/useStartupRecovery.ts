@@ -86,7 +86,6 @@ export function useStartupRecovery(
   const startupLifecycle = snapshot.lifecycle;
   const startupLifecycleBlocked =
     !!startupLifecycle?.error ||
-    !!startupLifecycle?.recovery ||
     ["acceptedPending", "admissionUnconfirmed", "partial", "settlementIncomplete"].includes(
       startupLifecycle?.phase ?? "",
     );

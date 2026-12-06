@@ -1,3 +1,5 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -118,7 +120,9 @@ let application,
   passed = false,
   failure,
   cleanup;
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
+const nativeLifecycle = () =>
+  page.evaluate(async () => (await window.arealDesktop.nativeState()).lifecycle);
 async function acceptedCompletionReads(projectId, threadId, completionId) {
   const imports = join(env.AREAL_HARNESS_SERVICE_HOME, "host/imports");
   const migrations = await readdir(imports).catch((error) => {
@@ -526,7 +530,7 @@ try {
 
   assert.equal(pending.library.threads[`${projectId}:${stoppedThread.id}`].completionId, turnId);
   assert.equal(
-    pending.lifecycle.operations.some(
+    (await nativeLifecycle()).operations.some(
       (operation) =>
         operation.kind === "interruptTurn" &&
         operation.turnId === turnId &&
@@ -548,40 +552,38 @@ try {
     /此任务的原后台操作尚未结算/,
     "Stopping a turn must not show a stale lifecycle error",
   );
-  const historyRequest = { projectId, threadId: stoppedThread.id, viewId: "pause-history-view" };
-  for (const [operation, expected] of [
-    ["acquire", "supported"],
-    ["loadOlder", "data"],
-    ["loadItem", "loaded"],
-    ["release", "released"],
-  ]) {
-    const result = await page.evaluate(
-      (request) => window.arealDesktop.command("history", request),
-      {
-        ...historyRequest,
-        operation,
-        ...(operation === "loadItem" ? { itemId: "absent-item" } : {}),
-      },
-    );
-    assert.equal(
-      result.ok,
-      true,
-      `History ${operation} remains readable during interruption settlement`,
-    );
-    assert.ok(
-      Object.hasOwn(result.value, expected),
-      `History ${operation} executes its handler during settlement`,
-    );
-  }
-  const unconfirmedSend = await page.evaluate(
-    ({ projectId, threadId }) =>
-      window.arealDesktop.command("send", {
-        projectId,
-        threadId,
-        text: "Must remain blocked until original receipt arrives.",
-      }),
-    { projectId, threadId: stoppedThread.id },
+  const viewId = "pause-history-view";
+  const generation = stoppedThread.displayHistory?.viewGeneration;
+  assert.ok(generation, "The interrupted thread has an observed history window");
+  await page.evaluate(
+    async ({ viewId, generation }) => {
+      const { reads } = globalThis[Symbol.for("areal.host.read")];
+      await reads.acquire(viewId, generation);
+      try {
+        await reads.loadOlder(undefined, generation);
+      } finally {
+        await reads.release(viewId, generation);
+      }
+    },
+    { viewId, generation },
   );
+  await assert.rejects(
+    page.evaluate(
+      ({ projectId, threadId }) =>
+        globalThis[Symbol.for("areal.host.read")].reads.loadItem("absent-item", {
+          projectId,
+          threadId,
+        }),
+      { projectId, threadId: stoppedThread.id },
+    ),
+    /History item unavailable/,
+    "The history reader handles the missing item during interruption settlement",
+  );
+  const unconfirmedSend = await hostCommandResult(page, "send", {
+    projectId,
+    threadId: stoppedThread.id,
+    text: "Must remain blocked until original receipt arrives.",
+  });
   assert.equal(unconfirmedSend.ok, false, "Unconfirmed interruption still guards new execution");
   assert.equal(unconfirmedSend.error.code, "LIFECYCLE_INCOMPLETE");
   assert.equal(requests.length, 1, "Blocked send never reaches the model");
@@ -604,7 +606,7 @@ try {
   );
   await page.screenshot({ path: join(scratch, "before-followup.png") });
   assert.equal(
-    beforeFollowup.lifecycle.operations.some(
+    (await nativeLifecycle()).operations.some(
       (operation) =>
         operation.kind === "interruptTurn" &&
         operation.turnId === turnId &&
@@ -727,7 +729,7 @@ try {
     "Settled completion becomes read",
   );
   assert.ok(
-    (await snapshot()).lifecycle.operations.some(
+    (await nativeLifecycle()).operations.some(
       (operation) =>
         operation.kind === "interruptTurn" &&
         operation.turnId === turnId &&
@@ -756,16 +758,18 @@ try {
     false,
     "History view lifecycle never becomes a rejected execution command",
   );
-  const markUnread = await page.evaluate(
-    (request) => window.arealDesktop.command("library", request),
-    { operation: "readThread", projectId, threadId: stoppedThread.id, read: false },
-  );
+  const markUnread = await hostCommandResult(page, "library", {
+    operation: "readThread",
+    projectId,
+    threadId: stoppedThread.id,
+    read: false,
+  });
   assert.equal(markUnread.ok, true, "Explicit unread change is accepted after settlement");
   for (let attempt = 0; attempt < 2; attempt++) {
-    const observed = await page.evaluate(
-      (request) => window.arealDesktop.command("open", request),
-      { projectId, threadId: stoppedThread.id },
-    );
+    const observed = await hostCommandResult(page, "open", {
+      projectId,
+      threadId: stoppedThread.id,
+    });
     assert.equal(observed.ok, true, "The same terminal history can be observed again");
   }
   const repeated = (await snapshot()).library.threads[`${projectId}:${stoppedThread.id}`];

@@ -154,6 +154,7 @@ export function Composer({
   onSide,
   conversationReferences = [],
   onAnnotate,
+  continueRef,
   surfaceLayout = "default",
   surfacePlacement,
   inputTestId = "chat-input",
@@ -174,6 +175,8 @@ export function Composer({
   onSide?: (draft: string) => Promise<void>;
   conversationReferences?: readonly ConversationReference[];
   onAnnotate?: (target: ImageAnnotationTarget) => void;
+  /** 供同会话对话流上的就地“继续执行”按钮复用唯一提交与 UNKNOWN 回执守卫。 */
+  continueRef?: { current: (() => void) | null };
 }) {
   const readOnly = useReadOnly();
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();
@@ -777,8 +780,11 @@ export function Composer({
       markSending(key, false);
     }
   };
-  const continueExecution = async () => {
-    if (desktopUnsupported || !canContinue || disabled || sending.has(key)) return;
+  const continueExecution = async (ignoreDraft = false) => {
+    const allowed = ignoreDraft
+      ? !readOnly && !!interrupted && !creatingGoal && !queueEditor.edit
+      : canContinue;
+    if (desktopUnsupported || !allowed || disabled || sending.has(key)) return;
     if (inspection.request()) return;
     markSending(key, true);
     setDeliveryNotice(null);
@@ -786,7 +792,7 @@ export function Composer({
       await action("continue", {
         projectId: project.id,
         threadId: thread.id,
-        expectedTurnId: interrupted.id,
+        expectedTurnId: interrupted!.id,
         expectedConfigRevision: config?.revision,
       });
     } catch (cause) {
@@ -801,6 +807,15 @@ export function Composer({
       markSending(key, false);
     }
   };
+  useEffect(() => {
+    if (!continueRef) return;
+    continueRef.current = () => {
+      void continueExecution(true);
+    };
+    return () => {
+      continueRef.current = null;
+    };
+  });
   const configure = async (values: Data) => {
     if (readOnly || queueEditor.edit || disabled || running || sending.has(key) || !config) return;
     const requestId = configuration.begin(config.revision);

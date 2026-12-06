@@ -14,13 +14,13 @@ Thread snapshots and Item notifications accept the optional `agentMessage.phase`
 
 The desktop backend supports `tasks.preview` and `tasks.observe` with `requestId` and `viewEpoch` when `service.commandContract` is `areal.desktop-commands.v3`. `preview` reads published snapshots only. `observe` reads live catalogs for connected owners and snapshots for cold owners without starting project Core services. An older backend may stay connected and continue existing work, but Main rejects these queries with `SERVICE_COMMAND_UNSUPPORTED` when the command contract is absent or different. It does not substitute `list`, which may start a project.
 
-When the command contract is incompatible, the task manager retains loaded tasks and directs users to Settings > General > App updates. The optional boolean `backendUpdate.hostManaged` identifies a handoff owned by the Host. A busy pending switch stays in update details. Unresolved operations are checked in Advanced diagnostics. The deployment identity includes the desktop contract entry and its split protocol files.
+When the desktop contract changes, use Settings → General → App updates to update the application.
 
 ## Desktop host worktree contract
 
 The Desktop host `connect` command accepts an optional `threadId` hint to prioritize selected-conversation observation. The service snapshot advertises `selectedThreadObservation=true`. Main omits the hint for older v3 backends that do not advertise support and retains the existing restoration request. It does not change project execution readiness. Navigation summaries refresh in the background. Desktop snapshots may include a public `subscription` status with the existing `chatgpt.status` account and model fields, plus `availability: "checking" | "available" | "unavailable"` and `refreshing`. Model catalog entries may also carry `availability`. Discovery does not imply invalidity, and the cache does not replace Core submission validation. Older consumers may ignore the added response fields. Older backends continue to receive the original v3 requests. This adds no Rust RPC.
 
-This section describes the authenticated desktop host `command` contract in `clients/gui`. It does not add a Rust `areal.core.v1` RPC. The host uses existing Core methods for each execution directory. Core retains ownership of threads and execution history. Shared desktop types and validation are in `clients/gui/packages/workbench/client/desktop-contract.cjs`.
+This section describes the authenticated desktop host `command` contract in `clients/gui`. It does not add a Rust `areal.core.v1` RPC. The host uses existing Core methods for each execution directory. Core retains ownership of threads and execution history. Shared desktop types and validation are in `clients/gui/packages/workbench/client/desktop-contract.ts`.
 
 `create` accepts the logical `projectId`, stable `requestId`, existing model and configuration fields, and optional `worktree: {sourceRoot?,ref?,worktreeRoot?,branch?,branchPrefix?,mode?,environmentId?,environmentRevision?}`. `mode` is `source` or `worktree`. `environmentRevision` is a nonnegative integer. Other fields are strings. Ordinary creation uses the current project directory, branch, and Core. Only `mode: "worktree"` creates a separate checkout. Omitting `worktree` or `mode`, or selecting `source`, keeps that directory even when other conversations exist. Success returns `{threadId,requestId}` without changing the logical project. Isolated creation pins the source SHA, confirms an independent Core/Runtime and empty-thread binding, and completes selected setup before readiness.
 
@@ -327,27 +327,17 @@ Shared services expose `server/status.configuration` as `{modelRevision,applied,
 
 ### Desktop adapter lifecycle
 
-Ordinary quit reads shared Host `host.activity`. A complete idle observation allows GUI to exit directly. Active or unknown work defaults to keeping the backend running, with a second confirmation required to stop every Host project. Installation quit retains the Desktop update and package-user checks.
+Quit checks unsaved drafts and reads `host.activity` from the Desktop-owned generation. Active Agent turns or terminal tasks prompt for Stop & Quit or Cancel. An idle Host stops directly. An incomplete observation leaves the app open. Quit, bundle relaunch and update installation wait for process exit and lease release. Install also checks package users.
 
-Main writes Host-wide stop intent as a `kind="stopHost"` reference in the existing `service-control.json` v3 alongside old Desktop references. It binds home, hostId, generation, requestId, and strategy, and synchronizes the file and directory before dispatch. Recovery only queries `host.operation` or offline `areal host operation`. Missing, partial, and cleanup-unconfirmed outcomes retain the original ID. A completed request does not prove that a successor generation stopped; a new explicit stop checks the current authenticated Host. The interface receives receipt projections without Host credentials or paths. Keeping the backend running retains unresolved references.
+Main retains the original stop request ID, Host identity and generation through quit. Host durably records its receipt. After a lost response Main checks that receipt before reporting completion.
 
-For Host, `stopService` returns a `stopHost` projection in `operation` with the request ID, phase, and project targets. The legacy Desktop path continues to return its lifecycle receipt. Once a stop initiated by the current connection completes, Main disconnects that GUI's observation connection and restores it only after explicit user reconnection.
+Electron Main owns the lifetime of the Host it starts. Closing the last window keeps the same Host and Remote connection. Quitting stops that generation and disconnects Remote. Relaunch starts a new generation and restores the saved device grants.
 
-A completed or explicitly blocked Host stop allows the user to reconnect explicitly; an unknown request only allows inspection. If Desktop is still alive, Main restores its Host client through the fixed `hostReconnect` request, which accepts only the current Main socket. Reconnection verifies the original sourceId and reads project bindings without reimporting legacy data, starting project Core services, or replaying submissions. Verified control references are removed only after reconnection succeeds.
-
-Host disconnection closes Desktop's separate Remote Gateway. Explicit reconnection waits for the old Gateway's persistence work and local listeners to close before creating a replacement. The replacement acquires the Host execution lease, checks the original Remote write receipt, and then reads the identity, grants, and configuration. A healthy Gateway is retained. An unknown request, persistence failure, or occupied lease makes recovery fail and retains the original control references.
+Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.
 
 The embedded browser belongs to the authenticated Electron Main attachment in Host. When the attachment disconnects, Host revokes its dedicated project Core leases. Shared Core services and active Turns continue. Ordinary conversation observers can close independently of browser ownership.
 
 A successor Main restores observation through its own attachment. Without Main, new Threads and schedule preparation omit the embedded browser tool. An explicit send or opening the browser preview can rebind an idle Thread. After losing the connection, clients inspect the original receipts for unconfirmed calls.
-
-Host `lifecycle.read` checks `stopProject`, `updateProject`, and `interruptTurn` receipts against their source, original request ID, and desktop generation. Pending writes restrict the original project or thread. Desktop stop uses `host.stop`. Desktop updates use the Host handoff protocol and acknowledge completion after the successor Main attaches.
-
-For a worktree chat, Main resolves the selected logical project and thread to the current execution project and Core instance before preparing interruptTurn. The durable Main reference retains the original logical project for retry identity and UI guards; the request targets retain the actual Core generation. Reusing a request ID for another project is rejected.
-
-On first read, Main atomically imports the current GUI profile’s `service-control.json` into version 4. A completed stop holds until explicit reconnect. A completed update is settled without another dispatch. Missing receipt or exit evidence preserves the original request and target generations for read-only checks. Unidentified, corrupt, and foreign-home files remain intact and block startup. Host continues importing schedule suppression from original receipts and `host.update` retains its independent reference.
-
-Application quit observes resources with `purpose="quit"`. Desktop retains every owned target and shares a five-second budget across status reads without reconnecting unavailable targets. Disconnected or timed-out targets return `observation="unavailable"`, without idle state or empty task lists. They require native confirmation before the original generation receives a cancel request. Confirmation rechecks target identity, generation, and impact. A change in observation availability also invalidates confirmation. Registry, ownership, explicit Core RPC errors, and malformed result structures still block the operation. A closed connection only means observation is unavailable. The Host independently verifies the original identity and cleanup receipts. Updates and resource management retain strict observation.
 
 ## Task Mode integration
 
@@ -561,7 +551,7 @@ Cloud settings accept only `status` and `save`; resource-allocating `check` is r
 
 ## SnapShots desktop capability
 
-SnapShots is a local Electron capability. It adds no Core or Runtime RPC. The main-window bridge and optional `PlatformServices.snapShots` expose `getSnapShotState`, `requestSnapShotPermissions`, `setupSnapShot`, `captureSnapShot`, `checkSnapShotShortcut`, `setSnapShotShortcutSuppressed`, `listPendingSnapShots`, `readSnapShot`, `setSnapShotAnimationDestination`, `dismissSnapShotAnimation`, `acknowledgeSnapShot`, and `onSnapShotEvent`. The authoritative types and boundary readers are in `clients/gui/packages/workbench/client/desktop-contract/snapshots.cjs`. Privileged requests accept only the trusted main-window frame.
+SnapShots is a local Electron capability. It adds no Core or Runtime RPC. The main-window bridge and optional `PlatformServices.snapShots` expose `getSnapShotState`, `requestSnapShotPermissions`, `setupSnapShot`, `captureSnapShot`, `checkSnapShotShortcut`, `setSnapShotShortcutSuppressed`, `listPendingSnapShots`, `readSnapShot`, `setSnapShotAnimationDestination`, `dismissSnapShotAnimation`, `acknowledgeSnapShot`, and `onSnapShotEvent`. The authoritative types and boundary readers are in `clients/gui/packages/workbench/client/desktop-contract/snapshots.ts`. Privileged requests accept only the trusted main-window frame.
 
 The existing Library setting `snapShot` stores `snapShotEnabled`, `snapShotIncludeAccessibility`, `snapShotShortcut`, `snapShotPlaySound`, `snapShotSound`, `snapShotFlash`, and `snapShotAnimations`. Defaults match T3 Code. Shortcuts support both Shift keys, a left/right modifier pair, or a key chord with a modifier. `soft-pop` selects Whoosh and `camera-shutter` selects Click. `setupStep` tracks setup resumption.
 
@@ -575,7 +565,7 @@ Application icons remain in image attachment `_meta["areal.snapShot"]` display d
 
 ## Electron local bug reports
 
-`bugReport` is a narrow GUI Main command, not a Core WebSocket method or Remote capability. Its contract owner is `clients/gui/packages/workbench/client/desktop-contract/bug-report.cjs`. It uses the existing trusted-renderer sender and request/response validation, rejecting unknown fields, arbitrary paths, oversized descriptions/images, and service-side invocation.
+`bugReport` is a narrow GUI Main command, not a Core WebSocket method or Remote capability. Its contract owner is `clients/gui/packages/workbench/client/desktop-contract/bug-report.ts`. It uses the existing trusted-renderer sender and request/response validation, rejecting unknown fields, arbitrary paths, oversized descriptions/images, and service-side invocation.
 
 - `prepare {}` returns `{token, diagnostics}`, freezing a bounded privacy projection. At most eight volatile previews are retained, each valid for 30 minutes.
 - `save {id, description, screenshots, diagnosticsToken?}` returns `{id}`. The ID is a UUID; screenshots are bounded PNG data URLs decoded/re-encoded again in Main. Records use `schemaVersion: 1` and `state: local-only`. Diagnostics come from Main's preview, never a renderer-supplied diagnostic body. Repeating identical input for an ID recovers the original record; conflicting input cannot overwrite it.

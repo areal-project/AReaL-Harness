@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -87,7 +88,7 @@ const until = async (fn, label, ms = 60000) => {
   }
   throw Error(`Timeout: ${label}`);
 };
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 const project = (s) => s.projects.find((p) => p.root === workspace);
 const capture = async (name) => {
   await page.screenshot({ path: join(evidence, `${name}.png`) });
@@ -315,19 +316,18 @@ try {
     requests[0].tools.some((t) => t.function?.name === "browser_v1"),
     "GUI-origin model context includes browser bundle",
   );
-  const guiPid = app.process().pid;
-  app.process().kill("SIGKILL");
-  await until(() => app.process().signalCode === "SIGKILL", "GUI Main killed");
-  app = null;
-  const afterKill = await host.status();
-  const retained = afterKill.projects.find(
-    (p) => p.registration.projectId === registration.projectId,
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await until(
+    () => app.evaluate(({ BrowserWindow }) => !BrowserWindow.getAllWindows()[0].isVisible()),
+    "window hidden",
   );
-  assert.equal(afterKill.hostId, hostInfo.hostId);
-  assert.equal(afterKill.generation, host.generation);
+  const hidden = await host.status();
+  const retained = hidden.projects.find((p) => p.registration.projectId === registration.projectId);
+  assert.equal(hidden.hostId, hostInfo.hostId);
+  assert.equal(hidden.generation, host.generation);
   assert.equal(retained.service.generation, descriptor.generation);
   assert.equal(retained.service.corePid, descriptor.corePid);
-  checks.push(`GUI Main ${guiPid} killed while original Host and Core remain alive`);
+  checks.push("Closing the window preserves the original Host and Core for TUI approval");
   const requestCount = requests.length;
   pty = await startPty([
     "--endpoint",
@@ -410,7 +410,11 @@ try {
   assert.equal(requests.length, requestCount + 3);
   checks.push("ordinary CLI Host path creates a distinct registered project and conversation");
   const beforeReopen = requests.length;
-  await launch();
+  await app.evaluate(({ app }) => app.emit("activate"));
+  await until(
+    () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
+    "window reopened",
+  );
   await until(async () => project(await snapshot())?.state?.connected, "reopened project");
   await page.getByTestId(`task-item-${tid}`).click();
   await page.getByText("HANDOFF_GUI_COMPLETE", { exact: true }).waitFor();

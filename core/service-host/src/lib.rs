@@ -92,9 +92,15 @@ async fn run_host(
     ownership
         .try_lock_exclusive()
         .context("another service host owns the data directory")?;
+    storage::check_lock_identity(&ownership, &data.join("service.lock"))?;
     ensure!(
         storage::store_available(data)?,
         "previous Core still owns the store"
+    );
+    ensure!(
+        data.canonicalize()? == *data
+            && storage::digest(data.as_os_str().as_encoded_bytes())[..24] == spec.service_id,
+        "service data directory changed during launch"
     );
     let socket = storage::control_socket(&directory)?;
     storage::private_dir(socket.parent().context("missing socket parent")?)?;

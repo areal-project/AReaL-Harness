@@ -70,7 +70,7 @@ const electron = appRequire("electron");
     assert.ok(withMetadata.includes(sentinel));
     const result = await page.evaluate(
       async ({ id, data }) => {
-        const command = (params) => window.arealDesktop.command("bugReport", params);
+        const command = (params) => window.arealDesktop.bugReport(params);
         return {
           save: await command({
             operation: "save",
@@ -95,7 +95,7 @@ const electron = appRequire("electron");
       dialog.showSaveDialog = async () => ({ canceled: true });
     });
     const canceled = await page.evaluate(
-      (id) => window.arealDesktop.command("bugReport", { operation: "export", id }),
+      (id) => window.arealDesktop.bugReport({ operation: "export", id }),
       id,
     );
     assert.equal(canceled.value.canceled, true);
@@ -105,7 +105,7 @@ const electron = appRequire("electron");
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: dest });
     }, dest);
     const exported = await page.evaluate(
-      (id) => window.arealDesktop.command("bugReport", { operation: "export", id }),
+      (id) => window.arealDesktop.bugReport({ operation: "export", id }),
       id,
     );
     assert.equal(exported.ok, true, JSON.stringify(exported));

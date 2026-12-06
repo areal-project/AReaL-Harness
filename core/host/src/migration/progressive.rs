@@ -18,7 +18,7 @@ impl Migration {
     }
 
     pub(super) fn source_ready(&self, r: &Record) -> Result<bool> {
-        if self.committed(r)?.is_some() {
+        if r.phase == Phase::Registered || self.committed(r)?.is_some() {
             return Ok(true);
         }
         let publication: Option<Publication> =
@@ -148,7 +148,7 @@ impl Migration {
             }
             let mut selected = r.clone();
             selected.bindings = vec![binding.clone()];
-            let (locks, adoptions) = match self.legacy_locks(&selected) {
+            let locks = match self.legacy_locks(&selected) {
                 Ok(value) => value,
                 Err(error) => {
                     r.blockers.push(json!({"code":"legacyPending","message":error.to_string(),"data":{"projectId":binding.project_id}}));
@@ -167,11 +167,6 @@ impl Migration {
                 .original_json(r, &binding.alias.submission_file("outcomes"))?
                 .unwrap_or_else(|| json!({}));
             journal.import(&binding.project_id, outcomes)?;
-            for adoption in &adoptions {
-                prior_boot::revalidate(&self.home, r, adoption)?;
-            }
-            r.prior_boot_adoptions.extend(adoptions);
-            self.save(r)?;
             storage::write(
                 &directory
                     .join("projects")

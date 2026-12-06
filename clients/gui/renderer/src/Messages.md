@@ -58,6 +58,7 @@
 | 命令组不计条数 | run_command、run_command、run_command | 已运行命令 | Ran commands |
 | 组内仍有运行中的项时标题保持过去式，进行中由回合末尾表达 | run_command、run_command | 已运行命令 | Ran commands |
 | 具名工具排在探索之前，保留真实工具名 | fs_read(a.ts)、lookup_ticket、lookup_ticket | 已调用 lookup_ticket，已探索 | Called lookup_ticket, explored |
+| 预览服务工具显示面向用户的中文动作，不暴露蛇形内部名 | development_service_start、development_service_inspect、fs_read(a.ts) | 已启动预览服务，已检查预览服务，已探索 | Started preview service, inspected preview service, explored |
 | 失败的步骤留在组内，标题末尾写出失败数 | run_command、run_command | 已运行命令 · 1 个失败 | Ran commands · 1 failure |
 <!-- END GENERATED: activity-runs -->
 

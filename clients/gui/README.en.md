@@ -201,7 +201,7 @@ The task center aggregates all registered projects and independent tasks, with n
 
 Global New task immediately opens an ordinary Composer draft without a project and with creation intent. It allocates no workspace or conversation before Send. Editing, navigation, and reload preserve the draft. The first Send prepares the environment through ordinary conversation creation and retains text and attachments. A read-only model preflight applies the recent accepted model and effort rules. Sending revalidates the exact model and effort against the target Core. Project entry points retain the selected project. Add in the current conversation only appends intent and focuses the Composer. Late workspace, model, or creation responses do not navigate.
 
-Schedules created from a project conversation keep its project and working directory. Choose Worktree in a new conversation when file isolation is needed. `sourceThreadId` records the source relationship. The execution anchor and each Run use separate conversations. The source stays visible in the sidebar. Removing the source conversation does not cancel the schedule. Saved instructions and necessary references define future work. Each Run uses the current default model and environment configuration. A shared working directory does not provide file isolation. Rust Host activates the project for Core execution. Ordinary GUI quit neither cancels saved schedules nor stops Host.
+Schedules created from a project conversation keep its project and working directory. Choose Worktree in a new conversation when file isolation is needed. `sourceThreadId` records the source relationship. The execution anchor and each Run use separate conversations. The source stays visible in the sidebar. Removing the source conversation does not cancel the schedule. Saved instructions and necessary references define future work. Each Run uses the current default model and environment configuration. A shared working directory does not provide file isolation. Rust Host activates the project for Core execution. Closing the window keeps scheduling active. Quitting stops the Host and preserves saved schedules.
 
 While a send in an existing conversation remains unconfirmed, its text draft stays editable. Submission and attachment changes wait for the original request to be reconciled. Once admission is confirmed, the original draft is cleared only if its version has not changed; later edits are preserved.
 
@@ -231,11 +231,9 @@ Ordinary GUI startup imports its source while holding the original singleton, re
 
 When source migration is blocked, startup errors distinguish a missing original singleton, credentials awaiting import, and unconfirmed legacy cleanup evidence, with guidance to inspect the corresponding state. Unknown blockers use a generic reason; displayed text excludes raw migration data and credentials.
 
-Host owns each project Core lifetime pipe. Killing GUI does not terminate Host-owned Core. Reopening connects through the original Host descriptor without replaying input. gui-host-lifecycle-smoke.mjs covers client disconnection, original stop receipts, passive observation without restart, and explicit reopening. Real GUI/TUI approval handoff, desktop-tool withdrawal, and packaged apps require separate acceptance.
+Host owns each project Core lifetime pipe. Main process loss closes the Host lifetime pipe. Reopening authenticates a fresh child and restores history without replaying input. gui-host-lifecycle-smoke.mjs covers client disconnection, original stop receipts, passive observation without restart, and explicit reopening. Real GUI/TUI approval handoff, desktop-tool withdrawal, and packaged apps require separate acceptance.
 
-Closing a window hides it while GUI retains the single-instance lock. Relaunching or Dock activation restores it. Ordinary quit keeps shared Host and Core running. Idle quit needs no activity confirmation. Active or unknown work defaults to keeping the backend running, with a stop-and-quit option that requires a second confirmation. The menu shows Host-wide task or conversation-turn counts and uses the same Stop background action, including projects started from a terminal. Partial or unknown stops retain their original requests for reconciliation. Host manages Gateway, schedule activation, and subscription transport, which continue after ordinary GUI quit.
-
-Ordinary quit checks unsaved changes first, then immediately shows progress before waiting for window resource cleanup and backend status checks. Native confirmation replaces the progress dialog; after approval, progress distinguishes stopping the backend from finishing exit, without a percentage or estimated time. Closing the window does not hide progress; cancellation or failure restores the interface and native pages. Keeping the backend running retains unresolved lifecycle references. Installation quit still checks the original lifecycle and package users, without a keep-running bypass. `AREAL_CORE_BIN=/absolute/fixed-slot/areal pnpm --dir clients/gui test:host-quit` uses isolated Electron, real Host/Core, and a local SSE model to cover idle exit, draft cancellation, continued execution of the original Turn, and Host-wide stopping after a second confirmation. Native dialog responses are injected. This does not establish physical-shortcut or native-confirmation visual acceptance.
+Closing the window hides it and leaves the Host, schedules and Remote running. Quit first checks drafts. Active turns or terminal tasks require a single confirmation. Quit, bundle replacement and update installation wait for the original Host to stop and release its resources. The same generation and receipt identify uncertain operations. `test:host-quit` exercises the quit menu, draft protection, window close, cancellation and completed stop with an isolated Host and local model.
 
 This test does not configure Remote by default. Set `AREAL_TEST_REMOTE_KEYCHAIN=1` to verify that explicit reconnection after a stop restores the same Direct identity and grants and completes an authenticated read-only request. On macOS, this mode writes dummy test credentials to the system Keychain under the isolated Host home's service identity and requires prior authorization. The system may require manual confirmation, and test entries are not deleted automatically. A default-mode pass does not establish that this mode passes.
 
@@ -355,7 +353,7 @@ See the [Browser API page lifecycle](../../docs/api/browser.en.md#4-pages-contex
 
 `preview-residency.cjs` computes pinned state and capacity decisions from existing page records and Map order without side effects. `CorePreview` retains ownership checks, native views, suspension, and release without another LRU state store. `test:architecture` uses three valid threads to check fifth-page rejection, the eight-native-page limit, visible-page protection, eviction and crash recovery of the same logical page, and resource release after archive and project hiding.
 
-Electron Main attaches to the shared Rust Host. Host owns credentials, subscription forwarding, remote grants, and cross-project lifecycle. Closing the window keeps the GUI available. Quitting releases the desktop attachment and native resources. Accepted Core work remains under Host supervision.
+Electron Main attaches to the shared Rust Host. Host owns credentials, subscription forwarding, remote grants, and cross-project lifecycle. Closing the window keeps the GUI available. Quitting waits for the Desktop-owned Host to stop project work and release its resources.
 
 The macOS package includes the GUI and Rust executables. To replace a running Host, check the original stop receipt and process exit before explicitly reconnecting.
 
@@ -371,10 +369,26 @@ pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg --sign
 pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg,zip --signing notarized --identity "$CSC_NAME" --keychain-profile "$APPLE_KEYCHAIN_PROFILE"
 ```
 
-To exercise replacement with two snapshot-capable Developer ID apps that have distinct backend builds, run the command below. It holds a turn on the old Host in a temporary installation, checks a synthetic credential before and after replacement and after the new Host takes over, and exercises project creation and wake-up.
+For a local replacement build, pass the actual installation path to `--replace-installed`. Repeat `--require-ref` for each branch or commit to include. Before building, packaging checks whether the clean candidate commit includes the installed GUI and the specified refs by ancestry or equivalent patches. It lists the full SHA of each missing commit. A first installation can use `--require-ref` on its own.
 
 ```sh
-pnpm --dir clients/gui run test:signed-package-handoff "/path/to/old.app" "/path/to/new.app"
+pnpm --dir clients/gui run dist --formats app --signing developer-id --identity "$CSC_NAME" --replace-installed "/Applications/AReaL Harness GUI.app" --require-ref feature-branch
+```
+
+The GUI source commit is embedded in `Contents/Resources/desktop-build.json`. For an older installation without this field, add `--installed-evidence /path/to/package-evidence.json` and retain the original `.app` at the receipt’s `app` path so the check can match the desktop content identity. The preflight only reads the installed app. If the original staging directory was removed, the same option accepts the original installation record with `source` (including `revision` and `dirty`) and `executableSha256`. The check verifies the signed executable digest and the bundle signature.
+
+Run `test:interactions` and `test:composer` with `AREAL_GUI_EXECUTABLE` pointing to the same isolated copy of the candidate. Summarize their two `manifest.json` files using the signed executable’s SHA-256. Each journey retains its own first failure. For an older package, point `AREAL_GUI_PACKAGE_EVIDENCE` at the recorded installation receipt described above.
+
+```sh
+python3 scripts/release-acceptance-summary.py --local-package --strict \
+  --candidate-revision "$GUI_REVISION" --artifact-sha "$EXECUTABLE_SHA256" \
+  --interactions "$INTERACTION_DIR/manifest.json" --composer "$COMPOSER_DIR/manifest.json"
+```
+
+Exercise the standalone takeover and owner EOF contract in an isolated home.
+
+```sh
+pnpm --dir clients/gui run test:desktop-owner
 ```
 
 Packaging reuses GUI builds only when input and output content hashes match; missing receipts, changed inputs, or damaged artifacts trigger a rebuild. Locked dependencies are synchronized once. `dist --signing none` can reuse a release Core with matching inputs and binaries verified against its original build receipt. `package-evidence.json` records the package source and the actual Core build revision separately; formal signing retains strict revision checks. `package-timings.json` records stage durations, cache hits, and total time. Staging is removed on success or exceptions. A lock rejects concurrent packaging in the same checkout; inspect its owner before removing a lock left by a forcibly terminated process.
@@ -487,3 +501,5 @@ Before upgrading, back up GUI data (normally `~/Library/Application Support/ARea
 Previews are manual ad-hoc installations without Developer ID distribution signing or notarization, and do not advance the formal update channel. Use isolated data or make a backup first. Older formal versions may not read preview data; moving from preview to formal requires manual installation and separate validation. Do not disable security protection or clear quarantine attributes to bypass system rejection.
 
 See [Browser](../../docs/api/browser.en.md) for automation boundaries. `pnpm --dir clients/gui run test:automation` uses isolated Electron/Core and synthetic sites. Source acceptance does not establish package, notarization or real-provider acceptance.
+
+Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.

@@ -56,95 +56,55 @@ try {
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
   );
-  await page.addInitScript(() => {
-    localStorage.setItem("areal-gui:project", "fixture");
-    localStorage.setItem("areal-gui:thread:fixture", "main");
-    const turns = [
-      {
-        id: "old",
-        status: "completed",
-        items: [
-          { type: "userMessage", id: "q0", content: [{ type: "text", text: "先前的问题" }] },
-          { type: "agentMessage", id: "a0", phase: "final_answer", text: "历史内容。".repeat(900) },
-        ],
-      },
-      {
-        id: "rated",
-        status: "completed",
-        items: [
-          { type: "userMessage", id: "q1", content: [{ type: "text", text: "需要兼容旧接口" }] },
-          {
-            type: "agentMessage",
-            id: "reply",
-            phase: "final_answer",
-            text: "已经完成新接口，等待你的反馈。",
-          },
-        ],
-      },
-    ];
-    const thread = {
-      id: "main",
-      sessionId: "main",
-      cwd: "/fixture",
-      preview: "反馈功能验证",
-      status: { type: "idle" },
-      dynamicTools: [],
-      goals: { revision: 0, eventSequence: 0 },
-      turns,
-    };
-    const config = {
-      revision: 0,
-      model: { providerId: "fixture", modelId: "model" },
-      options: {},
-      parameters: {},
-    };
-    const project = {
-      id: "fixture",
-      root: "/fixture",
-      name: "反馈验证",
-      core: {
-        binary: "fixture",
-        apiVersion: null,
-        runtimeEpoch: null,
-        runtimeAvailable: true,
-        instanceId: "fixture",
-        connectionGeneration: 1,
-        features: { sidePreview: true },
-      },
-      state: { connected: true, threads: { main: thread }, interactions: {}, queues: {} },
-      models: [
-        {
-          providerId: "fixture",
-          providerRevision: 1,
-          modelId: "model",
-          available: true,
-          displayName: "Fixture",
+  // UI 从 Host 订阅项目列表；本用例只需一个已就绪的空工作台。
+  await page.routeWebSocket("**/host/socket", (socket) =>
+    socket.onMessage((raw) => {
+      const { id, method } = JSON.parse(String(raw));
+      const identity = { connectionId: "feedback-connection", gatewayGeneration: "generation" };
+      const host = { hostId: "feedback-host", generation: "generation" };
+      const replies = {
+        hello: { ...host, ...identity, negotiatedCapabilities: ["gui-read-v1"] },
+        "host.status": {
+          ...host,
+          state: "running",
+          restartPending: false,
+          stopIntent: false,
+          capabilities: [],
+          projects: [],
         },
-      ],
-      profiles: [],
-      configurations: { main: config },
-      summaries: [thread],
-      summariesLoaded: true,
-      pending: [],
-      outcomes: {},
-    };
-    window.fixtureSnapshot = {
-      projects: [project],
-      connection: { state: "ready" },
-      library: {
-        projects: {},
-        threads: {},
-        projectOrder: [],
-        settings: {},
-        sidebarThreadOrder: [],
-        sidebarRevision: 0,
-        sections: [],
-      },
-    };
+        "shell.subscribe": {
+          ...identity,
+          subscriptionId: "shell",
+          sequence: 0,
+          snapshot: { projects: [], navigation: [] },
+        },
+        "shell.unsubscribe": { closed: true },
+      };
+      socket.send(
+        JSON.stringify({
+          version: 1,
+          id,
+          ...(method in replies
+            ? { result: replies[method] }
+            : { error: { code: "CAPABILITY_UNAVAILABLE", message: "Unexpected fixture method" } }),
+        }),
+      );
+    }),
+  );
+  await page.addInitScript(() => {
     window.bugReports = {};
     window.failSave = true;
     window.arealDesktop = {
-      nativeState: async () => structuredClone(window.fixtureSnapshot),
+      getHostTicket: async () => ({
+        version: 1,
+        hostId: "feedback-host",
+        generation: "generation",
+        origin: "areal-ui://app",
+        websocketUrl: `ws://${location.host}/host/socket`,
+        ticket: "fixture",
+        expiresAt: Date.now() + 60000,
+      }),
+      nativeState: async () => ({ projects: [] }),
       onNativeState: () => () => {},
       theme: async () => ({ platform: "darwin", dark: false, id: "light" }),
       onTheme: (listener) => {
@@ -159,53 +119,52 @@ try {
       onNotificationOpen: () => () => {},
       presentReady: async () => {},
       preview: async () => ({}),
-      command: async (name, params) => {
-        if (["connect", "list", "open"].includes(name))
-          return { ok: true, value: structuredClone(window.fixtureSnapshot) };
-        if (name === "bugReport") {
-          if (params.operation === "prepare")
-            return {
-              ok: true,
-              value: {
-                token: "11111111-1111-4111-8111-111111111111",
-                diagnostics: "fixture diagnostic preview",
-              },
-            };
-          if (params.operation === "save") {
-            if (window.failSave) {
-              window.failSave = false;
-              return { ok: false, error: { code: "SAVE_FAILED", message: "fixture failure" } };
-            }
-            window.bugReports[params.id] = {
-              ...params,
-              schemaVersion: 1,
-              state: "local-only",
-              createdAt: new Date().toISOString(),
-              diagnostics: params.diagnosticsToken ? "fixture diagnostic preview" : null,
-            };
-            return { ok: true, value: { id: params.id } };
-          }
-          if (params.operation === "read")
-            return { ok: true, value: { report: window.bugReports[params.id] } };
-          if (params.operation === "list")
-            return {
-              ok: true,
-              value: {
-                reports: Object.values(window.bugReports).map((r) => ({
-                  id: r.id,
-                  createdAt: r.createdAt,
-                  screenshotCount: r.screenshots.length,
-                  hasDiagnostics: !!r.diagnostics,
-                })),
-              },
-            };
-          if (params.operation === "delete") {
-            delete window.bugReports[params.id];
-            return { ok: true, value: { deleted: true } };
-          }
-          if (params.operation === "export") return { ok: true, value: { canceled: true } };
-        }
+      command: async () => {
         return { ok: true, value: { data: [], projects: [], pendingApply: false } };
+      },
+      bugReport: async (params) => {
+        if (params.operation === "prepare")
+          return {
+            ok: true,
+            value: {
+              token: "11111111-1111-4111-8111-111111111111",
+              diagnostics: "fixture diagnostic preview",
+            },
+          };
+        if (params.operation === "save") {
+          if (window.failSave) {
+            window.failSave = false;
+            return { ok: false, error: { code: "SAVE_FAILED", message: "fixture failure" } };
+          }
+          window.bugReports[params.id] = {
+            ...params,
+            schemaVersion: 1,
+            state: "local-only",
+            createdAt: new Date().toISOString(),
+            diagnostics: params.diagnosticsToken ? "fixture diagnostic preview" : null,
+          };
+          return { ok: true, value: { id: params.id } };
+        }
+        if (params.operation === "read")
+          return { ok: true, value: { report: window.bugReports[params.id] } };
+        if (params.operation === "list")
+          return {
+            ok: true,
+            value: {
+              reports: Object.values(window.bugReports).map((r) => ({
+                id: r.id,
+                createdAt: r.createdAt,
+                screenshotCount: r.screenshots.length,
+                hasDiagnostics: !!r.diagnostics,
+              })),
+            },
+          };
+        if (params.operation === "delete") {
+          delete window.bugReports[params.id];
+          return { ok: true, value: { deleted: true } };
+        }
+        if (params.operation === "export") return { ok: true, value: { canceled: true } };
+        throw new Error("unexpected bug report operation");
       },
     };
   });
@@ -340,7 +299,7 @@ try {
         passed,
         checks,
         errors,
-        scope: "Browser fixture bridge; no Electron IPC or Core",
+        scope: "Browser with fixture Host reads and named shell bridge",
         sourceCommit: execFileSync("git", ["rev-parse", "HEAD"], {
           cwd: gui,
           encoding: "utf8",

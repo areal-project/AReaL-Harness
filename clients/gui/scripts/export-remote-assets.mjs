@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import resources from "./relay-resources.cjs";
+import { exportRemoteAssets } from "./relay-resources.mts";
 
-export const { exportRemoteAssets } = resources;
+export { exportRemoteAssets };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [source, destination] = process.argv.slice(2);

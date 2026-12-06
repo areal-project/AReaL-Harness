@@ -385,6 +385,10 @@ gui-install: ## 安装 GUI 的公开锁定依赖（需 pnpm）
 gui-build: ## 同步锁定依赖并构建 GUI renderer
 	pnpm --dir clients/gui install --frozen-lockfile
 	pnpm --dir clients/gui build
+.PHONY: desktop-lifecycle-smoke
+desktop-lifecycle-smoke: build gui-build ## 验证带旧文件的桌面启动、关窗、退出与重开
+	AREAL_CORE_BIN="$(CURDIR)/target/debug/areal" pnpm --dir clients/gui run test:host-quit
+
 gui: gui-build ## 启动桌面 GUI（先 make build）
 	pnpm --dir clients/gui start
 gui-package: ## 构建 macOS arm64 ad-hoc 本地安装包

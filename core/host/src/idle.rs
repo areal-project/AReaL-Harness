@@ -96,8 +96,8 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     let Some(mut policy) = storage::read_optional::<ReleasePolicy>(&path)? else {
         return Ok("unarmed");
     };
-    if crate::handoff::reserves_release(&host.home)? {
-        return Ok("desktopHandoff");
+    if host.stop_admission.app_run_id.is_some() {
+        return Ok("desktopOwner");
     }
     if policy.generation != host.identity.generation || host.has_external_clients() {
         return Ok("externalClients");
@@ -152,8 +152,8 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
         }
     }
     let guard = host.host_stop_gate.lock().await;
-    if crate::handoff::reserves_release(&host.home)? {
-        return Ok("desktopHandoff");
+    if host.stop_admission.app_run_id.is_some() {
+        return Ok("desktopOwner");
     }
     if host.has_external_clients()
         || storage::read_optional::<ReleasePolicy>(&path)?
@@ -454,31 +454,6 @@ mod tests {
         window.reset();
         assert!(!window.observe(true, start + TTL * 3, TTL));
         assert!(window.observe(true, start + TTL * 4, TTL));
-    }
-
-    #[tokio::test]
-    async fn release_rechecks_handoff_registered_while_waiting_for_stop_gate() {
-        let root = tempfile::tempdir().unwrap();
-        let host = Rc::new(schedules::tests::fixture(root.path()));
-        host.slots.borrow_mut().clear();
-        host.dispatch(
-            "host.release",
-            json!({"requestId":uuid::Uuid::new_v4(),"expectedGeneration":host.identity.generation}),
-        )
-        .await
-        .unwrap();
-        let gate = host.host_stop_gate.lock().await;
-        let release = try_release(&host);
-        tokio::pin!(release);
-        assert!(futures_util::poll!(&mut release).is_pending());
-        storage::write(
-            &host.home.join("host/desktop-upgrade.json"),
-            &json!({"active":{"snapshot":{}}}),
-        )
-        .unwrap();
-        drop(gate);
-        assert_eq!(release.await.unwrap(), "desktopHandoff");
-        assert!(host.stop.borrow().is_none());
     }
 
     #[test]

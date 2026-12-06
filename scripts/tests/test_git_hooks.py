@@ -333,11 +333,11 @@ class GitHooks(unittest.TestCase):
         )
         self.put(
             "clients/gui/scripts/desktop-contract-types.test.cjs",
-            "const fs=require('node:fs');process.exit(fs.readFileSync('packages/workbench/client/desktop-contract/desktop-control.cjs','utf8').includes('bad')?42:0);\n",
+            "const fs=require('node:fs');process.exit(fs.readFileSync('packages/workbench/client/desktop-contract/desktop-control.ts','utf8').includes('bad')?42:0);\n",
         )
         self.put("schemas/areal-host-protocol-v1.json", '{"status":"stale"}\n')
         self.put(
-            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts",
             "module.exports = {};\n",
         )
         self.git(
@@ -346,31 +346,29 @@ class GitHooks(unittest.TestCase):
             "scripts/generate-host-protocol.py",
             "clients/gui/scripts/desktop-contract-types.test.cjs",
             "schemas/areal-host-protocol-v1.json",
-            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts",
         )
         stale = self.hook("pre-commit")
         self.assertEqual(stale.returncode, 41, stale.stderr)
 
         self.put("schemas/areal-host-protocol-v1.json", '{"status":"fresh"}\n')
         self.put(
-            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts",
             "module.exports = { bad: true };\n",
         )
         self.git(
             "add",
             "schemas/areal-host-protocol-v1.json",
-            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts",
         )
         bad_contract = self.hook("pre-commit")
         self.assertEqual(bad_contract.returncode, 42, bad_contract.stderr)
 
         self.put(
-            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs",
+            "clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts",
             "module.exports = { ok: true };\n",
         )
-        self.git(
-            "add", "clients/gui/packages/workbench/client/desktop-contract/desktop-control.cjs"
-        )
+        self.git("add", "clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts")
         ok = self.hook("pre-commit")
         self.assertEqual(ok.returncode, 0, ok.stderr)
 

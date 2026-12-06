@@ -19,7 +19,7 @@ use std::{
 #[cfg(target_os = "macos")]
 const BRIDGE: &str = r#"import os,signal,subprocess,sys,time
 control=int(sys.argv[1]); inherited=tuple(int(v) for v in sys.argv[2].split(',') if v)
-persistent=sys.argv[3]=='1'; argv=sys.argv[4:]; owner=os.getppid()
+policy=sys.argv[3]; argv=sys.argv[4:]; owner=os.getppid()
 for i in range(1,len(argv)):
     if argv[i-1]=='--parent-pid' and argv[i]=='@areal-native-parent@': argv[i]=str(os.getpid())
 p=subprocess.Popen(argv,pass_fds=inherited)
@@ -33,10 +33,13 @@ except BrokenPipeError:
     p.kill(); p.wait(); sys.exit(1)
 orphaned=None
 while p.poll() is None:
-    if not persistent and orphaned is None and os.getppid()!=owner:
+    if policy != "persistent" and orphaned is None and os.getppid()!=owner:
         orphaned=time.monotonic()+45.0; forward(signal.SIGTERM,None)
     if orphaned is not None and time.monotonic()>=orphaned:
-        p.kill(); break
+        if policy == "leased-runtime":
+            forward(signal.SIGCONT,None); forward(signal.SIGTERM,None); orphaned=time.monotonic()+45.0
+        else:
+            p.kill(); break
     time.sleep(0.02)
 r=p.wait()
 try: os.write(control,('exit:'+str(r)+'\n').encode())
@@ -59,23 +62,36 @@ pub struct TrustedCommand {
     handshake_observer: Option<tokio::sync::oneshot::Sender<u32>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Supervision {
+    Persistent,
+    Supervised,
+    LeasedRuntime,
+}
+
 impl TrustedCommand {
     /// 持久宿主脱离首次客户端；其退出仍由公开 service 控制协议决定。
     pub fn persistent(binary: &Path) -> io::Result<Self> {
-        Self::new(binary, &[], true)
+        Self::new(binary, &[], Supervision::Persistent)
     }
 
     /// 有主宿主脱离 ensure 调用者，但只依赖 owner 独占的生命期写端。
     pub fn owned_host(binary: &Path, lifetime_fd: RawFd) -> io::Result<Self> {
-        Self::new(binary, &[lifetime_fd], true)
+        Self::new(binary, &[lifetime_fd], Supervision::Persistent)
     }
 
     /// 受监督进程仅继承调用方明确指定的租约或生命周期描述符。
     pub fn supervised(binary: &Path, inherited: &[RawFd]) -> io::Result<Self> {
-        Self::new(binary, inherited, false)
+        Self::new(binary, inherited, Supervision::Supervised)
     }
 
-    fn new(binary: &Path, inherited: &[RawFd], persistent: bool) -> io::Result<Self> {
+    /// Runtime 的桥自成会话。launcher 死亡时内核不会向暂停的孤儿组发送 HUP/CONT，
+    /// 桥继续通过原有 TERM 宽限期监督 Runtime 清退工具并释放租约。
+    pub fn supervised_runtime(binary: &Path, inherited: &[RawFd]) -> io::Result<Self> {
+        Self::new(binary, inherited, Supervision::LeasedRuntime)
+    }
+
+    fn new(binary: &Path, inherited: &[RawFd], policy: Supervision) -> io::Result<Self> {
         if !binary.is_absolute() || inherited.iter().any(|fd| *fd < 3) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -97,11 +113,19 @@ impl TrustedCommand {
                     .collect::<Vec<_>>()
                     .join(","),
             );
-            command.arg(if persistent { "1" } else { "0" }).arg(binary);
+            command
+                .arg(match policy {
+                    Supervision::Persistent => "persistent",
+                    Supervision::Supervised => "supervised",
+                    Supervision::LeasedRuntime => "leased-runtime",
+                })
+                .arg(binary);
             command
         };
         #[cfg(not(target_os = "macos"))]
         let mut command = Command::new(binary);
+        let own_session = policy == Supervision::Persistent
+            || (cfg!(target_os = "macos") && policy == Supervision::LeasedRuntime);
         let descriptors = inherited.to_vec();
         #[cfg(target_os = "macos")]
         let descriptors = {
@@ -109,11 +133,11 @@ impl TrustedCommand {
             descriptors.push(child_control.as_raw_fd());
             descriptors
         };
-        // 独立组只拥有本次桥和子进程。持久宿主使用 setsid，受监督桥使用 setpgid。
+        // 独立组只拥有本次桥和子进程。持租约 Runtime 的桥与持久宿主独立建会话。
         // Linux 保持原有直启拓扑；除了持久宿主，不更改进程组。
         unsafe {
             command.pre_exec(move || {
-                if persistent {
+                if own_session {
                     if libc::setsid() < 0 {
                         return Err(io::Error::last_os_error());
                     }

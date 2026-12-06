@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { validateCommand } = require("../packages/workbench/client/desktop-contract.cjs");
+const { validateCommand } = require("@areal/workbench/desktop-contract");
 const reference = {
   pluginId: "example@local",
   componentId: "commands/review.md",

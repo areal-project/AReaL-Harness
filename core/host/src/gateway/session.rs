@@ -2035,6 +2035,10 @@ impl Session {
                 "EXECUTION_CONFIGURATION_UNAVAILABLE" => {
                     "历史仍可读取，请修复会话的执行配置后再发送"
                 }
+                "MODEL_REASONING_EFFORT_UNSUPPORTED" => {
+                    "当前模型不支持所选思考强度，请改选支持的档位或默认配置"
+                }
+                "INPUT_LIMIT_EXCEEDED" => "输入内容超出上限，请精简后重试",
                 _ => "命令未受理，请刷新状态后检查草稿",
             };
             result["error"] = json!({"code":code,"message":message});

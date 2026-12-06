@@ -16,6 +16,7 @@ PROTOCOL_TRIGGERS = (
     "schemas/areal-host-protocol-v1.json",
     "core/host/src/gateway/control.rs",
     "core/host/src/remote_commands.rs",
+    "clients/gui/packages/workbench/client/desktop-contract.ts",
     "clients/gui/packages/workbench/client/desktop-contract/",
 )
 

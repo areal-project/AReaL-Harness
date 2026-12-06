@@ -368,16 +368,6 @@ kbd {
   max-width: 100%;
   text-align: center;
 }
-.draft-task-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(var(--spacing-inline) * 5.5);
-  height: calc(var(--spacing-inline) * 5.5);
-  border-radius: var(--radius-panel);
-  border: var(--border-width-default) solid var(--color-border-hairline);
-  color: var(--color-foreground-subtlest);
-}
 .draft-task-prompt p {
   margin: 0;
   font-size: var(--text-heading-app);
@@ -5760,6 +5750,37 @@ button[aria-label="停止"] {
 }
 .turn-retry-attention {
   color: var(--color-status-attention);
+}
+.turn-retry-block {
+  display: flex;
+  flex-direction: column;
+}
+.turn-retry-detail {
+  margin: 0 auto var(--spacing-inline);
+  padding: var(--spacing-inline) var(--spacing-field);
+  max-width: 80%;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-elevated);
+  border: var(--border-width-default) solid var(--color-border);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+  line-height: var(--conversation-line);
+  overflow-wrap: anywhere;
+}
+.turn-retry-detail-summary {
+  margin: 0;
+  color: var(--color-foreground);
+}
+.turn-retry-detail-raw {
+  margin: calc(var(--spacing-inline) / 2) 0 0;
+  font-family: var(--font-mono);
+  color: var(--color-foreground-subtlest);
+}
+.turn-elapsed-freshness {
+  flex: none;
+  color: var(--color-foreground-subtlest);
+  font-size: var(--text-ui-caption);
+  white-space: nowrap;
 }
 .conversation-event {
   display: flex;

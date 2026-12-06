@@ -41,9 +41,9 @@ export const errorMessages = {
     "zh-CN": "操作没有完成，请重试。",
     en: "That didn't work. Please try again.",
   },
-  "errors.CLOUD_IMPORT_REQUIRED": {
-    "zh-CN": "旧版 Cloud 凭据尚未导入。请在桌面应用中解锁凭据后重新连接。",
-    en: "Your previous Cloud credentials still need to be imported. Unlock credentials in the desktop app, then reconnect.",
+  "errors.CLOUD_ACCOUNT_UNRESOLVED": {
+    "zh-CN": "原 Cloud 凭据仍在 cloud.json。请确认原文件内容并将其归档，然后重新配置。",
+    en: "Review and archive the original cloud.json credential file before configuring Cloud.",
   },
   "errors.SOURCE_CHANGED": {
     "zh-CN": "来源已变化。请刷新后重试。",

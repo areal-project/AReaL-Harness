@@ -10,8 +10,6 @@ pub use credential_io::run as run_credential_io;
 pub mod diagnostics;
 mod fault_events;
 mod gateway;
-pub mod handoff;
-pub use handoff::clear_offline_desktop_handoff;
 mod history_snapshot;
 mod journal;
 pub use history_snapshot::{HistorySnapshot, read_history_snapshot};
@@ -42,10 +40,9 @@ pub use launch::ResolveProject;
 pub use schedule_resources::SchedulePreparation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use server::{HostExit, RunOptions, run, run_managed, settled_refusal};
+pub use server::{HostExit, RunOptions, run, run_desktop, run_managed, settled_refusal};
 pub use service::ServiceInstallation;
-pub use service_run::offline_service_status;
-pub use service_run::run_when_available;
+pub use service_run::{offline_service_status, wait_released};
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub const VERSION: u32 = 1;
@@ -53,7 +50,6 @@ pub const CAPABILITIES: &[&str] = &[
     "projects",
     "stopOperations",
     "stopStateV1",
-    "idleHandoffV1",
     "subscriptions",
     "legacyMigration",
     "guiImport",
@@ -82,25 +78,6 @@ pub struct Activity {
     pub total_active_tasks: u64,
 }
 
-impl Activity {
-    pub(crate) fn is_idle(&self) -> bool {
-        self.complete
-            && self.total_active_tasks == 0
-            && self.projects.iter().all(|p| {
-                matches!(
-                    p,
-                    ProjectActivity::Observed {
-                        idle_allowed: true,
-                        active_tasks: 0,
-                        active_turns: 0,
-                        active_goals: 0,
-                        pending_queue_items: 0,
-                        ..
-                    }
-                )
-            })
-    }
-}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ProjectActivity {

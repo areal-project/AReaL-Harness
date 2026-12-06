@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { HostClient } from "../packages/client/node/host-client.cjs";
+import { HostClient } from "@areal/client/node";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));

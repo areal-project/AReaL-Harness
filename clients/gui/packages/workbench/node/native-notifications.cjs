@@ -71,7 +71,7 @@ function isNotificationContent(value) {
 function nativeNotificationDelivery() {
   /** @type {Set<string>} */
   const seen = new Set();
-  /** @param {unknown} notice @param {Partial<import("../client/desktop-contract/library-media.cjs").LibrarySettingValues>} settings @param {boolean} focused */
+  /** @param {unknown} notice @param {Partial<import("@areal/workbench/desktop-contract/library-media").LibrarySettingValues>} settings @param {boolean} focused */
   return (notice, settings, focused) => {
     if (
       !isNotificationContent(notice) ||

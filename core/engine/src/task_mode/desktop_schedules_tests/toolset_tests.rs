@@ -148,7 +148,7 @@ async fn settled_bound_schedule_releases_toolset_but_dedicated_run_keeps_its_own
             "delivery":delivery,"schedule":{"at":now()-1},
         })).unwrap()).await.unwrap();
         let id = value["id"].as_str().unwrap();
-        engine.admit_schedule_due(id, true, now()).await.unwrap();
+        engine.admit_schedule_due(id, Some(0), now()).await.unwrap();
         let queued = engine.task_read(id).await.unwrap();
         assert_eq!(queued.runs[0].status, RunStatus::Queued);
         assert!(queued.runs[0].thread_id.is_none());

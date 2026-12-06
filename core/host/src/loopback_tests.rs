@@ -748,7 +748,7 @@ async fn pending_workbench_requests_do_not_block_queries() {
                         identity: areal_protocol::service::Identity {
                             protocol_version: 1,
                             service_id: service_id.clone(),
-                            generation: "gen-1".into(),
+                            generation: uuid::Uuid::new_v4().to_string(),
                             workspace: registration.workspace.clone(),
                             data_dir: registration.data_dir.clone(),
                             config_fingerprint: "fixture".into(),

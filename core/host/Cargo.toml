@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+tempfile.workspace = true
 anyhow.workspace = true
 areal-config.workspace = true
 areal-trajectory.workspace = true
@@ -54,7 +55,6 @@ security-framework = "3.7.0"
 
 [dev-dependencies]
 axum.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

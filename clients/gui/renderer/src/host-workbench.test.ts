@@ -2,16 +2,79 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { HostClient } from "@areal/client";
 import { call } from "./services.js";
 import {
+  chooseHostProject,
   createWorkbenchRoutes,
   hostDesktopCommand,
   hostPlatformCapabilities,
   openingAuthorization,
   outcomeUnknown,
-  routeDesktopCommand,
+  desktopWindowCommand,
 } from "./host-workbench.js";
 import { hostCommandError, readCommandResult } from "./desktop-response.js";
 import type { PlatformServices } from "./services.js";
 import { refreshModelCatalogs } from "./host-auxiliary-reads.js";
+
+describe("project registration ownership", () => {
+  const root = "/selected/workspace";
+  const projectId = "a".repeat(24);
+  it("finds a lost reply by directory and original source without repeating the write", async () => {
+    const lost = Object.assign(new Error("timeout"), { clientCode: "TIMEOUT" });
+    const workbench = vi.fn().mockRejectedValue(lost);
+    const refreshShell = vi.fn();
+    const projects = [
+      { workspace: root, alias: { sourceId: "other", projectId: "b".repeat(24) } },
+      { workspace: root, alias: { sourceId: "original", projectId } },
+    ];
+    const client = {
+      snapshot: () => ({ connection: "ready", identity: { connectionId: "same" } }),
+      writable: () => true,
+      workbench,
+      refreshShell,
+      readsSnapshot: () => ({ shell: { state: "fresh", value: { snapshot: { projects } } } }),
+    } as unknown as HostClient;
+    expect(await chooseHostProject(client, (register) => register(root), "original")).toBe(
+      projectId,
+    );
+    expect(workbench).toHaveBeenCalledExactlyOnceWith("worktree.project.add", {
+      root,
+      sourceId: "original",
+    });
+    expect(refreshShell).toHaveBeenCalledOnce();
+    await expect(chooseHostProject(client, (register) => register(root), "missing")).rejects.toBe(
+      lost,
+    );
+    const denied = Object.assign(new Error("forbidden"), { code: "FORBIDDEN" });
+    workbench.mockRejectedValueOnce(denied);
+    await expect(chooseHostProject(client, (register) => register(root), "original")).rejects.toBe(
+      denied,
+    );
+    expect(refreshShell).toHaveBeenCalledTimes(2);
+  });
+  it("rejects a changed connection during the picker or after admission", async () => {
+    let connectionId = "first";
+    const workbench = vi.fn(async () => {
+      connectionId = "replacement";
+      return { projectId };
+    });
+    const client = {
+      snapshot: () => ({ connection: "ready", identity: { connectionId } }),
+      writable: () => true,
+      workbench,
+      refreshShell: vi.fn(),
+    } as unknown as HostClient;
+    await expect(
+      chooseHostProject(client, (register) => {
+        connectionId = "second";
+        return register(root);
+      }),
+    ).rejects.toMatchObject({ code: "RESYNC_REQUIRED" });
+    expect(workbench).not.toHaveBeenCalled();
+    await expect(chooseHostProject(client, (register) => register(root))).rejects.toMatchObject({
+      code: "RESYNC_REQUIRED",
+    });
+    expect(workbench).toHaveBeenCalledOnce();
+  });
+});
 
 it("coalesces identical workspace and context reads while preserving distinct targets", async () => {
   let release!: () => void;
@@ -55,6 +118,20 @@ it("coalesces identical workspace and context reads while preserving distinct ta
   expect(command).toHaveBeenCalledTimes(4);
 });
 
+function routeDesktopCommand(
+  desktop: Pick<PlatformServices, "command">,
+  host: ReturnType<typeof vi.fn>,
+  ready: () => boolean,
+) {
+  return desktopWindowCommand(
+    { writable: ready } as unknown as HostClient,
+    desktop as PlatformServices,
+    host as PlatformServices["command"],
+    () => "source",
+    () => {},
+  );
+}
+
 function setup(answer: (method: string, params: unknown) => unknown) {
   const calls: Array<[string, unknown]> = [];
   const client = {
@@ -65,6 +142,7 @@ function setup(answer: (method: string, params: unknown) => unknown) {
     },
   } as unknown as HostClient;
   const desktop = {
+    shell: { terminalProcess: async () => ({ ok: true, value: false }) },
     command: async () => ({
       ok: true,
       value: {
@@ -78,40 +156,133 @@ function setup(answer: (method: string, params: unknown) => unknown) {
 }
 
 describe("workbench routes", () => {
-  it("keeps native process controls with the desktop connection owner", async () => {
-    const client = {
-      writable: () => true,
-      workbench: async () => {
-        throw new Error("Native process reached the public Host manage route");
-      },
-    } as unknown as HostClient;
+  it("routes ordinary process reads to Host and queries the original submission", async () => {
+    const { routes, calls } = setup(() => ({ confirmed: false }));
+    await routes.call("manage", {
+      operation: "process",
+      projectId: "p",
+      threadId: "t",
+      id: "id",
+      guiOwned: false,
+    });
+    await routes.call("manage", {
+      operation: "processSubmission",
+      projectId: "p",
+      threadId: "t",
+      requestId: "original",
+    });
+    expect(calls).toEqual([
+      ["manage.read", { operation: "process", projectId: "p", threadId: "t", id: "id" }],
+      [
+        "desktop.command",
+        {
+          sourceId: "fixture",
+          command: "manage",
+          request: {
+            operation: "processSubmission",
+            projectId: "p",
+            threadId: "t",
+            requestId: "original",
+          },
+        },
+      ],
+    ]);
+  });
+
+  it("uses the native lease for marked terminals and confirmed IDs without replaying writes", async () => {
+    const id = "terminal";
+    const terminalProcess = vi.fn(async (request: Record<string, unknown>) => {
+      if (request.operation === "owns") return { ok: true, value: request.id === id };
+      if (request.operation === "processWrite") throw new Error("lost reply");
+      return { ok: true, value: { confirmed: false } };
+    });
+    const host = vi.fn();
     const routes = createWorkbenchRoutes(
-      client,
-      {} as PlatformServices,
+      { workbench: host } as unknown as HostClient,
+      { shell: { terminalProcess } } as unknown as PlatformServices,
       undefined,
       undefined,
-      () => "fixture",
-    )!;
-    for (const operation of [
-      "processStart",
+      () => "source",
+    );
+    const scope = { projectId: "project", threadId: "thread", requestId: crypto.randomUUID() };
+    await expect(
+      routes.call("manage", { ...scope, operation: "processSubmission", guiOwned: true }),
+    ).resolves.toEqual({ value: { confirmed: false } });
+    await expect(
+      routes.call("manage", { ...scope, operation: "processWrite", id, dataBase64: "YQ==" }),
+    ).rejects.toMatchObject({ submissionUnknown: true, requestId: scope.requestId });
+    expect(terminalProcess.mock.calls.map(([request]) => request.operation)).toEqual([
       "processSubmission",
-      "processOutput",
+      "owns",
       "processWrite",
-      "processResize",
-      "processTerminate",
-    ]) {
-      expect(
-        await routes.call("manage", {
-          operation,
-          projectId: "project",
-          threadId: "thread",
-          id: "process",
-          ...(operation === "processStart" || operation === "processSubmission"
-            ? { guiOwned: true }
-            : {}),
-        }),
-      ).toBeUndefined();
-    }
+    ]);
+    expect(host).not.toHaveBeenCalled();
+  });
+
+  it("reads service status for the active source and observes a stopped Host without waking it", async () => {
+    const status = {
+      connected: true,
+      canStop: false,
+      busy: true,
+      starting: 2,
+      providerUpdating: true,
+      projects: [],
+    };
+    const { routes, calls } = setup(() => status);
+    expect(await call({ workbench: routes } as PlatformServices, "serviceStatus", {})).toEqual(
+      status,
+    );
+    expect(calls).toEqual([
+      [
+        "desktop.command",
+        { sourceId: "fixture", command: "resources", request: { operation: "status" } },
+      ],
+    ]);
+    const start = vi.fn(),
+      retry = vi.fn();
+    const offline = createWorkbenchRoutes(
+      { writable: () => false, retry } as unknown as HostClient,
+      {
+        snapshot: async () => ({ serviceSummary: { state: "stopped", busy: false } }),
+        shell: { hostLifecycle: start },
+      } as unknown as PlatformServices,
+      undefined,
+      undefined,
+      () => undefined,
+    );
+    expect(await offline.call("serviceStatus", {})).toMatchObject({
+      value: { connected: false, canStop: false },
+    });
+    expect(start).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it("retains the original process request when an accepted receipt cannot be decoded", async () => {
+    const request = {
+      operation: "processStart" as const,
+      projectId: "p",
+      threadId: "t",
+      requestId: crypto.randomUUID(),
+      argv: ["fixture"],
+    };
+    const workbench = vi.fn(async (method, _payload, commandId) => ({
+      method,
+      commandId,
+      admissionState: "accepted",
+      submissionUnknown: false,
+      receipt: {},
+    }));
+    const routes = createWorkbenchRoutes(
+      { writable: () => true, workbench } as unknown as HostClient,
+      undefined,
+      undefined,
+      undefined,
+      () => "source",
+    );
+    await expect(
+      call({ workbench: routes } as PlatformServices, "manage", request),
+    ).rejects.toMatchObject({ submissionUnknown: true, requestId: request.requestId });
+    expect(workbench).toHaveBeenCalledTimes(1);
   });
 
   it("reads analytics through Host without importing desktop history", async () => {
@@ -171,7 +342,7 @@ describe("library routes without a desktop adapter", () => {
         title: "Inbox",
       }),
     ).toEqual(state);
-    expect(await routes.call("serviceStatus", {})).toBeUndefined();
+    expect(await routes.call("hostInstallation", { operation: "status" })).toBeUndefined();
     expect(commands).toHaveLength(1);
   });
 
@@ -884,9 +1055,11 @@ it.each([true, false])(
     } as unknown as HostClient;
     const desktop = native
       ? ({
-          command: async () => {
-            events.push("desktop");
-            return { ok: true, value: null };
+          shell: {
+            hostLifecycle: async () => {
+              events.push("desktop");
+              return { ok: true, value: null };
+            },
           },
         } as unknown as PlatformServices)
       : undefined;
@@ -997,6 +1170,10 @@ describe("library Host-only routing", () => {
   );
 
   it.each([
+    "connect",
+    "resources",
+    "projectless",
+    "prepareCreator",
     "chatgpt",
     "configure",
     "continue",
@@ -1039,23 +1216,152 @@ describe("library Host-only routing", () => {
       ok: false,
       error: { code: "CAPABILITY_UNAVAILABLE", message: "Host declined" },
     });
-    expect(host).toHaveBeenCalledOnce();
+    for (const code of ["FORBIDDEN", "methodNotFound"]) {
+      host.mockResolvedValueOnce({ ok: false, error: { code, message: "denied" } });
+      expect(await ready(name, {})).toMatchObject({ ok: false, error: { code } });
+    }
+    expect(host).toHaveBeenCalledTimes(3);
     expect(native).not.toHaveBeenCalled();
   });
 
-  it.each(["processStart", "pluginArchivePick", "pluginArchiveImport"])(
-    "keeps desktop-only manage.%s on native Main",
+  const original = "11111111-1111-4111-8111-111111111111";
+  it.each([
+    [
+      "resources",
+      { operation: "hooksSave", hooks: [], expectedRevision: "rev" },
+      {
+        path: "/hooks",
+        external: false,
+        revision: "new",
+        projects: [],
+        hooks: [
+          { name: "other", event: "PostToolUse", matcher: "*", argv: ["echo"], timeoutMs: 10 },
+        ],
+      },
+    ],
+    [
+      "resources",
+      { operation: "skillToggle", scope: "user", id: "skill", enabled: false, expectedRevision: 3 },
+      { revision: 3, warning: null },
+    ],
+    [
+      "resources",
+      { operation: "skillSave", scope: "user", id: "skill", content: "new", expectedRevision: 3 },
+      null,
+    ],
+    ["projectless", { operation: "prepare", requestId: original }, { projectId: "p" }],
+    ["projectless", { operation: "scratch" }, null],
+    [
+      "prepareCreator",
+      { projectId: "p", profile: { id: "custom", revision: "v1" } },
+      {
+        projectId: "other",
+        profile: { id: "custom", revision: "v1" },
+        skill: { id: "creator", name: "Creator", revision: "1", description: "" },
+        provenance: { upstream: "source", revision: "1", contentDigest: "a".repeat(64) },
+      },
+    ],
+  ] as const)(
+    "preserves an unconfirmed %s write after loss or an invalid receipt",
+    async (name, request, invalid) => {
+      const workbench = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("disconnected"))
+        .mockRejectedValueOnce(Object.assign(new Error("unknown"), { code: "SUBMISSION_UNKNOWN" }))
+        .mockResolvedValueOnce(invalid);
+      const publish = vi.fn();
+      const native = vi.fn();
+      const client = {
+        writable: () => true,
+        snapshot: () => ({ connection: "ready", identity: { connectionId: "original" } }),
+        workbench,
+      } as unknown as HostClient;
+      const host = hostDesktopCommand(client, hostCommandError, publish, () => "source");
+      const command = desktopWindowCommand(
+        client,
+        { command: native } as unknown as PlatformServices,
+        host,
+        () => "source",
+        vi.fn(),
+      );
+      const services = { command } as PlatformServices;
+      for (const count of [1, 2, 3]) {
+        await expect(call(services, name, request as never)).rejects.toMatchObject({
+          submissionUnknown: true,
+          ...(count === 3 && { code: "DESKTOP_RESPONSE_INVALID" }),
+          ...("requestId" in request && { requestId: original }),
+        });
+        expect(workbench).toHaveBeenCalledTimes(count);
+        expect(workbench).toHaveBeenLastCalledWith("desktop.command", {
+          command: name,
+          sourceId: "source",
+          request,
+        });
+      }
+      expect(native).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a late creator receipt on its original connection", async () => {
+    let connectionId = "original";
+    const workbench = vi.fn(async () => {
+      connectionId = "replacement";
+      return {};
+    });
+    const client = {
+      writable: () => true,
+      snapshot: () => ({ connection: "ready", identity: { connectionId } }),
+      workbench,
+    } as unknown as HostClient;
+    const result = await hostDesktopCommand(client, hostCommandError)("prepareCreator", {
+      projectId: "p",
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "RESYNC_REQUIRED", submissionUnknown: true },
+    });
+    expect(workbench).toHaveBeenCalledOnce();
+  });
+
+  it("can reread hook settings without publishing their project rows as the workbench shell", async () => {
+    const hooks = { path: "/hooks", external: false, revision: "v1", hooks: [], projects: [] };
+    const workbench = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("disconnected"))
+      .mockResolvedValue(hooks);
+    const publish = vi.fn();
+    const command = hostDesktopCommand(
+      {
+        writable: () => true,
+        snapshot: () => ({ connection: "ready", identity: { connectionId: "original" } }),
+        workbench,
+      } as unknown as HostClient,
+      hostCommandError,
+      publish,
+    );
+    const services = { command } as PlatformServices;
+    await expect(call(services, "resources", { operation: "hooks" })).rejects.toMatchObject({
+      code: "COMMAND_FAILED",
+    });
+    expect(await call(services, "resources", { operation: "hooks" })).toEqual(hooks);
+    expect(workbench).toHaveBeenCalledTimes(2);
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it.each(["processStart", "processSubmission"])(
+    "never falls back to generic Main IPC for manage.%s",
     async (operation) => {
       const native = vi.fn(async () => ({ ok: true as const, value: null }));
-      const host = vi.fn();
+      const host = vi.fn(async () => ({ ok: true, value: null }));
       const route = routeDesktopCommand(
         { command: native } as Pick<PlatformServices, "command">,
         host,
         () => true,
       );
       await route("manage", { operation });
-      expect(native).toHaveBeenCalledTimes(1);
-      expect(host).not.toHaveBeenCalled();
+      expect(host).toHaveBeenCalledTimes(1);
+      expect(native).not.toHaveBeenCalled();
     },
   );
 });

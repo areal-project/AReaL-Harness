@@ -25,7 +25,7 @@ Host 默认监听 `127.0.0.1`，`AREAL_HOST_WEBSOCKET=0` 可关闭。首次选�
 
 已认证 Unix 连接调用 `web.ticket`，参数为 `{origin,expectedGeneration,profile?}`。origin 必须精确等于 `areal-ui://app` 或本代 HTTP origin；可选 profile 只选择已提交来源的导航偏好。结果包含上述身份、调用方 origin、`ticket`、`expiresAt` 和可选 `preferredSourceId`。32 随机字节票据只保存摘要，有效 30 秒，单次使用，最多保留 64 张。每次重连重新取票。
 
-Electron 申请票据时只连接现有 Host。显式停止后，重新加载窗口或 Renderer 的重试无法启动后继 Host。桌面 Main 根据原停止回执和显式重连动作决定何时启动后继代际。
+Electron 申请票据时只连接现有 Host。Electron Main 持有其启动的 Host 的生命周期。关闭最后一个窗口时，同一 Host 和 Remote 连接继续工作。退出应用会停止这一代 Host 并断开 Remote。重新启动会创建新的 Host 代际并恢复已保存的设备授权。
 
 WS 只接受 `/host/socket`，拒绝 query，精确校验 Host authority 与单个 Origin。首帧为 `{version:1,id,method:"hello",params:{protocolVersions:[1],capabilities,ticket,expectedGeneration}}`。未协商时仅支持 `host.status`；加入 `gui-read-v1` 后返回协商能力、连接身份、方法与资源上限。Unix 的既有 hello 和未协商 Remote 客户端的方法、字段和限制保持原样。HTTP header 上限 8 KiB，升级、首帧和发送各限时 10 秒，连接最多 32 个，帧和消息最多 1 MiB。
 
@@ -197,7 +197,7 @@ GUI 的 `LaunchInputs.schedulePreparation` 显式选择 `managed` 或 `external`
 
 ## 停止回执与部分结算
 
-本机 Relay 纳入 `HostStopReceipt.localRelay` 的结算。该字段的 `state` 为 `acceptedPending`、`settlementIncomplete` 或 `completed`；后者要求服务关闭、受监督子进程退出及旧 Desktop 持锁进程退出。项目全部完成仍不足以结算尚未退出的 Relay。旧回执缺少此字段时保留原语义。
+本机 Relay 纳入 `HostStopReceipt.localRelay` 的结算。该字段的 `state` 为 `acceptedPending`、`settlementIncomplete` 或 `completed`；后者要求服务关闭、受监督子进程退出并释放 writer 锁。项目全部完成仍不足以结算尚未退出的 Relay。旧回执缺少此字段时保留原语义。
 
 Host 换代后，没有原子进程退出证明的未完成 Relay 目标保持 `settlementIncomplete`。新 Host 没有子进程句柄或观察到锁已释放，均不构成原请求成功结算；已经持久化的 `completed` 保留。
 
@@ -238,7 +238,8 @@ GUI 根目录中的 `<projectId>-pending.json` 与 `<projectId>-outcomes.json` �
 | 方法               | 请求 params                                                                   | result                                                                            |
 | ------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `gui.attachSource` | `{source:GuiSource}`                                                          | 当前连接的来源 guard。                                                            |
-| `gui.source` | `{source:GuiSource}` | `{sourceId,migrationId,source,bindings,credentials}` 或 null。只读查询精确来源的原导入别名及当前 GUI 登记。 |
+| `gui.registerSource` | `{requestId,expectedGeneration,source:GuiSource}` | 为新 profile 持久登记 `sourceId`。重试使用原请求 ID 和来源。 |
+| `gui.source` | `{source:GuiSource}` | `{sourceId,migrationId?,source,bindings,credentials}` 或 null。只读查询精确来源的原导入别名及当前 GUI 登记。 |
 | `gui.import`       | `{requestId,expectedGeneration,source:GuiSource}`                             | 来源迁移状态，包括 `migrationId`、待提交秘密与已完成导入回执。                    |
 | `gui.importStatus` | `{migrationId}`                                                               | 原迁移状态，不推进来源写入。                                                      |
 | `gui.importSecret` | `{requestId,expectedGeneration,migrationId,slot,sourceDigest,value}`          | 密钥库写入并读回核验后的回执。`slot` 必须来自原 manifest，秘密不进入操作日志。    |
@@ -254,11 +255,11 @@ GUI 根目录中的 `<projectId>-pending.json` 与 `<projectId>-outcomes.json` �
 
 每个 journal 范围（项目、工作台命令、任务）的待决与已结算记录合计上限 4096 条，满额拒绝新准入。超过 3072 条时，Host 在读取或写入快照时按结算时间从旧到新回收已结算回执，降到 2048 条；结算不满 24 小时、仍被待决记录引用，或作为 Goal 控制授权依据的 `goalCreate` 回执不回收。回收后的 `commandId` 重新提交会被当作新命令，因此客户端只应在 24 小时内用原 ID 恢复。
 
-导入先保存固定 manifest 和原字节备份，在原来源保护下安装根启动哨兵并发布来源；项目和凭据分别确认。每个项目仍核验旧服务清理证明和锁。旧版原停止回执在 `cleanupConfirmed:true` 时可能仍保存 `acceptedPending`；只有服务与 Store 两把锁均已独占，且回执版本、服务身份、owner 和代际精确匹配时，才沿原只读查询语义将其作为已完成清理证明，不改写旧回执。清理未确认、停止受理结果 UNKNOWN 或身份不符默认仍阻塞迁移；下述受限跨启动接管仅解除当前所有权交接，不结算旧停止结果。Host 为通过核验的项目安装 journal 哨兵并独立发布；受阻项目不能激活或访问 journal，包括复用的 CLI 登记，其余项目可继续使用。全部项目和凭据完成后才发布整体 committed marker，原导入操作在此之前保持 acceptedPending。已发布来源可使用原 migrationId 继续核对项目，不再要求已退出的来源连接；未完成凭据仍要求原单实例适配器。导入保留原 Store、scratch 路径和 `(profile,legacyProjectId)` 别名。原 registry 与非秘密备份保留。原导入回执中的 `retirement:"pending"` 记录导入提交时的事实，后续退役结果由独立接口查询。 Remote 身份还必须具有绑定不可变凭据条目的授权核验证据；旧未提交迁移中的 completed 写入回执本身不构成该证据。缺证时仅 Remote 保持 migrationPending，后台适配器用原 ID 和来源摘要核验，原写入回执保持不变。旧 committed 沿用原提交证明。
+导入先保存固定 manifest 和原字节备份，在原来源保护下安装根启动哨兵并发布来源；项目和凭据分别确认。Host 为通过核验的项目安装 journal 哨兵并独立发布；受阻项目不能激活或访问 journal，包括复用的 CLI 登记，其余项目可继续使用。全部项目和凭据完成后才发布整体 committed marker，原导入操作在此之前保持 acceptedPending。已发布来源可使用原 migrationId 继续核对项目，不再要求已退出的来源连接；未完成凭据仍要求原单实例适配器。导入保留原 Store、scratch 路径和 `(profile,legacyProjectId)` 别名。原 registry 与非秘密备份保留。原导入回执中的 `retirement:"pending"` 记录导入提交时的事实，后续退役结果由独立接口查询。 Remote 身份还必须具有绑定不可变凭据条目的授权核验证据；旧未提交迁移中的 completed 写入回执本身不构成该证据。缺证时仅 Remote 保持 migrationPending，后台适配器用原 ID 和来源摘要核验，原写入回执保持不变。旧 committed 沿用原提交证明。
 
-macOS 旧 GUI 的原服务若为 `stopped` 或 `unavailable`，且只有历史清理证明缺失，导入可使用受限的跨系统启动接管依据。Host 在原服务与 Store 双锁下核对当前内核 boot session、启动时间、原描述符精确身份及其 birth/mtime/ctime，并扫描原 Store 的完整文件与目录元数据。描述符和 Store 必须均未在本次系统启动内修改；路径、属主、原来源单实例保护与同 Store 服务映射须一致，重试重新核查。该策略限于可信旧 GUI/service-host 来源，依赖可信本机时钟和未被外部回滚的私有状态，不构成任意独立 app-server 或外部进程的清理证明。当前启动内故障、锁占用、来源变化或证据不完整仍阻塞。迁移回执的 `priorBootAdoptions` 独立保留原代际、描述符摘要、元数据清单摘要与 boot 依据，并参与提交摘要。它只允许原 Store 的新 owner 接管，不结算旧请求或外部副作用；旧 stop/cleanup 记录不改写，UNKNOWN 按原身份导入且不重发。没有该字段的旧提交保持原摘要语义。
+导入在启动、服务和 Store 锁下核对原来源保护、项目映射、规范化 Store 目录和原服务身份。确认旧 GUI 的 owner 后，锁释放即可交接。历史 `priorBootAdoptions` 条目继续参与原提交摘要。停止和提交结果仍按原请求 ID 核对。
 
-对于本 Host 的旧 Host 代次，`project.ensure` 也可在系统重启后取得独立的接管依据。它在项目服务的 `start.lock` 内独占两把现存 Store 锁，核对原描述符、同一 hostId、完整 Store 清单与当前内核 boot，并在启动前复核。新请求先持久记录 `priorBootAdoption` 和定时抑制，再沿现有项目服务启动路径交接；调用方即使本次请求恢复定时，也须在接管完成后另行明确恢复。此依据不进入 cleanup/stop 结算，不改写旧 UNKNOWN，未决 Host 生命周期请求仍阻止新激活。本策略依赖正常项目服务启动入口的锁约定；绕过项目服务直接启动独立 Core 的完整插入并退出不属于该接管证明，不能将此策略当作独立 Core 的资源清理证明。
+Host 或项目监督进程崩溃后，`project.ensure` 等待该项目的执行租约和 Store 写锁释放。其他项目可同时启动。启动方在 `start.lock` 内复核原服务身份，再启动后继。恢复保留用户显式暂停的调度意图。服务不可用或 owner 已换代时，冷读历史继续避开 SQLite WAL。
 
 `gui.source` 按规范化的完整 `GuiSource` 查询，返回已发布来源。可选 `migration` 包含整体 state 与尚未发布的 pendingProjects，旧 committed 来源等价于全部完成。同一 profile 对应多个已提交来源时返回 `sourceConflict`，不混合新登记的别名。查询不取得来源 guard，不启动导入，不读取凭据，也不创建目录。`bindings` 中保留导入时复用的 CLI 项目别名，并加入该 profile 的新 GUI 登记。新绑定的 scratch 路径为 `<coreHome>/<legacyProjectId>/scratch`。Host 重启后从原导入回执和现有项目登记重建结果。
 
@@ -295,7 +296,7 @@ macOS 退役预检读取原 vault entry 时禁止弹出 Keychain 交互；需要
 | `remote.gateway.control` | `{requestId,expectedGeneration,sourceId,request,assetRoot?}` | 沿用本机 `RemoteRequest` 与响应形状；配对二维码由 GUI Main 生成。 |
 | `remote.gateway.replace` | `{requestId,expectedGeneration,expectedRevision,sourceId,config}` | 沿用 `remote.replace` 的持久回执与 CAS 语义。 |
 
-本机 Relay 控制沿用 `relayServiceStartLocal`、`relayServiceStopLocal` 及 `relayUse`（含 `origin`）。原请求回执的 `completed` 证明配置意图已保存，不能单独证明监听就绪或子进程退出；实际阶段读取 `RemoteStatus.relayService.local`。`relayUse` 只选择已登记 profile，本机 profile 必须已由 Host 运行，外部 profile 仍要求 HTTPS。包内运行时不可用时报告启动失败，不查找系统 Node。旧 Store 只从已提交的迁移来源取得，核对原导入配置及源文件隔离标记，并持有旧 Desktop 单实例锁；原本机 Store 丢失时拒绝以空 Store 替代。
+本机 Relay 控制沿用 `relayServiceStartLocal`、`relayServiceStopLocal` 及 `relayUse`（含 `origin`）。原请求回执的 `completed` 证明配置意图已保存，不能单独证明监听就绪或子进程退出；实际阶段读取 `RemoteStatus.relayService.local`。`relayUse` 只选择已登记 profile，本机 profile 必须已由 Host 运行，外部 profile 仍要求 HTTPS。包内运行时不可用时报告启动失败，不查找系统 Node。Host 在 `writer.lock` 内核验原来源标记，持久占住原桌面、服务及管理写者的锁。完整数据库与接管回执在 `host/local-relay` 落盘后才启动 runner。缺少原库时阻止接管。
 
 本机 Relay 优先使用局域网接口的私有 IPv4 或 IPv6 地址，其次使用 VPN 接口的私有地址。虚拟机和容器网桥不作为配对入口。保存的地址失效后，重新开启内网连接并生成新邀请即可，已有设备身份和授权会保留。
 
@@ -380,7 +381,7 @@ journal 快照为 `{version:1,pending:object[],outcomes:object}`，保留条目�
 
 ## 固定凭据槽
 
-`credentialVault` 只服务已发布 GUI 来源。槽位为 `{kind:"providerCredential",sourceId,reference}`、`{kind:"subscriptionAccount",sourceId,providerId}` 、`{kind:"subscriptionTransport",sourceId}` 或 `{kind:"cloudAccount",sourceId}`。`reference` 使用原 `AREAL_CREDENTIAL_*` 名称。不同来源的同名引用独立。Cloud 槽把服务地址与 token 保存在同一修订中，设置页只接收地址和是否已配置；连接时 Host 校验目标与原凭据修订，再发布远端 lease。旧 `cloud.json` 的一次解密导入由 Main 原生适配器执行，Host 校验原字节摘要且不覆盖已初始化槽，原密文保留。Remote 身份仍归 `remote.read/replace`；通过 vault 访问 `remoteIdentity` 返回 `remoteStateRequired`。
+`credentialVault` 只服务已发布 GUI 来源。槽位为 `{kind:"providerCredential",sourceId,reference}`、`{kind:"subscriptionAccount",sourceId,providerId}` 、`{kind:"subscriptionTransport",sourceId}` 或 `{kind:"cloudAccount",sourceId}`。`reference` 使用原 `AREAL_CREDENTIAL_*` 名称。不同来源的同名引用独立。Cloud 槽把服务地址与 token 保存在同一修订中，设置页只接收地址和是否已配置；连接时 Host 校验目标与原凭据修订，再发布远端 lease。Vault 修订为零且 `cloud.json` 仍含密文时，Host 阻止 Cloud 配置读写。用户确认并归档原文件后可重新配置。Remote 身份仍归 `remote.read/replace`；通过 vault 访问 `remoteIdentity` 返回 `remoteStateRequired`。
 
 | 方法            | 请求 params                                                  | result                                                                                                          |
 | --------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
@@ -449,18 +450,6 @@ Host 离线时，`areal host status` 读取持久服务状态，标记 `live:fal
 
 Host 崩溃关闭它持有的生命期管道，既有 service-host、launcher、Core、Runtime 清理链仍是权威。后继等待清理证明与旧锁。上述保证仅适用于 Host-owned generation，不适用于 `legacyPending`。注销、关机与休眠不保证可达。安装包、launchd、systemd、真机验收均需独立证据。
 
-## 桌面构建交接
+## 桌面持有的 Host
 
-签名快照使用本机认证方法 `host.handoffWait {hostId,generation,snapshotId,strategy?}`。目标由本机发布记录解析。默认 `ifIdle`，桌面确认后可提交 `cancel`。`hello.backendIdentity` 标识运行代的后台完整内容。发布、空闲推进与就绪结算见[后台生命周期](../design/backend-lifecycle.md)。
-
-`areal host handoff advance --input '<JSON>' --deadline-ms 30000 --json` 在指定 Host home 内发现并认证当前代际。输入包含 `buildIdentity`，可选 `strategy`（`ifIdle` 或 `cancel`）、`allowDeferred`、已发布的 `source`、`reconcileOnly`、确认时的 `expectedTarget` 或显式重连的 `stoppedGeneration`。两个代际参数均包含 `hostId` 和 `generation`。总期限上限为 120 秒。每次命令输出一份 JSON。
-
-| `status` | 调用方动作 |
-| --- | --- |
-| `readyToAttach` | 核对 `hostId`、`generation`、`targetDigest`、`targetIdentity`，保留 `handoffId` 供实际附着后完成。 |
-| `deferredAttach` | 按 `kind`（`busy` 或 `unresolved`）和 `reason` 展示原因，只读附着到已发布且无待迁移凭据的旧来源。 |
-| `decision` | `activeTasks` 需要用户确认，随后以原 `expectedTarget` 和 `cancel` 调用。`offlineUnconfirmed` 需核对具体离线引用。 |
-| `reconcile` | 按原操作核对。`operation` 携带已知停止身份，`projects` 最多列 12 个子目标。受控更新可携带 `updateRequestId` 和 `stopRequestId`。 |
-| `error` | 根据 `code` 与 `message` 诊断身份冲突、版本、能力、锁、期限或启动错误。 |
-
-Electron 完成来源、工作台、原生浏览器和 Shell 附着后，通过 `areal host handoff complete --input '<JSON>' --json` 提交实际核验的 `hostId`、`generation` 和 `handoffId`。本机认证方法 `host.handoffComplete` 使用相同参数，在停止准入门内检查当前状态并提交接入证明。成功返回 `{}`，CLI 返回 `status:"completed"`。`inspect-offline` 与 `clear-offline` 分别检查和解除离线阻塞，后者接收用户确认的 `requestId`、`hostId`、`generation`。当前协议缺少原停止回执时保留 `admissionUnknown`，只允许核对原请求。
+Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` 启动子进程，独占生命周期管道的写端。Main 核对认证握手的 `appRunId`、PID 和代际。若独立 Host 正在运行，先按观察到的代际请求 `ifIdle`。忙碌时须确认后才能取消该代任务。窗口关闭保留后台，退出、覆盖重启和安装更新等待原代停止回执、进程退出及租约释放。Main 异常退出时管道 EOF 触发清理。

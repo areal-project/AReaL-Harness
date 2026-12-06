@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -224,7 +225,7 @@ const until = async (read, label, timeout = 90000) => {
   }
   throw new Error(`Timeout: ${label}`);
 };
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 const nativeFact = () =>
   app.evaluate(({ webContents }, origin) => {
     const c = webContents.getAllWebContents().find((c) => c.getURL().startsWith(origin));

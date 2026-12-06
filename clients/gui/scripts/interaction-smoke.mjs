@@ -1,3 +1,6 @@
+import { packagedJourneyIdentity } from "./verification-build.mjs";
+import { callHost } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
@@ -60,6 +63,11 @@ const binary = process.env.AREAL_GUI_EXECUTABLE
   ? resolve(dirname(process.env.AREAL_GUI_EXECUTABLE), "../Resources/areal-core/bin/areal")
   : process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 assert.ok(binary, "AREAL_CORE_BIN must point to the actual built Core");
+let firstFailure;
+const packageJourney = await packagedJourneyIdentity(
+  process.env.AREAL_GUI_EXECUTABLE,
+  runMode === "verify" ? "interactions" : `interactions/${runMode}`,
+);
 const scratch = await makeTempDir("areal-gui-");
 const workspace = join(scratch, "workspace");
 await mkdir(workspace);
@@ -356,14 +364,9 @@ const errors = [],
   visualEvidence = [];
 let manualReady = false;
 const button = (name) => page.getByRole("button", { name, exact: true });
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 async function call(name, params) {
-  const result = await page.evaluate(
-    async ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  if (!result.ok) throw Error(result.error.message);
-  return result.value;
+  return callHost(page, name, params);
 }
 async function until(predicate, label) {
   const end = Date.now() + 30000;
@@ -410,20 +413,12 @@ async function fullShot(name) {
   frames.push(name + ".png");
 }
 async function recordCoreIdentity() {
-  const instanceId = project(await state()).core.instanceId;
-  const descriptor = JSON.parse(
-    execFileSync(binary, ["service", "status", "--instance", instanceId, "--json"], {
-      env,
-      encoding: "utf8",
-      timeout: 20000,
-    }),
-  );
-  assert.equal(descriptor.serviceId, instanceId);
+  const descriptor = await readProjectService(binary, env, project(await state()));
   assert.equal(descriptor.workspace, workspace);
   assert.ok(descriptor.dataDir.startsWith(scratch + "/"), "Core data belongs to the isolated run");
   identities.push({
     surface: "Desktop GUI",
-    serviceId: instanceId,
+    serviceId: descriptor.serviceId,
     generation: descriptor.generation,
     pid: descriptor.pid,
     workspace: descriptor.workspace,
@@ -733,10 +728,9 @@ try {
     pid,
   );
   if (forcedProfile) {
-    assert.ok(
-      project(await state()).profiles.some(
-        (item) => item.id === "standard" && item.revision === "v1",
-      ),
+    await until(
+      (s) => project(s)?.profiles.some((item) => item.id === "standard" && item.revision === "v1"),
+      "fixture profile available",
     );
     await page.evaluate((id) => {
       const key = `areal-gui:draft:${id}:new`;
@@ -1118,6 +1112,7 @@ try {
     console.log("PASS:", checks);
   }
 } catch (error) {
+  firstFailure = error.message ?? String(error);
   errors.push(error.stack || String(error));
   await writeFile(join(scratch, "received.json"), JSON.stringify(received, null, 2));
   if (page)
@@ -1205,6 +1200,8 @@ try {
     JSON.stringify(
       {
         passed,
+        packageJourney,
+        firstFailure,
         mode: runMode,
         manualReady,
         manualExitReason,

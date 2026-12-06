@@ -295,6 +295,9 @@ fn walk(
         ["context", "reference_tokens"] => Some("limits.context_reference_tokens".into()),
         ["context", "observation_tokens"] => Some("limits.context_observation_tokens".into()),
         ["context", "recent_tokens"] => Some("limits.context_recent_tokens".into()),
+        ["context", "soft_trigger_tokens" | "soft_target_tokens"] => {
+            Some(format!("limits.context_{}", names[1]))
+        }
         ["context", "target_tokens"] => Some("limits.context_target_tokens".into()),
         ["context", "output_reserve_tokens"] => Some("limits.context_output_reserve_tokens".into()),
         _ => None,
@@ -441,6 +444,8 @@ fn walk(
                     | "context_window_bytes"
                     | "context_window_tokens"
                     | "context_target_tokens"
+                    | "context_soft_target_tokens"
+                    | "context_soft_trigger_tokens"
                     | "context_recent_tokens"
                     | "context_output_reserve_tokens"
                     | "context_recent_bytes"
@@ -488,7 +493,10 @@ fn walk(
             ]
             | ["logging", "filter"]
             | ["tools", "extensions_file"]
-            | ["permissions", "mode"]
+            | [
+                "permissions",
+                "mode" | "review_model" | "review_failure_policy"
+            ]
             | ["delegation", "inspection_permissions"]
             | ["storage", "session_catalog"]
     );
@@ -512,7 +520,7 @@ fn walk(
                 | "goal_recover_unknown_model_usage"
         ] | ["trajectory", "enabled"]
             | ["model", "responses_websocket"]
-            | ["model", "responses_prompt_cache"]
+            | ["model", "responses_prompt_cache" | "chat_prompt_cache"]
             | ["model", "summary_preserve_prefix"]
             | ["model", "summary_quoted_retry"]
     );

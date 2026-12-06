@@ -169,9 +169,40 @@ export default defineConfig({
           output: [{ pattern: "packages/browser-data/dist/**", base: "workspace" }],
         },
       },
+      "client-node-build": {
+        command: "pnpm run build",
+        cwd: "packages/client",
+        cache: {
+          input: [
+            { pattern: "packages/client/src/node/*.ts", base: "workspace" },
+            { pattern: "packages/client/scripts/build.mts", base: "workspace" },
+            { pattern: "packages/client/package.json", base: "workspace" },
+            { pattern: "pnpm-lock.yaml", base: "workspace" },
+          ],
+          output: [{ pattern: "packages/client/dist/node/**", base: "workspace" }],
+        },
+      },
+      "workbench-build": {
+        command: "pnpm run build",
+        cwd: "packages/workbench",
+        cache: {
+          input: [
+            { pattern: "packages/workbench/client/**/*.ts", base: "workspace" },
+            { pattern: "packages/workbench/package.json", base: "workspace" },
+            { pattern: "pnpm-lock.yaml", base: "workspace" },
+          ],
+          output: [{ pattern: "packages/workbench/dist/**", base: "workspace" }],
+        },
+      },
       "desktop-build": {
         command: 'node -e ""',
-        dependsOn: ["browser-automation-build", "browser-data-build", "snapshots-build"],
+        dependsOn: [
+          "client-node-build",
+          "workbench-build",
+          "browser-automation-build",
+          "browser-data-build",
+          "snapshots-build",
+        ],
         cache: false,
       },
       "snapshots-build": {
@@ -244,7 +275,7 @@ export default defineConfig({
         command: [
           "pnpm --filter @areal/gui-renderer typecheck",
           "pnpm --filter @areal/gui-renderer exec tsc --ignoreConfig --project ../app/tsconfig.json",
-          "pnpm --filter @areal/gui-renderer exec tsc --ignoreConfig --allowJs --checkJs --noEmit --skipLibCheck --target ES2022 --module NodeNext ../packages/workbench/client/desktop-contract.cjs",
+          "pnpm --filter @areal/gui-renderer exec tsc --ignoreConfig --allowJs --checkJs --noEmit --skipLibCheck --target ES2022 --module NodeNext ../packages/workbench/client/desktop-contract.ts",
         ],
         dependsOn: ["ui-build", "snapshots-build"],
         cache: false,

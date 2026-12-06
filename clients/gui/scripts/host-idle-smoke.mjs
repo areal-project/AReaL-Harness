@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
-import { HostClient } from "../packages/client/node/host-client.cjs";
+import { HostClient } from "@areal/client/node";
 
 const execute = promisify(execFile);
 const binary = resolve(process.env.AREAL_CORE_BIN || "../../target/debug/areal");

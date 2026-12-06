@@ -1,13 +1,8 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const {
-  validateCommand,
-  commandSemantics,
-} = require("../packages/workbench/client/desktop-contract.cjs");
-const {
-  validateManagementResponse,
-} = require("../packages/workbench/client/desktop-contract/management.cjs");
+const { validateCommand, commandSemantics } = require("@areal/workbench/desktop-contract");
+const { validateManagementResponse } = require("@areal/workbench/desktop-contract/management");
 const snapshot = {
   revision: 0,
   scope: { kind: "user" },

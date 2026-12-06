@@ -114,6 +114,20 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
 {
+    serve_with_grace(read, write, host, stop, Duration::ZERO).await
+}
+
+pub async fn serve_with_grace<R, W>(
+    read: R,
+    write: W,
+    host: Arc<RuntimeHost>,
+    stop: CancellationToken,
+    signal_grace: Duration,
+) -> Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let mut cleanup_report = match std::env::var("AREAL_RUNTIME_CLEANUP_FD") {
         Ok(value) => {
             use std::os::fd::FromRawFd;
@@ -144,14 +158,15 @@ where
     };
     let runtime = host.supervisor();
     let (responses, mut outgoing) = mpsc::channel::<Value>(64);
-    let writer_stop = stop.clone();
+    let transport_abort = CancellationToken::new();
+    let writer_abort = transport_abort.clone();
     let mut writer = tokio::spawn(async move {
         let mut write = write;
         while let Some(response) = outgoing.recv().await {
             let mut bytes = serde_json::to_vec(&response).expect("serializable response");
             bytes.push(b'\n');
             if write.write_all(&bytes).await.is_err() || write.flush().await.is_err() {
-                writer_stop.cancel();
+                writer_abort.cancel();
                 return Err(Error::new(
                     ErrorCode::Unavailable,
                     "Runtime output transport closed",
@@ -166,10 +181,25 @@ where
     let mut frames = FramedRead::new(read, LinesCodec::new_with_max_length(MAX_FRAME_BYTES));
     let mut initialized = false;
     let mut close_id = None;
+    let mut draining_deadline: Option<tokio::time::Instant> = None;
     loop {
         let frame = tokio::select! {
             biased;
-            _ = stop.cancelled() => break,
+            _ = transport_abort.cancelled() => break,
+            _ = async {
+                match draining_deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending().await,
+                }
+            } => break,
+            _ = stop.cancelled(), if draining_deadline.is_none() => {
+                if !initialized || signal_grace.is_zero() {
+                    break;
+                }
+                // 广播 SIGTERM 下为已握手连接保留宽限期，让 Core 通过 connection.close 有序收尾。
+                draining_deadline = Some(tokio::time::Instant::now() + signal_grace);
+                continue;
+            }
             frame = frames.next() => frame,
         };
         let Some(frame) = frame else {
@@ -187,7 +217,7 @@ where
                             "frame exceeds limit or transport failed",
                         )),
                     ),
-                    &stop,
+                    &transport_abort,
                 );
                 break;
             }
@@ -204,7 +234,7 @@ where
                             "expected id, method and object params",
                         )),
                     ),
-                    &stop,
+                    &transport_abort,
                 );
                 continue;
             }
@@ -225,7 +255,7 @@ where
                         "invalid request id or params",
                     )),
                 ),
-                &stop,
+                &transport_abort,
             );
             continue;
         }
@@ -248,7 +278,7 @@ where
                     }
                 })
             };
-            send(&responses, response(request.id, result), &stop);
+            send(&responses, response(request.id, result), &transport_abort);
             continue;
         }
         if !initialized {
@@ -261,7 +291,7 @@ where
                         "connection.open is required",
                     )),
                 ),
-                &stop,
+                &transport_abort,
             );
             continue;
         }
@@ -276,21 +306,39 @@ where
                         "request id is already in flight",
                     )),
                 ),
-                &stop,
+                &transport_abort,
             );
             continue;
         }
         if request.method == "connection.close" {
             if let Err(error) = parse::<Empty>(request.params) {
-                send(&responses, response(request.id, Err(error)), &stop);
+                send(
+                    &responses,
+                    response(request.id, Err(error)),
+                    &transport_abort,
+                );
                 continue;
             }
             close_id = Some(request.id);
             break;
         }
+        if draining_deadline.is_some() && is_work_creating_method(&request.method) {
+            send(
+                &responses,
+                response(
+                    request.id,
+                    Err(Error::new(
+                        ErrorCode::Unavailable,
+                        "Runtime is shutting down",
+                    )),
+                ),
+                &transport_abort,
+            );
+            continue;
+        }
         // 控制与查询不占长等待许可，避免 process.wait 洪水阻止撤销。
         if let Some(result) = immediate(&runtime, &request.method, request.params.clone()) {
-            send(&responses, response(request.id, result), &stop);
+            send(&responses, response(request.id, result), &transport_abort);
             continue;
         }
         let permit = match permits.clone().try_acquire_owned() {
@@ -305,7 +353,7 @@ where
                             "too many pending Runtime requests",
                         )),
                     ),
-                    &stop,
+                    &transport_abort,
                 );
                 continue;
             }
@@ -314,11 +362,11 @@ where
         let pending = in_flight.clone();
         let runtime = runtime.clone();
         let responses = responses.clone();
-        let stop = stop.clone();
+        let transport_abort = transport_abort.clone();
         requests.spawn(async move {
             let _permit = permit;
             let result = dispatch(runtime, &request.method, request.params).await;
-            send(&responses, response(request.id, result), &stop);
+            send(&responses, response(request.id, result), &transport_abort);
             pending.lock().unwrap().remove(&key);
         });
     }
@@ -338,7 +386,7 @@ where
         send(
             &responses,
             response(id, cleanup.clone().map(|_| json!({"closed":true}))),
-            &stop,
+            &transport_abort,
         );
     }
     drop(responses);
@@ -355,6 +403,16 @@ where
     };
     cleanup?;
     output
+}
+fn is_work_creating_method(method: &str) -> bool {
+    matches!(
+        method,
+        "scope.create"
+            | "scope.createParticipant"
+            | "process.start"
+            | "process.startQueued"
+            | "fs.execute"
+    )
 }
 fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T> {
     serde_json::from_value(params).map_err(|_| {

@@ -9,10 +9,38 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub async fn run_when_available(options: crate::RunOptions) -> Result<crate::HostExit> {
-    tokio::task::LocalSet::new()
-        .run_until(crate::server::run_local_mode(options, false, true))
-        .await
+/// 等待原代释放 host.lock（凭据助手也持有此锁），只认可原代干净退出或已持锁的后继。
+pub async fn wait_released(home: &Path, generation: uuid::Uuid) -> Result<()> {
+    let expected = generation.to_string();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(14);
+    let lease = storage::open_private(&home.join("host.lock"), false)?;
+    loop {
+        match lease.try_lock_exclusive() {
+            Ok(()) => {
+                let run: ServiceRun = storage::read(&home.join("host/service-run.json"))?;
+                ensure!(
+                    run.last_clean_exit_generation.as_deref() == Some(&expected),
+                    "original Host clean exit is unconfirmed"
+                );
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if let Some(next) =
+                    storage::read_optional::<crate::HostIdentity>(&home.join("host/host.json"))?
+                    && next.generation != expected
+                {
+                    // 后继只能在持有独占锁后发布发现文件，调用方已经观察到原进程退出。
+                    return Ok(());
+                }
+                ensure!(
+                    tokio::time::Instant::now() < deadline,
+                    "original Host lease is still held"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 pub(crate) fn exec_host(exe: &Path, home: &Path, managed: bool) -> std::io::Error {

@@ -304,10 +304,6 @@ it("writes the file-opening preference once through Host and returns the selecte
     {
       snapshot: async () => ({ projects: [] }),
       onState: () => () => {},
-      chooseProject: async () => null,
-      command: async () => {
-        throw new Error("Unexpected desktop mutation");
-      },
       theme: async () => ({ dark: false, id: "light" }),
       onTheme: () => () => {},
       preview: async () => {
@@ -402,7 +398,7 @@ it("reads queued attachment bytes from the original Host project in bounded chun
 
 it("registers a browser-selected project through Host and refreshes the Shell", async () => {
   const wire = transport();
-  const register = vi.fn().mockResolvedValue({ projectId: "browser-project" });
+  const register = vi.fn().mockResolvedValue({ projectId: "0123456789abcdef01234567" });
   const services = createHostReadServices(
     undefined,
     options(async (lifecycle) => {
@@ -420,11 +416,11 @@ it("registers a browser-selected project through Host and refreshes the Shell", 
     expect(await services.chooseProject(async () => null)).toBeNull();
     expect(register).not.toHaveBeenCalled();
     expect(await services.chooseProject((registerPath) => registerPath("/fixture/workspace"))).toBe(
-      "browser-project",
+      "0123456789abcdef01234567",
     );
     expect(register).toHaveBeenCalledWith(
       "worktree.project.add",
-      { root: "/fixture/workspace" },
+      { root: "/fixture/workspace", sourceId: "source" },
       null,
       undefined,
     );
@@ -1711,7 +1707,10 @@ describe("Host renderer read authority", () => {
       const base = await wire.factory(lifecycle);
       return {
         ...base,
-        identity: { ...base.identity, writeMethods: ["tasks.read", "desktop.command"] },
+        identity: {
+          ...base.identity,
+          writeMethods: ["tasks.read", "manage.read", "desktop.command"],
+        },
         transport: {
           ...base.transport,
           async request(method, params, context) {
@@ -1727,6 +1726,7 @@ describe("Host renderer read authority", () => {
           },
           async write(method, params) {
             reads.push({ method, params });
+            if (method === "manage.read") return { data: [] };
             if (method === "tasks.read")
               return { data: [taskRow], errors: [], owners: [], hasMore: false };
             throw new Error(`Unexpected ${method}`);
@@ -1806,10 +1806,15 @@ describe("Host renderer read authority", () => {
       });
       await vi.waitFor(() => expect(changed).toEqual(["alias"]));
       expect(reads.filter((read) => read.method === "tasks.read")).toHaveLength(2);
-      // 只有登记为桌面专属的操作（系统文件框选插件包等）仍走桌面通道。
+      // 普通进程列表和任务目录共用 Host。
       await expect(
-        services.command("manage", { projectId: "alias", operation: "pluginArchivePick" } as never),
-      ).rejects.toThrow("Native write invoked");
+        call(services, "manage", {
+          projectId: "alias",
+          threadId: "thread",
+          operation: "processes",
+        }),
+      ).resolves.toEqual({ data: [] });
+      expect(reads.at(-1)?.method).toBe("manage.read");
     } finally {
       page.dispatchEvent(new Event("pagehide"));
       vi.unstubAllGlobals();
@@ -3186,9 +3191,85 @@ it("uses the native attachment identity and Host state as the execution authorit
     scheduling: { suppressed: false },
   });
 });
+it.each(["warmup failure", "changed connection", "invalid receipt"])(
+  "settles only the original projectless preparation on %s",
+  async (scenario) => {
+    const closed = { ...project, state: "stopped", serviceGeneration: undefined };
+    const wire = transport(observation, undefined, {
+      projects: [closed],
+      navigation: [navigation],
+    });
+    const request =
+      scenario === "warmup failure"
+        ? { operation: "scratch" as const }
+        : { operation: "prepare" as const, requestId: crypto.randomUUID() };
+    const receipt = { projectId: "alias", cwd: "/canonical" };
+    let connections = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const write = vi.fn(async (method, params) => {
+      if (method === "project.activate") throw new Error("prewarm failed");
+      expect(params).toEqual({ sourceId: "source", command: "projectless", request });
+      await gate;
+      return scenario === "invalid receipt" ? { projectId: "alias" } : receipt;
+    });
+    const services = createHostReadServices(
+      undefined,
+      options(async (lifecycle) => {
+        const base = await wire.factory(lifecycle);
+        const connectionId = connections++ === 0 ? connection.connectionId : "replacement";
+        return {
+          identity: {
+            ...base.identity,
+            connectionId,
+            writeMethods: ["desktop.command", "project.activate"],
+          },
+          transport: {
+            ...base.transport,
+            write,
+            async request(method, params, context) {
+              const value = await base.transport.request(method, params, context);
+              return method === "shell.subscribe" && value && typeof value === "object"
+                ? { ...value, connectionId }
+                : value;
+            },
+          },
+        };
+      }),
+    );
+    try {
+      await until(services);
+      const prepared = call(services, "projectless", request);
+      await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+      if (scenario === "changed connection") await services.workbench!.call("connectService", {});
+      release();
+      if (scenario === "invalid receipt") {
+        await expect(prepared).rejects.toMatchObject({
+          code: "DESKTOP_RESPONSE_INVALID",
+          submissionUnknown: true,
+          requestId: request.requestId,
+        });
+      } else {
+        await expect(prepared).resolves.toEqual(receipt);
+      }
+      expect(write.mock.calls.map(([method]) => method)).toEqual(
+        scenario === "warmup failure"
+          ? ["desktop.command", "project.activate"]
+          : ["desktop.command"],
+      );
+    } finally {
+      release();
+      disposeHostReadServices(services);
+    }
+  },
+);
+
 it.each([false, true])(
   "connects a foreground project through native Host (resume=%s)",
   async (resumeScheduling) => {
+    let generation = "core-gen";
     let blockedAttempts = 2;
     const page = new EventTarget();
     vi.stubGlobal("window", page);
@@ -3213,7 +3294,7 @@ it.each([false, true])(
                     {
                       ...project,
                       state: phase,
-                      serviceGeneration: phase === "ready" ? "core-gen" : undefined,
+                      serviceGeneration: phase === "ready" ? generation : undefined,
                     },
                   ],
                   navigation: [navigation],
@@ -3274,12 +3355,136 @@ it.each([false, true])(
             ]
           : [{ params: {}, context: { projectId: "canonical" } }],
       );
+      generation = "replacement";
+      await expect(call(services, "connect", connectRequest)).rejects.toMatchObject({
+        code: "RESYNC_REQUIRED",
+      });
+      await expect(
+        call(services, "connect", { projectId: "another", resumeScheduling: true }),
+      ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", submissionUnknown: false });
+      expect(activated).toHaveLength(2);
     } finally {
       page.dispatchEvent(new Event("pagehide"));
       vi.unstubAllGlobals();
     }
   },
 );
+
+it("settles connect with resumeScheduling after explicitlyStopped only when shell refresh reveals a newly adopted ready generation", async () => {
+  const page = new EventTarget();
+  vi.stubGlobal("window", page);
+  let phase: ShellProject["state"] = "stopped";
+  let serviceGeneration: string | undefined;
+  let adoptOnConnect: false | "resume" | "plain" = false;
+  let failRefresh = false;
+  const wire = transport();
+  const factory: NonNullable<HostClientOptions["transport"]> = async (lifecycle) => {
+    const base = await wire.factory(lifecycle);
+    return {
+      ...base,
+      identity: { ...base.identity, writeMethods: ["project.activate", "desktop.command"] },
+      transport: {
+        ...base.transport,
+        async request(method, params, context) {
+          if (method === "shell.subscribe") {
+            if (failRefresh) throw new Error("refresh failed");
+            return {
+              ...identity,
+              subscriptionId: "shell",
+              sequence: 0,
+              snapshot: {
+                projects: [
+                  {
+                    ...project,
+                    state: phase,
+                    serviceGeneration,
+                    scheduleActivationSuppressed: true,
+                  },
+                ],
+                navigation: [navigation],
+              },
+            };
+          }
+          return base.transport.request(method, params, context);
+        },
+        async write(method, params) {
+          if (method === "project.activate") {
+            expect(params).toEqual({});
+          } else {
+            expect(method).toBe("desktop.command");
+            expect(params).toEqual({
+              sourceId: "source",
+              command: "connect",
+              request: { projectId: "alias", resumeScheduling: true },
+            });
+          }
+          if (adoptOnConnect) {
+            phase = "ready";
+            serviceGeneration = adoptOnConnect === "plain" ? "adopted-plain-gen" : "adopted-gen";
+          }
+          return {
+            projectId: "canonical",
+            activationId: adoptOnConnect ? "act-adopted" : "act-stopped",
+            state: "blocked",
+            reason: "explicitlyStopped",
+          };
+        },
+      },
+    };
+  };
+  const services = createHostReadServices(undefined, options(factory));
+  try {
+    await until(services);
+    await expect(
+      services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
+    ).rejects.toMatchObject({
+      code: "ACTIVATION_BLOCKED",
+      activationReason: "explicitlyStopped",
+    });
+
+    adoptOnConnect = "resume";
+    failRefresh = true;
+    await expect(
+      services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
+    ).rejects.toMatchObject({
+      code: "ACTIVATION_BLOCKED",
+      activationReason: "explicitlyStopped",
+    });
+
+    failRefresh = false;
+    await expect(
+      services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
+    ).resolves.toEqual({ routed: true });
+    expect((await services.snapshot()).projects[0]).toMatchObject({
+      id: "alias",
+      core: { serviceGeneration: "adopted-gen" },
+      scheduling: { suppressed: true },
+      state: { hostState: "ready" },
+    });
+
+    await expect(
+      services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
+    ).rejects.toMatchObject({
+      code: "ACTIVATION_BLOCKED",
+      activationReason: "explicitlyStopped",
+    });
+
+    adoptOnConnect = "plain";
+    await expect(services.writes!.route("connect", { projectId: "alias" })).resolves.toEqual({
+      routed: true,
+    });
+    expect((await services.snapshot()).projects[0]).toMatchObject({
+      id: "alias",
+      core: { serviceGeneration: "adopted-plain-gen" },
+      scheduling: { suppressed: true },
+      state: { hostState: "ready" },
+    });
+  } finally {
+    page.dispatchEvent(new Event("pagehide"));
+    disposeHostReadServices(services);
+    vi.unstubAllGlobals();
+  }
+});
 
 it("browser Host services apply explicit light/dark theme choices and react to system changes", async () => {
   let systemDark = false;

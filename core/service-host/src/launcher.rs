@@ -282,7 +282,65 @@ impl Args {
         }
         out
     }
+
+    fn runtime_args(&self, workspace: &Path, scratch: &Path, helper: &Path) -> Vec<OsString> {
+        let mut out = vec![
+            "--workspace".into(),
+            workspace.as_os_str().to_owned(),
+            "--scratch".into(),
+            scratch.as_os_str().to_owned(),
+            "--file-helper".into(),
+            helper.as_os_str().to_owned(),
+            "--wall-time-ms".into(),
+            self.command_timeout_ms
+                .max(self.desktop_process_timeout_ms.unwrap_or(0))
+                .to_string()
+                .into(),
+            "--output-bytes".into(),
+            self.command_output_bytes.to_string().into(),
+            "--max-processes".into(),
+            self.runtime_max_processes.to_string().into(),
+            "--max-scopes".into(),
+            self.runtime_max_scopes.to_string().into(),
+            "--max-operations".into(),
+            self.runtime_max_operations.to_string().into(),
+            "--output-window-bytes".into(),
+            self.command_output_bytes
+                .min(8 * 1024 * 1024)
+                .to_string()
+                .into(),
+            "--sandbox-profile".into(),
+            self.sandbox_profile.clone().into(),
+            "--signal-grace-ms".into(),
+            RUNTIME_SIGNAL_GRACE_MS.into(),
+        ];
+        if let Some(bytes) = self.runtime_output_bytes {
+            out.extend(["--cumulative-output-bytes".into(), bytes.to_string().into()]);
+        }
+        for path in &self.task_credential_command {
+            out.extend([
+                "--task-credential-command".into(),
+                path.as_os_str().to_owned(),
+            ]);
+        }
+        for path in &self.read_only_path {
+            out.extend(["--read-only-path".into(), path.as_os_str().to_owned()]);
+        }
+        for (flag, enabled) in [
+            ("--allow-network", self.allow_network),
+            ("--allow-concurrent-writes", self.allow_concurrent_writes),
+            ("--allow-write", self.allow_write),
+        ] {
+            if enabled {
+                out.push(flag.into());
+            }
+        }
+        out
+    }
 }
+
+// 广播 SIGTERM 下覆盖 Core 完整 15s 退出预算（含 MCP 逐项关闭），并保持低于 launcher 对 Runtime 的 20s 回收时限。
+const RUNTIME_SIGNAL_GRACE_MS: &str = "16000";
 
 fn push_option(
     command: &mut tokio::process::Command,
@@ -515,6 +573,31 @@ async fn finish(child: &mut Child, seconds: u64, terminate: bool) -> Settlement 
     }
 }
 
+async fn finish_runtime(child: &mut Child, leased: bool) -> Settlement {
+    if !leased {
+        return finish(child, 20, false).await;
+    }
+    let mut requested_signals = Vec::new();
+    let status = match tokio::time::timeout(Duration::from_secs(20), child.wait()).await {
+        Ok(status) => status,
+        Err(_) => {
+            // 超时不能用强杀释放执行租约，先恢复可能暂停的 Runtime，让它完成工具清理。
+            if let Some(pid) = child.id() {
+                for signal in [libc::SIGCONT, libc::SIGTERM] {
+                    if unsafe { libc::kill(pid as i32, signal) } == 0 {
+                        requested_signals.push(signal);
+                    }
+                }
+            }
+            child.wait().await
+        }
+    };
+    Settlement {
+        status: status.ok(),
+        requested_signals,
+    }
+}
+
 struct Terminal(Option<libc::termios>, bool, Option<libc::pid_t>);
 
 impl Terminal {
@@ -671,7 +754,7 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         Args::try_parse_from(std::iter::once(OsString::from("areal launcher")).chain(args))?;
     args.validate()?;
     if let Some(fd) = args.lease_fd {
-        // 宿主持有锁；launcher 继承一份，但其子进程不得继续继承。
+        // 仅显式传给受管 Runtime，其他子进程不继承实例锁。
         ensure!(
             unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } >= 0,
             "invalid service lease fd"
@@ -807,56 +890,25 @@ async fn launch(
         }
     };
     // macOS 与 Core/TUI 使用相同受信中转和真实 wait 回执；桥自身终止不能归到 Runtime。
-    let mut runtime_command = TrustedCommand::supervised(&runtime, &[cleanup_fd])?;
-    runtime_command
-        .arg("--workspace")
-        .arg(workspace)
-        .arg("--scratch")
-        .arg(&scratch)
-        .arg("--file-helper")
-        .arg(&helper)
-        .args([
-            "--wall-time-ms",
-            &args
-                .command_timeout_ms
-                .max(args.desktop_process_timeout_ms.unwrap_or(0))
-                .to_string(),
-        ])
-        .args(["--output-bytes", &args.command_output_bytes.to_string()])
-        .args(["--max-processes", &args.runtime_max_processes.to_string()])
-        .args(["--max-scopes", &args.runtime_max_scopes.to_string()])
-        .args(["--max-operations", &args.runtime_max_operations.to_string()])
-        .args([
-            "--output-window-bytes",
-            &args.command_output_bytes.min(8 * 1024 * 1024).to_string(),
-        ])
-        .args(["--sandbox-profile", &args.sandbox_profile]);
-    push_option(
-        &mut runtime_command,
-        "--cumulative-output-bytes",
-        args.runtime_output_bytes.map(|v| v.to_string()),
-    );
-    for path in &args.task_credential_command {
-        runtime_command.arg("--task-credential-command").arg(path);
-    }
-    for path in &args.read_only_path {
-        runtime_command.arg("--read-only-path").arg(path);
-    }
-    for (flag, enabled) in [
-        ("--allow-network", args.allow_network),
-        ("--allow-concurrent-writes", args.allow_concurrent_writes),
-        ("--allow-write", args.allow_write),
-    ] {
-        if enabled {
-            runtime_command.arg(flag);
-        }
-    }
+    let mut inherited = vec![cleanup_fd];
+    inherited.extend(args.lease_fd);
+    let mut runtime_command = if args.lease_fd.is_some() {
+        TrustedCommand::supervised_runtime(&runtime, &inherited)?
+    } else {
+        TrustedCommand::supervised(&runtime, &inherited)?
+    };
+    runtime_command.args(args.runtime_args(workspace, &scratch, &helper));
     runtime_env(
         &mut runtime_command,
         !args.task_credential_command.is_empty(),
         args.allow_network,
         args.sandbox_profile == "full-access",
     );
+    if let Some(fd) = args.lease_fd {
+        runtime_command
+            .arg("--service-lease-fd")
+            .arg(fd.to_string());
+    }
     runtime_command.env("AREAL_RUNTIME_CLEANUP_FD", cleanup_fd.to_string());
     runtime_command
         .stdin(Stdio::from(request_read))
@@ -944,7 +996,7 @@ async fn launch(
             )
             .await;
             let core_status = finish(&mut core_child, 15, true).await;
-            let runtime_status = finish(&mut runtime_child, 20, false).await;
+            let runtime_status = finish_runtime(&mut runtime_child, args.lease_fd.is_some()).await;
             drop(keepalive);
             if let Some(path) = &args.ready_file {
                 let _ = fs::remove_file(path);
@@ -988,7 +1040,7 @@ async fn launch(
             Ok(())
         }
         Err(error) => {
-            let _ = finish(&mut runtime_child, 20, false).await;
+            let _ = finish_runtime(&mut runtime_child, args.lease_fd.is_some()).await;
             Err(error).context("start Core")
         }
     }
@@ -1401,5 +1453,31 @@ mod tests {
         );
         assert_eq!(&tail, b"stopped\n");
         writer.close();
+    }
+
+    #[test]
+    fn runtime_args_configure_signal_grace_within_core_shutdown_budget() {
+        let mut args = Args::try_parse_from(["areal launcher", "--workspace", "/tmp"]).unwrap();
+        args.validate().unwrap();
+        let runtime_args: Vec<_> = args
+            .runtime_args(
+                Path::new("/workspace"),
+                Path::new("/scratch"),
+                Path::new("/bin/areal-runtime-fs"),
+            )
+            .into_iter()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect();
+        let flag_index = runtime_args
+            .iter()
+            .position(|arg| arg == "--signal-grace-ms")
+            .expect("launcher must pass --signal-grace-ms to areal-runtime");
+        let grace_ms: u64 = runtime_args
+            .get(flag_index + 1)
+            .expect("missing --signal-grace-ms value")
+            .parse()
+            .unwrap();
+        assert_eq!(grace_ms, 16_000);
+        assert!(grace_ms > 15_000 && grace_ms < 20_000);
     }
 }

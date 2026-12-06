@@ -241,7 +241,7 @@ async function provenance() {
     "scripts/browser-task-benchmark-catalog.mjs",
     "scripts/browser-task-benchmark-driver.mjs",
     "scripts/automation-core-smoke.mjs",
-    "packages/browser-automation/src/host-tool.cjs",
+    "packages/browser-automation/dist/host-tool.cjs",
     "app/src/core/service-client.cjs",
     "../../core/host/src/workbench_frontend.rs",
     "app/src/core/preview-native/native-targets.cjs",

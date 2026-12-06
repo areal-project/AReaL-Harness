@@ -5,9 +5,7 @@ import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.j
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionButton } from "../components/ui/action-button.js";
 import { Button } from "../components/ui/button.js";
-import { SettingsSwitch } from "./SettingsPageParts.js";
 import { SpaceReclamation } from "./SpaceReclamation.js";
-import { HostServiceSettings } from "./HostServiceSettings.js";
 import { CreationRecoverySettings } from "./CreationRecoverySettings.js";
 import type { Action, CommandResponse, Snapshot } from "../services.js";
 
@@ -16,7 +14,6 @@ type Status = CommandResponse<"serviceStatus">;
 export function ServiceStatusSettings({
   connected,
   runningState,
-  recovery,
   backendStatus,
   host,
   action,
@@ -30,7 +27,6 @@ export function ServiceStatusSettings({
   runningState?: "running" | "stopped" | "unknown";
   action: Action;
   onConnect: () => Promise<void>;
-  recovery?: NonNullable<Snapshot["lifecycle"]>["recovery"];
   onTask?: (projectId: string, taskId: string) => void;
   onOpen?: (projectId: string, threadId: string, panel?: string) => void;
 }) {
@@ -39,8 +35,7 @@ export function ServiceStatusSettings({
   const [reading, setReading] = useState(false),
     [busy, setBusy] = useState(false);
   const [readError, setReadError] = useState<string | UiMessage>(""),
-    [actionError, setActionError] = useState(""),
-    [notice, setNotice] = useState<string | UiMessage>("");
+    [actionError, setActionError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false),
     [exportNotice, setExportNotice] = useState<string | UiMessage>(""),
@@ -49,7 +44,12 @@ export function ServiceStatusSettings({
     locked = useRef(false),
     inflight = useRef<Promise<void> | null>(null);
   const read = useCallback(() => {
-    if (!connected) return Promise.resolve();
+    if (!connected) {
+      setStatus(null);
+      setReadError("");
+      setReading(false);
+      return Promise.resolve();
+    }
     if (inflight.current) return inflight.current;
     const ticket = generation.current;
     setReading(true);
@@ -88,48 +88,20 @@ export function ServiceStatusSettings({
       clearTimeout(timer);
     };
   }, [read]);
-  const run = async (
-    operation: "stopService" | "recoverResources" | "connect" | "quitInterface" | "stopAndQuit",
-  ) => {
+  const run = async (operation: "connect" | "quitInterface") => {
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
     setActionError("");
-    setNotice("");
-    let stopped = false;
     try {
-      await inflight.current; // Finish this page's read before the native stop fence.
+      await inflight.current;
       if (operation === "connect") await onConnect();
-      else if (operation === "quitInterface" || operation === "stopAndQuit") {
-        const result = await action("serviceLifecycle", { operation });
-        stopped =
-          ("quitting" in result && result.quitting) || ("stopped" in result && result.stopped);
-      } else if (operation === "stopService") {
-        const result = await action("stopService", {});
-        stopped = "stopped" in result && result.stopped;
-        setNotice(
-          stopped
-            ? { id: "settings.serviceStatusSettings.backgroundServiceStopped" }
-            : "canceled" in result
-              ? { id: "settings.serviceStatusSettings.stopCanceled" }
-              : { id: "settings.serviceStatusSettings.stopResultNeedsConfirmation" },
-        );
-      } else {
-        const result = await action("recoverResources", {});
-        if ("recovered" in result && result.recovered) {
-          await onConnect();
-          setNotice({
-            id: "settings.serviceStatusSettings.backgroundServiceRestoredConfigurationAndHistoryWere",
-          });
-        }
-      }
+      else await action("serviceLifecycle", { operation });
     } catch (cause) {
       setActionError((cause as Error).message);
     } finally {
       locked.current = false;
       setBusy(false);
-      // A successful stop must stay stopped. Reads never call connectService.
-      if (!stopped) await read();
     }
   };
   const exportDiagnostics = async () => {
@@ -180,19 +152,11 @@ export function ServiceStatusSettings({
         }
       >
         {backendStatus && <BackendServiceStatus {...backendStatus} />}
-        <HostServiceSettings action={action} connected={connected} />
         <SettingsGroupCard>
           {host && (
             <SettingsRow
               label={t("settings.diagnostics.generation")}
               description={host.generation}
-              control={null}
-            />
-          )}
-          {backendStatus?.update?.targetDigest && (
-            <SettingsRow
-              label={t("settings.diagnostics.build")}
-              description={backendStatus.update.targetDigest}
               control={null}
             />
           )}
@@ -213,12 +177,11 @@ export function ServiceStatusSettings({
                 : t("settings.serviceStatusSettings.disconnected")
             }
             control={
-              <SettingsSwitch
-                aria-label={t("settings.serviceStatusSettings.backgroundService")}
-                checked={connected}
-                disabled={busy || (connected && !!readError)}
-                onCheckedChange={(enabled) => void run(enabled ? "connect" : "stopService")}
-              />
+              !connected && (
+                <ActionButton disabled={busy} onClick={() => void run("connect")}>
+                  {t("backend.reconnect")}
+                </ActionButton>
+              )
             }
           />
           <SettingsRow
@@ -230,7 +193,7 @@ export function ServiceStatusSettings({
           />
           <SettingsRow
             label={t("settings.serviceStatusSettings.quitApplication")}
-            description={t("settings.serviceStatusSettings.keepsBackgroundRunningByDefault")}
+            description={t("settings.serviceStatusSettings.stopsDesktopHostOnQuit")}
             control={
               <ActionButton disabled={busy} onClick={() => void run("quitInterface")}>
                 {t("settings.serviceStatusSettings.quitAReaLHarness")}
@@ -252,21 +215,12 @@ export function ServiceStatusSettings({
                   : t("settings.serviceStatusSettings.blockingItemsAreListedBelowOpenThe")
             }
           />
-          <SettingsRow
-            label={t("settings.serviceStatusSettings.resourceCheckAndRecovery")}
-            control={
-              <ActionButton disabled={busy} onClick={() => void run("recoverResources")}>
-                {t("settings.serviceStatusSettings.checkAndRecover")}
-              </ActionButton>
-            }
-          />
         </SettingsGroupCard>
         <DelayedVisible active={busy || (reading && refreshing)}>
           <p role="status" className="settings-section-desc">
             {t("settings.serviceStatusSettings.processing")}
           </p>
         </DelayedVisible>
-        {notice && <p role="status">{formatUiMessage(t, notice)}</p>}
         {readError && (
           <p role="alert" className="text-destructive">
             {formatUiMessage(t, readError)}
@@ -311,28 +265,6 @@ export function ServiceStatusSettings({
           </p>
         )}
       </SettingsSection>
-      {recovery?.projects.map((project) => (
-        <SettingsSection
-          key={`recovery-${project.projectId}`}
-          title={project.root.split(/[\\/]/).filter(Boolean).at(-1)}
-        >
-          <SettingsGroupCard>
-            <SettingsRow
-              label={t("settings.serviceStatusSettings.previousBackgroundServiceReview")}
-              description={project.message}
-              control={
-                <span className="text-foreground-subtle">
-                  {project.state === "clean"
-                    ? t("settings.serviceStatusSettings.cleanupConfirmed")
-                    : project.state === "idle"
-                      ? t("settings.serviceStatusSettings.safeToStop")
-                      : t("settings.serviceStatusSettings.needsReview")}
-                </span>
-              }
-            />
-          </SettingsGroupCard>
-        </SettingsSection>
-      ))}
       {status?.projects
         .slice()
         .sort((a, b) => Number(b.started && !b.restartSafe) - Number(a.started && !a.restartSafe))

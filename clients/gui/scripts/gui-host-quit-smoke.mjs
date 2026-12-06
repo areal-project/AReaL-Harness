@@ -1,3 +1,5 @@
+import { callWorkbenchCommand } from "./support/desktop-fixture.mjs";
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -45,6 +47,24 @@ Object.assign(env, {
   NO_PROXY: "127.0.0.1,localhost,::1",
   no_proxy: "127.0.0.1,localhost,::1",
 });
+// 模拟从旧版升级。原文件保留在用户目录，整个启动与退出旅程应照常完成。
+await mkdir(env.AREAL_GUI_USER_DATA, { recursive: true });
+const hostDirectory = join(env.AREAL_HARNESS_SERVICE_HOME, "host");
+await mkdir(hostDirectory, { recursive: true, mode: 0o700 });
+await writeFile(
+  join(env.AREAL_GUI_USER_DATA, "service-control.json"),
+  JSON.stringify({
+    version: 4,
+    home: env.AREAL_CORE_HOME,
+    stoppedByUser: true,
+    afterExit: "stayStopped",
+    references: [],
+  }),
+  { mode: 0o600 },
+);
+for (const name of ["desktop-upgrade.json", "desktop-build.json"])
+  await writeFile(join(hostDirectory, name), "{", { mode: 0o600 });
+await mkdir(join(env.AREAL_HARNESS_SERVICE_HOME, "runtime/bundles"), { recursive: true });
 const eventsPath = join(scratch, "events.jsonl");
 const bootstrap = `
 const { appendFileSync } = require('node:fs');
@@ -113,7 +133,7 @@ let application,
   corePids = [],
   passed = false,
   cleanup;
-let remoteSocket, remoteClient, remoteIdentity, remoteBefore, desktopPid;
+let remoteSocket, remoteClient, remoteIdentity, remoteBefore;
 let remoteResult = remoteEnabled ? "not reached" : "not run; requires authorization";
 const until = async (read, label, timeout = 60000) => {
   const deadline = Date.now() + timeout;
@@ -126,7 +146,7 @@ const until = async (read, label, timeout = 60000) => {
 };
 const events = async () =>
   (await readFile(eventsPath, "utf8").catch(() => "")).split("\n").filter(Boolean).map(JSON.parse);
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 const project = (value) => value.projects.find((item) => item.root === workspace);
 const thread = (value) =>
   project(value)?.state?.threads[
@@ -169,14 +189,7 @@ const responses = (values) =>
     globalThis.responses = values;
   }, values);
 const activity = () => host.activity();
-const remoteControl = async (params) => {
-  const result = await page.evaluate(
-    (params) => window.arealDesktop.command("remoteControl", params),
-    params,
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
-};
+const remoteControl = (params) => callWorkbenchCommand(page, "remoteControl", params);
 const remoteConnect = async (origin, identity, hostId, inviteSecret) => {
   const { RemoteConnection } = await import("../packages/remote-client/src/index.mjs");
   const WebSocket = require("ws");
@@ -273,9 +286,16 @@ try {
   await quit();
   await exited();
   assert.equal((await events()).filter((e) => e.event === "dialog").length, 0);
-  await activity();
-  checks.push("idle quit exits without native confirmation and Host remains reachable");
+  assert.throws(() => process.kill(hostPid, 0), { code: "ESRCH" });
+  host.close();
+  checks.push(
+    "startup ignores obsolete stop intent, interrupted upgrade, cached build and runtime bundles",
+  );
+  checks.push("idle quit releases the original Host without confirmation");
   await launch();
+  await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
+  hostPid = host.identity.pid;
+  hostPids.push(hostPid);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.locator(".provider-catalog button").filter({ hasText: "Fixture" }).click();
   const name = page.getByRole("textbox", { name: "供应商名称", exact: true });
@@ -292,10 +312,9 @@ try {
   await name.fill("Fixture");
   await page.getByRole("button", { name: "常规", exact: true }).click();
   await page.getByRole("button", { name: "打开高级诊断", exact: true }).click();
-  const quitDescription = page.getByText(
-    "默认保持共享后台运行。有任务时可停止任务并退出，需再次确认。",
-    { exact: true },
-  );
+  const quitDescription = page.getByText("退出将停止后台。有活动对话或终端任务时会请你确认。", {
+    exact: true,
+  });
   await quitDescription.waitFor();
   await quitDescription.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(scratch, "settings-quit.png") });
@@ -306,8 +325,8 @@ try {
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   await until(async () => project(await snapshot())?.state?.connected, "project ready");
-  const first = await send("Keep this turn running while GUI quits.");
-  await responses([2]);
+  const first = await send("Keep this turn running while the window is hidden.");
+  await responses([0]);
   await app.evaluate(() => {
     globalThis.holdReady = true;
   });
@@ -374,17 +393,13 @@ try {
     .flatMap((item) => (item.service ? [item.service.hostPid, item.service.corePid] : []))
     .filter(Boolean);
   assert.ok(corePids.length, "Host status records the owned Core PID");
-  await responses([0]);
-  await quit();
-  await exited();
-  let dialogs = (await events()).filter((e) => e.event === "dialog");
-  assert.equal(dialogs.length, 1);
-  assert.equal(dialogs[0].options.defaultId, 0);
-  assert.equal(dialogs[0].options.cancelId, 2);
-  assert.ok(
-    (await activity()).projects.some((item) => item.state === "observed" && item.activeTurns > 0),
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await until(
+    () => app.evaluate(({ BrowserWindow }) => !BrowserWindow.getAllWindows()[0].isVisible()),
+    "window hides",
   );
-  await launch();
+  assert.ok((await activity()).projects.some((p) => p.state === "observed" && p.activeTurns > 0));
+  await app.evaluate(({ app }) => app.emit("activate"));
   await until(async () => thread(await snapshot())?.id === first, "same thread restored");
   assert.equal(thread(await snapshot()).turns.at(-1).status, "inProgress");
   streams[0].end(
@@ -395,7 +410,7 @@ try {
     "same turn completes",
   );
   assert.equal(streams.length, 1);
-  checks.push("busy keep exits and original turn continues to completion after GUI relaunch");
+  checks.push("window close keeps the original turn alive through window reopen");
   const oldGeneration = host.generation;
   const projectId = project(await snapshot()).id;
   if (remoteEnabled) {
@@ -438,27 +453,16 @@ try {
         status: grant.status,
       },
     };
-    desktopPid = JSON.parse(await readFile(join(env.AREAL_CORE_HOME, "service.json"), "utf8")).pid;
     await writeFile(
       join(scratch, "remote-public-before.json"),
       JSON.stringify(remoteBefore, null, 2),
     );
   }
-  await responses([1]);
-  await app.evaluate(({ Menu }) => {
-    const menu = Menu.getApplicationMenu().items[0].submenu;
-    const index = menu.items.findIndex((item) => item.id === "shared-host-activity");
-    if (index < 0) throw new Error("Missing Host menu");
-    menu.items[index + 1].click();
-  });
-  await until(
-    async () =>
-      (await events()).some(
-        (e) => e.event === "stop-receipt" && e.result?.operation?.phase === "completed",
-      ),
-    "menu stop completed",
-  );
-  assert.equal(child.exitCode, null, "menu stop retains GUI");
+  await quit();
+  await exited();
+  const completed = (await events()).find((event) => event.event === "stop-receipt");
+  assert.equal(completed?.result.receipt.generation, oldGeneration);
+  assert.equal(completed.result.receipt.state, "completed");
   await until(() => {
     try {
       process.kill(hostPid, 0);
@@ -475,8 +479,7 @@ try {
     );
   }
   host.close();
-  const reconnect = await page.evaluate(() => window.arealDesktop.command("connectService", {}));
-  assert.equal(reconnect.ok, true, JSON.stringify(reconnect));
+  await launch();
   host = new HostClient();
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
   assert.notEqual(host.generation, oldGeneration);
@@ -484,20 +487,18 @@ try {
     await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
   ).pid;
   hostPids.push(hostPid);
-  const opened = await page.evaluate(
-    ({ projectId, threadId }) => window.arealDesktop.command("open", { projectId, threadId }),
-    { projectId, threadId: first },
-  );
-  assert.equal(opened.ok, true, JSON.stringify(opened));
+  await until(async () => (await snapshot()).connection?.state === "ready", "renderer reconnects");
+  await callWorkbenchCommand(page, "connect", {
+    projectId,
+    threadId: first,
+    resumeScheduling: true,
+  });
+  await callWorkbenchCommand(page, "open", { projectId, threadId: first });
   await until(
     async () => project(await snapshot())?.state?.connected,
     "explicit project open after reconnect",
   );
   if (remoteEnabled) {
-    assert.equal(
-      JSON.parse(await readFile(join(env.AREAL_CORE_HOME, "service.json"), "utf8")).pid,
-      desktopPid,
-    );
     const state = await until(async () => {
       const value = await remoteControl({ operation: "status" });
       return value.directUrl ? value : null;
@@ -519,7 +520,7 @@ try {
     assert.ok(description.methods.includes("host.describe"));
     remoteSocket.terminate();
     checks.push(
-      "Remote Direct and grant recover on retained Desktop after Host restart; authenticated readonly request succeeds",
+      "Remote Direct and grant recover on relaunched Desktop after Host restart; authenticated readonly request succeeds",
     );
     remoteResult = "passed";
   }
@@ -530,20 +531,20 @@ try {
       .filter(Boolean),
   );
   checks.push(
-    "menu stop keeps GUI; explicit reconnect creates successor Host and explicit open reconnects project",
+    "application quit releases the original Host; relaunch restores the project on a successor generation",
   );
   await send("Stop this running turn.");
-  await responses([1, 0]);
+  await responses([0]);
   await quit();
   await until(
-    async () => (await events()).filter((e) => e.event === "dialog").length === 4,
-    "stop second confirmation canceled",
+    async () => (await events()).filter((e) => e.event === "dialog").length === 1,
+    "stop canceled",
   );
   assert.equal(child.exitCode, null);
   assert.ok(
     (await activity()).projects.some((item) => item.state === "observed" && item.activeTurns > 0),
   );
-  await responses([1, 1]);
+  await responses([1]);
   await app.evaluate(() => {
     globalThis.holdStop = true;
   });
@@ -561,15 +562,10 @@ try {
   const receipt = (await events()).filter((e) => e.event === "stop-receipt").at(-1);
   assert.equal(receipt?.result?.operation?.phase, "completed");
   assert.equal(receipt.result.stopped, true);
-  dialogs = (await events()).filter((e) => e.event === "dialog");
-  assert.equal(dialogs.length, 6);
-  assert.equal(dialogs[1].options.cancelId, 0);
-  assert.equal(dialogs[2].options.cancelId, 2);
-  assert.equal(dialogs[3].options.cancelId, 0);
-  assert.equal(dialogs[5].options.cancelId, 0);
-  checks.push(
-    "busy stop requires second confirmation; cancel keeps turn, confirm returns completed Host receipt and exits",
-  );
+  const dialogs = (await events()).filter((e) => e.event === "dialog");
+  assert.equal(dialogs.length, 2);
+  assert.ok(dialogs.every((e) => e.options.cancelId === 0 && e.options.buttons.length === 2));
+  checks.push("busy quit cancellation keeps the turn; confirmation stops the Host and exits");
   passed = true;
 } catch (error) {
   errors.push(error.stack);

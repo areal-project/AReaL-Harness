@@ -20,8 +20,17 @@ function readGuiThreadIdentity(value) {
     throw Object.assign(new Error("无效桌面任务身份"), { code: "INVALID_DESKTOP_REQUEST" });
   return { projectId: value.projectId, threadId: value.threadId };
 }
-/** @param {unknown} value @param {unknown} requestId @param {boolean} recovery @returns {{confirmed:true,id:string}|{confirmed:false}} */
-function readGuiProcessResponse(value, requestId, recovery) {
+/** @param {unknown} value @param {unknown} requestId @param {import("@areal/workbench/shell-ipc").TerminalRequest} request @returns {{confirmed:true,id:string}|{confirmed:false}} */
+function readGuiProcessResponse(value, requestId, request) {
+  const recovery = request.operation === "processSubmission";
+  try {
+    require("@areal/workbench/desktop-contract/management").validateManagementResponse(
+      request,
+      value,
+    );
+  } catch {
+    invalidResponse(requestId, !recovery);
+  }
   if (!record(value)) invalidResponse(requestId, !recovery);
   if (recovery && !value.confirmed) return { confirmed: false };
   const process = recovery ? value.result : value;

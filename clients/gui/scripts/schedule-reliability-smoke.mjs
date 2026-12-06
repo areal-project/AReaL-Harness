@@ -1,3 +1,5 @@
+import { callHost } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
@@ -18,6 +20,7 @@ import {
   stopFixtureHost,
 } from "./application-cleanup.mjs";
 import {
+  chooseFixtureProject,
   approveFixtureInteraction,
   createFixtureThread,
   fixtureWorkbench,
@@ -257,7 +260,7 @@ async function until(fn, label, timeout = 60000) {
 }
 const readTrace = async () =>
   (await readFile(traceFile, "utf8")).trim().split("\n").filter(Boolean).map(JSON.parse);
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 function ownerGenerations(selected) {
   const services = JSON.parse(
     execFileSync(binary, ["service", "list", "--json"], { env, encoding: "utf8", timeout: 20000 }),
@@ -372,12 +375,7 @@ async function call(name, request) {
     const { projectId, ...input } = request;
     return createFixtureThread(page, projectId, input);
   }
-  const reply = await page.evaluate(
-    ({ name, request }) => window.arealDesktop.command(name, request),
-    { name, request },
-  );
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
+  return callHost(page, name, request);
 }
 async function launch() {
   app = await electron.launch({
@@ -437,7 +435,7 @@ async function addProject(directory) {
   await app.evaluate(({ dialog }, root) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] });
   }, directory);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   return until(
     async () => (await snapshot()).projects.find((entry) => entry.root === directory),
     "original native project alias",

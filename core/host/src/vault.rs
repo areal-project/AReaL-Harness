@@ -15,6 +15,33 @@ use std::{
     },
 };
 
+pub(crate) fn ensure_cloud_account_resolved(home: &Path) -> Result<()> {
+    let path = home.join("cloud.json");
+    let raw = match crate::schedule_resources::bounded(&path, 1024 * 1024) {
+        Ok(raw) => raw,
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    ensure!(raw.len() <= 1024 * 1024, "LIMIT_EXCEEDED");
+    let original: Value = serde_json::from_str(&raw)?;
+    ensure!(
+        original.is_object()
+            && original
+                .get("secret")
+                .is_none_or(|v| v.as_str() == Some("") || v.is_null()),
+        crate::wire::error(
+            "CLOUD_ACCOUNT_UNRESOLVED",
+            "原 Cloud 凭据仍在 cloud.json，请核对并归档原文件后重新配置"
+        )
+    );
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Slot {
@@ -368,6 +395,31 @@ impl Vault {
         self.owner.lock().unwrap().take();
         self.provider_reads.lock().unwrap().clear();
     }
+    fn guard_cloud_write(
+        &self,
+        method: &str,
+        params: &Value,
+        slot: &Slot,
+        migration: &Migration,
+    ) -> Result<()> {
+        if let Slot::CloudAccount { source_id } = slot
+            && method == "vault.replace"
+            && params["expectedRevision"] == 0
+        {
+            let id = params["requestId"]
+                .as_str()
+                .ok_or_else(|| error("invalidRequest", "missing request ID"))?;
+            wire::request_id(id)?;
+            if !self.operation_path(id).try_exists()? && self.cloud_revision(source_id)? == 0 {
+                let home = migration
+                    .power_sources()?
+                    .remove(source_id)
+                    .ok_or_else(|| error("sourceNotFound", "Cloud source unavailable"))?;
+                ensure_cloud_account_resolved(&home)?;
+            }
+        }
+        Ok(())
+    }
     pub(crate) async fn dispatch_async(
         &self,
         method: &str,
@@ -403,6 +455,7 @@ impl Vault {
             }
         }
         let slot: Slot = serde_json::from_value(params["slot"].clone())?;
+        self.guard_cloud_write(method, &params, &slot, migration)?;
         let seed = migration.vault_seed(&slot)?;
         let method = method.to_owned();
         let generation = generation.to_owned();
@@ -1106,6 +1159,7 @@ impl Vault {
     ) -> Result<Value> {
         self.idle()?;
         let slot: Slot = serde_json::from_value(params["slot"].clone())?;
+        self.guard_cloud_write(method, &params, &slot, migration)?;
         self.dispatch_seed(method, params, generation, migration.vault_seed(&slot)?)
     }
     fn dispatch_seed(

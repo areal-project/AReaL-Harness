@@ -156,7 +156,7 @@ export async function startWebWorkbenchHost({
         ? { id: "areal-standard", revision: "v2" }
         : undefined;
   try {
-    await session.publish({ deferCredentials: true });
+    await session.publish();
     const launch = await session.prepareNative(
       {
         binary,
@@ -291,26 +291,7 @@ export async function startWebWorkbenchHost({
   }
 }
 
-/** 通过共享 Renderer 观测入口发起工作台命令，在无 Electron 网页工作台下替代 window.arealDesktop.command。 */
-export async function callWorkbenchCommand(page, name, params = {}) {
-  const result = await page.evaluate(
-    async ({ name, params }) => {
-      const observer = globalThis[Symbol.for("areal.host.read")];
-      if (observer?.call) {
-        try {
-          return { ok: true, value: await observer.call(name, params) };
-        } catch (error) {
-          return { ok: false, error: { message: error?.message ?? String(error) } };
-        }
-      }
-      if (window.arealDesktop?.command) return window.arealDesktop.command(name, params);
-      return { ok: false, error: { message: "Workbench command bridge unavailable" } };
-    },
-    { name, params },
-  );
-  if (!result?.ok) throw new Error(result?.error?.message ?? JSON.stringify(result));
-  return result.value;
-}
+export { callWorkbenchCommand } from "./desktop-fixture.mjs";
 
 /** 启动无 Electron 真实 Host + Chromium 网页工作台并完成本机设备授权。 */
 export async function launchWebWorkbenchBrowser({

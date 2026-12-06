@@ -71,7 +71,7 @@ areal web ─┘               ▼
 | 再打开任何客户端 | 连回同一个 Host，看到正在跑的 Turn 和待审批 |
 | `areal host stop`（或 GUI“停止后台”） | 记录停止意图，排空：忙时拒绝，`--cancel` 才取消任务。停止意图阻止服务管理器自动拉起 |
 | 装了系统服务后登录 | 服务管理器启动 Host，只激活定时任务需要的项目 |
-| Host 崩溃 | Core 链按现有 EOF 清理；装了服务时有界重启（5 分钟内最多 5 次，退避 1、2、4、8、16 秒，超出进入 crash-loop-stopped）；新 Host 等旧锁释放和清理证明 |
+| Host 崩溃 | Core 链按现有 EOF 清理；装了服务时有界重启（5 分钟内最多 5 次，退避 1、2、4、8、16 秒，超出进入 crash-loop-stopped）；每个项目单独等原执行租约和 Store 写锁释放 |
 | 升级 | 见 H4：新版本装好后标记“待重启”，用户确认或空闲时排空并以新版本重启 Host；Core 下次用到时以新版本启动；正在跑的 Turn 不中途换版本 |
 | 注销、休眠 | 不承诺可达；恢复后重新握手核对 |
 
@@ -91,7 +91,7 @@ areal web ─┘               ▼
 
 GUI 已取得共享连接与权威项目选择后，初始选中项目的恢复失败在会话区域显示不可用状态和重试入口；侧栏及设置继续可用。该状态不视为会话已加载，也不显示可提交的空白草稿。重试期间保留加载状态，项目连接与恢复完成后才显示草稿。全局连接未建立、项目发现未完成或生命周期结算阻塞仍使用原启动门禁。
 
-旧 GUI 缺少历史清理回执时，不以永久禁用项目或新建 Store 分叉历史作为升级结果。macOS 的受限跨启动恢复可在可信本机系统时钟下核对当前内核启动身份、原服务描述符身份与文件时间、原 Store 的完整元数据清单、服务与 Store 独占锁及来源单实例保护；只有这些证据一致表明原本机进程生命周期已跨整机启动结束、且 Store 未在本次启动中修改，才允许继续原地迁移。当前启动内的失败、活跃 writer、身份冲突或不可核验的时间仍拒绝接管。新迁移回执独立记录接管依据，不补造旧 Runtime 清理成功，不改写旧停止回执，不重放 UNKNOWN 请求。该策略不证明历史外部副作用的结果，也不以管理员篡改或系统时钟回拨后的文件时间作为可靠来源。
+旧 GUI 导入在启动、服务和 Store 锁下核对原来源身份与目录映射。已写入的接管记录继续参与原提交摘要。历史 UNKNOWN 按原请求回执核验。
 
 `ProjectRegistration` 独立持久化 `projectId`、`workspace`、`dataDir`、`source` 与 `defaultBinding`，不复用运行中服务列表。CLI 同工作区出现多个候选且无唯一默认绑定时显式返回 `projectAmbiguous`。GUI 旧 `(profile,projectId)` 映射连同 Remote 授权、Worktree 与回执定位一起提交；同工作区不同 Store 保留为独立项目。完整形状见 [Host API](../api/host.md)。
 
@@ -99,7 +99,7 @@ GUI 根目录的 `<projectId>-pending.json` 与 `<projectId>-outcomes.json` 不�
 
 Host 监督身份与 Remote Noise peer 身份独立。仅单旧 GUI profile 自动迁移配对、grants、撤销状态和 Noise 密钥；多个不同 Noise 身份明确冲突，保留各自原数据，不能覆盖或合并。Host 凭据包含 API keys、OAuth 与 provider subscription 会话。H3 必须迁移订阅传输 owner，GUI 退出后仍可刷新和流式传输。
 
-停止逐项目保存持久回执，汇总 `partial` 保留每项目的 completed、blocked 与 UNKNOWN。Host 崩溃或响应丢失后用 `host.operation` 查询原请求；null 不证明未受理。跨项目停止没有全局原子性。原 service-host 没有 EOF 管道时只能保持 `legacyPending`，经排空、清理证明和锁释放，或满足上述受限跨启动接管条件后，启动新 Host-owned generation。
+停止逐项目保存持久回执，汇总 `partial` 保留每项目的 completed、blocked 与 UNKNOWN。Host 崩溃或响应丢失后用 `host.operation` 查询原请求；null 不证明未受理。跨项目停止没有全局原子性。原 service-host 没有 EOF 管道时只能保持 `legacyPending`，经排空、清理证明和锁释放后，启动新 Host-owned generation。
 
 ## 工作包 H0：ADR 与协议契约
 

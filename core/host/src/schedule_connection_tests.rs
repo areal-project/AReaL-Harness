@@ -1126,6 +1126,7 @@ async fn refresh_records_drain_and_original_maintenance_stop_before_activation()
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let mut service = service(&host, format!("ws://{}/", listener.local_addr().unwrap()));
             service.identity.service_id = Host::service_id(&registration);
+            service.identity.generation = uuid::Uuid::new_v4().to_string();
             host.slots.borrow_mut().get_mut("project").unwrap().service = Some(service.clone());
             let directory = storage::registry(&host.home, &service.identity.service_id).unwrap();
             storage::private_dir(&directory).unwrap();
@@ -1246,13 +1247,14 @@ async fn refresh_records_drain_and_original_maintenance_stop_before_activation()
         .await;
 }
 #[tokio::test(flavor = "current_thread")]
-async fn cold_slot_refresh_requires_exact_stopped_generation_cleanup_before_original_stop() {
+async fn cold_slot_refresh_waits_for_original_generation_leases_without_cleanup_receipt() {
     let root = tempfile::tempdir().unwrap();
     let host = super::super::schedules::tests::fixture(root.path());
     let registration = host.slots.borrow()["project"].registration.clone();
     storage::private_dir(&registration.data_dir).unwrap();
     let mut original = service(&host, "ws://127.0.0.1:1/".into());
     original.identity.service_id = Host::service_id(&registration);
+    original.identity.generation = uuid::Uuid::new_v4().to_string();
     original.owner = Some(Owner::Host {
         host_id: host.identity.host_id.clone(),
         generation: "previous-host".into(),
@@ -1284,22 +1286,14 @@ async fn cold_slot_refresh_requires_exact_stopped_generation_cleanup_before_orig
     let path = refresh_path(&host, "project");
     storage::private_dir(path.parent().unwrap()).unwrap();
     storage::write(&path, &refresh).unwrap();
+    let lease = storage::open_private(&registration.data_dir.join("owner.lock"), true).unwrap();
+    fs2::FileExt::try_lock_exclusive(&lease).unwrap();
     assert!(restart(&host, "project", &mut refresh).await.is_err());
     assert!(!refresh.drained);
     assert!(host.receipt(&refresh.stop_request_id).unwrap().is_none());
-    storage::write(
-        &directory.join("cleanup.json"),
-        &storage::CleanupReceipt {
-            version: VERSION,
-            identity: original.identity.clone(),
-            owner: original.owner.clone(),
-            components: BTreeMap::new(),
-            cleanup_confirmed: true,
-        },
-    )
-    .unwrap();
+    drop(lease);
     let mut successor = original.clone();
-    successor.identity.generation = "successor".into();
+    successor.identity.generation = uuid::Uuid::new_v4().to_string();
     storage::write(&directory.join("service.json"), &successor).unwrap();
     assert!(restart(&host, "project", &mut refresh).await.is_err());
     assert!(!refresh.drained);

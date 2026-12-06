@@ -17,7 +17,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) mod prior_boot;
 mod progressive;
 pub(crate) mod retirement;
 
@@ -31,6 +30,7 @@ pub(crate) struct Source {
 }
 impl Source {
     fn canonical(mut self) -> Result<Self> {
+        let mut homes = BTreeSet::new();
         for path in [
             &mut self.profile,
             &mut self.core_home,
@@ -40,6 +40,10 @@ impl Source {
                 return Err(error("invalidRequest", "source paths must be absolute"));
             }
             *path = storage::canonical_pending(path)?;
+            ensure!(
+                homes.insert(path.clone()),
+                "GUI source homes must be distinct"
+            );
         }
         if std::fs::symlink_metadata(self.core_home.join(".areal-test-copy.json")).is_ok() {
             return Err(error(
@@ -110,6 +114,7 @@ struct Secret {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Phase {
+    Registered,
     AwaitingSource,
     SecretsPending,
     LegacyPending,
@@ -137,7 +142,31 @@ struct Record {
     fences: Vec<String>,
     blockers: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    prior_boot_adoptions: Vec<prior_boot::Adoption>,
+    prior_boot_adoptions: Vec<Value>,
+}
+impl Record {
+    fn new(request_id: String, source: Source, phase: Phase) -> Self {
+        Self {
+            request_id,
+            request_aliases: Vec::new(),
+            source_id: uuid::Uuid::new_v4().to_string(),
+            source,
+            phase,
+            progressive: false,
+            manifest_digest: String::new(),
+            bindings: Vec::new(),
+            originals: Vec::new(),
+            secrets: Vec::new(),
+            vault_receipts: Vec::new(),
+            verified_remote_entry: None,
+            fences: Vec::new(),
+            blockers: Vec::new(),
+            prior_boot_adoptions: Vec::new(),
+        }
+    }
+    fn registration_receipt(&self, id: &str) -> Option<Value> {
+        (self.phase == Phase::Registered && self.request_id == id).then(|| json!({"requestId":id,"method":"gui.registerSource","state":"completed","result":{"sourceId":self.source_id}}))
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -208,30 +237,7 @@ impl Migration {
             guards: RefCell::new(BTreeMap::new()),
             vault: vault::Vault::new(home),
         };
-        for record in migration.records()? {
-            if let Some(operation) = migration.retirement_operation(&record, id)? {
-                return Ok(Some(operation));
-            }
-            if record.request_id == id || record.request_aliases.iter().any(|alias| alias == id) {
-                return Ok(Some(json!({
-                    "requestId":id,
-                    "method":"gui.import",
-                    "state":if migration.committed(&record)?.is_some() {"completed"} else {"acceptedPending"},
-                    "result":migration.result(&record)?
-                })));
-            }
-            if let Some(receipt) = record
-                .vault_receipts
-                .iter()
-                .find(|receipt| receipt.request_id == id)
-            {
-                return Ok(Some(json!({
-                    "requestId":id,"method":"gui.importSecret",
-                    "state":receipt.state,"result":receipt
-                })));
-            }
-        }
-        Ok(None)
+        migration.operation(id)
     }
     pub fn new(home: &Path) -> Result<Self> {
         storage::private_dir(&home.join("host/imports"))?;
@@ -418,6 +424,52 @@ impl Migration {
         }
         selected.ok_or_else(|| error("sourceNotFound", "GUI profile has no committed source"))
     }
+    pub fn register_source(&self, input: Import) -> Result<Value> {
+        let source = input.source.canonical()?;
+        ensure!(
+            source.profile.is_dir() && source.core_home.is_dir(),
+            "missing GUI source directory"
+        );
+        for record in self.records()? {
+            if record.source == source
+                && record.phase == Phase::Registered
+                && record.request_id == input.request_id
+            {
+                return Ok(json!({"sourceId":record.source_id}));
+            }
+            ensure!(
+                record.request_id != input.request_id
+                    && record.source.profile != source.profile
+                    && record.source.core_home != source.core_home,
+                error(
+                    "sourceConflict",
+                    "source or request already registered; query the original source"
+                )
+            );
+        }
+        for (_, name) in self.names(&source, &[])? {
+            ensure!(
+                !source.core_home.join(name).try_exists()?,
+                error(
+                    "migrationPending",
+                    "existing GUI data requires source import"
+                )
+            );
+        }
+        ensure!(
+            !source.core_home.join("relay-service/local").try_exists()?,
+            error(
+                "migrationPending",
+                "existing Relay data requires source import"
+            )
+        );
+        let directory = self.directory(&input.request_id)?;
+        storage::private_dir(&directory)?;
+        File::open(directory.parent().context("missing imports directory")?)?.sync_all()?;
+        let record = Record::new(input.request_id, source, Phase::Registered);
+        self.save(&record)?;
+        Ok(json!({"sourceId":record.source_id}))
+    }
     pub fn source(&self, source: Source, current: &[ProjectRegistration]) -> Result<Value> {
         let source = source.canonical()?;
         let mut selected = None;
@@ -449,7 +501,7 @@ impl Migration {
                 Err(error) => Some(Err(error)),
             })
             .collect::<Result<Vec<_>>>()?;
-        let progress = json!({"state":if self.committed(&record)?.is_some(){"completed"}else{"pending"},"pendingProjects":pending_projects});
+        let progress = json!({"state":if record.phase == Phase::Registered || self.committed(&record)?.is_some(){"completed"}else{"pending"},"pendingProjects":pending_projects});
         let mut bindings = record.bindings;
         for binding in &mut bindings {
             if let Some(registration) = current.iter().find(|r| r.project_id == binding.project_id)
@@ -497,9 +549,11 @@ impl Migration {
                 registration: registration.clone(),
             });
         }
-        Ok(
-            json!({"sourceId":record.source_id,"migrationId":record.request_id,"source":source,"bindings":bindings,"credentials":credentials,"migration":progress}),
-        )
+        let mut result = json!({"sourceId":record.source_id,"source":source,"bindings":bindings,"credentials":credentials,"migration":progress});
+        if record.phase != Phase::Registered {
+            result["migrationId"] = json!(record.request_id);
+        }
+        Ok(result)
     }
     pub fn validate_registration(
         &self,
@@ -572,6 +626,9 @@ impl Migration {
     }
     pub fn operation(&self, id: &str) -> Result<Option<Value>> {
         for r in self.records()? {
+            if let Some(operation) = r.registration_receipt(id) {
+                return Ok(Some(operation));
+            }
             if let Some(operation) = self.retirement_operation(&r, id)? {
                 return Ok(Some(operation));
             }
@@ -658,6 +715,10 @@ impl Migration {
                     ));
                 }
                 if previous.source == source {
+                    ensure!(
+                        previous.phase != Phase::Registered,
+                        error("sourceConflict", "source already registered")
+                    );
                     if !previous.request_aliases.contains(&input.request_id) {
                         previous.request_aliases.push(input.request_id.clone());
                         self.save(&previous)?;
@@ -677,23 +738,7 @@ impl Migration {
             storage::private_dir(&directory.join("backups"))?;
             File::open(&directory)?.sync_all()?;
             File::open(directory.parent().context("missing imports directory")?)?.sync_all()?;
-            let record = Record {
-                request_id: input.request_id,
-                request_aliases: Vec::new(),
-                source_id: uuid::Uuid::new_v4().to_string(),
-                source,
-                phase: Phase::AwaitingSource,
-                progressive: false,
-                manifest_digest: String::new(),
-                bindings: Vec::new(),
-                originals: Vec::new(),
-                secrets: Vec::new(),
-                vault_receipts: Vec::new(),
-                verified_remote_entry: None,
-                fences: Vec::new(),
-                blockers: Vec::new(),
-                prior_boot_adoptions: Vec::new(),
-            };
+            let record = Record::new(input.request_id, source, Phase::AwaitingSource);
             self.save(&record)?;
             record
         };
@@ -1307,17 +1352,31 @@ impl Migration {
         self.vault.write(&receipt.entry_id, &input.value)?;
         self.complete_secret(&input.migration_id, receipt)
     }
-    fn legacy_locks(&self, r: &Record) -> Result<(Vec<File>, Vec<prior_boot::Adoption>)> {
+    fn legacy_locks(&self, r: &Record) -> Result<Vec<File>> {
         let mut locks = Vec::new();
-        let mut adoptions = Vec::new();
         for binding in &r.bindings {
             let service_id =
                 storage::digest(binding.data_dir.as_os_str().as_encoded_bytes())[..24].to_owned();
             let directory = storage::registry(&r.source.legacy_service_home, &service_id)?;
-            let descriptor: Option<Service> = storage::read_json(&directory.join("service.json"))?;
             if !binding.data_dir.exists() {
                 storage::private_dir(&binding.data_dir)?;
             }
+            ensure!(
+                binding.data_dir.canonicalize()? == binding.data_dir,
+                "legacy Store directory changed"
+            );
+            storage::private_dir(&directory)?;
+            ensure!(
+                directory.canonicalize()? == directory,
+                "legacy registry is not canonical"
+            );
+            let startup_path = directory.join("start.lock");
+            let startup = storage::open_private(&startup_path, true)?;
+            startup
+                .try_lock_exclusive()
+                .context("legacy service startup in progress")?;
+            storage::check_lock_identity(&startup, &startup_path)?;
+            locks.push(startup);
             for name in ["service.lock", "owner.lock"] {
                 let file = OpenOptions::new()
                     .read(true)
@@ -1325,17 +1384,20 @@ impl Migration {
                     .create(true)
                     .truncate(false)
                     .mode(0o600)
-                    .custom_flags(libc::O_NOFOLLOW)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                     .open(binding.data_dir.join(name))?;
                 ensure!(
                     file.metadata()?.is_file()
+                        && file.metadata()?.mode() & 0o022 == 0
                         && file.metadata()?.uid() == unsafe { libc::geteuid() },
                     "invalid Store lock"
                 );
                 file.try_lock_exclusive()
                     .context("legacy Store or service still owns its lock")?;
+                storage::check_lock_identity(&file, &binding.data_dir.join(name))?;
                 locks.push(file);
             }
+            let descriptor: Option<Service> = storage::read_json(&directory.join("service.json"))?;
             let Some(service) = descriptor else {
                 let never_started = std::fs::read_dir(&binding.data_dir)?.all(|entry| {
                     entry.ok().is_some_and(|entry| {
@@ -1352,7 +1414,9 @@ impl Migration {
                 continue;
             };
             ensure!(
-                service.identity.service_id == service_id
+                service.identity.protocol_version == 1
+                    && uuid::Uuid::parse_str(&service.identity.generation).is_ok()
+                    && service.identity.service_id == service_id
                     && service.identity.data_dir == binding.data_dir
                     && service.identity.workspace == binding.workspace,
                 "legacy service identity differs from source binding"
@@ -1397,10 +1461,34 @@ impl Migration {
                 }
             }
             if !confirmed {
-                adoptions.push(prior_boot::observe(&self.home,r,binding,&directory,&service).context("original owner has no exact completed Runtime cleanup proof or eligible prior-boot adoption")?);
+                ensure!(
+                    matches!(&service.owner, Some(areal_protocol::service::Owner::Gui { profile, app_run_id }) if profile == &r.source.profile && uuid::Uuid::parse_str(app_run_id).is_ok()),
+                    "legacy GUI owner differs from source"
+                );
+            }
+            for root in [&r.source.legacy_service_home, &self.home] {
+                let services = root.join("services");
+                if !services.try_exists()? {
+                    continue;
+                }
+                ensure!(
+                    services.canonicalize()? == services,
+                    "legacy registry is not canonical"
+                );
+                for entry in std::fs::read_dir(services)? {
+                    let path = entry?.path().join("service.json");
+                    if path != directory.join("service.json")
+                        && let Some(other) = storage::read_json::<Service>(&path)?
+                    {
+                        ensure!(
+                            other.identity.data_dir != binding.data_dir,
+                            "another service maps the legacy Store"
+                        );
+                    }
+                }
             }
         }
-        Ok((locks, adoptions))
+        Ok(locks)
     }
     fn check_remote_owner(&self, r: &Record) -> Result<()> {
         ensure!(
@@ -1438,7 +1526,8 @@ impl Migration {
             )
         );
         ensure!(
-            self.retirement_status(migration_id)?["state"] == "completed",
+            record.phase == Phase::Registered
+                || self.retirement_status(migration_id)?["state"] == "completed",
             error("legacyPending", "legacy source retirement is incomplete")
         );
         Ok(())
@@ -1989,13 +2078,19 @@ impl Migration {
         }
         Ok(selected)
     }
-    pub(crate) fn local_relay_home(&self, source: &str) -> Result<Option<PathBuf>> {
+    pub(crate) fn local_relay_home(
+        &self,
+        source: &str,
+    ) -> Result<Option<crate::local_relay::takeover::Source>> {
+        if let Some(owner) = crate::local_relay::takeover::completed_source(&self.home, source)? {
+            return Ok(Some(owner));
+        }
         for record in self.records()? {
             if record.source_id != source || !self.source_ready(&record)? {
                 continue;
             }
             let store = record.source.core_home.join("relay-service/local");
-            if !store.exists() {
+            if !store.try_exists()? {
                 if let Some(receipt) = record
                     .vault_receipts
                     .iter()
@@ -2039,7 +2134,11 @@ impl Migration {
                     == Some(self.fence_bytes(&record, original)?.as_slice()),
                 "legacy Relay source fence changed"
             );
-            return Ok(Some(record.source.core_home));
+            return Ok(Some(crate::local_relay::takeover::Source {
+                fence_digest: storage::digest(&self.fence_bytes(&record, original)?),
+                core_home: record.source.core_home,
+                source_id: record.source_id,
+            }));
         }
         Ok(None)
     }
@@ -2682,7 +2781,10 @@ mod tests {
         f.attach();
         assert_eq!(f.import().unwrap()["kind"], "ready");
         assert_eq!(
-            f.migration.local_relay_home(&source).unwrap(),
+            f.migration
+                .local_relay_home(&source)
+                .unwrap()
+                .map(|s| s.core_home),
             Some(f.source.core_home.clone())
         );
         let fence = std::fs::read(f.source.core_home.join("provider-credentials.json")).unwrap();
@@ -3678,59 +3780,6 @@ mod tests {
         assert!(f.migration.published().is_err());
     }
 
-    #[cfg(target_os = "macos")]
-    fn prior_boot_fixture() -> (Fixture, Service, PathBuf) {
-        let f = Fixture::new();
-        f.attach();
-        let data = f.source.core_home.join(&f.ids[0]).join("state");
-        storage::private_dir(&data).unwrap();
-        let service_id = storage::digest(data.as_os_str().as_encoded_bytes())[..24].to_owned();
-        let directory = storage::registry(&f.source.legacy_service_home, &service_id).unwrap();
-        storage::private_dir(&directory).unwrap();
-        let service:Service = serde_json::from_value(json!({"protocolVersion":1,"serviceId":service_id,"generation":uuid::Uuid::new_v4().to_string(),"workspace":f.source.core_home.parent().unwrap().join("workspace"),"dataDir":data,"configFingerprint":"original","owner":{"kind":"gui","appRunId":uuid::Uuid::new_v4().to_string(),"profile":f.source.profile},"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":500000000,"corePid":500000001,"state":"unavailable"})).unwrap();
-        storage::write(&directory.join("service.json"), &service).unwrap();
-        (f, service, directory)
-    }
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn prior_boot_legacy_import_preserves_unknown_and_original_operation() {
-        let (f, _service, directory) = prior_boot_fixture();
-        let original_descriptor = std::fs::read(directory.join("service.json")).unwrap();
-        assert_eq!(f.import().unwrap()["kind"], "legacyPending");
-        prior_boot::with_test_boot(10, || {
-            let result = f.import().unwrap();
-            assert_eq!(result["kind"], "ready");
-            assert_eq!(
-                f.migration
-                    .read(&f.request)
-                    .unwrap()
-                    .prior_boot_adoptions
-                    .len(),
-                1
-            );
-            assert_eq!(
-                std::fs::read(directory.join("service.json")).unwrap(),
-                original_descriptor
-            );
-            assert!(!directory.join("cleanup.json").exists());
-            assert!(!directory.join("crash.json").exists());
-            let restarted = Migration::new(&f.migration.home).unwrap();
-            assert_eq!(restarted.published().unwrap().len(), 2);
-            assert_eq!(restarted.status(&f.request).unwrap(), result);
-            assert_eq!(f.import().unwrap(), result);
-            let read = f
-                .journal
-                .dispatch("journal.read", json!({"projectId":f.ids[0]}), "verify")
-                .unwrap();
-            let snapshot: Value = serde_json::from_slice(
-                &std::fs::read(read["snapshotPath"].as_str().unwrap()).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(read["revision"], 0);
-            assert_eq!(snapshot["pending"], json!([]));
-            assert_eq!(snapshot["outcomes"], json!({}));
-        });
-    }
     #[test]
     fn legacy_commit_digest_retains_the_original_formula_without_adoption() {
         let f = Fixture::new();
@@ -3755,27 +3804,30 @@ mod tests {
             result
         );
     }
+    fn original_gui_service() -> (Fixture, Service, PathBuf) {
+        let f = Fixture::new();
+        f.attach();
+        let data = f.source.core_home.join(&f.ids[0]).join("state");
+        storage::private_dir(&data).unwrap();
+        let service_id = storage::digest(data.as_os_str().as_encoded_bytes())[..24].to_owned();
+        let directory = storage::registry(&f.source.legacy_service_home, &service_id).unwrap();
+        storage::private_dir(&directory).unwrap();
+        let service:Service = serde_json::from_value(json!({"protocolVersion":1,"serviceId":service_id,"generation":uuid::Uuid::new_v4().to_string(),"workspace":f.source.core_home.parent().unwrap().join("workspace"),"dataDir":data,"configFingerprint":"original","owner":{"kind":"gui","appRunId":uuid::Uuid::new_v4().to_string(),"profile":f.source.profile},"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":500000000,"corePid":500000001,"state":"unavailable"})).unwrap();
+        storage::write(&directory.join("service.json"), &service).unwrap();
+        (f, service, directory)
+    }
     #[test]
-    #[cfg(target_os = "macos")]
-    fn prior_boot_adoption_rejects_live_boundary_wrong_owner_and_other_store_mapping() {
+    fn gui_handoff_requires_exclusive_locks_matching_owner_and_unique_mapping() {
         for case in [
-            "current-boot",
-            "invalid-time",
-            "ready",
             "owner",
             "symlink",
             "service-lock",
             "owner-lock",
             "other-mapping",
         ] {
-            let (f, mut service, directory) = prior_boot_fixture();
-            assert_eq!(f.import().unwrap()["kind"], "legacyPending");
+            let (f, mut service, directory) = original_gui_service();
             let mut held = None;
             match case {
-                "ready" => {
-                    service.state = areal_protocol::service::State::Ready;
-                    storage::write(&directory.join("service.json"), &service).unwrap();
-                }
                 "owner" => {
                     service.owner = Some(areal_protocol::service::Owner::Gui {
                         app_run_id: uuid::Uuid::new_v4().to_string(),
@@ -3795,7 +3847,7 @@ mod tests {
                     } else {
                         "owner.lock"
                     });
-                    let file = storage::open_private(&path, false).unwrap();
+                    let file = storage::open_private(&path, true).unwrap();
                     file.try_lock_exclusive().unwrap();
                     held = Some(file);
                 }
@@ -3809,138 +3861,37 @@ mod tests {
                 }
                 _ => {}
             }
-            prior_boot::with_test_boot(
-                if case == "current-boot" {
-                    -10
-                } else if case == "invalid-time" {
-                    -2_000_000_000
-                } else {
-                    10
-                },
-                || {
-                    assert_eq!(f.import().unwrap()["kind"], "legacyPending", "{case}");
-                    assert!(f.migration.published().unwrap().is_empty(), "{case}");
-                    assert!(
-                        f.migration
-                            .read(&f.request)
-                            .unwrap()
-                            .prior_boot_adoptions
-                            .is_empty(),
-                        "{case}"
-                    );
-                    assert_eq!(
-                        std::fs::read(
-                            f.source
-                                .core_home
-                                .join(format!("{}-pending.json", f.ids[0]))
-                        )
-                        .unwrap(),
-                        f.original,
-                        "{case}"
-                    );
-                },
-            );
+            assert_eq!(f.import().unwrap()["kind"], "legacyPending", "{case}");
+            assert!(f.migration.published().unwrap().is_empty());
             drop(held);
         }
     }
     #[test]
-    #[cfg(target_os = "macos")]
-    fn prior_boot_revalidation_rejects_replaced_descriptor_and_runtime_tree_writes() {
-        for copy_descriptor in [true, false] {
-            let (f, service, directory) = prior_boot_fixture();
-            let runtime_file = service.identity.data_dir.join("owned-state.json");
-            std::fs::write(&runtime_file, b"original").unwrap();
-            assert_eq!(f.import().unwrap()["kind"], "legacyPending");
-            let record = f.migration.read(&f.request).unwrap();
-            let binding = record
-                .bindings
-                .iter()
-                .find(|binding| binding.alias.legacy_project_id == f.ids[0])
-                .unwrap();
-            prior_boot::with_test_boot(1, || {
-                let adoption =
-                    prior_boot::observe(&f.migration.home, &record, binding, &directory, &service)
-                        .unwrap();
-                std::thread::sleep(std::time::Duration::from_millis(1100));
-                if copy_descriptor {
-                    let descriptor = directory.join("service.json");
-                    let modified = std::fs::metadata(&descriptor).unwrap().modified().unwrap();
-                    let replacement = directory.join("replacement.json");
-                    std::fs::copy(&descriptor, &replacement).unwrap();
-                    File::options()
-                        .write(true)
-                        .open(&replacement)
-                        .unwrap()
-                        .set_times(std::fs::FileTimes::new().set_modified(modified))
-                        .unwrap();
-                    std::fs::rename(replacement, descriptor).unwrap();
-                } else {
-                    std::fs::write(&runtime_file, b"changed").unwrap();
-                }
-                assert!(prior_boot::revalidate(&f.migration.home, &record, &adoption).is_err());
-                assert_eq!(f.import().unwrap()["kind"], "legacyPending");
-                assert!(f.migration.published().unwrap().is_empty());
-            });
-        }
-    }
-    #[test]
-    #[ignore = "只读旧 GUI metadata；必须显式指定 home/migration/IDs，不启动服务或写真实记录"]
-    #[cfg(target_os = "macos")]
-    fn inspect_authorized_prior_boot_legacy_adoption() {
-        let home = PathBuf::from(
-            std::env::var("AREAL_TEST_PRIOR_BOOT_HOME").expect("explicit test home is required"),
+    fn committed_adoptions_remain_part_of_original_bundle_digest() {
+        let (f, service, directory) = original_gui_service();
+        assert_eq!(f.import().unwrap()["kind"], "ready");
+        let mut record = f.migration.read(&f.request).unwrap();
+        let stamp = json!({"seconds":1,"nanoseconds":0});
+        let adoption = json!({"version":1,"reason":"currentProcessLifetimeEnded","legacyProjectId":f.ids[0],"descriptor":directory.join("service.json"),"descriptorSha256":"digest","file":{"device":1,"inode":2,"birthTime":stamp,"modifiedTime":stamp,"changedTime":stamp},"boot":{"sessionId":f.request,"bootTime":stamp,"observedAt":stamp},"storeTree":{"sha256":"digest","entryCount":5},"service":service});
+        record.prior_boot_adoptions.push(adoption.clone());
+        f.migration.save(&record).unwrap();
+        let path = f
+            .migration
+            .directory(&f.request)
+            .unwrap()
+            .join("committed.json");
+        let mut original: Commit = storage::read(&path).unwrap();
+        original.bundle_digest = storage::digest(&serde_json::to_vec(&json!({"source":record.source,"sourceId":record.source_id,"manifestDigest":record.manifest_digest,"bindings":record.bindings,"vaultReceipts":record.vault_receipts,"fences":record.fences,"priorBootAdoptions":[adoption]})).unwrap());
+        original.receipt["priorBootAdoptions"] = json!([adoption.clone()]);
+        storage::write(&path, &original).unwrap();
+        let restarted = Migration::new(&f.migration.home).unwrap();
+        let mut record = restarted.read(&f.request).unwrap();
+        assert_eq!(
+            restarted.committed(&record).unwrap().unwrap().receipt["priorBootAdoptions"],
+            json!([adoption])
         );
-        assert!(home.is_absolute());
-        assert_eq!(home.canonicalize().unwrap(), home);
-        let migration_id = std::env::var("AREAL_TEST_PRIOR_BOOT_MIGRATION")
-            .expect("explicit migration ID is required");
-        wire::request_id(&migration_id).unwrap();
-        let selected = std::env::var("AREAL_TEST_PRIOR_BOOT_PROJECTS")
-            .expect("explicit legacy IDs are required")
-            .split(',')
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
-        assert!(!selected.is_empty() && selected.iter().all(|id| legacy_id(id)));
-        let migration = Migration {
-            home: home.clone(),
-            guards: RefCell::new(BTreeMap::new()),
-            vault: vault::Vault::new(&home),
-        };
-        let path = home
-            .join("host/imports")
-            .join(migration_id)
-            .join("record.json");
-        let original_record = std::fs::read(&path).unwrap();
-        let mut record: Record = serde_json::from_slice(&original_record).unwrap();
-        record
-            .bindings
-            .retain(|binding| selected.contains(&binding.alias.legacy_project_id));
-        assert_eq!(record.bindings.len(), selected.len());
-        let mut before = Vec::new();
-        for binding in &record.bindings {
-            for name in ["service.lock", "owner.lock"] {
-                assert!(binding.data_dir.join(name).is_file());
-            }
-            before.push(prior_boot::test_tree_digest(&binding.data_dir).unwrap());
-        }
-        let (locks, adoptions) = migration.legacy_locks(&record).unwrap();
-        assert_eq!(adoptions.len(), selected.len());
-        for (binding, original) in record.bindings.iter().zip(before) {
-            assert_eq!(
-                prior_boot::test_tree_digest(&binding.data_dir).unwrap(),
-                original
-            );
-        }
-        for adoption in &adoptions {
-            prior_boot::revalidate(&home, &record, adoption).unwrap();
-            let value = serde_json::to_value(adoption).unwrap();
-            println!(
-                "{}",
-                json!({"legacyProjectId":value["legacyProjectId"],"reason":value["reason"],"descriptorSha256":value["descriptorSha256"],"file":value["file"],"storeTree":value["storeTree"],"boot":value["boot"],"originalGeneration":value["service"]["generation"],"originalState":value["service"]["state"],"owner":value["service"]["owner"]})
-            );
-        }
-        assert_eq!(std::fs::read(path).unwrap(), original_record);
-        drop(locks);
+        record.prior_boot_adoptions.clear();
+        assert!(restarted.committed(&record).is_err());
     }
     #[test]
     fn legacy_stop_cleanup_receipt_uses_public_completion_semantics() {
@@ -4017,7 +3968,7 @@ mod tests {
                 }
                 _ => None,
             };
-            let expected = if matches!(case, "pending-cleaned" | "completed") {
+            let expected = if !matches!(case, "service-locked" | "store-locked") {
                 "ready"
             } else {
                 "legacyPending"
@@ -4027,7 +3978,7 @@ mod tests {
         }
     }
     #[test]
-    fn cleanup_proof_must_match_original_owner_and_generation() {
+    fn foreign_owner_requires_exact_cleanup_proof() {
         let f = Fixture::new();
         f.attach();
         let data = f.source.core_home.join(&f.ids[0]).join("state");
@@ -4035,9 +3986,9 @@ mod tests {
         let service_id = storage::digest(data.as_os_str().as_encoded_bytes())[..24].to_owned();
         let directory = storage::registry(&f.source.legacy_service_home, &service_id).unwrap();
         storage::private_dir(&directory).unwrap();
-        let owner = areal_protocol::service::Owner::Gui {
-            app_run_id: uuid::Uuid::new_v4().to_string(),
-            profile: f.source.profile.clone(),
+        let owner = areal_protocol::service::Owner::Host {
+            generation: uuid::Uuid::new_v4().to_string(),
+            host_id: uuid::Uuid::new_v4().to_string(),
         };
         let workspace = f.source.core_home.parent().unwrap().join("workspace");
         let service:Service=serde_json::from_value(json!({"protocolVersion":1,"serviceId":service_id,"generation":uuid::Uuid::new_v4().to_string(),"workspace":workspace,"dataDir":data,"configFingerprint":"fixture","owner":owner,"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();

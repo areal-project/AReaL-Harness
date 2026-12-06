@@ -591,10 +591,15 @@ async fn prepare_direct(
     })
 }
 fn asset_root(host: &Host) -> Result<PathBuf> {
-    if let Some(snapshot) = &host.stop_admission.desktop_snapshot {
-        return Ok(snapshot
-            .app(&host.home)
-            .join("Contents/Resources/areal-gui"));
+    if host.stop_admission.app_run_id.is_some()
+        && host.bin.ends_with("Contents/Resources/areal-core/bin")
+    {
+        let resources = host
+            .bin
+            .ancestors()
+            .nth(2)
+            .context("missing packaged resources")?;
+        return Ok(resources.join("areal-gui"));
     }
     host.remote
         .native_owner()?
@@ -1256,7 +1261,7 @@ async fn run_local_relay(host: Rc<Host>) {
                         match host
                             .local_relay_source(snapshot["sourceId"].as_str().unwrap_or_default())
                         {
-                            Ok(legacy_home) => {
+                            Ok(source_store) => {
                                 match host
                                     .gateway
                                     .local_relay
@@ -1264,7 +1269,7 @@ async fn run_local_relay(host: Rc<Host>) {
                                         &host.home,
                                         &host.bin,
                                         &snapshot["config"],
-                                        legacy_home.as_deref(),
+                                        source_store.as_ref(),
                                     )
                                     .await
                                 {
@@ -1302,7 +1307,10 @@ async fn run_local_relay(host: Rc<Host>) {
     }
 }
 impl Host {
-    fn local_relay_source(&self, source: &str) -> Result<Option<PathBuf>> {
+    fn local_relay_source(
+        &self,
+        source: &str,
+    ) -> Result<Option<crate::local_relay::takeover::Source>> {
         self.migration.local_relay_home(source)
     }
 }

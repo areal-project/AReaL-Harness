@@ -212,14 +212,6 @@ pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs
     ProtectedUpdateRefs { ids, complete }
 }
 
-pub(crate) fn desktop_stop_reserved(home: &Path) -> Result<bool> {
-    Ok(!matches!(
-        reservation(home, |id| storage::read_optional(&wire::operation_path(
-            home, id
-        )))?,
-        UpdateStopReservation::None
-    ))
-}
 fn reservation(
     home: &Path,
     receipt: impl Fn(&str) -> Result<Option<Operation>>,
@@ -725,8 +717,8 @@ impl Host {
         require_upgrade(&input.target_version, &self.identity.executable_version)
             .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
         ensure!(
-            !crate::handoff::reserves_release(&self.home)?,
-            wire::error("stopInProgress", "desktop handoff is pending")
+            self.stop_admission.app_run_id.is_none() || !matches!(input.action, Action::Apply),
+            wire::error("invalidUpdateTarget", "restart Desktop to update this Host")
         );
         ensure!(
             matches!(self.reserved_update_stop()?, UpdateStopReservation::None),
@@ -846,17 +838,14 @@ impl Host {
                     &operation,
                 )?;
                 match self
-                    .stop_host_new(
-                        Stop {
-                            request_id: stop_id,
-                            expected_generation: self.identity.generation.clone(),
-                            strategy,
-                            suppress_scheduling: true,
-                            project_id: None,
-                            service_generation: None,
-                        },
-                        false,
-                    )
+                    .stop_host_new(Stop {
+                        request_id: stop_id,
+                        expected_generation: self.identity.generation.clone(),
+                        strategy,
+                        suppress_scheduling: true,
+                        project_id: None,
+                        service_generation: None,
+                    })
                     .await
                 {
                     Ok(stop) => {

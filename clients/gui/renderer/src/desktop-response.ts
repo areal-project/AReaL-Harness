@@ -1,7 +1,14 @@
 import { z } from "zod";
-import { commandSemantics, desktopError } from "@areal/workbench/desktop-contract/transport";
+import {
+  commandSemantics,
+  desktopError,
+  outcomeUnknown,
+} from "@areal/workbench/desktop-contract/transport";
 import type { DesktopResult } from "@areal/workbench/desktop-contract";
 import type { FileOpenTargets, Snapshot, UpdateState, WorkspaceImage } from "./services.js";
+
+export { isResponse as isCatalogResponse } from "@areal/workbench/desktop-contract/catalog";
+export { commandResponseError } from "@areal/workbench/desktop-contract/transport";
 
 const fields = z.record(z.string(), z.unknown());
 const target = z.object({
@@ -55,15 +62,6 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
   serviceSummary: z
     .object({ state: z.enum(["running", "stopped", "unknown"]), busy: z.boolean() })
     .optional(),
-  backendUpdate: z
-    .object({
-      state: z.enum(["applying", "pending", "failed"]),
-      kind: z.enum(["busy", "unresolved"]).optional(),
-      hostManaged: z.boolean().optional(),
-      targetDigest: z.string().optional(),
-      message: z.string().optional(),
-    })
-    .optional(),
   lifecycle: z
     .object({
       supported: z.boolean(),
@@ -75,21 +73,6 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
       kind: z.string().optional(),
       desktopExit: z.string().optional(),
       targets: z.array(target).optional(),
-      recovery: z
-        .object({
-          canRecover: z.boolean(),
-          message: z.string(),
-          requestId: z.string().optional(),
-          projects: z.array(
-            z.object({
-              projectId: z.string(),
-              root: z.string(),
-              state: z.string(),
-              message: z.string(),
-            }),
-          ),
-        })
-        .optional(),
     })
     .optional(),
   library: fields.optional(),
@@ -152,7 +135,7 @@ export const readTheme = (value: unknown) =>
     .parse(value);
 export const readInstallation = (value: unknown) =>
   z.object({ started: z.boolean(), message: z.string().optional() }).parse(value);
-export const readProject = (value: unknown) => z.string().nullable().parse(value);
+export const readProjectDirectory = (value: unknown) => z.string().min(1).nullable().parse(value);
 export const readTaskDirectory = (value: unknown) =>
   z.object({ cwd: z.string() }).nullable().parse(value);
 export const readProjectlessDirectory = (value: unknown) =>
@@ -191,7 +174,8 @@ export { isLibraryState } from "@areal/workbench/desktop-contract/library-media"
  */
 export function hostCommandError(name: string, params: Record<string, unknown>, error: unknown) {
   const shaped = desktopError(error);
-  if (shaped.code !== undefined) return shaped;
+  if (typeof shaped.code === "number" || (shaped.code !== undefined && !outcomeUnknown(shaped)))
+    return shaped;
   let write = true;
   let requestId: string | undefined;
   try {
@@ -200,13 +184,18 @@ export function hostCommandError(name: string, params: Record<string, unknown>, 
     const original = semantics.requestId ? params[semantics.requestId] : undefined;
     if (typeof original === "string") requestId = original;
   } catch {}
+  if (shaped.code !== undefined) {
+    // 已有明确错误码但结果仍未决时，只补齐原请求身份，不改写原始错误形状以保持重复解码幂等。
+    const originalId = shaped.requestId ?? (write ? requestId : undefined);
+    return originalId === undefined ? shaped : { ...shaped, requestId: originalId };
+  }
   return write
     ? {
         ...shaped,
         submissionUnknown: true,
         ...(requestId === undefined ? {} : { requestId }),
-        outcome: { kind: "unconfirmed" },
-        recovery: { kind: "queryOriginal" },
+        outcome: shaped.outcome ?? { kind: "unconfirmed" },
+        recovery: shaped.recovery ?? { kind: "queryOriginal" },
       }
     : { ...shaped, code: "COMMAND_FAILED" };
 }

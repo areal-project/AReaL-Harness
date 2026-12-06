@@ -1,3 +1,4 @@
+import { packagedJourneyIdentity } from "./verification-build.mjs";
 import { readCoreThread as observeCoreThread } from "./support/core-observation.mjs";
 import { desktopBridge } from "./support/desktop-fixture.mjs";
 import {
@@ -71,6 +72,8 @@ const binary = process.env.AREAL_GUI_EXECUTABLE
   ? resolve(dirname(process.env.AREAL_GUI_EXECUTABLE), "../Resources/areal-core/bin/areal")
   : process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 assert.ok(binary, "AREAL_CORE_BIN must point to the actual built Core");
+let firstFailure;
+const packageJourney = await packagedJourneyIdentity(process.env.AREAL_GUI_EXECUTABLE, "composer");
 const scratch = await makeTempDir("areal-gui-");
 const folderVisionFixture = folderVisionRegression
   ? await createFolderVisionFixture(scratch)
@@ -1506,12 +1509,7 @@ try {
     const uploadedContent = await page.evaluate(
       async (params) => {
         const observer = globalThis[Symbol.for("areal.host.read")];
-        const value = observer?.call
-          ? await observer.call("media", params)
-          : await window.arealDesktop.command("media", params).then((result) => {
-              if (!result.ok) throw Error(result.error.message);
-              return result.value;
-            });
+        const value = await observer.call("media", params);
         return new TextDecoder("utf-8", { fatal: true }).decode(value.bytes);
       },
       { projectId: pid, threadId: tid, operation: "read", uri: uploadedFile.uri },
@@ -2207,6 +2205,7 @@ try {
   passed = true;
   console.log(JSON.stringify({ passed, scratch, checks }));
 } catch (error) {
+  firstFailure = error.message ?? String(error);
   console.error("renderer errors", errors);
   frames.push(
     ...(await captureSmokeFailure(page, scratch, error)).filter((file) => file.endsWith(".png")),
@@ -2312,6 +2311,8 @@ try {
     JSON.stringify(
       {
         passed,
+        packageJourney,
+        firstFailure,
         commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root }).toString().trim(),
         sourceFiles,
         binarySha256: createHash("sha256")

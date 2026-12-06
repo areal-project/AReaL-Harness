@@ -19,6 +19,11 @@ const ENV: &[(&str, &str, &str)] = &[
         "model.summary_quoted_retry",
     ),
     (
+        "AREAL_HARNESS_CHAT_PROMPT_CACHE",
+        "",
+        "model.chat_prompt_cache",
+    ),
+    (
         "AREAL_HARNESS_RESPONSES_PROMPT_CACHE",
         "",
         "model.responses_prompt_cache",
@@ -198,6 +203,16 @@ const ENV: &[(&str, &str, &str)] = &[
         "",
         "model.context_window_tokens",
     ),
+    (
+        "AREAL_HARNESS_CONTEXT_SOFT_TRIGGER_TOKENS",
+        "",
+        "limits.context_soft_trigger_tokens",
+    ),
+    (
+        "AREAL_HARNESS_CONTEXT_SOFT_TARGET_TOKENS",
+        "",
+        "limits.context_soft_target_tokens",
+    ),
     ("AREAL_HARNESS_CONTEXT_MODE", "", "limits.context_mode"),
     (
         "AREAL_HARNESS_CONTEXT_OBSERVATION_TOKENS",
@@ -366,6 +381,22 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
         "catalog_version" if value != "1" => {
             return Err(reject("only model catalog_version = 1 is supported"));
         }
+        "review_model" => {
+            if !value.split_once('/').is_some_and(|(provider, model)| {
+                !provider.is_empty()
+                    && provider.len() <= 128
+                    && provider
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                    && !model.trim().is_empty()
+                    && model.len() <= 256
+            }) {
+                return Err(reject("review_model must be provider-id/model-id"));
+            }
+        }
+        "review_failure_policy" if !matches!(value.as_str(), "ask" | "deny") => {
+            return Err(reject("review_failure_policy must be ask or deny"));
+        }
         "listen" => {
             let address: SocketAddr = value
                 .parse()
@@ -465,6 +496,8 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
         "context_window_tokens"
         | "context_output_reserve_tokens"
         | "context_target_tokens"
+        | "context_soft_target_tokens"
+        | "context_soft_trigger_tokens"
         | "context_recent_tokens"
         | "context_observation_tokens"
         | "context_reference_tokens" => {
@@ -491,6 +524,7 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
         "watchdog_disable"
         | "context_compaction_enabled"
         | "responses_websocket"
+        | "chat_prompt_cache"
         | "responses_prompt_cache"
         | "summary_preserve_prefix"
         | "summary_quoted_retry"
@@ -751,6 +785,7 @@ pub(crate) fn load_mode(
     let mut values = BTreeMap::new();
     for (field, value) in [
         ("delegation.inspection_permissions", "read-only"),
+        ("permissions.review_failure_policy", "ask"),
         ("permissions.mode", "YOLO"),
         ("permissions.allow", "[]"),
         ("permissions.ask", "[]"),
@@ -784,6 +819,8 @@ pub(crate) fn load_mode(
         ("limits.context_compaction_enabled", "true"),
         ("limits.context_window_tokens", "131072"),
         ("limits.context_target_tokens", "0"),
+        ("limits.context_soft_trigger_tokens", "0"),
+        ("limits.context_soft_target_tokens", "0"),
         ("limits.context_output_reserve_tokens", "8192"),
         ("limits.context_recent_bytes", "0"),
         ("limits.context_recent_tokens", "0"),
@@ -792,6 +829,7 @@ pub(crate) fn load_mode(
         ("model.max_request_bytes", "16777216"),
         ("model.responses_websocket", "false"),
         ("model.responses_prompt_cache", "false"),
+        ("model.chat_prompt_cache", "false"),
         ("model.history_thinking", "preserve"),
         ("limits.max_completion_retries", "3"),
         ("limits.max_goal_report_rounds", "0"),
@@ -1109,6 +1147,20 @@ pub(crate) fn load_mode(
         )?,
         model_catalog: catalog,
         model_catalog_managed: catalog_managed,
+        permission_review_model: values.get("permissions.review_model").map(|v| {
+            let (provider, model) = v.value.split_once('/').expect("validated model reference");
+            models::ModelRef {
+                provider_id: provider.into(),
+                model_id: model.into(),
+            }
+        }),
+        permission_review_failure_policy: if values["permissions.review_failure_policy"].value
+            == "deny"
+        {
+            PermissionReviewFailurePolicy::Deny
+        } else {
+            PermissionReviewFailurePolicy::Ask
+        },
         permissions: PermissionConfig {
             mode: if values["permissions.mode"]
                 .value
@@ -1159,6 +1211,10 @@ pub(crate) fn load_mode(
                 .map(|e| matches!(e.value.as_str(), "true" | "1")),
             responses_websocket: matches!(
                 values["model.responses_websocket"].value.as_str(),
+                "true" | "1"
+            ),
+            chat_prompt_cache: matches!(
+                values["model.chat_prompt_cache"].value.as_str(),
                 "true" | "1"
             ),
             responses_prompt_cache: matches!(
@@ -1266,6 +1322,14 @@ pub(crate) fn load_mode(
                 values["limits.context_compaction_enabled"].value.as_str(),
                 "1" | "true"
             ),
+        context_soft_trigger_tokens: values["limits.context_soft_trigger_tokens"]
+            .value
+            .parse()
+            .unwrap(),
+        context_soft_target_tokens: values["limits.context_soft_target_tokens"]
+            .value
+            .parse()
+            .unwrap(),
         context_target_tokens: values["limits.context_target_tokens"]
             .value
             .parse()
@@ -1342,6 +1406,16 @@ pub(crate) fn load_mode(
             "responses_websocket requires responses protocol",
         ));
     }
+    if result.model.chat_prompt_cache
+        && result.model.protocol != ModelProtocolConfig::ChatCompletions
+    {
+        return Err(error(
+            ConfigErrorKind::InvalidValue,
+            "model.chat_prompt_cache",
+            &result.sources["model.chat_prompt_cache"],
+            "chat_prompt_cache requires chat-completions protocol",
+        ));
+    }
     if result.model.responses_prompt_cache
         && result.model.protocol != ModelProtocolConfig::Responses
     {
@@ -1392,6 +1466,18 @@ pub(crate) fn load_mode(
     let reserve = result
         .context_output_reserve_tokens
         .max(result.model.max_output_tokens.unwrap_or(0) as usize);
+    if !crate::valid_soft_context_budget(
+        result.context_soft_trigger_tokens,
+        result.context_soft_target_tokens,
+        (window > 0).then(|| window.saturating_sub(reserve)),
+    ) {
+        return Err(error(
+            ConfigErrorKind::InvalidValue,
+            "limits.context_soft_trigger_tokens",
+            &result.sources["limits.context_soft_trigger_tokens"],
+            "soft context budgets require 0 < target < trigger below the model input limit",
+        ));
+    }
     if result.context_target_tokens > 0
         && (window == 0 || result.context_target_tokens >= window.saturating_sub(reserve))
     {

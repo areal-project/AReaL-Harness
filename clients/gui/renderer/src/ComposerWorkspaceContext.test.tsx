@@ -1,7 +1,8 @@
-import { createElement } from "react";
+import { createElement, type ComponentProps, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { IntlProvider } from "react-intl";
+import type { Button as UiButton } from "@areal/ui";
 import { catalogs } from "./i18n/messages.js";
 import type { Action, Data } from "./services.js";
 
@@ -16,6 +17,7 @@ const hooks = vi.hoisted(() => {
     states: new Map<number, unknown>(),
     refs: new Map<number, { current: unknown }>(),
     effects: [] as Array<{ fn: () => void | (() => void); deps?: unknown[]; cleanup?: () => void }>,
+    buttons: [] as ComponentProps<typeof UiButton>[],
     stateIdx: 0,
     refIdx: 0,
     effectIdx: 0,
@@ -25,6 +27,7 @@ const hooks = vi.hoisted(() => {
       this.states.clear();
       this.refs.clear();
       this.effects = [];
+      this.buttons = [];
       this.stateIdx = 0;
       this.refIdx = 0;
       this.effectIdx = 0;
@@ -81,7 +84,24 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
+vi.mock("@areal/ui", async (importOriginal) => {
+  const ui = await importOriginal<typeof import("@areal/ui")>();
+  return {
+    ...ui,
+    Button: (props: ComponentProps<typeof ui.Button>) => {
+      hooks.buttons.push(props);
+      return createElement(ui.Button, props);
+    },
+  };
+});
+
 import { ComposerWorkspaceContext } from "./ComposerWorkspaceContext.js";
+
+type ComposerWorkspaceContextProps = ComponentProps<typeof ComposerWorkspaceContext> & {
+  readAction?: Action;
+};
+const ComposerWorkspaceContextView: ComponentType<ComposerWorkspaceContextProps> =
+  ComposerWorkspaceContext;
 
 afterEach(() => {
   hooks.reset();
@@ -91,11 +111,13 @@ function renderContext(props: {
   project: Data;
   threadId?: string;
   action?: Action;
+  readAction?: Action;
   backendReady?: boolean;
   showBranch?: boolean;
   cloud?: boolean;
 }) {
   hooks.mounted = true;
+  hooks.buttons = [];
   hooks.stateIdx = 0;
   hooks.refIdx = 0;
   hooks.effectIdx = 0;
@@ -103,7 +125,7 @@ function renderContext(props: {
     createElement(
       IntlProvider,
       { locale: "zh-CN", messages: catalogs["zh-CN"] },
-      createElement(ComposerWorkspaceContext, {
+      createElement(ComposerWorkspaceContextView, {
         action: props.action ?? (vi.fn(async () => ({})) as unknown as Action),
         backendReady: props.backendReady ?? true,
         ...props,
@@ -249,6 +271,121 @@ describe("ComposerWorkspaceContext", () => {
       expect(html).toContain("重新连接项目");
     },
   );
+
+  it.each([false, true])(
+    "renders scheduling-paused recovery copy when hostState is ready with suppressed scheduling, connected=%s",
+    (connected) => {
+      const html = renderContext({
+        project: {
+          id: "p-adopted",
+          root: "/tmp/adopted",
+          scheduling: { suppressed: true },
+          state: { connected, hostState: "ready" },
+        },
+        backendReady: true,
+      });
+      expect(html).toContain("已恢复，调度已暂停");
+      expect(html).toContain("恢复调度");
+      expect(html).not.toContain("连接暂不可用");
+      expect(html).not.toContain("重新连接项目");
+
+      hooks.reset();
+      const stoppedHtml = renderContext({
+        project: {
+          id: "p-stopped",
+          root: "/tmp/stopped",
+          scheduling: { suppressed: true },
+          state: { connected: false, hostState: "stopped" },
+        },
+        backendReady: true,
+      });
+      expect(stoppedHtml).toContain("连接暂不可用");
+      expect(stoppedHtml).toContain("重新连接项目");
+      expect(stoppedHtml).not.toContain("已恢复，调度已暂停");
+      expect(stoppedHtml).not.toContain("恢复调度");
+    },
+  );
+
+  it("reads workspace/info through readAction without invoking action", async () => {
+    const action = vi.fn(async () => ({})) as unknown as Action;
+    const readAction = vi.fn(async () => ({
+      git: true,
+      branch: "feat/silent-read",
+      target: "wt-2",
+      root: "/tmp/demo-wt",
+    })) as unknown as Action;
+    const project: Data = {
+      id: "p1",
+      root: "/tmp/demo",
+      state: { connected: true, hostState: "ready" },
+    };
+
+    renderContext({ project, threadId: "t1", action, readAction });
+    expect(readAction).toHaveBeenCalledWith("workspace", {
+      projectId: "p1",
+      threadId: "t1",
+      operation: "info",
+    });
+    expect(action).not.toHaveBeenCalled();
+
+    await Promise.resolve();
+    const html = renderContext({ project, threadId: "t1", action, readAction });
+    expect(html).toContain("feat/silent-read");
+  });
+
+  it("invokes action connect with threadId and resumeScheduling when clicking the recovery button", async () => {
+    const action = vi.fn(async () => ({})) as unknown as Action;
+    const readAction = vi.fn(async () => ({})) as unknown as Action;
+    renderContext({
+      project: {
+        id: "p1",
+        root: "/tmp/demo",
+        scheduling: { suppressed: true },
+        state: { connected: false, hostState: "stopped" },
+      },
+      threadId: "t1",
+      action,
+      readAction,
+    });
+
+    expect(hooks.buttons).toHaveLength(1);
+    hooks.buttons[0].onClick?.(
+      {} as Parameters<NonNullable<(typeof hooks.buttons)[0]["onClick"]>>[0],
+    );
+    await Promise.resolve();
+
+    expect(action).toHaveBeenCalledWith("connect", {
+      projectId: "p1",
+      threadId: "t1",
+      resumeScheduling: true,
+    });
+    expect(readAction).not.toHaveBeenCalled();
+
+    hooks.reset();
+    const actionWithoutThread = vi.fn(async () => ({})) as unknown as Action;
+    renderContext({
+      project: {
+        id: "p2",
+        root: "/tmp/demo-2",
+        scheduling: { suppressed: true },
+        state: { connected: false, hostState: "stopped" },
+      },
+      action: actionWithoutThread,
+      readAction,
+    });
+
+    expect(hooks.buttons).toHaveLength(1);
+    hooks.buttons[0].onClick?.(
+      {} as Parameters<NonNullable<(typeof hooks.buttons)[0]["onClick"]>>[0],
+    );
+    await Promise.resolve();
+
+    expect(actionWithoutThread).toHaveBeenCalledWith("connect", {
+      projectId: "p2",
+      resumeScheduling: true,
+    });
+    expect(readAction).not.toHaveBeenCalled();
+  });
 });
 
 it("merges another window's model effort and follows storage updates in an open composer", async () => {

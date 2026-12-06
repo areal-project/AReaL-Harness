@@ -14,13 +14,13 @@ Thread 快照和 Item 通知支持可选 `agentMessage.phase`，生命周期、�
 
 桌面后台的 `service.commandContract` 为 `areal.desktop-commands.v3` 时，支持带 `requestId`、`viewEpoch` 的 `tasks.preview` 与 `tasks.observe`。`preview` 只读已发布快照；`observe` 对已连接 owner 读取实时目录，对冷 owner 读取快照，不启动项目 Core。旧后台可以继续连接和承载已有任务，但 Main 不向缺失或不同命令契约的后台发送这两种查询，返回 `SERVICE_COMMAND_UNSUPPORTED`，不改用可能启动项目的 `list`。
 
-任务中心发现命令契约不兼容时保留已加载任务，并指向设置 → 常规 → 应用更新。桌面快照的可选布尔值 `backendUpdate.hostManaged` 表示 Host 已接管交接。因任务忙碌而延后的切换在更新详情展示，未决操作在高级诊断中核对。部署身份包含桌面契约入口及其拆分协议文件。
+桌面契约变化时，可在设置 → 常规 → 应用更新中升级应用。
 
 ## 桌面宿主 Worktree 契约
 
 桌面宿主 `connect` 接受可选 `threadId`，用于优先恢复当前会话的只读观察。服务快照的 `selectedThreadObservation=true` 公布支持；Main 连接未公布该能力的旧 v3 后端时移除此提示，沿用原恢复请求。它不改变项目执行就绪资格，导航摘要在后台更新。Desktop snapshot 可附带 `subscription` 公开状态，沿用 `chatgpt.status` 的账号与模型字段，并增加 `availability: "checking" | "available" | "unavailable"` 和 `refreshing`。模型目录也可携带 `availability`。确认中不表示已失效，缓存不代替 Core 提交校验。新增响应字段可由旧消费者忽略，旧后端继续接受原 v3 请求；不新增 Rust RPC。
 
-本节属于 `clients/gui` 的认证桌面宿主 `command` 合同，不新增 `areal.core.v1` Rust RPC。宿主继续通过现有 Core 方法管理每个执行目录，Core 仍持有线程和执行历史。共享桌面类型与校验位于 `clients/gui/packages/workbench/client/desktop-contract.cjs`。
+本节属于 `clients/gui` 的认证桌面宿主 `command` 合同，不新增 `areal.core.v1` Rust RPC。宿主继续通过现有 Core 方法管理每个执行目录，Core 仍持有线程和执行历史。共享桌面类型与校验位于 `clients/gui/packages/workbench/client/desktop-contract.ts`。
 
 `create` 接受逻辑 `projectId`、稳定 `requestId`、原模型与配置，以及可选 `worktree: {sourceRoot?,ref?,worktreeRoot?,branch?,branchPrefix?,mode?,environmentId?,environmentRevision?}`。`mode` 为 `source` 或 `worktree`，`environmentRevision` 为非负整数，其余字段为字符串。普通创建使用当前项目目录、分支和 Core；只有 `mode: "worktree"` 才创建独立 checkout。省略 `worktree`、省略 `mode` 或明确 `source` 均不自动隔离，已有会话不会触发新目录。成功返回 `{threadId,requestId}`，逻辑项目 ID 不变。隔离创建固定来源 SHA，确认独立 Core/Runtime、空线程绑定及所选 setup 成功后才就绪。
 
@@ -325,27 +325,17 @@ features.goals=true 表示服务支持 Goal，无需单独配置开关；Goal �
 
 ### Desktop 适配器生命周期
 
-普通退出查询共享 Host 的 `host.activity`。完整空闲观察允许直接退出 GUI；活动或未知时默认保持后台，也可二次确认后停止全部 Host 项目。安装退出继续走 Desktop 更新与安装包占用检查。
+退出应用先核对未保存的草稿，再查询本代 Host 的 `host.activity`。有活动 Agent 回合或终端任务时显示“停止并退出”和“取消”。空闲时直接停止，观察不完整时保留现场。退出、覆盖重启及更新安装均等待本代进程退出及租约释放。安装前还会检查安装包占用。
 
-Main 把全 Host 停止意图作为 `kind="stopHost"` 引用写入原 `service-control.json` v3，与旧 Desktop 引用并存。引用绑定 home、hostId、generation、requestId 和 strategy，文件与目录同步后才分发。恢复只查询 `host.operation` 或离线 `areal host operation`；缺失、部分、清理未确认均保留原 ID。已完成请求不证明后继代际已停止，新明确停止意图须核对当前认证 Host。界面只展示回执投影，不接收 Host 凭据或路径。保持后台退出保留未决引用。
+Main 在退出期间保留原停止请求 ID、Host 身份和代际。Host 持久化回执。响应丢失时，Main 先核对原回执再报告完成。
 
-`stopService` 的 Host 响应以 `operation` 返回 `stopHost` 投影，包含请求 ID、阶段和项目目标；旧 Desktop 路径仍返回其生命周期回执。当前连接发起的停止完成后，Main 断开该 GUI 的观察连接，仅在用户显式重连后恢复。
+Electron Main 持有其启动的 Host 的生命周期。关闭最后一个窗口时，同一 Host 和 Remote 连接继续工作。退出应用会停止这一代 Host 并断开 Remote。重新启动会创建新的 Host 代际并恢复已保存的设备授权。
 
-已完成或明确阻止的 Host 停止允许用户显式重新连接；未知请求只允许核查。若 Desktop 仍存活，Main 通过固定 `hostReconnect` 请求恢复其 Host 客户端；该请求仅接受当前 Main socket。重连核对原 sourceId 并读取项目绑定，不重新导入旧数据、不启动项目 Core、不重放提交。重连成功后才移除已核查的控制引用。
-
-Host 断连会关闭 Desktop 的独立 Remote Gateway。显式重连等待旧 Gateway 的持久写入和本地监听资源关闭，再创建新实例。新实例先取得 Host execution lease，核查原 Remote 写入回执，再读取身份、grants 和配置。健康 Gateway 不替换；原请求未知、持久化失败或 lease 被占用时，恢复返回错误并保留原控制引用。
+桌面应用从当前安装包启动，忽略旧版本遗留的停止意图、构建缓存和升级记录。项目、历史与 Host 原始操作回执仍由各自的存储持有。
 
 嵌入式浏览器由已认证的 Electron Main 通过 Host 附接。附接断开时，Host 撤销该附接的项目专用 Core 租约；共享 Core 和活动轮次继续运行。普通会话观察的关闭不影响浏览器归属。
 
 后继 Main 通过自己的附接恢复观察。没有 Main 时，新会话与定时准备省略嵌入式浏览器工具；空闲会话可通过显式发送或打开预览重新绑定。连接丢失后沿原回执核对不确定的调用。
-
-Host 的 `lifecycle.read` 按来源、原请求 ID 和桌面代际核对 `stopProject`、`updateProject` 和 `interruptTurn` 回执。项目与线程的未决写入只限制原范围。桌面停止使用 `host.stop`，更新使用 Host 交接协议；后继 Main 完成实际接入后才确认交接。
-
-工作树聊天中，Main 在准备 interruptTurn 前，将所选逻辑项目和聊天解析到当前执行项目及 Core 实例。Main 的持久引用保留原逻辑项目，用于重复请求身份及界面阻断；请求 targets 保留实际 Core 代际。同一请求 ID 不能改绑其他项目。
-
-Main 首次读取当前 GUI 用户数据中的 `service-control.json` 时，将旧引用原子导入版本 4。已完成停止保留到用户显式重连，已完成更新不重复派发。缺少匹配回执或退出证据时，保留原请求和目标代际供只读核查。无身份、损坏和其他 home 的文件保留原件并阻止启动。项目调度抑制仍由 Host 从原始回执导入，`host.update` 仍核对其独立引用。
-
-应用退出前的资源观察使用 `purpose="quit"`。Desktop 保留完整所属目标范围，状态读取共享 5 秒预算，断连目标不先重连。连接不可用或读取超时的目标返回 `observation="unavailable"`，不填充空闲状态或空任务列表，并要求原生确认后提交原代际的 cancel 请求。确认后再次核对目标、代际和影响，观察可用性变化也会使确认失效。登记、归属、Core 明确返回的 RPC 错误和无效结果结构仍阻止操作。连接关闭仅表示观察不可用；Host 仍独立核验原身份和清理回执。更新与资源管理保留严格观察。
 
 ## Task Mode 接入
 
@@ -559,7 +549,7 @@ Cloud 设置只接受 `status` 和 `save`，不提供会分配资源的 `check`�
 
 ## SnapShots 桌面能力
 
-SnapShots 是 Electron 本地能力，不新增 Core 或 Runtime RPC。主窗口 bridge 和可选 `PlatformServices.snapShots` 提供 `getSnapShotState`、`requestSnapShotPermissions`、`setupSnapShot`、`captureSnapShot`、`checkSnapShotShortcut`、`setSnapShotShortcutSuppressed`、`listPendingSnapShots`、`readSnapShot`、`setSnapShotAnimationDestination`、`dismissSnapShotAnimation`、`acknowledgeSnapShot` 和 `onSnapShotEvent`。权威类型与边界读取器位于 `clients/gui/packages/workbench/client/desktop-contract/snapshots.cjs`。特权请求只接受主窗口的可信 main frame。
+SnapShots 是 Electron 本地能力，不新增 Core 或 Runtime RPC。主窗口 bridge 和可选 `PlatformServices.snapShots` 提供 `getSnapShotState`、`requestSnapShotPermissions`、`setupSnapShot`、`captureSnapShot`、`checkSnapShotShortcut`、`setSnapShotShortcutSuppressed`、`listPendingSnapShots`、`readSnapShot`、`setSnapShotAnimationDestination`、`dismissSnapShotAnimation`、`acknowledgeSnapShot` 和 `onSnapShotEvent`。权威类型与边界读取器位于 `clients/gui/packages/workbench/client/desktop-contract/snapshots.ts`。特权请求只接受主窗口的可信 main frame。
 
 现有 Library 设置 `snapShot` 保存 `snapShotEnabled`、`snapShotIncludeAccessibility`、`snapShotShortcut`、`snapShotPlaySound`、`snapShotSound`、`snapShotFlash` 和 `snapShotAnimations`，默认值与 T3 Code 一致。快捷键支持左右 Shift、左右同类修饰键或带修饰键的普通组合。`soft-pop` 对应 Whoosh，`camera-shutter` 对应 Click。`setupStep` 用于恢复设置向导。
 
@@ -573,7 +563,7 @@ macOS 原生后端拥有捕获权限、系统全局快捷键、辅助进程和�
 
 ## Electron 本机问题反馈
 
-`bugReport` 是 GUI Main 所有的窄桌面命令，不是 Core WebSocket 方法，也不通过 Remote 暴露。契约所有者为 `clients/gui/packages/workbench/client/desktop-contract/bug-report.cjs`；沿用可信 renderer 的 sender 校验与请求/响应校验，拒绝未知字段、任意路径、超限描述/图片和服务端调用。
+`bugReport` 是 GUI Main 所有的窄桌面命令，不是 Core WebSocket 方法，也不通过 Remote 暴露。契约所有者为 `clients/gui/packages/workbench/client/desktop-contract/bug-report.ts`；沿用可信 renderer 的 sender 校验与请求/响应校验，拒绝未知字段、任意路径、超限描述/图片和服务端调用。
 
 - `prepare {}` 返回 `{token, diagnostics}`，冻结有界隐私投影，最多保留 8 份易失预览、有效期 30 分钟。
 - `save {id, description, screenshots, diagnosticsToken?}` 返回 `{id}`。`id` 为 UUID；截图为有界 PNG data URL，在 Main 再次解码/重编码。保存为 `schemaVersion: 1`、`state: local-only`，诊断正文由 Main 持有的预览取得，renderer 不能注入诊断正文。同一 ID 的相同输入恢复原记录，冲突输入拒绝覆盖。

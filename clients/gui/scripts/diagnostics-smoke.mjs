@@ -1,3 +1,6 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -102,8 +105,7 @@ const launch = async () => {
   page.setDefaultTimeout(20000);
   await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
   await until(
-    async () =>
-      (await page.evaluate(() => window.arealDesktop.snapshot())).connection?.state === "ready",
+    async () => (await readHostSnapshot(page)).connection?.state === "ready",
     "Desktop ready",
   );
   desktopPid = JSON.parse(await readFile(join(env.AREAL_CORE_HOME, "service.json"), "utf8")).pid;
@@ -171,11 +173,8 @@ try {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, workspace);
-  const projectId = await page.evaluate(() => window.arealDesktop.chooseProject());
-  const connection = await page.evaluate(
-    (projectId) => window.arealDesktop.command("connect", { projectId }),
-    projectId,
-  );
+  const projectId = await chooseFixtureProject(page);
+  const connection = await hostCommandResult(page, "connect", { projectId });
   assert.equal(connection.ok, true);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "常规", exact: true }).click();
@@ -197,7 +196,7 @@ try {
     "Settings export uses real Electron IPC and excludes raw log and credential sentinels",
   );
   const invalid = await page.evaluate(() =>
-    window.arealDesktop.command("exportDiagnostics", { path: "/forbidden" }),
+    window.arealDesktop.exportDiagnostics({ path: "/forbidden" }),
   );
   assert.equal(invalid.ok, false);
   assert.equal(invalid.error.code, "INVALID_DESKTOP_REQUEST");
@@ -206,7 +205,7 @@ try {
   process.kill(desktopPid, "SIGKILL");
   await until(() => !alive(desktopPid), "Owned Desktop exited");
   await until(async () => {
-    offlineConnection = (await page.evaluate(() => window.arealDesktop.snapshot())).connection;
+    offlineConnection = (await readHostSnapshot(page)).connection;
     return ["connecting", "unavailable"].includes(offlineConnection?.state);
   }, "Offline projection");
   const offlinePath = join(scratch, "offline.json");

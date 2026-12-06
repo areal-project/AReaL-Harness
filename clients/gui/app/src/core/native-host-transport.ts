@@ -114,6 +114,7 @@ export type DesktopThreadScope = Pick<
 export async function createNativeHostTransport(options: {
   home: string;
   sourceId: string;
+  assertOwned?: (client: HostClient) => void;
   launch: unknown;
   environmentCredentials?: Record<string, string>;
   onCallback: (frame: DesktopCallback, signal: AbortSignal) => Promise<unknown>;
@@ -157,7 +158,10 @@ export async function createNativeHostTransport(options: {
       replies.generation !== events.generation
     )
       throw new Error("Host changed during desktop attachment");
-    for (const client of [events, calls, replies]) client.desktopCoreClosed = close;
+    for (const client of [events, calls, replies]) {
+      options.assertOwned?.(client);
+      client.desktopCoreClosed = close;
+    }
     const handleEvent = (value: unknown) => {
       if (!record(value) || value.attachmentId !== attachment || !record(value.event))
         return close();
@@ -293,6 +297,7 @@ export async function closeGuiHostTerminals(options: Fields) {
   if (
     typeof options.hostHome !== "string" ||
     typeof options.guiProfile !== "string" ||
+    typeof options.generation !== "string" ||
     typeof options.home !== "string" ||
     typeof options.harnessHome !== "string"
   )
@@ -300,6 +305,7 @@ export async function closeGuiHostTerminals(options: Fields) {
   const client = new HostClient();
   try {
     await client.connect(options.hostHome);
+    if (client.generation !== options.generation || client.hostId !== options.hostId) return;
     const state: unknown = await client.sourceState({
       profile: options.guiProfile,
       coreHome: options.home,
@@ -316,8 +322,14 @@ export async function closeGuiHostTerminals(options: Fields) {
 /** 原生外壳只持有停止前的Host终端撤销句柄，不创建Core连接池。 */
 export class NativeTerminalOwners {
   closed = false;
-  static forOwner(owner: { options: Fields; home: string }) {
-    return new NativeTerminalOwners({ options: () => ({ ...owner.options, home: owner.home }) });
+  static forOwner(owner: {
+    options: Fields;
+    home: string;
+    desktopOwner: { target?: { hostId: string; generation: string } };
+  }) {
+    return new NativeTerminalOwners({
+      options: () => ({ ...owner.options, ...owner.desktopOwner.target, home: owner.home }),
+    });
   }
   constructor(private options: { options: () => Fields }) {}
   close() {

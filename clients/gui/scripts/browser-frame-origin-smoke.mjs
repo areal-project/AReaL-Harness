@@ -1,3 +1,5 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { callWorkbenchCommand, chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -157,20 +159,13 @@ async function until(predicate, label, timeout = 60000) {
   throw Error(`Timeout: ${label}`);
 }
 async function state() {
-  return page.evaluate(() => window.arealDesktop.snapshot());
+  return readHostSnapshot(page);
 }
-async function command(name, params) {
-  const result = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
-}
+const command = (name, params) => callWorkbenchCommand(page, name, params);
 async function thread(id) {
-  return Object.values((await state()).projects[0]?.state?.threads ?? {}).find(
-    (item) => item.id === id,
-  );
+  return (await state()).projects.find((project) => project.root === workspace)?.state?.threads?.[
+    id
+  ];
 }
 async function nextTurn(id, previous = 0) {
   const turn = await until(async () => {
@@ -245,7 +240,7 @@ try {
     },
     { workspace, parent: new URL(siteUrl).origin, child: new URL(childUrl).origin },
   );
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const project = await until(
     async () => (await state()).projects.find((p) => p.root === workspace),
     "project",
@@ -818,7 +813,7 @@ try {
     new Promise((resolve) => model.close(resolve)),
   ]);
   const files = [
-    "packages/browser-automation/src/host-tool.cjs",
+    "packages/browser-automation/dist/host-tool.cjs",
     "app/src/core/service-client.cjs",
     "../../core/host/src/workbench_frontend.rs",
     "app/src/core/preview.cjs",
@@ -826,7 +821,7 @@ try {
     "renderer/src/Messages.tsx",
     "renderer/src/ToolEvent.tsx",
     "app/src/core/browser-network.cjs",
-    "packages/workbench/client/desktop-contract.cjs",
+    "packages/workbench/client/desktop-contract.ts",
     "renderer/src/Preview.tsx",
     "scripts/browser-frame-origin-smoke.mjs",
   ];

@@ -48,6 +48,9 @@ importers:
 
   .:
     devDependencies:
+      '@areal/client':
+        specifier: workspace:*
+        version: link:packages/client
       '@areal/remote-client':
         specifier: workspace:*
         version: link:packages/remote-client
@@ -209,9 +212,16 @@ importers:
       '@areal/remote-client':
         specifier: workspace:*
         version: link:../remote-client
-      '@areal/workbench':
-        specifier: workspace:*
-        version: link:../workbench
+    devDependencies:
+      '@types/node':
+        specifier: 24.10.1
+        version: 24.10.1
+      electron:
+        specifier: 44.9.3
+        version: 44.9.3
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
 
   packages/remote:
     dependencies:
@@ -299,6 +309,10 @@ importers:
       pkijs:
         specifier: 3.4.1
         version: 3.4.1
+    devDependencies:
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
 
   packages/workspace-git:
     dependencies:
@@ -754,6 +768,7 @@ packages:
 
   '@chainsafe/libp2p-noise@17.0.0':
     resolution: {integrity: sha512-vwrmY2Y+L1xYhIDiEpl61KHxwrLCZoXzTpwhyk34u+3+6zCAZPL3GxH3i2cs+u5IYNoyLptORdH17RKFXy7upA==}
+    deprecated: Replaced by @libp2p/noise
 
   '@chainsafe/netmask@2.0.0':
     resolution: {integrity: sha512-I3Z+6SWUoaljh3TBzCnCxjlUyN8tA+NAk5L6m9IxvCf1BENQTePzPMis97CoN/iMW1St3WN+AWCCRp+TTBRiDg==}

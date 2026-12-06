@@ -39,7 +39,17 @@ test('locally assigned non-RFC1918 IPv4 is reachable with the desktop authority,
   });
   assert.equal(await probe(iface.address, iface.address), 200);
   assert.equal(await probe('127.0.0.1', '127.0.0.1'), 200);
-  await assert.rejects(probe(iface.address, '127.0.0.1'), { code: 'ECONNRESET' });
+  try {
+    await assert.rejects(probe(iface.address, '127.0.0.1'), error => {
+      if (error.code === 'EADDRNOTAVAIL') throw error;
+      return error.code === 'ECONNRESET';
+    });
+  } catch (error) {
+    // macOS 不允许从回环地址绑定到 VPN 接口。通过另一实际接口发出越界请求，仍须由监听器主动断开。
+    const other = interfaces.find(ip => ip.family === 'IPv4' && !ip.internal && ip.address !== iface.address && !config.localPeers.check(ip.address));
+    if (error.code !== 'EADDRNOTAVAIL' || !other) throw error;
+    await assert.rejects(probe(other.address, other.address), { code: 'ECONNRESET' });
+  }
 });
 
 test('local Relay accepts Host credentials only on loopback while LAN devices remain clients', async t => {

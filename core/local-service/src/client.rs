@@ -145,6 +145,20 @@ async fn ensure_inner(
     }
     let data = spec.args.data_dir.as_ref().unwrap();
     std::fs::create_dir_all(data)?;
+    ensure!(
+        data.canonicalize()? == *data,
+        "service data directory changed during startup"
+    );
+    let descriptor: Option<Service> = storage::read_optional(&directory.join("service.json"))?;
+    if let Some(previous) = descriptor {
+        storage::validate_service_directory(&previous, &spec.service_id)?;
+    } else if matches!(
+        spec.owner,
+        Some(areal_protocol::service::Owner::Host { .. })
+    ) {
+        // 首次启动可能在发布描述符前丢失 Host；原 Runtime 仍持有执行租约。
+        wait_project_drain(data).await?;
+    }
     let host_lock = data.join("service.lock");
     if !storage::available(&host_lock)? {
         let service = status_unlocked(&spec.home, &spec.service_id).await
@@ -541,6 +555,7 @@ async fn startup_guard(directory: &Path, shared: bool) -> Result<std::fs::File> 
             Err(e) => return Err(e).context("waiting for the concurrent service launch"),
         }
     }
+    storage::check_lock_identity(&startup, &directory.join("start.lock"))?;
     Ok(startup)
 }
 
@@ -725,7 +740,8 @@ fn operation_unlocked(
                     && settled.operation.service_id == operation.service_id
                     && settled.operation.generation == operation.generation
                     && settled.operation.cancel == operation.cancel
-                    && settled.service.identity == receipt.service.identity,
+                    && settled.service.identity == receipt.service.identity
+                    && settled.service.owner == receipt.service.owner,
                 "stop request conflict: settled operation identity does not match"
             );
             operation = settled.operation;
@@ -814,22 +830,81 @@ pub async fn status(root: &Path, id: &str) -> Result<Service> {
     status_unlocked(root, id).await
 }
 
+async fn wait_project_drain(data: &Path) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut backoff = Duration::from_millis(25);
+    while storage::project_locks(data)? != storage::ProjectLocks::Free {
+        ensure!(
+            Instant::now() < deadline,
+            "project lifecycle locks are still busy; retry activation"
+        );
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(Duration::from_millis(250));
+    }
+    Ok(())
+}
+
+/// 在项目启动门内等待同一 Host 旧代的服务、Store 和 Runtime 完成交接。
+pub async fn activation_status(
+    root: &Path,
+    expected: &Service,
+    owner: &areal_protocol::service::Owner,
+) -> Result<Service> {
+    use areal_protocol::service::Owner;
+    let id = &expected.identity.service_id;
+    let directory = storage::registry(root, id)?;
+    let _startup = startup_guard(&directory, true).await?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut backoff = Duration::from_millis(25);
+    storage::validate_service_directory(expected, id)?;
+    let data = &expected.identity.data_dir;
+    let retiring = matches!((&expected.owner, owner), (Some(Owner::Host {host_id: old, ..}), Owner::Host {host_id, ..}) if old == host_id && expected.owner.as_ref() != Some(owner));
+    if retiring {
+        wait_project_drain(data).await?;
+    }
+    loop {
+        let observed = if retiring {
+            let mut record: Service = storage::read(&directory.join("service.json"))?;
+            record.state = State::Stopped;
+            Some(record)
+        } else {
+            timeout(Duration::from_secs(2), status_unlocked(root, id))
+                .await
+                .ok()
+                .transpose()?
+        };
+        if let Some(service) = observed {
+            ensure!(
+                service.identity == expected.identity && service.owner == expected.owner,
+                "service generation changed during activation; retry"
+            );
+            if !matches!(service.state, State::Unavailable | State::Stopping) {
+                return Ok(service);
+            }
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "project lifecycle locks are still busy; retry activation"
+        );
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(Duration::from_millis(250));
+    }
+}
+
 async fn status_unlocked(root: &Path, id: &str) -> Result<Service> {
     let directory = storage::registry(root, id)?;
     let mut record: Service = storage::read(&directory.join("service.json"))?;
-    ensure!(
-        record.identity.service_id == id && record.identity.protocol_version == VERSION,
-        "invalid service record"
-    );
-    if storage::available(&record.identity.data_dir.join("service.lock"))? {
-        record.state = if record.state != State::Unavailable
-            && storage::store_available(&record.identity.data_dir)?
-        {
-            State::Stopped
-        } else {
-            State::Unavailable
-        };
-        return Ok(record);
+    storage::validate_service_directory(&record, id)?;
+    match storage::project_locks(&record.identity.data_dir)? {
+        storage::ProjectLocks::ServiceOwned => (),
+        locks => {
+            record.state = if locks == storage::ProjectLocks::Free {
+                State::Stopped
+            } else {
+                State::Unavailable
+            };
+            return Ok(record);
+        }
     }
     let mut live = match request(root, id, Request::Status { version: VERSION }).await {
         Ok(live) => live,
@@ -859,6 +934,9 @@ async fn status_unlocked(root: &Path, id: &str) -> Result<Service> {
         "service generation changed; retry discovery"
     );
     gui_owner::check(record.owner.as_ref(), live.owner.as_ref())?;
+    if live.state == State::Stopped {
+        live.state = State::Stopping;
+    }
     if live.state == State::Ready {
         match probe(&live).await {
             Ok(()) => {}
@@ -1186,17 +1264,17 @@ mod tests {
     #[tokio::test]
     async fn status_waits_for_startup_without_claiming_the_instance_lease() {
         let root = tempfile::tempdir_in("/tmp").unwrap();
-        let id = "a".repeat(24);
+        let data = root.path().canonicalize().unwrap().join("data");
+        storage::private_dir(&data).unwrap();
+        let id = storage::digest(data.as_os_str().as_encoded_bytes())[..24].to_owned();
         let directory = storage::registry(root.path(), &id).unwrap();
         storage::private_dir(&directory).unwrap();
-        let data = root.path().join("data");
-        storage::private_dir(&data).unwrap();
         let service = Service {
             owner: None,
             identity: Identity {
                 protocol_version: VERSION,
                 service_id: id.clone(),
-                generation: "old-generation".into(),
+                generation: uuid::Uuid::new_v4().to_string(),
                 workspace: root.path().join("workspace"),
                 data_dir: data.clone(),
                 config_fingerprint: "fixture".into(),
@@ -1253,17 +1331,17 @@ mod tests {
     #[tokio::test]
     async fn disconnected_control_is_unavailable_until_both_ownership_locks_release() {
         let root = tempfile::tempdir_in("/tmp").unwrap();
-        let id = "b".repeat(24);
+        let data = root.path().canonicalize().unwrap().join("data");
+        storage::private_dir(&data).unwrap();
+        let id = storage::digest(data.as_os_str().as_encoded_bytes())[..24].to_owned();
         let directory = storage::registry(root.path(), &id).unwrap();
         storage::private_dir(&directory).unwrap();
-        let data = root.path().join("data");
-        storage::private_dir(&data).unwrap();
         let service = Service {
             owner: None,
             identity: Identity {
                 protocol_version: VERSION,
                 service_id: id.clone(),
-                generation: "original".into(),
+                generation: uuid::Uuid::new_v4().to_string(),
                 workspace: root.path().join("workspace"),
                 data_dir: data.clone(),
                 config_fingerprint: "fixture".into(),
@@ -1330,12 +1408,44 @@ mod tests {
         let observed = status(root.path(), &id).await.unwrap();
         assert_eq!(observed.state, State::Stopped);
         assert_eq!(observed.identity, service.identity);
-        // 状态观察不补写 Host 的权威清理标记，恢复仍须另行核对它。
+        // 状态观察不补写 Host 的描述符或原始清理回执。
         assert_eq!(
             storage::read::<Service>(&directory.join("service.json"))
                 .unwrap()
                 .state,
             State::Ready
+        );
+        let mut invalid = service.clone();
+        invalid.identity.generation = "damaged".into();
+        storage::write(&directory.join("service.json"), &invalid).unwrap();
+        assert!(
+            status(root.path(), &id)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("invalid service record")
+        );
+        invalid.identity = service.identity.clone();
+        invalid.identity.data_dir = directory.clone();
+        storage::write(&directory.join("service.json"), &invalid).unwrap();
+        assert!(
+            status(root.path(), &id)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("data directory differs")
+        );
+        storage::write(&directory.join("service.json"), &service).unwrap();
+        let fifo = data.join("service.lock");
+        std::fs::remove_file(&fifo).unwrap();
+        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(
+            status(root.path(), &id)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("lifecycle lock")
         );
         std::fs::remove_file(directory.join("service.json")).unwrap();
         assert!(status(root.path(), &id).await.is_err());
@@ -1350,11 +1460,11 @@ mod tests {
             "unauthorized",
         ] {
             let root = tempfile::tempdir_in("/tmp").unwrap();
-            let id = "c".repeat(24);
+            let data = root.path().canonicalize().unwrap().join("data");
+            storage::private_dir(&data).unwrap();
+            let id = storage::digest(data.as_os_str().as_encoded_bytes())[..24].to_owned();
             let directory = storage::registry(root.path(), &id).unwrap();
             storage::private_dir(&directory).unwrap();
-            let data = root.path().join("data");
-            storage::private_dir(&data).unwrap();
             let core = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = core.local_addr().unwrap();
             let service = Service {
@@ -1365,7 +1475,7 @@ mod tests {
                 identity: Identity {
                     protocol_version: VERSION,
                     service_id: id.clone(),
-                    generation: "original".into(),
+                    generation: uuid::Uuid::new_v4().to_string(),
                     workspace: root.path().join("workspace"),
                     data_dir: data.clone(),
                     config_fingerprint: "fixture".into(),

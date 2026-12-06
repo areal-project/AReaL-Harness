@@ -7,7 +7,7 @@ description: 把云端验证不了、只能在 Mac 上做的验收整理成交�
 
 ## 什么必须交 Mac
 
-只有云端证明不了的才交：签名与公证安装包、钥匙串、自动更新、真实数据升级、手机配对与推送、系统权限（辅助功能、录屏）、截图、深链接、系统通知，以及 `shell-capabilities.cjs` 里其它 `shell` 项。完整清单见 `docs/development/agent-environment.md` 的“Mac 验收清单”。
+只有云端证明不了的才交：签名与公证安装包、钥匙串、自动更新、真实数据升级、手机配对与推送、系统权限（辅助功能、录屏）、截图、深链接、系统通知，以及 `shell-capabilities.ts` 里其它 `shell` 项。完整清单见 `docs/development/agent-environment.md` 的“Mac 验收清单”。
 
 业务旅程（打开项目、发送、审批、排队、刷新、设置）在网页上验证，不交 Mac 重复点。
 

@@ -35,13 +35,13 @@ ITEMS = (
         "signed-app-lifecycle",
         "签名与公证 .app 启动、退出与重开验收",
         "packaged-app",
-        "在 Mac 隔离目录验证签名 .app（spctl/codesign + 启动→退出→重开）并产出验收 JSON",
+        "在 Mac 隔离目录验证签名 .app（spctl/codesign + 关窗保持连接→退出并确认 Host 停止→重开）并产出验收 JSON",
     ),
     (
         "upgrade-and-recovery",
         "升级与失败恢复验收",
         "packaged-app",
-        "pnpm --dir clients/gui run test:desktop-upgrade && pnpm --dir clients/gui run test:update",
+        "make desktop-lifecycle-smoke && pnpm --dir clients/gui run test:update",
     ),
     (
         "isolated-legacy-data",
@@ -67,6 +67,13 @@ ITEMS = (
         "mobile",
         "待移动端源码与候选产物落位后接入 Relay/模拟器/真机验收",
     ),
+)
+
+
+# 本地替换只验证此次签名成品的两条独立旅程，不改变正式发布矩阵。
+PACKAGE_JOURNEYS = (
+    ("interactions", "审批交互", "test:interactions"),
+    ("composer", "普通输入与发送", "test:composer"),
 )
 
 
@@ -271,22 +278,81 @@ def _evaluate_item(
     }
 
 
+def _package_journey(journey, title, command, path, candidate):
+    item = {
+        "id": journey,
+        "title": title,
+        "artifactKind": "packaged-app",
+        "status": "unverified",
+        "reason": "no evidence supplied for this journey",
+        "evidence": str(path) if path else None,
+        "nextCommand": f'AREAL_GUI_EXECUTABLE="<app>/Contents/MacOS/AReaL Harness GUI" pnpm --dir clients/gui run {command}',
+    }
+    if path is None:
+        return item
+    data, error = _read_json(path)
+    if data is None:
+        return {**item, "status": "failed", "reason": error}
+    identity = data.get("packageJourney")
+    if not isinstance(identity, dict) or identity.get("journey") != journey:
+        return {**item, "reason": "missing matching packaged journey identity"}
+    errors = data.get("errors")
+    failure = data.get("firstFailure") or (
+        errors[0] if isinstance(errors, list) and errors else None
+    )
+    if failure is not None:
+        failure = str(failure)
+    item.update(
+        observedPassed=data.get("passed"),
+        firstFailure=failure,
+        observedRevision=identity.get("candidateRevision"),
+        observedArtifactSha=identity.get("artifactSha"),
+    )
+    if not candidate.artifact_sha or not identity.get("artifactSha"):
+        return {**item, "reason": "packaged executable SHA256 is required"}
+    if identity["artifactSha"] != candidate.artifact_sha:
+        return {**item, "status": "stale", "reason": "packaged executable SHA256 differs"}
+    if (
+        identity.get("candidateRevision")
+        and identity["candidateRevision"] != candidate.candidate_revision
+    ):
+        return {**item, "status": "stale", "reason": "packaged GUI revision differs"}
+    if failure or data.get("passed") is not True:
+        return {**item, "status": "failed", "reason": failure or "journey did not pass"}
+    if identity.get("signatureVerified") is not True:
+        return {**item, "reason": "package signature was not verified"}
+    if not identity.get("candidateRevision") or identity.get("dirty") is not False:
+        return {
+            **item,
+            "reason": "journey passed on matching bytes; package lacks a clean GUI source revision",
+        }
+    return {**item, "status": "passed", "reason": "journey passed on this package"}
+
+
 def build_summary(
     candidate: CandidateIdentity,
     evidence_paths: dict[str, Path | None],
     root: Path = ROOT,
+    *,
+    local_package: bool = False,
 ) -> dict[str, Any]:
-    items = [
-        _evaluate_item(
-            item_id=item_id,
-            title=title,
-            artifact_kind=artifact_kind,
-            command_hint=command_hint,
-            path=evidence_paths.get(item_id),
-            candidate=candidate,
-        )
-        for item_id, title, artifact_kind, command_hint in ITEMS
-    ]
+    if local_package:
+        items = [
+            _package_journey(key, title, command, evidence_paths.get(key), candidate)
+            for key, title, command in PACKAGE_JOURNEYS
+        ]
+    else:
+        items = [
+            _evaluate_item(
+                item_id=item_id,
+                title=title,
+                artifact_kind=artifact_kind,
+                command_hint=command_hint,
+                path=evidence_paths.get(item_id),
+                candidate=candidate,
+            )
+            for item_id, title, artifact_kind, command_hint in ITEMS
+        ]
     counts = {
         "passed": sum(1 for item in items if item["status"] == "passed"),
         "failed": sum(1 for item in items if item["status"] == "failed"),
@@ -302,6 +368,7 @@ def build_summary(
 
     return {
         "schemaVersion": 1,
+        "scope": "local-package" if local_package else "release",
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "candidate": {
             "version": candidate.version,
@@ -312,7 +379,7 @@ def build_summary(
         "counts": counts,
         "items": items,
         "unverifiedItems": [item["id"] for item in items if item["status"] == "unverified"],
-        "journeyCoverage": load_journey_coverage(root),
+        "journeyCoverage": {} if local_package else load_journey_coverage(root),
     }
 
 
@@ -320,7 +387,9 @@ def render_markdown(summary: dict[str, Any]) -> str:
     cand = summary["candidate"]
     counts = summary["counts"]
     lines = [
-        "# Candidate Release Acceptance Summary",
+        "# Local Package Journey Summary"
+        if summary.get("scope") == "local-package"
+        else "# Candidate Release Acceptance Summary",
         "",
         f"- **Version:** `{cand['version']}`",
         f"- **Candidate Revision:** `{cand['candidateRevision']}`",
@@ -335,6 +404,9 @@ def render_markdown(summary: dict[str, Any]) -> str:
     ]
     for item in summary["items"]:
         detail = item["reason"]
+        if item.get("firstFailure") and item["firstFailure"] != detail:
+            detail += f" (observed failure: {item['firstFailure']})"
+        detail = " ".join(detail.splitlines()).replace("|", "\\|")
         if item["evidence"]:
             detail = f"`{item['evidence']}` — {detail}"
         lines.append(
@@ -378,6 +450,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--artifact-sha", default=None, help="SHA256 of packaged .app/DMG candidate"
     )
+    parser.add_argument(
+        "--local-package",
+        action="store_true",
+        help="Summarize packaged interaction and composer journeys only; --artifact-sha identifies the signed macOS executable",
+    )
+    parser.add_argument("--interactions", type=Path, help="interaction smoke manifest.json")
+    parser.add_argument("--composer", type=Path, help="composer smoke manifest.json")
     parser.add_argument("--source-web-core", type=Path, default=None)
     parser.add_argument("--linux-web-core-shadow", type=Path, default=None)
     parser.add_argument("--signed-app-lifecycle", type=Path, default=None)
@@ -394,7 +473,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--strict", action="store_true", help="Exit non-zero unless overall == ready"
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if (args.interactions or args.composer) and not args.local_package:
+        parser.error("--interactions and --composer require --local-package")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -414,7 +496,9 @@ def main(argv: list[str] | None = None) -> int:
         "l4-blind-critique": args.l4_blind_critique,
         "mobile-client": args.mobile_client,
     }
-    summary = build_summary(candidate, evidence_paths, ROOT)
+    if args.local_package:
+        evidence_paths = {"interactions": args.interactions, "composer": args.composer}
+    summary = build_summary(candidate, evidence_paths, ROOT, local_package=args.local_package)
     markdown = render_markdown(summary)
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

@@ -369,7 +369,15 @@ impl Engine {
             }
         }
         if legacy_schedule {
-            self.admit_schedule_due(task_id, false, self.schedule_now())
+            let cutoff = self
+                .task_modes
+                .hosts
+                .lock()
+                .await
+                .get(&current.owner)
+                .filter(|session| !session.host.is_closed())
+                .map(|session| session.recovered_at);
+            self.admit_schedule_due(task_id, cutoff, self.schedule_now())
                 .await?;
             return Ok(());
         }

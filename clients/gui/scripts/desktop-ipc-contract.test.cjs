@@ -6,14 +6,15 @@ const { join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
 const { createRequire } = require("node:module");
 const { spawnSync } = require("node:child_process");
-const rendererRequire = createRequire(resolve("renderer/package.json"));
+const guiPath = (...parts) => resolve(__dirname, "..", ...parts);
+const rendererRequire = createRequire(guiPath("renderer/package.json"));
 const ts = rendererRequire("typescript");
-const contractPath = resolve("packages/workbench/client/desktop-contract.cjs");
-const commandDefinitionPath = resolve("packages/workbench/client/desktop-contract/transport.cjs");
-const mainPath = resolve("app/src/core/main.cjs");
-const preloadPath = resolve("app/src/core/preload.cjs");
-const { commandDefinitions } = require(contractPath);
-const source = (path, text = readFileSync(path, "utf8"), kind = ts.ScriptKind.JS) =>
+const contractPath = guiPath("packages/workbench/client/desktop-contract.ts");
+const commandDefinitionPath = guiPath("packages/workbench/client/desktop-contract/transport.ts");
+const mainPath = guiPath("app/src/core/main.cjs");
+const preloadPath = guiPath("app/src/core/preload.cjs");
+const { commandDefinitions } = require("@areal/workbench/desktop-contract");
+const source = (path, text = readFileSync(path, "utf8"), kind = ts.ScriptKind.TS) =>
   ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
 const visit = (node, accept) => {
   accept(node);
@@ -24,10 +25,10 @@ const sorted = (values) => [...values].sort();
 function mainSource(text = readFileSync(mainPath, "utf8")) {
   const parts = [
     text,
-    readFileSync(resolve("app/src/core/window-controller.ts"), "utf8"),
-    readFileSync(resolve("app/src/core/quit-coordinator.ts"), "utf8"),
-    readFileSync(resolve("app/src/core/desktop-ipc-handlers.ts"), "utf8"),
-    readFileSync(resolve("app/src/core/snapshots/host.cjs"), "utf8"),
+    readFileSync(guiPath("app/src/core/window-controller.ts"), "utf8"),
+    readFileSync(guiPath("app/src/core/quit-coordinator.ts"), "utf8"),
+    readFileSync(guiPath("app/src/core/desktop-ipc-handlers.ts"), "utf8"),
+    readFileSync(guiPath("app/src/core/snapshots/host.cjs"), "utf8"),
   ];
   return source(mainPath, parts.join("\n"), ts.ScriptKind.TS);
 }
@@ -141,7 +142,7 @@ test("shared IPC types cover Main registration and preload directions without im
 test("deleting a contract channel and adding a Main handler both fail the consistency gate", () => {
   const contract = maps(),
     property = contract.DesktopInvokeArguments.properties.find(
-      (item) => item.name === "areal-core:command",
+      (item) => item.name === "areal-core:file-open",
     );
   assert.ok(property);
   const declaration = property.declarations[0],
@@ -163,13 +164,13 @@ test("native TypeScript rejects wrong invoke arity and keeps raw replies unknown
     const fixture = join(root, "fixture.mts");
     const imports = `import type { DesktopInvoke } from ${JSON.stringify(contractPath)};\ndeclare const invoke: DesktopInvoke;\n`;
     const valid =
-      'await invoke("areal-core:command", "list", {});\nawait invoke("areal-core:snapshot");\n';
+      'await invoke("areal-core:file-open", {});\nawait invoke("areal-core:native-state");\n';
     const config = join(root, "tsconfig.json");
     writeFileSync(
       config,
-      JSON.stringify({ extends: resolve("app/tsconfig.json"), include: [], files: [fixture] }),
+      JSON.stringify({ extends: guiPath("app/tsconfig.json"), include: [], files: [fixture] }),
     );
-    const native = resolve("renderer/node_modules/@typescript/native/bin/tsc");
+    const native = guiPath("renderer/node_modules/@typescript/native/bin/tsc");
     const compile = (text) => {
       writeFileSync(fixture, imports + text);
       return spawnSync(
@@ -182,15 +183,34 @@ test("native TypeScript rejects wrong invoke arity and keeps raw replies unknown
     assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
     const rejected = compile(
       valid +
-        'await invoke("areal-core:command", "list");\n(await invoke("areal-core:snapshot")).projects;\n',
+        'await invoke("areal-core:file-open");\n(await invoke("areal-core:native-state")).projects;\nawait invoke("areal-core:bug-report");\nawait invoke("areal-core:choose-project");\nawait invoke("areal-core:snapshot");\nawait invoke("areal-core:command", "list", {});\n',
     );
     assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
     assert.match(rejected.stdout, /fixture\.mts\(5,7\): error TS2554/);
     assert.match(rejected.stdout, /fixture\.mts\(6,1\): error TS2571/);
-    assert.equal(rejected.stdout.trim().split("\n").length, 2, rejected.stdout);
+    assert.match(rejected.stdout, /fixture\.mts\(7,7\): error TS2554/);
+    assert.match(rejected.stdout, /fixture\.mts\(8,\d+\): error TS2345/);
+    assert.match(rejected.stdout, /fixture\.mts\(9,\d+\): error TS2345/);
+    assert.match(rejected.stdout, /fixture\.mts\(10,\d+\): error TS2345/);
+    assert.equal(rejected.stdout.trim().split("\n").length, 6, rejected.stdout);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("retired lifecycle actions cannot be dispatched by generic IPC", () => {
+  const { readCommandInvocation } = require("@areal/workbench/desktop-contract");
+  for (const [name, request] of Object.entries({
+    connectService: {},
+    serviceStatus: {},
+    recoverResources: {},
+    stopService: {},
+    hostInstallation: { operation: "status" },
+    serviceLifecycle: { operation: "check" },
+  }))
+    assert.throws(() => readCommandInvocation(name, request, { serviceOnly: false }), {
+      code: "INVALID_DESKTOP_REQUEST",
+    });
 });
 
 function commandBranches(file) {
@@ -225,14 +245,15 @@ function commandNames(file) {
       node.name.text === "commandDefinitions"
     ) {
       assert.ok(ts.isCallExpression(node.initializer));
-      definitions = node.initializer.arguments[0];
+      const argument = node.initializer.arguments[0];
+      definitions = ts.isSatisfiesExpression(argument) ? argument.expression : argument;
     }
   });
   assert.ok(definitions && ts.isObjectLiteralExpression(definitions));
   return definitions.properties;
 }
 function hostCommandBranches() {
-  const route = readFileSync(resolve("../../core/host/src/workbench_route.rs"), "utf8");
+  const route = readFileSync(guiPath("../../core/host/src/workbench_route.rs"), "utf8");
   const command = route.match(/let command = match params\.command \{([\s\S]*?)\n\s*\};/);
   assert.ok(command, "Host desktop.command dispatch table missing");
   const domains = route.match(/const METHODS: &\[&str\] = &\[([\s\S]*?)\];/);
@@ -245,7 +266,7 @@ function hostCommandBranches() {
   );
 }
 function rendererCommandBranches() {
-  const file = source(resolve("renderer/src/host-services.ts"));
+  const file = source(guiPath("renderer/src/host-services.ts"));
   const commands = commandBranches(file);
   visit(file, (node) => {
     if (
@@ -401,7 +422,7 @@ test("Desktop commands map to native dispatch and the Core method catalog", () =
       (owner === "main" ? main : backend).has(name),
       `${owner} command lacks a dispatch branch: ${name}`,
     );
-  const directory = resolve("app/src/core");
+  const directory = guiPath("app/src/core");
   const files = readdirSync(directory)
     .filter((name) => /\.(cjs|ts)$/.test(name))
     .map((name) => resolve(directory, name));
@@ -419,13 +440,13 @@ test("Desktop commands map to native dispatch and the Core method catalog", () =
     for (const method of found.methods) targets.add(method);
     templates.push(...found.templates);
   }
-  const host = resolve("../../core/host/src");
+  const host = guiPath("../../core/host/src");
   for (const path of readdirSync(host, { recursive: true })) {
     if (!path.endsWith(".rs") || /(?:^|[/_])tests?(?:[/_.]|$)/.test(path)) continue;
     for (const match of readFileSync(join(host, path), "utf8").matchAll(/"([\w-]+\/[\w/-]+)"/g))
       targets.add(match[1]);
   }
-  const core = rustCatalog(resolve("../../core/app-server/src/desktop.rs"));
+  const core = rustCatalog(guiPath("../../core/app-server/src/desktop.rs"));
   assert.ok(
     !core.has("create") && !Object.hasOwn(commandDefinitions, "areal/thread/start"),
     "Desktop and Core namespaces must remain distinct",
@@ -488,7 +509,7 @@ test("window close confirmation belongs to the original frame and request", asyn
   const { EventEmitter } = require("node:events");
   const { runInNewContext } = require("node:vm");
   const compiled = ts.transpileModule(
-    readFileSync(resolve("app/src/ipc/window-close.ts"), "utf8"),
+    readFileSync(guiPath("app/src/ipc/window-close.ts"), "utf8"),
     {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     },

@@ -12,6 +12,7 @@ export function ComposerWorkspaceContext({
   project,
   threadId,
   action,
+  readAction,
   backendReady = false,
   showBranch = true,
   cloud = false,
@@ -19,6 +20,7 @@ export function ComposerWorkspaceContext({
   project: Data;
   threadId?: string;
   action: Action;
+  readAction?: Action;
   backendReady?: boolean;
   showBranch?: boolean;
   cloud?: boolean;
@@ -29,11 +31,14 @@ export function ComposerWorkspaceContext({
   const hostState = project.state?.hostState;
   const unavailable =
     !cloud && backendReady && (suppressed || Boolean(error) || hostState === "unavailable");
+  const schedulingPaused = hostState === "ready" && suppressed && !error;
   const connected = !cloud && backendReady && !!project.state?.connected && !suppressed;
   const targetOwner = JSON.stringify([project.id, threadId, project.root, cloud]);
   const fetchOwner = JSON.stringify([project.id, threadId, project.root, connected, cloud]);
-  const request = useRef(action);
-  request.current = action;
+  const connectRequest = useRef(action);
+  connectRequest.current = action;
+  const readRequest = useRef(readAction ?? action);
+  readRequest.current = readAction ?? action;
   const [result, setResult] = useState<{
     targetOwner: string;
     info?: Data;
@@ -41,7 +46,7 @@ export function ComposerWorkspaceContext({
   useEffect(() => {
     if (!connected) return;
     let active = true;
-    void request
+    void readRequest
       .current("workspace", {
         projectId: project.id,
         ...(threadId ? { threadId } : {}),
@@ -69,9 +74,11 @@ export function ComposerWorkspaceContext({
         <WorkspacePreparationStatus
           key={fetchOwner}
           state={preparation}
+          scope={schedulingPaused ? "schedulingPaused" : "connection"}
           onRetry={() =>
-            request.current("connect", {
+            connectRequest.current("connect", {
               projectId: project.id,
+              ...(threadId ? { threadId } : {}),
               resumeScheduling: true,
             })
           }

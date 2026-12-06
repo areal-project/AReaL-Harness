@@ -1238,7 +1238,14 @@ impl Engine {
                 }
             }
         }
-        settlement_issues.apply(&mut result);
+        // Core 已观察到停机中断时，Turn 的中断原因与各工具的未决结算分别保留。
+        if !(core_shutdown_observed
+            && result
+                .as_ref()
+                .is_err_and(|e| e.is::<outcome::TurnCancelled>()))
+        {
+            settlement_issues.apply(&mut result);
+        }
         match result {
             Ok(()) => turn.status = TurnStatus::Completed,
             Err(error) if error.is::<outcome::TurnCancelled>() => {

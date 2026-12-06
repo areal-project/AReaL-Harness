@@ -1,3 +1,6 @@
+import { callHost } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
@@ -239,14 +242,9 @@ async function until(read, label, timeout = 60000) {
   }
   throw Error(`Timeout ${label}`);
 }
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 async function call(name, request) {
-  const reply = await page.evaluate(
-    ({ name, request }) => window.arealDesktop.command(name, request),
-    { name, request },
-  );
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
+  return callHost(page, name, request);
 }
 async function check(name, run) {
   try {
@@ -474,7 +472,7 @@ try {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, primary);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   primaryId = (
     await until(
       async () =>

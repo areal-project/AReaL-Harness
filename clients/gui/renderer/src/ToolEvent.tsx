@@ -444,22 +444,32 @@ export function ToolEvent({
           type="submit"
           aria-expanded={open}
           onClick={toggle}
+          tone={view.failed ? "failed" : undefined}
           icon={<ActivityIcon kind={view.icon} />}
         >
           <ActivityRowText
-            action={toolActionText(
-              item,
-              // 未进入实际执行的参数/权限拦截与运行中工具行均用原形动词：前者不冒充“已运行”，
-              // 后者保持静态，避免与回合末尾的“正在运行命令…”（CONV-STATUS-01）双行重复。
-              view.running || view.failureKind
-                ? "plain"
-                : view.state === "completed" || view.failed
-                  ? "done"
-                  : "plain",
-              t,
-            )}
-            detail={view.path ? fileName(view.path) : view.detail}
+            action={
+              // 终端命令图标已足够表达“已运行”，有可辨识命令文本时省去重复动词以腾出扫描宽度。
+              ["run_command", "verify_command"].includes(item.tool) &&
+              !!view.displayDetail &&
+              !view.running &&
+              !view.failureKind
+                ? undefined
+                : toolActionText(
+                    item,
+                    // 未进入实际执行的参数/权限拦截与运行中工具行均用原形动词：前者不冒充“已运行”，
+                    // 后者保持静态，避免与回合末尾的“正在运行命令…”（CONV-STATUS-01）双行重复。
+                    view.running || view.failureKind
+                      ? "plain"
+                      : view.state === "completed" || view.failed
+                        ? "done"
+                        : "plain",
+                    t,
+                  )
+            }
+            detail={view.path ? fileName(view.path) : (view.displayDetail ?? view.detail)}
             detailHint={view.path ?? (view.detail || undefined)}
+            detailMono={view.commandTarget}
           />
           <ActivityRowStatus
             tone={view.failed ? "failed" : undefined}

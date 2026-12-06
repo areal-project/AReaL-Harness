@@ -247,6 +247,9 @@ impl Migration {
                 references.insert(reference.clone());
             }
         }
+        if record.phase == Phase::Registered {
+            return Ok(json!({"references":references,"migratedConfigPaths":[]}));
+        }
         let plan = self.retirement_plan(&record.request_id)?;
         let mut result = json!({"references":references,"migratedConfigPaths":[]});
         for name in ["provider-credentials.json", "providers.json"] {

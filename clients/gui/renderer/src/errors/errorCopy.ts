@@ -33,7 +33,7 @@ export const ERROR_CODES = {
   CLOUD_DISCONNECTED: { action: "reconnect", retryable: true },
   CLOUD_CONNECTION_CLOSED: { action: "reconnect", retryable: true },
   CLOUD_UNSUPPORTED_SESSION: { action: "none", retryable: false },
-  CLOUD_IMPORT_REQUIRED: { action: "openSettings", retryable: false },
+  CLOUD_ACCOUNT_UNRESOLVED: { action: "openSettings", retryable: false },
   SOURCE_CHANGED: { action: "refresh", retryable: false },
   CONFLICT: { action: "none", retryable: false },
   RESYNC_REQUIRED: { action: "refresh", retryable: false },
@@ -191,19 +191,29 @@ export function rawText(cause: unknown) {
 export function diagnosticDetail(cause: unknown): string | undefined {
   const explicitDetail = field(cause, "detail") ?? field(field(cause, "error"), "detail");
   const code = errorCode(cause);
+  const causeCode = field(cause, "causeCode") ?? field(field(cause, "error"), "causeCode");
+  const activationReason =
+    field(cause, "activationReason") ?? field(field(cause, "error"), "activationReason");
+  const activationId = field(cause, "activationId") ?? field(field(cause, "error"), "activationId");
   const stage = field(cause, "stage") ?? field(field(cause, "error"), "stage");
   const diagnosticId = field(cause, "diagnosticId") ?? field(field(cause, "error"), "diagnosticId");
   const raw = rawText(cause)?.trim();
   if (typeof explicitDetail === "string" && explicitDetail.trim()) {
     const parts = [explicitDetail.trim()];
+    for (const extra of [causeCode, activationReason, activationId])
+      if (typeof extra === "string" && extra.trim() && !explicitDetail.includes(extra.trim()))
+        parts.push(extra.trim());
     if (typeof diagnosticId === "string" && diagnosticId && !explicitDetail.includes(diagnosticId))
       parts.push(`#${diagnosticId}`);
-    return parts.join(" · ");
+    return [...new Set(parts)].join(" · ");
   }
   const parts = [
     raw,
     code,
-    typeof stage === "string" ? stage : undefined,
+    typeof causeCode === "string" ? causeCode.trim() : undefined,
+    typeof activationReason === "string" ? activationReason.trim() : undefined,
+    typeof activationId === "string" ? activationId.trim() : undefined,
+    typeof stage === "string" ? stage.trim() : undefined,
     typeof diagnosticId === "string" && diagnosticId ? `#${diagnosticId}` : undefined,
   ].filter((part): part is string => typeof part === "string" && part.length > 0);
   return parts.length ? [...new Set(parts)].join(" · ") : undefined;

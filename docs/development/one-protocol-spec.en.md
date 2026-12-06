@@ -104,7 +104,7 @@ Fix one protocol definition from which every later method is generated, and free
 
 - The Host envelope is in `core/host/src/wire.rs` (`{version,id,method,params}`, 1 MiB per frame); local methods are in the [Host API](../api/host.en.md).
 - Gateway methods are in `core/host/src/gateway/`, with the contract in the [Remote API](../api/remote-control.en.md); snapshots are capped at 192 KiB (`projection.rs`), text at 64 KiB (`controls.rs`), with no attachments and ordinary ask sessions only.
-- The desktop IPC contract is `clients/gui/packages/workbench/client/desktop-contract.cjs` (48 commands); the Renderer platform interface is `clients/gui/renderer/src/services.ts`.
+- The desktop IPC contract is `clients/gui/packages/workbench/client/desktop-contract.ts` (48 commands); the Renderer platform interface is `clients/gui/renderer/src/services.ts`.
 - Existing schemas: `schemas/areal-core-v1.json`, `schemas/native-host-v2.json`.
 
 ### Work
@@ -281,7 +281,7 @@ Only one UI remains, and the Host is the only client entry point.
 
 ## Appendix: A0 desktop command destinations
 
-Existing methods are partial coverage, never aliases. Proposals name operation families, not implemented methods. Preserve published Gateway semantics and limits. Host routes to Core; no parallel runtime is introduced. Shell-only native interactions are outside the freeze. Source: `clients/gui/packages/workbench/client/desktop-contract/transport.cjs`, `app/src/core/main.cjs`, `backend.cjs`, `workspace.cjs`, `plugin-archives.cjs`, and `core/host/src/gateway/session.rs`.
+Existing methods are partial coverage, never aliases. Proposals name operation families, not implemented methods. Preserve published Gateway semantics and limits. Host routes to Core; no parallel runtime is introduced. Shell-only native interactions are outside the freeze. Source: `clients/gui/packages/workbench/client/desktop-contract/transport.ts`, `app/src/core/main.cjs`, `backend.cjs`, `workspace.cjs`, `plugin-archives.cjs`, and `core/host/src/gateway/session.rs`.
 
 | Command | Protocol destination: existing partial / proposal | Target owner and split |
 | --- | --- | --- |

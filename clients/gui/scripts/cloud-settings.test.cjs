@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { validateCommand } = require("../packages/workbench/client/desktop-contract.cjs");
+const { validateCommand } = require("@areal/workbench/desktop-contract");
 
 test("桌面窄契约接受 Cloud 配置，拒绝无效操作及未声明字段", () => {
   validateCommand("cloud", { operation: "status" }, { serviceOnly: true });

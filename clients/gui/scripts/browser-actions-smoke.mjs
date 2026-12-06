@@ -1,3 +1,5 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { callWorkbenchCommand, chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -402,16 +404,9 @@ async function until(predicate, label, timeout = 60000) {
   throw new Error(`Timeout: ${label}`);
 }
 async function snapshot() {
-  return page.evaluate(() => window.arealDesktop.snapshot());
+  return readHostSnapshot(page);
 }
-async function command(name, params) {
-  const result = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
-}
+const command = (name, params) => callWorkbenchCommand(page, name, params);
 async function currentThread() {
   return (await snapshot()).projects.find((item) => item.id === projectId)?.state?.threads?.[
     threadId
@@ -502,7 +497,7 @@ try {
     },
     { path: workspace, origin: new URL(siteUrl).origin, publicB1 },
   );
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const project = await until(
     async () =>
       (await snapshot()).projects.find((item) => item.root === workspace && item.state?.connected),
@@ -1520,7 +1515,7 @@ try {
     new Promise((resolve) => model.close(resolve)),
   ]);
   const files = [
-    "packages/browser-automation/src/host-tool.cjs",
+    "packages/browser-automation/dist/host-tool.cjs",
     "app/src/core/preview.cjs",
     "app/src/core/service-client.cjs",
     "../../core/host/src/workbench_frontend.rs",

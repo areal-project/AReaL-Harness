@@ -9,7 +9,7 @@ description: 加一个用户能用的功能时，让它在 GUI、网页、手机
 
 - 单个项目内的状态与操作放 Core；跨项目的放 Host（过渡期可放工作台服务）。
 - 判断方法：这个功能在浏览器或手机里要不要用？要用就不能放进 Electron Main。
-- 只有浏览器里没有的系统能力才进 Electron，并登记到 `clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.cjs`，写明原因。
+- 只有浏览器里没有的系统能力才进 Electron，并登记到 `clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts`，写明原因。
 
 ## 步骤
 

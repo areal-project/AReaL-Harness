@@ -1,3 +1,7 @@
+import { callHost } from "./support/host-command-test-helper.mts";
+import { readCoreThread } from "./support/core-observation.mjs";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 // 真实 Electron / Desktop adapter / Core；模型响应确定化，所有状态与权限来自生产路径。
 import assert from "node:assert/strict";
@@ -213,14 +217,9 @@ async function until(fn, label, timeout = 60000) {
   }
   throw Error(`Timeout: ${label}`);
 }
-const snapshot = () => page.evaluate(() => window.arealDesktop.snapshot());
+const snapshot = () => readHostSnapshot(page);
 async function call(name, params) {
-  const reply = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  return reply.value;
+  return callHost(page, name, params);
 }
 const task = (id) => call("manage", { projectId: pid, operation: "task", taskId: id });
 const control = async (id, operation, runId) => {
@@ -249,7 +248,15 @@ async function launch() {
 try {
   await launch();
   if (rust) {
-    await until(async () => (await call("serviceStatus", {})).connected, "bootstrap backend ready");
+    await until(
+      async () =>
+        (
+          await page.evaluate(() =>
+            globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
+          )
+        ).connected,
+      "bootstrap backend ready",
+    );
     const stop = JSON.parse(
       execFileSync(binary, ["host", "stop", "--cancel", "--json"], {
         env: { ...env, AREAL_HARNESS_HOME: env.AREAL_HARNESS_SERVICE_HOME },
@@ -279,7 +286,7 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     BrowserWindow.getAllWindows()[0].setSize(1440, 960);
   }, workspace);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   pid = (
     await until(
       async () =>
@@ -436,20 +443,24 @@ try {
       330000,
     );
     await call("open", { projectId: pid, threadId: approvalRun.threadId });
-    const state = (await snapshot()).projects.find((p) => p.id === pid).state;
-    const before = state.threads[approvalRun.threadId];
-    const expired = state.interactions[approvalRun.threadId].data.find(
-      (i) => i.status === "expired",
-    );
+    const owner = (await snapshot()).projects.find((p) => p.id === pid);
+    assert.ok(owner, "scheduled run project is still registered");
+    const readRun = () =>
+      readCoreThread({
+        binary,
+        env,
+        gui,
+        project: owner,
+        workspace: owner.root,
+        threadId: approvalRun.threadId,
+      });
+    const before = await readRun();
+    const expired = before.desktop.interactions.find((i) => i.status === "expired");
     assert.ok(expired, "original approval expired");
     assert.equal(before.status.type, "idle", "expired Turn resources settled");
     await control(approval.id, "taskResumeRun", approvalRun.id);
     await until(async () => {
-      const _value = (await snapshot()).projects.find((p) => p.id === pid).state.threads[
-        approvalRun.threadId
-      ];
-      const state = (await snapshot()).projects.find((p) => p.id === pid).state;
-      return state.interactions[approvalRun.threadId].data.some(
+      return (await readRun()).desktop.interactions.some(
         (i) => i.status === "pending" && i.requestId !== expired.requestId,
       );
     }, "fresh approval after explicit same-run resume");
@@ -564,20 +575,14 @@ try {
       }
       await until(
         async () => {
-          const state = await call("serviceStatus", {});
+          const state = await page.evaluate(() =>
+            globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
+          );
           return !state.busy && !state.activeCommands;
         },
         "fixture cleanup",
         20000,
       );
-      if (!rust) {
-        await app.evaluate(({ dialog }) => {
-          const old = dialog.showMessageBox;
-          dialog.showMessageBox = async (...args) =>
-            args.at(-1).message === "停止共享后台服务？" ? { response: 1 } : old(...args);
-        });
-        await call("stopService", {});
-      }
     } catch (error) {
       errors.push(`cleanup: ${error.message}`);
     }
@@ -589,12 +594,6 @@ try {
     try {
       await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
       originalHost = { hostId: host.hostId, generation: host.generation };
-      if (app)
-        await app.evaluate(({ dialog }) => {
-          const old = dialog.showMessageBox;
-          dialog.showMessageBox = async (...args) =>
-            args.at(-1).message === "退出 AReaL Harness？" ? { response: 0 } : old(...args);
-        });
     } catch (error) {
       errors.push(`Host identity: ${error.message}`);
       passed = false;
@@ -612,10 +611,17 @@ try {
     const host = new HostClient();
     try {
       assert.ok(originalHost, "original Host identity was captured");
-      await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
-      assert.equal(host.hostId, originalHost.hostId);
-      assert.equal(host.generation, originalHost.generation);
-      const stop = await host.stop(randomUUID(), originalHost.generation, "cancel");
+      const pointer = JSON.parse(
+        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/stop.json"), "utf8"),
+      );
+      const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+      const stop = await readOfflineHostReceipt(binary, {
+        ...originalHost,
+        home: env.AREAL_HARNESS_SERVICE_HOME,
+        kind: "stopHost",
+        strategy: "cancel",
+        requestId: pointer.requestId,
+      });
       await writeFile(join(scratch, "rust-final-stop.json"), JSON.stringify(stop, null, 2));
       assert.equal(stop.state, "completed");
       assert.equal(stop.hostId, originalHost.hostId);

@@ -58,6 +58,8 @@ const specificActions: Readonly<Record<string, string>> = {
   agent_wait_any: "等待子智能体",
   tool_program: "批量执行操作",
   tool_search: "查找工具",
+  development_service_start: "启动预览服务",
+  development_service_inspect: "检查预览服务",
 };
 function hasToolImage(item: Data): boolean {
   return (
@@ -99,6 +101,8 @@ const specificVerbs: Readonly<Record<string, string>> = {
   agent_wait_any: "agentWait",
   tool_program: "program",
   tool_search: "toolSearch",
+  development_service_start: "devServiceStart",
+  development_service_inspect: "devServiceInspect",
 };
 export function toolVerb(item: Data): string {
   if (hasToolImage(item)) return "image";
@@ -134,6 +138,8 @@ export function activityStage(item: Data): string {
   if (exploreTools.has(item.tool)) return "探索";
   if (item.tool === "browser_v1") return "使用浏览器";
   if (item.tool === "tool_program") return "批量执行操作";
+  if (item.tool === "development_service_start") return "启动预览服务";
+  if (item.tool === "development_service_inspect") return "检查预览服务";
   if (Object.hasOwn(specificActions, item.tool) && item.tool.startsWith("agent_"))
     return specificActions[item.tool];
   const { kind } = toolPresentation(item);
@@ -231,17 +237,13 @@ export function activityRunStages(run: { items: Data[] }): string[] {
   return stages.sort((a, b) => stageRank(a) - stageRank(b));
 }
 
-/**
- * 组标题是过去式短语串，例如“已修改 2 个文件，已探索，已运行命令”。只有修改文件带去重后的
- * 已完成文件数；其余阶段不计数。失败数单独写在末尾。进行中的状态只由回合末尾一行表达
- * （CONV-STATUS-01），标题不随子项运行而切换时态。
- */
-export function activityRunLabel(
+/** 拆出组主摘要与独立失败摘要，便于 UI 对失败计数着状态色并常显展开箭头，同时保持完整无障碍标签一致。 */
+export function activityRunHeading(
   run: { key: string | null; items: Data[] },
   t: Translate,
   turnStatus?: string,
-): string {
-  if (run.key === null) return t("chat.activity.run.generic", { tense: "done" });
+): { label: string; failureSummary?: string } {
+  if (run.key === null) return { label: t("chat.activity.run.generic", { tense: "done" }) };
   const tools = run.items.filter(
     (item) => item.type !== "reasoningGroup" && item.type !== "historyPageGap",
   );
@@ -249,6 +251,9 @@ export function activityRunLabel(
   const failures = views.filter(
     ({ item, view }) => view.failed && !missingFileProbe(item, turnStatus),
   ).length;
+  const failureSummary = failures
+    ? t("chat.activity.part.failures", { count: failures })
+    : undefined;
   // 等待审批、用户拒绝或参数/权限拦截均未进入实际执行，不纳入过去式阶段短语，避免误报“已修改文件”或“已运行命令”。
   const executedItems = views
     .filter(({ view }) => view.state !== "awaiting" && view.state !== "denied" && !view.failureKind)
@@ -257,15 +262,15 @@ export function activityRunLabel(
     const hasDenied = views.some(({ view }) => view.state === "denied");
     const hasAwaiting = views.some(({ view }) => view.state === "awaiting");
     if (failures === 0) {
-      return hasDenied && !hasAwaiting
-        ? t("chat.activity.status", { state: "denied" })
-        : t("chat.progress.awaiting");
+      return {
+        label:
+          hasDenied && !hasAwaiting
+            ? t("chat.activity.status", { state: "denied" })
+            : t("chat.progress.awaiting"),
+      };
     }
     if (hasDenied) {
-      return t("chat.activity.run.withDetails", {
-        action: t("chat.activity.status", { state: "denied" }),
-        parts: t("chat.activity.part.failures", { count: failures }),
-      });
+      return { label: t("chat.activity.status", { state: "denied" }), failureSummary };
     }
     const failureKinds = [
       ...new Set(
@@ -275,12 +280,9 @@ export function activityRunLabel(
       ),
     ];
     if (failureKinds.length === 1) {
-      return t("chat.activity.run.withDetails", {
-        action: t("chat.activity.status", { state: failureKinds[0] }),
-        parts: t("chat.activity.part.failures", { count: failures }),
-      });
+      return { label: t("chat.activity.status", { state: failureKinds[0] }), failureSummary };
     }
-    return t("chat.activity.part.failures", { count: failures });
+    return { label: failureSummary! };
   }
   const phrases = activityRunStages({ items: executedItems }).map((stage) => {
     if (stageRank(stage) === 0) {
@@ -308,11 +310,22 @@ export function activityRunLabel(
   const label = [...new Set(phrases)]
     .map((phrase, index) => (index ? phrase.charAt(0).toLowerCase() + phrase.slice(1) : phrase))
     .join(t("chat.activity.part.separator"));
-  return failures
-    ? t("chat.activity.run.withDetails", {
-        action: label,
-        parts: t("chat.activity.part.failures", { count: failures }),
-      })
+  return { label, failureSummary };
+}
+
+/**
+ * 组标题是过去式短语串，例如“已修改 2 个文件，已探索，已运行命令”。只有修改文件带去重后的
+ * 已完成文件数；其余阶段不计数。失败数单独写在末尾。进行中的状态只由回合末尾一行表达
+ * （CONV-STATUS-01），标题不随子项运行而切换时态。
+ */
+export function activityRunLabel(
+  run: { key: string | null; items: Data[] },
+  t: Translate,
+  turnStatus?: string,
+): string {
+  const { label, failureSummary } = activityRunHeading(run, t, turnStatus);
+  return failureSummary
+    ? t("chat.activity.run.withDetails", { action: label, parts: failureSummary })
     : label;
 }
 
@@ -374,6 +387,139 @@ export function reasoningPreview(items: Data[]): string | undefined {
     if (contentLine) return contentLine;
   }
   return undefined;
+}
+
+/** 回合中断/停止后尾部残留的极短思考残片（如单字 "The"）不应单独占一整行；分页占位永远保留。 */
+export function isTruncatedReasoningFragment(items: Data[]): boolean {
+  if (!items.length) return true;
+  if (items.some((item) => item.type === "historyPageGap" || item.historyOmitted)) return false;
+  const text = items
+    .filter((item) => item.type === "reasoning")
+    .flatMap((item) => [...stringItems(item.summary), ...stringItems(item.content)])
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return true;
+  if (/[\u3400-\u9fff]/.test(text) && text.length >= 2) return false;
+  return text.length <= 4 && !/\s/.test(text) && !/[.!?。！？：:]/.test(text);
+}
+
+function splitShellTopLevel(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let quote: "'" | '"' | null = null;
+  let subshellDepth = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < line.length) {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "\\" && i + 1 < line.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "$" && line[i + 1] === "(") {
+      subshellDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ")" && subshellDepth > 0) {
+      subshellDepth -= 1;
+      continue;
+    }
+    if (subshellDepth > 0) continue;
+    if (ch === ";") {
+      const seg = line.slice(start, i).trim();
+      if (seg) parts.push(seg);
+      start = i + 1;
+    } else if (ch === "&" && line[i + 1] === "&") {
+      const seg = line.slice(start, i).trim();
+      if (seg) parts.push(seg);
+      start = i + 2;
+      i += 1;
+    }
+  }
+  const tail = line.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+const isShellBoilerplate = (segment: string): boolean =>
+  /^cd(?:\s|$)/.test(segment) ||
+  /^(?:source|\.)\s+\S+$/.test(segment) ||
+  /^export\s+[A-Za-z_]\w*(?:=.*)?$/.test(segment) ||
+  /^set\s+-[a-zA-Z]+(?:\s+-o\s+\S+)*$/.test(segment) ||
+  /^umask\s+\S+$/.test(segment) ||
+  /^sleep\s+\d+(?:\.\d+)?$/.test(segment) ||
+  /^[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S+)$/.test(segment);
+
+function stripLeadingInlineEnv(segment: string): string {
+  let rest = segment.trim();
+  while (rest) {
+    // 跳过命令替换赋值（如 code=$(curl ...)），交由外层捕获解包处理，不能当作环境变量剥掉。
+    if (/^[A-Za-z_]\w*=\$\(/.test(rest)) break;
+    const match = /^[A-Za-z_]\w*=(?:"(?:\\.|[^"])*"|'[^']*'|\S+)\s+([\s\S]+)$/.exec(rest);
+    if (!match) break;
+    rest = match[1].trim();
+  }
+  return rest;
+}
+
+/**
+ * 规范化单行命令预览：剥离外层 bash -c、工作区 cd/source/export/sleep 样板与前导环境变量，
+ * 把真正可辨识的核心命令推到行首；完整原始命令始终保留在 detailHint 悬停与展开详情里。
+ */
+export function normalizeCommandPreview(raw: string): string {
+  let text = raw.trim();
+  if (!text) return "";
+  // 剥离外层 shell -c / -lc 包装（引号包裹或裸参数形式）。
+  for (let depth = 0; depth < 2; depth += 1) {
+    const wrapped = /^(?:\/usr\/bin\/env\s+)?(?:bash|zsh|sh)\s+-(?:l?c|c)\s+([\s\S]+)$/.exec(text);
+    if (!wrapped) break;
+    const inner = wrapped[1].trim();
+    if (
+      (inner.startsWith('"') && inner.endsWith('"') && inner.length > 1) ||
+      (inner.startsWith("'") && inner.endsWith("'") && inner.length > 1)
+    ) {
+      text = inner.slice(1, -1).trim();
+    } else {
+      text = inner;
+    }
+  }
+  const lines = text.split(/\r?\n/);
+  const segments: string[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const heredoc = /^(.*?<<-?\s*(['"]?)[A-Za-z_][\w-]*\2)/.exec(line);
+    if (heredoc) {
+      segments.push(...splitShellTopLevel(heredoc[1]));
+      break;
+    }
+    segments.push(...splitShellTopLevel(line));
+  }
+  while (segments.length > 1 && isShellBoilerplate(segments[0])) {
+    segments.shift();
+  }
+  let core = (segments[0] ?? text).trim();
+  const capture = /^[A-Za-z_]\w*=\$\(([\s\S]+)\)$/.exec(core);
+  if (capture && capture[1].trim()) {
+    core = capture[1].trim();
+  }
+  core = stripLeadingInlineEnv(core);
+  const normalized = core.replace(/\s+/g, " ").trim();
+  return normalized || statusTarget(raw) || raw.trim();
 }
 
 function toolError(item: Data): Data | undefined {
@@ -511,6 +657,18 @@ export function toolPresentation(item: Data) {
         ? item.execution.exitCode
         : undefined;
   const failureKind = failed && exitCode == null ? preExecutionFailureKind(item) : undefined;
+  const rawDetail =
+    name === "browser_v1"
+      ? String(args.parameters?.url ?? args.operation ?? "")
+      : name.startsWith("agent_") && Object.hasOwn(specificActions, name)
+        ? ""
+        : String(target);
+  const isCommandTarget =
+    kind === "command" ||
+    name === "development_service_start" ||
+    (typeof args.command === "string" && rawDetail === args.command);
+  const displayDetail =
+    isCommandTarget && rawDetail ? normalizeCommandPreview(rawDetail) : undefined;
   return {
     kind,
     // 图标只辅助识别：浏览器与图片结果有专门图形，其余沿语义类别；未知工具使用通用工具图形，保持行首对齐。
@@ -533,12 +691,9 @@ export function toolPresentation(item: Data) {
               command: "运行",
               wait: "等待",
             }[kind]),
-    detail:
-      name === "browser_v1"
-        ? String(args.parameters?.url ?? args.operation ?? "")
-        : name.startsWith("agent_") && Object.hasOwn(specificActions, name)
-          ? ""
-          : String(target),
+    detail: rawDetail,
+    displayDetail,
+    commandTarget: isCommandTarget && !!rawDetail,
     // 状态的语义值；文字由 chat.activity.status 按界面语言给出。status 保留中文供既有数据属性使用。
     state: awaiting
       ? "awaiting"

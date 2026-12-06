@@ -2309,22 +2309,22 @@ async fn native_cloud_settings_bind_tokens_to_the_saved_service_without_node() {
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
 
         let options=frontend_options(&host,&source,input.options,None).unwrap();
-        let (subscribed,_)=host.schedules.connections.frontend_subscribe(&host,"cloud-settings",&source,options,None).unwrap();
+        let _=host.schedules.connections.frontend_subscribe(&host,"cloud-settings",&source,options,None).unwrap();
         let command=|request:Value|{let host=host.clone();let source=source.clone();async move {
             desktop_command(&host,"local","cloud",&json!({"params":{"sourceId":source,"command":"cloud","request":request}})).await
         }};
         assert_eq!(command(json!({"operation":"status"})).await.unwrap(),json!({"baseURL":"","tokenConfigured":false}));
         let legacy=root.join("data/cloud.json");let raw=br#"{"baseURL":"https://legacy.example.invalid","secret":"synthetic-ciphertext"}"#;storage::write_bytes(&legacy,raw).unwrap();
         assert!(command(json!({"operation":"status"})).await.is_err());
-        let import=|params:Value|{let host=host.clone();let attachment=subscribed["attachmentId"].clone();async move {host.schedules.connections.frontend_call(&host,&json!({"attachmentId":attachment,"call":"cloud.import","params":params})).await}};
-        let import_id=uuid::Uuid::new_v4().to_string();
-        assert!(import(json!({"requestId":import_id,"sourceDigest":"wrong","token":"synthetic-old-token"})).await.is_err());
-        assert_eq!(import(json!({"requestId":import_id,"sourceDigest":storage::digest(raw),"token":"synthetic-old-token"})).await.unwrap(),json!({"baseURL":"wss://legacy.example.invalid/openapi/v1/app-server","tokenConfigured":true}));
+        assert!(command(json!({"operation":"save","baseURL":"https://cloud.example.invalid","token":"synthetic"})).await.is_err());
+        let direct=json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":0,"slot":{"kind":"cloudAccount","sourceId":source},"value":Value::Null});
+        assert!(host.migration.vault.dispatch_async("vault.replace",direct,&host.identity.generation,&host.migration).await.is_err());
+        assert_eq!(host.migration.vault.cloud_revision(&source).unwrap(),0);
         assert_eq!(std::fs::read(&legacy).unwrap(),raw);
+        std::fs::rename(&legacy,legacy.with_extension("archive")).unwrap();
         let expected=json!({"baseURL":"wss://cloud.example.invalid/openapi/v1/app-server","tokenConfigured":true});
         assert_eq!(command(json!({"operation":"save","baseURL":"https://cloud.example.invalid","token":"synthetic-cloud-secret"})).await.unwrap(),expected);
         assert_eq!(command(json!({"operation":"save","baseURL":"https://cloud.example.invalid"})).await.unwrap(),expected);
-        assert_eq!(import(json!({"requestId":import_id,"sourceDigest":storage::digest(raw),"token":"synthetic-old-token"})).await.unwrap(),expected,"late legacy import cannot overwrite an initialized Cloud account");
         for invalid in [" ","\n","valid\rvalue"] {
             assert!(command(json!({"operation":"save","baseURL":"https://cloud.example.invalid","token":invalid})).await.is_err());
         }
@@ -3866,7 +3866,7 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
         let running_service: Service = serde_json::from_value(json!({
             "protocolVersion": 1,
             "serviceId": service_id,
-            "generation": "degraded-core-gen",
+            "generation": uuid::Uuid::new_v4().to_string(),
             "workspace": registration.workspace,
             "dataDir": registration.data_dir,
             "configFingerprint": degraded_spec.fingerprint,

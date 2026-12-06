@@ -4,7 +4,7 @@ import { HostClient } from "@areal/client/node";
 export async function revealProviderKey(
   options: {
     home: string;
-    binary: string;
+    assertOwned(client: HostClient): void;
     profile: string;
     trusted(): unknown;
   },
@@ -13,7 +13,8 @@ export async function revealProviderKey(
   options.trusted();
   const client = new HostClient();
   try {
-    await client.connectOrStart(options.home, options.binary);
+    await client.connect(options.home);
+    options.assertOwned(client);
     const value = await client.request("providers.revealKey", {
       profile: options.profile,
       expectedGeneration: client.generation,

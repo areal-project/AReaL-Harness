@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { until } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -144,10 +145,7 @@ try {
   };
   await writeFile(join(evidence, "environment.json"), JSON.stringify(environment, null, 2));
   await until(
-    () =>
-      page.evaluate(
-        async () => (await window.arealDesktop.snapshot()).connection?.state === "ready",
-      ),
+    async () => (await readHostSnapshot(page)).connection?.state === "ready",
     "desktop connection ready",
   );
   await app.evaluate(({ dialog }, path) => {
@@ -156,20 +154,16 @@ try {
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   await until(
-    () =>
-      page.evaluate(
-        async (root) =>
-          (await window.arealDesktop.snapshot()).projects.some(
-            (p) => p.root === root && p.state?.connected,
-          ),
-        workspace,
+    async () =>
+      (await readHostSnapshot(page)).projects.some(
+        (p) => p.root === workspace && p.state?.connected,
       ),
     "workspace connected",
   );
   await until(
     () =>
       page.evaluate(async (root) => {
-        const project = (await window.arealDesktop.snapshot()).projects.find(
+        const project = (await globalThis[Symbol.for("areal.host.read")].snapshot()).projects.find(
           (p) => p.root === root,
         );
         return (

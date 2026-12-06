@@ -1920,3 +1920,98 @@ fn tool_presentation_rejects_ambiguous_rules_and_invalid_custom_profiles() {
         assert_eq!(failure(&i).field, "tools.presentation");
     }
 }
+
+#[test]
+fn review_configuration_defaults_and_validates_a_catalog_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut i = inputs(dir.path());
+    let config = load_config(&i).unwrap();
+    assert!(config.permission_review_model.is_none());
+    assert_eq!(
+        config.permission_review_failure_policy,
+        PermissionReviewFailurePolicy::Ask
+    );
+    write(
+        &mut i,
+        "schema_version=2\n[permissions]\nreview_model='alternate/org/model'\nreview_failure_policy='deny'",
+    );
+    let config = load_config(&i).unwrap();
+    let reviewer = config.permission_review_model.unwrap();
+    assert_eq!(
+        (reviewer.provider_id.as_str(), reviewer.model_id.as_str()),
+        ("alternate", "org/model")
+    );
+    assert_eq!(
+        config.permission_review_failure_policy,
+        PermissionReviewFailurePolicy::Deny
+    );
+    for setting in [
+        "review_model='no-provider'",
+        "review_failure_policy='allow'",
+    ] {
+        write(
+            &mut i,
+            &format!("schema_version=2\n[permissions]\n{setting}"),
+        );
+        assert_eq!(failure(&i).kind, ConfigErrorKind::InvalidValue);
+    }
+}
+
+#[test]
+fn soft_context_trigger_requires_a_lower_target_and_input_headroom() {
+    let root = tempfile::tempdir().unwrap();
+    let mut input = inputs(root.path());
+    let defaults = load_config(&input).unwrap();
+    assert_eq!(
+        (
+            defaults.context_soft_trigger_tokens,
+            defaults.context_soft_target_tokens
+        ),
+        (0, 0)
+    );
+    for (target, trigger, valid) in [
+        (64000, 96000, true),
+        (0, 96000, false),
+        (96000, 96000, false),
+        (64000, 100000, false),
+    ] {
+        write(
+            &mut input,
+            &format!(
+                "schema_version=2\n[model]\nmax_output_tokens=10000\n[limits]\ncontext_window_tokens=110000\ncontext_output_reserve_tokens=10000\n[context]\nsoft_trigger_tokens={trigger}\nsoft_target_tokens={target}"
+            ),
+        );
+        let config = load_config(&input);
+        if valid {
+            let config = config.unwrap();
+            assert_eq!(config.context_soft_target_tokens, target);
+            assert_eq!(config.context_soft_trigger_tokens, trigger);
+        } else {
+            assert_eq!(config.err().unwrap().kind, ConfigErrorKind::InvalidValue);
+        }
+    }
+}
+
+#[test]
+fn chat_prompt_cache_is_opt_in_and_requires_chat() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut i = inputs(temp.path());
+    let original = load_config(&i).unwrap().model;
+    assert!(!original.chat_prompt_cache);
+    assert!(
+        !serde_json::to_value(&original)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("chat_prompt_cache")
+    );
+    write(
+        &mut i,
+        "schema_version=2\n[model]\nchat_prompt_cache=true\n",
+    );
+    let config = load_config(&i).unwrap();
+    assert!(config.model.chat_prompt_cache && !config.model.responses_prompt_cache);
+    assert_ne!(config.model.fingerprint(), original.fingerprint());
+    i.overrides.model_protocol = Some("responses".into());
+    assert_eq!(failure(&i).field, "model.chat_prompt_cache");
+}

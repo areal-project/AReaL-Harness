@@ -107,6 +107,17 @@ impl OwnerLifetime {
             .transpose()
     }
 
+    /// exec 保留下来的描述符没有 CLOEXEC；拒绝误取 Tokio 启动后分配的描述符。
+    /// # Safety
+    /// 调用方必须独占由父进程传入的描述符。
+    pub unsafe fn from_inherited_fd(fd: RawFd) -> Result<Self> {
+        ensure!(
+            unsafe { libc::fcntl(fd, libc::F_GETFD) } == 0,
+            "missing inherited owner descriptor"
+        );
+        Self::claim(fd)
+    }
+
     fn claim(fd: RawFd) -> Result<Self> {
         ensure!(fd >= 3, "service lifetime requires a non-stdio descriptor");
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };

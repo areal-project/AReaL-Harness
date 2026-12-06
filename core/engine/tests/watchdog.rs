@@ -1403,3 +1403,219 @@ async fn default_http_retries_release_nested_capacity_and_preserve_budget_and_ca
         assert_eq!(load.started_requests as usize, usage.requests);
     }
 }
+
+#[tokio::test]
+async fn identical_empty_sse_failures_are_scoped_to_logical_solve_and_summary_requests() {
+    use areal_engine::model::{HttpModel, ModelOptions, ModelProtocol};
+    use axum::{Json, Router, http::HeaderMap, response::IntoResponse, routing::post};
+    use std::collections::HashMap;
+
+    for purpose in ["solve", "summary"] {
+        let scenarios = [
+            "exhaust",
+            "recover",
+            "permanent",
+            "unavailable",
+            "partial",
+            "arguments",
+            "cancel",
+        ];
+        let routes = Arc::new(Mutex::new(HashMap::<String, (&str, Vec<Value>)>::new()));
+        let captured = routes.clone();
+        let app = Router::new().route("/", post(move |headers: HeaderMap, Json(body): Json<Value>| {
+            let captured = captured.clone();
+            async move {
+                let mut output = "recorded result ".repeat(90);
+                let mut frames = String::new();
+                if headers.get("x-areal-model-purpose").is_some_and(|p| p == purpose) {
+                    let mut routes = captured.lock().unwrap();
+                    let (scenario, requests) = routes.get_mut(headers["x-areal-thread-id"].to_str().unwrap()).unwrap();
+                    requests.push(body);
+                    let attempt = requests.len();
+                    if *scenario == "unavailable" && attempt == 1 {
+                        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    if (*scenario == "recover" && attempt <= 2) || (["exhaust", "permanent", "cancel", "partial", "arguments"].contains(scenario) && attempt <= 3) {
+                        if *scenario == "partial" {
+                            frames.push_str("data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n");
+                        }
+                        if *scenario == "arguments" {
+                            frames.push_str("data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"abc\"}\n\n");
+                        }
+                        let code = if *scenario == "permanent" { "invalid_request_error" } else { "api_error" };
+                        frames.push_str(&format!("data: {}\n\n", json!({"type":"error","code":code,"message":format!("fixture detail {attempt}")})));
+                        return ([("content-type", "text/event-stream")], frames).into_response();
+                    }
+                    output = "Checkpoint verified. Continue from the saved result.".into();
+                }
+                frames.push_str(&format!("data: {}\n\ndata: {{\"type\":\"response.completed\",\"response\":{{\"status\":\"completed\"}}}}\n\n", json!({"type":"response.output_text.delta","delta":output})));
+                ([("content-type", "text/event-stream")], frames).into_response()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let model =
+            HttpModel::with_protocol(endpoint, "fixture".into(), None, ModelProtocol::Responses)
+                .unwrap()
+                .with_options(ModelOptions {
+                    max_retries: 0,
+                    ..ModelOptions::default()
+                })
+                .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(model),
+            Limits {
+                context_window_bytes: 2200,
+                context_recent_bytes: 256,
+                max_completion_retries: 2,
+                model_concurrency: scenarios.len(),
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        futures_util::future::join_all(scenarios.map(|scenario| {
+            let engine = engine.clone();
+            let routes = routes.clone();
+            async move {
+                let thread = engine.create("/workspace".into()).await.unwrap();
+                routes
+                    .lock()
+                    .unwrap()
+                    .insert(thread.id.clone(), (scenario, Vec::new()));
+                let mut events = engine.subscribe(&thread.id).await.unwrap();
+                let mut result = None;
+                for prompt in ["Original", "Continue", "Verify", "Finish"] {
+                    let turn = engine
+                        .start(&thread.id, vec![Input::text(prompt)])
+                        .await
+                        .unwrap();
+                    if scenario == "cancel" {
+                        loop {
+                            let event =
+                                tokio::time::timeout(Duration::from_secs(10), events.recv())
+                                    .await
+                                    .unwrap()
+                                    .unwrap();
+                            if event["method"] == "areal/model/watchdogRetry"
+                                && event["params"]["purpose"] == purpose
+                            {
+                                engine.interrupt(&thread.id, &turn.id).await.unwrap();
+                                break;
+                            }
+                            if event["method"] == "turn/completed"
+                                && event["params"]["turn"]["id"] == turn.id
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    result = Some(settled(&engine, &thread.id).await);
+                    if !routes.lock().unwrap()[&thread.id].1.is_empty() {
+                        break;
+                    }
+                }
+                let result = result.unwrap();
+                let turn = result.turns.last().unwrap();
+                let (attempts, status) = match scenario {
+                    "exhaust" => (3, TurnStatus::Failed),
+                    "permanent" if purpose == "summary" => {
+                        assert!(
+                            turn.trace
+                                .activities
+                                .iter()
+                                .any(|a| a.kind == "model" && a.status == "failed")
+                        );
+                        (1, TurnStatus::Completed)
+                    }
+                    "permanent" => (1, TurnStatus::Failed),
+                    "cancel" => (1, TurnStatus::Interrupted),
+                    "unavailable" => (2, TurnStatus::Completed),
+                    "partial" | "arguments" => (4, TurnStatus::Completed),
+                    _ => (3, TurnStatus::Completed),
+                };
+                let requests = &routes.lock().unwrap()[&thread.id].1;
+                assert_eq!(
+                    requests.len(),
+                    attempts,
+                    "{purpose} {scenario}: {:?}",
+                    turn.error
+                );
+                assert_eq!(
+                    turn.status, status,
+                    "{purpose} {scenario}: {:?}",
+                    turn.error
+                );
+                assert!(requests.iter().all(|body| body == &requests[0]));
+                if scenario == "exhaust" {
+                    let last = turn
+                        .trace
+                        .activities
+                        .iter()
+                        .find(|a| a.retry_disposition.as_deref() == Some("exhausted"))
+                        .unwrap();
+                    assert_eq!(
+                        turn.trace
+                            .activities
+                            .iter()
+                            .filter(|a| a.kind == "model" && a.logical_id == last.logical_id)
+                            .count(),
+                        attempts
+                    );
+                    assert!(format!("{:?}", turn.error).contains("api_error"));
+                }
+            }
+        }))
+        .await;
+        if purpose == "summary" {
+            let thread = engine.create("/workspace".into()).await.unwrap();
+            routes
+                .lock()
+                .unwrap()
+                .insert(thread.id.clone(), ("exhaust", Vec::new()));
+            for input in ["Original", "Continue"] {
+                engine
+                    .start(&thread.id, vec![Input::text(input)])
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    settled(&engine, &thread.id)
+                        .await
+                        .turns
+                        .last()
+                        .unwrap()
+                        .status,
+                    TurnStatus::Completed
+                );
+            }
+            assert!(routes.lock().unwrap()[&thread.id].1.is_empty());
+            assert!(
+                engine
+                    .context_compact(thread.id.clone())
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("api_error")
+            );
+            let thread = engine.read(&thread.id, true).await.unwrap();
+            let trace = &thread.turns.last().unwrap().trace.activities;
+            let exhausted = trace
+                .iter()
+                .find(|a| a.retry_disposition.as_deref() == Some("exhausted"))
+                .unwrap();
+            assert_eq!(
+                trace
+                    .iter()
+                    .filter(|a| a.kind == "model" && a.logical_id == exhausted.logical_id)
+                    .count(),
+                3
+            );
+            assert_eq!(routes.lock().unwrap()[&thread.id].1.len(), 3);
+        }
+        engine.shutdown().await;
+        server.abort();
+        let _ = server.await;
+    }
+}

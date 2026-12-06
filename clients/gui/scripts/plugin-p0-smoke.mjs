@@ -1,3 +1,7 @@
+import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
+import { callHost, hostCommandResult } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -159,12 +163,12 @@ const model = createServer(async (req, res) => {
 await new Promise((r) => model.listen(0, "127.0.0.1", r));
 await writeFile(
   join(userHome, ".areal", "config.toml"),
-  'schema_version=1\n[model]\nname="fixture"\n[model.providers.default]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:' +
-    model.address().port +
-    '"\n',
+  `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n`,
 );
 const env = {
   ...process.env,
+  HOME: userHome,
+  AREAL_CORE_CONFIG: join(userHome, ".areal", "config.toml"),
   AREAL_GUI_USER_DATA: join(scratch, "electron"),
   AREAL_CORE_HOME: join(scratch, "core"),
   AREAL_CORE_USER_HOME: userHome,
@@ -173,7 +177,6 @@ const env = {
 };
 for (const k of [
   "AREAL_CORE_WORKSPACE",
-  "AREAL_CORE_CONFIG",
   "AREAL_HARNESS_HOME",
   "AREAL_HARNESS_CONFIG",
   "AREAL_CORE_DESKTOP_CONFIG",
@@ -207,7 +210,7 @@ let app,
 const manualHandoff = { requested: manual, state: manual ? "pending-acceptance" : "not-requested" };
 const buildFiles = {};
 const button = (n) => page.getByRole("button", { name: n, exact: true });
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 async function until(fn, label) {
   const end = Date.now() + 30_000;
   while (Date.now() < end) {
@@ -218,12 +221,7 @@ async function until(fn, label) {
   throw Error("timeout: " + label);
 }
 async function call(name, params) {
-  const r = await page.evaluate(({ name, params }) => window.arealDesktop.command(name, params), {
-    name,
-    params,
-  });
-  assert(r.ok, JSON.stringify(r));
-  return r.value;
+  return callHost(page, name, params);
 }
 async function pluginState(predicate, label) {
   const end = Date.now() + 30_000;
@@ -276,7 +274,17 @@ try {
     BrowserWindow.getAllWindows()[0].setSize(1440, 960);
   }, workspace);
   await call("projectless", { operation: "catalog" });
-  const beforeOfflineProjects = (await state()).projects.map((project) => project.id).sort();
+  // 首页会自动准备个人工作区，先等这次启动完成再记录插件浏览的基线。
+  const initial = await until(
+    (snapshot) =>
+      snapshot.projects.some((project) => project.projectless && project.state?.connected),
+    "Initial projectless workspace prepared",
+  );
+  const coreGenerations = (snapshot) =>
+    Object.fromEntries(
+      snapshot.projects.map((project) => [project.id, project.core?.serviceGeneration]),
+    );
+  const beforeOfflineProjects = coreGenerations(initial);
   assert.equal(await page.getByTestId("areal-workbench").getAttribute("data-project-id"), "");
   await page
     .getByRole("navigation", { name: "应用导航", exact: true })
@@ -300,7 +308,7 @@ try {
   assert.deepEqual(offline.scope, { kind: "user" });
   assert.equal(offline.runtimeObserved, false);
   assert.deepEqual(
-    (await state()).projects.map((project) => project.id).sort(),
+    coreGenerations(await state()),
     beforeOfflineProjects,
     "offline browse must not create a project Core",
   );
@@ -308,7 +316,7 @@ try {
   checks.push(
     "projectless plugin page reads the actual Main/CLI user Store without creating a project Core",
   );
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   await page
     .getByRole("navigation", { name: "应用导航", exact: true })
     .getByRole("button", { name: "首页", exact: true })
@@ -468,7 +476,7 @@ try {
         readyPath: join(scratch, "manual-ready.json"),
         task,
         pluginId: "hello@gui-p0",
-        mainHandlerRestored: true,
+        hostTransportRestored: true,
       });
       await page.screenshot({ path: join(scratch, "manual-ready.png"), animations: "disabled" });
       await writeFile(
@@ -502,28 +510,33 @@ try {
       manualCloseListeners = null;
     }
   } else {
-    // Lose a completed response only at the Main-to-renderer boundary. Core executes unchanged.
-    await app.evaluate(({ ipcMain }) => {
-      const channel = "areal-core:command",
-        original = ipcMain._invokeHandlers.get(channel);
-      let lose = true;
-      ipcMain.removeHandler(channel);
-      ipcMain.handle(channel, async (event, name, params) => {
-        const result = await original(event, name, params);
-        if (lose && name === "manage" && params.operation === "pluginSetup" && result.ok) {
-          lose = false;
-          return {
-            ok: false,
-            error: {
-              message: "Injected response loss",
-              submissionUnknown: true,
-              requestId: params.requestId,
-            },
-          };
-        }
-        return result;
+    await page.evaluate(installHostTransportBarrier);
+    await page.evaluate((projectId) => {
+      const attempts = [];
+      const barrier = globalThis.createHostTransportBarrier((frame) => {
+        const params = frame.params;
+        const request =
+          frame.method === "desktop.command" && params?.command === "manage"
+            ? params.request
+            : null;
+        if (request?.operation !== "pluginSetup" || request.projectId !== projectId) return null;
+        attempts.push(request.requestId);
+        if (attempts.length !== 1) return null;
+        return {
+          response: "replace",
+          error: {
+            code: "DISCONNECTED",
+            message: "Injected response loss",
+            submissionUnknown: true,
+            requestId: request.requestId,
+          },
+          onResponse(reply) {
+            globalThis.pluginSetupFault.threadId = reply.result?.thread?.id;
+          },
+        };
       });
-    });
+      globalThis.pluginSetupFault = { barrier, attempts };
+    }, projectId);
     await button("运行设置").click();
     await page
       .getByTestId("plugin-detail-page")
@@ -535,6 +548,14 @@ try {
     await page.getByTestId("chat-view").getByText("GUI_PLUGIN_SETUP_OK", { exact: true }).waitFor();
     const setupThread = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
     assert(setupThread);
+    const observedSetup = await page.evaluate(() => {
+      const { barrier, attempts, threadId } = globalThis.pluginSetupFault;
+      barrier.restore();
+      delete globalThis.pluginSetupFault;
+      return { attempts, threadId };
+    });
+    assert.equal(observedSetup.attempts.length, 1);
+    assert.equal(observedSetup.threadId, setupThread, "Recovered the original Host setup response");
     await page.getByTestId("task-item-" + setupThread).waitFor();
     assert(
       requests.some((r) => JSON.stringify(r.messages).includes("GUI_PLUGIN_SETUP_BODY_MARKER")),
@@ -545,7 +566,7 @@ try {
       "explicit setup enters ordinary accessible chat with packaged skill body and sidebar navigation",
     );
     checks.push(
-      "GUI recovers completed setup after injected Main-to-renderer response loss using real Core receipt without replay",
+      "GUI recovers completed setup after injected Host-to-renderer response loss using real Core receipt without replay",
     );
     await page.screenshot({ path: join(scratch, "setup-chat.png"), animations: "disabled" });
     await settings();
@@ -558,15 +579,12 @@ try {
       (row) => row?.componentChoices?.disabledSkills.includes(setupSkill.id),
       "component disabled",
     );
-    const blockedSkill = await page.evaluate(
-      ({ projectId, threadId, skill }) =>
-        window.arealDesktop.command("manage", { projectId, operation: "skill", threadId, skill }),
-      {
-        projectId,
-        threadId: setupThread,
-        skill: { id: setupSkill.id, revision: setupSkill.revision },
-      },
-    );
+    const blockedSkill = await hostCommandResult(page, "manage", {
+      projectId,
+      operation: "skill",
+      threadId: setupThread,
+      skill: { id: setupSkill.id, revision: setupSkill.revision },
+    });
     assert.equal(blockedSkill.ok, false, "disabled retained Skill read must fail in Core");
     const available = await call("manage", {
       projectId,
@@ -583,26 +601,16 @@ try {
       ),
     );
     assert.equal(await skillSwitch().getAttribute("aria-checked"), "false");
-    const stale = await page.evaluate(
-      ({ projectId, id, skill, revision, digest }) =>
-        window.arealDesktop.command("manage", {
-          projectId,
-          operation: "pluginComponentConfigure",
-          id,
-          component: { kind: "skill", id: skill },
-          enabled: true,
-          expectedRevision: revision,
-          expectedDigest: digest,
-          requestId: crypto.randomUUID(),
-        }),
-      {
-        projectId,
-        id: componentOff.id,
-        skill: setupSkill.id,
-        revision: componentOff.revision - 1,
-        digest: componentOff.installedDigest,
-      },
-    );
+    const stale = await hostCommandResult(page, "manage", {
+      projectId,
+      operation: "pluginComponentConfigure",
+      id: componentOff.id,
+      component: { kind: "skill", id: setupSkill.id },
+      enabled: true,
+      expectedRevision: componentOff.revision - 1,
+      expectedDigest: componentOff.installedDigest,
+      requestId: crypto.randomUUID(),
+    });
     assert.equal(stale.ok, false, "stale component revision must be rejected");
     await skillSwitch().click();
     await pluginState(

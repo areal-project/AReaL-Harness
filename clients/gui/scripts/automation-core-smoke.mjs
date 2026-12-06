@@ -1,5 +1,9 @@
 import { prepareTaskBenchmark } from "./browser-task-benchmark-driver.mjs";
-import { desktopBridge, until as waitFor } from "./support/desktop-fixture.mjs";
+import {
+  chooseFixtureProject,
+  desktopBridge,
+  until as waitFor,
+} from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -423,7 +427,7 @@ async function benchmarkSourceSnapshot() {
     ...Object.fromEntries(
       [
         "app/src/main.cjs",
-        "packages/browser-automation/src/host-tool.cjs",
+        "packages/browser-automation/dist/host-tool.cjs",
         "app/src/core/service-client.cjs",
         "../../core/host/src/workbench_frontend.rs",
         "app/src/core/preview-native/native-targets.cjs",
@@ -736,9 +740,8 @@ async function imageResult(item) {
   const bytes = Buffer.from(
     await page.evaluate(
       async (params) => {
-        const result = await window.arealDesktop.command("media", params);
-        if (!result.ok) throw Error(JSON.stringify(result));
-        return Array.from(new Uint8Array(result.value.bytes));
+        const media = await globalThis[Symbol.for("areal.host.read")].call("media", params);
+        return Array.from(new Uint8Array(media.bytes));
       },
       { projectId, threadId, operation: "read", uri: image.media.uri },
     ),
@@ -1135,7 +1138,7 @@ async function launch() {
   assert.equal(events.runtime.sandbox, true);
   assert.equal(events.runtime.contextIsolation, true);
   assert.equal(events.runtime.nodeIntegration, false);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const owner = await until(
     async () =>
       (await state()).projects.find((item) => item.root === workspace && item.state?.connected),
@@ -1561,7 +1564,7 @@ try {
   if (!passed) process.exitCode ||= 1;
   const files = [
     "scripts/automation-core-smoke.mjs",
-    "packages/browser-automation/src/host-tool.cjs",
+    "packages/browser-automation/dist/host-tool.cjs",
     "app/src/core/preview.cjs",
     "app/src/core/agent-dialog-presentation.cjs",
     "renderer/dist/index.html",

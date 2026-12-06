@@ -94,6 +94,125 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   const origin = `http://127.0.0.1:${server.address().port}`;
   await page.addInitScript({ path: join(scratch, "bridge/fixture.js") });
+  const calls = [];
+  const writes = () =>
+    calls.filter((method) =>
+      [
+        "session.send",
+        "session.create",
+        "session.control",
+        "send",
+        "create",
+        "steer",
+        "enqueue",
+      ].includes(method),
+    );
+  const sessionOwners = new Map();
+  await page.routeWebSocket("**/host/socket", (socket) =>
+    socket.onMessage(async (raw) => {
+      const { id, method, params, context } = JSON.parse(String(raw));
+      calls.push(method === "desktop.command" ? params.command : method);
+      const host = { hostId: "history-host", generation: "history-generation" };
+      const identity = { connectionId: "fixture", gatewayGeneration: host.generation, sequence: 0 };
+      let result;
+      switch (method) {
+        case "hello":
+          result = {
+            ...host,
+            ...identity,
+            negotiatedCapabilities: [
+              "gui-read-v1",
+              "gui-write-v1",
+              "sessionOpenAutoV1",
+              "persistedHistoryV1",
+            ],
+            writeMethods: ["project.activate", "session.send", "session.create", "session.control"],
+            writeLimits: {},
+          };
+          break;
+        case "host.status":
+          result = {
+            ...host,
+            state: "running",
+            restartPending: false,
+            stopIntent: false,
+            capabilities: [],
+            projects: [],
+          };
+          break;
+        case "shell.subscribe": {
+          const { projects, library } = await page.evaluate(() => window.fixture());
+          result = {
+            ...identity,
+            subscriptionId: "shell",
+            snapshot: {
+              projects: projects.map((project) => ({
+                projectId: project.id,
+                workspace: project.root,
+                projectless: false,
+                state: sessionOwners.has(project.id) ? "ready" : "stopped",
+                serviceGeneration: sessionOwners.get(project.id),
+                summaries: {
+                  state: project.summariesLoaded === false ? "cached" : "fresh",
+                  items: (project.summariesLoaded === false
+                    ? library.projects[project.id].navigationSummaries
+                    : project.summaries
+                  ).map((item) => ({ ...item, desktop: { archived: false } })),
+                },
+                attention: { state: "unknown" },
+              })),
+              navigation: [],
+            },
+          };
+          break;
+        }
+        case "project.activate": {
+          const serviceGeneration = `fixture-${context.projectId}`;
+          sessionOwners.set(context.projectId, serviceGeneration);
+          result = { projectId: context.projectId, state: "ready", serviceGeneration };
+          break;
+        }
+        case "session.openPersisted":
+        case "session.open": {
+          const thread = await page.evaluate(
+            (threadId) => window.historyThread(threadId),
+            params.threadId,
+          );
+          const serviceGeneration = `fixture-${context.projectId}`;
+          result = {
+            ...(sessionOwners.has(context.projectId)
+              ? {}
+              : { access: { kind: "persisted", readOnly: true, snapshotId: thread.id } }),
+            ...identity,
+            subscriptionId: `session-${thread.id}`,
+            projectId: context.projectId,
+            serviceGeneration,
+            threadId: thread.id,
+            view: "conversation",
+            snapshot: { thread },
+          };
+          break;
+        }
+        case "shell.unsubscribe":
+        case "subscription.close":
+          result = { closed: true };
+          break;
+        default:
+          socket.send(
+            JSON.stringify({
+              version: 1,
+              id,
+              error: {
+                code: "CAPABILITY_UNAVAILABLE",
+                message: `Unexpected fixture method ${method}`,
+              },
+            }),
+          );
+          return;
+      }
+      socket.send(JSON.stringify({ version: 1, id, result }));
+    }),
+  );
   await page.goto(origin);
   await page.getByTestId("chat-input").waitFor();
   const history = page.getByTestId("task-item-synthetic-history").first();
@@ -111,12 +230,7 @@ try {
     true,
     "Existing history remains keyboard-accessible while an unrelated creation outcome is unknown.",
   );
-  check(
-    (await page.evaluate(() => window.calls)).filter((call) =>
-      ["send", "create", "steer", "enqueue"].includes(call.name),
-    ).length === 0,
-    "History navigation never submits or replays work.",
-  );
+  check(writes().length === 0, "History navigation never submits or replays work.");
   check(
     (await page.evaluate(() => window.fixture())).projects[0].pending.some(
       (item) => item.params.requestId === "unrelated-create",
@@ -131,12 +245,7 @@ try {
       "second-fixture",
     "A cached history in another cold project connects its own owner and stays selected.",
   );
-  check(
-    (await page.evaluate(() => window.calls)).filter((call) =>
-      ["send", "create", "steer", "enqueue"].includes(call.name),
-    ).length === 0,
-    "Cross-project reads do not replay unknown writes.",
-  );
+  check(writes().length === 0, "Cross-project reads do not replay unknown writes.");
   assert.deepEqual(errors, []);
   assert.deepEqual(failures, []);
   passed = true;

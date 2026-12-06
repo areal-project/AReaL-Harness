@@ -1,5 +1,11 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
-import { fixtureWorkbench, until as waitFor } from "./support/desktop-fixture.mjs";
+import {
+  chooseFixtureProject,
+  fixtureWorkbench,
+  until as waitFor,
+} from "./support/desktop-fixture.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
 // 真实 Electron / Desktop adapter / Core；模型响应确定化，所有状态与权限来自生产路径。
 import assert from "node:assert/strict";
@@ -473,17 +479,11 @@ let app,
 const until = (read, label, timeout = 60000) => waitFor(read, label, { timeout, interval: 150 });
 const snapshot = () =>
   legacyTargetOnly
-    ? withSmokeDeadline("legacy target snapshot", () =>
-        page.evaluate(() => window.arealDesktop.snapshot()),
-      )
-    : page.evaluate(() => window.arealDesktop.snapshot());
+    ? withSmokeDeadline("legacy target snapshot", () => readHostSnapshot(page))
+    : readHostSnapshot(page);
 async function call(name, params) {
   if (name === "tasks") return fixtureWorkbench(page, "tasks.read", params);
-  const invoke = () =>
-    page.evaluate(({ name, params }) => window.arealDesktop.command(name, params), {
-      name,
-      params,
-    });
+  const invoke = () => hostCommandResult(page, name, params);
   const reply = legacyTargetOnly
     ? await withSmokeDeadline(`legacy target ${name}`, invoke)
     : await invoke();
@@ -633,7 +633,10 @@ async function checkLegacyTargetRegression() {
     if (restart) {
       await closeOwnedApp();
       await launch();
-      const activation = await call("connect", { projectId: pid, resumeScheduling: true });
+      const activation = await fixtureWorkbench(page, "desktop.command", {
+        command: "connect",
+        request: { projectId: pid, resumeScheduling: true },
+      });
       assert.equal(activation.state, "ready", "restore only the original stopped task owner");
     }
     if (!restart) {
@@ -1073,7 +1076,7 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     BrowserWindow.getAllWindows()[0].setSize(1488, 1056);
   }, workspace);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   pid = (
     await until(
       async () => (await snapshot()).projects.find((p) => p.root === workspace),
@@ -1237,33 +1240,25 @@ try {
         "explicit one-time edit clears the interval without treating omitted frequency as a change",
       );
       await page.getByRole("button", { name: "返回任务列表", exact: true }).click();
-      const rejected = await page.evaluate(
-        ({ projectId, cwd, draftId }) =>
-          window.arealDesktop.command("manage", {
-            projectId,
-            operation: "taskDraftStart",
-            draftId,
-            cwd,
-            timeZone: "Asia/Shanghai",
-          }),
-        { projectId: workspacePid, cwd: independentDirectory, draftId: randomUUID() },
-      );
+      const rejected = await hostCommandResult(page, "manage", {
+        projectId: workspacePid,
+        operation: "taskDraftStart",
+        draftId: randomUUID(),
+        cwd: independentDirectory,
+        timeZone: "Asia/Shanghai",
+      });
       assert.equal(rejected.ok, false);
       assert.match(rejected.error.message, /目录/);
-      const collision = await page.evaluate(
-        ({ directory, requestId }) =>
-          window.arealDesktop.command("projectless", {
-            operation: "prepare",
-            directory,
-            requestId,
-          }),
-        { directory: workspace, requestId: randomUUID() },
-      );
+      const collision = await hostCommandResult(page, "projectless", {
+        operation: "prepare",
+        directory: workspace,
+        requestId: randomUUID(),
+      });
       assert.equal(collision.ok, false);
       assert.match(collision.error.message, /已有项目/);
       assert.equal(
         (await snapshot()).projects.find((p) => p.id === workspacePid).projectless,
-        undefined,
+        false,
       );
       checks.push(
         "production bridge preserves project directory containment and rejects independent reclassification of an existing project",
@@ -1665,7 +1660,7 @@ try {
         fixtureWorkbench(page, "tasks.read", { operation: "list", projectId: ownerId }),
       ).catch((cause) => ({ error: cause.message }));
       const lifecycle = await withSmokeDeadline("failure lifecycle status", () =>
-        page.evaluate(() => window.arealDesktop.command("serviceStatus", {})),
+        page.evaluate(() => globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {})),
       ).catch((cause) => ({ error: cause.message }));
       await writeFile(
         join(scratch, "failure-owner-observation.json"),

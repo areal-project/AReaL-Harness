@@ -30,6 +30,19 @@ pub(super) struct Audit {
     dispatch: Option<Dispatch>,
 }
 impl Audit {
+    pub(super) fn bind_stream_error(&self, error: &mut anyhow::Error) {
+        if let Some(detail) = error.downcast_mut::<StreamError>() {
+            detail.body_sha256 = self
+                .value
+                .get("wireBodySha256")
+                .unwrap_or(&self.value["bodySha256"])
+                .as_str()
+                .map(str::to_owned);
+            detail.after_transport_retry =
+                self.value["httpAttempts"].as_u64().is_some_and(|n| n > 1);
+        }
+    }
+
     pub(super) fn record_dispatch(&mut self, stage: DispatchStage, cancelled: bool) {
         let dispatch = self.dispatch.get_or_insert_with(Default::default);
         if cancelled {

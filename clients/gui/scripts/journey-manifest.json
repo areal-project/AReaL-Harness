@@ -67,7 +67,7 @@
     },
     {
       "id": "host-stop-reopen",
-      "title": "显式停止共享 Host 并重开桌面",
+      "title": "退出桌面并核对 Host 停止与重开",
       "surfaces": ["desktop"],
       "paths": [
         "clients/gui/scripts/gui-stop-reopen-smoke.mjs",
@@ -209,7 +209,7 @@
         "core/host/src/model_application*.rs",
         "core/host/src/subscription/**",
         "core/host/src/library*.rs",
-        "clients/gui/packages/workbench/client/desktop-contract/provider.cjs"
+        "clients/gui/packages/workbench/client/desktop-contract/provider.ts"
       ]
     }
   ]

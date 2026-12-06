@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { createServer } from "node:http";
 import { connect as unixConnect } from "node:net";
@@ -22,10 +22,11 @@ const evidencePath = resolve(
 const binaryDirectory = resolve(
   process.env.AREAL_TEST_BIN_DIR ?? join(repository, ".local/shared-host-bin"),
 );
-const binary = join(binaryDirectory, "areal");
+const binary = await realpath(join(binaryDirectory, "areal"));
 const legacyDirectory =
   process.env.AREAL_LEGACY_TEST_BIN_DIR && resolve(process.env.AREAL_LEGACY_TEST_BIN_DIR);
 const legacyBinary = legacyDirectory && join(legacyDirectory, "areal");
+const crashesOnly = process.argv.includes("--project-crashes");
 const scenarios = [
   ["prerequisites", "完整固定真实产物、隔离 home/workspace、源码和产物身份"],
   ["legacy-start", "旧无 owner 服务先运行活动 Turn"],
@@ -34,7 +35,7 @@ const scenarios = [
   ["legacy-migration", "忙时保留原 generation，空闲清理后重启并保留历史"],
   ["disconnect-reconnect", "原生 API 客户端断开后同一 Turn 继续且工具副作用仅一次"],
   ["project-isolation", "不同 cwd/配置/合成凭据独立，状态和耐久记录无秘密"],
-  ["host-crash", "杀死本次 Host，EOF 清理全部后代并释放锁后才能恢复"],
+  ["host-crash", "分别强杀 Host、service-host 与 launcher，确认 Runtime 清理后才能换代"],
   ["busy-and-cancel-stop", "活动 Turn 的 ifIdle 拒绝，cancel 清理并保存耐久回执"],
   ["offline-operation", "停止后只读查询原回执不重新启动 Host"],
 ].map(([id, contract]) => ({ id, contract, state: "notRun" }));
@@ -66,7 +67,6 @@ const hosts = [];
 const services = new Map();
 const held = new Map();
 const projects = [];
-let pausedServiceHost;
 let activeScenario;
 let descriptor;
 let hostClient;
@@ -89,6 +89,7 @@ function sanitized(value) {
   return JSON.parse(text);
 }
 async function phase(id, run) {
+  if (crashesOnly && !["prerequisites", "host-crash"].includes(id)) return;
   activeScenario = scenarios.find((entry) => entry.id === id);
   activeScenario.state = "running";
   activeScenario.startedAt = new Date().toISOString();
@@ -517,20 +518,22 @@ let lastStop;
 let partialStop;
 try {
   await phase("prerequisites", async () => {
-    assert(
-      legacyDirectory,
-      "AREAL_LEGACY_TEST_BIN_DIR is required; missing legacy fixture is not a passing migration test",
-    );
-    assert.notEqual(
-      binaryDirectory,
-      legacyDirectory,
-      "new and legacy artifacts require separate complete fixed slots",
-    );
+    if (!crashesOnly) {
+      assert(
+        legacyDirectory,
+        "AREAL_LEGACY_TEST_BIN_DIR is required; missing legacy fixture is not a passing migration test",
+      );
+      assert.notEqual(
+        binaryDirectory,
+        legacyDirectory,
+        "new and legacy artifacts require separate complete fixed slots",
+      );
+    }
     await mkdir(home, { mode: 0o700 });
     await mkdir(env.HOME);
     await mkdir(dirname(evidencePath), { recursive: true });
     evidence.artifacts = [];
-    for (const directory of [binaryDirectory, legacyDirectory]) {
+    for (const directory of crashesOnly ? [binaryDirectory] : [binaryDirectory, legacyDirectory]) {
       const components = {};
       for (const name of [
         "areal",
@@ -845,140 +848,149 @@ try {
     } else evidence.subscription = "notAdvertised";
   });
   await phase("host-crash", async () => {
-    const old = descriptor;
-    const crashClient = await coreClient(migrated);
-    const crashTurn = await startTurn(crashClient, legacy.workspace, "runtime-crash");
-    await until(
-      () =>
-        readFile(join(legacy.workspace, "crash-command-started"), "utf8")
-          .then(() => true)
-          .catch(() => false),
-      "active Runtime command",
-    );
-    const activeThread = await crashClient.call("thread/read", {
-      threadId: crashTurn.threadId,
-      includeTurns: true,
-    });
-    const activeTurn = activeThread.thread.turns.find((turn) => turn.id === crashTurn.turnId);
-    assert.equal(activeTurn?.status, "inProgress");
-    const activeTool = activeTurn.items.find((item) => item.callId === "call-runtime-crash");
-    assert.equal(activeTool?.status, "inProgress");
-    assert.equal(activeTool.execution.outcome, "running");
-    assert(activeTool.execution.operationId, "active Runtime operation must have an identity");
-    const active = [...services.values()]
-      .filter(({ service }) => service.owner?.generation === old.generation)
-      .map(({ service }) => service);
-    const topology = await descendants(old.pid);
-    evidence.processes.push({ fault: "Host SIGKILL", hostGeneration: old.generation, topology });
-    assert(
-      topology.some((row) => row.command.endsWith("areal-runtime")),
-      "real Runtime must be in Host-owned process chain",
-    );
-    const serviceHost = topology.find((row) => row.pid === migrated.hostPid);
-    assert(
-      serviceHost && serviceHost.command === binary,
-      "service host must belong to this Host topology",
-    );
-    const serviceTree = await descendants(serviceHost.pid);
-    assert(
-      serviceTree.some((row) => row.pid === migrated.corePid),
-      "Core must belong to the project",
-    );
-    const runtimes = serviceTree.filter((row) => row.command.endsWith("areal-runtime"));
-    assert.equal(runtimes.length, 1, "project must have one Runtime");
-    const runtimeTree = await descendants(runtimes[0].pid);
-    const command = runtimeTree.find((row) => row.command.endsWith("/sleep"));
-    assert(command, "active command must belong to this project's Runtime");
-    evidence.processes.push({
-      fault: "active Runtime command",
-      threadId: crashTurn.threadId,
-      requestId: crashTurn.requestId,
-      turnId: crashTurn.turnId,
-      turnStatus: activeTurn.status,
-      callId: activeTool.callId,
-      toolStatus: activeTool.status,
-      runtimeOperationId: activeTool.execution.operationId,
-      runtimeOutcome: activeTool.execution.outcome,
-      corePid: migrated.corePid,
-      runtimePid: runtimes[0].pid,
-      commandPid: command.pid,
-    });
-    await serviceLocks(migrated, false);
-    process.kill(serviceHost.pid, "SIGSTOP");
-    pausedServiceHost = serviceHost.pid;
-    await until(
-      async () =>
-        (await processTable()).some(
-          (row) => row.pid === serviceHost.pid && row.state.startsWith("T"),
-        ),
-      "service host paused",
-    );
-    await serviceLocks(migrated, false);
-    evidence.processes.push({
-      fault: "paused old service host",
-      pid: serviceHost.pid,
-      turn: crashTurn,
-    });
-    const owner = hosts.find((record) => record.child.pid === old.pid && !record.exit);
-    assert(owner, "fault injection requires our still-live Host child");
-    owner.child.kill("SIGKILL");
-    await owner.done;
-    assert.equal(await lockAvailable(join(home, "host.lock")), true);
-    const successor = runHost();
-    await until(async () => {
-      const candidate = await readFile(join(home, "host/host.json"), "utf8")
-        .then(JSON.parse)
-        .catch((error) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
+    if (crashesOnly) {
+      runHost();
+      descriptor = await discover();
+      hostClient = await hostConnection();
+      legacy = await freshProject("crashing");
+      await register(legacy);
+      migrated = (await ensureProject(legacy)).service;
+    }
+    for (const victim of ["host", "service-host", "launcher"]) {
+      const previous = migrated;
+      const core = await coreClient(previous);
+      const marker = join(legacy.workspace, "crash-command-started");
+      await unlink(marker).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      const turn = await startTurn(core, legacy.workspace, "runtime-crash");
+      await until(
+        () =>
+          readFile(marker, "utf8").then(
+            () => true,
+            () => false,
+          ),
+        "managed command started",
+      );
+      const query = { threadId: turn.threadId, requestId: turn.requestId };
+      const original = (await core.call("areal/request/read", query)).data;
+      assert.equal(original.length, 1);
+      const tree = await descendants(previous.hostPid);
+      const runtime = tree.find((row) => row.command.endsWith("/areal-runtime"));
+      const command = (await descendants(runtime.pid)).find((row) =>
+        row.command.endsWith("/sleep"),
+      );
+      assert(command, "real command must be running under the project's Runtime");
+      const parent = tree.find((row) => row.pid === runtime.parent);
+      const launcher =
+        parent.command === binary ? parent : tree.find((row) => row.pid === parent.parent);
+      assert.equal(launcher.command, binary);
+      const owner = hosts.find((record) => record.child.pid === descriptor.pid && !record.exit);
+      assert(owner);
+      const started = Date.now();
+      process.kill(runtime.pid, "SIGSTOP");
+      try {
+        if (victim === "host") {
+          owner.child.kill("SIGKILL");
+          assert.equal((await owner.done).signal, "SIGKILL");
+          assert(await lockAvailable(join(home, "host.lock")));
+          const successor = runHost();
+          await until(
+            async () =>
+              (
+                await readFile(join(home, "host/host.json"), "utf8")
+                  .then(JSON.parse)
+                  .catch(() => null)
+              )?.pid === successor.child.pid,
+            "successor Host published its generation",
+          );
+          const previousHost = descriptor;
+          descriptor = await discover();
+          assert.equal(descriptor.hostId, previousHost.hostId);
+          assert.notEqual(descriptor.generation, previousHost.generation);
+          hostClient = await hostConnection();
+        } else {
+          const pid = victim === "launcher" ? launcher.pid : previous.hostPid;
+          process.kill(pid, "SIGKILL");
+          await exited([pid]);
+        }
+        // 工作进程仍可产生副作用；在它恢复清理前，同一项目不能发布新代。
+        assert.equal(await lockAvailable(join(previous.dataDir, "service.lock")), false);
+        const opening = ensureProject(legacy);
+        opening.catch(() => {});
+        const sibling = await freshProject(`sibling-${victim}`);
+        await register(sibling);
+        const healthy = await ensureProject(sibling);
+        assert.equal(healthy.project.state, "ready");
+        const path = join(home, "services", previous.serviceId, "service.json");
+        assert.equal(JSON.parse(await readFile(path, "utf8")).generation, previous.generation);
+        // launcher 存活时由其清理超时唤醒 Runtime；macOS 孤儿桥另有独立超时。
+        if (victim === "host" || (victim === "launcher" && process.platform !== "darwin")) {
+          process.kill(runtime.pid, "SIGCONT");
+        }
+        migrated = (await opening).service;
+        assert(
+          !(await processTable()).some(
+            (row) => row.pid === command.pid && !row.state.startsWith("Z"),
+          ),
+          "successor published while the old command was still alive",
+        );
+        const stopped = await hostClient.call("project.stop", {
+          requestId: randomUUID(),
+          expectedGeneration: descriptor.generation,
+          projectId: sibling.id,
+          serviceGeneration: healthy.service.generation,
+          strategy: "cancel",
         });
-      return candidate?.pid === successor.child.pid && candidate.generation !== old.generation;
-    }, "successor Host descriptor");
-    descriptor = await discover();
-    assert.equal(descriptor.hostId, old.hostId);
-    assert.notEqual(descriptor.generation, old.generation);
-    hostClient = await hostConnection();
-    await serviceLocks(migrated, false);
-    const blockedId = randomUUID();
-    await assert.rejects(
-      hostClient.call("project.ensure", {
-        requestId: blockedId,
-        expectedGeneration: descriptor.generation,
-        projectId: legacy.id,
-      }),
-      (error) => error.code === "migrationBlocked",
-    );
-    const blocked = (await hostClient.call("host.operation", { requestId: blockedId })).operation;
-    assert.equal(blocked.state, "blocked");
-    assert.equal(blocked.requestId, blockedId);
-    assert.equal(blocked.hostId, descriptor.hostId);
-    assert.equal(blocked.generation, descriptor.generation);
-    assert.equal(blocked.projectId, legacy.id);
-    evidence.operations.push({ fault: "old service locks held", receipt: blocked });
-    await serviceLocks(migrated, false);
-    const retained = JSON.parse(
-      await readFile(join(home, "services", migrated.serviceId, "service.json"), "utf8"),
-    );
-    assert.equal(retained.generation, migrated.generation);
-    process.kill(serviceHost.pid, "SIGCONT");
-    pausedServiceHost = undefined;
-    await exited(topology.map((row) => row.pid));
-    for (const service of active) await serviceLocks(service, true);
-    migrated = (await ensureProject(legacy)).service;
-    assertOwner(migrated);
-    assert.equal(migrated.serviceId, legacy.service.serviceId);
-    assert.equal(migrated.dataDir, legacy.dataDir);
-    assert.notEqual(
-      migrated.generation,
-      active.find((service) => service.serviceId === migrated.serviceId).generation,
-    );
-    const client = await coreClient(migrated);
-    assert.equal(
-      (await client.call("thread/resume", { threadId: reconnectThread.threadId })).thread.turns
-        .length,
-      1,
-    );
-    assert.equal(await readFile(join(legacy.workspace, "effect-count"), "utf8"), "once\n");
+        assert.equal(stopped.state, "completed");
+      } finally {
+        try {
+          process.kill(runtime.pid, "SIGCONT");
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      }
+      assertOwner(migrated);
+      if (victim === "service-host") {
+        const proof = await readFile(
+          join(home, "services", previous.serviceId, "cleanup.json"),
+          "utf8",
+        )
+          .then(JSON.parse)
+          .catch((error) => {
+            if (error.code !== "ENOENT") throw error;
+            return null;
+          });
+        assert.notEqual(proof?.identity?.generation, previous.generation);
+      }
+      assert.notEqual(migrated.generation, previous.generation);
+      await exited([previous.corePid, runtime.pid, command.pid]);
+      const recovered = await coreClient(migrated);
+      const thread = (await recovered.call("thread/resume", { threadId: turn.threadId })).thread;
+      assert.equal(thread.turns.length, 1);
+      assert.equal(thread.turns[0].id, turn.turnId);
+      assert.equal(thread.turns[0].status, "interrupted");
+      assert.deepEqual((await recovered.call("areal/request/read", query)).data, original);
+      evidence.processes.push({
+        fault: `${victim} SIGKILL`,
+        handoffMs: Date.now() - started,
+        requestId: turn.requestId,
+        turnId: turn.turnId,
+        old: previous.generation,
+        successor: migrated.generation,
+        runtime: runtime.pid,
+        command: command.pid,
+      });
+    }
+    if (!crashesOnly) {
+      const client = await coreClient(migrated);
+      assert.equal(
+        (await client.call("thread/resume", { threadId: reconnectThread.threadId })).thread.turns
+          .length,
+        1,
+      );
+      assert.equal(await readFile(join(legacy.workspace, "effect-count"), "utf8"), "once\n");
+    }
   });
   await phase("busy-and-cancel-stop", async () => {
     const client = await coreClient(migrated);
@@ -1122,18 +1134,6 @@ try {
   process.exitCode = 1;
   console.error(sanitized({ error: error.message, phase: activeScenario?.id }));
 } finally {
-  if (pausedServiceHost !== undefined) {
-    try {
-      process.kill(pausedServiceHost, "SIGCONT");
-      evidence.cleanup.push({ resumedServiceHost: pausedServiceHost });
-    } catch (error) {
-      if (error.code !== "ESRCH") {
-        passed = false;
-        process.exitCode = 1;
-        evidence.cleanup.push({ resumeServiceHostError: error.message });
-      }
-    }
-  }
   for (const client of clients)
     await client
       .close()
@@ -1225,5 +1225,7 @@ try {
   }));
   await mkdir(dirname(evidencePath), { recursive: true });
   await writeFile(evidencePath, JSON.stringify(sanitized(evidence), null, 2));
-  console.log(`${passed ? "PASS" : "FAIL"} H1 backend integration. Evidence ${evidencePath}`);
+  console.log(
+    `${passed ? "PASS" : "FAIL"} ${crashesOnly ? "project crash recovery" : "H1 backend integration"}. Evidence ${evidencePath}`,
+  );
 }

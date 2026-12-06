@@ -5,18 +5,28 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "test": "node ../../scripts/host-client.test.mjs"
+    "build": "node scripts/build.mts",
+    "test": "pnpm run build && node ../../scripts/host-client.test.mjs"
   },
   "dependencies": {
-    "@areal/remote-client": "workspace:*",
-    "@areal/workbench": "workspace:*"
+    "@areal/remote-client": "workspace:*"
   },
   "exports": {
     ".": "./src/index.ts",
-    "./node": "./node/host-client.cjs",
-    "./desktop-upgrade": "./node/desktop-upgrade.cjs",
+    "./node": {
+      "types": "./src/node/host-client.ts",
+      "default": "./dist/node/host-client.cjs"
+    },
     "./protocol": "./src/protocol.ts",
     "./host-uuid": "./src/host-uuid.ts",
-    "./gui-source": "./node/gui-source.cjs"
+    "./gui-source": {
+      "types": "./src/node/gui-source.ts",
+      "default": "./dist/node/gui-source.cjs"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "electron": "44.9.3",
+    "esbuild": "0.25.12"
   }
 }

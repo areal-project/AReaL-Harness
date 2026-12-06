@@ -51,23 +51,6 @@ describe("desktop Host recovery snapshots", () => {
     expect(readSnapshot(snapshot)).toMatchObject(snapshot);
   });
 
-  it.each([true, false, undefined, "true", null])(
-    "validates handoff ownership %s in native state",
-    (hostManaged) => {
-      const snapshot = {
-        projects: [],
-        backendUpdate: {
-          state: "pending",
-          kind: "busy",
-          targetDigest: "build",
-          ...(hostManaged === undefined ? {} : { hostManaged }),
-        },
-      };
-      const valid = hostManaged === undefined || typeof hostManaged === "boolean";
-      if (valid) expect(readSnapshot(snapshot).backendUpdate).toEqual(snapshot.backendUpdate);
-      else expect(() => readSnapshot(snapshot)).toThrow();
-    },
-  );
   it("rejects an unknown recovery action", () => {
     expect(() =>
       readSnapshot({ projects: [], connection: { state: "unavailable", recovery: "restart" } }),

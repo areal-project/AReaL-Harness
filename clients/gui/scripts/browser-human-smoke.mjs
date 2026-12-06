@@ -1,5 +1,10 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
-import { createFixtureThread, readDesktopSnapshot } from "./support/desktop-fixture.mjs";
+import {
+  chooseFixtureProject,
+  createFixtureThread,
+  readDesktopSnapshot,
+} from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -277,32 +282,7 @@ async function command(name, params) {
     const { projectId, ...rest } = params;
     return createFixtureThread(page, projectId, rest);
   }
-  const result = await page.evaluate(
-    async ({ name, params }) => {
-      const observer = globalThis[Symbol.for("areal.host.read")];
-      if (typeof observer?.call === "function") {
-        try {
-          return { ok: true, value: await observer.call(name, params) };
-        } catch (error) {
-          return {
-            ok: false,
-            error: {
-              code: error?.code ?? "internalError",
-              message: error?.message ?? String(error),
-              ...(error?.submissionUnknown !== undefined
-                ? { submissionUnknown: error.submissionUnknown }
-                : {}),
-              ...(error?.requestId !== undefined ? { requestId: error.requestId } : {}),
-            },
-          };
-        }
-      }
-      return window.arealDesktop.command(name, params);
-    },
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
+  return callHost(page, name, params);
 }
 async function thread() {
   if (faultMode === "navigation") {
@@ -429,7 +409,7 @@ try {
     },
     { path: workspace, origin: new URL(siteUrl).origin },
   );
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const project = await until(
     async () =>
       (await snapshot()).projects.find((item) => item.root === workspace && item.state?.connected),

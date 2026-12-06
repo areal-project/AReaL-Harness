@@ -1,3 +1,4 @@
+import { callHost } from "./support/host-command-test-helper.mts";
 import {
   createFixtureThread,
   fixtureWorkbench,
@@ -313,12 +314,7 @@ const evidence = {
 };
 const thread = (threadId) => readCoreThread({ binary, env, gui, threadId, workspace });
 async function call(name, parameters = {}) {
-  const response = await page.evaluate(
-    ({ name, parameters }) => window.arealDesktop.command(name, parameters),
-    { name, parameters },
-  );
-  assert.equal(response.ok, true, JSON.stringify(response));
-  return response.value;
+  return callHost(page, name, parameters);
 }
 const currentId = () => page.getByTestId("areal-workbench").getAttribute("data-thread-id");
 const turnView = (turn) =>
@@ -510,14 +506,8 @@ async function verifyAccountCapacity() {
       await untilObservation(
         () =>
           page.evaluate(async () => {
-            const reply = await window.arealDesktop.command("serviceStatus", {});
-            return (
-              reply.ok &&
-              !reply.value.busy &&
-              !reply.value.activeCommands &&
-              !reply.value.starting &&
-              !reply.value.providerUpdating
-            );
+            const reply = await globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {});
+            return !reply.busy && !reply.starting && !reply.providerUpdating;
           }),
         "service ready to apply provider catalog",
       );

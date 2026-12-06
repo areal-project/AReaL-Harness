@@ -1625,3 +1625,101 @@ async fn stubborn_rl_summary_truncation_shrinks_quoted_evidence_on_retry() {
     engine.shutdown().await;
     server.abort();
 }
+
+#[tokio::test]
+async fn soft_compaction_uses_chat_preflight_and_cools_down_failed_summaries() {
+    use areal_engine::model::HttpModel;
+    for (target, reject, no_prefix) in [
+        (16_000, false, false),
+        (16_000, true, false),
+        (1_000, false, false),
+        (16_000, false, true),
+    ] {
+        let summaries = Arc::new(AtomicUsize::new(0));
+        let calls = summaries.clone();
+        let (endpoint, server) = budget_endpoint(move |body| {
+            let messages = body["messages"].to_string();
+            if messages.contains("Summarize this session prefix") {
+                calls.fetch_add(1, Ordering::SeqCst);
+                if reject {
+                    return (
+                        axum::http::StatusCode::OK,
+                        "data: {\"error\":{\"code\":\"bad_gateway\"}}\n\n".into(),
+                    );
+                }
+                return budget_reply("Earlier record was verified.");
+            }
+            if no_prefix || messages.contains("current task") {
+                budget_reply("Done.")
+            } else {
+                budget_reply(&"observed record ".repeat(2500))
+            }
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(HttpModel::new(endpoint, "fixture".into(), None).unwrap()),
+            Limits {
+                context_window_tokens: 128_000,
+                context_soft_trigger_tokens: 20_000,
+                context_soft_target_tokens: target,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let thread = budget_thread(&engine, None).await;
+        let seed = if no_prefix {
+            "mandatory input ".repeat(2400)
+        } else {
+            "seed evidence".into()
+        };
+        for prompt in [seed.as_str(), "current task", "current task follow-up"] {
+            engine
+                .start(&thread.id, vec![Input::text(prompt)])
+                .await
+                .unwrap();
+            let settled = wait(&engine, &thread).await;
+            assert_eq!(
+                settled.turns.last().unwrap().status,
+                TurnStatus::Completed,
+                "{:?}",
+                settled.turns.last().unwrap().error
+            );
+        }
+        let rows = std::fs::read_dir(dir.path().join("audit"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|s| s == "json"))
+            .map(|p| serde_json::from_slice::<Value>(&std::fs::read(p).unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summaries.load(Ordering::SeqCst),
+            usize::from(target == 16_000 && !no_prefix),
+            "{:?}",
+            rows.iter()
+                .filter(|v| v["kind"] == "contextCompactionDecision")
+                .collect::<Vec<_>>()
+        );
+        let result = engine.read(&thread.id, true).await.unwrap();
+        if reject || no_prefix || target == 1_000 {
+            assert!(result.context_checkpoint.is_none());
+            assert!(
+                rows.iter()
+                    .any(|v| v["kind"] == "contextCompactionDecision" && v["softCooldown"] == true)
+            );
+        } else {
+            assert_eq!(result.context_checkpoint.unwrap().compactions, 1);
+            let saved = rows
+                .iter()
+                .find(|v| v["kind"] == "contextCompactionCandidate")
+                .unwrap();
+            assert_eq!(saved["trigger"], "soft");
+            assert_eq!(saved["targetTokens"], target);
+            assert!(saved["afterEstimatedTokens"].as_u64().unwrap() <= target as u64);
+        }
+        engine.shutdown().await;
+        server.abort();
+    }
+}

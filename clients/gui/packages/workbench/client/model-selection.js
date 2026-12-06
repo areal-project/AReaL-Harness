@@ -1,2 +1,1 @@
-import selection from './model-selection.cjs';
-export const { resolveNewConversationModel, resolveModelEffort } = selection;
+export { resolveModelEffort, resolveNewConversationModel } from "@areal/workbench/model-selection";

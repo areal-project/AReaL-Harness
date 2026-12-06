@@ -5,12 +5,8 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const test = require("node:test");
 const gui = join(__dirname, "..");
-const capabilities = require(
-  join(gui, "packages/workbench/client/desktop-contract/shell-capabilities.cjs"),
-);
-const { commandDefinitions } = require(
-  join(gui, "packages/workbench/client/desktop-contract/transport.cjs"),
-);
+const capabilities = require("@areal/workbench/desktop-contract/shell-capabilities");
+const { commandDefinitions } = require("@areal/workbench/desktop-contract/transport");
 
 const count = (record) =>
   Object.values(record).filter((item) => item.kind === "transitional").length;
@@ -34,8 +30,7 @@ test("主进程自己处理的每条命令都已归类", () => {
 });
 
 test("业务走 IPC 的入口只减不增", () => {
-  assert.ok(count(capabilities.bridge) <= capabilities.transitionalLimit.bridge);
-  assert.ok(count(capabilities.mainCommands) <= capabilities.transitionalLimit.mainCommands);
+  assert.deepEqual(capabilities.transitionalLimit, { bridge: 0, mainCommands: 0 });
   assert.equal(
     count(capabilities.bridge),
     capabilities.transitionalLimit.bridge,
@@ -48,27 +43,9 @@ test("业务走 IPC 的入口只减不增", () => {
   );
 });
 
-test("只能在桌面窗口执行的后台操作与 desktopKeepsCommand 一致", () => {
-  const source = readFileSync(join(gui, "renderer/src/host-workbench.ts"), "utf8");
-  const body = source.slice(
-    source.indexOf("export function desktopKeepsCommand"),
-    source.indexOf("\n}\n", source.indexOf("export function desktopKeepsCommand")),
-  );
-  const named = new Set(
-    [...body.matchAll(/"([A-Za-z]+)"/g)]
-      .map((match) => match[1])
-      .filter(
-        (name) =>
-          !["manage", "library", "settings", "providers"].includes(name) &&
-          !(name in capabilities.mainCommands),
-      ),
-  );
-  const registered = new Set(
-    Object.keys(capabilities.desktopOperations).map((key) =>
-      key.split(/[.:]/).at(-1).replace("*", ""),
-    ),
-  );
-  assert.deepEqual([...named].sort(), [...registered].sort());
-  for (const item of Object.values(capabilities.desktopOperations))
-    assert.equal(item.kind, "shell");
+test("通用 IPC 不再持有桌面操作或本机生命周期", () => {
+  assert.deepEqual(capabilities.desktopOperations, {});
+  assert.deepEqual(capabilities.mainCommands, {});
+  for (const method of ["hostLifecycle", "hostInstallation", "terminalProcess"])
+    assert.equal(capabilities.bridge[method].kind, "shell");
 });

@@ -117,6 +117,25 @@ test("an inner HTTP retry budget does not announce terminal exhaustion while Cor
   ).toBe("retrying");
 });
 
+test("retryProgress preserves the latest non-empty trace error on stopped retries", () => {
+  const entries = retryProgress({
+    status: "interrupted",
+    trace: {
+      activities: [
+        activity("m1", "model", "failed", { error: "first timeout" }),
+        activity("w1", "retryWait", "completed", { retryDelayMs: 1000 }),
+        activity("m2", "model", "failed", { error: "upstream 504" }),
+      ],
+    },
+  });
+  expect(entries).toHaveLength(1);
+  expect(entries[0]).toMatchObject({
+    state: "stopped",
+    attempts: 2,
+    error: "upstream 504",
+  });
+});
+
 test("CoreTaskModel clears transient modelRetry once a new model request begins running", () => {
   const model = new CoreTaskModel();
   model.replace({

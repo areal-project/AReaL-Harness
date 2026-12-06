@@ -542,6 +542,11 @@ pub(super) struct ResponsesDecoder {
 }
 
 // 服务端分配的 item id、状态及空数组不证明已经生成内容；不让这些占位项缩短首响等待。
+fn nonempty_encrypted_content(item: &Value) -> Option<&Value> {
+    item.get("encrypted_content")
+        .filter(|v| !v.is_null() && v.as_str() != Some(""))
+}
+
 fn item_has_output(item: &Value) -> bool {
     let nonempty = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
     let parts = |field: &str, kind: &str, text: &str| {
@@ -654,28 +659,24 @@ impl ResponsesDecoder {
                         .reasoning
                         .added_bytes
                         .saturating_sub(response_output::json_bytes(added).unwrap_or(0));
-                    anyhow::ensure!(
-                        added["encrypted_content"].is_null()
-                            || item["encrypted_content"].is_null()
-                            || added["encrypted_content"] == item["encrypted_content"],
-                        reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
-                    );
                 }
                 if let Some(i) = pos {
                     let old = self.contexts.raw(i);
-                    anyhow::ensure!(
-                        old["encrypted_content"].is_null()
-                            || item["encrypted_content"].is_null()
-                            || old["encrypted_content"] == item["encrypted_content"],
-                        reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
-                    );
-                    if let Some(added) = &staged_added {
-                        anyhow::ensure!(
-                            old["encrypted_content"].is_null()
-                                || added["encrypted_content"].is_null()
-                                || old["encrypted_content"] == added["encrypted_content"],
-                            reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
+                    if let (Some(prev), Some(next)) = (
+                        nonempty_encrypted_content(old),
+                        nonempty_encrypted_content(item),
+                    ) && prev != next
+                    {
+                        tracing::warn!(
+                            stage = "confirmed_vs_done",
+                            prior_len = prev.as_str().map(str::len).unwrap_or(0),
+                            next_len = next.as_str().map(str::len).unwrap_or(0),
+                            "conflicting encrypted reasoning snapshot"
                         );
+                        return Err(reasoning::conflict_detail(
+                            "conflicting encrypted reasoning snapshot",
+                        )
+                        .into());
                     }
                     for field in ["summary", "content"] {
                         if let (Some(before), Some(after)) =
@@ -738,12 +739,11 @@ impl ResponsesDecoder {
                     }
                 }
                 // item.done 或终态确认身份即可保留已见密文；正文的歧义仍交给完整 response 终态。
-                if item["encrypted_content"].is_null()
-                    && pos.is_none_or(|i| self.contexts.raw(i)["encrypted_content"].is_null())
-                    && let Some(cipher) = staged_added
-                        .as_ref()
-                        .and_then(|a| a.get("encrypted_content"))
-                        .filter(|v| !v.is_null())
+                // output_item.added 的空串占位或中间密文由已确认快照覆盖，仅在确认快照缺失密文时回退保留。
+                if nonempty_encrypted_content(item).is_none()
+                    && pos
+                        .is_none_or(|i| nonempty_encrypted_content(self.contexts.raw(i)).is_none())
+                    && let Some(cipher) = staged_added.as_ref().and_then(nonempty_encrypted_content)
                 {
                     effective_item.to_mut()["encrypted_content"] = cipher.clone();
                 }
@@ -954,14 +954,25 @@ impl ResponsesDecoder {
             std::collections::btree_map::Entry::Occupied(mut entry) => {
                 let old_bytes = response_output::json_bytes(entry.get())?;
                 let mut updated = entry.get().clone();
-                anyhow::ensure!(
-                    updated["encrypted_content"].is_null()
-                        || item["encrypted_content"].is_null()
-                        || updated["encrypted_content"] == item["encrypted_content"],
-                    reasoning::conflict_detail("conflicting encrypted reasoning snapshot")
-                );
-                if updated["encrypted_content"].is_null() && !item["encrypted_content"].is_null() {
-                    updated["encrypted_content"] = item["encrypted_content"].clone();
+                let prev_cipher = nonempty_encrypted_content(&updated);
+                let next_cipher = nonempty_encrypted_content(item);
+                if let (Some(prev), Some(next)) = (prev_cipher, next_cipher) {
+                    if prev != next {
+                        tracing::warn!(
+                            stage = "added_vs_added",
+                            prior_len = prev.as_str().map(str::len).unwrap_or(0),
+                            next_len = next.as_str().map(str::len).unwrap_or(0),
+                            "conflicting encrypted reasoning snapshot"
+                        );
+                        return Err(reasoning::conflict_detail(
+                            "conflicting encrypted reasoning snapshot",
+                        )
+                        .into());
+                    }
+                } else if prev_cipher.is_none()
+                    && let Some(next) = next_cipher
+                {
+                    updated["encrypted_content"] = next.clone();
                 }
                 for kind in [ReasoningKind::Summary, ReasoningKind::Text] {
                     let (field, _) = reasoning::fields(kind);
@@ -2890,5 +2901,119 @@ mod cache_diagnostic_tests {
             json!([{"type": "summary_text", "text": "prior summary"}])
         );
         assert_eq!(ctx["items"][1]["summary"], json!([]));
+    }
+
+    #[test]
+    fn reasoning_added_empty_or_interim_encrypted_content_defers_to_confirmed_snapshot() {
+        for (added_cipher, done_cipher, completed_cipher, expected) in [
+            (
+                json!(""),
+                json!("opaque-final"),
+                json!("opaque-final"),
+                "opaque-final",
+            ),
+            (
+                json!("opaque-interim"),
+                json!("opaque-final"),
+                json!("opaque-final"),
+                "opaque-final",
+            ),
+            (
+                json!("opaque-from-added"),
+                json!(""),
+                json!(""),
+                "opaque-from-added",
+            ),
+            (json!(""), json!("opaque-done"), json!(""), "opaque-done"),
+        ] {
+            let mut d = Decoder::Responses(ResponsesDecoder::new(ToolCallLimits::default()));
+            let wire = [
+                json!({
+                    "type": "response.output_item.added",
+                    "output_index": 0,
+                    "item": {
+                        "type": "reasoning",
+                        "id": "rs_1",
+                        "summary": [],
+                        "encrypted_content": added_cipher
+                    }
+                }),
+                json!({
+                    "type": "response.output_item.done",
+                    "output_index": 0,
+                    "item": {
+                        "type": "reasoning",
+                        "id": "rs_1",
+                        "summary": [{"type": "summary_text", "text": "done summary"}],
+                        "encrypted_content": done_cipher
+                    }
+                }),
+                json!({
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp_1",
+                        "status": "completed",
+                        "output": [
+                            {
+                                "type": "reasoning",
+                                "id": "rs_1",
+                                "summary": [{"type": "summary_text", "text": "done summary"}],
+                                "encrypted_content": completed_cipher
+                            },
+                            {
+                                "type": "message",
+                                "id": "msg_1",
+                                "role": "assistant",
+                                "content": [{"type": "output_text", "text": "ok"}]
+                            }
+                        ],
+                        "usage": {"input_tokens": 10, "output_tokens": 2}
+                    }
+                }),
+            ]
+            .map(|f| format!("data: {f}\n\n"))
+            .join("")
+                + "data: [DONE]\n\n";
+            let events = d.feed(wire.as_bytes()).unwrap();
+            assert!(d.finish().unwrap().is_empty());
+            let ctx = events
+                .iter()
+                .find_map(|e| match e {
+                    ModelEvent::ProviderContext(ctx) => Some(ctx),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(ctx["items"][0]["encrypted_content"], json!(expected));
+        }
+
+        // 两个已确认快照给出不同非空密文时，仍必须按冲突拒绝。
+        let mut d = Decoder::Responses(ResponsesDecoder::new(ToolCallLimits::default()));
+        let conflict_wire = [
+            json!({
+                "type": "response.output_item.done",
+                "output_index": 0,
+                "item": {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "one"}
+            }),
+            json!({
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_2",
+                    "status": "completed",
+                    "output": [
+                        {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "two"}
+                    ],
+                    "usage": {"input_tokens": 10, "output_tokens": 2}
+                }
+            }),
+        ]
+        .map(|f| format!("data: {f}\n\n"))
+        .join("");
+        let events = d.feed(conflict_wire.as_bytes()).unwrap();
+        assert!(events.iter().any(|e| matches!(e, ModelEvent::Usage(_))));
+        let err = d.take_pending_error().unwrap();
+        assert_eq!(
+            terminal_outcome(&err).unwrap().details.unwrap()["reason"],
+            json!("conflicting_reasoning_snapshot")
+        );
     }
 }

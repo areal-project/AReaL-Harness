@@ -87,7 +87,7 @@ impl HttpModel {
             .map_err(|_| ModelFailure::Transport)?;
         audit.value["httpStatus"] = json!(response.status().as_u16());
         if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
-            return Err(http_failure(response, Some(deadline)).await);
+            return Err(http_failure(response, Some(deadline), false).await);
         }
         if !accepted(response.version(), response.headers(), &key) {
             return Err(ModelFailure::Transport.into());

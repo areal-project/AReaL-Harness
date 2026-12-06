@@ -1,3 +1,6 @@
+import { callHost } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -263,22 +266,20 @@ async function until(fn, label, timeout = 90000) {
   throw new Error(`Timeout: ${label}`);
 }
 async function state() {
-  return page.evaluate(() => window.arealDesktop.snapshot());
+  return readHostSnapshot(page);
 }
 async function command(name, params) {
-  const result = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
+  return callHost(page, name, params);
 }
 async function readProcesses(params) {
-  const result = await page.evaluate((params) => window.arealDesktop.command("manage", params), {
-    projectId,
-    threadId,
-    ...params,
-  });
+  const result = await page.evaluate(
+    (params) => window.arealDesktop.terminalProcess({ ...params, guiOwned: true }),
+    {
+      projectId,
+      threadId,
+      ...params,
+    },
+  );
   // Terminal creation/resize/write uses the same per-thread journal. Retry only
   // the known rejection of this read, never replay a terminal mutation.
   if (!result.ok && result.error?.code === -32009) return null;
@@ -304,7 +305,7 @@ async function run(kind, text) {
     }
     const t = (await state()).projects.find((p) => p.id === projectId).state.threads[threadId];
     const v = t?.turns?.at(-1);
-    return t.turns.length > count && ["completed", "failed"].includes(v.status) ? v : null;
+    return t?.turns.length > count && ["completed", "failed"].includes(v.status) ? v : null;
   }, kind);
   evidence.turns.push({ scenario: kind, turn });
   assert.equal(turn.status, "completed", JSON.stringify(turn.error));
@@ -375,7 +376,7 @@ try {
       args.at(-1)?.title === "允许本地开发站点" ? { response: 1 } : original(...args);
     BrowserWindow.getAllWindows()[0].setSize(1440, 960);
   }, workspace);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   const project = await until(
     async () => (await state()).projects.find((p) => p.root === workspace),
     "project ready",

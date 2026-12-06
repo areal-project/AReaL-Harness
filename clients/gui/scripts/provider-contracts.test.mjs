@@ -606,7 +606,7 @@ test("subscription transports encode Fast for their endpoint and preserve Off, o
 
 test("desktop provider parameter boundary preserves supported tiers and rejects other values", async () => {
   const { modelParameters, parameters } =
-    await import("../packages/workbench/client/desktop-contract/provider.cjs");
+    await import("@areal/workbench/desktop-contract/provider");
   for (const serviceTier of ["fast", "default"]) {
     assert.deepEqual(modelParameters({ serviceTier, reasoningEffort: "max" }), {
       serviceTier,

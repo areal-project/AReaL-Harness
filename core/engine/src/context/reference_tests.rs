@@ -27,6 +27,8 @@ async fn checkpoint_reference_opt_in_respects_shared_allocation() {
         reserve: 2000,
         input_limit: 14000,
         target: 10000,
+        soft_trigger: 0,
+        soft_target: 0,
     };
     for reference_tokens in [0, 4096] {
         let planner = ContextPlan {
@@ -69,4 +71,22 @@ async fn checkpoint_reference_opt_in_respects_shared_allocation() {
         );
     }
     engine.shutdown().await;
+}
+
+#[test]
+fn soft_budget_rejects_a_trigger_outside_the_selected_models_input_limit() {
+    let model = model::HttpModel::new("http://127.0.0.1:9/".into(), "fixture".into(), None)
+        .unwrap()
+        .with_options(model::ModelOptions {
+            context_window_tokens: Some(32_768),
+            ..Default::default()
+        })
+        .unwrap();
+    let limits = Limits {
+        context_window_tokens: 1_000_000,
+        context_soft_trigger_tokens: 32_768,
+        context_soft_target_tokens: 16_384,
+        ..Default::default()
+    };
+    assert!(ContextBudget::resolve(&limits, &model).is_err());
 }

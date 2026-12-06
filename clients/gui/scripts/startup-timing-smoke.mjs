@@ -1,3 +1,4 @@
+import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { preparePrivateFixtureDirectories } from "./support/desktop-fixture.mjs";
 import { resolveAcceptanceBinary } from "./support/acceptance-binary.mjs";
 import { artifactHashes } from "./support/performance-profile.mjs";
@@ -183,8 +184,10 @@ if (!process.argv.includes('--areal-core-service') && ${JSON.stringify(Boolean(p
     await app.evaluate(({ app }) => app.startupFixture.release());
     if (preShowClose === "late-activate") {
       await until(async () => {
-        const state = await page.evaluate(() => window.arealDesktop.snapshot());
-        return state.projects[0]?.state?.connected && state.projects[0].summariesLoaded;
+        const project = (await readHostSnapshot(page)).projects.find(
+          (p) => p.root === fixture.workspace,
+        );
+        return project?.state?.connected && project.summariesLoaded;
       }, "hidden startup finishes real Core restoration");
       await page
         .getByTestId("chat-view")
@@ -254,9 +257,9 @@ if (!process.argv.includes('--areal-core-service') && ${JSON.stringify(Boolean(p
       });
   }
   if (hideDuringRestore) {
-    const state = await page.evaluate(() => window.arealDesktop.snapshot());
+    const state = await readHostSnapshot(page);
     assert.equal(
-      state.projects[0]?.state?.connected ?? false,
+      state.projects.find((p) => p.root === fixture.workspace)?.state?.connected ?? false,
       false,
       "the native shell is visible while the real project is still restoring",
     );
@@ -300,13 +303,22 @@ if (!process.argv.includes('--areal-core-service') && ${JSON.stringify(Boolean(p
     await page.getByRole("button", { name: "打开设置", exact: true }).waitFor();
     await app.evaluate(({ app }) => app.startupSettingsFixture.release());
   }
-  const snapshot = await until(async () => {
-    const value = await page.evaluate(() => window.arealDesktop.snapshot());
+  if (!fixture.threadId) {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    }, fixture.workspace);
+    await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
+    await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
+  }
+  const project = await until(async () => {
+    const value = await readHostSnapshot(page);
+    const owner = value.projects.find((p) => p.root === fixture.workspace);
     return (
       value.connection?.state === "ready" &&
-      value.projects[0]?.state?.connected &&
-      value.projects[0].summariesLoaded &&
-      value
+      owner?.state?.connected &&
+      owner.summariesLoaded &&
+      owner.core?.features &&
+      owner
     );
   }, `${label} project connected`);
   if (fixture.threadId)
@@ -339,7 +351,6 @@ if (!process.argv.includes('--areal-core-service') && ${JSON.stringify(Boolean(p
     );
   }
   const durationMs = Math.round(performance.now() - started);
-  const project = snapshot.projects[0];
   assert.equal(
     project.models.length,
     modelCount + 3,
@@ -529,11 +540,6 @@ try {
       config,
       `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture-0"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${upstream.address().port}/v1/chat/completions"\nmodels=[${Array.from({ length: modelCount }, (_, i) => `{id="fixture-${i}",enabled=true}`).join(",")}]\n[model.providers.missing]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${upstream.address().port}/v1/chat/completions"\napi_key_env="AREAL_STARTUP_MISSING_CREDENTIAL"\nmodels=[{id="missing-a",enabled=true},{id="missing-b",enabled=true}]\n`,
     );
-    const projectId = createHash("sha256").update(workspace).digest("hex").slice(0, 24);
-    await writeFile(
-      join(home, "projects.json"),
-      JSON.stringify([{ id: projectId, root: workspace }]),
-    );
     const env = {
       ...process.env,
       AREAL_CORE_BIN: variant.binary,
@@ -556,6 +562,7 @@ try {
       ...variant,
       home,
       registry,
+      workspace,
       env,
       generation: null,
       source: {
@@ -594,15 +601,14 @@ try {
     await page.keyboard.press("Escape");
     await page.getByTestId("chat-input").fill("Confirm startup and persist this conversation");
     await page.getByRole("button", { name: "发送", exact: true }).click();
-    await until(async () => {
-      const snapshot = await page.evaluate(() => window.arealDesktop.snapshot());
-      return Object.values(snapshot.projects[0].state.threads).some(
-        (thread) => thread.turns?.at(-1)?.status === "completed",
+    fixture.threadId = await until(async () => {
+      const id = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
+      const owner = (await readHostSnapshot(page)).projects.find(
+        (p) => p.root === fixture.workspace,
       );
+      return owner?.state.threads[id]?.turns.at(-1)?.status === "completed" && id;
     }, "seed completed");
     assert.deepEqual(modelRequests.at(-1), { model: "fixture-0", authorization: false });
-    fixture.threadId = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
-    assert.ok(fixture.threadId, "seed remembers the completed conversation");
     await page.evaluate(() => localStorage.setItem("areal-gui:theme", "soft-glass"));
     await stop(fixture, `${variant.label}-seed`);
   }
@@ -631,15 +637,10 @@ try {
         label,
       );
       assert.notEqual(project.core.connectionGeneration, undefined);
-      const descriptor = JSON.parse(
-        await readFile(
-          join(fixture.registry, "services", project.core.instanceId, "service.json"),
-          "utf8",
-        ),
-      );
+      const descriptor = await readProjectService(fixture.binary, fixture.env, project);
       const components = JSON.parse(
         await readFile(
-          join(fixture.registry, "services", project.core.instanceId, "components.json"),
+          join(fixture.registry, "services", descriptor.serviceId, "components.json"),
           "utf8",
         ),
       );

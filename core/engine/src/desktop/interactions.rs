@@ -142,6 +142,7 @@ impl Engine {
                     .effective_permissions
                     .as_ref()
                     .is_none_or(|p| p["rememberAllowed"] != true)
+                    || resolved.effective_arguments.as_ref().is_some_and(|args| args.get("permissionRequest").is_some())
                 {
                     return Err(invalid("this approval cannot be remembered"));
                 }
@@ -248,6 +249,7 @@ impl Engine {
                 let forced = crate::permissions::forced(turn, tool, args);
                 permissions["rememberAllowed"] = json!(
                     can_remember
+                        && args.get("permissionRequest").is_none()
                         && !forced
                         && !config
                             .ask
@@ -597,5 +599,133 @@ impl Engine {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Message, Model, ModelStream};
+
+    #[derive(Default)]
+    struct Pending(tokio::sync::Notify);
+    #[async_trait::async_trait]
+    impl Model for Pending {
+        fn name(&self) -> &str {
+            "approval-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            self.0.notify_one();
+            Ok(Box::pin(futures_util::stream::pending()))
+        }
+    }
+
+    #[tokio::test]
+    async fn operation_approvals_reject_remembered_decisions_even_for_old_payloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(Pending::default());
+        let engine = Engine::open(dir.path(), model.clone(), Limits::default()).unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let turn = engine
+            .start(&thread.id, vec![Input::text("read file")])
+            .await
+            .unwrap();
+        model.0.notified().await;
+        cell.bindings.write().await.registry =
+            crate::tools::Registry::new(true, &Default::default()).unwrap();
+        for decision in ["allowOnce", "deny", "allowSession", "allowProject"] {
+            let additional = matches!(decision, "allowOnce" | "deny");
+            let mut args = json!({"path":"file.txt"});
+            if additional {
+                args["permissionRequest"] =
+                    json!({"readRoots":["/external"],"justification":"inspect source"});
+            }
+            let mut changed = cell.interaction_changed.subscribe();
+            let pending = tokio::spawn({
+                let cell = cell.clone();
+                let engine = engine.clone();
+                async move {
+                    engine
+                        .await_interaction(
+                            &cell,
+                            decision,
+                            vec![],
+                            Some(("read_file", args, None)),
+                            &CancellationToken::new(),
+                            60,
+                        )
+                        .await
+                }
+            });
+            tokio::time::timeout(Duration::from_secs(5), changed.changed())
+                .await
+                .unwrap()
+                .unwrap();
+            let interaction = engine.interactions(&thread.id).await.unwrap()["data"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .clone();
+            assert_eq!(
+                interaction["effectivePermissions"]["rememberAllowed"],
+                !additional
+            );
+            let answer = |choice: &str| Respond {
+                request_id: interaction["requestId"].as_str().unwrap().into(),
+                turn_id: turn.id.clone(),
+                thread_id: thread.id.clone(),
+                answers: None,
+                arguments_digest: interaction["argumentsDigest"].as_str().map(str::to_owned),
+                decision: Some(choice.into()),
+            };
+            if additional {
+                if decision == "deny" {
+                    // 旧版本已下发的交互可能把单次授权误标为可记忆。
+                    let mut state = cell.state.lock().await;
+                    state
+                        .thread
+                        .desktop
+                        .as_mut()
+                        .unwrap()
+                        .interactions
+                        .last_mut()
+                        .unwrap()
+                        .effective_permissions
+                        .as_mut()
+                        .unwrap()["rememberAllowed"] = json!(true);
+                }
+                for forged in ["allowSession", "allowProject"] {
+                    assert!(
+                        engine
+                            .respond(answer(forged))
+                            .await
+                            .unwrap_err()
+                            .to_string()
+                            .contains("cannot be remembered")
+                    );
+                }
+            }
+            engine.respond(answer(decision)).await.unwrap();
+            assert_eq!(pending.await.unwrap().unwrap()["decision"], decision);
+            assert_eq!(
+                cell.state
+                    .lock()
+                    .await
+                    .thread
+                    .desktop
+                    .as_ref()
+                    .unwrap()
+                    .permission_grants
+                    .len(),
+                usize::from(!additional)
+            );
+            assert_eq!(
+                engine.permissions.project.lock().await.grants.len(),
+                usize::from(decision == "allowProject")
+            );
+        }
+        engine.shutdown().await;
     }
 }

@@ -976,6 +976,135 @@ async fn foreground_task_advances_after_a_full_batch_of_future_schedules() {
     assert_eq!(run["id"], before["runs"][0]["id"]);
 }
 
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn offline_schedule_cursor_restarts_at_the_committed_window() {
+    if let Some(root) = std::env::var_os("AREAL_SCHEDULE_CRASH_ROOT") {
+        let engine = Engine::open(root.as_ref(), Arc::new(Pending), Limits::default()).unwrap();
+        engine.task_modes.started.store(true, Ordering::Release);
+        let fault = match std::env::var("AREAL_SCHEDULE_CRASH_PHASE")
+            .unwrap()
+            .as_str()
+        {
+            "before" => TaskCommitFault::KillBeforeRoot,
+            "after" => TaskCommitFault::KillAfterRootReplace,
+            _ => panic!("invalid fault phase"),
+        };
+        engine.set_task_commit_fault(fault).await;
+        engine
+            .admit_schedule_due(
+                &std::env::var("AREAL_SCHEDULE_CRASH_TASK").unwrap(),
+                Some(130),
+                132,
+            )
+            .await
+            .unwrap();
+        panic!("schedule cursor commit did not reach fault");
+    }
+    for phase in ["before", "after"] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default()).unwrap();
+            engine.task_modes.started.store(true, Ordering::Release);
+            engine
+        };
+        let engine = open();
+        let anchor = engine.create("/workspace".into()).await.unwrap();
+        let task = engine.task_create("fixture".into(), serde_json::from_value(json!({"requestId":"offline", "mode":"scheduled", "objective":"inspect", "threadId":anchor.id,"schedule":{"at":100,"intervalSeconds":10}})).unwrap()).await.unwrap();
+        let id = task["id"].as_str().unwrap();
+        drop(engine);
+        let crash_commit = |phase: &str| {
+            let executable = std::env::current_exe().unwrap();
+            #[cfg(target_os = "macos")]
+            let mut worker = {
+                let mut cmd = std::process::Command::new("/usr/bin/python3");
+                cmd.args(["-I", "-c", "import subprocess,sys,signal; sys.exit(subprocess.call(sys.argv[1:]) != -signal.SIGKILL)"]).arg(executable);
+                cmd
+            };
+            #[cfg(not(target_os = "macos"))]
+            let mut worker = std::process::Command::new(executable);
+            let status = worker.env("AREAL_SCHEDULE_CRASH_ROOT", dir.path()).env("AREAL_SCHEDULE_CRASH_TASK", id).env("AREAL_SCHEDULE_CRASH_PHASE", phase)
+            .args(["--exact", "task_mode::desktop_schedules_tests::offline_schedule_cursor_restarts_at_the_committed_window"]).status().unwrap();
+            #[cfg(target_os = "macos")]
+            assert!(status.success());
+            #[cfg(not(target_os = "macos"))]
+            assert_eq!(
+                std::os::unix::process::ExitStatusExt::signal(&status),
+                Some(libc::SIGKILL)
+            );
+        };
+        crash_commit(phase);
+        let engine = open();
+        assert_eq!(
+            engine.task_read(id).await.unwrap().next_run_at,
+            Some(if phase == "before" { 100 } else { 130 })
+        );
+        if engine.task_read(id).await.unwrap().next_run_at == Some(100) {
+            engine.admit_schedule_due(id, Some(130), 132).await.unwrap();
+        }
+        let skipped = engine.task_read(id).await.unwrap();
+        assert_eq!(skipped.skipped_runs, 3);
+        assert_eq!(skipped.next_run_at, Some(130));
+        let decision = skipped.last_trigger_decision.unwrap();
+        assert_eq!(decision.outcome, TriggerOutcome::MissedWindow);
+        assert_eq!(
+            (decision.original_scheduled_at, decision.due_through),
+            (100, 120)
+        );
+        assert!(skipped.runs.is_empty());
+        drop(engine);
+        // 在线窗口已受理但未回复，下一代必须能读回原运行。
+        crash_commit("after");
+        let engine = open();
+        let run = engine.task_read(id).await.unwrap().runs[0].clone();
+        assert_eq!(run.scheduled_at, 130);
+        drop(engine);
+        let engine = open();
+        engine.admit_schedule_due(id, Some(150), 150).await.unwrap();
+        let recovered = engine.task_read(id).await.unwrap();
+        assert_eq!(recovered.runs.len(), 1);
+        assert_eq!(recovered.runs[0].id, run.id);
+        assert_eq!(
+            recovered.runs[0]
+                .accepted_schedule
+                .as_ref()
+                .unwrap()
+                .decision
+                .as_ref()
+                .unwrap()
+                .outcome,
+            TriggerOutcome::Admitted { run_id: run.id }
+        );
+        assert_eq!(recovered.next_run_at, Some(150));
+    }
+}
+
+#[tokio::test]
+async fn one_shot_offline_schedule_obeys_host_cutoff_and_pause() {
+    for (at, paused, skipped, runs) in [
+        (99, false, 1, 0),
+        (100, false, 0, 1),
+        (101, false, 0, 1),
+        (99, true, 0, 0),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default()).unwrap();
+        engine.task_modes.started.store(true, Ordering::Release);
+        let anchor = engine.create("/workspace".into()).await.unwrap();
+        let task = engine.task_create("fixture".into(), serde_json::from_value(json!({"requestId":"once", "mode":"scheduled", "objective":"inspect", "threadId":anchor.id,"scheduleV2":{"version":1,"rule":{"kind":"once","at":at},"misfire":{"kind":"skip","maxLatenessSeconds":60},"overlap":"skip"}})).unwrap()).await.unwrap();
+        let id = task["id"].as_str().unwrap();
+        if paused {
+            engine.edit_task(id, |t| t.paused = true).await.unwrap();
+        }
+        for _ in 0..2 {
+            engine.admit_schedule_due(id, Some(100), 105).await.unwrap();
+        }
+        let task = engine.task_read(id).await.unwrap();
+        assert_eq!((task.skipped_runs, task.runs.len()), (skipped, runs));
+        assert_eq!(task.next_run_at, paused.then_some(at));
+    }
+}
+
 #[tokio::test]
 async fn next_trigger_cannot_supersede_resume_intent_active_runs_or_unsettled_workers() {
     for (status, reason, unsettled) in [
@@ -997,7 +1126,10 @@ async fn next_trigger_cannot_supersede_resume_intent_active_runs_or_unsettled_wo
             task.runs.push(run);
             task.next_run_at = Some(now()-1);
         }).await.unwrap();
-        engine.admit_schedule_due(&id, true, now()).await.unwrap();
+        engine
+            .admit_schedule_due(&id, Some(0), now())
+            .await
+            .unwrap();
         let task = engine.task_read(&id).await.unwrap();
         assert_eq!(task.runs.len(), 1);
         assert_eq!(task.runs[0].status, status);
@@ -1029,9 +1161,12 @@ async fn stalled_schedule_run_is_settled_when_the_next_trigger_is_due() {
         })
         .await
         .unwrap();
-    engine.admit_schedule_due(&id, false, now()).await.unwrap();
+    engine.admit_schedule_due(&id, None, now()).await.unwrap();
     assert_eq!(engine.task_read(&id).await.unwrap().runs.len(), 1);
-    engine.admit_schedule_due(&id, true, now()).await.unwrap();
+    engine
+        .admit_schedule_due(&id, Some(0), now())
+        .await
+        .unwrap();
     let task = engine.task_read(&id).await.unwrap();
     assert_eq!(task.runs.len(), 2);
     assert_eq!(task.runs[0].status, RunStatus::Failed);

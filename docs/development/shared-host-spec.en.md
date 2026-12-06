@@ -71,7 +71,7 @@ Local clients connect directly to a project's Core after receiving its descripto
 | Any client reopens | Reconnects to the same Host and sees running Turns and pending approvals |
 | `areal host stop` (or "Stop background" in the GUI) | Records stop intent and drains: refuses while busy, cancels only with `--cancel`. Stop intent prevents the service manager from relaunching |
 | Login with the system service installed | The service manager starts the Host, which activates only projects needed by scheduled tasks |
-| Host crash | The Core chain cleans up through the existing EOF path; with the service installed, bounded restart (at most 5 in 5 minutes, backoff 1, 2, 4, 8, 16 s, then crash-loop-stopped); the new Host waits for the old locks and cleanup proofs |
+| Host crash | The Core chain cleans up through the existing EOF path; with the service installed, bounded restart (at most 5 in 5 minutes, backoff 1, 2, 4, 8, 16 s, then crash-loop-stopped); each project waits for its old execution lease and Store writer |
 | Upgrade | See H4: once the new version is installed the Host marks "restart pending", and on user confirmation or when idle drains and restarts on the new version; each Core starts on the new version next time it is needed; running Turns never switch versions mid-way |
 | Logout, sleep | No reachability promise; handshake and reconcile on resume |
 
@@ -91,7 +91,7 @@ Client startup is separate from local capability recovery. Failure of one projec
 
 Once the GUI has established its shared connection and authoritative project selection, failure to restore the initial project shows an unavailable state and retry action in the conversation area while the sidebar and settings remain accessible. This does not mark the conversation as loaded or expose a submittable empty draft. Retrying retains the loading state until project connection and restoration complete, then reveals the draft. An unavailable shared connection, incomplete project discovery, or blocked lifecycle settlement retains the existing startup gate.
 
-Missing historical cleanup receipts must not turn an upgrade into permanently disabled projects or fork their history into new Stores. A bounded macOS prior-boot recovery policy may check the current kernel boot identity, original service identity and file timestamps, the complete Store metadata inventory, exclusive service and Store locks, and the source singleton under a trusted local system clock. In-place migration proceeds only when this evidence consistently places the original local process lifetime before a full machine boot and the Store has not changed during the current boot. Current-boot failures, active writers, identity conflicts, or unverifiable timestamps still reject adoption. A separate migration receipt records adoption evidence without inventing successful old Runtime cleanup, rewriting old stop receipts, or replaying UNKNOWN requests. This policy does not establish historical external side-effect outcomes and does not treat administrator-tampered or clock-rollback timestamps as reliable provenance.
+GUI import verifies the original source identity and directory mapping while holding startup, service and Store locks. Existing adoption records remain covered by their original commit digest. An uncertain historical request is reconciled by its original receipt.
 
 `ProjectRegistration` independently persists `projectId`, `workspace`, `dataDir`, `source`, and `defaultBinding`; it is not the live-service list. CLI lookup returns `projectAmbiguous` for multiple workspace candidates without one default binding. Commit old GUI `(profile,projectId)` mappings with Remote grants, worktree bindings, and receipt locators. Keep different Stores for one workspace as separate projects. See the [Host API](../api/host.en.md) for complete shapes.
 
@@ -99,7 +99,7 @@ The GUI-root `<projectId>-pending.json` and `<projectId>-outcomes.json` are outs
 
 Host supervision identity and Remote Noise peer identity are independent. Automatically migrate pairings, grants, revocations, and the Noise key only from one legacy GUI profile. Distinct Noise identities from multiple profiles produce an explicit conflict and retain their data; never overwrite or merge them. Host credentials include API keys, OAuth, and provider subscription sessions. H3 must move subscription transport ownership so refresh and streaming survive GUI exit.
 
-Stop persists per-project receipts. Aggregate `partial` preserves each completed, blocked, or UNKNOWN result. After Host failure or a lost response, query the original request with `host.operation`; null does not establish non-admission. Stop is not globally atomic across projects. A legacy service-host without an EOF pipe stays `legacyPending`; a fresh Host-owned generation requires drain, cleanup proof, and lock release, or the bounded prior-boot adoption conditions above.
+Stop persists per-project receipts. Aggregate `partial` preserves each completed, blocked, or UNKNOWN result. After Host failure or a lost response, query the original request with `host.operation`; null does not establish non-admission. Stop is not globally atomic across projects. A legacy service-host without an EOF pipe stays `legacyPending`; a fresh Host-owned generation requires drain, cleanup proof, and lock release.
 
 ## Work package H0: ADR and protocol contract
 

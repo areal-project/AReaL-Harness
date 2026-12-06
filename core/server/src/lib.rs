@@ -16,6 +16,8 @@ fn engine_limits(config: &ResolvedCoreConfig) -> Limits {
     Limits {
         session_catalog: config.session_catalog,
         inspection_permissions: config.inspection_permissions,
+        permission_review_model: config.permission_review_model.clone(),
+        permission_review_failure_policy: config.permission_review_failure_policy,
         goals: areal_engine::goals::Policy {
             max_turns: config.goals.max_turns,
             max_active_seconds: config.goals.max_active_seconds,
@@ -46,6 +48,8 @@ fn engine_limits(config: &ResolvedCoreConfig) -> Limits {
         context_recent_tokens: config.context_recent_tokens,
         context_window_tokens: config.context_window_tokens,
         context_target_tokens: config.context_target_tokens,
+        context_soft_trigger_tokens: config.context_soft_trigger_tokens,
+        context_soft_target_tokens: config.context_soft_target_tokens,
         context_output_reserve_tokens: config.context_output_reserve_tokens,
         context_recent_bytes: config.context_recent_bytes,
         max_completion_retries: config.max_completion_retries,
@@ -966,9 +970,11 @@ fn configured_models(
     };
     let mut result = areal_engine::desktop::ConfiguredModels {
         responses_websocket: config.model.responses_websocket,
-        websocket_provider: (config.model.responses_websocket && !config.model.provider.is_empty())
-            .then(|| (config.model.provider.clone(), config.model.endpoint.clone())),
+        transport_provider: ((config.model.responses_websocket || config.model.chat_prompt_cache)
+            && !config.model.provider.is_empty())
+        .then(|| (config.model.provider.clone(), config.model.endpoint.clone())),
         responses_prompt_cache: config.model.responses_prompt_cache,
+        chat_prompt_cache: config.model.chat_prompt_cache,
         history_thinking: config.model.history_thinking,
         summary_reasoning_effort: config.model.summary_reasoning_effort.clone(),
         summary_max_output_tokens: config.model.summary_max_output_tokens,

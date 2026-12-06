@@ -201,4 +201,206 @@ async fn a_client_that_never_reads_cannot_leave_the_response_writer_running() {
     flood.abort();
     let _ = flood.await;
 }
+
+#[tokio::test]
+async fn signal_grace_allows_core_connection_close_while_rejecting_new_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let host =
+        RuntimeHost::with_backend(Config::read_only(dir.path().into()), Arc::new(NoExecution))
+            .await
+            .unwrap();
+    let runtime = host.supervisor();
+    let root = runtime.connection_info().root_scope_id;
+    let (client, server) = tokio::io::duplex(16 * 1024);
+    let (read, write) = tokio::io::split(server);
+    let stop = CancellationToken::new();
+    let service = tokio::spawn(areal_runtime::serve_with_grace(
+        read,
+        write,
+        host,
+        stop.clone(),
+        Duration::from_secs(2),
+    ));
+    let (read, write) = tokio::io::split(client);
+    let client = areal_runtime_client::Client::connect(read, write)
+        .await
+        .unwrap();
+
+    stop.cancel();
+    stop.cancel();
+
+    let create_error = client
+        .create_scope(CreateScope {
+            operation_id: client.operation_id(),
+            parent_scope_id: root.clone(),
+            owner: Owner {
+                task_id: "draining-task".into(),
+                plugin_instance_id: None,
+            },
+            permissions: PermissionRequest::default(),
+            limits: LimitRequest::default(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(create_error.code, ErrorCode::Unavailable);
+
+    let start_error = client
+        .start(StartProcess {
+            required_read_path: None,
+            operation_id: client.operation_id(),
+            scope_id: root.clone(),
+            argv: vec!["/usr/bin/true".into()],
+            cwd: "workspace://repo".into(),
+            env: Default::default(),
+            tty: false,
+            pipe_stdin: false,
+            limits: LimitRequest::default(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(start_error.code, ErrorCode::Unavailable);
+
+    assert!(client.status().await.is_ok());
+
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    client.shutdown().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(runtime.scope(&root).unwrap().state, ScopeState::Closed);
+}
+
+#[tokio::test]
+async fn signal_grace_expires_when_core_hangs() {
+    let dir = tempfile::tempdir().unwrap();
+    let host =
+        RuntimeHost::with_backend(Config::read_only(dir.path().into()), Arc::new(NoExecution))
+            .await
+            .unwrap();
+    let runtime = host.supervisor();
+    let root = runtime.connection_info().root_scope_id;
+    let (client, server) = tokio::io::duplex(16 * 1024);
+    let (read, write) = tokio::io::split(server);
+    let stop = CancellationToken::new();
+    let service = tokio::spawn(areal_runtime::serve_with_grace(
+        read,
+        write,
+        host,
+        stop.clone(),
+        Duration::from_millis(80),
+    ));
+    let (read, write) = tokio::io::split(client);
+    let _client = areal_runtime_client::Client::connect(read, write)
+        .await
+        .unwrap();
+
+    stop.cancel();
+
+    tokio::time::timeout(Duration::from_secs(1), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(runtime.scope(&root).unwrap().state, ScopeState::Closed);
+}
+
+#[tokio::test]
+async fn signal_grace_exits_immediately_on_eof_or_zero_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    let host =
+        RuntimeHost::with_backend(Config::read_only(dir.path().into()), Arc::new(NoExecution))
+            .await
+            .unwrap();
+    let runtime = host.supervisor();
+    let root = runtime.connection_info().root_scope_id;
+    let (client, server) = tokio::io::duplex(16 * 1024);
+    let (read, write) = tokio::io::split(server);
+    let stop = CancellationToken::new();
+    let service = tokio::spawn(areal_runtime::serve_with_grace(
+        read,
+        write,
+        host,
+        stop.clone(),
+        Duration::from_secs(10),
+    ));
+    let (read, mut write) = tokio::io::split(client);
+    let mut lines = BufReader::new(read).lines();
+    write
+        .write_all(
+            format!(
+                "{}\n",
+                json!({"id":1,"method":"connection.open","params":{"protocolVersion":VERSION}})
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let open_line = tokio::time::timeout(Duration::from_secs(1), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let open_response: Value = serde_json::from_str(&open_line).unwrap();
+    assert!(open_response.get("error").is_none());
+
+    stop.cancel();
+    write.shutdown().await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(1), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(runtime.scope(&root).unwrap().state, ScopeState::Closed);
+    drop(lines);
+
+    let host =
+        RuntimeHost::with_backend(Config::read_only(dir.path().into()), Arc::new(NoExecution))
+            .await
+            .unwrap();
+    let runtime = host.supervisor();
+    let root = runtime.connection_info().root_scope_id;
+    let (client, server) = tokio::io::duplex(16 * 1024);
+    let (read, write) = tokio::io::split(server);
+    let stop = CancellationToken::new();
+    let service = tokio::spawn(areal_runtime::serve(read, write, host, stop.clone()));
+    let (read, write) = tokio::io::split(client);
+    let _client = areal_runtime_client::Client::connect(read, write)
+        .await
+        .unwrap();
+
+    stop.cancel();
+
+    tokio::time::timeout(Duration::from_secs(1), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(runtime.scope(&root).unwrap().state, ScopeState::Closed);
+
+    let host =
+        RuntimeHost::with_backend(Config::read_only(dir.path().into()), Arc::new(NoExecution))
+            .await
+            .unwrap();
+    let (_client, server) = tokio::io::duplex(16 * 1024);
+    let (read, write) = tokio::io::split(server);
+    let stop = CancellationToken::new();
+    let service = tokio::spawn(areal_runtime::serve_with_grace(
+        read,
+        write,
+        host,
+        stop.clone(),
+        Duration::from_secs(10),
+    ));
+
+    stop.cancel();
+
+    tokio::time::timeout(Duration::from_secs(1), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
 use areal_runtime::components::RuntimeHost;

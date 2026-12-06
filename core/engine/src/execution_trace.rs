@@ -87,7 +87,11 @@ impl Engine {
         logical_id: Option<&str>,
     ) -> anyhow::Result<Option<TraceTimer>> {
         let mut state = cell.state.lock().await;
-        let idle_compaction = state.active.is_none() && kind == "compaction";
+        let idle_compaction = state.active.is_none()
+            && (kind == "compaction"
+                || (state.compacting
+                    && logical_id.is_some()
+                    && matches!(kind, "model" | "retryWait")));
         let turn_id = if let Some(active) = &state.active {
             active.id.clone()
         } else if idle_compaction {
@@ -296,6 +300,21 @@ impl Engine {
         let Some(turn) = candidate.turns.last_mut() else {
             return Ok(());
         };
+        if disposition == Some("exhausted") {
+            // 同一逻辑请求可能在适配器内重发 HTTP，每个实际尝试都有独立的 model 活动。
+            let attempts = turn
+                .trace
+                .activities
+                .iter()
+                .filter(|a| a.kind == "model" && a.logical_id.as_deref() == Some(logical_id))
+                .count();
+            tracing::warn!(
+                logical_id,
+                attempts,
+                retry_disposition = "exhausted",
+                "model retry exhausted"
+            );
+        }
         let Some(activity) = turn
             .trace
             .activities

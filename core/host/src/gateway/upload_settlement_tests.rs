@@ -428,6 +428,7 @@ async fn confirmed_upload_rechecks_original_identity_and_never_reposts_on_recove
                 let id = Host::service_id(&slot.registration);
                 let service = slot.service.as_mut().unwrap();
                 service.identity.service_id = id;
+                service.identity.generation = uuid::Uuid::new_v4().to_string();
                 service.endpoint = format!("ws://{}/", listener.local_addr().unwrap());
                 service.clone()
             };
@@ -461,7 +462,7 @@ async fn confirmed_upload_rechecks_original_identity_and_never_reposts_on_recove
             let mut remote = f.session("a");
             remote.gui_write = true;
             let mut request = f.request("attachment.upload", json!({"threadId":"thread","uploadId":upload,"mimeType":"text/plain","sizeBytes":bytes.len(),"offset":0,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)}), None);
-            request["context"] = json!({"projectId":f.alias,"gatewayGeneration":"gateway","grantRevision":1,"serviceGeneration":"core-generation"});
+            request["context"] = json!({"projectId":f.alias,"gatewayGeneration":"gateway","grantRevision":1,"serviceGeneration":service.identity.generation});
             let writing = Fixture::dispatch(remote, request.clone());
             serve_http(&listener, "post", "/areal/blobs?threadid=thread", bytes,
                 json!({"uri":uri,"sizeBytes":bytes.len(),"mimeType":"text/plain"}), || {

@@ -114,25 +114,6 @@ export default defineConfig(({ mode }): UserConfig => ({
     ...(mode === "design-system" ? [designLibraryAssets] : [remoteShell]),
   ],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  optimizeDeps: {
-    include: [
-      "@areal/workbench/desktop-contract",
-      // 拆分后的契约仍是 CommonJS；开发预览也要经过预打包才能使用具名导出。
-      "@areal/workbench/desktop-contract/transport",
-      "@areal/workbench/desktop-contract/library-media",
-      "@areal/workbench/desktop-contract/conversation-history",
-      "@areal/workbench/desktop-contract/conversation",
-      "@areal/workbench/desktop-contract/management",
-      "@areal/workbench/desktop-contract/management-context",
-      "@areal/workbench/desktop-contract/plugin-store",
-      "@areal/workbench/desktop-contract/provider",
-      "@areal/workbench/desktop-contract/resource",
-      "@areal/workbench/desktop-contract/shared",
-      "@areal/workbench/desktop-contract/snapshots",
-      "@areal/workbench/history-projection",
-      "@areal/workbench/model-selection",
-    ],
-  },
   build: {
     outDir: mode === "design-system" ? "../dist/design-system" : "dist",
     emptyOutDir: true,

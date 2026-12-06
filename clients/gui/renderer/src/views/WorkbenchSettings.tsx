@@ -88,7 +88,6 @@ export function WorkbenchSettings({
   const { backendActionPending, backendActionError, runBackendAction } = backend;
   const backendStatus: BackendStatusProps = {
     connection: snapshot.connection,
-    update: snapshot.backendUpdate,
     lifecycle: snapshot.lifecycle,
     summary: snapshot.serviceSummary,
     currentCommands:
@@ -97,7 +96,7 @@ export function WorkbenchSettings({
     pending: backendActionPending,
     error: backendActionError,
     detail: project?.error || project?.state?.error,
-    onAction: (kind, requestId) => void runBackendAction(kind, requestId),
+    onAction: (kind) => void runBackendAction(kind),
   };
   const pageClass = ["plugins", "Skills", "MCP"].includes(settingsTab)
     ? "plugins-settings-page"
@@ -133,22 +132,9 @@ export function WorkbenchSettings({
           fileOpen={contextualFileOpen}
           action={resourceAction}
           connected={snapshot.connection?.state === "ready"}
-          loginSetting={
-            services.updateState && (
-              <HostServiceSettings
-                login
-                action={resourceAction}
-                connected={snapshot.connection?.state === "ready"}
-              />
-            )
-          }
+          loginSetting={services.updateState && <HostServiceSettings action={resourceAction} />}
           updates={Boolean(services.updateState)}
-          updateDetails={
-            <>
-              <UpdateIndicator services={services} settings />
-              <BackendServiceStatus {...backendStatus} updateSettings />
-            </>
-          }
+          updateDetails={<UpdateIndicator services={services} settings />}
           onDiagnostics={() => setSettingsTab("diagnostics")}
         />
       ) : settingsTab === "SnapShots" ? (
@@ -217,7 +203,6 @@ export function WorkbenchSettings({
           <ServiceStatusSettings
             backendStatus={backendStatus}
             host={snapshot.verifiedDesktopHost}
-            recovery={snapshot.lifecycle?.recovery}
             runningState={snapshot.serviceSummary?.state}
             connected={snapshot.connection?.state === "ready"}
             action={resourceAction}

@@ -1,3 +1,5 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { until } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -294,13 +296,13 @@ try {
     await page.getByRole("dialog").getByRole("button", { name: "创建空工作区" }).click();
   } catch (error) {
     result.guideDiagnostic = await page.evaluate(async () => {
-      const snapshot = await window.arealDesktop.snapshot();
+      const snapshot = await globalThis[Symbol.for("areal.host.read")].snapshot();
       let recovery;
       try {
-        const response = await window.arealDesktop.command("recovery", { operation: "inspect" });
-        recovery = response.ok
-          ? { ok: true, kind: response.value?.kind }
-          : { ok: false, code: response.error?.code };
+        const value = await globalThis[Symbol.for("areal.host.read")].call("recovery", {
+          operation: "inspect",
+        });
+        recovery = { ok: true, kind: value?.kind };
       } catch (failure) {
         recovery = { threw: true, code: failure?.code };
       }
@@ -318,11 +320,7 @@ try {
   await page.getByText("空工作区已准备好。", { exact: true }).waitFor();
   await page.getByRole("button", { name: "进入新版", exact: true }).click();
   await until(
-    () =>
-      page.evaluate(async () => {
-        const snapshot = await window.arealDesktop.snapshot();
-        return snapshot.connection?.state === "ready";
-      }),
+    async () => (await readHostSnapshot(page)).connection?.state === "ready",
     "desktop connection ready",
   );
   const sidebar = page.getByTestId("areal-sidebar");
@@ -352,10 +350,7 @@ try {
     await save();
     let response;
     try {
-      response = await page.evaluate(
-        (request) => window.arealDesktop.command("providers", request),
-        params,
-      );
+      response = await hostCommandResult(page, "providers", params);
     } catch (error) {
       attempt.error = { message: error.message };
       await save();

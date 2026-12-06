@@ -46,6 +46,16 @@
   font-size: var(--text-ui-caption);
   letter-spacing: var(--tracking-ui-subtle);
 }
+.areal-activity-group > .areal-disclosure > .areal-disclosure-trigger > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.areal-activity-failure {
+  flex: none;
+  white-space: nowrap;
+  color: var(--color-status-error);
+}
 @keyframes areal-activity-active-pulse {
   0%,
   100% {
@@ -84,6 +94,10 @@
 .areal-activity-group
   > .areal-disclosure
   > .areal-disclosure-trigger:is(:hover, :focus-visible, [aria-expanded="true"])
+  > .areal-disclosure-indicator,
+.areal-activity-group[data-tone="attention"]
+  > .areal-disclosure
+  > .areal-disclosure-trigger
   > .areal-disclosure-indicator {
   opacity: 1;
 }
@@ -113,13 +127,16 @@
 .areal-activity-status p {
   margin-block: var(--spacing-inline);
 }
-/* 展开后子项与摘要左缘对齐，各自保留行首图标（读取、搜索、命令各不相同）；标题与子项、子项之间各隔一个行内间距。 */
+/* 展开后子项相对组标题左缩进并带轻导轨线，强化从属层级；标题与子项、子项之间各隔一个行内间距。 */
 .areal-activity-group:not([data-presentation="inline"]) .areal-activity-list {
   --activity-foreground: var(--color-activity-child);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-inline);
   margin-top: var(--spacing-inline);
+  margin-left: calc(var(--activity-icon-size) / 2);
+  padding-left: calc(var(--activity-icon-size) / 2 + var(--activity-icon-gap));
+  border-left: var(--border-width-default) solid var(--color-border);
 }
 /* 列表还能向下滚动时底部渐隐，滚到底后消失；内容放得下时滚动时间线无效，不加渐隐（CONV-PROCESS-01）。
    遮罩只取透明度，借用不透明的背景色，避免写死颜色字面量。 */

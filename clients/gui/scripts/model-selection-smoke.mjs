@@ -2928,8 +2928,7 @@ try {
     "renderer/src/App.tsx",
   );
   files.push(
-    "packages/workbench/client/model-selection.cjs",
-    "packages/workbench/client/model-selection.js",
+    "packages/workbench/client/model-selection.ts",
     "renderer/src/i18n/messages/common.ts",
   );
   const hashes = Object.fromEntries(

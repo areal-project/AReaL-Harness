@@ -27,10 +27,10 @@ struct State {
     imported_sources: BTreeSet<String>,
 }
 pub(super) struct Schedules {
+    pub recovered_at: Cell<i64>,
     path: PathBuf,
     state: RefCell<State>,
     pub wake: Notify,
-    pub ready: std::cell::Cell<bool>,
     pub connections: super::schedule_connection::Connections,
     pub(super) task_connections: RefCell<BTreeMap<String, (String, u64)>>,
     pub(super) task_watches: RefCell<BTreeMap<String, (String, Value)>>,
@@ -42,10 +42,10 @@ impl Schedules {
     pub fn load(home: &Path) -> Result<Self> {
         let path = home.join("host/scheduling.json");
         Ok(Self {
+            recovered_at: Cell::new(0),
             state: RefCell::new(storage::read_optional(&path)?.unwrap_or_default()),
             path,
             wake: Notify::new(),
-            ready: Default::default(),
             connections: super::schedule_connection::Connections::default(),
             task_connections: RefCell::default(),
             task_watches: RefCell::default(),
@@ -196,7 +196,6 @@ impl Schedules {
 pub(super) async fn run(host: Rc<Host>) {
     let mut attempt = 0u32;
     loop {
-        host.schedules.ready.set(false);
         scan(&host).await;
         host.changed();
         if host.schedules.retry_needed() {
@@ -250,7 +249,6 @@ async fn scan(host: &Host) {
         }
     };
     tokio::join!(worker(), worker());
-    host.schedules.ready.set(!host.schedules.retry_needed());
 }
 async fn activate(host: &Host, id: &str) -> Result<()> {
     host.admission()?;
@@ -458,6 +456,7 @@ pub(super) mod tests {
     use crate::ProjectSource;
 
     pub(in crate::server) fn fixture(root: &Path) -> Host {
+        let root = root.canonicalize().unwrap();
         let home = root.join("home");
         for path in [
             &home,
@@ -705,7 +704,6 @@ finally:
                 .borrow_mut()
                 .insert(project.project_id.clone(), Slot::imported(project));
         }
-        host.schedules.ready.set(false);
         scan(&host).await;
         let meter: Value = storage::read(&meter).unwrap();
         assert_eq!(meter["calls"], 5);
@@ -863,7 +861,6 @@ finally:
                 )),
             )
             .unwrap();
-        host.schedules.ready.set(false);
         scan(&host).await;
         assert_eq!(
             host.schedules.error("project").as_deref(),

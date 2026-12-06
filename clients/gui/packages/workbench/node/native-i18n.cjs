@@ -3,7 +3,7 @@
 
 /** @type {'zh-CN'|'en'} */
 let locale = "zh-CN";
-/** @typedef {{count?:unknown,value?:unknown,origin?:unknown}} NativeValues */
+/** @typedef {{count?:unknown,value?:unknown,origin?:unknown,pid?:unknown}} NativeValues */
 /** @satisfies {Record<string,Record<'zh-CN'|'en',string|((values:NativeValues)=>string)>>} */
 const nativeMessages = {
   "update.busy": {
@@ -32,12 +32,6 @@ const nativeMessages = {
   "update.reconnect": { "zh-CN": "恢复应用连接", en: "Restore app connection" },
   "update.blockedTitle": { "zh-CN": "暂时无法继续安装", en: "Installation is on hold" },
   "update.reviewInstall": { "zh-CN": "查看安装选项", en: "Review install options" },
-  "backend.checkStatus": { "zh-CN": "核对操作状态…", en: "Check action status…" },
-  "host.switchQuestion": {
-    "zh-CN": "中断当前任务并切换到新版本？",
-    en: "Interrupt current tasks and switch versions?",
-  },
-  "host.keepRunning": { "zh-CN": "继续运行", en: "Keep running" },
   "host.keepRunningAndReturn": { "zh-CN": "暂不停止，返回应用", en: "Keep running" },
   "recovery.creationNotAdmitted": {
     "zh-CN": "Core 已确认原会话创建未受理，草稿已保留。",
@@ -49,18 +43,36 @@ const nativeMessages = {
   "quit.question": { "zh-CN": "退出 AReaL Harness？", en: "Quit AReaL Harness?" },
   "quit.returnToApp": { "zh-CN": "返回应用", en: "Return to app" },
   "quit.failed": { "zh-CN": "退出 AReaL Harness 时出错", en: "Failed to quit AReaL Harness" },
-  "host.keepAndQuit": { "zh-CN": "让任务继续运行并退出", en: "Keep tasks running and quit" },
+  "quit.forceQuestion": {
+    "zh-CN": "后台仍有资源未完成停止，要强制退出应用吗？",
+    en: "Some background resources did not finish stopping. Force quit anyway?",
+  },
+  "quit.forceDetail": {
+    "zh-CN": "强制退出会直接关闭当前应用托管的后台进程；历史与草稿已保留。",
+    en: "Force quitting terminates the app-managed background process. History and drafts are retained.",
+  },
+  "quit.forceConfirm": { "zh-CN": "强制退出", en: "Force quit" },
+  "host.takeoverQuestion": {
+    "zh-CN": "CLI 后台有活动任务，要停止并启动桌面吗？",
+    en: "The CLI Host has active tasks. Stop them and launch Desktop?",
+  },
+  "host.takeoverConfirm": { "zh-CN": "停止并启动桌面", en: "Stop & Launch Desktop" },
+  "host.takeoverBlocked": {
+    "zh-CN": ({ pid }) =>
+      `已有旧版或独立的后台进程（PID ${pid}）拒绝停止，请先结束该进程后再点击重新连接。`,
+    en: ({ pid }) =>
+      `An existing background service (PID ${pid}) refused to stop. Stop that process, then click Reconnect.`,
+  },
+  "host.takeoverCanceled": {
+    "zh-CN": "已取消接管现有后台进程，点击重新连接可重试。",
+    en: "Canceled taking over the existing background service. Click Reconnect to try again.",
+  },
   "host.stopAndQuit": { "zh-CN": "停止任务并退出", en: "Stop tasks and quit" },
-  "host.stopMenu": { "zh-CN": "停止所有项目的任务…", en: "Stop work in all projects…" },
   "host.stopQuestion": { "zh-CN": "停止所有项目的任务？", en: "Stop work in all projects?" },
   "host.stopImpact": {
     "zh-CN":
       "此实例中所有项目的运行任务和对话都将中断，包括从终端启动的工作。历史和待发送输入会保留。",
     en: "Running tasks and conversations in all projects on this instance will be interrupted, including work started from a terminal. History and queued input are retained.",
-  },
-  "host.keepImpact": {
-    "zh-CN": "退出界面后，已受理的任务可以继续运行。界面提供的工具连接将断开。",
-    en: "Tasks already accepted can continue after you quit. Tools provided by the app window will disconnect.",
   },
   "host.tasks": {
     "zh-CN": ({ count }) => `${count} 个任务正在运行`,
@@ -118,7 +130,6 @@ const nativeMessages = {
     "zh-CN": "退出应用会停止定时安排触发并断开手机连接。安排定义、待发送输入和历史保留。\n",
     en: "Quitting stops scheduled triggers and disconnects mobile connections. Schedule definitions, pending inputs and history are retained.\n",
   },
-  "lifecycle.cancelAndUpdate": { "zh-CN": "中断任务并切换", en: "Interrupt tasks and switch" },
   "lifecycle.cancelAndStop": { "zh-CN": "取消任务并停止", en: "Cancel tasks and stop" },
   "lifecycle.activeWork": {
     "zh-CN": "仍有任务或操作在进行，请核对任务状态。",

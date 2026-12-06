@@ -61,8 +61,9 @@ fn key(id: &str, revision: &str) -> String {
 #[derive(Clone, Default)]
 pub struct ConfiguredModels {
     pub responses_websocket: bool,
-    pub websocket_provider: Option<(String, String)>,
+    pub transport_provider: Option<(String, String)>,
     pub responses_prompt_cache: bool,
+    pub chat_prompt_cache: bool,
     pub history_thinking: model::HistoryThinking,
     pub summary_reasoning_effort: Option<String>,
     pub summary_max_output_tokens: Option<u64>,
@@ -721,6 +722,7 @@ impl Engine {
         let (
             responses_websocket,
             responses_prompt_cache,
+            chat_prompt_cache,
             history_thinking,
             summary_reasoning_effort,
             summary_max_output_tokens,
@@ -741,18 +743,21 @@ impl Engine {
                                 .is_none_or(|opts| effort == "default" || opts.contains(effort))
                     })
                 });
-            let ws_enabled = protocol == model::ModelProtocol::Responses
-                && configured.responses_websocket
-                && match &configured.websocket_provider {
-                    Some((id, endpoint)) => provider.id == *id && provider.endpoint == *endpoint,
-                    None => configured
-                        .default_model
-                        .as_ref()
-                        .is_some_and(|default| default.provider_id == provider.id),
-                };
+            let selected_transport = match &configured.transport_provider {
+                Some((id, endpoint)) => provider.id == *id && provider.endpoint == *endpoint,
+                None => configured
+                    .default_model
+                    .as_ref()
+                    .is_some_and(|default| default.provider_id == provider.id),
+            };
             (
-                ws_enabled,
+                protocol == model::ModelProtocol::Responses
+                    && configured.responses_websocket
+                    && selected_transport,
                 protocol == model::ModelProtocol::Responses && configured.responses_prompt_cache,
+                protocol == model::ModelProtocol::ChatCompletions
+                    && configured.chat_prompt_cache
+                    && selected_transport,
                 configured.history_thinking,
                 summary_effort,
                 configured.summary_max_output_tokens,
@@ -775,6 +780,7 @@ impl Engine {
                 (
                     responses_websocket,
                     responses_prompt_cache,
+                    chat_prompt_cache,
                     history_thinking,
                     &summary_reasoning_effort,
                     summary_max_output_tokens,
@@ -812,6 +818,7 @@ impl Engine {
                 .with_options(model::ModelOptions {
                     responses_websocket,
                     responses_prompt_cache,
+                    chat_prompt_cache,
                     history_thinking,
                     summary_reasoning_effort,
                     summary_max_output_tokens,
@@ -840,6 +847,20 @@ impl Engine {
             entries.insert(key, model.clone());
         }
         Ok(self.model.share_capacity(model))
+    }
+    pub(crate) fn permission_reviewer(&self, active: Arc<dyn Model>) -> Result<Arc<dyn Model>> {
+        let Some(reference) = &self.limits.permission_review_model else {
+            return Ok(active);
+        };
+        let provider = self.provider(&reference.provider_id)?;
+        let selected = ModelRef {
+            provider_id: provider.id.clone(),
+            model_id: reference.model_id.clone(),
+        };
+        let parameters = self.model_parameters(&selected, &provider);
+        let reviewer = self.provider_model(&provider, &selected.model_id, &parameters, None)?;
+        // 目录适配器已共享部署容量；从本轮继承 Goal 用量账本。
+        Ok(active.share_context(reviewer))
     }
     pub(crate) fn configured_model(
         &self,

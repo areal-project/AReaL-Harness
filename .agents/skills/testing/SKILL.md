@@ -18,7 +18,7 @@ description: 为 AReaL Harness 的改动选择并运行合适的测试（Core/Ho
 | `clients/gui/app/`（Electron Main 与 preload） | `tests/guides/gui.md` |
 | `clients/mobile/` | `tests/guides/mobile.md` |
 
-跨层改动每层各读一份。界面逻辑在网页上测完；只有 `shell-capabilities.cjs` 里标为 `shell` 的系统能力才需要启动桌面。
+跨层改动每层各读一份。界面逻辑在网页上测完；只有 `shell-capabilities.ts` 里标为 `shell` 的系统能力才需要启动桌面。
 
 ## 怎么跑
 

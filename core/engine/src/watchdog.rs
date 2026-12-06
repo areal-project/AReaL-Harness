@@ -22,6 +22,10 @@ impl ResponseDeadline {
             .unwrap_or_else(|| Instant::now() + self.stream_idle_timeout)
     }
 
+    pub(crate) fn has_progress(&self) -> bool {
+        self.first_event.is_none()
+    }
+
     pub(crate) fn observe_event(&mut self) {
         self.first_event = None;
     }
@@ -36,29 +40,58 @@ impl ResponseDeadline {
     }
 }
 
-pub(crate) fn exhausted(
-    mode: areal_config::NetworkRetryMode,
-    error: &anyhow::Error,
-    retries: usize,
-) -> bool {
-    mode == areal_config::NetworkRetryMode::Bounded
-        && retries >= 5
-        && model::is_network_error(error)
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RetryDecision {
+    Backoff(Duration),
+    RepeatedEmptyStream,
+    BoundedLimit,
+    NoRetry,
 }
 
-pub(crate) fn retry_delay(
-    disabled: bool,
-    mode: areal_config::NetworkRetryMode,
-    error: &anyhow::Error,
-    retries: usize,
-) -> Option<Duration> {
-    if disabled || !model::is_network_error(error) || exhausted(mode, error, retries) {
-        return None;
+#[derive(Default)]
+pub(crate) struct RetryState {
+    last_empty: Option<model::StreamRetryKey>,
+    consecutive: usize,
+}
+
+impl RetryState {
+    pub(crate) fn decide(
+        &mut self,
+        disabled: bool,
+        mode: areal_config::NetworkRetryMode,
+        error: &anyhow::Error,
+        retries: usize,
+        progressed: bool,
+    ) -> RetryDecision {
+        if !model::is_network_error(error) || disabled {
+            self.last_empty = None;
+            return RetryDecision::NoRetry;
+        }
+        let overload = model::is_overload_stream_error(error);
+        if !progressed && let Some((key, interrupted)) = model::stream_retry_key(error) {
+            if interrupted || self.last_empty.as_ref() != Some(&key) {
+                self.consecutive = 0;
+            }
+            self.last_empty = Some(key);
+            self.consecutive += 1;
+            // 显式过载/限流背压比未知空流更可能是短暂拥塞，给予更长退避窗口（5 次重试）同时保留有界上限。
+            let limit = if overload { 6 } else { 3 };
+            if self.consecutive >= limit {
+                return RetryDecision::RepeatedEmptyStream;
+            }
+        } else {
+            self.last_empty = None;
+        }
+        if mode == areal_config::NetworkRetryMode::Bounded && retries >= 5 {
+            return RetryDecision::BoundedLimit;
+        }
+        let delay_ms = if overload {
+            (2_000u64 << retries.min(4)).min(30_000)
+        } else {
+            (250u64 << retries.min(7)).min(30_000)
+        };
+        RetryDecision::Backoff(Duration::from_millis(delay_ms))
     }
-    // 有限模式计入当前请求的恢复次数；持续模式只限制退避，保留既有行为。
-    Some(Duration::from_millis(
-        (250u64 << retries.min(7)).min(30_000),
-    ))
 }
 
 pub(crate) fn idle_error(phase: &str) -> anyhow::Error {
@@ -99,22 +132,24 @@ mod tests {
     fn arbitrarily_many_network_retries_have_a_bounded_backoff() {
         let error = model::ModelFailure::Transport.into();
         assert_eq!(
-            retry_delay(
+            RetryState::default().decide(
                 false,
                 areal_config::NetworkRetryMode::Persistent,
                 &error,
-                usize::MAX
+                usize::MAX,
+                false
             ),
-            Some(Duration::from_secs(30))
+            RetryDecision::Backoff(Duration::from_secs(30))
         );
         assert_eq!(
-            retry_delay(
+            RetryState::default().decide(
                 true,
                 areal_config::NetworkRetryMode::Persistent,
                 &error,
-                usize::MAX
+                usize::MAX,
+                false
             ),
-            None
+            RetryDecision::NoRetry
         );
     }
 
@@ -123,14 +158,20 @@ mod tests {
         use areal_config::NetworkRetryMode::Bounded;
         let error = model::ModelFailure::Transport.into();
         assert_eq!(
-            retry_delay(false, Bounded, &error, 0),
-            Some(Duration::from_millis(250))
+            RetryState::default().decide(false, Bounded, &error, 0, false),
+            RetryDecision::Backoff(Duration::from_millis(250))
         );
         assert_eq!(
-            retry_delay(false, Bounded, &error, 4),
-            Some(Duration::from_secs(4))
+            RetryState::default().decide(false, Bounded, &error, 4, false),
+            RetryDecision::Backoff(Duration::from_secs(4))
         );
-        assert_eq!(retry_delay(false, Bounded, &error, 5), None);
-        assert_eq!(retry_delay(true, Bounded, &error, 0), None);
+        assert_eq!(
+            RetryState::default().decide(false, Bounded, &error, 5, false),
+            RetryDecision::BoundedLimit
+        );
+        assert_eq!(
+            RetryState::default().decide(true, Bounded, &error, 0, false),
+            RetryDecision::NoRetry
+        );
     }
 }

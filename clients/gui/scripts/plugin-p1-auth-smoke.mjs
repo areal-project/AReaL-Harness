@@ -1,3 +1,6 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 // Actual Electron/Main/Core API-key acceptance. Run serially against the built candidate.
 // Planned failures, recorded before fixture/driver implementation:
@@ -271,10 +274,10 @@ async function poll(read, predicate, label, timeout = 45_000) {
   }
   throw Error("timeout: " + label);
 }
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 const button = (name) => page.getByRole("button", { name, exact: true });
 async function raw(operation, extra = {}) {
-  const result = await page.evaluate((params) => window.arealDesktop.command("manage", params), {
+  const result = await hostCommandResult(page, "manage", {
     projectId,
     operation,
     ...extra,
@@ -348,12 +351,15 @@ try {
     dialog.showMessageBox = async () => ({ response: 1 });
     BrowserWindow.getAllWindows()[0].setSize(1440, 960);
   }, workspace);
-  await page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(page);
   await createProjectConversation(page, "workspace");
   const ready = await poll(
     state,
-    (s) => s.projects.find((p) => p.root === workspace)?.state?.connected,
-    "project connected",
+    (s) =>
+      s.projects.some(
+        (p) => p.root === workspace && p.state?.connected && p.defaultProfile && p.profiles.length,
+      ),
+    "project connected with default profile",
   );
   const project = ready.projects.find((p) => p.root === workspace);
   projectId = project.id;

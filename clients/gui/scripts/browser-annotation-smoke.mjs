@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -129,7 +130,7 @@ const until = async (read, label) => {
   }
   throw Error(`Timeout: ${label}`);
 };
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 const settlePopup = async (name = "待发送的标注") => {
   await until(
     () =>

@@ -1,7 +1,7 @@
 use crate::{ProjectActivity, ProjectRegistration};
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
-use areal_protocol::service::{Owner, Service, State, StopOperationState, VERSION};
+use areal_protocol::service::{Owner, Service, State, VERSION};
 use fs2::FileExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,13 +47,8 @@ pub(crate) async fn observe(
             && service.identity.workspace == registration.workspace,
         "service does not match the registered project"
     );
-    if service.state == State::Stopped {
-        let _service = existing_lock(&registration.data_dir.join("service.lock"))?;
-        let _store = existing_lock(&registration.data_dir.join("owner.lock"))?;
-        ensure!(
-            confirmed_cleanup(&directory, &service)?,
-            "cleanup is unconfirmed"
-        );
+    storage::validate_service_directory(&service, instance)?;
+    if storage::project_locks(&registration.data_dir)? == storage::ProjectLocks::Free {
         return Ok(idle(&registration.project_id));
     }
     ensure!(
@@ -88,10 +83,43 @@ pub(crate) fn failure_stage(error: &anyhow::Error) -> &'static str {
     .unwrap_or("serviceEvidence")
 }
 
+/// 返回不含路径与敏感信息的静态子原因，便于定位 `serviceEvidence` 等不可用来源。
+pub(crate) fn failure_reason(error: &anyhow::Error) -> &'static str {
+    let checks = [
+        ("known service record is missing", "missingServiceRecord"),
+        (
+            "previous activation has no service record",
+            "unregisteredLaunchInputs",
+        ),
+        (
+            "service does not match the registered project",
+            "serviceIdentityMismatch",
+        ),
+        ("project has no current supervised Core", "unsupervisedCore"),
+        (
+            "service changed during observation",
+            "serviceChangedDuringObservation",
+        ),
+        ("project lifecycle is busy", "lockHeld"),
+        ("invalid lifecycle lock", "invalidLifecycleLock"),
+        (
+            "unsupported lifecycle assessment version",
+            "unsupportedAssessmentVersion",
+        ),
+    ];
+    for cause in error.chain() {
+        let text = cause.to_string();
+        if let Some((_, label)) = checks.iter().find(|(needle, _)| text.contains(needle)) {
+            return label;
+        }
+    }
+    "other"
+}
+
 fn existing_lock(path: &Path) -> Result<Option<File>> {
     let file = match OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
     {
         Ok(file) => file,
@@ -104,42 +132,8 @@ fn existing_lock(path: &Path) -> Result<Option<File>> {
         "invalid lifecycle lock"
     );
     FileExt::try_lock_shared(&file).context("project lifecycle is busy")?;
+    storage::check_lock_identity(&file, path)?;
     Ok(Some(file))
-}
-
-fn confirmed_cleanup(directory: &Path, service: &Service) -> Result<bool> {
-    if let Some(proof) =
-        storage::read_optional::<storage::CleanupReceipt>(&directory.join("cleanup.json"))?
-        && proof.version == VERSION
-        && proof.identity == service.identity
-        && proof.owner == service.owner
-        && proof.cleanup_confirmed
-    {
-        return Ok(true);
-    }
-    if let Some(proof) =
-        storage::read_optional::<storage::CrashReceipt>(&directory.join("crash.json"))?
-        && proof.version == VERSION
-        && proof.identity == service.identity
-        && proof.owner == service.owner
-        && proof.cleanup_confirmed
-    {
-        return Ok(true);
-    }
-    for path in storage::json_records(&directory.join("operations"), false)? {
-        let receipt: storage::StopReceipt = storage::read(&path)?;
-        if receipt.service.identity == service.identity
-            && receipt.service.owner == service.owner
-            && receipt.cleanup_confirmed
-            && receipt.operation.version == VERSION
-            && receipt.operation.service_id == service.identity.service_id
-            && receipt.operation.generation == service.identity.generation
-            && receipt.operation.state == StopOperationState::Completed
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn idle(project_id: &str) -> ProjectActivity {
@@ -234,5 +228,24 @@ mod tests {
                 idle_allowed: false
             }
         );
+    }
+
+    #[test]
+    fn failure_reason_classifies_known_service_evidence_causes() {
+        assert_eq!(
+            failure_reason(&anyhow::anyhow!("project has no current supervised Core")),
+            "unsupervisedCore"
+        );
+        assert_eq!(
+            failure_reason(&anyhow::anyhow!("project lifecycle is busy").context("lifecycleLock")),
+            "lockHeld"
+        );
+        assert_eq!(
+            failure_reason(&anyhow::anyhow!(
+                "previous activation has no service record"
+            )),
+            "unregisteredLaunchInputs"
+        );
+        assert_eq!(failure_reason(&anyhow::anyhow!("unexpected io")), "other");
     }
 }

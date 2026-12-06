@@ -9,10 +9,13 @@ import { useI18n } from "./i18n/IntlProvider.js";
 export function ReasoningGroup({
   items,
   readingKey,
+  secondary = false,
   renderGap,
 }: {
   items: Data[];
   readingKey?: string;
+  /** 活动组底部的次级合并推理抽屉：只给温和入口与步数，不泄露冗长的原始草稿预览。 */
+  secondary?: boolean;
   renderGap?: (item: Data) => ReactNode;
 }) {
   const { t } = useI18n();
@@ -20,7 +23,10 @@ export function ReasoningGroup({
     () => (readingKey ? readingDisclosure(readingKey) : undefined) ?? false,
   );
   const count = items.filter((item) => item.type === "reasoning").length;
-  const preview = open ? undefined : reasoningPreview(items);
+  const label = secondary
+    ? t("chat.activity.reasoningSteps", { count })
+    : t("common.turn.reasoningCount", { count });
+  const preview = open || secondary ? undefined : reasoningPreview(items);
   const sections: ({ type: "gap"; item: Data } | { type: "reasoning"; items: Data[] })[] = [];
   for (const item of items) {
     const last = sections.at(-1);
@@ -30,11 +36,15 @@ export function ReasoningGroup({
   }
   const id = useId();
   return (
-    <div className="reasoning-group" data-testid="reasoning-group">
+    <div
+      className="reasoning-group"
+      data-testid="reasoning-group"
+      data-secondary={secondary ? "true" : undefined}
+    >
       <ActivityRowButton
         variant="reasoning"
         aria-label={t("common.turn.reasoning")}
-        title={t("common.turn.reasoningCount", { count })}
+        title={label}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => {
@@ -42,7 +52,7 @@ export function ReasoningGroup({
           setOpen(!open);
         }}
       >
-        <ActivityRowText action={t("common.turn.reasoningCount", { count })} detail={preview} />
+        <ActivityRowText action={label} detail={preview} />
         <ActivityRowChevron open={open} />
       </ActivityRowButton>
       <div id={id}>

@@ -19,6 +19,10 @@ pub enum TaskCommitFault {
     BeforeRoot,
     AfterRootReplace,
     AfterRootSync,
+    #[cfg(test)]
+    KillBeforeRoot,
+    #[cfg(test)]
+    KillAfterRootReplace,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -254,6 +258,22 @@ impl Snapshot {
     #[cfg(feature = "test-support")]
     fn check_fault(&self, phase: TaskCommitFault) -> Result<()> {
         let mut fault = self.fault.lock().unwrap();
+        #[cfg(test)]
+        if matches!(
+            (*fault, phase),
+            (
+                Some(TaskCommitFault::KillBeforeRoot),
+                TaskCommitFault::BeforeRoot
+            ) | (
+                Some(TaskCommitFault::KillAfterRootReplace),
+                TaskCommitFault::AfterRootReplace
+            )
+        ) {
+            // 精确命中此 Store 的提交阶段，在任何析构或错误恢复前终止测试子进程。
+            unsafe {
+                libc::raise(libc::SIGKILL);
+            }
+        }
         if *fault == Some(phase) {
             *fault = None;
             return Err(storage(format!("injected Task commit failure {phase:?}")));

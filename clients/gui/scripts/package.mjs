@@ -1,5 +1,6 @@
 import {
   cachedBuild,
+  checkPackageSources,
   ensureRelayDependencies,
   guiBuildInput,
   treeHash,
@@ -16,7 +17,7 @@ import { createHash } from "node:crypto";
 import { stageCoreApp } from "./stage-app.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
 import { parseArgs } from "node:util";
-import relayResources from "./relay-resources.cjs";
+import { buildRelayResources } from "./relay-resources.mts";
 import { signLocalMacOSApp } from "./macos-signing-paths.mjs";
 import { checkIcon } from "./macos-icon.mjs";
 const gui = fileURLToPath(new URL("..", import.meta.url));
@@ -34,6 +35,9 @@ const { values: options } = parseArgs({
     signing: { type: "string" },
     "core-profile": { type: "string" },
     output: { type: "string" },
+    "replace-installed": { type: "string" },
+    "installed-evidence": { type: "string" },
+    "require-ref": { type: "string", multiple: true },
     identity: { type: "string" },
     "keychain-profile": { type: "string" },
     "dmg-only": { type: "boolean" },
@@ -42,8 +46,8 @@ const { values: options } = parseArgs({
 });
 if (options.help) {
   console.log(
-    "Usage: pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats app|dmg,zip --signing adhoc|developer-id|notarized|none [--core-profile release-local|release|debug] [--output NEW_DIRECTORY] [--identity ID --keychain-profile PROFILE] [--skip-tests]\n" +
-      "dist builds Core and GUI. Only native macOS arm64 is supported. none preserves input signatures; no launch trust is implied. Defaults to adhoc. developer-id signs without notarization (supports --formats app to skip DMG for local replacement); notarized performs Apple acceptance (functional tests may be explicitly skipped). Never publishes. Resume pending Apple work with sign:mac --resume --output OUTPUT/signed.",
+    "Usage: pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats app|dmg,zip --signing adhoc|developer-id|notarized|none [--core-profile release-local|release|debug] [--output NEW_DIRECTORY] [--replace-installed APP [--installed-evidence PACKAGE_EVIDENCE]] [--require-ref REF]... [--identity ID --keychain-profile PROFILE] [--skip-tests]\n" +
+      "dist builds Core and GUI. Only native macOS arm64 is supported. none preserves input signatures; no launch trust is implied. Defaults to adhoc. developer-id signs without notarization (supports --formats app to skip DMG for local replacement); notarized performs Apple acceptance (functional tests may be explicitly skipped). Replacement builds compare the installed GUI source and required refs with HEAD before building. Never publishes. Resume pending Apple work with sign:mac --resume --output OUTPUT/signed.",
   );
   process.exit(0);
 }
@@ -121,6 +125,20 @@ try {
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
+const checkoutSource = () => ({
+  revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
+  dirty: !!execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim(),
+});
+const source = checkoutSource();
+const requiredRevisions = await checkPackageSources({
+  root,
+  candidate: source.revision,
+  installedApp: options["replace-installed"],
+  installedEvidence: options["installed-evidence"],
+  requiredRefs: options["require-ref"],
+});
+if (requiredRevisions.length)
+  assert.ok(!source.dirty, "Checking commit coverage requires a clean candidate checkout");
 // Explicit command options own child process behavior, rather than inherited mode flags.
 process.env.AREAL_GUI_UNSIGNED_LOCAL = unsignedLocal ? "1" : "0";
 await mkdir(output, { recursive: true });
@@ -130,12 +148,7 @@ await mkdir(resolve(lock, ".."), { recursive: true });
 await mkdir(lock);
 await writeFile(join(lock, "owner.json"), JSON.stringify({ pid: process.pid, output }) + "\n");
 let cleanup = false;
-let source;
 try {
-  source = {
-    revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
-    dirty: !!execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim(),
-  };
   const reuseCore = !release;
   const coreArgs = [
     join(root, "scripts/package.py"),
@@ -171,6 +184,8 @@ try {
   const guiOutputs = [
     "renderer/dist",
     "packages/ui/dist",
+    "packages/client/dist/node",
+    "packages/workbench/dist",
     "packages/browser-automation/dist",
     "packages/browser-data/dist",
     "app/src/core/snapshots/build",
@@ -262,7 +277,7 @@ try {
         );
       const icon = await checkIcon();
       const { build, Platform, Arch } = require("electron-builder");
-      const relayBundle = await relayResources.buildRelayResources({
+      const relayBundle = await buildRelayResources({
         source: join(root, "services/remote-relay"),
         site: join(gui, "renderer/dist"),
         destination: join(output, "areal-relay"),
@@ -324,11 +339,17 @@ try {
         .update(asar)
         .update(await treeHash([join(resources, "areal-gui")]))
         .digest("hex");
+      const packagedSource = checkoutSource();
+      if (requiredRevisions.length)
+        assert.deepEqual(packagedSource, source, "Candidate checkout changed during packaging");
+      // 独立构建允许脏树；若打包中切换了提交，后续替换不能凭起始 SHA 声称源码可追溯。
+      source.dirty ||= packagedSource.dirty || packagedSource.revision !== source.revision;
       await writeFile(
         join(resources, "desktop-build.json"),
         JSON.stringify({
           version: 1,
           identity: desktopIdentity,
+          source,
           files: { "app.asar": createHash("sha256").update(asar).digest("hex") },
         }) + "\n",
       );
@@ -409,6 +430,7 @@ try {
             formats,
             signingMode: signing,
             source,
+            requiredRevisions,
             guiBuild,
             stages: timings.stages,
             archiveSha256: archive

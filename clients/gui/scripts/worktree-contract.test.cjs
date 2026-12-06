@@ -4,10 +4,7 @@ const assert = require("node:assert/strict");
 const { mkdtemp, mkdir, writeFile, rm, realpath, symlink } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
-const {
-  validateCommand,
-  commandSemantics,
-} = require("../packages/workbench/client/desktop-contract.cjs");
+const { validateCommand, commandSemantics } = require("@areal/workbench/desktop-contract");
 const { fileOpen } = require("../app/src/core/file-open.cjs");
 
 test("Worktree configuration is a validated future-creation request", () => {

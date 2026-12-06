@@ -10,8 +10,8 @@
       "default": "./dist/index.cjs"
     },
     "./host-tool": {
-      "types": "./src/host-tool.cjs",
-      "default": "./src/host-tool.cjs"
+      "types": "./src/host-tool.ts",
+      "default": "./dist/host-tool.cjs"
     },
     "./host-tool-types": {
       "types": "./src/host-tool-types.ts"

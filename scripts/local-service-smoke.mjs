@@ -680,16 +680,16 @@ try {
   }
   if (process.platform === "darwin") {
     setPhase("launcher-bridge-killed");
-    // 强杀桥没有真实 wait/reap 回执，必须保留 unavailable，不能冒充干净停止。
+    // 桥死亡且租约均释放后允许新代启动；历史操作仍依赖原回执。
     const topology = await serviceProcesses(current);
     assert.notEqual(topology.launcherBridge, current.hostPid);
     process.kill(topology.launcherBridge, "SIGKILL");
     await dead(topology.launcherBridge);
     for (const pid of [topology.launcher, ...topology.processes]) await dead(pid);
-    await faultStatus(current, "unavailable");
+    await faultStatus(current, "stopped");
     lifecycleChecks.push({
       fault: "launcher-bridge-killed",
-      state: "unavailable",
+      state: "stopped",
       descendantsExited: [topology.launcher, ...topology.processes],
     });
     const previousBridgeGeneration = current.generation;

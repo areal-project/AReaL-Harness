@@ -1,3 +1,14 @@
+import {
+  readHostSnapshot,
+  readNativeState,
+  readProjectService,
+} from "./support/host-observation.mts";
+import {
+  callWorkbenchCommand,
+  chooseFixtureProject,
+  fixtureWorkbench,
+  libraryCommand,
+} from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -118,9 +129,7 @@ const launch = async (entry) => {
   entry.page.setDefaultTimeout(20000);
   await entry.page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
   await until(
-    async () =>
-      (await entry.page.evaluate(() => window.arealDesktop.snapshot())).connection?.state ===
-      "ready",
+    async () => (await readHostSnapshot(entry.page)).connection?.state === "ready",
     "GUI connected",
   );
   await entry.app.evaluate(({ dialog }) => {
@@ -141,24 +150,31 @@ const launch = async (entry) => {
   entry.metadata = await metadata(entry.env);
   entry.pids = descendants([entry.process.pid, entry.metadata.pid]);
 };
+const verifyProjectBinary = async (entry, project) => {
+  const service = await readProjectService(productBinary, entry.env, project);
+  assert.ok(Number.isSafeInteger(service.corePid) && service.corePid > 0);
+  const loaded =
+    process.platform === "linux"
+      ? `/proc/${service.corePid}/exe`
+      : execFileSync("ps", ["-ww", "-p", String(service.corePid), "-o", "comm="], {
+          encoding: "utf8",
+        }).trim();
+  entry.coreBinary = await realpath(loaded);
+  assert.equal(entry.coreBinary, await realpath(productBinary), "project uses the expected Core");
+};
 const choose = async (entry, workspace) => {
   await entry.app.evaluate(({ dialog }, workspace) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
   }, workspace);
-  await entry.page.evaluate(() => window.arealDesktop.chooseProject());
+  await chooseFixtureProject(entry.page);
   const project = await until(
     async () =>
-      (await entry.page.evaluate(() => window.arealDesktop.snapshot())).projects.find(
+      (await readHostSnapshot(entry.page)).projects.find(
         (project) => project.root === workspace && project.state?.connected,
       ),
     "project Core ready",
   );
-  assert.equal(
-    await realpath(project.core.binary),
-    await realpath(productBinary),
-    "GUI chooses its expected bundled or source Core",
-  );
-  entry.coreBinary = project.core.binary;
+  await verifyProjectBinary(entry, project);
   entry.pids = [
     ...new Set([...entry.pids, ...descendants([entry.process.pid, entry.metadata.pid])]),
   ];
@@ -191,9 +207,7 @@ const gone = async (entry) => {
         ...services.flatMap((service) => [service.hostPid, service.corePid]),
       ]),
     ];
-    const snapshot = await entry.page
-      .evaluate(() => window.arealDesktop.snapshot())
-      .catch((e) => ({ error: e.message }));
+    const snapshot = await readNativeState(entry.page).catch((e) => ({ error: e.message }));
     const processes = execFileSync("ps", ["-ww", "-axo", "pid=,ppid=,state=,comm="], {
       encoding: "utf8",
     })
@@ -348,12 +362,11 @@ try {
   const hiddenWorkspace = join(scratch, "hidden-workspace");
   await mkdir(hiddenWorkspace);
   const hiddenProject = await choose(main, hiddenWorkspace);
-  const hidden = await main.page.evaluate(
-    (projectId) =>
-      window.arealDesktop.command("library", { operation: "hideProject", projectId, hidden: true }),
-    hiddenProject.id,
-  );
-  assert.equal(hidden.ok, true, JSON.stringify(hidden));
+  await libraryCommand(main.page, {
+    operation: "hideProject",
+    projectId: hiddenProject.id,
+    hidden: true,
+  });
   await choose(main, workspace);
   const services = await records(main.env);
   assert.ok(services.length > 0);
@@ -450,118 +463,48 @@ try {
   await launch(restarted);
   await choose(restarted, workspace);
   await quit(restarted);
-  await until(
-    () => restarted.app.evaluate(() => globalThis.__quitDialogs.length === 1),
-    "idle quit confirmation",
-  );
-  assert.equal(restarted.process.exitCode, null, "Canceling idle quit preserves the application");
-  await until(
-    async () =>
-      (
-        await restarted.page.evaluate(() =>
-          window.arealDesktop.command("providers", { operation: "list" }),
-        )
-      ).ok,
-    "idle quit cancellation preserves IPC",
-  );
-  await restarted.app.evaluate(() => {
-    globalThis.__quitConfirm = true;
-  });
-  await quit(restarted);
   await gone(restarted);
-  checks.push(
-    "idle application quit asks for confirmation; cancel preserves the application and approval completes physical cleanup",
-  );
-  const stopped = await fixture(scratch, config, "stopped");
-  entries.push(stopped);
-  await launch(stopped);
-  await until(async () => {
-    const status = await stopped.page.evaluate(() =>
-      window.arealDesktop.command("serviceStatus", {}),
-    );
-    return status.ok && status.value.canStop;
-  }, "backend is idle before the explicit stop");
-  const stopResult = await stopped.page.evaluate(() =>
-    window.arealDesktop.command("serviceLifecycle", { operation: "stop" }),
-  );
-  assert.equal(stopResult.ok, true, JSON.stringify(stopResult));
-  assert.equal(stopResult.value.stopped, true, JSON.stringify(stopResult));
-  await quit(stopped);
-  await until(
-    () => stopped.app.evaluate(() => globalThis.__quitDialogs.length === 1),
-    "quit confirms with the backend already stopped",
-  );
-  assert.equal(stopped.process.exitCode, null, "Canceling local-only quit preserves the window");
-  await stopped.app.evaluate(() => {
-    globalThis.__quitConfirm = true;
-  });
-  await quit(stopped);
-  await gone(stopped);
-  checks.push("quit still confirms and supports cancellation after the owned backend has stopped");
+  checks.push("idle application quit stops the owned generation without a prompt");
   const scheduled = await fixture(scratch, config, "scheduled");
   entries.push(scheduled);
   await launch(scheduled);
-  const prepared = await scheduled.page.evaluate(
-    (requestId) => window.arealDesktop.command("projectless", { operation: "prepare", requestId }),
-    randomUUID(),
+  const prepared = await fixtureWorkbench(scheduled.page, "desktop.command", {
+    command: "projectless",
+    request: { operation: "prepare", requestId: randomUUID() },
+  });
+  await until(
+    async () =>
+      (await readHostSnapshot(scheduled.page)).projects.some(
+        (project) => project.id === prepared.projectId,
+      ),
+    "scheduled project registered",
   );
-  assert.equal(prepared.ok, true, JSON.stringify(prepared));
-  const connected = await scheduled.page.evaluate(
-    (projectId) => window.arealDesktop.command("connect", { projectId }),
-    prepared.value.projectId,
-  );
-  assert.equal(connected.ok, true, JSON.stringify(connected));
+  await callWorkbenchCommand(scheduled.page, "connect", { projectId: prepared.projectId });
   const scheduledProject = await until(
     async () =>
-      (await scheduled.page.evaluate(() => window.arealDesktop.snapshot())).projects.find(
-        (project) => project.id === prepared.value.projectId && project.state?.connected,
+      (await readHostSnapshot(scheduled.page)).projects.find(
+        (project) => project.id === prepared.projectId && project.state?.connected,
       ),
     "independent scheduled project Core ready",
   );
-  assert.equal(
-    await realpath(scheduledProject.core.binary),
-    await realpath(productBinary),
-    "independent scheduled project uses the expected Core",
-  );
-  scheduled.coreBinary = scheduledProject.core.binary;
+  await verifyProjectBinary(scheduled, scheduledProject);
   scheduled.pids = [
     ...new Set([
       ...scheduled.pids,
       ...descendants([scheduled.process.pid, scheduled.metadata.pid]),
     ]),
   ];
-  const task = await scheduled.page.evaluate(
-    (projectId) =>
-      window.arealDesktop.command("manage", {
-        projectId,
-        operation: "taskCreate",
-        mode: "scheduled",
-        objective: "FUTURE_APPLICATION_SCHEDULE",
-        interactionMode: "interactive",
-        schedule: { at: Math.floor(Date.now() / 1000) + 3600, timeZone: "UTC" },
-      }),
-    scheduledProject.id,
-  );
-  assert.equal(task.ok, true, JSON.stringify(task));
-  await quit(scheduled);
-  await until(
-    () => scheduled.app.evaluate(() => globalThis.__quitDialogs.length > 0),
-    "scheduled service quit impact",
-  );
-  const scheduleDialog = await scheduled.app.evaluate(() => globalThis.__quitDialogs.at(-1));
-  assert.equal(
-    scheduleDialog.detail,
-    "正在运行的对话和任务将中断。应用关闭期间，定时任务不会运行，手机连接也将断开。",
-  );
-  assert.equal(scheduled.process.exitCode, null);
-  await scheduled.app.evaluate(() => {
-    globalThis.__quitConfirm = true;
+  await callWorkbenchCommand(scheduled.page, "manage", {
+    projectId: scheduledProject.id,
+    operation: "taskCreate",
+    mode: "scheduled",
+    objective: "FUTURE_APPLICATION_SCHEDULE",
+    interactionMode: "interactive",
+    schedule: { at: Math.floor(Date.now() / 1000) + 3600, timeZone: "UTC" },
   });
   await quit(scheduled);
   await gone(scheduled);
-  checks.push(
-    "idle enabled schedules display quit impact and permit cancel; confirmation stops triggering without deleting definitions",
-  );
+  checks.push("idle future schedules permit quit and preserve their definitions");
 
   for (const signal of ["SIGTERM", "SIGKILL"])
     for (const target of ["Main", "Desktop"]) {

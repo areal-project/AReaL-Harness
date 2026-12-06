@@ -10,7 +10,7 @@ import type {
 } from "@areal/client";
 import { mergeHistory, historyGaps } from "@areal/workbench/history-projection";
 import type { ReadingAnchor } from "./readingViews.js";
-import type { PlatformServices, Snapshot } from "./services.js";
+import type { NativeServices, Snapshot } from "./services.js";
 import type { Observation, HistoryPage, HistoryEntry, PageRecord } from "./host-services.js";
 
 export function closedSidePublisher(
@@ -222,7 +222,6 @@ export const SHELL_SNAPSHOT_KEYS = [
   "networkPolicy",
   "diagnosticsRecall",
   "serviceSummary",
-  "backendUpdate",
   "verifiedDesktopHost",
   "lifecycle",
   "subscription",
@@ -314,7 +313,7 @@ export function configurationIdentity(configuration: unknown) {
 
 export function createHostSnapshotProjector(
   client: HostClient,
-  desktop: PlatformServices | undefined,
+  desktop: NativeServices | undefined,
   options: HostClientOptions & { preferredSourceId?: string },
   ids: Map<string, string>,
   threadTargets: Map<string, string>,
@@ -524,6 +523,7 @@ export function createHostSnapshotProjector(
           fresh && project.state === "ready" && (!desktop || localExecutionReady === true),
         ...(desktop ? { executionLocalReady: localExecutionReady } : {}),
         executionHostState: fresh ? project.state : undefined,
+        executionSchedulingSuppressed: project.scheduleActivationSuppressed === true,
         executionError: null,
         ...(project.worktree ? { worktree: project.worktree } : {}),
       };

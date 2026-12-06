@@ -1,3 +1,5 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -229,7 +231,7 @@ env.NO_PROXY = env.no_proxy = [env.NO_PROXY, env.no_proxy, "127.0.0.1", "localho
   .filter(Boolean)
   .join(",");
 const button = (name) => page.getByRole("button", { name, exact: true });
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 const project = (snapshot) => snapshot.projects.find((item) => item.root === workspace);
 const worktreeDirectory = () =>
   fixtureWorkbench(page, "worktree.read", { operation: "worktreeList" });
@@ -420,8 +422,10 @@ try {
   if (rust) {
     await until(
       async () => {
-        const reply = await page.evaluate(() => window.arealDesktop.command("serviceStatus", {}));
-        return reply.ok && reply.value.connected;
+        const reply = await page.evaluate(() =>
+          globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
+        );
+        return reply.connected;
       },
       "bootstrap backend ready",
       120000,
@@ -832,11 +836,11 @@ try {
   await until(() => !worktrees().includes(cleanPath), "clean worktree removed");
   assert.equal(await textFile(join(cleanPath, "branch.txt")), null);
   await assert.rejects(lstat(cleanPath), { code: "ENOENT" });
-  const deletion = await page.evaluate(
-    ({ projectId, requestId }) =>
-      window.arealDesktop.command("workspace", { projectId, operation: "worktreeRead", requestId }),
-    { projectId: logicalProjectId, requestId: operation.requestId },
-  );
+  const deletion = await hostCommandResult(page, "workspace", {
+    projectId: logicalProjectId,
+    operation: "worktreeRead",
+    requestId: operation.requestId,
+  });
   assert.equal(deletion.ok, true, JSON.stringify(deletion));
   assert.equal(deletion.value.deleted, true);
   assert.equal(deletion.value.deletion.status, "succeeded");

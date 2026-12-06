@@ -11,7 +11,7 @@ import {
   buildPrefilledGithubIssueUrl,
 } from "../resilience/feedbackLinks.js";
 import { preloadWorkbenchSettings } from "./LazyWorkbenchSettings.js";
-import { OfflineHandoffRecoverDialog, type BackendStatusAction } from "../BackendStatusNotice.js";
+import type { BackendStatusAction } from "../BackendStatusNotice.js";
 import type { PlatformServices, Snapshot } from "../services.js";
 import type { RecoveryFailure } from "../recoveryPresentation.js";
 
@@ -40,7 +40,7 @@ export function StartupScreen({
   onCloseSettings: () => void;
   onSettings: () => void;
   onRetry: () => void;
-  onBackendAction: (kind: BackendStatusAction, requestId?: string) => void;
+  onBackendAction: (kind: BackendStatusAction) => void;
   onQuit: () => void;
 }) {
   const { t } = useI18n();
@@ -50,7 +50,7 @@ export function StartupScreen({
     state.restoration.failed ||
     state.connection?.state === "unavailable" ||
     !!state.lifecycle?.error;
-  const actionable = failed || !!state.lifecycle?.recovery || state.lifecycleBlocked;
+  const actionable = failed || state.lifecycleBlocked;
   const delayed = state.delayed && !actionable;
   const busy =
     state.backend.pending ||
@@ -66,15 +66,12 @@ export function StartupScreen({
     state.restoration.failure?.message || // raw-error-ok: 只进详情
     state.restoration.error ||
     state.lifecycle?.error ||
-    state.lifecycle?.recovery?.message ||
     state.lifecycle?.message ||
     state.connection?.message;
   const [slowHint, setSlowHint] = useState(false);
   const [copiedDiagnostic, setCopiedDiagnostic] = useState(false);
-  const [recoverConfirmOpen, setRecoverConfirmOpen] = useState(false);
   const [quitRequested, setQuitRequested] = useState(false);
   const quitting = appQuitting || quitRequested;
-  const canRecoverOffline = state.lifecycle?.recovery?.canRecover === true;
   const copyStartupSummary = () => {
     const summary = buildMinimalRedactedSummary({
       surface: "startup",
@@ -113,9 +110,6 @@ export function StartupScreen({
     const timer = window.setTimeout(() => setSlowHint(true), 3000);
     return () => window.clearTimeout(timer);
   }, [failed]);
-  useEffect(() => {
-    if (!canRecoverOffline) setRecoverConfirmOpen(false);
-  }, [canRecoverOffline]);
   useEffect(() => {
     if (state.backend.error) setQuitRequested(false);
   }, [state.backend.error]);
@@ -171,11 +165,13 @@ export function StartupScreen({
               >
                 {t(actionable ? "startup.failed" : delayed ? "startup.delayed" : "startup.loading")}
               </p>
+              {actionable &&
+                state.connection?.state === "unavailable" &&
+                state.connection.message && (
+                  <p className="startup-status">{state.connection.message}</p>
+                )}
               {showRecoveryActions && (
                 <div className="startup-recovery">
-                  {actionable && canRecoverOffline && (
-                    <p className="startup-hint">{t("startup.recoverHint")}</p>
-                  )}
                   {(hasRetryView || hasBackendAction) && (
                     <div className="startup-actions">
                       {hasRetryView && (
@@ -185,36 +181,14 @@ export function StartupScreen({
                       )}
                       {hasBackendAction && (
                         <>
-                          {canRecoverOffline && (
-                            <Button
-                              variant={hasRetryView ? "outline" : "default"}
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => setRecoverConfirmOpen(true)}
-                            >
-                              {t("startup.recover")}
-                            </Button>
-                          )}
                           <Button
-                            variant={
-                              delayed || hasRetryView || canRecoverOffline ? "outline" : "default"
-                            }
+                            variant={delayed || hasRetryView ? "outline" : "default"}
                             size="sm"
                             disabled={delayed ? state.backend.pending : busy}
                             onClick={() => onBackendAction(reconnect ? "reconnect" : "check")}
                           >
                             {t(reconnect ? "startup.reconnect" : "startup.check")}
                           </Button>
-                          {state.lifecycle?.recovery && !canRecoverOffline && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => onBackendAction("recover")}
-                            >
-                              {t("startup.recover")}
-                            </Button>
-                          )}
                         </>
                       )}
                     </div>
@@ -228,12 +202,7 @@ export function StartupScreen({
                         <span className="startup-quiet-sep" aria-hidden="true">
                           ·
                         </span>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={state.backend.pending}
-                          onClick={requestQuit}
-                        >
+                        <Button variant="ghost" size="sm" disabled={quitting} onClick={requestQuit}>
                           {t("startup.quit")}
                         </Button>
                       </>
@@ -255,15 +224,6 @@ export function StartupScreen({
                   </div>
                   {details ? <pre>{details}</pre> : null}
                 </SettingsDisclosure>
-              )}
-              {canRecoverOffline && (
-                <OfflineHandoffRecoverDialog
-                  open={recoverConfirmOpen}
-                  requestId={state.lifecycle?.recovery?.requestId}
-                  pending={busy}
-                  onOpenChange={setRecoverConfirmOpen}
-                  onConfirm={(requestId) => onBackendAction("recover", requestId)}
-                />
               )}
             </>
           )}

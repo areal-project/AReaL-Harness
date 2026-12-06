@@ -1,3 +1,4 @@
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import { createFixtureThread, readDesktopSnapshot } from "./support/desktop-fixture.mjs";
 import { prepareRecording } from "./prepare-recording.mjs";
@@ -323,30 +324,7 @@ async function call(name, params) {
     const { projectId, ...rest } = params;
     return createFixtureThread(page, projectId, rest);
   }
-  const result = await page.evaluate(
-    async ({ name, params }) => {
-      const observer = globalThis[Symbol.for("areal.host.read")];
-      if (typeof observer?.call === "function") {
-        try {
-          return { ok: true, value: await observer.call(name, params) };
-        } catch (error) {
-          return {
-            ok: false,
-            error: {
-              code: error?.code ?? "internalError",
-              message: error?.message ?? String(error),
-              ...(error?.submissionUnknown !== undefined
-                ? { submissionUnknown: error.submissionUnknown }
-                : {}),
-              ...(error?.requestId !== undefined ? { requestId: error.requestId } : {}),
-            },
-          };
-        }
-      }
-      return window.arealDesktop.command(name, params);
-    },
-    { name, params },
-  );
+  const result = await hostCommandResult(page, name, params);
   if (!result.ok)
     throw Object.assign(new Error(result.error.message), terminalMode ? result.error : {});
   return result.value;
@@ -1115,10 +1093,7 @@ try {
           ),
         };
         const observer = globalThis[Symbol.for("areal.host.read")];
-        if (observer?.call) return observer.call("media", params);
-        const response = await window.arealDesktop.command("media", params);
-        if (!response.ok) throw Error(response.error.message);
-        return response.value;
+        return observer.call("media", params);
       },
       { pid },
     );
@@ -1794,7 +1769,10 @@ try {
         (s) => s.connection?.state !== "ready",
         "observe adapter disconnection",
       );
-      await call("connectService", {});
+      const started = await page.evaluate(() =>
+        window.arealDesktop.hostLifecycle({ operation: "start" }),
+      );
+      assert.equal(started.ok, true, JSON.stringify(started.error));
       await waitForSnapshot(async (s) => {
         const next = await readFixtureHost(env).catch(() => null);
         return next && next.pid !== adapter.pid && project(s)?.state?.connected;

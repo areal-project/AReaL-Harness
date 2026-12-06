@@ -2,9 +2,8 @@
 "use strict";
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
-const { realpath, readFile } = require("node:fs/promises");
+const { realpath } = require("node:fs/promises");
 const { join } = require("node:path");
-const { desktopError } = require("@areal/workbench/desktop-contract");
 const execute = promisify(execFile);
 const psOptions = { maxBuffer: 4 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } };
 /** @param {string} path */
@@ -14,54 +13,8 @@ const blocked = (message) => Object.assign(new Error(message), { code: "LIFECYCL
 /** @param {string[]} args */
 const processList = (args) =>
   execute("/bin/ps", ["-ww", ...args], psOptions).then(({ stdout }) => stdout);
-/** @param {InstanceType<typeof import('../core/service-client.cjs').SharedCoreBackend>} backend */
-async function releaseHostForInstall(backend) {
-  if (!backend.options.hostHome) return;
-  const { HostClient } = require("@areal/client/node");
-  const client = new HostClient();
-  try {
-    try {
-      // 安装只连接已存在的本机 Host，不能为退出操作启动新守护进程。
-      await client.connect(backend.options.hostHome);
-    } catch (error) {
-      if (["ENOENT", "ECONNREFUSED"].includes(String(desktopError(error).code))) return;
-      throw error;
-    }
-    const descriptor = JSON.parse(await readFile(join(client.home, "host/host.json"), "utf8"));
-    if (
-      descriptor.hostId !== client.hostId ||
-      descriptor.generation !== client.generation ||
-      !Number.isSafeInteger(descriptor.pid) ||
-      descriptor.pid <= 1
-    )
-      throw new Error("Host 进程身份已变化");
-    const activity = await client.activity();
-    if (
-      !activity.complete ||
-      activity.totalActiveTasks !== 0 ||
-      !activity.projects.every((project) => project.state === "observed" && project.idleAllowed)
-    )
-      throw new Error("任务仍在运行或状态待确认。请核对任务状态后重试安装。");
-    // Host 在受理时原子重查空闲；不能把观察之后新出现的工作静默取消。
-    const result = await backend.requestHostStop({ strategy: "ifIdle" });
-    if (!result.stopped || result.operation.phase !== "completed")
-      throw Object.assign(new Error("停止操作尚未完成，请在高级诊断中核对原操作后重试安装。"), {
-        code: "LIFECYCLE_INCOMPLETE",
-        operation: result.operation,
-      });
-    // completed 回执先于 Host 自身退出，包占用检查必须等待实际进程释放。
-    await require("../core/service-client.cjs").waitForProcessExit(descriptor.pid);
-  } catch (error) {
-    const failure = desktopError(error);
-    if (failure.submissionUnknown || failure.code === "LIFECYCLE_INCOMPLETE") throw error;
-    throw blocked("暂时无法安全安装更新：" + failure.message);
-  } finally {
-    client.close();
-  }
-}
 /** @param {Parameters<typeof assertPackageUsersReleased>[0] & {backend:InstanceType<typeof import('../core/service-client.cjs').SharedCoreBackend>}} options */
 async function releasePackageForInstall({ backend, ...options }) {
-  await releaseHostForInstall(backend);
   await assertPackageUsersReleased({ home: backend.home, ...options });
 }
 /** @param {string} stdout */

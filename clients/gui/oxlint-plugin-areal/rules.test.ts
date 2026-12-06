@@ -228,12 +228,12 @@ describe("no-renderer-desktop-bridge", () => {
     'const contract = import("@areal/workbench/desktop-contract");',
     'type Request = import("@areal/workbench/desktop-contract/conversation").Request;',
     'import contract = require("@areal/workbench/desktop-contract");',
-    'const contract = require("../../packages/workbench/client/desktop-contract.cjs");',
+    'const contract = require("../../packages/workbench/client/desktop-contract.ts");',
     'import type { Request } from "../../packages/workbench/client/desktop-contract.js";',
     'import { validateCommand } from "@areal/workbench/desktop-contract/transport";',
     'export * from "@areal/workbench/desktop-contract/transport";',
     'const projection = import("@areal/workbench/desktop-contract/transport");',
-    'const projection = require("../../packages/workbench/client/desktop-contract.cjs");',
+    'const projection = require("../../packages/workbench/client/desktop-contract.ts");',
     'arealDesktop.command("stop");',
     "const bridge = arealDesktop;",
     "const bridge = { arealDesktop };",
@@ -284,7 +284,7 @@ describe("no-renderer-desktop-bridge", () => {
   test.each([
     "clients/gui/renderer/src/desktop-services.ts",
     "clients/gui/app/src/core/preload.cjs",
-    "clients/gui/packages/workbench/client/desktop-contract.js",
+    "clients/gui/packages/workbench/client/desktop-contract.ts",
   ])("accepts platform boundary or non-renderer file: %s", (filename) => {
     const result = lint(
       "no-renderer-desktop-bridge",

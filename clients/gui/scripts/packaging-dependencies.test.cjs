@@ -20,6 +20,19 @@ const ejsRequire = createRequire(builderRequire.resolve("ejs"));
 const jakeRequire = createRequire(ejsRequire.resolve("jake"));
 const { FileList } = jakeRequire("filelist");
 
+test("desktop resolves client Node entrypoints to built CommonJS", () => {
+  for (const [entry, file, symbol] of [
+    ["node", "host-client", "HostClient"],
+    ["gui-source", "gui-source", "GuiSourceSession"],
+  ]) {
+    assert.equal(
+      appRequire.resolve(`@areal/client/${entry}`),
+      resolve(__dirname, `../packages/client/dist/node/${file}.cjs`),
+    );
+    assert.equal(typeof appRequire(`@areal/client/${entry}`)[symbol], "function");
+  }
+});
+
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "areal-packaging-deps-"));
   t.after(() => rm(root, { recursive: true, force: true }));

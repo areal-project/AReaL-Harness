@@ -117,7 +117,7 @@ export function createTerminalServices(
   };
   let mutations: Promise<unknown> = Promise.resolve();
   const api = <P extends CommandParams<"manage">>(params: P) => {
-    const request = () => action("manage", params);
+    const request = () => action("manage", { ...params, guiOwned: true });
     // 读取与交互式 TTY 流控制各自已有独立顺序保证，不与其他终端创建/关闭串行。
     if (
       params.operation === "processOutput" ||

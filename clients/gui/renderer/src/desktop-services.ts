@@ -4,9 +4,14 @@ import {
   readPendingSnapShot,
   readSnapShotEvent,
 } from "@areal/workbench/desktop-contract/snapshots";
-import { commandResponseError } from "@areal/workbench/desktop-contract/transport";
+import {
+  commandResponseError,
+  commandSemantics,
+} from "@areal/workbench/desktop-contract/transport";
+import type { ShellBridge, ShellRequests } from "@areal/workbench/shell-ipc";
+export type { ShellBridge } from "@areal/workbench/shell-ipc";
 import type { DesktopBridge, PreviewRequest } from "@areal/workbench/desktop-contract";
-import type { PlatformServices, Snapshot, Data } from "./services.js";
+import type { PlatformServices, NativeServices, Snapshot, Data } from "./services.js";
 import { recordRendererError, subscribeRendererErrors } from "./resilience/rendererErrorBuffer.js";
 import { registerExternalOpener } from "./resilience/feedbackLinks.js";
 import {
@@ -14,7 +19,7 @@ import {
   readFields,
   readFileOpenResult,
   readInstallation,
-  readProject,
+  readProjectDirectory,
   readPreviewResult,
   readProjectlessDirectory,
   readSnapshot,
@@ -24,7 +29,7 @@ import {
 } from "./desktop-response.js";
 export type { DesktopBridge } from "@areal/workbench/desktop-contract";
 export type {
-  CommandName,
+  ActionName as CommandName,
   CommandParams,
   CommandResponse,
   DesktopError,
@@ -40,6 +45,12 @@ export type {
 export async function validateCommand(
   ...args: Parameters<typeof import("@areal/workbench/desktop-contract").validateCommand>
 ) {
+  const [name, params] = args;
+  if (name === "serviceStatus" || name === "connectService") {
+    const { isRequest } = await import("@areal/workbench/desktop-contract/desktop-control");
+    if (!isRequest(name, params)) throw new Error("无效生命周期请求");
+    return;
+  }
   const contract: typeof import("@areal/workbench/desktop-contract") =
     await import("@areal/workbench/desktop-contract");
   contract.validateCommand(...args);
@@ -47,6 +58,14 @@ export async function validateCommand(
 export async function validateCommandResponse(
   ...args: Parameters<typeof import("@areal/workbench/desktop-contract").validateCommandResponse>
 ) {
+  const [name, , value] = args;
+  if (name === "serviceStatus" || name === "connectService") {
+    const control: typeof import("@areal/workbench/desktop-contract/desktop-control") =
+      await import("@areal/workbench/desktop-contract/desktop-control");
+    const validate: typeof control.validateResponse = control.validateResponse;
+    validate(name, {}, value);
+    return;
+  }
   const contract: typeof import("@areal/workbench/desktop-contract") =
     await import("@areal/workbench/desktop-contract");
   contract.validateCommandResponse(...args);
@@ -84,7 +103,7 @@ export type {
   ModelParameters,
 } from "@areal/workbench/desktop-contract/provider";
 export type { Hook, ResourceRequest, Scope } from "@areal/workbench/desktop-contract/resource";
-export { modelRecord } from "@areal/workbench/desktop-contract/shared";
+export { modelRecord, isDesktopSnapshot } from "@areal/workbench/desktop-contract/shared";
 export type {
   DesktopSnapShot,
   DesktopSnapShotState,
@@ -100,13 +119,13 @@ export {
   readSnapShotSettings,
   snapShotShortcutModifierPair,
 } from "@areal/workbench/desktop-contract/snapshots";
-export { commandResponseError } from "@areal/workbench/desktop-contract/transport";
+export { commandResponseError, outcomeUnknown } from "@areal/workbench/desktop-contract/transport";
 export type { WorktreeOptions } from "@areal/workbench/desktop-contract/workspace";
 
 export function initializeDesktopServices(
   getLocale: () => string,
   subscribeLocale: (listener: () => void) => () => void,
-): PlatformServices | undefined {
+): NativeServices | undefined {
   const bridge = (window as unknown as { arealDesktop?: DesktopBridge }).arealDesktop;
   if (!bridge) return undefined;
   const syncNativeLocale = () => bridge.setInterfaceLocale(getLocale());
@@ -116,9 +135,62 @@ export function initializeDesktopServices(
   return createDesktopServices(bridge);
 }
 
+export function shellOperation(
+  name: string,
+  request: Record<string, unknown>,
+): keyof ShellRequests | undefined {
+  if (name === "serviceLifecycle") return "hostLifecycle";
+  if (name === "hostInstallation") return name;
+  if (name === "bugReport" || name === "browserData" || name === "exportDiagnostics") return name;
+  if (name === "providers" && request.operation === "revealKey") return "revealProviderKey";
+  if (
+    name === "manage" &&
+    (request.operation === "pluginArchivePick" || request.operation === "pluginArchiveImport")
+  )
+    return "pluginArchive";
+}
+
+export async function callShell<N extends keyof ShellRequests>(
+  bridge: ShellBridge,
+  method: N,
+  name: string,
+  params: Record<string, unknown>,
+) {
+  const { readShellRequest, validateShellResponse } = await import("@areal/workbench/shell-ipc");
+  const raw = params;
+  const request = readShellRequest(method, raw);
+  const write =
+    (method === "hostLifecycle" && raw.operation !== "check") ||
+    (method === "hostInstallation" && raw.operation !== "status") ||
+    (method === "terminalProcess" &&
+      raw.operation !== "owns" &&
+      commandSemantics("manage", raw).effect === "mutation") ||
+    method === "pluginArchive" ||
+    (method === "browserData" && params.operation !== "status") ||
+    (method === "bugReport" && (params.operation === "delete" || params.operation === "save"));
+  const malformed = (error: unknown) =>
+    commandResponseError(name, params, error, {
+      effect: write ? "mutation" : "read",
+      ...(write && typeof params.requestId === "string" && { requestId: "requestId" }),
+    });
+  let result;
+  try {
+    result = readCommandResult(await bridge[method](request));
+  } catch (error) {
+    throw malformed(error);
+  }
+  if (!result.ok) throw Object.assign(new Error(result.error.message), result.error); // raw-error-ok: 原生操作保留原错误回执
+  try {
+    validateShellResponse(method, request, result.value);
+    return result.value;
+  } catch (error) {
+    throw malformed(error);
+  }
+}
+
 let nativeDroppedFilePath: DesktopBridge["droppedFilePath"];
 
-export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
+export function createDesktopServices(bridge: DesktopBridge): NativeServices {
   nativeDroppedFilePath = bridge.droppedFilePath;
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let latest: Snapshot | undefined;
@@ -231,7 +303,20 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
       await bridge.presentReady();
     },
     installCommandLineTools: async () => readInstallation(await bridge.installCommandLineTools()),
-    chooseProject: async () => readProject(await bridge.chooseProject()),
+    shell: {
+      hostLifecycle: bridge.hostLifecycle,
+      hostInstallation: bridge.hostInstallation,
+      terminalProcess: bridge.terminalProcess,
+      bugReport: bridge.bugReport,
+      browserData: bridge.browserData,
+      exportDiagnostics: bridge.exportDiagnostics,
+      pluginArchive: bridge.pluginArchive,
+      revealProviderKey: bridge.revealProviderKey,
+    },
+    pickProjectDirectory: async (register) => {
+      const root = readProjectDirectory(await bridge.chooseProjectDirectory());
+      return root === null ? null : register(root);
+    },
     chooseTaskDirectory: async () => readTaskDirectory(await bridge.chooseTaskDirectory()),
     chooseProjectlessDirectory: async () =>
       readProjectlessDirectory(await bridge.chooseProjectlessDirectory()),
@@ -241,14 +326,6 @@ export function createDesktopServices(bridge: DesktopBridge): PlatformServices {
         await bridge.openExternal!(url);
       },
     }),
-    command: async (name, params) => {
-      const value = await bridge.command(name, params);
-      try {
-        return readCommandResult(value);
-      } catch (error) {
-        throw commandResponseError(name, params, error);
-      }
-    },
     theme: async (id) => readTheme(await bridge.theme(id)),
     onTheme: (listener) => bridge.onTheme((value) => listener(readTheme(value))),
     preview,

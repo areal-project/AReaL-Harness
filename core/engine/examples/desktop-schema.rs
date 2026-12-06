@@ -245,7 +245,7 @@ fn desktop_schema() -> Value {
     let object = |properties: Value, required: Vec<&str>| json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
     methods.insert(
         "areal/task/host/ready".into(),
-        object(json!({"prepareCreate":{"type":"boolean"}}), vec![]),
+        object(json!({"prepareCreate":{"type":"boolean"}, "recoveredAt":{"type":"integer","minimum":0,"maximum":i64::MAX}}), vec![]),
     );
     for method in [
         "areal/goal/get",

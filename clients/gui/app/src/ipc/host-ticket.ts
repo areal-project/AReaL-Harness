@@ -11,6 +11,7 @@ export const hostTicketSchema = {
 export function registerHostTicket(options: {
   home: string;
   profile: string;
+  assertOwned(client: HostClient): void;
   trusted(event: IpcMainInvokeEvent): unknown;
 }) {
   ipcMain.handle(hostTicketChannel, async (event, ...args: unknown[]) => {
@@ -20,6 +21,7 @@ export function registerHostTicket(options: {
     const client = new HostClient();
     try {
       await client.connect(options.home);
+      options.assertOwned(client);
       const value = readHostBootstrap(
         await client.request("web.ticket", {
           origin: "areal-ui://app",
@@ -28,6 +30,7 @@ export function registerHostTicket(options: {
         }),
       );
       options.trusted(event);
+      options.assertOwned(client);
       if (value.hostId !== client.hostId || value.generation !== client.generation)
         throw new Error("Host identity changed");
       return value;

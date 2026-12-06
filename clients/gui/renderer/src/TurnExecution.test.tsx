@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { TurnExecution } from "./TurnExecution.js";
+import { ToolEvent } from "./ToolEvent.js";
 import { createRequire } from "node:module";
 const { pageTopology } = createRequire(import.meta.url)("@areal/workbench/history-projection");
 import type { Data } from "./services.js";
@@ -71,7 +72,7 @@ describe("TurnExecution reading identity", () => {
     );
     const activity = markup.match(/<button[^>]*aria-label="已探索"[^>]*>/)?.[0];
     expect(activity).toContain('aria-expanded="true"');
-    expect(markup).toContain('title="思考过程 · 1 段" aria-expanded="true"');
+    expect(markup).toContain('title="思考过程" aria-expanded="true"');
     expect(markup).toContain("retained reason");
     expect(markup).not.toContain('reasoning-group-details reasoning-details" hidden');
   });
@@ -90,7 +91,7 @@ describe("TurnExecution reading identity", () => {
       }),
     );
     expect(markup.match(/data-testid="reasoning-group"/g)).toHaveLength(1);
-    expect(markup).toContain('title="思考过程 · 2 段" aria-expanded="false"');
+    expect(markup).toContain('title="思考过程（2 步）" aria-expanded="false"');
     expect(markup).toContain("</div></div><button>reload:gap</button><div");
   });
   it("keeps the inner ActivityGroup key after its first body is evicted", () => {
@@ -261,5 +262,89 @@ describe("TurnExecution failures", () => {
       }),
     );
     expect(markup).toContain("row:f");
+  });
+
+  it("marks attention tone, highlights failure count, and hides snake_case dev service names", () => {
+    const startService = { ...read("d1"), tool: "development_service_start", arguments: {} };
+    const inspectService = { ...read("d2"), tool: "development_service_inspect", arguments: {} };
+    const failedCmd = {
+      ...command("f1"),
+      success: false,
+      execution: { exitCode: 1 },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(TurnExecution, {
+        items: [startService, inspectService, failedCmd],
+        turn: { id: "turn", status: "inProgress" },
+        project,
+        threadId: "thread",
+        renderItem: (item) => createElement("span", null, `row:${item.id}`),
+      }),
+    );
+    expect(markup).toContain('data-tone="attention"');
+    expect(markup).toContain('class="areal-activity-failure"');
+    expect(markup).toContain("已启动预览服务，已检查预览服务，已运行命令");
+    expect(markup).toContain("· 1 个失败");
+    expect(markup).not.toContain("development_service_start");
+    expect(markup).not.toContain("development_service_inspect");
+  });
+
+  it("consolidates leading and interleaved reasoning into one secondary drawer after homogeneous tool rows", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TurnExecution, {
+        items: [
+          { id: "r0", type: "reasoning", summary: ["lead step"] },
+          read("a"),
+          { id: "r1", type: "reasoning", summary: ["mid step"] },
+          command("c"),
+        ],
+        turn: { id: "turn", status: "completed" },
+        project,
+        threadId: "thread",
+        renderItem: (item) => createElement("span", null, `row:${item.id}`),
+      }),
+    );
+    expect(markup.match(/areal-activity-group/g)).toHaveLength(1);
+    expect(markup.match(/data-testid="reasoning-group"/g)).toHaveLength(1);
+    expect(markup).toContain('data-secondary="true"');
+    expect(markup).toContain("查看本次推理过程（2 步）");
+    expect(markup.indexOf("row:a")).toBeLessThan(markup.indexOf("row:c"));
+    expect(markup.indexOf("row:c")).toBeLessThan(markup.indexOf("查看本次推理过程（2 步）"));
+  });
+
+  it("drops interrupted single-word trailing reasoning fragments while preserving real reasoning", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TurnExecution, {
+        items: [read("a"), read("b"), { id: "r-frag", type: "reasoning", content: ["The"] }],
+        turn: { id: "turn", status: "interrupted" },
+        project,
+        threadId: "thread",
+        renderItem: (item) => createElement("span", null, `row:${item.id}`),
+      }),
+    );
+    expect(markup).not.toContain('data-testid="reasoning-group"');
+    expect(markup).not.toContain(">The<");
+  });
+
+  it("renders completed run_command with normalized monospace text, failed tone, and no redundant verb", () => {
+    const failedCmd = {
+      id: "cmd-1",
+      type: "dynamicToolCall",
+      tool: "run_command",
+      status: "completed",
+      success: false,
+      execution: { exitCode: 7 },
+      arguments: {
+        command:
+          'cd /workspace/project && sleep 8; code=$(curl -s "http://127.0.0.1:8891/index.html")',
+      },
+      contentItems: [],
+    };
+    const markup = renderToStaticMarkup(createElement(ToolEvent, { item: failedCmd }));
+    expect(markup).toContain('data-tone="failed"');
+    expect(markup).toContain('data-mono="true"');
+    expect(markup).toContain("curl -s &quot;http://127.0.0.1:8891/index.html&quot;");
+    expect(markup).not.toContain("已运行");
+    expect(markup).toContain("失败 · exit 7");
   });
 });

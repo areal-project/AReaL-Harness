@@ -1,10 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const {
-  validateCommand,
-  commandSemantics,
-} = require("../packages/workbench/client/desktop-contract.cjs");
+const { validateCommand, commandSemantics } = require("@areal/workbench/desktop-contract");
 test("readiness is a read operation and validates exact installed identity", () => {
   const request = {
     projectId: "p",

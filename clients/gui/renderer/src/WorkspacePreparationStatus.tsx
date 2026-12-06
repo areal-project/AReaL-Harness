@@ -8,22 +8,38 @@ export type WorkspacePreparationState =
   | { kind: "unavailable"; detail: string }
   | { kind: "ready" };
 
+export type WorkspacePreparationScope = "connection" | "workspace" | "schedulingPaused";
+
+const SCOPE_COPY = {
+  connection: {
+    statusId: "workspace.connectionUnavailable",
+    actionId: "recovery.reconnectProject",
+  },
+  workspace: {
+    statusId: "workspace.preparationUnavailable",
+    actionId: "recovery.retryPrepare",
+  },
+  schedulingPaused: {
+    statusId: "workspace.schedulingPaused",
+    actionId: "recovery.resumeScheduling",
+  },
+} as const;
+
 export function WorkspacePreparationStatus({
   state,
   scope = "connection",
   onRetry,
 }: {
   state: WorkspacePreparationState;
-  scope?: "connection" | "workspace";
+  scope?: WorkspacePreparationScope;
   onRetry?: () => Promise<unknown>;
 }) {
   const { t } = useI18n();
   const [retrying, setRetrying] = useState(false);
   // 常规连接与后台准备保持静默，仅在失败或需要用户手动触发恢复时清晰提示。
   if (state.kind !== "unavailable") return null;
-  const label = t(
-    scope === "connection" ? "workspace.connectionUnavailable" : "workspace.preparationUnavailable",
-  );
+  const copy = SCOPE_COPY[scope];
+  const label = t(copy.statusId);
   return (
     <span
       role="status"
@@ -45,7 +61,7 @@ export function WorkspacePreparationStatus({
               .finally(() => setRetrying(false));
           }}
         >
-          {t(scope === "workspace" ? "recovery.retryPrepare" : "recovery.reconnectProject")}
+          {t(copy.actionId)}
         </Button>
       )}
     </span>

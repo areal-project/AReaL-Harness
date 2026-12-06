@@ -1,4 +1,6 @@
-import { createFixtureThread } from "./support/desktop-fixture.mjs";
+import { callHost } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { chooseFixtureProject, createFixtureThread } from "./support/desktop-fixture.mjs";
 import { withCore } from "./support/core-observation.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -451,7 +453,7 @@ let passed = false;
 let cleanup = {};
 const button = (name) => page.getByRole("button", { name, exact: true });
 const primaryTabs = () => page.getByRole("tablist", { name: "已安装资源类型", exact: true });
-const state = () => page.evaluate(() => window.arealDesktop.snapshot());
+const state = () => readHostSnapshot(page);
 async function until(read, label) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
@@ -462,12 +464,7 @@ async function until(read, label) {
   throw Error(`Timeout: ${label}`);
 }
 async function call(name, params) {
-  const result = await page.evaluate(
-    ({ name, params }) => window.arealDesktop.command(name, params),
-    { name, params },
-  );
-  assert.equal(result.ok, true, JSON.stringify(result));
-  return result.value;
+  return callHost(page, name, params);
 }
 const resources = (operation) => call("resources", { operation, projectId, scope: "project" });
 const manage = (operation) => call("manage", { operation, projectId });
@@ -825,7 +822,7 @@ try {
   if (creatorOnly) {
     await launch();
     await selectNative(workspace);
-    await page.evaluate(() => window.arealDesktop.chooseProject());
+    await chooseFixtureProject(page);
     await page
       .getByRole("navigation", { name: "应用导航", exact: true })
       .getByRole("button", { name: "首页", exact: true })
@@ -897,7 +894,7 @@ try {
     );
     await capture("00-projectless-plugins");
     await selectNative(workspace);
-    await page.evaluate(() => window.arealDesktop.chooseProject());
+    await chooseFixtureProject(page);
     await page
       .getByRole("navigation", { name: "应用导航", exact: true })
       .getByRole("button", { name: "首页", exact: true })
@@ -1294,17 +1291,20 @@ try {
     for (const rejection of archiveRejections) {
       const before = await manage("plugins");
       await selectNative(join(scratch, `${rejection.name}.zip`));
-      const selection = await call("manage", { operation: "pluginArchivePick", projectId });
-      const result = await page.evaluate(
-        (params) => window.arealDesktop.command("manage", params),
-        {
-          operation: "pluginArchiveImport",
-          projectId,
-          selectionToken: selection.selectionToken,
-          expectedRevision: before.revision,
-          requestId: randomUUID(),
-        },
+      const picked = await page.evaluate(
+        (projectId) =>
+          window.arealDesktop.pluginArchive({ operation: "pluginArchivePick", projectId }),
+        projectId,
       );
+      assert.ok(picked.ok);
+      const selection = picked.value;
+      const result = await page.evaluate((params) => window.arealDesktop.pluginArchive(params), {
+        operation: "pluginArchiveImport",
+        projectId,
+        selectionToken: selection.selectionToken,
+        expectedRevision: before.revision,
+        requestId: randomUUID(),
+      });
       assert.equal(
         result.ok,
         false,
@@ -1618,7 +1618,7 @@ try {
     await mkdir(creatorWorkspace);
     execFileSync("git", ["init", "-b", "main"], { cwd: creatorWorkspace, stdio: "ignore" });
     await selectNative(creatorWorkspace);
-    await page.evaluate(() => window.arealDesktop.chooseProject());
+    await chooseFixtureProject(page);
     await page
       .getByRole("navigation", { name: "应用导航", exact: true })
       .getByRole("button", { name: "首页", exact: true })

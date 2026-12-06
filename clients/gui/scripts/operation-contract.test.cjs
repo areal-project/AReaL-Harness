@@ -5,7 +5,7 @@ const {
   commandSemantics,
   validateCommand,
   validateCommandResponse,
-} = require("../packages/workbench/client/desktop-contract.cjs");
+} = require("@areal/workbench/desktop-contract");
 test("Side model modes reject malformed references and ambiguous default selection", () => {
   const start = {
     projectId: "p",
@@ -74,20 +74,22 @@ test("critical operation responses fail malformed identity, pages and recovery o
   );
 });
 
+const { readShellRequest, validateShellResponse } = require("@areal/workbench/shell-ipc");
+
 test("saved-key reveal accepts only a bounded provider/revision request and key response", () => {
   const request = { operation: "revealKey", id: "provider", expectedRevision: "revision" };
-  assert.doesNotThrow(() => validateCommand("providers", request));
+  assert.doesNotThrow(() => readShellRequest("revealProviderKey", request));
   for (const bad of [
     { ...request, id: "" },
     { ...request, expectedRevision: null },
     { ...request, reference: "OTHER_SECRET" },
   ])
-    assert.throws(() => validateCommand("providers", bad));
+    assert.throws(() => readShellRequest("revealProviderKey", bad));
   assert.doesNotThrow(() =>
-    validateCommandResponse("providers", request, { apiKey: "synthetic-key" }),
+    validateShellResponse("revealProviderKey", request, { apiKey: "synthetic-key" }),
   );
   for (const bad of [{}, { apiKey: "" }, { apiKey: 1 }, { apiKey: "key", snapshot: {} }])
-    assert.throws(() => validateCommandResponse("providers", request, bad));
+    assert.throws(() => validateShellResponse("revealProviderKey", request, bad));
 });
 
 test("Cloud reconnect is an explicit identity-bound mutation", () => {

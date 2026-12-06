@@ -36,16 +36,13 @@ export async function settleFixtureHostAfterQuit(binary, env, evidence, { host, 
     !current || (current.hostId === host.hostId && current.generation === host.generation),
     "fixture cleanup must address the original Host generation",
   );
-  const [control, stopped, release] = await Promise.all([
-    readOptionalJson(join(env.AREAL_GUI_USER_DATA, "service-control.json")),
+  const [stopped, release] = await Promise.all([
     readOptionalJson(join(home, "host", "stop.json")),
     readOptionalJson(join(home, "host", "release.json")),
   ]);
   const belongsToHost = (record) =>
     record?.hostId === host.hostId && record.generation === host.generation;
-  const original =
-    (belongsToHost(stopped) ? stopped : null) ??
-    control?.references?.findLast((entry) => entry.kind === "stopHost" && belongsToHost(entry));
+  const original = belongsToHost(stopped) ? stopped : null;
   const idleStop = release?.generation === host.generation ? release.stopRequestId : null;
   if (!original && !idleStop) {
     assert.ok(current, "the original Host exited without stop evidence");

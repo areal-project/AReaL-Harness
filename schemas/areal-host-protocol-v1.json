@@ -1624,9 +1624,12 @@
             "type": "string"
           }
         },
-        "backendIdentity": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
+        "appRunId": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [
@@ -2800,7 +2803,6 @@
       },
       "required": [
         "sourceId",
-        "migrationId",
         "source",
         "bindings",
         "credentials"
@@ -12570,6 +12572,9 @@
         },
         {
           "$ref": "#/$defs/LocalHostStopStateRequest"
+        },
+        {
+          "$ref": "#/$defs/LocalGuiRegisterSourceRequest"
         }
       ]
     },
@@ -12712,6 +12717,9 @@
         },
         {
           "$ref": "#/$defs/LocalHostStopStateResult"
+        },
+        {
+          "$ref": "#/$defs/LocalGuiRegisterSourceResult"
         }
       ]
     },
@@ -24408,7 +24416,8 @@
             "lifetime": {
               "type": "string",
               "enum": [
-                "turn"
+                "turn",
+                "thread"
               ]
             },
             "requestId": {
@@ -36202,7 +36211,7 @@
         },
         "request": {
           "x-opaque": true,
-          "x-source": "clients/gui/packages/workbench/client/desktop-contract/transport.cjs",
+          "x-source": "clients/gui/packages/workbench/client/desktop-contract/transport.ts",
           "description": "\u684c\u9762\u547d\u4ee4\u539f\u53c2\u6570\uff1bHost \u6309\u547d\u4ee4\u9886\u57df\u6821\u9a8c\u6765\u6e90\u3001\u76ee\u6807\u53ca\u64cd\u4f5c\u53c2\u6570\u3002"
         }
       },
@@ -36249,7 +36258,7 @@
     },
     "DesktopCommandResult": {
       "x-opaque": true,
-      "x-source": "clients/gui/packages/workbench/client/desktop-contract/transport.cjs",
+      "x-source": "clients/gui/packages/workbench/client/desktop-contract/transport.ts",
       "description": "\u684c\u9762\u547d\u4ee4\u539f\u7ed3\u679c\uff1b\u540e\u53f0\u6309\u684c\u9762\u547d\u4ee4\u5408\u540c\u6821\u9a8c\u540e\u8fd4\u56de\u3002",
       "examples": [
         null
@@ -45248,27 +45257,6 @@
             },
             "call": {
               "type": "string",
-              "const": "cloud.import"
-            },
-            "params": {
-              "$ref": "#/$defs/LocalDesktopCloudImportParams"
-            }
-          },
-          "required": [
-            "attachmentId",
-            "call",
-            "params"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "attachmentId": {
-              "type": "string"
-            },
-            "call": {
-              "type": "string",
               "const": "cloud.configured.attach"
             },
             "params": {
@@ -50704,26 +50692,6 @@
       ],
       "additionalProperties": false
     },
-    "LocalDesktopCloudImportParams": {
-      "type": "object",
-      "properties": {
-        "requestId": {
-          "type": "string"
-        },
-        "sourceDigest": {
-          "type": "string"
-        },
-        "token": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "requestId",
-        "sourceDigest",
-        "token"
-      ],
-      "additionalProperties": false
-    },
     "LocalDesktopCloudConfiguredAttachParams": {
       "type": "object",
       "properties": {
@@ -52205,43 +52173,7 @@
         }
       ]
     },
-    "LocalHandoffCompleteParams": {
-      "type": "object",
-      "properties": {
-        "hostId": {
-          "type": "string",
-          "minLength": 36,
-          "maxLength": 36,
-          "format": "uuid"
-        },
-        "generation": {
-          "type": "string",
-          "minLength": 36,
-          "maxLength": 36,
-          "format": "uuid"
-        },
-        "handoffId": {
-          "type": "string",
-          "minLength": 36,
-          "maxLength": 36,
-          "format": "uuid"
-        }
-      },
-      "required": [
-        "hostId",
-        "generation",
-        "handoffId"
-      ],
-      "additionalProperties": false,
-      "examples": [
-        {
-          "hostId": "11111111-1111-4111-8111-111111111111",
-          "generation": "22222222-2222-4222-8222-222222222222",
-          "handoffId": "11111111-1111-4111-8111-111111111111"
-        }
-      ]
-    },
-    "LocalHandoffCompleteRequest": {
+    "LocalGuiRegisterSourceRequest": {
       "type": "object",
       "properties": {
         "version": {
@@ -52254,10 +52186,10 @@
         },
         "method": {
           "type": "string",
-          "const": "host.handoffComplete"
+          "const": "gui.registerSource"
         },
         "params": {
-          "$ref": "#/$defs/LocalHandoffCompleteParams"
+          "$ref": "#/$defs/LocalGuiRegisterSourceParams"
         }
       },
       "required": [
@@ -52271,92 +52203,54 @@
         {
           "version": 1,
           "id": "example",
-          "method": "host.handoffComplete",
+          "method": "gui.registerSource",
           "params": {
-            "hostId": "11111111-1111-4111-8111-111111111111",
-            "generation": "22222222-2222-4222-8222-222222222222",
-            "handoffId": "11111111-1111-4111-8111-111111111111"
+            "requestId": "11111111-1111-4111-8111-111111111111",
+            "expectedGeneration": "example",
+            "source": {
+              "profile": "example",
+              "coreHome": "example",
+              "legacyServiceHome": "example"
+            }
           }
         }
       ]
     },
-    "LocalHandoffWaitParams": {
+    "LocalGuiRegisterSourceParams": {
       "type": "object",
       "properties": {
-        "hostId": {
+        "requestId": {
           "type": "string",
-          "minLength": 36,
-          "maxLength": 36,
           "format": "uuid"
         },
-        "generation": {
-          "type": "string",
-          "minLength": 36,
-          "maxLength": 36,
-          "format": "uuid"
+        "expectedGeneration": {
+          "type": "string"
         },
-        "snapshotId": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "strategy": {
-          "type": "string",
-          "enum": [
-            "ifIdle",
-            "cancel"
-          ]
+        "source": {
+          "$ref": "#/$defs/Source"
         }
       },
       "required": [
-        "hostId",
-        "generation",
-        "snapshotId"
+        "requestId",
+        "expectedGeneration",
+        "source"
       ],
-      "additionalProperties": false,
-      "examples": [
-        {
-          "hostId": "11111111-1111-4111-8111-111111111111",
-          "generation": "22222222-2222-4222-8222-222222222222",
-          "snapshotId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        }
-      ]
+      "additionalProperties": false
     },
-    "LocalHandoffWaitRequest": {
+    "LocalGuiRegisterSourceResult": {
       "type": "object",
       "properties": {
-        "version": {
-          "type": "integer",
-          "const": 1
-        },
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "method": {
-          "type": "string",
-          "const": "host.handoffWait"
-        },
-        "params": {
-          "$ref": "#/$defs/LocalHandoffWaitParams"
+        "sourceId": {
+          "type": "string"
         }
       },
       "required": [
-        "version",
-        "id",
-        "method",
-        "params"
+        "sourceId"
       ],
       "additionalProperties": false,
       "examples": [
         {
-          "version": 1,
-          "id": "example",
-          "method": "host.handoffWait",
-          "params": {
-            "hostId": "11111111-1111-4111-8111-111111111111",
-            "generation": "22222222-2222-4222-8222-222222222222",
-            "snapshotId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          }
+          "sourceId": "example"
         }
       ]
     }
@@ -52685,20 +52579,15 @@
           "source": "core/host/src/diagnostics.rs",
           "x-owner": "host"
         },
-        "host.handoffComplete": {
-          "request": "#/$defs/LocalHandoffCompleteRequest",
-          "result": "#/$defs/EmptyParams",
-          "source": "core/host/src/server.rs"
-        },
         "host.stopState": {
           "request": "#/$defs/LocalHostStopStateRequest",
           "result": "#/$defs/LocalHostStopStateResult",
           "source": "core/host/src/server.rs"
         },
-        "host.handoffWait": {
-          "request": "#/$defs/LocalHandoffWaitRequest",
-          "result": "#/$defs/EmptyParams",
-          "source": "core/host/src/server.rs"
+        "gui.registerSource": {
+          "request": "#/$defs/LocalGuiRegisterSourceRequest",
+          "result": "#/$defs/LocalGuiRegisterSourceResult",
+          "source": "core/host/src/migration.rs"
         }
       },
       "framing": {

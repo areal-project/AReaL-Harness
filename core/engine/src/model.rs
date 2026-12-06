@@ -184,6 +184,10 @@ struct StreamError {
     #[serde(skip)]
     has_unrecognized: bool,
     #[serde(skip)]
+    body_sha256: Option<String>,
+    #[serde(skip)]
+    after_transport_retry: bool,
+    #[serde(skip)]
     private_detail: PrivateErrorDetail,
 }
 
@@ -373,6 +377,8 @@ impl StreamError {
             has_permanent,
             has_transient,
             has_unrecognized,
+            body_sha256: None,
+            after_transport_retry: false,
             private_detail: PrivateErrorDetail(private_detail),
         }
     }
@@ -421,6 +427,7 @@ fn audit_http_error(audit: &mut audit::Audit, error: &anyhow::Error) {
 async fn http_failure(
     mut response: reqwest::Response,
     outer_deadline: Option<tokio::time::Instant>,
+    sent_chat_cache_key: bool,
 ) -> anyhow::Error {
     let status = response.status();
     let request_id = correlation_id(response.headers(), "x-request-id");
@@ -440,8 +447,27 @@ async fn http_failure(
                     _ => return None,
                 }
             }
-            let value: Value = serde_json::from_slice(&bytes).ok()?;
-            Some(StreamError::from_envelope(&value, None, "http_error"))
+            let check_cache_key = sent_chat_cache_key && status == reqwest::StatusCode::BAD_REQUEST;
+            let value: Value = match serde_json::from_slice(&bytes) {
+                Ok(value) => value,
+                Err(_) if check_cache_key => {
+                    Value::String(std::str::from_utf8(&bytes).ok()?.into())
+                }
+                Err(_) => return None,
+            };
+            let mut detail = StreamError::from_envelope(&value, None, "http_error");
+            if check_cache_key {
+                let error = value.get("error").unwrap_or(&value);
+                if error["param"] == "prompt_cache_key"
+                    || error["message"]
+                        .as_str()
+                        .or_else(|| error.as_str())
+                        .is_some_and(rejects_prompt_cache_key)
+                {
+                    detail.parameter = Some("prompt_cache_key");
+                }
+            }
+            Some(detail)
         },
     )
     .await
@@ -463,6 +489,9 @@ async fn http_failure(
         .filter(|detail| unsupported_parameter(detail))
         .and_then(|detail| detail.parameter)
     {
+        Some("prompt_cache_key") => {
+            "; endpoint rejected prompt_cache_key: disable model.chat_prompt_cache for this endpoint"
+        }
         Some("reasoning.effort") => {
             "; reasoning effort was rejected: choose a supported effort or service default in the model menu, or edit the provider/model configuration"
         }
@@ -480,12 +509,38 @@ async fn http_failure(
     .into()
 }
 
+fn rejects_prompt_cache_key(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let Some(key) = words.iter().position(|word| *word == "prompt_cache_key") else {
+        return false;
+    };
+    matches!(
+        &words[..key],
+        [
+            ..,
+            "unknown" | "unsupported" | "unrecognized" | "unexpected",
+            "field" | "argument" | "parameter"
+        ] | [.., "unexpected", "keyword", "argument"]
+            | [.., "unrecognized", "request", "argument", "supplied"]
+    ) || matches!(
+        &words[key + 1..],
+        ["is", "not", "supported", ..]
+            | ["is", "unsupported", ..]
+            | ["is", "an", "unknown", "field", ..]
+    )
+}
+
 fn unsupported_parameter(detail: &StreamError) -> bool {
-    matches!(detail.parameter, Some("reasoning.effort" | "service_tier"))
-        && matches!(
-            detail.code.as_deref(),
-            Some("unsupported_parameter" | "unsupported_value")
-        )
+    detail.parameter == Some("prompt_cache_key")
+        || matches!(detail.parameter, Some("reasoning.effort" | "service_tier"))
+            && matches!(
+                detail.code.as_deref(),
+                Some("unsupported_parameter" | "unsupported_value")
+            )
 }
 
 fn stream_outcome(detail: &StreamError, source: &str) -> areal_protocol::TurnOutcome {
@@ -585,6 +640,60 @@ pub(crate) fn terminal_outcome(error: &anyhow::Error) -> Option<areal_protocol::
         ModelFailure::Incomplete => ("LLM_RESPONSE_FAILED", "infrastructure", "incomplete_stream"),
     };
     Some(outcome(code, class, "core_model", json!({"reason":reason})))
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct StreamRetryKey {
+    body_sha256: String,
+    labels: [Option<String>; 3],
+}
+
+pub(crate) fn stream_retry_key(error: &anyhow::Error) -> Option<(StreamRetryKey, bool)> {
+    let detail = error.downcast_ref::<StreamError>()?;
+    if detail.blocks_network_retry() || !detail.has_transient {
+        return None;
+    }
+    Some((
+        StreamRetryKey {
+            body_sha256: detail.body_sha256.clone()?,
+            labels: [
+                detail.code.clone(),
+                detail.error_type.clone(),
+                detail.reason.clone(),
+            ],
+        },
+        detail.after_transport_retry,
+    ))
+}
+
+pub(crate) fn is_overload_stream_error(error: &anyhow::Error) -> bool {
+    let Some(detail) = error.downcast_ref::<StreamError>() else {
+        return false;
+    };
+    if detail.blocks_network_retry() || !detail.has_transient {
+        return false;
+    }
+    [
+        detail.code.as_deref(),
+        detail.error_type.as_deref(),
+        detail.reason.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|label| {
+        matches!(
+            label,
+            "server_is_overloaded"
+                | "overloaded_error"
+                | "overloaded"
+                | "service_unavailable_error"
+                | "service_unavailable"
+                | "temporarily_unavailable"
+                | "rate_limit_exceeded"
+                | "rate_limit_error"
+                | "too_many_requests"
+        )
+    })
 }
 
 pub(crate) fn is_network_error(error: &anyhow::Error) -> bool {
@@ -1096,6 +1205,7 @@ pub struct ModelOptions {
     pub reasoning_summary: Option<String>,
     pub responses_websocket: bool,
     pub responses_prompt_cache: bool,
+    pub chat_prompt_cache: bool,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
     pub top_k: Option<i64>,
@@ -1123,6 +1233,7 @@ impl Default for ModelOptions {
             reasoning_summary: None,
             responses_websocket: false,
             responses_prompt_cache: false,
+            chat_prompt_cache: false,
             temperature: None,
             top_p: None,
             top_k: None,
@@ -1273,6 +1384,10 @@ impl HttpModel {
         anyhow::ensure!(
             !options.responses_websocket || self.protocol == ModelProtocol::Responses,
             "responses_websocket requires responses protocol"
+        );
+        anyhow::ensure!(
+            !options.chat_prompt_cache || self.protocol == ModelProtocol::ChatCompletions,
+            "chat_prompt_cache requires chat-completions protocol"
         );
         anyhow::ensure!(
             !options.responses_prompt_cache || self.protocol == ModelProtocol::Responses,
@@ -1715,8 +1830,9 @@ impl Model for HttpModel {
             body["tool_choice"] = json!("required");
             body["parallel_tool_calls"] = json!(false);
         }
-        if self.options.responses_prompt_cache
+        if (self.options.responses_prompt_cache || self.options.chat_prompt_cache)
             && let Some(key) = affinity::prompt_cache_key(
+                self.protocol,
                 &self.name,
                 self.key.as_deref(),
                 REQUEST_OWNER.try_with(Clone::clone).ok(),
@@ -1824,7 +1940,12 @@ impl Model for HttpModel {
             // 先用本次请求的完整 HTTP 响应判定拒绝原因，网络退避和审计再共享这一个结论。
             let result: Result<_> = match result {
                 Ok(response) if response.status().is_success() => Ok(response),
-                Ok(response) => Err(http_failure(response, None).await),
+                Ok(response) => Err(http_failure(
+                    response,
+                    None,
+                    self.options.chat_prompt_cache && body.get("prompt_cache_key").is_some(),
+                )
+                .await),
                 Err(error) => Err(error.without_url().into()),
             };
             let transient = result.as_ref().err().is_some_and(|error| {
@@ -2043,7 +2164,11 @@ impl Model for HttpModel {
                     };
                     match result {
                         Ok(parts) => queued.extend(parts),
-                        Err(error) => {
+                        Err(mut error) => {
+                            // 工具参数与错误可以共用一个 HTTP 分片，此时尚未交付的进展也须打断空流计数。
+                            if !queued.iter().any(ModelEvent::is_substantive_progress) {
+                                audit.bind_stream_error(&mut error);
+                            }
                             failed = true;
                             audit.value["terminalOutcome"] = json!(terminal_outcome(&error));
                             audit.value["outcome"] = json!("failed");
@@ -2410,6 +2535,69 @@ mod outcome_tests {
     }
 
     #[test]
+    fn empty_stream_streak_requires_the_same_dispatched_body_and_error_class() {
+        use crate::watchdog::{RetryDecision, RetryState};
+        use areal_config::NetworkRetryMode::Persistent;
+        let mut state = RetryState::default();
+        let mut decide = |body, code, attempts| {
+            let mut audit = audit::Audit::new(None, &json!({"input":body}), RequestPurpose::Solve);
+            audit.value["httpAttempts"] = json!(attempts);
+            let mut error =
+                anyhow::Error::new(StreamError::from_value(&json!({"code":code}), "error"));
+            audit.bind_stream_error(&mut error);
+            state.decide(false, Persistent, &error, 0, false)
+        };
+        for (body, code, attempts) in [
+            (1, "api_error", 1),
+            (1, "api_error", 1),
+            (2, "api_error", 1),
+            (2, "api_error", 1),
+            (2, "server_error", 1),
+            (2, "server_error", 1),
+            (2, "server_error", 2),
+            (2, "server_error", 1),
+        ] {
+            assert!(matches!(
+                decide(body, code, attempts),
+                RetryDecision::Backoff(_)
+            ));
+        }
+        assert_eq!(
+            decide(2, "server_error", 1),
+            RetryDecision::RepeatedEmptyStream
+        );
+    }
+
+    #[test]
+    fn overload_stream_errors_use_longer_backoff_and_remain_bounded() {
+        use crate::watchdog::{RetryDecision, RetryState};
+        use areal_config::NetworkRetryMode::Persistent;
+        let mut state = RetryState::default();
+        let make_err = || {
+            let mut audit = audit::Audit::new(None, &json!({"input": 1}), RequestPurpose::Solve);
+            audit.value["httpAttempts"] = json!(1);
+            let mut error = anyhow::Error::new(StreamError::from_value(
+                &json!({"code": "server_is_overloaded", "type": "service_unavailable_error"}),
+                "error",
+            ));
+            audit.bind_stream_error(&mut error);
+            error
+        };
+        let expected_delays = [2_000, 4_000, 8_000, 16_000, 30_000];
+        for (retry, ms) in expected_delays.into_iter().enumerate() {
+            assert_eq!(
+                state.decide(false, Persistent, &make_err(), retry, false),
+                RetryDecision::Backoff(Duration::from_millis(ms)),
+                "retry={retry}"
+            );
+        }
+        assert_eq!(
+            state.decide(false, Persistent, &make_err(), 5, false),
+            RetryDecision::RepeatedEmptyStream
+        );
+    }
+
+    #[test]
     fn stream_metadata_is_classified_without_provider_message_or_credentials() {
         let detail = StreamError::from_value(
             &json!({
@@ -2501,7 +2689,7 @@ mod outcome_tests {
                 .send()
                 .await
                 .unwrap();
-            let error = http_failure(response, None).await;
+            let error = http_failure(response, None, false).await;
             let outcome = terminal_outcome(&error).unwrap();
             assert_eq!(outcome.code, code);
             if let Some(reason) = expected_reason {

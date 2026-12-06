@@ -1,4 +1,6 @@
-import { readDesktopSnapshot, until } from "./support/desktop-fixture.mjs";
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { until } from "./support/desktop-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import {
   assertApplicationStopped,
@@ -212,11 +214,7 @@ async function call(name, params) {
   }
   const result = await withSmokeDeadline(
     `history ${name}`,
-    () =>
-      page.evaluate(({ name, params }) => window.arealDesktop.command(name, params), {
-        name,
-        params,
-      }),
+    () => hostCommandResult(page, name, params),
     120000,
   );
   assert.equal(result.ok, true, result.error?.message ?? JSON.stringify(result));
@@ -388,13 +386,13 @@ try {
       await until(
         async () =>
           Boolean(
-            (await readDesktopSnapshot(page)).projects.find((value) => value.id === project.id)
-              ?.state?.threads?.[id],
+            (await readHostSnapshot(page)).projects.find((value) => value.id === project.id)?.state
+              ?.threads?.[id],
           ),
         "history thread restored",
       );
     }
-    const snapshot = await readDesktopSnapshot(page);
+    const snapshot = await readHostSnapshot(page);
     const restored = snapshot.projects.find((value) => value.id === project.id);
     assert.equal(restored.state.connected, true);
     assert.equal(restored.error, null);
@@ -427,8 +425,8 @@ try {
     assert.equal(acquired.supported, true, "Fixture profiles require bounded history");
     let pages = 0;
     const read = async () =>
-      (await readDesktopSnapshot(page)).projects.find((value) => value.id === request.projectId)
-        .state.threads[request.threadId];
+      (await readHostSnapshot(page)).projects.find((value) => value.id === request.projectId).state
+        .threads[request.threadId];
     let thread = await read();
     while (!thread.displayHistory.complete) {
       assert.ok(
@@ -553,10 +551,7 @@ try {
             };
             samples.push(entry);
             pending.push(
-              Promise.resolve(
-                globalThis[Symbol.for("areal.host.read")]?.snapshot() ??
-                  window.arealDesktop.snapshot(),
-              ).then((snapshot) => {
+              globalThis[Symbol.for("areal.host.read")].snapshot().then((snapshot) => {
                 const thread = snapshot.projects.find((value) => value.id === projectId)?.state
                   ?.threads?.[threadId];
                 entry.projectionAt = performance.now();
@@ -583,7 +578,7 @@ try {
           Boolean(document.querySelector(".messages [data-side-item-id]")),
         );
       const projection = await (async () => {
-        const thread = (await readDesktopSnapshot(page)).projects.find(
+        const thread = (await readHostSnapshot(page)).projects.find(
           (value) => value.id === project.id,
         )?.state?.threads?.[threadId];
         return thread?.turns.flatMap((turn) => turn.items.map((item) => item.id)) ?? [];
@@ -689,7 +684,7 @@ try {
     await deferred.locator(".tool-summary-row").click();
     await until(
       async () => {
-        const snapshot = await readDesktopSnapshot(page);
+        const snapshot = await readHostSnapshot(page);
         const thread = snapshot.projects.find((value) => value.id === project.id)?.state?.threads?.[
           threadId
         ];

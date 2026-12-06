@@ -1128,16 +1128,17 @@ impl Connection {
             return Ok(json!({"ready":true}));
         }
         if method == "areal/task/host/ready" {
-            let prepare_create = match params.as_object() {
-                Some(p) if p.keys().all(|key| key == "prepareCreate") => {
-                    match p.get("prepareCreate") {
-                        None => false,
-                        Some(Value::Bool(value)) => *value,
-                        _ => return Err(RpcError::invalid("invalid host readiness request")),
-                    }
-                }
-                _ => return Err(RpcError::invalid("invalid host readiness request")),
-            };
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Ready {
+                #[serde(default)]
+                prepare_create: bool,
+                #[serde(default)]
+                recovered_at: u64,
+            }
+            let ready: Ready = parse(params)?;
+            let cutoff = i64::try_from(ready.recovered_at)
+                .map_err(|_| RpcError::invalid("invalid recovery timestamp"))?;
             if self.principal.thread_ids.is_some()
                 || !self.principal.allows(auth::Permission::Manage)
                 || !self.principal.allows(auth::Permission::Tools)
@@ -1149,7 +1150,11 @@ impl Connection {
                 });
             }
             engine
-                .register_schedule_host_capabilities(self.tool_host.clone(), prepare_create)
+                .register_schedule_host_session(
+                    self.tool_host.clone(),
+                    ready.prepare_create,
+                    cutoff,
+                )
                 .await
                 .map_err(map_error)?;
             return Ok(json!({"ready":true}));

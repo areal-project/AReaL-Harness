@@ -1,4 +1,3 @@
-import { Terminal } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 
@@ -13,9 +12,6 @@ export function ConversationDraftEmptyState({
   const { t } = useI18n();
   return (
     <div className={cn("draft-task-prompt", className)} data-testid="draft-task-prompt">
-      <div className="draft-task-mark" aria-hidden="true">
-        <Terminal size={24} strokeWidth={1.6} />
-      </div>
       <p>
         {projectName ? (
           <>

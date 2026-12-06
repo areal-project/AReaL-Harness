@@ -1,168 +1,6 @@
 use super::*;
 use fs2::FileExt;
 #[test]
-#[cfg(target_os = "macos")]
-fn prior_boot_host_activation_records_adoption_without_settling_history() {
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
-    let host = schedules::tests::fixture(&root);
-    let registration = host.slots.borrow()["project"].registration.clone();
-    storage::private_dir(&registration.data_dir).unwrap();
-    storage::private_dir(&host.bin).unwrap();
-    for name in [
-        "areal",
-        "areal-runtime",
-        "areal-runtime-fs",
-        "areal-runtime-reaper",
-    ] {
-        std::fs::write(host.bin.join(name), "not an executable").unwrap();
-    }
-    for name in ["service.lock", "owner.lock"] {
-        storage::open_private(&registration.data_dir.join(name), true).unwrap();
-    }
-    let directory = storage::registry(&host.home, &Host::service_id(&registration)).unwrap();
-    storage::private_dir(&directory).unwrap();
-    let previous: Service = serde_json::from_value(json!({
-        "protocolVersion":1,"serviceId":Host::service_id(&registration),
-        "generation":uuid::Uuid::new_v4().to_string(),"workspace":registration.workspace,
-        "dataDir":registration.data_dir,"configFingerprint":"old",
-        "owner":{"kind":"host","hostId":host.identity.host_id,"generation":uuid::Uuid::new_v4().to_string()},
-        "endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1",
-        "authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),
-        "hostPid":500000000,"corePid":500000001,"state":"ready"
-    })).unwrap();
-    storage::write(&directory.join("service.json"), &previous).unwrap();
-    let original_stop = storage::StopReceipt {
-        operation: StopOperation {
-            version: 1,
-            request_id: uuid::Uuid::new_v4().to_string(),
-            service_id: previous.identity.service_id.clone(),
-            generation: previous.identity.generation.clone(),
-            cancel: true,
-            state: StopOperationState::AcceptedPending,
-            message: None,
-            lifecycle: None,
-        },
-        service: previous.clone(),
-        cleanup_confirmed: false,
-    };
-    storage::write_stop_receipt(&directory, &original_stop).unwrap();
-    let original_stop_path =
-        storage::stop_receipt_path(&directory, &original_stop.operation.request_id).unwrap();
-    let original_stop_bytes = std::fs::read(&original_stop_path).unwrap();
-    let inputs = LaunchInputs {
-        workspace: registration.workspace.clone(),
-        cwd: registration.workspace.clone(),
-        config_home: root.join("config"),
-        homedir: Some(root.clone()),
-        config_path: None,
-        deployment_path: None,
-        schedule_preparation: None,
-        environment: BTreeMap::new(),
-        credential_names: vec![],
-        options: areal_local_service::LocalArgs::default(),
-    };
-    let input = Ensure {
-        request_id: uuid::Uuid::new_v4().to_string(),
-        expected_generation: host.identity.generation.clone(),
-        project_id: "project".into(),
-        no_auto_restart: false,
-        resume_scheduling: true,
-        launch_inputs: Some(inputs),
-        credentials: BTreeMap::new(),
-    };
-    crate::migration::prior_boot::with_test_boot(-10, || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let mut current_boot = input.clone();
-                current_boot.request_id = uuid::Uuid::new_v4().to_string();
-                let failure = host.ensure(current_boot.clone()).await.unwrap_err();
-                assert!(
-                    failure.to_string().contains("migrationBlocked"),
-                    "{failure:#}"
-                );
-                let record = host.receipt(&current_boot.request_id).unwrap().unwrap();
-                assert_eq!(record.receipt["state"], "blocked");
-                assert!(record.evidence["priorBootAdoption"].is_null());
-            });
-    });
-    crate::migration::prior_boot::with_test_boot(10, || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                // 可执行文件故意缺失；本测试只走真实准入与接管门，不启动 Core。
-                let startup = storage::open_private(&directory.join("start.lock"), true).unwrap();
-                startup.try_lock_exclusive().unwrap();
-                let opening = host.ensure(input.clone());
-                tokio::pin!(opening);
-                assert!(futures_util::poll!(&mut opening).is_pending());
-                assert!(
-                    host.receipt(&input.request_id).unwrap().unwrap().evidence["priorBootAdoption"]
-                        .is_null()
-                );
-                drop(startup);
-                let failure = opening.await.unwrap_err();
-                let record = host.receipt(&input.request_id).unwrap().unwrap();
-                assert!(
-                    record.evidence["priorBootAdoption"].is_object(),
-                    "{failure:#}"
-                );
-                assert!(host.schedules.suppressed("project"));
-                assert_eq!(record.evidence["scheduleActivationSuppressed"], true);
-                assert_eq!(
-                    std::fs::read(&original_stop_path).unwrap(),
-                    original_stop_bytes
-                );
-                assert_eq!(
-                    areal_local_service::operation(
-                        &host.home,
-                        &previous.identity.service_id,
-                        &previous.identity.generation,
-                        &original_stop.operation.request_id
-                    )
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .state,
-                    StopOperationState::AdmissionUnknown
-                );
-                assert_eq!(
-                    storage::read_stop_receipt(&directory, &original_stop.operation.request_id)
-                        .unwrap()
-                        .unwrap()
-                        .operation
-                        .state,
-                    StopOperationState::AcceptedPending
-                );
-                assert!(!directory.join("cleanup.json").exists());
-                assert!(!directory.join("crash.json").exists());
-                let mut stopped = previous.clone();
-                stopped.state = State::Stopped;
-                assert!(host.cleanup_proof(&stopped).await.is_err());
-                let mut next = input.clone();
-                next.request_id = uuid::Uuid::new_v4().to_string();
-                // 原 ensure 启动结果未知时，即便 boot 依据充分也不能换 ID 接管。
-                assert!(
-                    host.ensure(next.clone())
-                        .await
-                        .unwrap_err()
-                        .to_string()
-                        .contains("admissionUnknown")
-                );
-                assert!(host.receipt(&next.request_id).unwrap().is_none());
-                assert_eq!(
-                    host.receipt(&input.request_id).unwrap().unwrap().receipt,
-                    record.receipt
-                );
-            });
-    });
-}
-#[test]
 fn task_rejection_keeps_safe_core_code_and_definitive_outcome_on_local_wire() {
     let error: anyhow::Error = task_catalog::TaskRejection(
         json!({"code":-32009,"message":"private","data":{"outcome":{"kind":"rejected"}}}),
@@ -276,13 +114,16 @@ async fn concurrent_activity_observations_do_not_make_an_idle_project_unknown() 
         let root = tempfile::tempdir().unwrap();
         let host = schedules::tests::fixture(root.path());
         let registration = host.slots.borrow()["project"].registration.clone();
+        storage::private_dir(&registration.data_dir).unwrap();
+        let lease = storage::open_private(&registration.data_dir.join("service.lock"),true).unwrap();
+        fs2::FileExt::try_lock_exclusive(&lease).unwrap();
         let directory = storage::registry(&host.home, &Host::service_id(&registration)).unwrap();
         storage::private_dir(&directory).unwrap();
         drop(storage::open_private(&directory.join("start.lock"), true).unwrap());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let service: Service = serde_json::from_value(json!({
             "protocolVersion":1,"serviceId":Host::service_id(&registration),
-            "generation":"activity-core","workspace":registration.workspace,
+            "generation":uuid::Uuid::new_v4().to_string(),"workspace":registration.workspace,
             "dataDir":registration.data_dir,"configFingerprint":"fixture","owner":host.owner(),
             "endpoint":format!("ws://{}/",listener.local_addr().unwrap()),"webUrl":"",
             "authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),
@@ -377,13 +218,6 @@ async fn authenticated_activity_is_read_only_and_keeps_unknown_projects_incomple
         let service: Service = serde_json::from_value(json!({"protocolVersion":1,"serviceId":Host::service_id(&registration),"generation":uuid::Uuid::new_v4().to_string(),"workspace":workspace,"dataDir":registration.data_dir,"configFingerprint":"fixture","endpoint":"ws://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();
         storage::write(&directory.join("service.json"), &service).unwrap();
         let original = std::fs::read(directory.join("service.json")).unwrap();
-        assert_eq!(client.activity().await.unwrap(), unavailable);
-        let mut cleanup = storage::CleanupReceipt { version: 1, identity: service.identity.clone(), owner: service.owner.clone(), components: BTreeMap::new(), cleanup_confirmed: true };
-        cleanup.identity.generation = "other-generation".into();
-        storage::write(&directory.join("cleanup.json"), &cleanup).unwrap();
-        assert_eq!(client.activity().await.unwrap(), unavailable);
-        cleanup.identity = service.identity.clone();
-        storage::write(&directory.join("cleanup.json"), &cleanup).unwrap();
         assert_eq!(client.activity().await.unwrap(), Activity { complete: true, projects: vec![idle], total_active_tasks: 0 });
         assert_eq!(std::fs::read(directory.join("service.json")).unwrap(), original);
         assert!(!directory.join("start.lock").exists());
@@ -1105,7 +939,7 @@ async fn interrupted_activation_reconciles_alongside_status_readers() {
     let directory = storage::registry(&host.home, &instance).unwrap();
     storage::private_dir(&directory).unwrap();
     let previous: Service = serde_json::from_value(json!({
-        "protocolVersion":1,"serviceId":instance,"generation":"original-generation",
+        "protocolVersion":1,"serviceId":instance,"generation":uuid::Uuid::new_v4().to_string(),
         "workspace":registration.workspace,"dataDir":registration.data_dir,
         "configFingerprint":"original-config","owner":host.owner(),
         "endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1",
@@ -1676,7 +1510,7 @@ async fn status_probe_timeout_does_not_revoke_live_execution_identity() {
         tokio::net::UnixListener::bind(storage::control_socket(&directory).unwrap()).unwrap();
     let service: Service = serde_json::from_value(json!({
         "protocolVersion":1,"serviceId":Host::service_id(&registration),
-        "generation":"original-core","workspace":registration.workspace,
+        "generation":uuid::Uuid::new_v4().to_string(),"workspace":registration.workspace,
         "dataDir":registration.data_dir,"configFingerprint":"fixture",
         "owner":host.owner(),"endpoint":"ws://127.0.0.1:1/","webUrl":"",
         "authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),
@@ -1727,8 +1561,9 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
     let instance = Host::service_id(&registration);
     let directory = storage::registry(&host.home, &instance).unwrap();
     storage::private_dir(&directory).unwrap();
+    let generation = uuid::Uuid::new_v4().to_string();
     let service: Service = serde_json::from_value(json!({
-        "protocolVersion":1,"serviceId":instance,"generation":"gen-1",
+        "protocolVersion":1,"serviceId":instance,"generation":generation,
         "workspace":registration.workspace,"dataDir":registration.data_dir,
         "configFingerprint":"fixture","owner":host.owner(),
         "endpoint":"ws://127.0.0.1:1/","webUrl":"",
@@ -1747,7 +1582,7 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
                 version: VERSION,
                 request_id: settled_req.clone(),
                 service_id: instance.clone(),
-                generation: "gen-1".into(),
+                generation: generation.clone(),
                 cancel: false,
                 state: StopOperationState::Blocked,
                 message: Some("active turns running".into()),
@@ -1767,7 +1602,7 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
                 "requestId": settled_req,
                 "projectId": "project",
                 "serviceId": instance,
-                "serviceGeneration": "gen-1",
+                "serviceGeneration": generation,
                 "strategy": "ifIdle",
                 "state": "admissionUnknown"
             }),
@@ -1781,7 +1616,7 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
     host.reconcile_pending_blockers_locked("project", "next-host-stop")
         .await
         .unwrap();
-    host.check_pending("project", "next-host-stop")
+    host.check_pending("project", "next-host-stop", false)
         .await
         .expect("settled single-project stop must no longer block host.stop");
     let updated: Operation =
@@ -1799,7 +1634,7 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
                 "requestId": unknown_req,
                 "projectId": "project",
                 "serviceId": instance,
-                "serviceGeneration": "gen-1",
+                "serviceGeneration": generation,
                 "strategy": "ifIdle",
                 "state": "admissionUnknown"
             }),
@@ -1811,10 +1646,17 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
         .await
         .unwrap();
     let err = host
-        .check_pending("project", "next-host-stop")
+        .check_pending("project", "next-host-stop", false)
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains(&unknown_req));
+    host.check_pending("project", "next-activation", true)
+        .await
+        .unwrap();
+    assert_eq!(
+        host.receipt(&unknown_req).unwrap().unwrap().receipt["state"],
+        "admissionUnknown"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -3038,12 +2880,13 @@ async fn project_status_preserves_ready_on_transient_unavailable_while_core_sess
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir_in("/tmp").unwrap();
-            let home = root.path().join("home");
+            let base = root.path().canonicalize().unwrap();
+            let home = base.join("home");
             storage::private_dir(&home.join("host")).unwrap();
             let registration = ProjectRegistration {
                 project_id: "project".into(),
-                workspace: root.path().join("workspace"),
-                data_dir: root.path().join("data"),
+                workspace: base.join("workspace"),
+                data_dir: base.join("data"),
                 source: ProjectSource::Cli,
                 default_binding: false,
             };
@@ -3104,7 +2947,7 @@ async fn project_status_preserves_ready_on_transient_unavailable_while_core_sess
                 identity: areal_protocol::service::Identity {
                     protocol_version: areal_protocol::service::VERSION,
                     service_id: service_id.clone(),
-                    generation: "core-gen".into(),
+                    generation: uuid::Uuid::new_v4().to_string(),
                     workspace: registration.workspace.clone(),
                     data_dir: registration.data_dir.clone(),
                     config_fingerprint: "fixture".into(),
@@ -3170,4 +3013,345 @@ async fn project_status_preserves_ready_on_transient_unavailable_while_core_sess
             ws_peer.abort();
         })
         .await;
+}
+
+#[tokio::test]
+async fn desktop_owned_host_ignores_prior_generation_unsettled_stop_pointer() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().canonicalize().unwrap().join("home");
+            storage::private_dir(&home).unwrap();
+            storage::private_dir(&home.join("host/operations")).unwrap();
+            let request = uuid::Uuid::new_v4().to_string();
+            let stale_stop = json!({
+                "version": VERSION,
+                "requestId": request,
+                "hostId": uuid::Uuid::new_v4().to_string(),
+                "generation": uuid::Uuid::new_v4().to_string(),
+                "strategy": "cancel",
+                "state": "settlementIncomplete",
+                "projects": []
+            });
+            storage::write(&home.join("host/stop.json"), &stale_stop).unwrap();
+            storage::write(
+                &wire::operation_path(&home, &request),
+                &Operation {
+                    digest: "fixture".into(),
+                    receipt: stale_stop.clone(),
+                    evidence: Value::Null,
+                },
+            )
+            .unwrap();
+
+            let (read_end, _write_end) = std::os::unix::net::UnixStream::pair().unwrap();
+            let raw_fd = std::os::fd::IntoRawFd::into_raw_fd(read_end);
+            assert_eq!(unsafe { libc::fcntl(raw_fd, libc::F_SETFD, 0) }, 0);
+            let lifetime =
+                unsafe { areal_local_service::gui_owner::OwnerLifetime::from_inherited_fd(raw_fd) }
+                    .unwrap();
+            let owner = DesktopOwner {
+                app_run_id: uuid::Uuid::new_v4(),
+                generation: uuid::Uuid::new_v4(),
+                lifetime,
+                ready: Cell::new(false),
+                shutdown: Notify::new(),
+            };
+            let bin = std::env::current_exe()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_path_buf();
+            let workspace = root.path().join("workspace");
+            std::fs::create_dir(&workspace).unwrap();
+            let registration = ProjectRegistration {
+                project_id: "new-project".into(),
+                workspace: workspace.canonicalize().unwrap(),
+                data_dir: home.join("new-data"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+
+            let home_for_run = home.clone();
+            let task = tokio::task::spawn_local(async move {
+                let mut run = Box::pin(run_local_mode_inner(
+                    RunOptions {
+                        home: home_for_run,
+                        bin_dir: bin,
+                    },
+                    false,
+                    false,
+                    Some(&owner),
+                ));
+                tokio::select! {
+                    biased;
+                    _ = owner.lifetime.closed() => {
+                        if owner.ready.get() {
+                            owner.shutdown.notify_one();
+                            run.await
+                        } else {
+                            Ok(HostExit::Stopped)
+                        }
+                    }
+                    result = &mut run => result,
+                }
+            });
+            let client = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Ok(client) = Client::connect_at(home.clone()).await {
+                        return client;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+
+            // 桌面强绑定新代 Host 必须正常开放准入，不被上一代的 settlementIncomplete 锁死。
+            let status = client.status().await.unwrap();
+            assert!(!status.stop_intent);
+            client
+                .register(&uuid::Uuid::new_v4().to_string(), registration)
+                .await
+                .unwrap();
+            // 历史停止回执仍在 host/operations/ 中保留可读。
+            let observed = client.operation(&request).await.unwrap().unwrap();
+            assert_eq!(observed["requestId"], request);
+
+            task.abort();
+            let _ = task.await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_owned_host_clears_stale_discovery_and_exits_past_prior_generation_stop_targets() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().canonicalize().unwrap().join("home");
+            for sub in ["host/operations", "host/projects"] {
+                storage::private_dir(&home.join(sub)).unwrap();
+            }
+            let host_id = uuid::Uuid::new_v4().to_string();
+            storage::write(&home.join("host/identity.json"), &host_id).unwrap();
+            // 模拟上代 Host 被 SIGKILL 遗留的旧 host.json（不同 pid 与 generation）。
+            let stale_generation = uuid::Uuid::new_v4().to_string();
+            storage::write(
+                &home.join("host/host.json"),
+                &json!({
+                    "version": VERSION,
+                    "hostId": host_id,
+                    "generation": stale_generation,
+                    "socketPath": storage::control_socket(&home.join("host")).unwrap(),
+                    "authFile": home.join("host/auth.json"),
+                    "pid": 1,
+                    "executableVersion": "0.1.0"
+                }),
+            )
+            .unwrap();
+
+            let workspace = root.path().join("workspace");
+            std::fs::create_dir(&workspace).unwrap();
+            let registration = ProjectRegistration {
+                project_id: "project-1".into(),
+                workspace: workspace.canonicalize().unwrap(),
+                data_dir: home.join("project-1-data"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+            storage::private_dir(&registration.data_dir).unwrap();
+            storage::write(&home.join("host/projects/project-1.json"), &registration).unwrap();
+
+            let instance = Host::service_id(&registration);
+            let service_dir = storage::registry(&home, &instance).unwrap();
+            storage::private_dir(&service_dir).unwrap();
+            let service_generation = uuid::Uuid::new_v4().to_string();
+            let stopped_service: Service = serde_json::from_value(json!({
+                "protocolVersion": 1,
+                "serviceId": instance,
+                "generation": service_generation,
+                "workspace": registration.workspace,
+                "dataDir": registration.data_dir,
+                "configFingerprint": "fixture",
+                "owner": { "kind": "host", "hostId": host_id, "generation": stale_generation },
+                "endpoint": "ws://127.0.0.1:1/",
+                "webUrl": "",
+                "authFile": service_dir.join("auth.json"),
+                "logFile": service_dir.join("host.log"),
+                "hostPid": 1,
+                "corePid": 1,
+                "state": "stopped"
+            }))
+            .unwrap();
+            storage::write(&service_dir.join("service.json"), &stopped_service).unwrap();
+
+            let prior_stop_request = uuid::Uuid::new_v4().to_string();
+            let prior_stop = json!({
+                "version": VERSION,
+                "requestId": prior_stop_request,
+                "hostId": host_id,
+                "generation": stale_generation,
+                "strategy": "cancel",
+                "state": "settlementIncomplete",
+                "projects": [{
+                    "projectId": "project-1",
+                    "serviceId": instance,
+                    "serviceGeneration": service_generation,
+                    "requestId": uuid::Uuid::new_v4().to_string(),
+                    "dispatch": "started",
+                    "receipt": {
+                        "version": VERSION,
+                        "state": "settlementIncomplete"
+                    }
+                }]
+            });
+            storage::write(
+                &wire::operation_path(&home, &prior_stop_request),
+                &Operation {
+                    digest: "fixture".into(),
+                    receipt: prior_stop,
+                    evidence: Value::Null,
+                },
+            )
+            .unwrap();
+
+            let (read_end, write_end) = std::os::unix::net::UnixStream::pair().unwrap();
+            let raw_fd = std::os::fd::IntoRawFd::into_raw_fd(read_end);
+            assert_eq!(unsafe { libc::fcntl(raw_fd, libc::F_SETFD, 0) }, 0);
+            let lifetime =
+                unsafe { areal_local_service::gui_owner::OwnerLifetime::from_inherited_fd(raw_fd) }
+                    .unwrap();
+            let expected_generation = uuid::Uuid::new_v4();
+            let owner = DesktopOwner {
+                app_run_id: uuid::Uuid::new_v4(),
+                generation: expected_generation,
+                lifetime,
+                ready: Cell::new(false),
+                shutdown: Notify::new(),
+            };
+            let bin = std::env::current_exe()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_path_buf();
+            let home_for_run = home.clone();
+            let task = tokio::task::spawn_local(async move {
+                let mut run = Box::pin(run_local_mode_inner(
+                    RunOptions {
+                        home: home_for_run,
+                        bin_dir: bin,
+                    },
+                    false,
+                    false,
+                    Some(&owner),
+                ));
+                tokio::select! {
+                    biased;
+                    _ = owner.lifetime.closed() => {
+                        if owner.ready.get() {
+                            owner.shutdown.notify_one();
+                            run.await
+                        } else {
+                            Ok(HostExit::Stopped)
+                        }
+                    }
+                    result = &mut run => result,
+                }
+            });
+            let client = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    match Client::connect_at(home.clone()).await {
+                        Ok(client) => return client,
+                        Err(err) => {
+                            let text = format!("{err:#}");
+                            assert!(
+                                !text.contains("identity changed"),
+                                "stale host.json must be cleared before binding socket: {text}"
+                            );
+                        }
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                client.status().await.unwrap().generation,
+                expected_generation.to_string()
+            );
+
+            // 关闭桌面 owner 写端后，stop_after_owner_exit 必须能越过已停止的上代目标干净退出，且不篡改历史回执。
+            drop(client);
+            drop(write_end);
+            let exit = tokio::time::timeout(Duration::from_secs(10), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(matches!(exit, HostExit::Stopped));
+            let historical = crate::operation_offline(&home, &prior_stop_request)
+                .unwrap()
+                .unwrap();
+            assert_eq!(historical["state"], "settlementIncomplete");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    let registration = host.slots.borrow()["project"].registration.clone();
+    storage::private_dir(&registration.data_dir).unwrap();
+    let instance = Host::service_id(&registration);
+    let directory = storage::registry(&host.home, &instance).unwrap();
+    storage::private_dir(&directory).unwrap();
+    let service_generation = uuid::Uuid::new_v4().to_string();
+    let service: Service = serde_json::from_value(json!({
+        "protocolVersion": 1, "serviceId": instance, "generation": service_generation,
+        "workspace": registration.workspace, "dataDir": registration.data_dir,
+        "configFingerprint": "fixture", "owner": host.owner(),
+        "endpoint": "ws://127.0.0.1:1/", "webUrl": "",
+        "authFile": directory.join("auth.json"), "logFile": directory.join("host.log"),
+        "hostPid": 1, "corePid": 1, "state": "stopped"
+    }))
+    .unwrap();
+    storage::write(&directory.join("service.json"), &service).unwrap();
+
+    // 同代 Host 停止未结算目标：禁止新停止（activating=false），但允许已停止服务启动后继（activating=true）。
+    let same_gen_req = uuid::Uuid::new_v4().to_string();
+    storage::write(
+        &wire::operation_path(&host.home, &same_gen_req),
+        &Operation {
+            digest: "fixture-same-gen".into(),
+            receipt: json!({
+                "version": VERSION,
+                "requestId": same_gen_req,
+                "hostId": host.identity.host_id,
+                "generation": host.identity.generation,
+                "strategy": "cancel",
+                "state": "settlementIncomplete",
+                "projects": [{
+                    "projectId": "project",
+                    "serviceId": instance,
+                    "serviceGeneration": service_generation,
+                    "requestId": uuid::Uuid::new_v4().to_string(),
+                    "dispatch": "started",
+                    "receipt": { "version": VERSION, "state": "settlementIncomplete" }
+                }]
+            }),
+            evidence: Value::Null,
+        },
+    )
+    .unwrap();
+    let err = host
+        .check_pending("project", "next-stop", false)
+        .await
+        .unwrap_err();
+    assert!(format!("{err:#}").contains(&same_gen_req));
+    host.check_pending("project", "next-activate", true)
+        .await
+        .expect("stopped target from earlier host stop must allow successor activation");
 }

@@ -22,19 +22,6 @@ pub struct ServiceInstallation {
     descriptor_digest: String,
 }
 impl ServiceInstallation {
-    pub(crate) fn snapshot_entry(home: &Path) -> Result<Option<PathBuf>> {
-        let Some(record) = storage::read_optional::<Self>(&home.join("host/service-install.json"))?
-        else {
-            return Ok(None);
-        };
-        ensure!(record.home == home, "service home mismatch");
-        record.verify_descriptor()?;
-        ensure!(
-            storage::digest(record.contents()?.as_bytes()) == record.descriptor_digest,
-            "invalid service entry"
-        );
-        Ok(Some(record.executable.canonicalize()?))
-    }
     pub fn status(home: &Path) -> Result<serde_json::Value> {
         let Some(installation) =
             storage::read_optional::<Self>(&home.join("host/service-install.json"))?
@@ -59,14 +46,9 @@ impl ServiceInstallation {
                 .unwrap_or_else(|| user_home.join(".config"))
                 .join("systemd/user")
         };
-        let mut executable = std::env::current_exe()
+        let executable = std::env::current_exe()
             .context("resolve service executable")?
             .canonicalize()?;
-        if crate::handoff::snapshot::app_of(&executable).is_some() {
-            let home = storage::prepare_host_home(&home)?;
-            storage::private_dir(&home.join("host"))?;
-            executable = crate::handoff::snapshot::service_entry(&home, &executable)?;
-        }
         Self::at(home, &root, &executable)
     }
     pub fn at(home: PathBuf, service_directory: &Path, executable: &Path) -> Result<Self> {

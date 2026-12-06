@@ -1,3 +1,4 @@
+import { readHostSnapshot } from "./host-observation.mts";
 import { lstat, mkdir } from "node:fs/promises";
 import { relative, resolve, sep, isAbsolute } from "node:path";
 import assert from "node:assert/strict";
@@ -87,7 +88,10 @@ async function fixtureHostRequest(page, request) {
           throw new Error(`Original thread creation ${commandId}: ${result.admissionState}`);
         return result;
       }
-      const payload = method === "library.command" && sourceId ? { sourceId, ...params } : params;
+      const payload =
+        (method === "library.command" || method === "worktree.project.add") && sourceId
+          ? { sourceId, ...params }
+          : params;
       if (!write) return await client.workbench(method, payload);
       const commandId = crypto.randomUUID();
       const reply = await client.workbench(method, payload, commandId);
@@ -105,6 +109,14 @@ async function fixtureHostRequest(page, request) {
       delete globalThis.SmokeHostClient;
     }
   }, request);
+}
+
+export async function chooseFixtureProject(page) {
+  const root = await page.evaluate(() => window.arealDesktop.chooseProjectDirectory());
+  assert.ok(root, "Expected a selected project directory");
+  const { projectId } = await fixtureWorkbench(page, "worktree.project.add", { root });
+  assert.match(projectId, /^[a-f0-9]{24}$/);
+  return projectId;
 }
 
 export function libraryCommand(page, params) {
@@ -166,44 +178,22 @@ export async function until(
   throw timeoutError();
 }
 
-// 优先读取渲染器内与界面同源的 Host 读模型投影，回退到桌面壳快照。
-export function readDesktopSnapshot(page) {
-  return page.evaluate(() => {
-    const observer = globalThis[Symbol.for("areal.host.read")];
-    return typeof observer?.snapshot === "function"
-      ? observer.snapshot()
-      : window.arealDesktop.snapshot();
-  });
+export { readHostSnapshot as readDesktopSnapshot };
+
+export function callWorkbenchCommand(page, name, params = {}) {
+  return page.evaluate(
+    ({ name, params }) => globalThis[Symbol.for("areal.host.read")].call(name, params),
+    { name, params },
+  );
 }
 
 // page 会在重启 GUI 后换新，所以传取值函数而不是 page 本身。
 export function desktopBridge(currentPage) {
-  const state = () => readDesktopSnapshot(currentPage());
-  const call = async (name, params) => {
-    if (name === "library") return libraryCommand(currentPage(), params);
-    const reply = await currentPage().evaluate(
-      async ({ name, params }) => {
-        const observer = globalThis[Symbol.for("areal.host.read")];
-        if (typeof observer?.call === "function") {
-          try {
-            return { ok: true, value: await observer.call(name, params) };
-          } catch (error) {
-            return {
-              ok: false,
-              error: {
-                code: error?.code ?? "internalError",
-                message: error?.message ?? String(error),
-              },
-            };
-          }
-        }
-        return window.arealDesktop.command(name, params);
-      },
-      { name, params },
-    );
-    assert.equal(reply.ok, true, JSON.stringify(reply));
-    return reply.value;
-  };
+  const state = () => readHostSnapshot(currentPage());
+  const call = (name, params) =>
+    name === "library"
+      ? libraryCommand(currentPage(), params)
+      : callWorkbenchCommand(currentPage(), name, params);
   const untilState = (predicate, label, options) =>
     until(state, label, { ...options, accept: predicate });
   return { state, call, untilState };

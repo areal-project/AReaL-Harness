@@ -166,9 +166,15 @@ const desktopBridge = {
     return () => ipcRenderer.removeListener("areal-core:preview-event", handler);
   },
   /** @returns {Promise<unknown>} */
-  snapshot: () => invokeDesktop("areal-core:snapshot"),
-  /** @returns {Promise<unknown>} */
-  chooseProject: () => invokeDesktop("areal-core:choose-project"),
+  chooseProjectDirectory: () => invokeDesktop("areal-core:choose-project-directory"),
+  bugReport: (request) => invokeDesktop("areal-core:bug-report", request),
+  browserData: (request) => invokeDesktop("areal-core:browser-data", request),
+  exportDiagnostics: (request) => invokeDesktop("areal-core:export-diagnostics", request),
+  revealProviderKey: (request) => invokeDesktop("areal-core:reveal-provider-key", request),
+  terminalProcess: (request) => invokeDesktop("areal-core:terminal-process", request),
+  hostLifecycle: (request) => invokeDesktop("areal-core:host-lifecycle", request),
+  hostInstallation: (request) => invokeDesktop("areal-core:host-installation", request),
+  pluginArchive: (request) => invokeDesktop("areal-core:plugin-archive", request),
   /** @returns {Promise<unknown>} */
   chooseTaskDirectory: () => invokeDesktop("areal-core:choose-task-directory"),
   /** @returns {Promise<unknown>} */
@@ -178,7 +184,6 @@ const desktopBridge = {
   /** @param {unknown} url @returns {Promise<unknown>} */
   openExternal: (url) => invokeDesktop("areal-core:open-external", url),
   /** @param {unknown} name @param {unknown} params @returns {Promise<unknown>} */
-  command: (name, params) => invokeDesktop("areal-core:command", name, params),
   /** @param {unknown} id @returns {Promise<unknown>} */
   theme: (id) => invokeDesktop("areal-core:theme", id),
   /** @param {(target:NotificationTarget)=>void} listener */

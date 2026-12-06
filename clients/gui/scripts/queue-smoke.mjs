@@ -174,14 +174,7 @@ async function call(name, params) {
       async ({ name, params }) => {
         if (Array.isArray(params.bytes)) params.bytes = new Uint8Array(params.bytes);
         const observer = globalThis[Symbol.for("areal.host.read")];
-        if (observer?.call) {
-          try {
-            return { ok: true, value: await observer.call(name, params) };
-          } catch (error) {
-            return { ok: false, error: { message: error?.message ?? String(error) } };
-          }
-        }
-        return window.arealDesktop.command(name, params);
+        return observer.call(name, params);
       },
       {
         name,
@@ -190,8 +183,7 @@ async function call(name, params) {
       },
     ),
   );
-  if (!result.ok) throw Error(result.error.message);
-  return result.value;
+  return result;
 }
 async function until(predicate, label) {
   const end = Date.now() + 30000;

@@ -430,7 +430,6 @@ function startDesktop() {
       connection: snapshot.connection,
       desktopCapabilities: snapshot.desktopCapabilities,
       serviceSummary: snapshot.serviceSummary,
-      backendUpdate: snapshot.backendUpdate,
       lifecycle: snapshot.lifecycle,
       menuBar: snapshot.menuBar,
       networkPolicy: snapshot.networkPolicy,
@@ -496,9 +495,13 @@ function startDesktop() {
             await syncDesktopNetworkPolicies(startupSettings ?? {});
           }
           startupTraceMain.advance("protocol_setup");
-          require("../ipc/generated/host-ticket.cjs").registerHostTicket({
+          const { registerHostTicket } = /** @type {typeof import('../ipc/host-ticket')} */ (
+            require("../ipc/generated/host-ticket.cjs")
+          );
+          registerHostTicket({
             home: cfg.serviceOptions(app).hostHome,
             profile: app.getPath("userData"),
+            assertOwned: (client) => serviceBackend.desktopOwner.assertOwned(client),
             trusted: windowController.trusted,
           });
           if (process.platform === "darwin")
@@ -510,6 +513,8 @@ function startDesktop() {
             app,
             ...cfg.serviceOptions(app),
             applicationOwner,
+            canStartHost: bundleGuard.canStartHost,
+            showMessageBox,
             onChange: publish,
             onNotification: (notice) => {
               const window = windowController.getWindow();
@@ -527,8 +532,8 @@ function startDesktop() {
           backend = serviceBackend;
           let connectedOnce = false;
           const connectBackend = async () => {
-            // 首次打开仍检查启动依赖。只有用户选择重新连接才能解除导入的停止意图。
-            await serviceBackend.init({ automatic: connectedOnce, resumeStopped: false });
+            // 用户显式打开桌面时恢复后台，后续自动重连尊重会话内的停止意图。
+            await serviceBackend.init({ automatic: connectedOnce });
             if (serviceBackend.status.connected) {
               connectedOnce = true;
               void serviceBackend
@@ -625,7 +630,7 @@ function startDesktop() {
               app.exit(0);
               return;
             }
-            await serviceBackend.init({ automatic: false, resumeStopped: false });
+            await serviceBackend.init();
             publish();
             windowController.revealWindow({ checkBundle: false });
           };
@@ -680,7 +685,6 @@ function startDesktop() {
             showMessageBox,
             showOpenDialog,
             showSaveDialog,
-            desktopSnapshot,
             nativeState,
             getNotificationTarget: () => notificationTarget,
             consumeNotificationTarget: (id) => {
@@ -721,29 +725,9 @@ function startDesktop() {
                     },
                   },
                   {
-                    label: nativeText("backend.checkStatus"),
-                    click: () => {
-                      void serviceBackend
-                        .checkLifecycle()
-                        .catch((error) => serviceBackend.reportLifecycleError(error));
-                    },
-                  },
-                  {
                     id: "shared-host-activity",
                     label: nativeText("host.unknown"),
                     enabled: false,
-                  },
-                  {
-                    label: nativeText("host.stopMenu"),
-                    click: async () => {
-                      try {
-                        await confirmHostStop(serviceBackend, showMessageBox);
-                        hostActivityRefreshedAt = 0;
-                        refreshHostMenu();
-                      } catch (error) {
-                        serviceBackend.reportLifecycleError(error);
-                      }
-                    },
                   },
                   { type: "separator" },
                   {

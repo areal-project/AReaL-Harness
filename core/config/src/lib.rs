@@ -31,6 +31,15 @@ pub const PROXY_ENV_VARS: [&str; 8] = [
     "no_proxy",
 ];
 
+pub fn valid_soft_context_budget(
+    trigger: usize,
+    target: usize,
+    input_limit: Option<usize>,
+) -> bool {
+    trigger == 0
+        || (target > 0 && target < trigger && input_limit.is_none_or(|limit| trigger < limit))
+}
+
 /// Additional certificate roots for trusted network clients.
 pub const TLS_ENV_VARS: [&str; 6] = [
     "SSL_CERT_FILE",
@@ -118,6 +127,14 @@ pub enum PermissionMode {
     Yolo,
     #[serde(rename = "ASK_PERMISSIONS", alias = "ask_permissions")]
     AskPermissions,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionReviewFailurePolicy {
+    #[default]
+    Ask,
+    Deny,
 }
 
 /// 分析职责与执行权限分开；继承模式只由可信部署显式选择。
@@ -290,6 +307,8 @@ pub struct SelectedModelConfig {
     pub responses_websocket: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub responses_prompt_cache: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub chat_prompt_cache: bool,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
     pub top_k: Option<i64>,
@@ -407,10 +426,14 @@ pub struct ResolvedCoreConfig {
     pub max_tool_buffer_bytes: usize,
     pub context_window_bytes: usize,
     pub context_compaction_enabled: bool,
+    pub permission_review_model: Option<models::ModelRef>,
+    pub permission_review_failure_policy: PermissionReviewFailurePolicy,
     pub context_auto_compaction: bool,
     pub context_recent_tokens: usize,
     pub context_window_tokens: usize,
     pub context_target_tokens: usize,
+    pub context_soft_trigger_tokens: usize,
+    pub context_soft_target_tokens: usize,
     pub context_output_reserve_tokens: usize,
     pub context_recent_bytes: usize,
     pub context_observation_tokens: usize,
@@ -478,10 +501,16 @@ impl ResolvedCoreConfig {
                 "max_completion_retries": self.max_completion_retries, "watchdog_disable": self.watchdog_disable },
             "logging": { "filter": self.log_filter },
         });
+        result["model"]["chat_prompt_cache"] = self.model.chat_prompt_cache.into();
+        result["permission_review"] = serde_json::json!({"model":self.permission_review_model,"failure_policy":self.permission_review_failure_policy});
         result["network"]["model_request_timeout_seconds"] =
             serde_json::json!(self.model_request_timeout_seconds);
         result["limits"]["model_request_timeout_seconds"] =
             serde_json::json!(self.model_request_timeout_seconds);
+        result["context"]["soft_trigger_tokens"] = self.context_soft_trigger_tokens.into();
+        result["context"]["soft_target_tokens"] = self.context_soft_target_tokens.into();
+        result["limits"]["context_soft_trigger_tokens"] = self.context_soft_trigger_tokens.into();
+        result["limits"]["context_soft_target_tokens"] = self.context_soft_target_tokens.into();
         result["context"]["reference_tokens"] = serde_json::json!(self.context_reference_tokens);
         result["limits"]["context_reference_tokens"] =
             serde_json::json!(self.context_reference_tokens);

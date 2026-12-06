@@ -4,11 +4,66 @@ const { test } = require("node:test");
 const { resolve, join } = require("node:path");
 const { mkdtempSync, writeFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { spawnSync } = require("node:child_process");
-const {
-  commandDefinitions,
-  validateCommandResponse,
-} = require("../packages/workbench/client/desktop-contract.cjs");
+const { execFileSync, spawnSync } = require("node:child_process");
+// 暂存快照只有源码和已安装的依赖，在快照中构建本次待验证的解码器。
+const { createRequire } = require("node:module");
+const gui = resolve(__dirname, "..");
+const workbenchRequire = createRequire(join(gui, "packages/workbench/package.json"));
+execFileSync(
+  process.execPath,
+  [join(gui, "node_modules/vite-plus/bin/vp"), "run", "workbench-build"],
+  {
+    cwd: gui,
+  },
+);
+const { commandDefinitions, validateCommandResponse } = workbenchRequire(
+  "@areal/workbench/desktop-contract",
+);
+
+test("retired shell operations reject generic IPC and validate their named requests", () => {
+  const { readCommandInvocation } = workbenchRequire("@areal/workbench/desktop-contract");
+  const { readShellRequest, validateShellResponse } = workbenchRequire(
+    "@areal/workbench/shell-ipc",
+  );
+  for (const [name, shell, request] of [
+    ["serviceLifecycle", "hostLifecycle", { operation: "check" }],
+    ["hostInstallation", "hostInstallation", { operation: "status" }],
+    ["bugReport", "bugReport", { operation: "list" }],
+    ["browserData", "browserData", { operation: "status" }],
+    ["exportDiagnostics", "exportDiagnostics", {}],
+    ["manage", "pluginArchive", { operation: "pluginArchivePick", projectId: "project" }],
+    [
+      "manage",
+      "pluginArchive",
+      {
+        operation: "pluginArchiveImport",
+        projectId: "project",
+        selectionToken: "token",
+        expectedRevision: 1,
+        requestId: "original",
+      },
+    ],
+    [
+      "providers",
+      "revealProviderKey",
+      { operation: "revealKey", id: "provider", expectedRevision: "revision" },
+    ],
+  ]) {
+    assert.throws(() => readCommandInvocation(name, request, { serviceOnly: false }));
+    assert.deepEqual(readShellRequest(shell, request), request);
+    assert.throws(() => validateShellResponse(shell, request, {}));
+  }
+  for (const operation of ["recover", "stop", "update"])
+    assert.throws(() => readShellRequest("hostLifecycle", { operation }));
+  assert.throws(() =>
+    readShellRequest("pluginArchive", {
+      operation: "pluginArchiveImport",
+      projectId: "project",
+      expectedRevision: 1,
+      path: "/unauthorized",
+    }),
+  );
+});
 
 const cases = [
   [
@@ -97,7 +152,7 @@ const cases = [
     {
       projectId: "project",
       profile: { id: "profile", revision: "1" },
-      skill: { id: "skill", revision: "1", name: "Creator", description: "" },
+      skill: { id: "openai-skill-creator", revision: "1", name: "Creator", description: "" },
       provenance: { upstream: "source", revision: "1", contentDigest: "a".repeat(64) },
     },
     { projectId: "project" },
@@ -128,7 +183,6 @@ const cases = [
     },
     {
       projects: [],
-      backendUpdate: { state: "pending", kind: "busy", hostManaged: true, targetDigest: "build" },
       library: {
         projects: {},
         threads: {},
@@ -283,22 +337,12 @@ const cases = [
 
 test("command response type examples agree with runtime rejection", () => {
   for (const [name, params, valid, invalid] of cases) {
-    assert.equal(validateCommandResponse(name, params, valid), undefined, name);
-    assert.throws(() => validateCommandResponse(name, params, invalid), undefined, name);
-  }
-});
-
-test("the desktop handoff ownership flag is optional and strictly boolean", () => {
-  const [, request, snapshot] = cases.find(([name]) => name === "configure");
-  for (const hostManaged of [undefined, false, true, "true", null]) {
-    const validate = () =>
-      validateCommandResponse("configure", request, {
-        ...snapshot,
-        backendUpdate: { state: "pending", kind: "busy", hostManaged },
-      });
-    if (hostManaged === undefined || typeof hostManaged === "boolean")
-      assert.doesNotThrow(validate);
-    else assert.throws(validate);
+    const validate =
+      name === "serviceStatus"
+        ? workbenchRequire("@areal/workbench/desktop-contract/desktop-control").validateResponse
+        : validateCommandResponse;
+    assert.equal(validate(name, params, valid), undefined, name);
+    assert.throws(() => validate(name, params, invalid), undefined, name);
   }
 });
 
@@ -309,6 +353,7 @@ test("the contract accepts typed examples and rejects invalid requests and respo
     `const invalidResponse${index}: CommandResponse<'${name}', typeof request${index}> = ${JSON.stringify(invalid)};`,
   ]);
   const invalidRequests = [
+    `const namedShellOnly: CommandName = "bugReport";`,
     `const badCreator: CommandParams<'prepareCreator'> = {projectId:'p',profile:{id:'id',revision:1}};`,
     `const badContinue: CommandParams<'continue'> = {projectId:'p',threadId:'t'};`,
     `const badFork: CommandParams<'fork'> = {projectId:'p',sourceThreadId:'t',workspaceMode:'sharedCurrent',anchor:{turnId:'turn',boundary:'middle'}};`,
@@ -322,7 +367,7 @@ test("the contract accepts typed examples and rejects invalid requests and respo
     (name) =>
       `const unsupported_${name}: CommandResponse<'${name}'> = ${name === "cloudSession" ? "null" : "{opaque:true}"};`,
   );
-  const source = `import type { CommandName, CommandParams, CommandResponse } from ${JSON.stringify(resolve("packages/workbench/client/desktop-contract.cjs"))};\n${rows.join("\n")}\n${invalidRequests.join("\n")}\nconst known: CommandName = 'fork';\n${unsupportedResponses.join("\n")}\n`;
+  const source = `import type { CommandName, CommandParams, CommandResponse } from ${JSON.stringify(resolve("packages/workbench/client/desktop-contract.js"))};\n${rows.join("\n")}\n${invalidRequests.join("\n")}\nconst known: CommandName = 'fork';\n${unsupportedResponses.join("\n")}\n`;
   try {
     writeFileSync(filename, source);
     const config = join(directory, "tsconfig.json");
@@ -411,9 +456,15 @@ test("the shared preload bridge leaves unvalidated invoke and event responses un
       fixture,
       `import type {DesktopBridge} from ${JSON.stringify(resolve("packages/workbench/client/desktop-contract.js"))};
 declare const bridge: DesktopBridge;
-const opaque: unknown = await bridge.command('send', {});
-const unsafe: string = await bridge.command('send', {});
+const opaque: unknown = await bridge.nativeState();
+const unsafe: string = await bridge.nativeState();
 bridge.onNativeState(value => { const unchecked: {serviceSummary:unknown} = value; });
+await bridge.bugReport({operation:"read"});
+await bridge.pluginArchive({operation:"pluginArchiveImport", projectId:"p", path:"raw",expectedRevision:1});
+await bridge.revealProviderKey({operation:"revealKey",id:"p",expectedRevision:"rev"});
+await bridge.nativeState();
+await bridge.snapshot();
+await bridge.command("send", {});
 `,
     );
     writeFileSync(
@@ -442,14 +493,16 @@ bridge.onNativeState(value => { const unchecked: {serviceSummary:unknown} = valu
         assert.ok(match, line);
         return Number(match[1]);
       });
-    assert.deepEqual(lines, [4, 5], result.stdout);
+    assert.match(result.stdout, /fixture\.mts\(10,\d+\): error TS2339/);
+    assert.match(result.stdout, /fixture\.mts\(11,\d+\): error TS2339/);
+    assert.deepEqual(lines, [4, 5, 6, 7, 10, 11], result.stdout);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
 test("only resetStorage accepts a caller-supplied provider command ID", () => {
-  const { readCommandInvocation } = require("../packages/workbench/client/desktop-contract.cjs");
+  const { readCommandInvocation } = workbenchRequire("@areal/workbench/desktop-contract");
   const reset = { operation: "resetStorage", expectedRevision: "revision-A" };
   const commandId = "df150392-1a00-46eb-98db-646ed7b704ad";
   assert.doesNotThrow(() => validateCommandResponse("providers", reset, { storageReset: true }));
@@ -470,10 +523,9 @@ test("only resetStorage accepts a caller-supplied provider command ID", () => {
 });
 
 test("execution trace reads cross the real desktop request validator as read operations", () => {
-  const {
-    readCommandInvocation,
-    commandSemantics,
-  } = require("../packages/workbench/client/desktop-contract.cjs");
+  const { readCommandInvocation, commandSemantics } = workbenchRequire(
+    "@areal/workbench/desktop-contract",
+  );
   for (const request of [
     { operation: "executionTrace", projectId: "project", threadId: "parent" },
     {

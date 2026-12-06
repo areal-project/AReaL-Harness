@@ -151,15 +151,8 @@ export function HooksSettings({
   const apply = () =>
     run(async () => {
       if (connected) {
-        const result = await action("stopService", {});
-        if ("canceled" in result) {
-          setNotice({ id: "settings.hooksSettings.restartCancelledYourConfigurationIsSaved" });
-          return;
-        }
-        if (!result.stopped)
-          throw new UiMessageError({
-            id: "settings.hooksSettings.theBackendHasNotStoppedConfigurationHas",
-          });
+        await action("serviceLifecycle", { operation: "relaunch" });
+        return;
       }
       await onConnect();
       await state.refresh();
