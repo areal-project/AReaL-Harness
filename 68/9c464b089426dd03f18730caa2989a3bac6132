@@ -1,0 +1,201 @@
+core/host/src/server_tests.rs
+  s_bfbca700033fe0::t_5aa4ae3fc196f2 512-536
+clients/gui/app/src/core/service-client.cjs
+  s_009586159267a2::t_405762663be224 532,536-538,549-551,554-555,704-708,711,716-719,721-725,852,871,900-905,911,962
+  s_009586159267a2::t_afac5ec0af3137 765-769,869-870
+  s_bfbca700033fe0::t_7694be81790bb1 463-465,715
+  s_009586159267a2::t_0800f5c651183c 481-484
+  s_bfbca700033fe0::t_e7c5ac885b2c87 470-476
+  s_bfbca700033fe0::t_569bb3ff79932c 462
+  s_bfbca700033fe0::t_09907eec0801c9 466-469
+  s_bfbca700033fe0::t_8f41b910c6e4c1 477-478
+  s_009586159267a2::t_7639cc3232aa40 480
+  s_009586159267a2::t_210314d2833c71 485-487
+clients/gui/packages/client/src/node/host-client.ts
+  s_e17e5f904ea949::t_3958c430bf4ef0 341-343
+  s_e17e5f904ea949::t_3c551eeace5a1d 91,138-142,327,333
+  s_e17e5f904ea949::t_8a03112c16e9e0 340
+clients/gui/scripts/signed-handoff.test.cjs
+  s_009586159267a2::t_37ffcb39be471a 545
+  s_bfbca700033fe0::t_03ea51b4b8412a 494,497-498,504-509
+  s_bfbca700033fe0::t_e7c5ac885b2c87 390,467,512-516,518-523
+  s_009586159267a2::t_bd82852fdbb257 537-544
+  s_bfbca700033fe0::t_7694be81790bb1 391,503,510-511,524-528
+  s_bfbca700033fe0::t_4d96ffb9819119 517
+  s_bfbca700033fe0::t_a30135f4d76f55 387-389
+  s_bfbca700033fe0::t_6b327f614918db 392-394,464-466
+  s_bfbca700033fe0::t_21a992b6fa72c5 468-470,491-493
+  s_bfbca700033fe0::t_4afe285752bbf0 495-496
+  s_bfbca700033fe0::t_43f1bafa1a1d22 499-502
+  s_009586159267a2::t_7e26d8bc1a51d9 546-547
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_009586159267a2::t_117721367e5fee 2916,2941-2944
+  s_e17e5f904ea949::t_086b62b51a440a 1735-1744,2478-2480,2483-2485,2487,2489-2505,2508-2519,2521-2523,2530-2546,2552-2556,2558-2569
+  s_5955b15a93e981::t_181deb0451fd6c 2810,2812,2831-2841,2843,2854-2869,2872-2874
+  s_5955b15a93e981::t_15bb4736799aff 2870-2871
+  s_5955b15a93e981::t_242a633490c848 2875-2878
+  s_9b888a15489c11::t_8c9146c23fc16e 2849-2853
+  s_009586159267a2::t_0800f5c651183c 2883,2898,2911-2915,2917-2918,2920,2929-2940
+  s_009586159267a2::t_bd82852fdbb257 2572
+  s_e17e5f904ea949::t_3958c430bf4ef0 2525-2526,2548-2551
+  s_bfbca700033fe0::t_e7c5ac885b2c87 2813-2821,2823,2827-2830,2845-2848,2925-2928
+  s_e17e5f904ea949::t_417d539925fab9 1647,1687,1698,1703,1706,1711,1722,1728,1734,1745-1751,1776,2488,2570-2571
+  s_e17e5f904ea949::t_6e22816d8063e5 7,2481,2486,2506-2507,2520,2524,2528-2529,2547
+  s_bfbca700033fe0::t_44462fcb609a8c 2811,2822,2824-2826,2842,2844,2879-2880,2923-2924
+  s_e17e5f904ea949::t_9f8b385b1c0f48 2482
+  s_e17e5f904ea949::t_d20ea4a01bf355 2527
+  s_e17e5f904ea949::t_7abfff14aa96a9 2557
+core/host/src/client.rs
+  s_9b888a15489c11::t_d6232e6eb028f9 178-183
+core/host/src/handoff/store.rs
+  s_009586159267a2::t_37ffcb39be471a 78,92,274-276,284-293
+  s_009586159267a2::t_bf3b8fc661baba 75-77
+  s_009586159267a2::t_65da2608a64cf0 79-81,89-91
+  s_009586159267a2::t_a408efbf9961f8 93-94
+  s_009586159267a2::t_63f0aa47906ad3 271-273
+  s_009586159267a2::t_fc7573d9eb9487 277-279,281-283
+core/host/src/handoff/unattended.rs
+  s_bfbca700033fe0::t_4b51c547bcb365 23-24,26,28-30
+  s_bfbca700033fe0::t_69fd4ef06e6ea7 25,27,58,64,279-313,376
+core/host/src/handoff.rs
+  s_9b888a15489c11::t_71566bdf1ddfef 153,164,169,172,178,183,260,262,264,308,353-385,387-400,639-640,672,898-899,905-906,908,910-919,1012,1127,1130
+  s_009586159267a2::t_37ffcb39be471a 849-858,1218
+  s_bfbca700033fe0::t_4b51c547bcb365 156,160,263,642,664,675,720,724-758,817-821,843-844,860-885,892-895,1004,1136-1151,1209-1211,1213-1217
+  s_9b888a15489c11::t_4c3040baeb2f26 150-152
+  s_bfbca700033fe0::t_d817038732037f 157-159
+  s_9b888a15489c11::t_729fc9c3bf6b95 165-168
+  s_9b888a15489c11::t_146cffd6042f9b 170-171
+  s_9b888a15489c11::t_7add3b8cd107bc 173-177
+  s_9b888a15489c11::t_7074fe3847ee32 179-182
+  s_9b888a15489c11::t_88cb76ac4e8045 257-259
+  s_9b888a15489c11::t_bab9ad6e36e8fe 261
+  s_9b888a15489c11::t_d524d57a3e4445 305-307
+  s_9b888a15489c11::t_4edc72e3699823 386
+  s_9b888a15489c11::t_4898df655b365f 636-638
+  s_bfbca700033fe0::t_f9a998fc269e47 643-645,661-663
+  s_bfbca700033fe0::t_f3ace974b2cb0b 676-678,717-719
+  s_bfbca700033fe0::t_957146e8fe0892 721-723
+  s_9b888a15489c11::t_42f3667ccf493f 909
+  s_bfbca700033fe0::t_46e163bdc3252f 1003
+  s_9b888a15489c11::t_0df605c30b6374 1013-1015
+  s_9b888a15489c11::t_10d3cf7449909e 1124-1126
+  s_9b888a15489c11::t_ccc7f3bc10a87c 1128-1129
+  s_9b888a15489c11::t_d782b517f39fa2 1131
+clients/gui/packages/client/src/websocket.ts
+  s_e17e5f904ea949::t_c09b9ffbcdcd61 52,80-81,169,223-225,370
+  s_e17e5f904ea949::t_a4f35c847720d0 77,84-86,209,212-217,219,226-227
+core/host/src/migration/prior_boot.rs
+  s_bfbca700033fe0::t_4b51c547bcb365 632-725
+  s_bfbca700033fe0::t_a9060e95fbe432 573-631,726-729
+clients/gui/packages/client/src/index.ts
+  s_e17e5f904ea949::t_3c551eeace5a1d 374,441-442
+clients/gui/scripts/host-handoff-contract.test.cjs
+  s_5955b15a93e981::t_81e27a391c341c 209-213,251-254
+  s_9b888a15489c11::t_e3611fdc9a2654 26-36,38-41,140-143,151-154,156-201,208,214-246,256
+  s_5955b15a93e981::t_181deb0451fd6c 150,155,202-207,247-250,255
+  s_9b888a15489c11::t_e092075946ce1c 37
+  s_5955b15a93e981::t_fdfc5d3012f5af 257-258
+clients/gui/app/src/core/native-host-transport.ts
+  s_e17e5f904ea949::t_086b62b51a440a 97-98
+  s_e17e5f904ea949::t_8a03112c16e9e0 167-170,176-180
+  s_e17e5f904ea949::t_3c551eeace5a1d 15-20,37-41,49,51-54,93-96,99,101,154,314
+  s_e17e5f904ea949::t_e0803204d91632 171-175
+core/host/src/handoff/tests.rs
+  s_bfbca700033fe0::t_5aa4ae3fc196f2 264-286,288-360
+  s_bfbca700033fe0::t_c8ba5ee2edfabc 263,287
+clients/gui/packages/client/src/node/desktop-upgrade.ts
+  s_9b888a15489c11::t_f68bb90f7ab9c6 15-23,26-29,44,239-240,278-279,310,312-316,318-329,335
+  s_5955b15a93e981::t_6c6c525333cb9f 291-300
+  s_9b888a15489c11::t_2633ea9a70a829 11-14
+  s_009586159267a2::t_405762663be224 10,24-25
+  s_bfbca700033fe0::t_e7c5ac885b2c87 311,317
+  s_009586159267a2::t_e9fdafd1107d6d 9,30-43,231-232,234-238,241-277,280-290,301-309,330-334,336-338,340-352
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "689c464b089426dd03f18730caa2989a3bac6132",
+  "prompts": {},
+  "sessions": {
+    "s_009586159267a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2492d-a881-70c0-99ad-315b33e4ebfb",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_5955b15a93e981": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24925-6cc2-74a0-8bcb-583a74c1b715",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_9b888a15489c11": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2491a-e41b-76c3-a9c1-7c01156b5b73",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_bfbca700033fe0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24911-1d60-7fa0-87c9-5a6026bf5a4b",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_e17e5f904ea949": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24935-4a8e-72b2-913d-a51200bd1cce",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03ea51b4b8412a": 1,
+    "t_0800f5c651183c": 1,
+    "t_086b62b51a440a": 1,
+    "t_0ef4ed524edd92": 1,
+    "t_117721367e5fee": 1,
+    "t_15bb4736799aff": 1,
+    "t_181deb0451fd6c": 1,
+    "t_242a633490c848": 1,
+    "t_2633ea9a70a829": 1,
+    "t_37ffcb39be471a": 1,
+    "t_3958c430bf4ef0": 1,
+    "t_3c551eeace5a1d": 1,
+    "t_405762663be224": 1,
+    "t_417d539925fab9": 1,
+    "t_44462fcb609a8c": 1,
+    "t_4b51c547bcb365": 1,
+    "t_4d96ffb9819119": 1,
+    "t_5aa4ae3fc196f2": 1,
+    "t_5dc02999236dea": 1,
+    "t_6c6c525333cb9f": 1,
+    "t_6e22816d8063e5": 1,
+    "t_71566bdf1ddfef": 1,
+    "t_7694be81790bb1": 1,
+    "t_81e27a391c341c": 1,
+    "t_8a03112c16e9e0": 1,
+    "t_8c9146c23fc16e": 1,
+    "t_a4f35c847720d0": 1,
+    "t_afac5ec0af3137": 1,
+    "t_bb8636eac97230": 1,
+    "t_bd82852fdbb257": 1,
+    "t_c09b9ffbcdcd61": 1,
+    "t_c348c70a1186c3": 1,
+    "t_d6232e6eb028f9": 1,
+    "t_e0803204d91632": 1,
+    "t_e092075946ce1c": 1,
+    "t_e3611fdc9a2654": 1,
+    "t_e7c5ac885b2c87": 1,
+    "t_f68bb90f7ab9c6": 1
+  }
+}
