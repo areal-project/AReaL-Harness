@@ -954,3 +954,42 @@ test("forceQuit only exits during an active quit attempt and is rejected when id
   assert.deepEqual(activeFix.exited, [0]);
   validateShellResponse("hostLifecycle", { operation: "forceQuit" }, res);
 });
+
+test("application quit offers force-quit fallback when graceful drain returns settlementIncomplete", async () => {
+  setNativeLocale("zh-CN");
+  const incompleteError = () =>
+    Object.assign(new Error("stop incomplete"), {
+      code: "LIFECYCLE_INCOMPLETE",
+      operation: { phase: "settlementIncomplete" },
+    });
+
+  const keepOpen = quitFixture({
+    alive: false,
+    immediateReady: true,
+    assertIdleBeforeDialog: false,
+    dialogResponses: [0],
+    confirmHostQuit: async () => {
+      throw incompleteError();
+    },
+  });
+  await assert.rejects(() => keepOpen.coordinator.requestQuit("application"), {
+    code: "LIFECYCLE_INCOMPLETE",
+  });
+  assert.equal(keepOpen.dialogs.length, 1);
+  assert.equal(keepOpen.dialogs[0].message, "后台仍有资源未完成停止，要强制退出应用吗？");
+  assert.equal(keepOpen.counts().completeQuitCalls.length, 0);
+
+  const forced = quitFixture({
+    alive: false,
+    immediateReady: true,
+    assertIdleBeforeDialog: false,
+    dialogResponses: [1],
+    confirmHostQuit: async () => {
+      throw incompleteError();
+    },
+  });
+  const result = await forced.coordinator.requestQuit("application");
+  assert.equal(forced.dialogs.length, 1);
+  assert.deepEqual(result, { stopped: true, quitting: true });
+  assert.equal(forced.counts().completeQuitCalls.length, 1);
+});

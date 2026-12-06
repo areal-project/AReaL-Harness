@@ -741,7 +741,10 @@ impl Store {
         if let Some(data) = &mut record.thread.desktop {
             for process in &mut data.processes {
                 if !process.cleanup_confirmed {
+                    // 旧代 Runtime 租约已在本代取得 owner.lock 前结束；保留 state/error 供历史审计，
+                    // 但结算 cleanup_confirmed，避免不可控的旧代僵尸记录永久卡死 drain/⌘Q 与归档。
                     process.state = "unknown".into();
+                    process.cleanup_confirmed = true;
                     process.error =
                         Some("Core restarted; old Runtime resources cannot be recovered".into());
                     repaired = true;

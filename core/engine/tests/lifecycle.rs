@@ -106,7 +106,7 @@ async fn historical_unknown_outcomes_preserve_inspection_without_blocking_servic
 }
 
 #[tokio::test]
-async fn historical_process_cleanup_unknown_still_blocks_service_drain() {
+async fn historical_process_from_prior_restart_does_not_block_service_drain() {
     use serde_json::{Value, json};
 
     let (dir, engine, model, _entered) = setup(Limits::default());
@@ -125,21 +125,21 @@ async fn historical_process_cleanup_unknown_still_blocks_service_drain() {
     }]);
     std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
     let engine = Engine::open(dir.path(), model, Limits::default()).unwrap();
+    let persisted: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let recovered = &persisted["thread"]["desktop"]["processes"][0];
+    assert_eq!(recovered["state"], "unknown");
+    assert_eq!(recovered["cleanupConfirmed"], true);
+    assert_eq!(
+        recovered["error"],
+        "Core restarted; old Runtime resources cannot be recovered"
+    );
     let status = engine.server_status().await;
-    assert_eq!(status["restartSafe"], false);
-    assert_eq!(
-        status["lifecycle"]["settled"]["reasons"],
-        json!([{"code":"resource", "count":1}])
-    );
-    assert!(engine.drain("ifIdle".into(), 1000).await.is_err());
-    assert_eq!(
-        engine.drain("runtimeRotation".into(), 0).await.unwrap()["draining"],
-        false
-    );
-    assert_eq!(engine.server_status().await["acceptingWork"], true);
+    assert_eq!(status["restartSafe"], true);
+    assert_eq!(status["lifecycle"]["ifIdle"]["allowed"], true);
+    assert_eq!(status["lifecycle"]["settled"]["reasons"], json!([]));
     assert_eq!(
         engine.drain("cancel".into(), 1000).await.unwrap()["restartSafe"],
-        false
+        true
     );
     engine.shutdown().await;
 }

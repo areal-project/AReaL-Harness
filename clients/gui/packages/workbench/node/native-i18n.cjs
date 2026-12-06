@@ -43,6 +43,15 @@ const nativeMessages = {
   "quit.question": { "zh-CN": "退出 AReaL Harness？", en: "Quit AReaL Harness?" },
   "quit.returnToApp": { "zh-CN": "返回应用", en: "Return to app" },
   "quit.failed": { "zh-CN": "退出 AReaL Harness 时出错", en: "Failed to quit AReaL Harness" },
+  "quit.forceQuestion": {
+    "zh-CN": "后台仍有资源未完成停止，要强制退出应用吗？",
+    en: "Some background resources did not finish stopping. Force quit anyway?",
+  },
+  "quit.forceDetail": {
+    "zh-CN": "强制退出会直接关闭当前应用托管的后台进程；历史与草稿已保留。",
+    en: "Force quitting terminates the app-managed background process. History and drafts are retained.",
+  },
+  "quit.forceConfirm": { "zh-CN": "强制退出", en: "Force quit" },
   "host.takeoverQuestion": {
     "zh-CN": "CLI 后台有活动任务，要停止并启动桌面吗？",
     en: "The CLI Host has active tasks. Stop them and launch Desktop?",

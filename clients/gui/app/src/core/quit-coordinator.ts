@@ -385,15 +385,37 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         !backend.serviceExited
       ) {
         const confirm = intent === "stop" ? options.confirmHostStop : options.confirmHostQuit;
-        const decision = await confirm(backend, notify, () => {
-          beginQuit("stopping");
-          recordQuitStage(attempt, "stop");
-        });
-        if ("canceled" in decision) {
-          recordQuitStage(attempt, "canceled");
-          return { canceled: true };
+        try {
+          const decision = await confirm(backend, notify, () => {
+            beginQuit("stopping");
+            recordQuitStage(attempt, "stop");
+          });
+          if ("canceled" in decision) {
+            recordQuitStage(attempt, "canceled");
+            return { canceled: true };
+          }
+          stopped = decision.stopped === true;
+        } catch (error) {
+          const incomplete =
+            intent === "application" &&
+            modelRecord(error) &&
+            error.code === "LIFECYCLE_INCOMPLETE" &&
+            modelRecord(error.operation) &&
+            error.operation.phase === "settlementIncomplete";
+          if (!incomplete) throw error;
+          // 明确按 ⌘Q 且优雅停服未完全结算时提供强制退出，避免用户被困在 stopInProgress 僵死窗口中。
+          const answer = await notify({
+            type: "warning",
+            message: nativeText("quit.forceQuestion"),
+            detail: nativeText("quit.forceDetail"),
+            buttons: [nativeText("quit.returnToApp"), nativeText("quit.forceConfirm")],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          if (answer.response !== 1) throw error;
+          stopped = true;
         }
-        stopped = decision.stopped === true;
       }
       beginQuit("finishing");
       setQuitProgress(attempt, "finishing");
