@@ -1,0 +1,18 @@
+clients/gui/scripts/host-lifecycle.test.cjs
+  h_6273be3493c652 2697-2731
+core/host/src/handoff/tests.rs
+  h_6273be3493c652 210-263
+core/host/src/server_tests.rs
+  h_6273be3493c652 407-531
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2e48ac149b6716a385324c817f9dc72252a13768",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
