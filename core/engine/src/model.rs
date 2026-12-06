@@ -666,6 +666,36 @@ pub(crate) fn stream_retry_key(error: &anyhow::Error) -> Option<(StreamRetryKey,
     ))
 }
 
+pub(crate) fn is_overload_stream_error(error: &anyhow::Error) -> bool {
+    let Some(detail) = error.downcast_ref::<StreamError>() else {
+        return false;
+    };
+    if detail.blocks_network_retry() || !detail.has_transient {
+        return false;
+    }
+    [
+        detail.code.as_deref(),
+        detail.error_type.as_deref(),
+        detail.reason.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|label| {
+        matches!(
+            label,
+            "server_is_overloaded"
+                | "overloaded_error"
+                | "overloaded"
+                | "service_unavailable_error"
+                | "service_unavailable"
+                | "temporarily_unavailable"
+                | "rate_limit_exceeded"
+                | "rate_limit_error"
+                | "too_many_requests"
+        )
+    })
+}
+
 pub(crate) fn is_network_error(error: &anyhow::Error) -> bool {
     if let Some(failure) = error.downcast_ref::<ModelFailure>() {
         return matches!(
@@ -2534,6 +2564,35 @@ mod outcome_tests {
         }
         assert_eq!(
             decide(2, "server_error", 1),
+            RetryDecision::RepeatedEmptyStream
+        );
+    }
+
+    #[test]
+    fn overload_stream_errors_use_longer_backoff_and_remain_bounded() {
+        use crate::watchdog::{RetryDecision, RetryState};
+        use areal_config::NetworkRetryMode::Persistent;
+        let mut state = RetryState::default();
+        let make_err = || {
+            let mut audit = audit::Audit::new(None, &json!({"input": 1}), RequestPurpose::Solve);
+            audit.value["httpAttempts"] = json!(1);
+            let mut error = anyhow::Error::new(StreamError::from_value(
+                &json!({"code": "server_is_overloaded", "type": "service_unavailable_error"}),
+                "error",
+            ));
+            audit.bind_stream_error(&mut error);
+            error
+        };
+        let expected_delays = [2_000, 4_000, 8_000, 16_000, 30_000];
+        for (retry, ms) in expected_delays.into_iter().enumerate() {
+            assert_eq!(
+                state.decide(false, Persistent, &make_err(), retry, false),
+                RetryDecision::Backoff(Duration::from_millis(ms)),
+                "retry={retry}"
+            );
+        }
+        assert_eq!(
+            state.decide(false, Persistent, &make_err(), 5, false),
             RetryDecision::RepeatedEmptyStream
         );
     }

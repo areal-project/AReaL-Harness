@@ -67,13 +67,16 @@ impl RetryState {
             self.last_empty = None;
             return RetryDecision::NoRetry;
         }
+        let overload = model::is_overload_stream_error(error);
         if !progressed && let Some((key, interrupted)) = model::stream_retry_key(error) {
             if interrupted || self.last_empty.as_ref() != Some(&key) {
                 self.consecutive = 0;
             }
             self.last_empty = Some(key);
             self.consecutive += 1;
-            if self.consecutive >= 3 {
+            // 显式过载/限流背压比未知空流更可能是短暂拥塞，给予更长退避窗口（5 次重试）同时保留有界上限。
+            let limit = if overload { 6 } else { 3 };
+            if self.consecutive >= limit {
                 return RetryDecision::RepeatedEmptyStream;
             }
         } else {
@@ -82,9 +85,12 @@ impl RetryState {
         if mode == areal_config::NetworkRetryMode::Bounded && retries >= 5 {
             return RetryDecision::BoundedLimit;
         }
-        RetryDecision::Backoff(Duration::from_millis(
-            (250u64 << retries.min(7)).min(30_000),
-        ))
+        let delay_ms = if overload {
+            (2_000u64 << retries.min(4)).min(30_000)
+        } else {
+            (250u64 << retries.min(7)).min(30_000)
+        };
+        RetryDecision::Backoff(Duration::from_millis(delay_ms))
     }
 }
 
