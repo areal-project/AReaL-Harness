@@ -23,6 +23,7 @@ function renderStartup(overrides?: {
   refreshing?: boolean;
   delayed?: boolean;
   quitting?: boolean;
+  backendPending?: boolean;
   settingsPage?: ReturnType<typeof createElement>;
 }) {
   return renderToStaticMarkup(
@@ -39,7 +40,7 @@ function renderStartup(overrides?: {
             refreshing: overrides?.refreshing ?? false,
             error: "",
           },
-          backend: { pending: false, error: "" },
+          backend: { pending: overrides?.backendPending ?? false, error: "" },
         }}
         settingsPage={overrides?.settingsPage}
         onCloseSettings={() => {}}
@@ -101,8 +102,17 @@ it("offers recovery only for a confirmed failure", () => {
   expect(html).toContain("startup.reconnect");
   expect(html).toContain("recovery.checkSettings");
   expect(html).toContain("startup.quit");
-  expect(html).toContain("failure detail");
+  expect(html).toContain('<p class="startup-status">failure detail</p>');
   expect(html).not.toContain("startup-progress");
+});
+
+it("keeps quit clickable while startup reconnect action is pending", () => {
+  const html = renderStartup({ delayed: true, backendPending: true });
+  expect(html).toContain("startup.delayed");
+  const quitButton = html.match(/<button[^>]*>startup\.quit<\/button>/)?.[0] ?? "";
+  expect(quitButton).toBeTruthy();
+  expect(quitButton).not.toContain('disabled=""');
+  expect(quitButton).not.toContain('data-disabled=""');
 });
 
 it("renders settings view with back button when settingsPage is active during startup", () => {

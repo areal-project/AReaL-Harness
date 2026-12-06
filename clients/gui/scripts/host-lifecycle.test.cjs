@@ -1945,3 +1945,60 @@ test("named shell handlers authorize the sender and import only the selected pro
     },
   ]);
 });
+
+test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injected showMessageBox", async (t) => {
+  const root = await realpath(await trackedMkdtemp("/tmp/ah-takeover-ui-"));
+  const electronId = require.resolve("electron", { paths: [join(__dirname, "../app")] });
+  const previousElectron = require.cache[electronId];
+  require.cache[electronId] = {
+    id: electronId,
+    filename: electronId,
+    loaded: true,
+    exports: { safeStorage: { isEncryptionAvailable: () => false } },
+  };
+  t.after(() => {
+    if (previousElectron) require.cache[electronId] = previousElectron;
+    else delete require.cache[electronId];
+  });
+  let dialogCalls = 0;
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => root, isPackaged: false },
+    home: join(root, "core"),
+    hostHome: join(root, "host"),
+    guiProfile: join(root, "profile"),
+    harnessHome: join(root, "harness"),
+    binary: process.execPath,
+    prerequisiteCheck: async () => {},
+    showMessageBox: async () => {
+      dialogCalls++;
+      return { response: 1, checkboxChecked: false };
+    },
+  });
+  t.after(() => backend.dispose?.());
+
+  backend.desktopOwner.connect = async (_client, _home, _binary, confirmBusy) => {
+    const confirmed = await confirmBusy();
+    assert.equal(confirmed, true);
+    throw Object.assign(new Error("Original Host stop incomplete"), {
+      code: "LIFECYCLE_INCOMPLETE",
+      reason: "HOST_TAKEOVER_BLOCKED",
+      pid: 11617,
+      stopState: "blocked",
+    });
+  };
+
+  await assert.rejects(() => backend.init(), { code: "LIFECYCLE_INCOMPLETE" });
+  assert.equal(dialogCalls, 1);
+  assert.equal(backend.connectionState.state, "unavailable");
+  assert.match(backend.connectionState.message ?? "", /11617/);
+
+  backend.desktopOwner.connect = async () => {
+    throw Object.assign(new Error("Desktop startup canceled"), { code: "LIFECYCLE_CANCELED" });
+  };
+  await assert.rejects(() => backend.init(), { code: "LIFECYCLE_CANCELED" });
+  assert.equal(backend.connectionState.state, "unavailable");
+  assert.ok(
+    backend.connectionState.message &&
+      !/Desktop startup canceled/.test(backend.connectionState.message),
+  );
+});

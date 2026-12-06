@@ -3,7 +3,7 @@
 
 /** @type {'zh-CN'|'en'} */
 let locale = "zh-CN";
-/** @typedef {{count?:unknown,value?:unknown,origin?:unknown}} NativeValues */
+/** @typedef {{count?:unknown,value?:unknown,origin?:unknown,pid?:unknown}} NativeValues */
 /** @satisfies {Record<string,Record<'zh-CN'|'en',string|((values:NativeValues)=>string)>>} */
 const nativeMessages = {
   "update.busy": {
@@ -48,6 +48,16 @@ const nativeMessages = {
     en: "The CLI Host has active tasks. Stop them and launch Desktop?",
   },
   "host.takeoverConfirm": { "zh-CN": "停止并启动桌面", en: "Stop & Launch Desktop" },
+  "host.takeoverBlocked": {
+    "zh-CN": ({ pid }) =>
+      `已有旧版或独立的后台进程（PID ${pid}）拒绝停止，请先结束该进程后再点击重新连接。`,
+    en: ({ pid }) =>
+      `An existing background service (PID ${pid}) refused to stop. Stop that process, then click Reconnect.`,
+  },
+  "host.takeoverCanceled": {
+    "zh-CN": "已取消接管现有后台进程，点击重新连接可重试。",
+    en: "Canceled taking over the existing background service. Click Reconnect to try again.",
+  },
   "host.stopAndQuit": { "zh-CN": "停止任务并退出", en: "Stop tasks and quit" },
   "host.stopQuestion": { "zh-CN": "停止所有项目的任务？", en: "Stop work in all projects?" },
   "host.stopImpact": {

@@ -58,7 +58,7 @@ async function waitForProcessExit(pid) {
 /** @typedef {import('./host-quit.cjs').Notify} Notify */
 /** @typedef {{projectId:string,threadId:string,id:string,epoch:object}} GuiTerminal */
 /** @typedef {{stopped:boolean,operation:import('@areal/workbench/desktop-contract/shared').LifecycleViewOperation,receipt?:import('./host-lifecycle.cjs').HostReceipt}} HostLifecycleResult */
-/** @typedef {Omit<Partial<ReturnType<typeof import('./service-config.cjs').serviceOptions>>,'home'> & {home:string,configHome?:string,canStartHost?:()=>boolean,app:Pick<Electron.App,'getPath'> & Partial<Pick<Electron.App,'isPackaged'|'getAppPath'>>,onChange?:()=>void,onNotification?:(value:unknown)=>void,prerequisiteCheck?:typeof checkHostPrerequisites}} SharedBackendOptions */
+/** @typedef {Omit<Partial<ReturnType<typeof import('./service-config.cjs').serviceOptions>>,'home'> & {home:string,configHome?:string,canStartHost?:()=>boolean,showMessageBox?:Notify,app:Pick<Electron.App,'getPath'> & Partial<Pick<Electron.App,'isPackaged'|'getAppPath'>>,onChange?:()=>void,onNotification?:(value:unknown)=>void,prerequisiteCheck?:typeof checkHostPrerequisites}} SharedBackendOptions */
 class SharedCoreBackend {
   /** @param {SharedBackendOptions} options */
   constructor({
@@ -67,6 +67,7 @@ class SharedCoreBackend {
     onNotification,
     prerequisiteCheck = checkHostPrerequisites,
     canStartHost,
+    showMessageBox,
     ...options
   }) {
     /** @type {Promise<void>|null|undefined} */
@@ -111,6 +112,10 @@ class SharedCoreBackend {
     this.onNativeBrowserRevoked = undefined;
     this.prerequisiteCheck = prerequisiteCheck;
     this.onNotification = onNotification;
+    /** @type {Notify} */
+    this.showMessageBox =
+      showMessageBox ??
+      ((messageOptions) => require("electron").dialog.showMessageBox(messageOptions));
     this.app = app;
     this.options = options;
     this.desktopOwner = new DesktopHostOwner(options.applicationOwner?.appRunId, canStartHost);
@@ -530,17 +535,27 @@ class SharedCoreBackend {
       })
       .catch(
         /** @param {unknown} error */ (error) => {
+          const failure = desktopError(error);
+          const { nativeText } = require("@areal/workbench/node/native-i18n");
+          // 独立或旧版后台拒绝停止时直接展示带 PID 的可操作提示，避免用户只看到泛化失败。
+          const takeoverMessage =
+            record(error) &&
+            error.reason === "HOST_TAKEOVER_BLOCKED" &&
+            typeof error.pid === "number" &&
+            Number.isSafeInteger(error.pid)
+              ? nativeText("host.takeoverBlocked", { pid: error.pid })
+              : failure.code === "LIFECYCLE_CANCELED"
+                ? nativeText("host.takeoverCanceled")
+                : failure.message;
           this.connectionState = {
             state: "unavailable",
-            message: desktopError(error).message,
+            message: takeoverMessage,
             ...(record(error) && error.prerequisite ? { prerequisite: error.prerequisite } : {}),
           };
           if (
             canRetryConnection(error) &&
             (automatic ||
-              ["SERVICE_NOT_READY", "DISCONNECTED"].some(
-                (code) => code === desktopError(error).code,
-              ))
+              ["SERVICE_NOT_READY", "DISCONNECTED"].some((code) => code === failure.code))
           )
             this.scheduleReconnect();
           this.onChange();
@@ -602,7 +617,7 @@ class SharedCoreBackend {
       trace?.advance("ensure_host");
       await this.desktopOwner.connect(source.client, options.hostHome, binary, async () => {
         const { nativeText } = require("@areal/workbench/node/native-i18n");
-        const answer = await require("electron").dialog.showMessageBox({
+        const answer = await this.showMessageBox({
           type: "warning",
           message: nativeText("host.takeoverQuestion"),
           buttons: [nativeText("common.cancel"), nativeText("host.takeoverConfirm")],

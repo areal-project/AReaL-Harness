@@ -165,6 +165,11 @@ export function StartupScreen({
               >
                 {t(actionable ? "startup.failed" : delayed ? "startup.delayed" : "startup.loading")}
               </p>
+              {actionable &&
+                state.connection?.state === "unavailable" &&
+                state.connection.message && (
+                  <p className="startup-status">{state.connection.message}</p>
+                )}
               {showRecoveryActions && (
                 <div className="startup-recovery">
                   {(hasRetryView || hasBackendAction) && (
@@ -197,12 +202,7 @@ export function StartupScreen({
                         <span className="startup-quiet-sep" aria-hidden="true">
                           ·
                         </span>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={state.backend.pending}
-                          onClick={requestQuit}
-                        >
+                        <Button variant="ghost" size="sm" disabled={quitting} onClick={requestQuit}>
                           {t("startup.quit")}
                         </Button>
                       </>

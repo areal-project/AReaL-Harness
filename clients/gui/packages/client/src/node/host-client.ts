@@ -763,6 +763,9 @@ export class DesktopHostOwner {
         )
           throw Object.assign(new Error("Original Host stop incomplete"), {
             code: "LIFECYCLE_INCOMPLETE",
+            ...(receipt.state === "blocked" ? { reason: "HOST_TAKEOVER_BLOCKED" } : {}),
+            pid,
+            stopState: receipt.state,
           });
         client.close();
         const exitDeadline = Date.now() + 15000;

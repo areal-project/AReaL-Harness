@@ -9,6 +9,7 @@ export function useBackendRecovery(
   onStatus: () => void,
 ) {
   const backendActionInFlight = useRef(false);
+  const quitInFlight = useRef(false);
   const [backendActionPending, setBackendActionPending] = useState(false);
   const [backendActionError, setBackendActionError] = useState("");
   useEffect(() => {
@@ -45,16 +46,14 @@ export function useBackendRecovery(
     }
   };
   const quitStartup = async () => {
-    if (backendActionInFlight.current) return;
-    backendActionInFlight.current = true;
-    setBackendActionPending(true);
+    if (quitInFlight.current) return;
+    quitInFlight.current = true;
     try {
       await resourceAction("serviceLifecycle", { operation: "quitInterface" });
     } catch (cause) {
       setBackendActionError((cause as Error).message);
     } finally {
-      backendActionInFlight.current = false;
-      setBackendActionPending(false);
+      quitInFlight.current = false;
     }
   };
   return { backendActionPending, backendActionError, runBackendAction, quitStartup };

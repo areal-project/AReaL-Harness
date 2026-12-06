@@ -514,6 +514,7 @@ function startDesktop() {
             ...cfg.serviceOptions(app),
             applicationOwner,
             canStartHost: bundleGuard.canStartHost,
+            showMessageBox,
             onChange: publish,
             onNotification: (notice) => {
               const window = windowController.getWindow();
