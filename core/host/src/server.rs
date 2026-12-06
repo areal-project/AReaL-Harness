@@ -582,6 +582,16 @@ async fn run_local_mode_inner(
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
+    // 本代已独占 host.lock，在重绑 control.sock 与写入新 auth.json 前先移除上代崩溃残留的 host.json，
+    // 防止客户端在初始化窗口内用旧 host.json 配对新 socket/auth 触发身份不匹配错误。
+    let discovery_path = directory.join("host.json");
+    if let Ok(meta) = std::fs::symlink_metadata(&discovery_path) {
+        ensure!(
+            meta.file_type().is_file() && meta.uid() == unsafe { libc::geteuid() },
+            "invalid previous host discovery file"
+        );
+        std::fs::remove_file(&discovery_path)?;
+    }
     let socket = storage::control_socket(&directory)?;
     storage::private_dir(socket.parent().unwrap())?;
     if let Ok(meta) = std::fs::symlink_metadata(&socket) {
@@ -3702,6 +3712,42 @@ impl Host {
             "original generation has no confirmed Runtime cleanup receipt",
         ))
     }
+    async fn stop_target_superseded(
+        &self,
+        project_id: &str,
+        service_id: &Value,
+        generation: Option<&str>,
+    ) -> Result<bool> {
+        let Some(generation) = generation.filter(|g| uuid::Uuid::parse_str(g).is_ok()) else {
+            return Ok(false);
+        };
+        let Some(registration) = self
+            .slots
+            .borrow()
+            .get(project_id)
+            .map(|slot| slot.registration.clone())
+        else {
+            return Ok(false);
+        };
+        let instance = Self::service_id(&registration);
+        if service_id != &instance {
+            return Ok(false);
+        }
+        let directory = storage::registry(&self.home, &instance)?;
+        let service_path = directory.join("service.json");
+        if !service_path.try_exists()? {
+            return Ok(false);
+        }
+        let service: Service = storage::read(&service_path)?;
+        Ok(service.identity.data_dir == registration.data_dir
+            && service.identity.workspace == registration.workspace
+            && matches!(&service.owner, Some(Owner::Host { host_id, .. }) if host_id == &self.identity.host_id)
+            && (service.identity.generation != generation
+                || areal_local_service::activation_status(&self.home, &service, &self.owner())
+                    .await?
+                    .state
+                    == State::Stopped))
+    }
     async fn find_pending_blocker(
         &self,
         project_id: &str,
@@ -3711,21 +3757,38 @@ impl Host {
         for path in storage::json_records(&self.home.join("host/operations"), false)? {
             let record: Operation = storage::read(&path)?;
             if record.receipt["requestId"] != current
-                && record.receipt["projects"]
-                    .as_array()
-                    .is_some_and(|targets| {
-                        targets.iter().any(|target| {
-                            target["projectId"] == project_id
-                                && !ReceiptState::settled(ReceiptState::of(&target["receipt"]))
-                        })
-                    })
+                && let Some(targets) = record.receipt["projects"].as_array()
             {
-                return Ok(Some(json!({
-                    "projectId": project_id,
-                    "requestId": record.receipt["requestId"],
-                    "state": record.receipt["state"],
-                    "reason": "an earlier Host stop target must be reconciled before changing project lifecycle",
-                })));
+                let prior_host_generation = record.receipt["generation"]
+                    .as_str()
+                    .is_some_and(|generation| generation != self.identity.generation);
+                // 桌面新代 Host 或激活后继项目时，若旧停止目标对应的服务代际已被替换或已停止，则放行而不篡改历史回执。
+                let allow_superseded = activating
+                    || (prior_host_generation && self.stop_admission.app_run_id.is_some());
+                for target in targets {
+                    if target["projectId"] != project_id
+                        || ReceiptState::settled(ReceiptState::of(&target["receipt"]))
+                    {
+                        continue;
+                    }
+                    if allow_superseded
+                        && self
+                            .stop_target_superseded(
+                                project_id,
+                                &target["serviceId"],
+                                target["serviceGeneration"].as_str(),
+                            )
+                            .await?
+                    {
+                        continue;
+                    }
+                    return Ok(Some(json!({
+                        "projectId": project_id,
+                        "requestId": record.receipt["requestId"],
+                        "state": record.receipt["state"],
+                        "reason": "an earlier Host stop target must be reconciled before changing project lifecycle",
+                    })));
+                }
             }
             if record.receipt["requestId"] == current || record.receipt["projectId"] != project_id {
                 continue;
@@ -3743,30 +3806,15 @@ impl Host {
                     && record.receipt["version"] == VERSION
                     && serde_json::from_value::<StopStrategy>(record.receipt["strategy"].clone())
                         .is_ok()
-                    && let Some(generation) = record.receipt["serviceGeneration"].as_str()
-                    && uuid::Uuid::parse_str(generation).is_ok()
+                    && self
+                        .stop_target_superseded(
+                            project_id,
+                            &record.receipt["serviceId"],
+                            record.receipt["serviceGeneration"].as_str(),
+                        )
+                        .await?
                 {
-                    let registration = self.slots.borrow()[project_id].registration.clone();
-                    let instance = Self::service_id(&registration);
-                    if record.receipt["serviceId"] == instance {
-                        let directory = storage::registry(&self.home, &instance)?;
-                        let service: Service = storage::read(&directory.join("service.json"))?;
-                        if service.identity.data_dir == registration.data_dir
-                            && service.identity.workspace == registration.workspace
-                            && matches!(&service.owner, Some(Owner::Host {host_id,..}) if host_id == &self.identity.host_id)
-                            && (service.identity.generation != generation
-                                || areal_local_service::activation_status(
-                                    &self.home,
-                                    &service,
-                                    &self.owner(),
-                                )
-                                .await?
-                                .state
-                                    == State::Stopped)
-                        {
-                            continue;
-                        }
-                    }
+                    continue;
                 }
                 return Ok(Some(json!({
                     "projectId": project_id,
