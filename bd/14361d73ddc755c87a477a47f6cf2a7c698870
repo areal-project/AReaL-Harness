@@ -1,0 +1,18 @@
+clients/gui/renderer/src/settings/ModelSettings.css
+  h_6273be3493c652 4-7,65-71,203,237,239-240,242,244,246-248,251,255,258,263-273,282-337
+clients/gui/renderer/src/settings/ModelSettings.test.tsx
+  h_6273be3493c652 21-22,59-71,148-149,380-404
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  h_6273be3493c652 19,405-459,623-628,630-631,633-666,668-670,672-680,682-685,687-716,718,720-724,728-737,740-804,806-817,819-821,823-906,908-921,923-926,928,931,934-940,943,946,949,952,969-1212,1215,1217-1287,1289,1300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bd14361d73ddc755c87a477a47f6cf2a7c698870",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
