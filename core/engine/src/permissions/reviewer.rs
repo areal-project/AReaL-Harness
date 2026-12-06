@@ -72,10 +72,16 @@ fn parse_review_response(text: &str, expected_digest: &str) -> anyhow::Result<Re
     );
     let response: Response = serde_json::from_str(text)?;
     anyhow::ensure!(
-        response.digest == expected_digest
-            && !response.reason.trim().is_empty()
-            && response.reason.len() <= 2048,
-        "invalid permission review response"
+        response.digest == expected_digest,
+        "permission review digest mismatch"
+    );
+    anyhow::ensure!(
+        !response.reason.trim().is_empty(),
+        "permission review reason is empty"
+    );
+    anyhow::ensure!(
+        response.reason.len() <= 2048,
+        "permission review reason exceeds budget"
     );
     Ok(response)
 }
