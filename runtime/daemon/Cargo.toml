@@ -20,6 +20,7 @@ areal-runtime-protocol.workspace = true
 areal-runtime-supervisor.workspace = true
 areal-runtime-exec-native.workspace = true
 areal-runtime-host-tools.workspace = true
+libc.workspace = true
 clap.workspace = true
 cordis-rs.workspace = true
 futures-util.workspace = true

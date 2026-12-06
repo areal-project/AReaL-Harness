@@ -283,6 +283,7 @@ async function seed(id, at, paused = false, managed = false) {
   const task = await core.call("areal/task/create", {
     requestId: randomUUID(),
     sourceThreadId: source.thread.id,
+    model: { providerId: "fixture", modelId: "fixture" },
     threadId: anchor.thread.id,
     mode: "scheduled",
     objective: `HOST_SCHEDULE_${id}`,
@@ -305,12 +306,14 @@ async function seed(id, at, paused = false, managed = false) {
 }
 let failure;
 try {
-  await startHost();
-  const due = Math.floor(Date.now() / 1000) + 40;
+  const firstHost = await startHost();
+  const due = Math.floor(Date.now() / 1000) + 60;
+  const missedAt = due - 12;
   const active = await seed("scheduled", due);
   const paused = await seed("paused", due, true);
   const suppressed = await seed("suppressed", due);
   const managed = await seed("managed", due, false, true);
+  const offline = await seed("offline", missedAt);
   const stop = await host.stopProject(
     randomUUID(),
     suppressed.registration.projectId,
@@ -320,7 +323,13 @@ try {
   assert.equal(stop.state, "completed");
   assert.equal((await status("suppressed")).scheduleActivationSuppressed, true);
   assert(Date.now() < due * 1000, "all owners stop before the scheduled occurrence");
-  await stopHost();
+  assert.equal(firstHost.generation, host.generation);
+  process.kill(firstHost.pid, "SIGKILL");
+  host.close();
+  await waitExit(firstHost.pid);
+  evidence.cleanup.push({ pid: firstHost.pid, signal: "SIGKILL" });
+  assert(Date.now() < missedAt * 1000, "Host exited before offline occurrence");
+  await until(() => Date.now() >= (missedAt + 1) * 1000, "offline window elapsed");
   const restarted = await startHost();
   assert.notEqual(restarted.generation, evidence.hosts[0].generation);
   assert.equal(restarted.hostId, evidence.hosts[0].hostId);
@@ -337,6 +346,14 @@ try {
     return task.runCount === 1 && task.runs[0]?.status === "completed" && task;
   }, "headless scheduled Run completes");
   assert.equal(completed.runs[0].scheduledAt, due);
+  const skipped = await until(async () => {
+    const task = await readTask(offline);
+    return task.lastTriggerDecision?.outcome?.kind === "missedWindow" && task;
+  }, "offline one-shot persisted as missed");
+  assert.equal(skipped.runCount, 0);
+  assert.equal(skipped.nextRunAt, null);
+  assert.equal(skipped.lastTriggerDecision.originalScheduledAt, missedAt);
+  evidence.checks.push("offline window skipped and next online occurrence fired");
   assert.equal((await readTask(paused)).runCount, 0);
   assert.equal((await readTask(suppressed)).runCount, 0);
   assert.notEqual((await status("paused")).state, "ready");

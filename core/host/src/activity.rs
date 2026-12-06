@@ -1,7 +1,7 @@
 use crate::{ProjectActivity, ProjectRegistration};
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
-use areal_protocol::service::{Owner, Service, State, StopOperationState, VERSION};
+use areal_protocol::service::{Owner, Service, State, VERSION};
 use fs2::FileExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,13 +47,8 @@ pub(crate) async fn observe(
             && service.identity.workspace == registration.workspace,
         "service does not match the registered project"
     );
-    if service.state == State::Stopped {
-        let _service = existing_lock(&registration.data_dir.join("service.lock"))?;
-        let _store = existing_lock(&registration.data_dir.join("owner.lock"))?;
-        ensure!(
-            confirmed_cleanup(&directory, &service)?,
-            "cleanup is unconfirmed"
-        );
+    storage::validate_service_directory(&service, instance)?;
+    if storage::project_locks(&registration.data_dir)? == storage::ProjectLocks::Free {
         return Ok(idle(&registration.project_id));
     }
     ensure!(
@@ -91,7 +86,7 @@ pub(crate) fn failure_stage(error: &anyhow::Error) -> &'static str {
 fn existing_lock(path: &Path) -> Result<Option<File>> {
     let file = match OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
     {
         Ok(file) => file,
@@ -104,42 +99,8 @@ fn existing_lock(path: &Path) -> Result<Option<File>> {
         "invalid lifecycle lock"
     );
     FileExt::try_lock_shared(&file).context("project lifecycle is busy")?;
+    storage::check_lock_identity(&file, path)?;
     Ok(Some(file))
-}
-
-fn confirmed_cleanup(directory: &Path, service: &Service) -> Result<bool> {
-    if let Some(proof) =
-        storage::read_optional::<storage::CleanupReceipt>(&directory.join("cleanup.json"))?
-        && proof.version == VERSION
-        && proof.identity == service.identity
-        && proof.owner == service.owner
-        && proof.cleanup_confirmed
-    {
-        return Ok(true);
-    }
-    if let Some(proof) =
-        storage::read_optional::<storage::CrashReceipt>(&directory.join("crash.json"))?
-        && proof.version == VERSION
-        && proof.identity == service.identity
-        && proof.owner == service.owner
-        && proof.cleanup_confirmed
-    {
-        return Ok(true);
-    }
-    for path in storage::json_records(&directory.join("operations"), false)? {
-        let receipt: storage::StopReceipt = storage::read(&path)?;
-        if receipt.service.identity == service.identity
-            && receipt.service.owner == service.owner
-            && receipt.cleanup_confirmed
-            && receipt.operation.version == VERSION
-            && receipt.operation.service_id == service.identity.service_id
-            && receipt.operation.generation == service.identity.generation
-            && receipt.operation.state == StopOperationState::Completed
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn idle(project_id: &str) -> ProjectActivity {

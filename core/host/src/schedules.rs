@@ -27,6 +27,7 @@ struct State {
     imported_sources: BTreeSet<String>,
 }
 pub(super) struct Schedules {
+    pub recovered_at: Cell<i64>,
     path: PathBuf,
     state: RefCell<State>,
     pub wake: Notify,
@@ -41,6 +42,7 @@ impl Schedules {
     pub fn load(home: &Path) -> Result<Self> {
         let path = home.join("host/scheduling.json");
         Ok(Self {
+            recovered_at: Cell::new(0),
             state: RefCell::new(storage::read_optional(&path)?.unwrap_or_default()),
             path,
             wake: Notify::new(),
@@ -454,6 +456,7 @@ pub(super) mod tests {
     use crate::ProjectSource;
 
     pub(in crate::server) fn fixture(root: &Path) -> Host {
+        let root = root.canonicalize().unwrap();
         let home = root.join("home");
         for path in [
             &home,

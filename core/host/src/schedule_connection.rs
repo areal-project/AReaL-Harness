@@ -1876,7 +1876,7 @@ async fn restart(host: &Host, id: &str, refresh: &mut Refresh) -> Result<()> {
                     unavailable()
                 );
             }
-            State::Stopped => host.cleanup_proof(&service).await?,
+            State::Stopped => (),
             _ => return Err(unavailable()),
         }
         refresh.drained = true;
@@ -2140,13 +2140,14 @@ async fn project_inner(
         session.require_current(&host)?;
         let capabilities = session.request("areal/capabilities", json!({})).await?;
         session.require_current(&host)?;
-        let ready = if matches!(&registration.source, crate::ProjectSource::Gui { .. })
+        let mut ready = if matches!(&registration.source, crate::ProjectSource::Gui { .. })
             && capabilities["features"]["taskPrepareCreate"] == true
         {
             json!({"prepareCreate":true})
         } else {
             json!({})
         };
+        ready["recoveredAt"] = json!(host.schedules.recovered_at.get());
         session.request("areal/task/host/ready", ready).await?;
         session.require_current(&host)?;
         session.ready.set(true);

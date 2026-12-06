@@ -525,7 +525,7 @@ impl Engine {
     pub(super) async fn admit_schedule_due(
         &self,
         id: &str,
-        host_ready: bool,
+        recovered_at: Option<i64>,
         captured_now: i64,
     ) -> Result<()> {
         let eligible = |task: &Task| {
@@ -539,7 +539,7 @@ impl Engine {
                         && r.reason.as_deref() != Some("resumeRequested")
                         && r.workers.iter().all(|w| w.settled))
             });
-            (busy || host_ready).then_some((at, busy))
+            recovered_at.map(|_| (at, busy))
         };
         // 定时器轮询一个未来计划不是新工作；只有可能改变触发决定时才进入准入门。
         {
@@ -558,11 +558,14 @@ impl Engine {
             return Ok(());
         };
         let plan = Plan::task(current)?;
-        let range = plan.due(at, captured_now)?;
+        // 离线窗口单独持久化。若同一次唤醒也有在线窗口，下一轮从已提交的游标继续。
+        let offline = recovered_at.filter(|cutoff| at < *cutoff);
+        let through = offline.map_or(captured_now, |cutoff| captured_now.min(cutoff - 1));
+        let range = plan.due(at, through)?;
         let missed = matches!(plan.misfire,Misfire::Skip{max_lateness_seconds} if captured_now-at>i64::from(max_lateness_seconds));
         let mut candidate = state.clone();
         let task = candidate.tasks.get_mut(id).unwrap();
-        if !busy {
+        if !busy && offline.is_none() {
             let mut settled = Vec::new();
             for r in task.runs.iter_mut().filter(|r| !r.status.terminal()) {
                 r.status = if r.reason.as_deref() == Some("stopRequested") {
@@ -584,7 +587,8 @@ impl Engine {
                 }
             }
         }
-        let mut admitted = (!busy && !missed).then(|| new_run(None, range.first));
+        let mut admitted =
+            (!busy && !missed && offline.is_none()).then(|| new_run(None, range.first));
         let decision = TriggerDecision {
             sequence: task
                 .last_trigger_decision
@@ -596,7 +600,9 @@ impl Engine {
             due_through: range.last,
             due_count: range.count,
             next_run_at: range.next,
-            outcome: if busy {
+            outcome: if offline.is_some() {
+                TriggerOutcome::MissedWindow
+            } else if busy {
                 TriggerOutcome::SkippedOverlap
             } else if missed {
                 TriggerOutcome::MissedWindow
@@ -606,7 +612,7 @@ impl Engine {
                 }
             },
         };
-        if busy {
+        if busy || offline.is_some() {
             task.skipped_runs = task.skipped_runs.saturating_add(range.count);
             task.last_skipped_at = Some(range.first);
         }

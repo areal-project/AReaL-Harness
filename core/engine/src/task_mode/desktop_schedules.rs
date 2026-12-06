@@ -69,6 +69,16 @@ impl Engine {
         host: Arc<dyn tools::DynamicToolHost>,
         prepare_create: bool,
     ) -> Result<()> {
+        self.register_schedule_host_session(host, prepare_create, 0)
+            .await
+    }
+
+    pub async fn register_schedule_host_session(
+        self: &Arc<Self>,
+        host: Arc<dyn tools::DynamicToolHost>,
+        prepare_create: bool,
+        recovered_at: i64,
+    ) -> Result<()> {
         if host.is_closed() {
             return Err(Error::Closed);
         }
@@ -82,6 +92,7 @@ impl Engine {
         hosts.insert(
             host.identity().into(),
             ScheduleHost {
+                recovered_at,
                 host,
                 prepare_create,
             },
@@ -413,8 +424,17 @@ impl Engine {
             }
         }
         let task = self.task_read(task_id).await?;
-        let host = self.schedule_host(&task.owner).await;
-        self.admit_schedule_due(task_id, host.is_some(), self.schedule_now())
+        let session = self
+            .task_modes
+            .hosts
+            .lock()
+            .await
+            .get(&task.owner)
+            .filter(|session| !session.host.is_closed())
+            .cloned();
+        let cutoff = session.as_ref().map(|session| session.recovered_at);
+        let host = session.map(|session| session.host);
+        self.admit_schedule_due(task_id, cutoff, self.schedule_now())
             .await?;
         let task = self.task_read(task_id).await?;
         let Some(run) = task

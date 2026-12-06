@@ -2143,7 +2143,7 @@ async fn project_model_metadata_publishes_only_the_current_revision_without_read
 
 #[tokio::test(flavor = "current_thread")]
 async fn gui_write_resolves_shared_project_identity_without_expanding_grants() {
-    tokio::task::LocalSet::new()
+    Box::pin(tokio::task::LocalSet::new()
         .run_until(async {
             let mut f = Fixture::new().await;
             let command = uuid::Uuid::new_v4().to_string();
@@ -2281,7 +2281,7 @@ async fn gui_write_resolves_shared_project_identity_without_expanding_grants() {
                 );
             }
             assert!(f.calls.try_recv().is_err());
-        })
+        }))
         .await;
 }
 

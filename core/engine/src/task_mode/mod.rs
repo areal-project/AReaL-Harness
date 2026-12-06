@@ -82,7 +82,9 @@ struct DesktopScheduleTools {
     definitions: Vec<areal_protocol::ToolDefinition>,
 }
 
+#[derive(Clone)]
 struct ScheduleHost {
+    recovered_at: i64,
     host: Arc<dyn tools::DynamicToolHost>,
     prepare_create: bool,
 }

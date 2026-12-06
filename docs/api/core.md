@@ -71,6 +71,8 @@ Core 拥有 Thread/Turn/Item 的稳定 ID 与历史。read 不订阅，resume �
 
 Fork 的模型兼容检查同时接受旧版 Responses 单项上下文与 `areal_response_output` 完整输出封装，按原顺序保留供应商字段。它们只允许 Responses 适配器回放；切换到无法保留该上下文的协议仍返回 `MODEL_CONTEXT_INCOMPATIBLE`，不通过丢弃不透明历史放行。
 
+`areal/task/host/ready` 的 `recoveredAt` 是本代 Host 开始服务的 UTC Unix 秒。Core 在同一次提交中标记严格早于该时点的窗口为错过并推进游标。达到或晚于该时点的窗口按原调度策略处理，包括项目延迟唤醒的情形。暂停的计划保留游标，已受理的运行保留原 ID。
+
 `features.taskPrepareCreate` 表示 Host 可在 `areal/task/host/ready` 中发送 `prepareCreate: true`。该能力绑定登记的 Host 连接及主体；Host 为 GUI 来源启用目录预约，CLI 来源继续使用原准入。省略时保留原行为。启用后，Core 在定时任务校验之后、持久化与发布之前发送 `areal/task/prepare {intent:"create",preparationId,requestId,requestDigest,threadId,sourceThreadId?}`。`requestDigest` 为完整规范化创建参数的摘要；Host 以原请求和执行锚点预约目录，冲突或断连会阻止本次创建。相同主体和请求 ID 的并发创建共用一次准备；其它请求可以并行。准备占用一个 Task 名额并阻止空闲排空，回调返回后须重新核对原 Host 连接、会话权限和准入状态。`preparationId` 是本次回调独有的 UUID。同一 Core 在状态盘点期间只有这一项稳定的准备时，才在 `resources` 的 `taskPreparation` 行返回该标识。检查独占目录时，Host 只排除原项目中与本回调匹配的这一个准备；无法归属、并发或来自其他项目的活动仍阻止预约。首次取得独占目录前，Host 在目录锁内复核本项目和同目录项目的定时任务。若只写成了目录作者记录，只有请求 ID、摘要和锚点均相符的原创建可以恢复。已完成原请求直接返回保存的回执，不重复预约。`start` 与 `resume` 回调合同不变。`areal/task/create` 与 `areal/task/draft` 使用现有有界并发槽处理，等待回调时同一连接仍可读取状态并响应回调；已受理写入在连接断开后仍结算原记录。
 
 `features.taskDirectoryPreparation` 表示 `areal/thread/start` 支持可选 `prepareTaskDirectory: true`。Host 仅为已核对固定无项目任务工作区归属的任务创建设置它；Core 要求 `cwd` 为工作区的直接子目录（名称最多 128 个 UTF-16 单元，不以点开头，不含路径分隔符），拒绝符号链接和越界。目录在原请求准入后以私有权限创建；查询相同已完成请求不重复创建。省略或 `false` 不改变原请求摘要，也不自动准备目录。
@@ -133,7 +135,7 @@ Core 在请求前持久化领取标记。失败、取消、UNKNOWN 或重启均�
 | Core 正在关闭；关联父轮的取消信号已触发；原因未记录；停止操作未能持久化后停止执行 | `core_shutdown_observed`、`parent_cancellation_observed`、`cancellation_origin_unknown`、`stop_persistence_failed` |
 | 重新打开 Store 时上一轮仍为 `inProgress`，没有终态且没有更具体的失败 | `unfinished_turn_on_recovery`（只证明缺少终态） |
 
-Core 接受最终答案与接受停止或 steer 使用同一 Thread 锁。子会话已接受最终答案后，即使父轮停止并取消正在运行的 `SubagentStop`，其 Hook 回执仍记录取消，已接受的子回答不会因此变成中断；已受理的停止不会把迟到的正文发布成最终答案。共享观察者断开不等于停止。HTTP 200 和推理增量只能证明请求已开始；`interrupted_or_unfinished` 也不能指出哪端先断。已读到的具体模型错误、预算到期、无法确认的工具或进程结果均有独立的失败结算。清理时同时观察到的问题见 `details.settlementIssues`；已有模型失败不会被清理覆盖。终态写入本身失败时，当前进程只能报告 `core_store/persist_failed`，不可将内存中的结果当成持久回执。
+Core 接受最终答案与接受停止或 steer 使用同一 Thread 锁。子会话已接受最终答案后，即使父轮停止并取消正在运行的 `SubagentStop`，其 Hook 回执仍记录取消，已接受的子回答不会因此变成中断；已受理的停止不会把迟到的正文发布成最终答案。共享观察者断开不等于停止。HTTP 200 和推理增量只能证明请求已开始；`interrupted_or_unfinished` 也不能指出哪端先断。已读到的具体模型错误、预算到期、无法确认的工具或进程结果均有独立的失败结算。Core 停机中断正在执行的 Turn 时，Turn 记录 `interrupted`，工具与进程保留各自的 UNKNOWN 回执。清理时同时观察到的问题见 `details.settlementIssues`；已有模型失败不会被清理覆盖。终态写入本身失败时，当前进程只能报告 `core_store/persist_failed`，不可将内存中的结果当成持久回执。
 
 `initiator=unknown`：知道是哪个操作停止了执行，不代表知道是哪位用户或哪个外部组件发起的。`coreShutdownObserved` 单独记录结算时是否已观察到 Core 关闭。保留本轮的部分输出和执行记录；继续会创建新 Turn，不会自动重放副作用。
 

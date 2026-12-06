@@ -97,7 +97,7 @@ pub fn open_private(path: &Path, create: bool) -> Result<File> {
         .create(create)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)?;
     validate(&file)?;
     Ok(file)
@@ -583,18 +583,110 @@ pub fn quarantine_corrupt_config(path: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(backup))
 }
 
+pub fn validate_service_directory(
+    service: &areal_protocol::service::Service,
+    id: &str,
+) -> Result<()> {
+    let data = &service.identity.data_dir;
+    ensure!(
+        service.identity.service_id == id
+            && uuid::Uuid::parse_str(&service.identity.generation).is_ok()
+            && service.identity.protocol_version == areal_protocol::service::VERSION,
+        "invalid service record for {id}"
+    );
+    ensure!(
+        data.is_dir()
+            && data.canonicalize()? == *data
+            && &digest(data.as_os_str().as_encoded_bytes())[..24] == id,
+        "service data directory differs from registry for {id}: {}",
+        data.display()
+    );
+    if let Some(bound) = read_optional::<PathBuf>(&data.join("service-workspace"))? {
+        ensure!(
+            service.identity.workspace == bound,
+            "service workspace differs from Store binding for {id}"
+        );
+        for name in ["service.lock", "owner.lock"] {
+            let path = data.join(name);
+            ensure!(
+                path.try_exists()?,
+                "missing lifecycle lock for bound Store: {}",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn check_lock_identity(file: &File, path: &Path) -> Result<()> {
+    let held = file.metadata()?;
+    let named = std::fs::symlink_metadata(path)?;
+    ensure!(
+        named.is_file()
+            && named.nlink() == 1
+            && held.dev() == named.dev()
+            && held.ino() == named.ino(),
+        "lifecycle lock was replaced: {}",
+        path.display()
+    );
+    Ok(())
+}
+
 pub fn available(path: &Path) -> Result<bool> {
     // 这里只观察独占 owner；真正启动或打开数据仍须取得独占锁。
     let file = open_private(path, true)?;
     match FileExt::try_lock_shared(&file) {
-        Ok(()) => Ok(true),
+        Ok(()) => {
+            check_lock_identity(&file, path)?;
+            Ok(true)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
         Err(e) => Err(e.into()),
     }
 }
 
+#[derive(PartialEq, Eq)]
+pub enum ProjectLocks {
+    Free,
+    ServiceOwned,
+    StoreOwned,
+}
+
+pub fn project_locks(data: &Path) -> Result<ProjectLocks> {
+    for (name, owned) in [
+        ("service.lock", ProjectLocks::ServiceOwned),
+        ("owner.lock", ProjectLocks::StoreOwned),
+    ] {
+        let path = data.join(name);
+        let file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(cause) => return Err(cause).with_context(|| format!("inspect {}", path.display())),
+        };
+        let meta = file.metadata()?;
+        ensure!(
+            meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0,
+            "untrusted lifecycle lock {}",
+            path.display()
+        );
+        check_lock_identity(&file, &path)?;
+        match FileExt::try_lock_shared(&file) {
+            Ok(()) => check_lock_identity(&file, &path)?,
+            Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => return Ok(owned),
+            Err(cause) => return Err(cause.into()),
+        }
+    }
+    Ok(ProjectLocks::Free)
+}
+
 pub fn store_available(data: &Path) -> Result<bool> {
     let file = store_lock(data)?;
+    let path = data.join("owner.lock");
+    check_lock_identity(&file, &path)?;
     match FileExt::try_lock_shared(&file) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
@@ -610,11 +702,11 @@ fn store_lock(data: &Path) -> Result<File> {
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(data.join("owner.lock"))?;
     let meta = file.metadata()?;
     ensure!(
-        meta.is_file() && meta.uid() == unsafe { libc::geteuid() },
+        meta.is_file() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0,
         "invalid Core owner lock"
     );
     Ok(file)
@@ -625,6 +717,7 @@ pub fn bind_workspace(data: &Path, workspace: &Path) -> Result<()> {
     owner
         .try_lock_exclusive()
         .context("stop the Core before binding its data")?;
+    check_lock_identity(&owner, &data.join("owner.lock"))?;
     let binding = data.join("service-workspace");
     if binding.exists() {
         ensure!(

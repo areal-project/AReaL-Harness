@@ -143,34 +143,6 @@ impl HostExit {
         }
     }
 }
-enum PreviousGenerationCheck {
-    Confirmed,
-    UnconfirmedLocksFree { message: &'static str },
-    LocksHeld,
-}
-
-fn lifecycle_lock_free(path: &std::path::Path) -> Result<bool> {
-    use fs2::FileExt;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(path)?;
-    let metadata = file.metadata()?;
-    ensure!(
-        metadata.is_file()
-            && metadata.uid() == unsafe { libc::geteuid() }
-            && metadata.mode() & 0o022 == 0,
-        "untrusted lifecycle lock"
-    );
-    match FileExt::try_lock_shared(&file) {
-        Ok(()) => Ok(true),
-        Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
-        Err(cause) => Err(cause.into()),
-    }
-}
-
 #[derive(Clone)]
 struct LiveEnsure {
     request_id: String,
@@ -810,6 +782,13 @@ async fn run_local_mode_inner(
         owner.lifetime.check_open()?;
         owner.ready.set(true);
     }
+    // 本代发布服务的时刻是所有项目共享的离线边界，包含启动时的导入和回执恢复耗时。
+    host.schedules.recovered_at.set(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs()
+            .try_into()?,
+    );
     storage::write(&directory.join("host.json"), &host.identity)?;
     discovery_guard.mark_discovery_written();
     host.settle_update_start()?;
@@ -3162,7 +3141,7 @@ impl Host {
                 &self.slots.borrow()[&input.project_id].registration,
             )?;
         }
-        self.check_pending(&input.project_id, &input.request_id)
+        self.check_pending(&input.project_id, &input.request_id, true)
             .await?;
         let (digest, previous) = self.accepted(
             &input.request_id,
@@ -3424,58 +3403,46 @@ impl Host {
         let service_id = Self::service_id(&registration);
         let directory = storage::registry(&self.home, &service_id)?;
         let previous = storage::read_optional::<Service>(&directory.join("service.json"))?;
-        let current = if previous.is_some() {
-            let service = areal_local_service::status(&self.home, &service_id)
-                .await
-                .map_err(|cause| {
+        let current = if let Some(previous) = &previous {
+            ensure!(
+                previous.identity.data_dir == registration.data_dir
+                    && previous.identity.workspace == registration.workspace
+                    && previous.identity.service_id == service_id,
+                error(
+                    "migrationBlocked",
+                    "service identity differs from registered project"
+                )
+            );
+            if let Some(Owner::Host {
+                host_id,
+                generation,
+            }) = &previous.owner
+            {
+                ensure!(
+                    host_id == &self.identity.host_id && uuid::Uuid::parse_str(generation).is_ok(),
                     error(
                         "migrationBlocked",
-                        format!(
-                            "cannot inspect existing service {service_id} before activation: {cause:#}",
-                        ),
+                        "service belongs to another Host identity"
                     )
-                })?;
-            Some(service)
+                );
+            }
+            Some(
+                areal_local_service::activation_status(&self.home, previous, &self.owner())
+                    .await
+                    .map_err(|cause| {
+                        error(
+                            "migrationBlocked",
+                            format!("cannot inspect existing service {service_id}: {cause:#}"),
+                        )
+                    })?,
+            )
         } else {
             None
         };
-        let mut prior_boot_activation = false;
-        if let Some(existing) = current.as_ref() {
-            if existing.owner.as_ref() == Some(&self.owner()) {
-                if existing.state == State::Unavailable {
-                    self.cleanup_proof(existing).await?;
-                }
-            } else if existing.state != State::Ready && existing.state != State::Stopping {
-                match self.inspect_previous_generation(existing).await? {
-                    PreviousGenerationCheck::Confirmed => {}
-                    PreviousGenerationCheck::UnconfirmedLocksFree { .. }
-                        if matches!(
-                            &existing.owner,
-                            Some(Owner::Host { host_id, generation })
-                                if host_id == &self.identity.host_id
-                                    && generation != &self.identity.generation
-                        ) =>
-                    {
-                        prior_boot_activation = true;
-                    }
-                    PreviousGenerationCheck::LocksHeld => {
-                        return Err(error(
-                            "migrationBlocked",
-                            "original generation still holds lifecycle locks",
-                        ));
-                    }
-                    PreviousGenerationCheck::UnconfirmedLocksFree { message } => {
-                        return Err(error("migrationBlocked", message));
-                    }
-                }
-            }
-        }
-        // 只给下一代 Core 使用当前网络和工具设置；继续复用运行中代际的原始启动输入。
         if using_saved_inputs
-            && (current
+            && current
                 .as_ref()
                 .is_none_or(|service| service.state == State::Stopped)
-                || prior_boot_activation)
         {
             gui_project::refresh_saved_configuration(self, &registration, &mut inputs).await?;
         }
@@ -3603,36 +3570,16 @@ impl Host {
                 .get_mut(&input.project_id)
                 .unwrap()
                 .uncertain_start = true;
-            if prior_boot_activation {
-                let previous = previous
-                    .as_ref()
-                    .context("missing original service descriptor")?;
-                crate::migration::prior_boot::host_activation(
-                    &self.home,
-                    &registration,
-                    previous,
-                    &self.owner(),
-                    |proof| {
-                        let mut record = self
-                            .receipt(&input.request_id)?
-                            .context("missing activation receipt")?;
-                        record.evidence["priorBootAdoption"] = proof;
-                        record.evidence["scheduleActivationSuppressed"] = json!(true);
-                        record.evidence["schedulingIntentPending"] = json!(true);
-                        storage::write(
-                            &wire::operation_path(&self.home, &input.request_id),
-                            &record,
-                        )?;
-                        self.apply_scheduling_intent(&input.request_id)
-                    },
+            let descriptor: Option<Service> =
+                storage::read_optional(&directory.join("service.json"))?;
+            ensure!(
+                descriptor.as_ref().map(|s| (&s.identity, &s.owner))
+                    == previous.as_ref().map(|s| (&s.identity, &s.owner)),
+                error(
+                    "migrationBlocked",
+                    "service identity changed before launch; retry activation"
                 )
-                .map_err(|cause| {
-                    error(
-                        "migrationBlocked",
-                        format!("prior-boot activation is unconfirmed: {cause:#}"),
-                    )
-                })?;
-            }
+            );
             // 旧 Core 已停止、即将启动新代际时再落盘 inputs.json，防止换代被拒时覆写仍在运行的旧代际配置。
             prepared.commit_inputs()?;
             inputs_committed.set(true);
@@ -3673,19 +3620,6 @@ impl Host {
                 slot.uncertain_start = false;
             }
         }
-        if prior_boot_activation
-            && !activation_checked.get()
-            && result
-                .as_ref()
-                .is_err_and(|cause| cause.downcast_ref::<wire::Error>().is_none())
-            && (!lifecycle_lock_free(&registration.data_dir.join("service.lock")).unwrap_or(false)
-                || !lifecycle_lock_free(&registration.data_dir.join("owner.lock")).unwrap_or(false))
-        {
-            return Err(error(
-                "migrationBlocked",
-                "original generation still holds lifecycle locks",
-            ));
-        }
         let service = result?;
         ensure!(
             service.owner.as_ref() == Some(&self.owner()),
@@ -3718,83 +3652,56 @@ impl Host {
             service: Some(service),
         })?)
     }
-    async fn inspect_previous_generation(
-        &self,
-        service: &Service,
-    ) -> Result<PreviousGenerationCheck> {
-        match service.state {
-            State::Ready | State::Stopping => Ok(PreviousGenerationCheck::LocksHeld),
-            State::Unavailable => {
-                for name in ["service.lock", "owner.lock"] {
-                    let free = lifecycle_lock_free(&service.identity.data_dir.join(name)).map_err(
-                        |cause| {
-                            error(
-                                "migrationBlocked",
-                                format!("cannot inspect lifecycle lock {name}: {cause:#}"),
-                            )
-                        },
-                    )?;
-                    if !free {
-                        return Ok(PreviousGenerationCheck::LocksHeld);
-                    }
-                }
-                Ok(PreviousGenerationCheck::UnconfirmedLocksFree {
-                    message: "original generation ended unavailable without confirmed Runtime cleanup",
-                })
-            }
-            State::Stopped => {
-                let directory = storage::registry(&self.home, &service.identity.service_id)?;
-                if let Some(proof) = storage::read_optional::<storage::CleanupReceipt>(
-                    &directory.join("cleanup.json"),
-                )? && proof.version == VERSION
-                    && proof.identity == service.identity
-                    && proof.owner == service.owner
-                    && proof.cleanup_confirmed
-                {
-                    return Ok(PreviousGenerationCheck::Confirmed);
-                }
-                if let Some(proof) =
-                    storage::read_optional::<storage::CrashReceipt>(&directory.join("crash.json"))?
-                    && proof.identity == service.identity
-                    && proof.cleanup_confirmed
-                {
-                    return Ok(PreviousGenerationCheck::Confirmed);
-                }
-                for path in storage::json_records(&directory.join("operations"), false)? {
-                    let receipt: storage::StopReceipt = storage::read(&path)?;
-                    if receipt.service.identity == service.identity
-                        && receipt.cleanup_confirmed
-                        && let Some(operation) = areal_local_service::operation(
-                            &self.home,
-                            &service.identity.service_id,
-                            &service.identity.generation,
-                            &receipt.operation.request_id,
-                        )
-                        .await?
-                        && operation.state == StopOperationState::Completed
-                    {
-                        return Ok(PreviousGenerationCheck::Confirmed);
-                    }
-                }
-                Ok(PreviousGenerationCheck::UnconfirmedLocksFree {
-                    message: "original generation has no confirmed Runtime cleanup receipt",
-                })
-            }
-        }
-    }
     async fn cleanup_proof(&self, service: &Service) -> Result<()> {
-        match self.inspect_previous_generation(service).await? {
-            PreviousGenerationCheck::Confirmed => Ok(()),
-            PreviousGenerationCheck::LocksHeld => Err(error(
-                "migrationBlocked",
-                "original generation still holds lifecycle locks",
-            )),
-            PreviousGenerationCheck::UnconfirmedLocksFree { message } => {
-                Err(error("migrationBlocked", message))
+        // 历史操作仍须精确回执才能结算，独占锁仅证明下一代可以启动。
+        ensure!(service.state == State::Stopped, "service is still draining");
+        let directory = storage::registry(&self.home, &service.identity.service_id)?;
+        if let Some(proof) =
+            storage::read_optional::<storage::CleanupReceipt>(&directory.join("cleanup.json"))?
+            && proof.version == VERSION
+            && proof.identity == service.identity
+            && proof.owner == service.owner
+            && proof.cleanup_confirmed
+        {
+            return Ok(());
+        }
+        if let Some(proof) =
+            storage::read_optional::<storage::CrashReceipt>(&directory.join("crash.json"))?
+            && proof.version == VERSION
+            && proof.identity == service.identity
+            && proof.owner == service.owner
+            && proof.cleanup_confirmed
+        {
+            return Ok(());
+        }
+        for path in storage::json_records(&directory.join("operations"), false)? {
+            let receipt: storage::StopReceipt = storage::read(&path)?;
+            if receipt.service.identity == service.identity
+                && receipt.service.owner == service.owner
+                && receipt.cleanup_confirmed
+                && let Some(operation) = areal_local_service::operation(
+                    &self.home,
+                    &service.identity.service_id,
+                    &service.identity.generation,
+                    &receipt.operation.request_id,
+                )
+                .await?
+                && operation.state == StopOperationState::Completed
+            {
+                return Ok(());
             }
         }
+        Err(error(
+            "migrationBlocked",
+            "original generation has no confirmed Runtime cleanup receipt",
+        ))
     }
-    async fn find_pending_blocker(&self, project_id: &str, current: &str) -> Result<Option<Value>> {
+    async fn find_pending_blocker(
+        &self,
+        project_id: &str,
+        current: &str,
+        activating: bool,
+    ) -> Result<Option<Value>> {
         for path in storage::json_records(&self.home.join("host/operations"), false)? {
             let record: Operation = storage::read(&path)?;
             if record.receipt["requestId"] != current
@@ -3825,6 +3732,36 @@ impl Host {
                         | ReceiptState::SettlementIncomplete
                 )
             ) {
+                // 旧停止请求只可作用于原服务代际。允许启动后继，不修改原回执。
+                if activating
+                    && record.receipt["version"] == VERSION
+                    && serde_json::from_value::<StopStrategy>(record.receipt["strategy"].clone())
+                        .is_ok()
+                    && let Some(generation) = record.receipt["serviceGeneration"].as_str()
+                    && uuid::Uuid::parse_str(generation).is_ok()
+                {
+                    let registration = self.slots.borrow()[project_id].registration.clone();
+                    let instance = Self::service_id(&registration);
+                    if record.receipt["serviceId"] == instance {
+                        let directory = storage::registry(&self.home, &instance)?;
+                        let service: Service = storage::read(&directory.join("service.json"))?;
+                        if service.identity.data_dir == registration.data_dir
+                            && service.identity.workspace == registration.workspace
+                            && matches!(&service.owner, Some(Owner::Host {host_id,..}) if host_id == &self.identity.host_id)
+                            && (service.identity.generation != generation
+                                || areal_local_service::activation_status(
+                                    &self.home,
+                                    &service,
+                                    &self.owner(),
+                                )
+                                .await?
+                                .state
+                                    == State::Stopped)
+                        {
+                            continue;
+                        }
+                    }
+                }
                 return Ok(Some(json!({
                     "projectId": project_id,
                     "requestId": record.receipt["requestId"],
@@ -3898,8 +3835,11 @@ impl Host {
         }
         Ok(())
     }
-    async fn check_pending(&self, project_id: &str, current: &str) -> Result<()> {
-        if let Some(blocker) = self.find_pending_blocker(project_id, current).await? {
+    async fn check_pending(&self, project_id: &str, current: &str, activating: bool) -> Result<()> {
+        if let Some(blocker) = self
+            .find_pending_blocker(project_id, current, activating)
+            .await?
+        {
             let reason = blocker["reason"]
                 .as_str()
                 .unwrap_or("an earlier project operation must be reconciled before activation");
@@ -4005,7 +3945,7 @@ impl Host {
         self.admission()?;
         self.reconcile_pending_blockers_locked(id, &input.request_id)
             .await?;
-        self.check_pending(id, &input.request_id).await?;
+        self.check_pending(id, &input.request_id, false).await?;
         let instance = Self::service_id(&self.slots.borrow()[id].registration);
         let service = areal_local_service::status(&self.home, &instance).await?;
         if input.service_generation.as_deref() != Some(&service.identity.generation) {
@@ -4018,8 +3958,7 @@ impl Host {
                 self.install_live_idle_stop(id, &input.request_id, &service.identity.generation)
             })
             .flatten();
-        let already_stopped = !input.suppress_scheduling
-            && service.state == State::Stopped
+        let already_stopped = service.state == State::Stopped
             && areal_local_service::operation(
                 &self.home,
                 &service.identity.service_id,
@@ -4028,9 +3967,6 @@ impl Host {
             )
             .await?
             .is_none();
-        if already_stopped {
-            self.cleanup_proof(&service).await?;
-        }
         let (digest, _) = self.accepted(&input.request_id, "project.stop", &input, id)?;
         self.apply_scheduling_intent(&input.request_id)?;
         let pending = json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":"acceptedPending"});
@@ -4125,7 +4061,7 @@ impl Host {
         let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
         for id in &projects {
             if self
-                .find_pending_blocker(id, &input.request_id)
+                .find_pending_blocker(id, &input.request_id, false)
                 .await?
                 .is_some()
             {
@@ -4133,7 +4069,7 @@ impl Host {
                 let _guard = self.gate(id)?.write_owned().await;
                 self.reconcile_pending_blockers_locked(id, &input.request_id)
                     .await?;
-                self.check_pending(id, &input.request_id).await?;
+                self.check_pending(id, &input.request_id, false).await?;
             }
         }
         let (digest, _) = self.accepted(&input.request_id, "host.stop", &input, "")?;
@@ -4166,21 +4102,21 @@ impl Host {
         for id in &ids {
             self.reconcile_pending_blockers_locked(id, &input.request_id)
                 .await?;
-            self.check_pending(id, &input.request_id).await?;
+            self.check_pending(id, &input.request_id, false).await?;
         }
         let mut services = Vec::new();
         for id in ids {
             eprintln!("Host stop preparation: reading service {id}");
             let instance = Self::service_id(&self.slots.borrow()[&id].registration);
-            let service = match areal_local_service::status(&self.home, &instance).await {
-                Ok(service) => Some(service),
-                Err(_) => storage::read_optional::<Service>(
-                    &storage::registry(&self.home, &instance)?.join("service.json"),
-                )?,
+            let path = storage::registry(&self.home, &instance)?.join("service.json");
+            let service = if path.try_exists()? {
+                Some(areal_local_service::status(&self.home, &instance).await?)
+            } else {
+                None
             };
             eprintln!("Host stop preparation: service read {id}");
             if let Some(service) = service {
-                if service.state != State::Stopped || self.cleanup_proof(&service).await.is_err() {
+                if service.state != State::Stopped {
                     receipt["projects"].as_array_mut().unwrap().push(json!({"projectId":id,"serviceId":instance,"serviceGeneration":service.identity.generation,"requestId":uuid::Uuid::new_v4().to_string(),"dispatch":"notStarted"}));
                     services.push(service);
                 }

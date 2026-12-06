@@ -75,10 +75,20 @@ struct Args {
         value_parser = clap::value_parser!(u64).range(0..=20_000)
     )]
     signal_grace_ms: u64,
+    /// 与启动器共同持有项目执行租约，直至 Runtime 完成清理。
+    #[arg(long, hide = true, value_parser = clap::value_parser!(i32).range(3..))]
+    service_lease_fd: Option<i32>,
 }
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(fd) = args.service_lease_fd {
+        // 租约随本进程退出释放；工具和清理辅助进程不能继承。
+        anyhow::ensure!(
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == 0,
+            "invalid project execution lease"
+        );
+    }
     let workspace = args
         .workspace
         .canonicalize()
@@ -189,14 +199,23 @@ async fn main() -> Result<()> {
     let result: Result<()> = async {
         match RuntimeHost::launch_with_profile(config, args.sandbox_profile.into()).await {
             Ok(runtime) => {
-                areal_runtime::serve_with_grace(
+                let supervisor = runtime.supervisor();
+                let served = areal_runtime::serve_with_grace(
                     read,
                     write,
                     runtime,
                     stop,
                     std::time::Duration::from_millis(args.signal_grace_ms),
                 )
-                .await?
+                .await;
+                if served.is_err() && args.service_lease_fd.is_some() {
+                    // 即使传输出错也须等受管后端完成物理清理，再释放进程持有的租约。
+                    while let Err(error) = supervisor.shutdown().await {
+                        eprintln!("Runtime still draining project execution lease: {error}");
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                }
+                served?;
             }
             // RuntimeHost 已等待启动回滚；失败握手明确区分已清理与清理未知。
             Err(error) => areal_runtime::reject_startup(read, write, error).await?,

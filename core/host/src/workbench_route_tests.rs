@@ -3866,7 +3866,7 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
         let running_service: Service = serde_json::from_value(json!({
             "protocolVersion": 1,
             "serviceId": service_id,
-            "generation": "degraded-core-gen",
+            "generation": uuid::Uuid::new_v4().to_string(),
             "workspace": registration.workspace,
             "dataDir": registration.data_dir,
             "configFingerprint": degraded_spec.fingerprint,

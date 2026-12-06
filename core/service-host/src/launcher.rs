@@ -573,6 +573,31 @@ async fn finish(child: &mut Child, seconds: u64, terminate: bool) -> Settlement 
     }
 }
 
+async fn finish_runtime(child: &mut Child, leased: bool) -> Settlement {
+    if !leased {
+        return finish(child, 20, false).await;
+    }
+    let mut requested_signals = Vec::new();
+    let status = match tokio::time::timeout(Duration::from_secs(20), child.wait()).await {
+        Ok(status) => status,
+        Err(_) => {
+            // 超时不能用强杀释放执行租约，先恢复可能暂停的 Runtime，让它完成工具清理。
+            if let Some(pid) = child.id() {
+                for signal in [libc::SIGCONT, libc::SIGTERM] {
+                    if unsafe { libc::kill(pid as i32, signal) } == 0 {
+                        requested_signals.push(signal);
+                    }
+                }
+            }
+            child.wait().await
+        }
+    };
+    Settlement {
+        status: status.ok(),
+        requested_signals,
+    }
+}
+
 struct Terminal(Option<libc::termios>, bool, Option<libc::pid_t>);
 
 impl Terminal {
@@ -729,7 +754,7 @@ pub async fn run(args: Vec<OsString>) -> Result<()> {
         Args::try_parse_from(std::iter::once(OsString::from("areal launcher")).chain(args))?;
     args.validate()?;
     if let Some(fd) = args.lease_fd {
-        // 宿主持有锁；launcher 继承一份，但其子进程不得继续继承。
+        // 仅显式传给受管 Runtime，其他子进程不继承实例锁。
         ensure!(
             unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } >= 0,
             "invalid service lease fd"
@@ -865,7 +890,13 @@ async fn launch(
         }
     };
     // macOS 与 Core/TUI 使用相同受信中转和真实 wait 回执；桥自身终止不能归到 Runtime。
-    let mut runtime_command = TrustedCommand::supervised(&runtime, &[cleanup_fd])?;
+    let mut inherited = vec![cleanup_fd];
+    inherited.extend(args.lease_fd);
+    let mut runtime_command = if args.lease_fd.is_some() {
+        TrustedCommand::supervised_runtime(&runtime, &inherited)?
+    } else {
+        TrustedCommand::supervised(&runtime, &inherited)?
+    };
     runtime_command.args(args.runtime_args(workspace, &scratch, &helper));
     runtime_env(
         &mut runtime_command,
@@ -873,6 +904,11 @@ async fn launch(
         args.allow_network,
         args.sandbox_profile == "full-access",
     );
+    if let Some(fd) = args.lease_fd {
+        runtime_command
+            .arg("--service-lease-fd")
+            .arg(fd.to_string());
+    }
     runtime_command.env("AREAL_RUNTIME_CLEANUP_FD", cleanup_fd.to_string());
     runtime_command
         .stdin(Stdio::from(request_read))
@@ -960,7 +996,7 @@ async fn launch(
             )
             .await;
             let core_status = finish(&mut core_child, 15, true).await;
-            let runtime_status = finish(&mut runtime_child, 20, false).await;
+            let runtime_status = finish_runtime(&mut runtime_child, args.lease_fd.is_some()).await;
             drop(keepalive);
             if let Some(path) = &args.ready_file {
                 let _ = fs::remove_file(path);
@@ -1004,7 +1040,7 @@ async fn launch(
             Ok(())
         }
         Err(error) => {
-            let _ = finish(&mut runtime_child, 20, false).await;
+            let _ = finish_runtime(&mut runtime_child, args.lease_fd.is_some()).await;
             Err(error).context("start Core")
         }
     }

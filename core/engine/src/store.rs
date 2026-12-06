@@ -157,12 +157,14 @@ impl Store {
     pub fn open(root: &Path) -> Result<Self> {
         std::fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
-        std::fs::create_dir_all(root.join("blobs"))?;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(root.join("owner.lock"))?;
         // fork 到 exec 的短窗口可继承旧 owner 的文件描述符。仅等待独占锁交接，
         // 不提前读写会话，也不取消或接管仍存活的 Core；其他错误立即返回。
@@ -181,6 +183,18 @@ impl Store {
                 }
             }
         }
+        let held = lock.metadata()?;
+        let named = std::fs::symlink_metadata(root.join("owner.lock"))?;
+        anyhow::ensure!(
+            held.is_file()
+                && held.uid() == unsafe { libc::geteuid() }
+                && held.mode() & 0o022 == 0
+                && held.nlink() == 1
+                && held.ino() == named.ino()
+                && held.dev() == named.dev(),
+            "invalid Core Store owner lock"
+        );
+        std::fs::create_dir_all(root.join("blobs"))?;
         // 独占 Store 后才移除崩溃遗留的原子写临时文件，不能与旧 Core 的写入竞争。
         cleanup_temps(&root)?;
         Ok(Self {
