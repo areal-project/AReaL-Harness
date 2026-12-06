@@ -103,7 +103,7 @@ Host 在 drain 前原子保存并 fsync 回执，目录位于私有 registry 的
 
 模型配置默认共用 `~/.areal/config.toml`，共享文件不代表共享执行实例、历史或全部认证状态。不带 `--endpoint` 的 `areal exec` 为每个 run 使用 `<home>/cli/runs/<runId>/state`，会话映射位于 `<home>/cli/sessions/`，`--resume` 复用原 run；其中 home 为 `AREAL_HARNESS_HOME` 或 `~/.areal`。直接使用独占 `serve`／launcher 时，通用配置的数据默认值才是配置 home 的 `state/`。公共 `areal service` 默认 registry 为 `~/.areal`（可由 `AREAL_HARNESS_SERVICE_HOME` 选择），默认 dataDir 为 `<registry>/instances/<workspace-hash>/state`，已有 bind 映射及显式配置优先。
 
-当前 GUI 按配置连接共享 Host registry；项目和 dataDir 归持久 ProjectRegistration，GUI profile 和旧项目别名保留在 source 绑定中，Core 服务 owner 为 `{kind:"host",hostId,generation}`。GUI 退出不停止这些后台项目。旧 GUI 的独立 registry 默认路径是 `~/.areal/gui/<GUI Core home 摘要>`，每项目 dataDir 为 `<GUI Core home>/<projectId>/state`，描述符 owner 为 `{kind:"gui",appRunId,profile}`，其中 profile 是规范绝对 userData 路径。该 owner 仅用于旧应用兼容和显式迁移；新的 GUI 不静默认领旧 Desktop 或其他 appRunId。恢复保留原项目 ID、工作区及 dataDir，不按路径替换历史身份。
+当前 GUI 按配置连接共享 Host registry；项目和 dataDir 归持久 ProjectRegistration，GUI profile 和旧项目别名保留在 source 绑定中，Core 服务 owner 为 `{kind:"host",hostId,generation}`。关闭窗口保留这些项目，退出应用停止本代 Host 监督的项目。旧 GUI 的独立 registry 默认路径是 `~/.areal/gui/<GUI Core home 摘要>`，每项目 dataDir 为 `<GUI Core home>/<projectId>/state`，描述符 owner 为 `{kind:"gui",appRunId,profile}`，其中 profile 是规范绝对 userData 路径。该 owner 仅用于旧应用兼容和显式迁移；新的 GUI 不静默认领旧 Desktop 或其他 appRunId。恢复保留原项目 ID、工作区及 dataDir，不按路径替换历史身份。
 
 显式连接同一服务（例如 CLI 的 `--endpoint` 和 `--auth-file`）才共享该实例的执行与历史；仅使用相同模型配置、同一源码目录，甚至仅指定相同 registry 都不等价。同一 dataDir 的 Store 单写锁始终有效，不能以另一个进程或入口绕过。不同 dataDir 也不会隔离同一源码工作区的文件修改：多个入口仍可读到彼此修改，写入需要协调，或选择不同 Git worktree。
 
@@ -162,7 +162,7 @@ Store 当前写入版本、`areal/server/status.stateVersion` 与发行 `manifes
 
 ## 生命周期与恢复
 
-普通 GUI 的 Main 是共享 Rust Host 的客户端，不持有 Core 生命期管道。关闭窗口保留 GUI 应用会话；退出应用或 ⌘Q 关闭本地适配和该 GUI 的工具连接，保留 Host、Core 与已受理工作。需要停止后台时使用原 Host 停止接口，按原 requestId、代际与资源结算证明查询。只有显式停止或旧后台恢复才执行停止流程。相同 Thread 的并发写入仍遵循 Core 准入、CAS、队列及 requestId 规则；GUI 不重放未知提交。
+Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` 启动子进程，独占生命周期管道的写端。Main 核对认证握手的 `appRunId`、PID 和代际。若独立 Host 正在运行，先按观察到的代际请求 `ifIdle`。忙碌时须确认后才能取消该代任务。窗口关闭保留后台，退出、覆盖重启和安装更新等待原代停止回执、进程退出及租约释放。Main 异常退出时管道 EOF 触发清理。
 
 停止监听时，Core 会通知所有已升级的 WebSocket 断开，并等待已受理的请求以及连接资源的清理任务退出。两秒内连接处理任务仍未退出时，停止返回错误；这不证明原操作未执行，不能据此重放。
 
@@ -249,5 +249,3 @@ Core 仅在已授权 MCP 连接边界解析秘密引用，敏感值只绑定声�
 回复中的本地 HTML 文件链接使用此操作，兼容历史 `file:///` 和 `file://localhost/` URI。Markdown 链接边界仅为 HTML 链接规范化本地 URI，保留文件名中的空格、非 ASCII 字符、百分号、`#` 和 `?`，不接受远程 authority；图片继续禁用 `file:` 协议。URI 中的查询与片段不参与文件路径解析，仅打开对应文档。
 
 service-host 在收到精确代际的 launcher 与 Runtime 清理证明后，将一般清理回执保存到私有服务目录的 `cleanup.json`。该回执也覆盖 owner 生命期 EOF，包含 `version`、`identity`、`owner`、`components` 和 `cleanupConfirmed`。共享 Host 核查代际、owner 及两个生命周期锁释放后才能启动后继。`crash.json` 仍仅授权既有意外 Core 退出恢复；一般清理回执不扩大该自动恢复条件。
-
-桌面交接由 Rust 在 `host/desktop-upgrade.json` 保存当前意图、旧 Host 与目标构建、原停止 ID 和已接入构建证明。每次写入持有短事务锁 `host/desktop-upgrade.lock`，原子替换后同步目录。在派发停止前保存原请求，随后在锁外执行 RPC 和等待退出。解除离线阻塞时先持交接锁，再尝试独占 `host.lock` 并重读原身份。旧交接记录及运行时 `host/desktop-build.json` 在首次提交时并入新记录。用户停止与已批准的构建替换分别恢复。继任已认证、桌面尚未确认接入时保留 `awaitingDesktopAttach`，Main 重开后核对同一交接并补交接入证明。见 [Host API](host.md)。

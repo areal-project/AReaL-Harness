@@ -112,6 +112,7 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
   await once(server, "listening");
   await chmod(socketPath, 0o600);
   const backend = new SharedCoreBackend({ app: { getPath: () => profile }, home, hostHome });
+  backend.desktopOwner.assertOwned = (client) => assert.equal(client.hostId, hostId);
   t.after(async () => {
     for (const socket of sockets) socket.destroy();
     await new Promise((done) => server.close(done));
@@ -218,24 +219,6 @@ for (const failure of [
   });
 }
 
-test("ordinary quit arms the original reclamation request without stopping a shared Host", async (t) => {
-  const f = await fixture(t);
-  await f.backend.completeApplicationQuit({ keepBackground: true });
-  const reopened = new SharedCoreBackend({
-    app: { getPath: () => f.profile },
-    home: f.home,
-    hostHome: f.hostHome,
-  });
-  await reopened.completeApplicationQuit({ keepBackground: true });
-  const requests = f.calls.filter((request) => request.method === "host.release");
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].params.requestId, requests[1].params.requestId);
-  assert.equal(requests[0].params.expectedGeneration, f.generation);
-  assert.equal(
-    f.calls.some((request) => request.method === "host.stop"),
-    false,
-  );
-});
 for (const action of ["prepare", "apply"]) {
   test(`Host update ${action} settles its original wrapped receipt after reconnect`, async (t) => {
     const f = await fixture(t, ["updates"]);
@@ -408,7 +391,7 @@ test("lost stop response and reopened Main only query the durable original ID", 
   assert.equal(again.operation.requestId, stopped);
   assert.equal(again.stopped, false);
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
-  await reopened.completeApplicationQuit({ keepBackground: true });
+  await assert.rejects(reopened.completeApplicationQuit(), { code: "LIFECYCLE_INCOMPLETE" });
   assert.equal(
     JSON.parse(await readFile(reopened.controlPath, "utf8")).references[0].requestId,
     stopped,
@@ -455,7 +438,7 @@ test("missing original receipt stays UNKNOWN and preserves project references", 
   const result = await f.backend.requestHostStop({ strategy: "cancel" });
   assert.equal(result.stopped, false);
   assert.equal(result.operation.requestId, requestId);
-  await f.backend.completeApplicationQuit({ keepBackground: true });
+  await assert.rejects(f.backend.completeApplicationQuit(), { code: "LIFECYCLE_INCOMPLETE" });
   assert.equal(
     readReferences(JSON.parse(await readFile(f.backend.controlPath, "utf8")).references).length,
     2,
@@ -1931,52 +1914,11 @@ test("native recovery stops through the original Host receipt without Node lifec
   assert.equal(f.backend.nativeBrowserEpoch, undefined);
 });
 
-test("native update keeps one original stop receipt and restarts only after completion", async (t) => {
-  const f = await fixture(t);
-  f.backend.nativeBrowserEpoch = {};
-  f.backend.status.connected = true;
-
-  let starts = 0;
-  f.backend.initialize = async () => {
-    starts++;
-  };
-  let stopId;
-  f.setHandler(async (q) => {
-    if (q.method === "host.stop") {
-      stopId = q.params.requestId;
-      const receipt = f.receipt(stopId, "acceptedPending");
-      f.operations.set(stopId, receipt);
-      return receipt;
-    }
-    assert.equal(q.method, "host.operation");
-    return { operation: f.operations.get(q.params.requestId) };
-  });
-  await f.backend.requestHostStop({ strategy: "cancel" });
-  const notify = async () => ({ response: 1 });
-  await assert.rejects(f.backend.applyUpdate({ notify }), { code: "LIFECYCLE_INCOMPLETE" });
-  assert.equal(starts, 0);
-  assert.ok(stopId);
-  assert.equal(f.backend.hostReferences.size, 1);
-  f.operations.set(stopId, f.receipt(stopId));
-  const result = await f.backend.applyUpdate({ notify });
-  assert.equal(result.stopped, true);
-  assert.equal(result.operation.requestId, stopId);
-  assert.equal(starts, 1);
-  assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 1);
-  assert.equal(f.backend.hostReferences.has(stopId), false);
-  assert.doesNotThrow(() =>
-    f.backend.assertLifecycleScope("connect", { projectId: "project", resumeScheduling: true }),
-  );
-  assert.equal(f.operations.get(stopId).state, "completed");
-});
-
 test("Main startup prepares the source and attaches native Host without Node startup or projection", async (t) => {
   const f = await fixture(t);
   const { GuiSourceSession } = require("node:module").createRequire(
     require.resolve("../app/package.json"),
   )("@areal/client/gui-source");
-  const requireApp = require("node:module").createRequire(require.resolve("../app/package.json"));
-  const upgrade = requireApp("@areal/client/desktop-upgrade");
   const patch = (owner, name, value) => {
     const original = owner[name];
     owner[name] = value;
@@ -1985,10 +1927,7 @@ test("Main startup prepares the source and attaches native Host without Node sta
     });
   };
   const steps = [];
-  patch(upgrade, "ensureDesktopHost", async () => async () => {
-    steps.push("upgrade-complete");
-  });
-  patch(upgrade, "desktopBuildIdentity", async () => "build");
+  patch(f.backend.desktopOwner, "connect", async () => steps.push("owner"));
   patch(GuiSourceSession.prototype, "init", async function () {
     steps.push("source");
     this.sourceId = "source";
@@ -2015,12 +1954,12 @@ test("Main startup prepares the source and attaches native Host without Node sta
     steps.push("shell");
   };
   await f.backend.initializeHostBackend();
-  assert.deepEqual(steps, ["source", "prepare", "native", "shell", "upgrade-complete"]);
+  assert.deepEqual(steps, ["owner", "source", "prepare", "native", "shell"]);
   assert.equal(f.backend.connectionState.state, "ready");
   assert.equal(f.backend.status.connected, true);
   steps.length = 0;
   await f.backend.initializeHostBackend({ recover: true });
-  assert.deepEqual(steps, ["source", "prepare", "native", "shell", "upgrade-complete"]);
+  assert.deepEqual(steps, ["owner", "source", "prepare", "native", "shell"]);
   let revoked = 0;
   f.backend.closeNativeBrowser = () => {
     revoked++;
@@ -2210,19 +2149,18 @@ test("offline interrupted preparation connects only Host and reconciles the orig
   f.setHandler(async (_request, socket) => {
     socket.destroy();
   });
-  const { HostClient } = require("@areal/client/node");
   let connections = 0;
-  t.mock.method(HostClient.prototype, "connectOrStart", async function (home, executable) {
+  t.mock.method(f.backend.desktopOwner, "connect", async function (client, home, executable) {
     assert.equal(home, reference.home);
     assert.equal(executable, binary);
     connections++;
-    this.close();
+    client.close();
     f.setHandler(async (request) => {
       assert.equal(request.method, "host.operation");
       assert.equal(request.params.requestId, requestId);
       return { operation: { ...f.receipt(requestId, "blocked"), preparationInterrupted: true } };
     });
-    return this.connect(home);
+    return client.connect(home);
   });
   const result = await f.backend.readHostStop(reference);
   assert.equal(connections, 1);
@@ -2262,199 +2200,6 @@ test("synchronous pre-admission host.stop refusal cleans up only the refused ref
     stored.some((item) => item.requestId === refused),
     false,
   );
-});
-
-test("busy deferred update waits for confirmed idle and shares the handoff with a manual update", async (t) => {
-  const { backend, hostId, generation } = await fixture(t);
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  backend.verifiedDesktopHost = { hostId, generation };
-  backend.status.connected = true;
-  const busy = { state: "pending", kind: "busy" };
-  backend.backendUpdate = busy;
-  backend.readControl = async () => null;
-  let activeGoals = 1;
-  backend.readHostActivity = async () => ({
-    complete: true,
-    totalActiveTasks: 0,
-    projects: [
-      {
-        state: "observed",
-        idleAllowed: true,
-        activeTasks: 0,
-        activeTurns: 0,
-        activeGoals,
-        pendingQueueItems: 0,
-      },
-    ],
-  });
-  let attempts = 0;
-  const entered = Promise.withResolvers();
-  const finish = Promise.withResolvers();
-  backend.initialize = async ({ upgradeOptions }) => {
-    attempts++;
-    assert.equal(upgradeOptions.strategy, "ifIdle");
-    assert.deepEqual(upgradeOptions.expectedTarget, { hostId, generation });
-    if (attempts === 1) {
-      assert.equal(await upgradeOptions.confirmActiveTasks(), false);
-      throw Object.assign(new Error("busy"), { code: "DESKTOP_HANDOFF_CANCELED" });
-    }
-    entered.resolve();
-    await finish.promise;
-  };
-  const tick = async () => {
-    t.mock.timers.tick(30_000);
-    await new Promise((resolve) => setImmediate(resolve));
-  };
-  backend.scheduleIdleUpdate();
-  await tick();
-  assert.equal(attempts, 0);
-  activeGoals = 0;
-  await tick();
-  assert.equal(attempts, 1);
-  assert.equal(backend.backendUpdate, busy);
-  await tick();
-  await entered.promise;
-  const manual = backend.applyUpdate();
-  await assert.rejects(backend.requestHostStop({ strategy: "cancel" }), {
-    code: "LIFECYCLE_BLOCKED",
-  });
-  finish.resolve();
-  await manual;
-  assert.equal(attempts, 2);
-  assert.equal(backend.backendUpdate, undefined);
-  assert.equal(backend.idleUpdateTimer, undefined);
-});
-
-test("unresolved handoffs stay passive and an uncertain automatic handoff stops retrying", async (t) => {
-  const { backend, hostId, generation } = await fixture(t);
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  backend.status.connected = true;
-  backend.verifiedDesktopHost = { hostId, generation };
-  backend.readControl = async () => null;
-  backend.backendUpdate = { state: "pending", kind: "unresolved" };
-  backend.scheduleIdleUpdate();
-  assert.equal(backend.idleUpdateTimer, undefined);
-  let attempts = 0;
-  backend.readHostActivity = async () => ({ complete: true, totalActiveTasks: 0, projects: [] });
-  backend.initialize = async () => {
-    attempts++;
-    throw Object.assign(new Error("check original"), { code: "LIFECYCLE_INCOMPLETE" });
-  };
-  backend.backendUpdate = { state: "pending", kind: "busy" };
-  backend.scheduleIdleUpdate();
-  t.mock.timers.tick(30_000);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(backend.backendUpdate, { state: "failed", message: "check original" });
-  assert.equal(backend.idleUpdateTimer, undefined);
-  assert.equal(backend.reconnectBlocked, true);
-  t.mock.timers.tick(90_000);
-  assert.equal(attempts, 1);
-});
-
-test("shutdown during the idle probe prevents a late automatic handoff", async (t) => {
-  const { backend, hostId, generation } = await fixture(t);
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  backend.status.connected = true;
-  backend.verifiedDesktopHost = { hostId, generation };
-  backend.backendUpdate = { state: "pending", kind: "busy" };
-  const probe = Promise.withResolvers();
-  backend.readHostActivity = () => probe.promise;
-  backend.applyUpdate = t.mock.fn();
-  backend.scheduleIdleUpdate();
-  t.mock.timers.tick(30_000);
-  await backend.shutdown();
-  probe.resolve({ complete: true, totalActiveTasks: 0, projects: [] });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(backend.applyUpdate.mock.callCount(), 0);
-  assert.equal(backend.idleUpdateTimer, undefined);
-});
-
-test("manual update confirmation delegates to handoff and preserves the current attachment on cancellation", async (t) => {
-  const f = await fixture(t);
-  f.backend.status.connected = true;
-  let notified = 0;
-  f.backend.initialize = async ({ upgradeOptions }) => {
-    assert.equal(upgradeOptions.allowDeferred, false);
-    assert.equal(await upgradeOptions.confirmActiveTasks(), false);
-    throw Object.assign(new Error("canceled"), { code: "DESKTOP_HANDOFF_CANCELED" });
-  };
-  const result = await f.backend.applyUpdate({
-    notify: async () => {
-      notified++;
-      return { response: 0 };
-    },
-  });
-  assert.equal(notified, 1);
-  assert.deepEqual(result, { canceled: true });
-  assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 0);
-  assert.equal(f.backend.status.connected, true);
-});
-
-test("deferred startup uses read-only attachExisting without running source init or Cloud import", async (t) => {
-  const f = await fixture(t);
-  const requireApp = require("node:module").createRequire(require.resolve("../app/package.json"));
-  const { GuiSourceSession } = requireApp("@areal/client/gui-source");
-  const upgrade = requireApp("@areal/client/desktop-upgrade");
-  const patch = (owner, name, value) => {
-    const original = owner[name];
-    owner[name] = value;
-    t.after(() => {
-      owner[name] = original;
-    });
-  };
-  const steps = [];
-  patch(upgrade, "desktopBuildIdentity", async () => "build-next");
-  patch(upgrade, "ensureDesktopHost", async (_client, opts) => {
-    steps.push({ step: "ensure", reconcileOnly: opts.reconcileOnly });
-    const deferred = async () => {
-      steps.push({ step: "complete" });
-    };
-    deferred.deferred = true;
-    deferred.kind = "busy";
-    deferred.reason = "后台任务仍在运行";
-    deferred.hostId = f.hostId;
-    deferred.generation = f.generation;
-    return deferred;
-  });
-  patch(GuiSourceSession.prototype, "init", async () => {
-    throw new Error("deferred startup must not run GuiSourceSession.init");
-  });
-  patch(GuiSourceSession.prototype, "attachExisting", async function (expected) {
-    steps.push({ step: "attachExisting", expected });
-    this.sourceId = "source-1";
-    this.migrationId = "migration-1";
-  });
-  patch(GuiSourceSession.prototype, "prepareNative", async () => ({ options: {} }));
-  f.backend.options = {
-    ...f.backend.options,
-    binary: "/synthetic/areal",
-    guiProfile: f.profile,
-    harnessHome: f.hostHome,
-  };
-  f.backend.prerequisiteCheck = async () => {};
-  f.backend.connectNativeBrowser = async () => {
-    steps.push({ step: "browser" });
-  };
-  f.backend.connectNativeShell = async () => {
-    steps.push({ step: "shell" });
-    f.backend.verifiedDesktopHost = { hostId: f.hostId, generation: f.generation };
-  };
-  await f.backend.initializeHostBackend({ recover: true });
-  assert.deepEqual(steps, [
-    { step: "ensure", reconcileOnly: true },
-    { step: "attachExisting", expected: { hostId: f.hostId, generation: f.generation } },
-    { step: "browser" },
-    { step: "shell" },
-    { step: "complete" },
-  ]);
-  assert.ok(f.backend.idleUpdateTimer);
-  await f.backend.shutdown();
-  assert.equal(f.backend.idleUpdateTimer, undefined);
-  assert.deepEqual(f.backend.backendUpdate, {
-    state: "pending",
-    kind: "busy",
-    message: "后台任务仍在运行",
-  });
 });
 
 test("classifyRecoveryState and lifecycleProjection maintain strict precedence across the full state matrix", () => {
@@ -2556,47 +2301,6 @@ test("classifyRecoveryState and lifecycleProjection maintain strict precedence a
   assert.equal(cases, 48);
 });
 
-test("external stayStopped blocks automatic startup and explicit reconnect resumes only that generation", async (t) => {
-  const f = await fixture(t);
-  const stoppedOp = { requestId: randomUUID(), hostId: f.hostId, generation: f.generation };
-  /** @type {Array<Record<string, unknown> | undefined>} */
-  const seenUpgradeOptions = [];
-  f.backend.initialize = async ({ upgradeOptions } = {}) => {
-    seenUpgradeOptions.push(upgradeOptions);
-    if (
-      upgradeOptions?.stoppedGeneration?.hostId === stoppedOp.hostId &&
-      upgradeOptions?.stoppedGeneration?.generation === stoppedOp.generation
-    ) {
-      f.backend.status = { connected: true };
-      f.backend.connectionState = { state: "ready" };
-      f.backend.stayStoppedTarget = null;
-      return;
-    }
-    const error = Object.assign(new Error("后台服务已停止，可按需重新连接"), {
-      code: "HOST_STOP_UNSETTLED",
-      recovery: { status: "reconcile", reason: "stayStopped", operation: stoppedOp },
-    });
-    f.backend.stayStoppedTarget = { hostId: stoppedOp.hostId, generation: stoppedOp.generation };
-    throw error;
-  };
-  await assert.rejects(f.backend.init({ automatic: true }), /后台服务已停止/);
-  assert.deepEqual(seenUpgradeOptions, [undefined]);
-  assert.deepEqual(f.backend.stayStoppedTarget, {
-    hostId: stoppedOp.hostId,
-    generation: stoppedOp.generation,
-  });
-  // 二次自动启动仍不得自动唤醒已停止的 Host。
-  await assert.rejects(f.backend.init({ automatic: true }), /后台服务已停止/);
-  assert.deepEqual(seenUpgradeOptions, [undefined, undefined]);
-  // 用户显式重新连接时仅放行该已停止代际，并清空 stayStoppedTarget。
-  await f.backend.init({ automatic: false });
-  assert.deepEqual(seenUpgradeOptions[2], {
-    stoppedGeneration: { hostId: stoppedOp.hostId, generation: stoppedOp.generation },
-  });
-  assert.equal(f.backend.status.connected, true);
-  assert.equal(f.backend.stayStoppedTarget, null);
-});
-
 // 固定来源样本只替换隔离目录与已退出的测试进程身份。
 function controlSample(kind, index = 1) {
   return {
@@ -2684,14 +2388,6 @@ test("an imported original stop waits for matching generation, targets and exit 
   assert.equal(saved.stoppedByUser, true);
   assert.deepEqual(saved.references, []);
   assert.deepEqual(f.calls, []);
-});
-
-test("Host-managed waiting leaves idle admission with the running generation", async (t) => {
-  const { backend, hostId, generation } = await fixture(t);
-  backend.verifiedDesktopHost = { hostId, generation };
-  backend.backendUpdate = { state: "pending", kind: "busy", hostManaged: true };
-  backend.scheduleIdleUpdate();
-  assert.equal(backend.idleUpdateTimer, undefined);
 });
 
 test("named shell handlers authorize the sender and import only the selected project archive once", async (t) => {

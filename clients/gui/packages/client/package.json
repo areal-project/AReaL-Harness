@@ -18,10 +18,6 @@
       "types": "./src/node/host-client.ts",
       "default": "./dist/node/host-client.cjs"
     },
-    "./desktop-upgrade": {
-      "types": "./src/node/desktop-upgrade.ts",
-      "default": "./dist/node/desktop-upgrade.cjs"
-    },
     "./protocol": "./src/protocol.ts",
     "./host-uuid": "./src/host-uuid.ts",
     "./gui-source": {

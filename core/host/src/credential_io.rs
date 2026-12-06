@@ -55,13 +55,31 @@ pub(crate) enum Request {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Authority {
+    #[serde(skip)]
+    executable: Option<(PathBuf, u64, u64)>,
+    #[serde(skip)]
+    build: Option<(PathBuf, Vec<u8>)>,
     host_id: String,
     generation: String,
     token: String,
 }
 impl Authority {
     pub(crate) fn new(identity: &crate::HostIdentity, token: &str) -> Self {
+        let executable = std::env::current_exe().ok().and_then(|path| {
+            let stat = path.metadata().ok()?;
+            Some((path, stat.dev(), stat.ino()))
+        });
+        let build = executable.as_ref().and_then(|(path, _, _)| {
+            let resources = path
+                .ancestors()
+                .find(|p| p.ends_with("Contents/Resources"))?;
+            let path = resources.join("desktop-build.json");
+            let identity = std::fs::read(&path).ok()?;
+            Some((path, identity))
+        });
         Self {
+            executable,
+            build,
             host_id: identity.host_id.clone(),
             generation: identity.generation.clone(),
             token: token.into(),
@@ -365,6 +383,24 @@ pub(crate) fn execute_with_options(
         )
     })?;
     let is_write = matches!(request, Request::Write { .. });
+    // 覆盖安装后旧 Host 不再派生新版凭据助手，包括等待用户确认重启期间。
+    if !authority
+        .executable
+        .as_ref()
+        .is_some_and(|(path, dev, ino)| {
+            path.metadata()
+                .is_ok_and(|s| (s.dev(), s.ino()) == (*dev, *ino))
+        })
+        || authority
+            .build
+            .as_ref()
+            .is_some_and(|(path, build)| std::fs::read(path).as_ref().ok() != Some(build))
+    {
+        return Err(error(
+            "credentialHostRestartRequired",
+            "restart Desktop after replacing the running Host",
+        ));
+    }
     let (mut child, mut channel) = spawn(Some(owner))?;
     let _ = channel.set_read_timeout(Some(POLL_STEP));
     let _ = channel.set_write_timeout(Some(POLL_STEP));
@@ -1638,6 +1674,8 @@ fn executable_mismatch_replies_over_channel_instead_of_exiting_empty() {
         &mut parent,
         &Invocation {
             authority: Authority {
+                executable: None,
+                build: None,
                 host_id: "host".into(),
                 generation: "gen".into(),
                 token: "tok".into(),

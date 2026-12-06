@@ -49,7 +49,11 @@ const nativeMessages = {
   "quit.question": { "zh-CN": "退出 AReaL Harness？", en: "Quit AReaL Harness?" },
   "quit.returnToApp": { "zh-CN": "返回应用", en: "Return to app" },
   "quit.failed": { "zh-CN": "退出 AReaL Harness 时出错", en: "Failed to quit AReaL Harness" },
-  "host.keepAndQuit": { "zh-CN": "让任务继续运行并退出", en: "Keep tasks running and quit" },
+  "host.takeoverQuestion": {
+    "zh-CN": "CLI 后台有活动任务，要停止并启动桌面吗？",
+    en: "The CLI Host has active tasks. Stop them and launch Desktop?",
+  },
+  "host.takeoverConfirm": { "zh-CN": "停止并启动桌面", en: "Stop & Launch Desktop" },
   "host.stopAndQuit": { "zh-CN": "停止任务并退出", en: "Stop tasks and quit" },
   "host.stopMenu": { "zh-CN": "停止所有项目的任务…", en: "Stop work in all projects…" },
   "host.stopQuestion": { "zh-CN": "停止所有项目的任务？", en: "Stop work in all projects?" },
@@ -57,10 +61,6 @@ const nativeMessages = {
     "zh-CN":
       "此实例中所有项目的运行任务和对话都将中断，包括从终端启动的工作。历史和待发送输入会保留。",
     en: "Running tasks and conversations in all projects on this instance will be interrupted, including work started from a terminal. History and queued input are retained.",
-  },
-  "host.keepImpact": {
-    "zh-CN": "退出界面后，已受理的任务可以继续运行。界面提供的工具连接将断开。",
-    en: "Tasks already accepted can continue after you quit. Tools provided by the app window will disconnect.",
   },
   "host.tasks": {
     "zh-CN": ({ count }) => `${count} 个任务正在运行`,

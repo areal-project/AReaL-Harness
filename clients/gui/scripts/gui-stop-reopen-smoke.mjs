@@ -56,7 +56,7 @@ require('electron').dialog.showMessageBox = async (...args) => {
  const options = args.at(-1);
  const expected = [
    {id:'host.stopQuestion', type:'warning', buttons:['host.keepRunningAndReturn','lifecycle.cancelAndStop'], cancel:0, response:1},
-   {id:'quit.question', type:'question', buttons:['host.keepAndQuit','host.stopAndQuit','quit.returnToApp'], cancel:2, response:0},
+   {id:'quit.question', type:'question', buttons:['common.cancel','host.stopAndQuit'], cancel:0, response:1},
  ].find(entry => options.message === nativeText(entry.id));
  try {
    assert.ok(expected, 'Unexpected fixture dialog: ' + options.message);
@@ -227,7 +227,17 @@ try {
   assert.equal(confirmations.length, 1);
   assert.deepEqual(
     requests.map(({ request }) => request),
-    [{ strategy: "cancel", requestId: stopId }],
+    [
+      {
+        strategy: "cancel",
+        requestId: stopId,
+        expectedTarget: {
+          home: env.AREAL_HARNESS_SERVICE_HOME,
+          hostId: firstHost.hostId,
+          generation: firstHost.generation,
+        },
+      },
+    ],
   );
   assert.ok(stopEvents.indexOf(confirmations[0]) < stopEvents.indexOf(requests[0]));
   result.receipt = receipt;

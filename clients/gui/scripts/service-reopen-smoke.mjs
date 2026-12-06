@@ -388,29 +388,12 @@ const confirmGuiStop = async (host) => {
   hostStops.push(receipt);
   await assertApplicationStopped(binary, env, { pid: processHandle.pid, hostPid: host.pid });
 };
-const quitAndObserveIdleRelease = async () => {
+const quitAndConfirmStop = async () => {
   const host = await metadata();
   observer?.socket.close();
   observer = null;
   await quit();
-  // 空闲退出交给 Host 自己回收。只核对它登记的原停止号，避免与回收竞跑。
-  const policy = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/release.json"), "utf8"),
-  );
-  assert.equal(policy.generation, host.generation);
-  stoppingGenerations.add(host.generation);
-  const reference = {
-    kind: "stopHost",
-    requestId: policy.stopRequestId,
-    hostId: host.hostId,
-    generation: host.generation,
-    home: env.AREAL_HARNESS_SERVICE_HOME,
-    strategy: "ifIdle",
-  };
-  await assertApplicationStopped(binary, env, { pid: processHandle.pid, hostPid: host.pid });
-  const receipt = await readOfflineHostReceipt(binary, reference);
-  assert.equal(receipt?.state, "completed", "Host confirms its original idle release stop");
-  hostStops.push(receipt);
+  await confirmGuiStop(host);
 };
 const finishFixtureHost = async () => {
   observer?.socket.close();
@@ -931,7 +914,7 @@ try {
       console.log("Manual ready: " + join(scratch, "manual-ready.json"));
       await closed;
     }
-    await quitAndObserveIdleRelease();
+    await quitAndConfirmStop();
     await quiescent();
     passed = true;
   } else {
@@ -991,8 +974,8 @@ try {
       processHandle.kill("SIGKILL");
       await until(() => !alive(processHandle.pid), "forced Main exit");
       app = null;
-      assert.deepEqual(await metadata(), originalMetadata);
-      assert.ok(held.size === 1);
+      await quiescent();
+      assert.equal(held.size, 0);
     } else {
       observer.socket.close();
       observer = null;
@@ -1005,8 +988,8 @@ try {
     await launch();
     assert.equal(
       (await metadata()).generation === originalMetadata.generation,
-      force,
-      "the original Host generation survives only when Main exits without requesting a stop",
+      false,
+      "reopening starts a new Desktop-owned generation",
     );
     await until(
       async () => (await workbench().getAttribute("data-thread-id")) === threadId,
@@ -1017,13 +1000,10 @@ try {
     await history.getByText("REOPEN_HELD", { exact: false }).waitFor();
     assert.equal(await page.getByTestId("chat-input").innerText(), draft);
     assert.equal(requests.length, 3);
-    if (!force) {
-      // 重开先恢复已有历史。只为核对后继 Core 的代际，显式激活一次原项目。
-      assert.ok(
-        await observeCore({ activate: true }),
-        "explicit activation opens the original project",
-      );
-    }
+    assert.ok(
+      await observeCore({ activate: true }),
+      "explicit activation opens the original project",
+    );
     await until(
       async () => (await readThread()).turns.length === originalThread.turns.length,
       "history restored",
@@ -1033,7 +1013,7 @@ try {
     for (const after of current.filter((service) => service.state === "ready")) {
       const before = original.find((service) => service.serviceId === after.serviceId);
       assert.ok(before, "the original project retains its service identity");
-      assert.equal(after.generation === before.generation, force);
+      assert.notEqual(after.generation, before.generation);
     }
     assert.ok(
       current.some((service) => service.workspace === workspace && service.state === "ready"),
@@ -1045,25 +1025,15 @@ try {
     );
     assert.equal(reopened.turns[0].status, "completed");
     assert.equal(reopened.turns.find((turn) => turn.id === attachedTurnId).status, "completed");
-    if (force) {
-      assert.equal(reopened.turns.at(-1).status, "inProgress");
-      const originalResponse = [...held][0];
-      originalResponse.end(
-        `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
-      );
-      await until(
-        async () => (await readThread()).turns.at(-1).status === "completed",
-        "the original live Turn completes after Main recovery",
-      );
-    } else assert.notEqual(reopened.turns.at(-1).status, "inProgress");
+    assert.notEqual(reopened.turns.at(-1).status, "inProgress");
     assert.equal(await page.getByTestId("chat-input").innerText(), draft);
     assert.equal(requests.length, 3);
     checks.push(
       force
-        ? "Main loss preserves the active Host/Core and original model request; the reopened GUI retains history and draft"
+        ? "Main loss releases the original Host/Core and preserves history and draft without replay"
         : "confirmed stop releases the active Host/Core; GUI reopen restores original history and draft without replay",
     );
-    await quitAndObserveIdleRelease();
+    await quitAndConfirmStop();
     await quiescent();
     passed = true;
   }

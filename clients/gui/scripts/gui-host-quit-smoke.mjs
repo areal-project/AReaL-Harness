@@ -268,9 +268,13 @@ try {
   await quit();
   await exited();
   assert.equal((await events()).filter((e) => e.event === "dialog").length, 0);
-  await activity();
-  checks.push("idle quit exits without native confirmation and Host remains reachable");
+  assert.throws(() => process.kill(hostPid, 0), { code: "ESRCH" });
+  host.close();
+  checks.push("idle quit releases the original Host without confirmation");
   await launch();
+  await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
+  hostPid = host.identity.pid;
+  hostPids.push(hostPid);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.locator(".provider-catalog button").filter({ hasText: "Fixture" }).click();
   const name = page.getByRole("textbox", { name: "供应商名称", exact: true });
@@ -287,10 +291,9 @@ try {
   await name.fill("Fixture");
   await page.getByRole("button", { name: "常规", exact: true }).click();
   await page.getByRole("button", { name: "打开高级诊断", exact: true }).click();
-  const quitDescription = page.getByText(
-    "默认保持共享后台运行。有任务时可停止任务并退出，需再次确认。",
-    { exact: true },
-  );
+  const quitDescription = page.getByText("退出将停止后台。有活动对话或终端任务时会请你确认。", {
+    exact: true,
+  });
   await quitDescription.waitFor();
   await quitDescription.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(scratch, "settings-quit.png") });
@@ -301,8 +304,8 @@ try {
   await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   await until(async () => project(await snapshot())?.state?.connected, "project ready");
-  const first = await send("Keep this turn running while GUI quits.");
-  await responses([2]);
+  const first = await send("Keep this turn running while the window is hidden.");
+  await responses([0]);
   await app.evaluate(() => {
     globalThis.holdReady = true;
   });
@@ -369,17 +372,13 @@ try {
     .flatMap((item) => (item.service ? [item.service.hostPid, item.service.corePid] : []))
     .filter(Boolean);
   assert.ok(corePids.length, "Host status records the owned Core PID");
-  await responses([0]);
-  await quit();
-  await exited();
-  let dialogs = (await events()).filter((e) => e.event === "dialog");
-  assert.equal(dialogs.length, 1);
-  assert.equal(dialogs[0].options.defaultId, 0);
-  assert.equal(dialogs[0].options.cancelId, 2);
-  assert.ok(
-    (await activity()).projects.some((item) => item.state === "observed" && item.activeTurns > 0),
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await until(
+    () => app.evaluate(({ BrowserWindow }) => !BrowserWindow.getAllWindows()[0].isVisible()),
+    "window hides",
   );
-  await launch();
+  assert.ok((await activity()).projects.some((p) => p.state === "observed" && p.activeTurns > 0));
+  await app.evaluate(({ app }) => app.emit("activate"));
   await until(async () => thread(await snapshot())?.id === first, "same thread restored");
   assert.equal(thread(await snapshot()).turns.at(-1).status, "inProgress");
   streams[0].end(
@@ -390,7 +389,7 @@ try {
     "same turn completes",
   );
   assert.equal(streams.length, 1);
-  checks.push("busy keep exits and original turn continues to completion after GUI relaunch");
+  checks.push("window close keeps the original turn alive through window reopen");
   const oldGeneration = host.generation;
   const projectId = project(await snapshot()).id;
   if (remoteEnabled) {
@@ -481,6 +480,12 @@ try {
     await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
   ).pid;
   hostPids.push(hostPid);
+  await until(async () => (await snapshot()).connection?.state === "ready", "renderer reconnects");
+  await callWorkbenchCommand(page, "connect", {
+    projectId,
+    threadId: first,
+    resumeScheduling: true,
+  });
   await callWorkbenchCommand(page, "open", { projectId, threadId: first });
   await until(
     async () => project(await snapshot())?.state?.connected,
@@ -526,17 +531,17 @@ try {
     "menu stop keeps GUI; explicit reconnect creates successor Host and explicit open reconnects project",
   );
   await send("Stop this running turn.");
-  await responses([1, 0]);
+  await responses([0]);
   await quit();
   await until(
-    async () => (await events()).filter((e) => e.event === "dialog").length === 4,
-    "stop second confirmation canceled",
+    async () => (await events()).filter((e) => e.event === "dialog").length === 2,
+    "stop canceled",
   );
   assert.equal(child.exitCode, null);
   assert.ok(
     (await activity()).projects.some((item) => item.state === "observed" && item.activeTurns > 0),
   );
-  await responses([1, 1]);
+  await responses([1]);
   await app.evaluate(() => {
     globalThis.holdStop = true;
   });
@@ -554,15 +559,10 @@ try {
   const receipt = (await events()).filter((e) => e.event === "stop-receipt").at(-1);
   assert.equal(receipt?.result?.operation?.phase, "completed");
   assert.equal(receipt.result.stopped, true);
-  dialogs = (await events()).filter((e) => e.event === "dialog");
-  assert.equal(dialogs.length, 6);
-  assert.equal(dialogs[1].options.cancelId, 0);
-  assert.equal(dialogs[2].options.cancelId, 2);
-  assert.equal(dialogs[3].options.cancelId, 0);
-  assert.equal(dialogs[5].options.cancelId, 0);
-  checks.push(
-    "busy stop requires second confirmation; cancel keeps turn, confirm returns completed Host receipt and exits",
-  );
+  const dialogs = (await events()).filter((e) => e.event === "dialog");
+  assert.equal(dialogs.length, 3);
+  assert.ok(dialogs.every((e) => e.options.cancelId === 0 && e.options.buttons.length === 2));
+  checks.push("busy quit cancellation keeps the turn; confirmation stops the Host and exits");
   passed = true;
 } catch (error) {
   errors.push(error.stack);

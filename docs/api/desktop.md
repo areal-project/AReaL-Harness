@@ -325,9 +325,9 @@ features.goals=true 表示服务支持 Goal，无需单独配置开关；Goal �
 
 ### Desktop 适配器生命周期
 
-普通退出查询共享 Host 的 `host.activity`。完整空闲观察允许直接退出 GUI；活动或未知时默认保持后台，也可二次确认后停止全部 Host 项目。安装退出继续走 Desktop 更新与安装包占用检查。
+退出应用先核对未保存的草稿，再查询本代 Host 的 `host.activity`。有活动 Agent 回合或终端任务时显示“停止并退出”和“取消”。空闲时直接停止，观察不完整时保留现场。退出、覆盖重启及更新安装均等待本代进程退出及租约释放。安装前还会检查安装包占用。
 
-Main 把全 Host 停止意图作为 `kind="stopHost"` 引用写入原 `service-control.json` v3，与旧 Desktop 引用并存。引用绑定 home、hostId、generation、requestId 和 strategy，文件与目录同步后才分发。恢复只查询 `host.operation` 或离线 `areal host operation`；缺失、部分、清理未确认均保留原 ID。已完成请求不证明后继代际已停止，新明确停止意图须核对当前认证 Host。界面只展示回执投影，不接收 Host 凭据或路径。保持后台退出保留未决引用。
+Main 把全 Host 停止意图作为 `kind="stopHost"` 引用写入原 `service-control.json` v4，与旧 Desktop 引用并存。引用绑定 home、hostId、generation、requestId 和 strategy，文件与目录同步后才分发。恢复只查询 `host.operation` 或离线 `areal host operation`；缺失、部分、清理未确认均保留原 ID。已完成请求不证明后继代际已停止，新明确停止意图须核对当前认证 Host。界面只展示回执投影，不接收 Host 凭据或路径。
 
 `stopService` 的 Host 响应以 `operation` 返回 `stopHost` 投影，包含请求 ID、阶段和项目目标；旧 Desktop 路径仍返回其生命周期回执。当前连接发起的停止完成后，Main 断开该 GUI 的观察连接，仅在用户显式重连后恢复。
 

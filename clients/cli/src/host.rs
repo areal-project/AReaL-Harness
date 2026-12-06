@@ -46,15 +46,6 @@ pub enum WebCommand {
         device_id: String,
     },
 }
-#[derive(Clone, clap::ValueEnum)]
-pub enum HandoffAction {
-    PublishSnapshot,
-    Advance,
-    Complete,
-    InspectAttach,
-    InspectOffline,
-    ClearOffline,
-}
 #[derive(Subcommand)]
 pub enum HostCommand {
     /// 冻结原项目的只读历史并导出离线 HTML；不启动 Host、Core 或 Runtime。
@@ -81,31 +72,15 @@ pub enum HostCommand {
     Run {
         #[arg(long)]
         managed: bool,
-        /// 等待旧 Host 释放独占锁，供已结算的桌面交接启动使用。
-        #[arg(long, hide = true, conflicts_with = "managed")]
-        wait_for_lock: bool,
+        #[arg(long, conflicts_with = "managed", requires = "desktop_generation")]
+        desktop_owner: Option<uuid::Uuid>,
+        #[arg(long, requires = "desktop_owner")]
+        desktop_generation: Option<uuid::Uuid>,
     },
-    /// 推进桌面交接，或确认 Electron 实际附着的 Host 代际。
-    Handoff {
-        action: HandoffAction,
-        #[arg(long, default_value = "{}")]
-        input: String,
-        #[arg(long, default_value_t = 30000)]
-        deadline_ms: u64,
-        #[arg(long)]
-        json: bool,
-    },
-    /// 在排他 host.lock 内核对身份后清理离线桌面交接阻塞记录。
     #[command(hide = true)]
-    ClearOfflineHandoff {
+    WaitReleased {
         #[arg(long)]
-        request_id: String,
-        #[arg(long)]
-        host_id: String,
-        #[arg(long)]
-        generation: String,
-        #[arg(long)]
-        json: bool,
+        generation: uuid::Uuid,
     },
     Install,
     Uninstall {
@@ -189,16 +164,20 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         } => serde_json::to_value(Client::connect().await?.revoke_browser(&device_id).await?)?,
         HostCommand::Run {
             managed,
-            wait_for_lock,
+            desktop_owner,
+            desktop_generation,
         } => {
             let options = areal_host::RunOptions::current()?;
-            if !managed && areal_host::ServiceInstallation::start_installed(&options.home).await? {
+            if desktop_owner.is_none()
+                && !managed
+                && areal_host::ServiceInstallation::start_installed(&options.home).await?
+            {
                 return Ok(());
             }
-            let exit = if managed {
+            let exit = if let Some((owner, generation)) = desktop_owner.zip(desktop_generation) {
+                areal_host::run_desktop(options, owner, generation).await?
+            } else if managed {
                 areal_host::run_managed(options).await?
-            } else if wait_for_lock {
-                areal_host::run_when_available(options).await?
             } else {
                 areal_host::run(options).await?
             };
@@ -206,6 +185,10 @@ pub async fn execute(command: HostCommand) -> Result<()> {
                 std::process::exit(exit.code());
             }
             return Ok(());
+        }
+        HostCommand::WaitReleased { generation } => {
+            areal_host::wait_released(&areal_local_service::home()?, generation).await?;
+            serde_json::json!({"generation":generation,"released":true})
         }
         HostCommand::Install => {
             let installation = areal_host::ServiceInstallation::current()?;
@@ -335,35 +318,6 @@ pub async fn execute(command: HostCommand) -> Result<()> {
                 )
                 .await?
         }
-        HostCommand::Handoff {
-            action,
-            input,
-            deadline_ms,
-            ..
-        } => match serde_json::from_str(&input) {
-            Ok(params) if input.len() <= 16 * 1024 => {
-                areal_host::handoff::execute(
-                    action.to_possible_value().unwrap().get_name(),
-                    params,
-                    deadline_ms,
-                )
-                .await
-            }
-            _ => {
-                serde_json::json!({"status":"error","code":"DESKTOP_HANDOFF_PRECONDITION","message":"Expected a JSON input of at most 16 KiB"})
-            }
-        },
-        HostCommand::ClearOfflineHandoff {
-            request_id,
-            host_id,
-            generation,
-            ..
-        } => areal_host::clear_offline_desktop_handoff(
-            &areal_local_service::home()?,
-            &request_id,
-            &host_id,
-            &generation,
-        )?,
         HostCommand::Operation { request_id, .. } => {
             let operation = match Client::connect().await {
                 Ok(client) => client.operation(&request_id).await?,

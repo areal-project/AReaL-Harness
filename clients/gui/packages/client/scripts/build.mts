@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 await build({
   absWorkingDir: fileURLToPath(new URL("../", import.meta.url)),
-  entryPoints: ["src/node/host-client.ts", "src/node/desktop-upgrade.ts", "src/node/gui-source.ts"],
+  entryPoints: ["src/node/host-client.ts", "src/node/gui-source.ts"],
   outdir: "dist/node",
   outExtension: { ".js": ".cjs" },
   platform: "node",

@@ -235,7 +235,7 @@ export function ServiceStatusSettings({
           />
           <SettingsRow
             label={t("settings.serviceStatusSettings.quitApplication")}
-            description={t("settings.serviceStatusSettings.keepsBackgroundRunningByDefault")}
+            description={t("settings.serviceStatusSettings.stopsDesktopHostOnQuit")}
             control={
               <ActionButton disabled={busy} onClick={() => void run("quitInterface")}>
                 {t("settings.serviceStatusSettings.quitAReaLHarness")}

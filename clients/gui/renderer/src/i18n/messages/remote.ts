@@ -1233,9 +1233,9 @@ export const remoteMessages = {
     "zh-CN": "退出应用",
     en: "Quit application",
   },
-  "settings.serviceStatusSettings.keepsBackgroundRunningByDefault": {
-    "zh-CN": "默认保持共享后台运行。有任务时可停止任务并退出，需再次确认。",
-    en: "Keeps the shared backend running by default. When tasks are active, you can choose to stop them and quit after a second confirmation.",
+  "settings.serviceStatusSettings.stopsDesktopHostOnQuit": {
+    "zh-CN": "退出将停止后台。有活动对话或终端任务时会请你确认。",
+    en: "Quitting stops the Host. Active turns or terminal tasks require confirmation.",
   },
   "settings.serviceStatusSettings.quitAReaLHarness": {
     "zh-CN": "退出 AReaL Harness",

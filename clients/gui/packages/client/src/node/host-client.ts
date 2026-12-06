@@ -10,6 +10,7 @@ import type {
 import { constants } from "node:fs";
 import { open, lstat, realpath, mkdir } from "node:fs/promises";
 import { connect } from "node:net";
+import { once } from "node:events";
 import { spawn, execFile } from "node:child_process";
 import { join, isAbsolute, relative, sep } from "node:path";
 const MAX_FRAME = 1024 * 1024;
@@ -21,12 +22,20 @@ type VaultSlot =
 export type HostActivity = LocalHostActivityResult;
 
 async function privateJson(path: string) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
+    if (
+      !stat.isFile() ||
+      stat.size > 256 * 1024 ||
+      stat.uid !== process.getuid?.() ||
+      (stat.mode & 0o077) !== 0
+    )
       throw new Error("Host discovery file must be private and owned by this user");
-    return JSON.parse(await file.readFile("utf8"));
+    const buffer = Buffer.alloc(stat.size + 1);
+    const { bytesRead } = await file.read(buffer);
+    if (bytesRead !== stat.size) throw new Error("Host discovery file changed");
+    return JSON.parse(buffer.toString("utf8", 0, bytesRead));
   } finally {
     await file.close();
   }
@@ -62,6 +71,31 @@ async function prepareHostHome(home: string) {
   } finally {
     await directory.close();
   }
+}
+
+async function openHostLog(home: string) {
+  const log = await open(
+    join(home, "host.log"),
+    constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
+    0o600,
+  );
+  const logStat = await log.stat();
+  if (!logStat.isFile() || logStat.uid !== process.getuid?.() || (logStat.mode & 0o077) !== 0) {
+    await log.close();
+    throw new Error("Host log must be private and owned by this user");
+  }
+  return log;
+}
+function hostEnvironment(home: string) {
+  return {
+    ...Object.fromEntries(
+      ["HOME", "PATH", "TMPDIR", "LANG", "AREAL_HOST_WEBSOCKET", "AREAL_SPACES_TEST_ROOT"].flatMap(
+        (key) => (process.env[key] ? [[key, process.env[key]]] : []),
+      ),
+    ),
+    AREAL_HARNESS_HOME: home,
+    AREAL_HARNESS_SERVICE_HOME: home,
+  };
 }
 
 // 断连不重放写入。调用者必须凭原 requestId 查询持久回执。
@@ -143,6 +177,9 @@ export class HostClient {
       authToken: token,
     });
     if (
+      !Number.isSafeInteger(descriptor.pid) ||
+      descriptor.pid <= 1 ||
+      (hello.pid !== undefined && hello.pid !== descriptor.pid) ||
       hello.version !== 1 ||
       hello.hostId !== descriptor.hostId ||
       hello.generation !== descriptor.generation ||
@@ -159,41 +196,17 @@ export class HostClient {
     this.#intentKey = token;
     return hello;
   }
-  async connectOrStart(
-    home: string,
-    binary: string,
-    { waitForLock = false }: { waitForLock?: boolean } = {},
-  ) {
+  async connectOrStart(home: string, binary: string) {
     await prepareHostHome(home);
     try {
       return await this.connect(home);
     } catch {
       this.close();
     }
-    const log = await open(
-      join(home, "host.log"),
-      constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
-      0o600,
-    );
-    const logStat = await log.stat();
-    if (!logStat.isFile() || logStat.uid !== process.getuid?.() || (logStat.mode & 0o077) !== 0) {
-      await log.close();
-      throw new Error("Host log must be private and owned by this user");
-    }
-    const child = spawn(binary, ["host", "run", ...(waitForLock ? ["--wait-for-lock"] : [])], {
+    const log = await openHostLog(home);
+    const child = spawn(binary, ["host", "run"], {
       env: {
-        ...Object.fromEntries(
-          [
-            "HOME",
-            "PATH",
-            "TMPDIR",
-            "LANG",
-            "AREAL_HOST_WEBSOCKET",
-            "AREAL_SPACES_TEST_ROOT",
-          ].flatMap((key) => (process.env[key] ? [[key, process.env[key]]] : [])),
-        ),
-        AREAL_HARNESS_HOME: home,
-        AREAL_HARNESS_SERVICE_HOME: home,
+        ...hostEnvironment(home),
       },
       detached: true,
       stdio: ["ignore", "ignore", log.fd],
@@ -556,6 +569,240 @@ export class HostClient {
   }
 }
 
+function unavailable(error: unknown) {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    ["ENOENT", "ECONNREFUSED", "ECONNRESET"].includes(String(error.code))
+  );
+}
+async function discover(client: HostClient, home: string) {
+  try {
+    await client.connect(home);
+    return true;
+  } catch (error) {
+    client.close();
+    if (unavailable(error)) return false;
+    throw error;
+  }
+}
+const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
+
+async function waitForHostLease(binary: string, home: string, generation: string) {
+  try {
+    await executeHost(binary, ["host", "wait-released", "--generation", generation], {
+      env: hostEnvironment(home),
+      timeout: 16000,
+    });
+  } catch {
+    throw Object.assign(new Error("Original Host lease release is unconfirmed"), {
+      code: "LIFECYCLE_INCOMPLETE",
+    });
+  }
+}
+
+/** Electron Main 独占子进程及生命周期写端。短连接可以重建，退出凭据始终留在同一 owner。 */
+export class DesktopHostOwner {
+  readonly appRunId: string;
+  target?: { home: string; hostId: string; generation: string };
+  get authenticated() {
+    return !!this.target;
+  }
+  private child?: import("node:child_process").ChildProcess;
+  private generation?: string;
+  private launch?: { home: string; binary: string };
+  private pendingTakeover?: {
+    requestId: string;
+    hostId: string;
+    generation: string;
+    strategy: "ifIdle" | "cancel";
+  };
+  constructor(
+    appRunId: string = randomUUID(),
+    private readonly canStart: () => boolean = () => true,
+  ) {
+    this.appRunId = appRunId;
+  }
+  get running() {
+    return !!this.child?.pid && this.child.exitCode === null && this.child.signalCode === null;
+  }
+  assertOwned(client: HostClient) {
+    if (
+      !this.running ||
+      client.hello?.appRunId !== this.appRunId ||
+      client.hello.pid !== this.child?.pid ||
+      client.generation !== this.generation
+    )
+      throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
+  }
+  private async spawn(home: string, binary: string) {
+    if (!this.canStart())
+      throw Object.assign(new Error("Restart Desktop to use the replacement build"), {
+        code: "credentialHostRestartRequired",
+      });
+    const log = await openHostLog(home);
+    try {
+      this.target = undefined;
+      this.generation = randomUUID();
+      this.launch = { home, binary };
+      const child = spawn(
+        binary,
+        ["host", "run", "--desktop-owner", this.appRunId, "--desktop-generation", this.generation],
+        {
+          env: hostEnvironment(home),
+          stdio: ["ignore", "ignore", log.fd, "pipe"],
+          windowsHide: true,
+        },
+      );
+      this.child = child;
+      await once(child, "spawn");
+    } finally {
+      await log.close();
+    }
+  }
+  async connect(
+    client: HostClient,
+    home: string,
+    binary: string,
+    confirmBusy: () => Promise<boolean>,
+    allowTakeover = true,
+  ) {
+    await prepareHostHome(home);
+    let deadline = Date.now() + 20000;
+    let started = false;
+    try {
+      for (;;) {
+        if (Date.now() >= deadline) throw new Error("Desktop Host startup timed out");
+        if (!(await discover(client, home))) {
+          if (!this.running) {
+            if (started) throw new Error("Desktop Host exited during startup");
+            await this.spawn(home, binary);
+            started = true;
+          }
+          await pause();
+          continue;
+        }
+        if (client.hello?.appRunId) {
+          this.assertOwned(client);
+          this.target = { home: client.home, hostId: client.hostId, generation: client.generation };
+          return;
+        }
+        // CLI 可能抢先拿锁。先撤销仍在等锁的子进程，避免用户取消后它迟到启动。
+        if (started) {
+          await this.finish();
+          started = false;
+        }
+        if (!allowTakeover)
+          throw Object.assign(new Error("Original stop requires reconciliation"), {
+            code: "LIFECYCLE_INCOMPLETE",
+          });
+        const { hostId, generation } = client;
+        const pid = client.identity!.pid;
+        const stop = async (strategy: "ifIdle" | "cancel") => {
+          const pending = this.pendingTakeover;
+          const same = pending?.hostId === hostId && pending.generation === generation;
+          const original = same
+            ? pending
+            : { requestId: randomUUID(), hostId, generation, strategy };
+          this.pendingTakeover = original;
+          const lookup = async () => {
+            const { stdout } = await executeHost(
+              binary,
+              ["host", "operation", original.requestId, "--json"],
+              {
+                env: hostEnvironment(home),
+                timeout: 10000,
+              },
+            );
+            return JSON.parse(stdout).operation as LocalMethodMap["host.stop"]["result"] | null;
+          };
+          // 响应丢失时只查同一请求，包括用户稍后重试连接的情况。
+          const result = same
+            ? await lookup()
+            : await client.stop(original.requestId, generation, strategy).catch(lookup);
+          if (
+            !result ||
+            result.requestId !== original.requestId ||
+            result.hostId !== hostId ||
+            result.generation !== generation ||
+            result.strategy !== original.strategy ||
+            !["blocked", "partial", "completed"].includes(result.state)
+          )
+            throw Object.assign(new Error("Original Host stop is unconfirmed"), {
+              code: "LIFECYCLE_INCOMPLETE",
+              requestId: original.requestId,
+            });
+          this.pendingTakeover = undefined;
+          return result;
+        };
+        let receipt = await stop("ifIdle");
+        if (receipt.state === "blocked" || String(receipt.state) === "partial") {
+          if (!(await confirmBusy()))
+            throw Object.assign(new Error("Desktop startup canceled"), {
+              code: "LIFECYCLE_CANCELED",
+            });
+          deadline = Date.now() + 20000;
+          client.close();
+          if (!(await discover(client, home))) continue;
+          if (client.hostId !== hostId || client.generation !== generation) {
+            client.close();
+            continue;
+          }
+          receipt = await stop("cancel");
+        }
+        if (
+          receipt.state !== "completed" ||
+          receipt.hostId !== hostId ||
+          receipt.generation !== generation
+        )
+          throw Object.assign(new Error("Original Host stop incomplete"), {
+            code: "LIFECYCLE_INCOMPLETE",
+          });
+        client.close();
+        const exitDeadline = Date.now() + 15000;
+        for (;;) {
+          try {
+            process.kill(pid, 0);
+          } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ESRCH") break;
+            throw error;
+          }
+          if (Date.now() >= exitDeadline) throw new Error("Original Host did not exit");
+          await pause();
+        }
+        await waitForHostLease(binary, home, generation);
+        deadline = Date.now() + 20000;
+      }
+    } catch (error) {
+      client.close();
+      if (started && !this.authenticated) await this.finish();
+      throw error;
+    }
+  }
+  async finish() {
+    const { child, launch, generation, authenticated } = this;
+    if (!child) return;
+    child.stdio[3]?.destroy();
+    const deadline = Date.now() + 35000;
+    while (child.pid && child.exitCode === null && child.signalCode === null) {
+      if (Date.now() >= deadline) {
+        // 只清理本次启动且尚未退出的直接子进程，租约检查仍决定能否完成退出。
+        const exited = once(child, "exit", { signal: AbortSignal.timeout(4000) });
+        child.kill("SIGKILL");
+        await exited;
+        break;
+      }
+      await pause();
+    }
+    if (launch && generation && authenticated)
+      await waitForHostLease(launch.binary, launch.home, generation);
+    if (this.child !== child)
+      throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
+    this.child = undefined;
+    this.target = undefined;
+  }
+}
+
 type JournalSnapshot = { version: 1; pending: unknown[]; outcomes: Record<string, unknown> };
 class HostJournal {
   client: HostClient;
@@ -649,7 +896,9 @@ export function executeHost(
     !(
       (args.length === 1 && args[0] === "--version") ||
       (args[0] === "host" &&
-        ["install", "uninstall", "service-status", "operation", "handoff"].includes(args[1] ?? ""))
+        ["install", "uninstall", "service-status", "operation", "wait-released"].includes(
+          args[1] ?? "",
+        ))
     ) ||
     !isAbsolute(binary)
   )

@@ -1045,22 +1045,12 @@
     "notes": "Business journeys in Chromium against the real Host web endpoint using headless GuiSourceSession (no Electron): browser approval, open project by path, send, approval with queued input, completion, reload, side chat, archive, settings."
   },
   {
-    "script": "test:signed-package-handoff",
-    "layer": "e2e",
-    "platforms": ["darwin"],
-    "platformReason": "Uses Developer ID bundles and macOS Keychain.",
-    "areas": ["desktop", "lifecycle", "provider"],
-    "requires": ["electron", "signed-gui-package", "previous-signed-gui-package"],
-    "notes": "Supply two snapshot-capable builds with different backend identities. Runs in a temporary installation and checks a synthetic credential across replacement and unattended handoff."
-  },
-  {
-    "script": "test:desktop-upgrade-unit",
+    "script": "test:desktop-owner",
     "layer": "contract",
-    "platforms": ["darwin"],
-    "platformReason": "Uses isolated real Host processes under /private/tmp.",
+    "platforms": ["darwin", "linux"],
     "areas": ["lifecycle", "desktop"],
     "requires": ["core-binary"],
-    "notes": "Build identity replacement and recovery of the original stop receipt. AREAL_UPGRADE_OLD_BIN can select an earlier packaged Host."
+    "notes": "Checks desktop child identity, standalone takeover and owner EOF in an isolated home."
   },
   {
     "script": "test:host-idle",
@@ -1070,15 +1060,6 @@
     "areas": ["lifecycle"],
     "requires": ["core-binary"],
     "notes": "Runs for approximately sixteen minutes: idle hibernation, real process exit, preserved scheduling intent, and reactivation of the same project."
-  },
-  {
-    "script": "test:desktop-upgrade",
-    "layer": "e2e",
-    "platforms": ["darwin"],
-    "platformReason": "Uses macOS application bundles and isolated test Keychain entries.",
-    "areas": ["lifecycle", "conversation", "draft"],
-    "requires": ["electron", "core-binary", "gui-build", "git", "python3"],
-    "notes": "Requires an installed old app or AREAL_UPGRADE_OLD_APP; AREAL_UPGRADE_NEW_APP selects the candidate. Copies the old app and uses isolated data and a local model to verify full backend handoff, interrupted execution, automatic history and draft recovery, and no replay."
   },
   {
     "script": "test:history-upgrade",

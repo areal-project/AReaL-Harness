@@ -581,6 +581,7 @@ async function hostUpdate(request) {
       }
     }
     if (request.operation === "prepare" || request.operation === "apply") {
+      this.desktopOwner.assertOwned(client);
       this.assertDesktopAvailable();
       this.hostUpdateReference = {
         requestId: request.requestId,

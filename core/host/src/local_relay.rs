@@ -213,13 +213,6 @@ pub(crate) async fn discover_bundle(
         version: manifest.version,
     })
 }
-pub(crate) fn verify_packaged_relay(root: &Path) -> Result<()> {
-    verified_manifest(
-        root,
-        &["src/host-runner.mjs", "node_modules/ws/package.json"],
-    )?;
-    Ok(())
-}
 fn verified_manifest(root: &Path, required: &[&str]) -> Result<Manifest> {
     use std::io::Read;
     let mut bytes = Vec::new();

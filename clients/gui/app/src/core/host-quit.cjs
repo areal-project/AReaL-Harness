@@ -2,7 +2,7 @@
 "use strict";
 const { nativeText } = require("@areal/workbench/node/native-i18n");
 /** @typedef {import('@areal/client/node').HostActivity} Activity */
-/** @typedef {Pick<InstanceType<typeof import('./service-client.cjs').SharedCoreBackend>,'readHostActivity'|'requestHostStop'>} Backend */
+/** @typedef {Pick<InstanceType<typeof import('./service-client.cjs').SharedCoreBackend>,'readHostActivity'|'requestHostStop'> & {desktopOwner?:{target?:{home:string,hostId:string,generation:string}}}} Backend */
 /** @typedef {(options:Electron.MessageBoxOptions)=>Promise<{response:number}>} Notify */
 
 /** @param {Activity|null} activity */
@@ -54,11 +54,16 @@ async function askHostStop(notify, options) {
  * @param {{expectedTarget?:{home:string,hostId:string,generation:string},activity?:Activity|null,mode?:'stop'|'update'}} [options]
  */
 async function confirmHostStop(backend, notify, onStopping = () => {}, options = {}) {
+  const target = options.expectedTarget ?? backend.desktopOwner?.target;
   if (!(await askHostStop(notify, options))) return { canceled: true };
+  return stopHost(backend, onStopping, target);
+}
+/** @param {Backend} backend @param {()=>void} onStopping @param {{home:string,hostId:string,generation:string}} [expectedTarget] */
+async function stopHost(backend, onStopping, expectedTarget) {
   onStopping();
   const result = await backend.requestHostStop({
     strategy: "cancel",
-    ...(options.expectedTarget ? { expectedTarget: options.expectedTarget } : {}),
+    ...(expectedTarget ? { expectedTarget: expectedTarget } : {}),
   });
   if (!result.stopped || result.operation.phase !== "completed")
     throw Object.assign(new Error(nativeText("lifecycle.stopIncomplete")), {
@@ -70,28 +75,26 @@ async function confirmHostStop(backend, notify, onStopping = () => {}, options =
 
 /** @param {Backend} backend @param {Notify} notify @param {()=>void} [onStopping] */
 async function confirmHostQuit(backend, notify, onStopping = () => {}) {
-  const activity = await backend.readHostActivity().catch(() => null);
+  const target = backend.desktopOwner?.target;
+  const activity = await backend.readHostActivity();
+  if (!activity.complete)
+    throw Object.assign(new Error(nativeText("host.unknown")), { code: "LIFECYCLE_INCOMPLETE" });
   if (
-    activity?.complete &&
-    activity.projects.every((project) => project.state === "observed" && project.idleAllowed)
-  )
-    return { keepBackground: true };
-  const answer = await notify({
-    type: "question",
-    message: nativeText("quit.question"),
-    detail: `${hostActivityLabel(activity)}\n\n${nativeText("host.keepImpact")}`,
-    buttons: [
-      nativeText("host.keepAndQuit"),
-      nativeText("host.stopAndQuit"),
-      nativeText("quit.returnToApp"),
-    ],
-    defaultId: 0,
-    cancelId: 2,
-    noLink: true,
-  });
-  if (answer.response === 0) return { keepBackground: true };
-  if (answer.response !== 1) return { canceled: true };
-  return confirmHostStop(backend, notify, onStopping);
+    activity.totalActiveTasks > 0 ||
+    activity.projects.some((project) => project.state === "observed" && project.activeTurns > 0)
+  ) {
+    const answer = await notify({
+      type: "question",
+      message: nativeText("quit.question"),
+      detail: hostActivityLabel(activity),
+      buttons: [nativeText("common.cancel"), nativeText("host.stopAndQuit")],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (answer.response !== 1) return { canceled: true };
+  }
+  return stopHost(backend, onStopping, target);
 }
 
 module.exports = { askHostStop, hostActivityLabel, confirmHostQuit, confirmHostStop };

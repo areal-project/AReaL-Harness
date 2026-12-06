@@ -23,7 +23,6 @@ const { FileList } = jakeRequire("filelist");
 test("desktop resolves client Node entrypoints to built CommonJS", () => {
   for (const [entry, file, symbol] of [
     ["node", "host-client", "HostClient"],
-    ["desktop-upgrade", "desktop-upgrade", "desktopBuildIdentity"],
     ["gui-source", "gui-source", "GuiSourceSession"],
   ]) {
     assert.equal(

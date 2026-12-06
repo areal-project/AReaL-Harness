@@ -702,6 +702,7 @@ test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle
     settleWindow: async () => {},
     getBackend: () =>
       /** @type {any} */ ({
+        desktopOwner: { running: false, authenticated: false },
         serviceExited: true,
         status: { connected: false },
         waitForApplicationReady: async () => {},

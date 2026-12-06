@@ -260,7 +260,7 @@ AREAL_CORE_BIN=/absolute/fixed/areal node scripts/repeat-tests.mjs --profile=mac
 
 先运行 `make gui-build` 准备 portable runner 所需的 Desktop/UI/Renderer 产物。该 runner 按计划运行当前平台和所属通道的全部单元与契约测试；能力缺失记录 blocked 并失败，不据此删去应跑项。记录每个结果、耗时及其他通道拥有的命令。报告默认按模式和每次运行分别写入 `target/ci/gui/portable/<run-id>/report.json` 或 `target/ci/gui/core-contracts/<run-id>/report.json`，保留失败尝试，记录源码与 diff 摘要、Core 产物哈希及 CI run/attempt；`AREAL_PORTABLE_TEST_REPORT` 可显式指定输出文件。Relay 完整传输契约另外需要其锁定的 Node 24.2.0 和 `services/remote-relay` 依赖，CI 在复用 Linux Core/GUI 构建产物的独立步骤中运行 `test:remote-relay`（含 `remote-relay-system-ca.test.mjs` 与全部通用 Relay 合同）。
 
-`--core-contracts` 要求可执行的 `AREAL_CORE_BIN`，运行登记的 Core 依赖契约。CI 将跨平台的 Core 依赖契约全部放到 Linux（`Linux Core contracts`，复用 `Linux Web+Core build` 与 `Linux GUI build` 产物），macOS 仅在单条原生 lane（`macOS Core contracts (native)`）运行依赖 macOS 工具链的 `test:desktop-upgrade-unit`、`test:macos-signing`、`test:macos-dmg` 与 `test:core-process`；Linux portable lane 保持不依赖 Core。必跑 smoke 矩阵还对匹配的设计构建执行 `test:design`，包含真实浏览器无障碍和键盘检查。活跃 `design/**` 改动会触发 GUI 检查。
+`--core-contracts` 要求可执行的 `AREAL_CORE_BIN`，运行登记的 Core 依赖契约。CI 将跨平台的 Core 依赖契约全部放到 Linux（`Linux Core contracts`，复用 `Linux Web+Core build` 与 `Linux GUI build` 产物），macOS 仅在单条原生 lane（`macOS Core contracts (native)`）运行依赖 macOS 工具链的 `test:macos-signing`、`test:macos-dmg` 与 `test:core-process`；Linux portable lane 保持不依赖 Core。必跑 smoke 矩阵还对匹配的设计构建执行 `test:design`，包含真实浏览器无障碍和键盘检查。活跃 `design/**` 改动会触发 GUI 检查。
 
 `ciSmoke` 绑定现有 macOS smoke 矩阵。领域映射只裁剪已知的局部 Renderer 改动；共享所有者、测试脚本、未知路径及没有对应 smoke 的领域保留完整矩阵。没有比较基准的运行也使用完整矩阵。Linux 单元与契约不按领域裁剪。
 

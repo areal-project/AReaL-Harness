@@ -591,10 +591,15 @@ async fn prepare_direct(
     })
 }
 fn asset_root(host: &Host) -> Result<PathBuf> {
-    if let Some(snapshot) = &host.stop_admission.desktop_snapshot {
-        return Ok(snapshot
-            .app(&host.home)
-            .join("Contents/Resources/areal-gui"));
+    if host.stop_admission.app_run_id.is_some()
+        && host.bin.ends_with("Contents/Resources/areal-core/bin")
+    {
+        let resources = host
+            .bin
+            .ancestors()
+            .nth(2)
+            .context("missing packaged resources")?;
+        return Ok(resources.join("areal-gui"));
     }
     host.remote
         .native_owner()?

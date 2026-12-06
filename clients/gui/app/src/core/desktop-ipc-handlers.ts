@@ -85,7 +85,6 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     openHtml,
     bugReports,
     exportDiagnostics,
-    showMessageBox,
     showOpenDialog,
     showSaveDialog,
     nativeState,
@@ -402,7 +401,7 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
       ).revealProviderKey(
         {
           home: cfg.serviceOptions(app).hostHome,
-          binary: cfg.serviceOptions(app).binary,
+          assertOwned: (client) => serviceBackend.desktopOwner.assertOwned(client),
           profile: app.getPath("userData"),
           trusted: authorize,
         },
@@ -443,7 +442,7 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
         case "check":
           return serviceBackend.checkLifecycle();
         case "update":
-          return serviceBackend.applyUpdate({ notify: showMessageBox });
+          return quitCoordinator.requestQuit("relaunch");
         case "stop":
           return requestStopService();
         case "recover":

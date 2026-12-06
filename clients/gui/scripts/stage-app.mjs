@@ -205,7 +205,7 @@ export async function verifyCoreApp(appRoot) {
 const stagedRequire = createRequire(process.argv[1]);
 const assert = require("node:assert/strict");
 assert.equal(typeof stagedRequire("@areal/client/node").HostClient, "function");
-assert.equal(typeof stagedRequire("@areal/client/desktop-upgrade").desktopBuildIdentity, "function");
+assert.equal(typeof stagedRequire("@areal/client/node").DesktopHostOwner, "function");
 assert.equal(typeof stagedRequire("@areal/client/gui-source").GuiSourceSession, "function");
 assert.equal(typeof stagedRequire("@areal/browser-automation/host-tool").validToolInput, "function");
 assert.equal(typeof stagedRequire("@areal/workbench/history-projection").mergeHistory, "function");

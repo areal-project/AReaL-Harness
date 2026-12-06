@@ -78,8 +78,6 @@ mod vault_liveness_tests;
 #[path = "workbench_lifecycle.rs"]
 mod workbench_lifecycle;
 
-#[path = "handoff/progress.rs"]
-mod handoff_progress;
 #[path = "workbench_route.rs"]
 mod workbench_route;
 #[path = "workbench_submissions.rs"]
@@ -336,7 +334,7 @@ struct StopAdmission {
     stopping: Cell<bool>,
     exiting: Cell<bool>,
     update_reserved: Cell<bool>,
-    desktop_snapshot: Option<crate::handoff::snapshot::Snapshot>,
+    app_run_id: Option<String>,
 }
 
 // 停止可能在首个回执落盘前等待项目锁，future 被取消时也要释放进行中标记。
@@ -540,12 +538,46 @@ pub(crate) async fn run_local_mode(
     wait_for_lock: bool,
 ) -> Result<HostExit> {
     // 将 Host 主循环状态机移至堆上，避免 LocalSet/CLI 入口在 Linux 2 MiB 调试栈上展开超限帧。
-    Box::pin(run_local_mode_inner(options, managed, wait_for_lock)).await
+    Box::pin(run_local_mode_inner(options, managed, wait_for_lock, None)).await
+}
+struct DesktopOwner {
+    app_run_id: uuid::Uuid,
+    generation: uuid::Uuid,
+    lifetime: areal_local_service::gui_owner::OwnerLifetime,
+    ready: Cell<bool>,
+    shutdown: Notify,
+}
+
+pub async fn run_desktop(
+    options: RunOptions,
+    app_run_id: uuid::Uuid,
+    generation: uuid::Uuid,
+) -> Result<HostExit> {
+    let owner = DesktopOwner {
+        app_run_id,
+        generation,
+        // SAFETY: Desktop 启动协议独占从父进程继承的 fd 3。
+        lifetime: unsafe { areal_local_service::gui_owner::OwnerLifetime::from_inherited_fd(3)? },
+        ready: Cell::new(false),
+        shutdown: Notify::new(),
+    };
+    tokio::task::LocalSet::new().run_until(async {
+        owner.lifetime.check_open()?;
+        let mut run = Box::pin(run_local_mode_inner(options, false, true, Some(&owner)));
+        tokio::select! {
+            biased;
+            _ = owner.lifetime.closed() => {
+                if owner.ready.get() { owner.shutdown.notify_one(); run.await } else { Ok(HostExit::Stopped) }
+            },
+            result = &mut run => result,
+        }
+    }).await
 }
 async fn run_local_mode_inner(
     options: RunOptions,
     managed: bool,
     wait_for_lock: bool,
+    desktop: Option<&DesktopOwner>,
 ) -> Result<HostExit> {
     let home = storage::prepare_host_home(&options.home)?;
     // 安装结构化脱敏 panic hook，仅落盘产品相对位置与帧，绝不记录 panic payload 原文。
@@ -563,9 +595,6 @@ async fn run_local_mode_inner(
     let lock = Arc::new(lock);
     let directory = home.join("host");
     storage::private_dir(&directory)?;
-    if !crate::handoff::startup_target(&home, managed)? {
-        return Ok(HostExit::Stopped);
-    }
     let Some(delay) = crate::service_run::ServiceRun::prepare(&home, managed)? else {
         return Ok(HostExit::Stopped);
     };
@@ -599,7 +628,9 @@ async fn run_local_mode_inner(
     let identity = HostIdentity {
         version: VERSION,
         host_id,
-        generation: uuid::Uuid::new_v4().to_string(),
+        generation: desktop
+            .map_or_else(uuid::Uuid::new_v4, |owner| owner.generation)
+            .to_string(),
         socket_path: socket.clone(),
         auth_file: directory.join("auth.json"),
         pid: std::process::id(),
@@ -671,8 +702,6 @@ async fn run_local_mode_inner(
         }
     };
     let (changes, _) = watch::channel(0);
-    let desktop_snapshot =
-        crate::handoff::snapshot::Snapshot::current(&home, &options.bin_dir.join("areal"))?;
     let host = Rc::new(Host {
         schedules: schedules::Schedules::load(&home)?,
         bots: bots::Bots::load(&home)?,
@@ -684,7 +713,7 @@ async fn run_local_mode_inner(
         stop: RefCell::new(stop),
         host_stop_gate: Mutex::new(()),
         stop_admission: StopAdmission {
-            desktop_snapshot,
+            app_run_id: desktop.map(|d| d.app_run_id.to_string()),
             ..Default::default()
         },
         clients: Default::default(),
@@ -777,7 +806,10 @@ async fn run_local_mode_inner(
         std::env::var_os("AREAL_HOST_WEBSOCKET").is_none_or(|value| value != "0"),
     )
     .await?;
-    crate::handoff::mark_started(&host.home, &host.identity)?;
+    if let Some(owner) = desktop {
+        owner.lifetime.check_open()?;
+        owner.ready.set(true);
+    }
     storage::write(&directory.join("host.json"), &host.identity)?;
     discovery_guard.mark_discovery_written();
     host.settle_update_start()?;
@@ -796,26 +828,29 @@ async fn run_local_mode_inner(
     let power = power::run(host.clone());
     // 生命周期巡检持有停止操作 future；堆上固定，避免把完整清理状态机叠进 Host 主循环栈。
     let idle = Box::pin(idle::run(host.clone()));
-    let handoff = Box::pin(host.progress_handoffs());
     let release = Box::pin(idle::release_unused(host.clone()));
     let read_models = Box::pin(shell_subscription::run(host.clone()));
     let discovery = crate::service_run::until_discovery_lost(&host.home, &host.identity.generation);
     tokio::pin!(scheduler, connections, gateway);
-    tokio::pin!(
-        subscriptions,
-        power,
-        discovery,
-        idle,
-        release,
-        handoff,
-        read_models
-    );
+    tokio::pin!(subscriptions, power, discovery, idle, release, read_models);
     let mut last_accept_error: Option<std::time::Instant> = None;
     let mut log_rotation_tick = tokio::time::interval(Duration::from_secs(60));
     log_rotation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let owner_closed = async {
+        match desktop {
+            Some(owner) => owner.shutdown.notified().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(owner_closed);
+    let mut owner_cleanup = Ok(());
     let orphaned = loop {
         tokio::select! {
             _=host.exit.notified()=>break false,
+            _=&mut owner_closed => {
+                owner_cleanup = tokio::time::timeout(Duration::from_secs(30), Box::pin(host.stop_after_owner_exit())).await.context("desktop owner cleanup timed out").and_then(|result| result);
+                break false;
+            },
             _=&mut discovery=>break true,
             _=log_rotation_tick.tick()=> {
                 let log_path = active_log_path.clone();
@@ -846,7 +881,6 @@ async fn run_local_mode_inner(
             _=&mut subscriptions=>unreachable!("subscription owners live with the Host"),
             _=&mut power=>unreachable!("power protection lives with the Host"),
             _=&mut idle=>unreachable!("idle collection lives with the Host"),
-            _=&mut handoff=>unreachable!("handoff lives with the Host"),
             _=&mut release=>unreachable!("release policy lives with the Host"),
             _=&mut read_models=>unreachable!("read projections live with the Host"),
             connection=listener.accept()=> match connection {
@@ -885,13 +919,15 @@ async fn run_local_mode_inner(
     }
     std::fs::remove_file(socket)?;
     std::fs::remove_file(directory.join("host.json"))?;
+    owner_cleanup?;
     crate::service_run::ServiceRun::finish(
         &host.home,
         &host.identity.host_id,
         &host.identity.generation,
     )?;
-    crate::handoff::finish_stop(&host.home, &host.identity, managed)?;
-    host.exec_update(managed)?;
+    if desktop.is_none() {
+        host.exec_update(managed)?;
+    }
     drop(lock);
     Ok(HostExit::Stopped)
 }
@@ -952,13 +988,6 @@ pub(super) fn prune_expired_operations(
         } else {
             protected_host_ops.insert(id.to_owned());
         }
-    }
-    match crate::handoff::protected_stop(home) {
-        Ok(Some(id)) => {
-            protected_host_ops.insert(id.to_string());
-        }
-        Ok(None) => {}
-        Err(_) => host_ops_refs_complete = false,
     }
     let stop_pointer = host_dir.join("stop.json");
     if stop_pointer.exists() {
@@ -1205,7 +1234,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let hello: Hello = serde_json::from_value(request.params)?;
     ensure!(hello.auth_token == host.token, "unauthorized");
     let response = if hello.protocol_versions.contains(&VERSION) {
-        json!({"version":VERSION,"id":request.id,"result":areal_protocol::host::LocalHelloResult { version: VERSION.into(), host_id: host.identity.host_id.clone(), generation: host.identity.generation.clone(), capabilities: CAPABILITIES.iter().map(|value| (*value).to_owned()).collect(), executable_version: host.identity.executable_version.clone(), executable_digest: host.identity.executable_digest.clone(), backend_identity: host.stop_admission.desktop_snapshot.as_ref().map(|s|s.backend.clone()) }})
+        json!({"version":VERSION,"id":request.id,"result":areal_protocol::host::LocalHelloResult { version: VERSION.into(), host_id: host.identity.host_id.clone(), generation: host.identity.generation.clone(), capabilities: CAPABILITIES.iter().map(|value| (*value).to_owned()).collect(), executable_version: host.identity.executable_version.clone(), executable_digest: host.identity.executable_digest.clone(), app_run_id: host.stop_admission.app_run_id.clone(), pid: Some(host.identity.pid.into()) }})
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
@@ -2401,56 +2430,6 @@ impl Host {
             "host.stopState" => {
                 serde_json::from_value::<Empty>(params)?;
                 Ok(serde_json::to_value(self.attachment_state()?)?)
-            }
-            "host.handoffWait" => {
-                let input: areal_protocol::host::LocalHandoffWaitParams =
-                    serde_json::from_value(params)?;
-                self.generation(&input.generation)?;
-                ensure!(
-                    input.host_id == self.identity.host_id,
-                    "HOST_IDENTITY_CHANGED"
-                );
-                let _gate = self
-                    .host_stop_gate
-                    .try_lock()
-                    .context("HOST_STOP_IN_PROGRESS")?;
-                self.admission()?;
-                ensure!(
-                    matches!(
-                        self.reserved_update_stop()?,
-                        updates::UpdateStopReservation::None
-                    ),
-                    "HOST_STOP_IN_PROGRESS"
-                );
-                crate::handoff::register_snapshot(
-                    &self.home,
-                    &self.identity,
-                    &input.snapshot_id,
-                    if matches!(
-                        input.strategy,
-                        Some(areal_protocol::host::LocalHandoffWaitParamsFieldStrategy::Value2)
-                    ) {
-                        StopStrategy::Cancel
-                    } else {
-                        StopStrategy::IfIdle
-                    },
-                )?;
-                self.changed();
-                Ok(json!({}))
-            }
-            "host.handoffComplete" => {
-                let input = serde_json::from_value(params)?;
-                let _gate = self
-                    .host_stop_gate
-                    .try_lock()
-                    .context("HOST_STOP_IN_PROGRESS")?;
-                crate::handoff::commit_attachment(&self.home, &self.identity, &input, || {
-                    Ok(matches!(
-                        self.attachment_state()?.state,
-                        areal_protocol::host::LocalHostStopStateResultFieldState::Value1
-                    ))
-                })?;
-                Ok(json!({}))
             }
             "host.activity" => {
                 serde_json::from_value::<Empty>(params)?;
@@ -4071,6 +4050,30 @@ impl Host {
         self.save(&input.request_id, &digest, &receipt)?;
         Ok(receipt)
     }
+    async fn stop_after_owner_exit(&self) -> Result<()> {
+        let guard = self.host_stop_gate.lock().await;
+        if let Some(original) = self.stop.borrow().as_ref().filter(|r| !settled_refusal(r)) {
+            ensure!(
+                ReceiptState::is(original, ReceiptState::Completed),
+                "original Host stop remains unsettled"
+            );
+            return Ok(());
+        }
+        let stop = Stop {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: self.identity.generation.clone(),
+            strategy: StopStrategy::Cancel,
+            suppress_scheduling: true,
+            project_id: None,
+            service_generation: None,
+        };
+        let receipt = self.stop_host_locked(stop, guard).await?;
+        ensure!(
+            ReceiptState::is(&receipt, ReceiptState::Completed),
+            "desktop owner cleanup remains unsettled"
+        );
+        Ok(())
+    }
     async fn stop_host(&self, input: Stop) -> Result<Value> {
         let guard = self.host_stop_gate.lock().await;
         self.stop_host_locked(input, guard).await
@@ -4082,14 +4085,6 @@ impl Host {
     ) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         let reservation = self.reserved_update_stop()?;
-        if let Some(id) = crate::handoff::unattended::frozen_stop(&self.home)?
-            && (id.to_string() != input.request_id || self.receipt(&input.request_id)?.is_none())
-        {
-            return Err(error(
-                "stopInProgress",
-                "reconcile the original desktop handoff stop",
-            ));
-        }
         match &reservation {
             updates::UpdateStopReservation::None => {}
             updates::UpdateStopReservation::BlockedUnknown => {
@@ -4123,9 +4118,9 @@ impl Host {
                 .context("missing stop operation");
         }
         let _active = self.stop_admission.begin();
-        self.stop_host_new(input, false).await
+        self.stop_host_new(input).await
     }
-    async fn stop_host_new(&self, input: Stop, idle_handoff: bool) -> Result<Value> {
+    async fn stop_host_new(&self, input: Stop) -> Result<Value> {
         self.admission()?;
         let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
         for id in &projects {
@@ -4214,21 +4209,6 @@ impl Host {
             receipt["projects"][i]["receipt"] = self
                 .stop_target(&id, service, &request, input.strategy)
                 .await;
-            // 首个 Core 原子拒绝 ifIdle 后，其余目标仍未派发，保留各自身份并重新等待。
-            if idle_handoff && i == 0 && receipt["projects"][i]["receipt"]["state"] == "blocked" {
-                for target in receipt["projects"]
-                    .as_array_mut()
-                    .unwrap()
-                    .iter_mut()
-                    .skip(1)
-                {
-                    target["receipt"] = json!({"version":VERSION,"projectId":target["projectId"],"requestId":target["requestId"],"serviceId":target["serviceId"],"serviceGeneration":target["serviceGeneration"],"strategy":input.strategy,"state":"blocked"});
-                }
-                receipt["hostBlocked"] = json!(true);
-                receipt["state"] = json!(ReceiptState::Blocked);
-                self.save_host_stop(&input.request_id, &digest, &receipt)?;
-                return Ok(receipt);
-            }
             receipt["state"] = json!(aggregate(&receipt));
             self.save_host_stop(&input.request_id, &digest, &receipt)?;
         }

@@ -41,7 +41,7 @@ ITEMS = (
         "upgrade-and-recovery",
         "升级与失败恢复验收",
         "packaged-app",
-        "pnpm --dir clients/gui run test:desktop-upgrade && pnpm --dir clients/gui run test:update",
+        "pnpm --dir clients/gui run test:desktop-owner && pnpm --dir clients/gui run test:update",
     ),
     (
         "isolated-legacy-data",

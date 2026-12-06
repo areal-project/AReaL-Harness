@@ -378,10 +378,12 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       }
       recordQuitStage(attempt, "readiness");
       await backend.waitForApplicationReady();
-      let stopped = intent === "install";
-      if (intent === "relaunch") {
-        beginQuit("finishing");
-      } else if (intent !== "install") {
+      let stopped = intent === "install" && backend.serviceExited;
+      if (
+        backend.desktopOwner.running &&
+        backend.desktopOwner.authenticated &&
+        !backend.serviceExited
+      ) {
         const confirm = intent === "stop" ? options.confirmHostStop : options.confirmHostQuit;
         const decision = await confirm(backend, notify, () => {
           beginQuit("stopping");
@@ -391,31 +393,13 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
           recordQuitStage(attempt, "canceled");
           return { canceled: true };
         }
-        stopped = "stopped" in decision && decision.stopped === true;
-        beginQuit("finishing");
-      } else {
-        recordQuitStage(attempt, "reconcile");
-        await backend.checkLifecycle();
-        if (!backend.serviceExited && backend.status.connected) {
-          recordQuitStage(attempt, "stop");
-          const result = await options.confirmHostStop(backend, notify, () => {
-            beginQuit("stopping");
-            recordQuitStage(attempt, "stop");
-          });
-          if (!("stopped" in result) || result.stopped !== true) {
-            recordQuitStage(
-              attempt,
-              "canceled" in result && result.canceled ? "canceled" : "incomplete",
-            );
-            if (!("canceled" in result) || !result.canceled)
-              backend.reportLifecycleError(new Error(nativeText("lifecycle.stopIncomplete")));
-            return result;
-          }
-        }
+        stopped = decision.stopped === true;
       }
+      beginQuit("finishing");
       setQuitProgress(attempt, "finishing");
       recordQuitStage(attempt, "terminal");
       await backend.prepareQuit();
+      await backend.completeApplicationQuit();
       if (intent === "install") {
         const release =
           options.releasePackageForInstall ??
@@ -429,10 +413,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         });
       }
       recordQuitStage(attempt, "finalizing");
-      // 已确认停止的 Host 不再接受后台保留策略，退出时也不能把它交给后继代际。
-      if (intent === "install" || !stopped) {
-        await backend.completeApplicationQuit({ keepBackground: intent !== "install" });
-      }
       recordQuitStage(attempt, "disconnect");
       await backend.shutdown();
       // 后端已断开后，内嵌浏览器释放超限或失败不得阻塞 Cmd+Q 退出。
@@ -506,11 +486,10 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       if (options.isRendererAlive() && options.isRendererResponsive()) {
         options.revealWindow({ checkBundle: false });
       } else {
-        const message = error instanceof Error ? error.message : String(error);
         void options.dialog.showMessageBox({
           type: "warning",
           message: nativeText("quit.failed"),
-          detail: message,
+          detail: nativeText("lifecycle.stopIncomplete"),
         });
       }
     });

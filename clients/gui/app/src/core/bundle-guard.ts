@@ -47,6 +47,7 @@ export function createBundleGuard(options: BundleGuardOptions) {
   const execPath = options.execPath ?? process.execPath;
   const manifestPath = join(options.resourcesPath, "desktop-build.json");
   const initialIdentity = options.isPackaged ? readBuildIdentity(manifestPath, readText) : null;
+  let replacementDetected = false;
   let activeRelaunch: Promise<unknown> | null = null;
 
   function resolveRelaunchExecPath(): string | undefined {
@@ -75,6 +76,7 @@ export function createBundleGuard(options: BundleGuardOptions) {
     if (current === initialIdentity) {
       return { replaced: false, transient: false, reason: "" };
     }
+    replacementDetected = true;
     const nextExecPath = resolveRelaunchExecPath();
     if (!nextExecPath) {
       return {
@@ -159,6 +161,7 @@ export function createBundleGuard(options: BundleGuardOptions) {
 
   return {
     initialIdentity,
+    canStartHost: () => !checkReplaced().transient && !replacementDetected,
     manifestPath,
     checkReplaced,
     resolveRelaunchExecPath,

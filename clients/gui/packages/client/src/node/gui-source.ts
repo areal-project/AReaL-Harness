@@ -555,21 +555,6 @@ export class GuiSourceSession {
     this.sourceId = state.sourceId;
     this.migrationId = state.migrationId ?? "";
   }
-  /** 延后接入既有旧代 Host 的只读路径：核对精确代际并复用已发布来源，不触发 connectOrStart、迁移或凭据写入。 */
-  async attachExisting(expected: { hostId: string; generation: string }) {
-    this.source = await canonicalSource(this.source);
-    if (!this.client.socket) await this.client.connect(this.home);
-    if (this.client.hostId !== expected.hostId || this.client.generation !== expected.generation)
-      throw new Error("Original Host identity changed during deferred attach");
-    this.client.requireCapability("scheduledActivation");
-    this.client.requireCapability("scheduledPreparation");
-    const state = await this.client.sourceState(this.source);
-    if (!state?.sourceId || state.migration?.state === "pending")
-      throw new Error("Host source publication is unavailable for deferred attach");
-    this.state = state;
-    this.sourceId = state.sourceId;
-    this.migrationId = state.migrationId ?? "";
-  }
   async init(options: { deferCredentials?: boolean } = {}) {
     await this.publish();
     if (!this.options.singletonHeld || !this.migrationId) return;
