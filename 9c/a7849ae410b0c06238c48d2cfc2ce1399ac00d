@@ -1,0 +1,19 @@
+clients/gui/renderer/src/ComposerWorkspaceContext.test.tsx
+  s_9f0a92131f8d20::t_f8eb3423282d2b 1,5,20,30,87-97,100-105,114,120,128,274-388
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9ca7849ae410b0c06238c48d2cfc2ce1399ac00d",
+  "prompts": {},
+  "sessions": {
+    "s_9f0a92131f8d20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a248bb-f0f7-7d81-bad9-30bee004adc9",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
