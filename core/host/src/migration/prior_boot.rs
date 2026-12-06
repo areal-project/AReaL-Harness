@@ -619,4 +619,152 @@ mod host_tests {
         );
         assert!(!directory.join("cleanup.json").exists());
     }
+
+    #[test]
+    fn prior_boot_host_proof_accepts_benign_baseline_sidecars_and_rejects_mutations() {
+        use std::io::Write;
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let unix_secs = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let setup_pre_boot = |root: &Path| {
+            let (registration, service, owner) = fixture(root);
+            let baselines = registration.data_dir.join("baselines");
+            let catalog = registration.data_dir.join("catalog");
+            storage::private_dir(&baselines).unwrap();
+            storage::private_dir(&catalog).unwrap();
+            storage::open_private(&baselines.join("baseline.sqlite3"), true)
+                .unwrap()
+                .write_all(b"sqlite-fixture")
+                .unwrap();
+            (root.join("home"), registration, service, owner)
+        };
+
+        let root_a = tempfile::tempdir().unwrap();
+        let root_a = root_a.path().canonicalize().unwrap();
+        let (home_a, reg_a, service_a, owner_a) = setup_pre_boot(&root_a);
+
+        let root_b = tempfile::tempdir().unwrap();
+        let root_b = root_b.path().canonicalize().unwrap();
+        let (home_b, reg_b, service_b, owner_b) = setup_pre_boot(&root_b);
+
+        // 跨过整秒边界后再生成 post-boot sidecar，确保两份 fixture 共享同一干净 boot 边界。
+        let t0 = unix_secs();
+        while unix_secs() < t0 + 2 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let create_benign_sidecars = |data_dir: &Path| {
+            let baselines = data_dir.join("baselines");
+            storage::open_private(&baselines.join("baseline.sqlite3-wal"), true).unwrap();
+            storage::open_private(&baselines.join("baseline.sqlite3-shm"), true)
+                .unwrap()
+                .write_all(&vec![0u8; 32 * 1024])
+                .unwrap();
+        };
+        create_benign_sidecars(&reg_a.data_dir);
+        create_benign_sidecars(&reg_b.data_dir);
+
+        let baselines_a = reg_a.data_dir.join("baselines");
+        let db_a = baselines_a.join("baseline.sqlite3");
+        let wal_a = baselines_a.join("baseline.sqlite3-wal");
+        let shm_a = baselines_a.join("baseline.sqlite3-shm");
+        let offset = (t0 as i64 + 1) - (unix_secs() as i64);
+
+        with_test_boot(offset, || {
+            let boot = Boot::current().unwrap();
+            assert!(precedes_boot(
+                &stamp(&std::fs::symlink_metadata(&db_a).unwrap()),
+                &boot
+            ));
+            let baselines_stamp = stamp(&std::fs::symlink_metadata(&baselines_a).unwrap());
+            assert!(baselines_stamp.birth_time.before(&boot.boot_time));
+            assert!(!baselines_stamp.modified_time.before(&boot.boot_time));
+            assert!(!precedes_boot(
+                &stamp(&std::fs::symlink_metadata(&wal_a).unwrap()),
+                &boot
+            ));
+            assert!(!precedes_boot(
+                &stamp(&std::fs::symlink_metadata(&shm_a).unwrap()),
+                &boot
+            ));
+
+            let mut published = None;
+            host_activation(&home_a, &reg_a, &service_a, &owner_a, |proof| {
+                published = Some(proof);
+                Ok(())
+            })
+            .expect("benign 0-byte WAL and 32KiB SHM sidecars must be accepted");
+            assert!(published.is_some());
+
+            let live_shm_mutation = host_activation(&home_a, &reg_a, &service_a, &owner_a, |_| {
+                std::thread::sleep(Duration::from_millis(2));
+                let mut mutated = vec![0u8; 32 * 1024];
+                mutated[0] = 1;
+                storage::open_private(&shm_a, true)?.write_all(&mutated)?;
+                Ok(())
+            });
+            assert!(
+                live_shm_mutation
+                    .unwrap_err()
+                    .to_string()
+                    .contains("changed before activation")
+            );
+            storage::open_private(&shm_a, true)
+                .unwrap()
+                .write_all(&vec![0u8; 32 * 1024])
+                .unwrap();
+
+            storage::open_private(&wal_a, true)
+                .unwrap()
+                .write_all(b"x")
+                .unwrap();
+            assert!(
+                host_activation(&home_a, &reg_a, &service_a, &owner_a, |_| {
+                    panic!("published non-empty baseline WAL")
+                })
+                .is_err()
+            );
+            storage::open_private(&wal_a, true)
+                .unwrap()
+                .set_len(0)
+                .unwrap();
+
+            let extra = baselines_a.join("extra.tmp");
+            storage::open_private(&extra, true)
+                .unwrap()
+                .write_all(b"extra")
+                .unwrap();
+            assert!(
+                host_activation(&home_a, &reg_a, &service_a, &owner_a, |_| {
+                    panic!("published unexpected file in baselines")
+                })
+                .is_err()
+            );
+            std::fs::remove_file(&extra).unwrap();
+
+            storage::open_private(&db_a, true)
+                .unwrap()
+                .write_all(b"mutated-baseline")
+                .unwrap();
+            assert!(
+                host_activation(&home_a, &reg_a, &service_a, &owner_a, |_| {
+                    panic!("published post-boot modified baseline.sqlite3")
+                })
+                .is_err()
+            );
+
+            storage::open_private(&reg_b.data_dir.join("catalog/index.sqlite3-wal"), true).unwrap();
+            assert!(
+                host_activation(&home_b, &reg_b, &service_b, &owner_b, |_| {
+                    panic!("published post-boot file in catalog")
+                })
+                .is_err()
+            );
+        });
+    }
 }

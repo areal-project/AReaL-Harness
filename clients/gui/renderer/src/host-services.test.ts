@@ -3370,6 +3370,88 @@ it.each([false, true])(
   },
 );
 
+it("settles connect with resumeScheduling after explicitlyStopped only when shell refresh reveals a newly adopted ready generation", async () => {
+  const page = new EventTarget();
+  vi.stubGlobal("window", page);
+  let phase: ShellProject["state"] = "stopped";
+  let serviceGeneration: string | undefined;
+  let adoptOnConnect = false;
+  const wire = transport();
+  const factory: NonNullable<HostClientOptions["transport"]> = async (lifecycle) => {
+    const base = await wire.factory(lifecycle);
+    return {
+      ...base,
+      identity: { ...base.identity, writeMethods: ["project.activate", "desktop.command"] },
+      transport: {
+        ...base.transport,
+        async request(method, params, context) {
+          if (method === "shell.subscribe")
+            return {
+              ...identity,
+              subscriptionId: "shell",
+              sequence: 0,
+              snapshot: {
+                projects: [
+                  {
+                    ...project,
+                    state: phase,
+                    serviceGeneration,
+                    scheduleActivationSuppressed: true,
+                  },
+                ],
+                navigation: [navigation],
+              },
+            };
+          return base.transport.request(method, params, context);
+        },
+        async write(method, params) {
+          expect(method).toBe("desktop.command");
+          expect(params).toEqual({
+            sourceId: "source",
+            command: "connect",
+            request: { projectId: "alias", resumeScheduling: true },
+          });
+          if (adoptOnConnect) {
+            phase = "ready";
+            serviceGeneration = "adopted-gen";
+          }
+          return {
+            projectId: "canonical",
+            activationId: adoptOnConnect ? "act-adopted" : "act-stopped",
+            state: "blocked",
+            reason: "explicitlyStopped",
+          };
+        },
+      },
+    };
+  };
+  const services = createHostReadServices(undefined, options(factory));
+  try {
+    await until(services);
+    await expect(
+      services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
+    ).rejects.toMatchObject({
+      code: "ACTIVATION_BLOCKED",
+      activationReason: "explicitlyStopped",
+    });
+
+    adoptOnConnect = true;
+    await expect(
+      services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
+    ).resolves.toEqual({ routed: true });
+    expect((await services.snapshot()).projects[0]).toMatchObject({
+      id: "alias",
+      core: { serviceGeneration: "adopted-gen" },
+      scheduling: { suppressed: true },
+      state: { hostState: "ready" },
+    });
+  } finally {
+    page.dispatchEvent(new Event("pagehide"));
+    disposeHostReadServices(services);
+    vi.unstubAllGlobals();
+  }
+});
+
 it("browser Host services apply explicit light/dark theme choices and react to system changes", async () => {
   let systemDark = false;
   const listeners = new Set<() => void>();

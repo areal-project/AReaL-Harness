@@ -1859,6 +1859,108 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn unadopted_host_persisted_read_skips_baseline_wal_mutation() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let host = super::super::schedules::tests::fixture(&root);
+        let registration = host.slots.borrow()["project"].registration.clone();
+        storage::private_dir(&registration.data_dir).unwrap();
+        let directory = storage::registry(&host.home, &Host::service_id(&registration)).unwrap();
+        storage::private_dir(&directory).unwrap();
+        for path in [
+            directory.join("start.lock"),
+            registration.data_dir.join("service.lock"),
+            registration.data_dir.join("owner.lock"),
+        ] {
+            storage::open_private(&path, true).unwrap();
+        }
+        storage::write(
+            &registration.data_dir.join("service-workspace"),
+            &registration.workspace,
+        )
+        .unwrap();
+
+        let thread_id = {
+            let engine = areal_engine::Engine::open(
+                &registration.data_dir,
+                std::sync::Arc::new(areal_engine::model::UnconfiguredModel),
+                areal_engine::Limits::default(),
+            )
+            .unwrap();
+            let thread = engine
+                .create(registration.workspace.to_string_lossy().into_owned())
+                .await
+                .unwrap();
+            let id = thread.id.clone();
+            engine.shutdown().await;
+            id
+        };
+        let baselines_dir = registration.data_dir.join("baselines");
+        assert!(
+            baselines_dir.join("baseline.sqlite3").exists(),
+            "Core persist must publish SQLite baseline"
+        );
+        for sidecar in ["baseline.sqlite3-wal", "baseline.sqlite3-shm"] {
+            let path = baselines_dir.join(sidecar);
+            if path.exists() {
+                std::fs::remove_file(&path).unwrap();
+            }
+        }
+
+        let old_host_generation = uuid::Uuid::new_v4().to_string();
+        for state in ["unavailable", "ready"] {
+            let service: areal_protocol::service::Service = serde_json::from_value(json!({
+                "protocolVersion": 1,
+                "serviceId": Host::service_id(&registration),
+                "generation": uuid::Uuid::new_v4().to_string(),
+                "workspace": registration.workspace,
+                "dataDir": registration.data_dir,
+                "configFingerprint": "old",
+                "owner": {
+                    "kind": "host",
+                    "hostId": host.identity.host_id,
+                    "generation": old_host_generation
+                },
+                "endpoint": "http://127.0.0.1:1",
+                "webUrl": "http://127.0.0.1:1",
+                "authFile": directory.join("auth.json"),
+                "logFile": directory.join("host.log"),
+                "hostPid": 1,
+                "corePid": 2,
+                "state": state
+            }))
+            .unwrap();
+            storage::write(&directory.join("service.json"), &service).unwrap();
+
+            let before = std::fs::metadata(&baselines_dir).unwrap();
+            let before_mtime = (before.mtime(), before.mtime_nsec());
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+            let (reader, opened) =
+                ConversationReader::open_persisted(&host, "project", None, &thread_id)
+                    .await
+                    .expect("unadopted Host persisted read must succeed via JSON fallback");
+            assert_eq!(opened["access"]["readOnly"], true);
+            assert_eq!(opened["snapshot"]["thread"]["id"], thread_id);
+            assert!(reader.current(&host));
+            assert!(
+                !baselines_dir.join("baseline.sqlite3-wal").exists(),
+                "unadopted Host ({state}) persisted read must not create baseline.sqlite3-wal"
+            );
+            assert!(
+                !baselines_dir.join("baseline.sqlite3-shm").exists(),
+                "unadopted Host ({state}) persisted read must not create baseline.sqlite3-shm"
+            );
+            let after = std::fs::metadata(&baselines_dir).unwrap();
+            assert_eq!(
+                (after.mtime(), after.mtime_nsec()),
+                before_mtime,
+                "unadopted Host ({state}) persisted read must not change baselines/ mtime"
+            );
+        }
+    }
+
     async fn setup_multipage_baseline_fixture(
         root: &std::path::Path,
         old_turn_text: &str,
