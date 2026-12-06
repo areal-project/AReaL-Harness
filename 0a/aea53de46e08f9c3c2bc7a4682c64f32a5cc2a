@@ -1,0 +1,21 @@
+core/engine/src/tools.rs
+  s_dfa214738b8d9f::t_01c0bbd34ab7ce 2388-2398
+core/engine/src/tools/extensions.rs
+  s_dfa214738b8d9f::t_f48fbea326f3d3 946,950,1448-1454,1463-1464,1515-1523
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0aaea53de46e08f9c3c2bc7a4682c64f32a5cc2a",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

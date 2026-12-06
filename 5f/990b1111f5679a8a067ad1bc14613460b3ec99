@@ -1,0 +1,26 @@
+docs/guides/tools.md
+  s_dfa214738b8d9f::t_1eea430c0ce0d5 84-85
+docs/guides/tools.en.md
+  s_dfa214738b8d9f::t_1eea430c0ce0d5 81-82
+core/engine/src/tools/extensions.rs
+  s_dfa214738b8d9f::t_1eea430c0ce0d5 193,431-432,439-440,449-450,476,647,947-951,1449,1460,1506,1511,1523,1526-1528,1533,1538
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5f990b1111f5679a8a067ad1bc14613460b3ec99",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1eea430c0ce0d5": 5
+  }
+}

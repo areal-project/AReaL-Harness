@@ -1,0 +1,21 @@
+core/engine/tests/fault_isolation.rs
+  s_dfa214738b8d9f::t_29d211339c79dc 303-305
+core/engine/src/desktop/server.rs
+  s_dfa214738b8d9f::t_b5ef551792331d 366
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9c00c1632937889042dcca1d218e22de2859ba9c",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

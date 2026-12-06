@@ -1,0 +1,24 @@
+scripts/tests/test_verification.py
+  s_dfa214738b8d9f::t_cbc5e7ad7ef7b5 98-106
+scripts/verification.py
+  s_dfa214738b8d9f::t_ab21bfb0ee9d03 155,159,167-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a8bf3fb34ef38f70f1a32aca65a0cb61412a6f4d",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_cbc5e7ad7ef7b5": 3
+  }
+}

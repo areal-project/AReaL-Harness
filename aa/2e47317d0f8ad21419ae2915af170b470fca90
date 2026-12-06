@@ -1,0 +1,24 @@
+clients/gui/scripts/model-fixture.mjs
+  s_dfa214738b8d9f::t_bebd8e78a46536 3-19,21-29,32-49
+clients/gui/scripts/composer-smoke.mjs
+  s_dfa214738b8d9f::t_bebd8e78a46536 21,180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "aa2e47317d0f8ad21419ae2915af170b470fca90",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bebd8e78a46536": 3
+  }
+}

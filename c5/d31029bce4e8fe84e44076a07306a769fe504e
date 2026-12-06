@@ -1,0 +1,19 @@
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  s_dfa214738b8d9f::t_fb5f2f9ec1f56e 89,101,117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c5d31029bce4e8fe84e44076a07306a769fe504e",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

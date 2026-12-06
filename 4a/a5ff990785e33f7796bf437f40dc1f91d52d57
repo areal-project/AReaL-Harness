@@ -1,0 +1,35 @@
+clients/gui/scripts/host-client.test.mjs
+  s_dfa214738b8d9f::t_3d16088796dc9d 389-397,1091-1111,1113-1117,1119-1120,1122-1123,1126-1128,1131-1132
+  s_dfa214738b8d9f::t_b7a601a6b05511 1079-1088
+  s_dfa214738b8d9f::t_1514988d9b9ed4 1074-1078,1089-1090,1112,1118,1121,1124-1125,1129-1130,1133
+  s_dfa214738b8d9f::t_d5e8bc077553c7 1134
+clients/gui/scripts/composer-files-acceptance.mjs
+  s_dfa214738b8d9f::t_74792bfd3f49b8 1006-1011,1162-1165
+  s_dfa214738b8d9f::t_b551eab449529e 1167-1168
+clients/gui/packages/client/src/websocket.ts
+  s_dfa214738b8d9f::t_3d16088796dc9d 146-150
+  s_dfa214738b8d9f::t_34dad5f40ea461 143-145,151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4aa5ff990785e33f7796bf437f40dc1f91d52d57",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1514988d9b9ed4": 1,
+    "t_34dad5f40ea461": 1,
+    "t_3d16088796dc9d": 1,
+    "t_74792bfd3f49b8": 3,
+    "t_b7a601a6b05511": 1
+  }
+}

@@ -1,0 +1,88 @@
+scripts/tests/host_protocol_typescript.py
+  s_dfa214738b8d9f::t_e2960baffd3722 35-40
+docs/api/host.en.md
+  s_dfa214738b8d9f::t_fe53a9dcb0ed27 176
+  s_dfa214738b8d9f::t_6123843041f924 177
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_dfa214738b8d9f::t_cad247145249ae 2
+  s_dfa214738b8d9f::t_da0ef868432dc5 718
+scripts/tests/test_host_protocol_schema.py
+  s_dfa214738b8d9f::t_8b2215d28eb514 141
+  s_dfa214738b8d9f::t_8245865381d817 143-149
+  s_dfa214738b8d9f::t_e2960baffd3722 142,202-210
+core/protocol/generated/host_protocol.rs
+  s_dfa214738b8d9f::t_da0ef868432dc5 30741-30742,30751-30754,30960-30966,30971-30981,30983-30997,31004-31041,31044-31045,31049,31056-31064,31070-31071,31076-31123,31131-31132,31134-31135,31139-31141,31145-31155,31159-31165,31170-31227,31242-31250,31259-31309
+  s_dfa214738b8d9f::t_cad247145249ae 2
+  s_dfa214738b8d9f::t_5e0cff27a3bab2 31310
+schemas/areal-host-protocol-v1.json
+  s_dfa214738b8d9f::t_da0ef868432dc5 26774-26776,26910-26941,26945-26962,26965-27138,27251-27266,27268-27326,27328,27407,27412-27413,27419
+  s_dfa214738b8d9f::t_cad247145249ae 26963-26964
+clients/gui/packages/workbench/client/desktop-contract/generated/management-thread-protocol.cjs
+  s_dfa214738b8d9f::t_e26585ed2f3cf5 474,476,478,480,482,484,486-514,516-528,530,532
+clients/gui/scripts/unknown-outcome-baseline.json
+  s_dfa214738b8d9f::t_a5b5964e9120ab 67
+scripts/generate-host-protocol.py
+  s_dfa214738b8d9f::t_8b2215d28eb514 143-144,188,198
+  s_dfa214738b8d9f::t_359b885fdf23df 55-56,177-181,193-195,430-434
+  s_dfa214738b8d9f::t_8245865381d817 182-187,189-192,196-197,199-206
+core/host/src/manage_service.rs
+  s_dfa214738b8d9f::t_6c3ab708da68bc 136-183,2369-2372,2447,2453,2457
+  s_dfa214738b8d9f::t_79db2ddc7f8b4d 2454-2456
+docs/api/host.md
+  s_dfa214738b8d9f::t_fe53a9dcb0ed27 176
+  s_dfa214738b8d9f::t_6123843041f924 177
+core/host/src/loopback_tests.rs
+  s_dfa214738b8d9f::t_bbaf641bbc7309 848,860
+examples/desktop-api/schedule-host.mjs
+  s_dfa214738b8d9f::t_afcec84cfbb229 4,81-91,470
+clients/gui/packages/workbench/client/desktop-contract/transport.cjs
+  s_dfa214738b8d9f::t_e9d8d7d0afb5fe 262-263,266-268
+core/host/src/manage_service_tests.rs
+  s_dfa214738b8d9f::t_79ffc322758d24 197,223,227-229,251
+  s_dfa214738b8d9f::t_d300f7da7cdc04 140,191-194,211
+  s_dfa214738b8d9f::t_e2960baffd3722 244-247
+  s_dfa214738b8d9f::t_79db2ddc7f8b4d 230-232
+  s_dfa214738b8d9f::t_9bf0ce00a317f5 162-188,190,195-196,199-208,213-222,239-243,250,252-256
+  s_dfa214738b8d9f::t_bbaf641bbc7309 152
+  s_dfa214738b8d9f::t_762e87a87d1f9c 189,198,209-210,212,224-226,233-238,248-249
+clients/gui/renderer/src/host-workbench.test.ts
+  s_dfa214738b8d9f::t_57f9ae48033a19 820-841
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "640c504e0e9d4f17db9318bee7d2d94b47fb3999",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_359b885fdf23df": 1,
+    "t_6123843041f924": 3,
+    "t_6c3ab708da68bc": 1,
+    "t_762e87a87d1f9c": 1,
+    "t_79db2ddc7f8b4d": 3,
+    "t_79ffc322758d24": 1,
+    "t_8245865381d817": 1,
+    "t_8b2215d28eb514": 1,
+    "t_9bf0ce00a317f5": 1,
+    "t_a5b5964e9120ab": 3,
+    "t_afcec84cfbb229": 3,
+    "t_bbaf641bbc7309": 1,
+    "t_cad247145249ae": 1,
+    "t_d300f7da7cdc04": 1,
+    "t_da0ef868432dc5": 1,
+    "t_e26585ed2f3cf5": 3,
+    "t_e2960baffd3722": 1,
+    "t_e9d8d7d0afb5fe": 3,
+    "t_ed37a5eaf83aed": 1,
+    "t_fe53a9dcb0ed27": 3
+  }
+}

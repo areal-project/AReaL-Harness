@@ -1,0 +1,26 @@
+core/host/src/gateway/session.rs
+  s_dfa214738b8d9f::t_24e0efa71da25d 1594
+core/host/src/schedule_connection.rs
+  s_dfa214738b8d9f::t_44e267670d0fdf 1298-1299,1304
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "88469db93d16f5735ddfec0e1a4d446807e66b0f",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_57336e91b7c335": 1,
+    "t_c57ba6a40ad21c": 1,
+    "t_d6ff1e93be68cf": 1
+  }
+}

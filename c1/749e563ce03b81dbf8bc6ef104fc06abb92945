@@ -1,0 +1,100 @@
+docs/api/core.en.md
+  s_dfa214738b8d9f::t_5ba4b0fc8f11e1 79
+core/engine/examples/schema/mod.rs
+  s_dfa214738b8d9f::t_2289e75795a956 73-75
+  s_dfa214738b8d9f::t_5dae27d936a058 94-99,115
+  s_dfa214738b8d9f::t_b5db2a168ab70f 72,76,78-79,81-87
+  s_dfa214738b8d9f::t_a40d8602882b49 77
+core/engine/src/task_mode/create.rs
+  s_dfa214738b8d9f::t_0470aab5d511b1 63-66,369-372
+  s_dfa214738b8d9f::t_860933c9e61b65 3-4,9,29-32,34-39,44-47,84-85,95,279-281,373
+  s_dfa214738b8d9f::t_4b310483af32ca 48-62,67,70,86-87,357-368,374
+docs/api/core.md
+  s_dfa214738b8d9f::t_5ba4b0fc8f11e1 74
+core/engine/src/task_mode/desktop_schedules_tests/preparation.rs
+  s_dfa214738b8d9f::t_8dbed7c80265ae 5,25,63,67-69,80,83,87-89,190
+  s_dfa214738b8d9f::t_475a94e5ecccd7 64-66,70-72,74-78,84-86,96-98
+examples/desktop-api/schedule-host.mjs
+  s_dfa214738b8d9f::t_5ba4b0fc8f11e1 404
+  s_dfa214738b8d9f::t_2289e75795a956 457-459
+  s_dfa214738b8d9f::t_5d2c442733abbc 11,27,72-82,162-175,179,184-187,368-371,377-380,382-383,414-416,443-456
+core/engine/src/task_mode/desktop_schedules_tests.rs
+  s_dfa214738b8d9f::t_51867f5e2150a4 176-182,187-188
+  s_dfa214738b8d9f::t_0470aab5d511b1 183-186
+core/engine/src/desktop/server.rs
+  s_dfa214738b8d9f::t_475a94e5ecccd7 342-343
+  s_dfa214738b8d9f::t_fd6cf30891d2ae 345-347
+  s_dfa214738b8d9f::t_4b310483af32ca 161,340,344
+core/host/src/schedule_admission.rs
+  s_dfa214738b8d9f::t_475a94e5ecccd7 971-973,990-993,1245-1254,1900-1905,1908-1909,2027-2028,2051,2056,2067-2073
+  s_dfa214738b8d9f::t_40604cf810372e 806,966-970,974-977,1020,1029,1105,1107
+  s_dfa214738b8d9f::t_682e29b9e58007 2044,2047,2049
+  s_dfa214738b8d9f::t_14ebf11de5ec28 2008-2009,2015-2016,2024
+  s_dfa214738b8d9f::t_d7cbc92672696f 127-137,139,141-146,1028,1033-1039,1109-1110,1118,1140-1143,1239-1243,1757-1760,1814-1818,1827,1872,1874-1875,1899,1906-1907,2010-2014
+  s_dfa214738b8d9f::t_faff1362a9d7b5 2043,2045,2048,2050,2052-2053,2057-2059,2062-2064,2074
+  s_dfa214738b8d9f::t_c2a9d434e193d5 1928,1932,1953-1963,2003,2025-2026,2029-2034,2039-2042,2046,2095,2151,2185,2190,2193-2194
+  s_dfa214738b8d9f::t_c089566dfb8e60 1944-1948,2035-2038,2054-2055,2060-2061,2065-2066,2087-2089,2186-2189,2192,2195-2202
+  s_dfa214738b8d9f::t_69be3fba960f45 138,140,1873,1876,1894-1898
+core/host/src/schedule_admission/tests/exclusive_creation.rs
+  s_dfa214738b8d9f::t_14ebf11de5ec28 1-40,45-50,55-56,61,67,71-81,85-87,94-103,108-109,117-119,132-135,140-148,153-154
+  s_dfa214738b8d9f::t_3e7ff5859a4000 41-44,51-54,57-60,62-66,68-70,82-84,88-93,104-107,110-116,120-131,136-139,149-152
+core/host/src/schedule_admission/tests/scratch.rs
+  s_dfa214738b8d9f::t_cc439c5315dd75 24,47-49,56,58,75
+  s_dfa214738b8d9f::t_c089566dfb8e60 25-28,50-51,59-63,69-73
+core/engine/examples/desktop-schema.rs
+  s_dfa214738b8d9f::t_d71d1771d55b32 539
+schemas/areal-core-v1.json
+  s_dfa214738b8d9f::t_720d31497df103 79007-79184,79294-79309,79311-79367,79369,80058-80235,80345-80360,80362-80418,80420,159015-159018,159035
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c1749e563ce03b81dbf8bc6ef104fc06abb92945",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0470aab5d511b1": 1,
+    "t_14ebf11de5ec28": 1,
+    "t_2289e75795a956": 3,
+    "t_3e7ff5859a4000": 1,
+    "t_40604cf810372e": 1,
+    "t_475a94e5ecccd7": 1,
+    "t_4b310483af32ca": 1,
+    "t_4e6cdd1ac81404": 1,
+    "t_51867f5e2150a4": 1,
+    "t_5ba4b0fc8f11e1": 3,
+    "t_5dae27d936a058": 3,
+    "t_6196671720fe2f": 1,
+    "t_682e29b9e58007": 1,
+    "t_860933c9e61b65": 1,
+    "t_8bdeedc69107a7": 1,
+    "t_8dbed7c80265ae": 1,
+    "t_b5db2a168ab70f": 3,
+    "t_b686f1851394ce": 1,
+    "t_c089566dfb8e60": 1,
+    "t_c2a9d434e193d5": 1,
+    "t_c8ff7dff1d25be": 1,
+    "t_cc439c5315dd75": 1,
+    "t_d57acab45db4f0": 1,
+    "t_d7cbc92672696f": 1,
+    "t_d9afdfe8dd62c4": 1,
+    "t_db4cdabf07bc14": 1,
+    "t_de493f66452840": 1,
+    "t_e02433c1d5fd47": 1,
+    "t_e372c9b1953d1c": 1,
+    "t_f055a2721a33a7": 1,
+    "t_f1bc1e4bf6b409": 1,
+    "t_f94daac0b9b20d": 1,
+    "t_faff1362a9d7b5": 1,
+    "t_fd6cf30891d2ae": 1
+  }
+}

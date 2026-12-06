@@ -1,0 +1,33 @@
+core/engine/src/tests.rs
+  s_dfa214738b8d9f::t_85dc1c3f88720f 2
+core/engine/src/desktop/media.rs
+  s_dfa214738b8d9f::t_f1bc1e4bf6b409 7-8,301-302,306-307,310-315,323-328,330-334,336
+  s_dfa214738b8d9f::t_5e26ca32480c2f 296-300,303-305,308-309,316-322,337-341
+core/engine/src/tests/upload_quota.rs
+  s_dfa214738b8d9f::t_5e26ca32480c2f 4-12,22-29,32-37,41-60,63-89,104-106,109-111,114-117,120-123,125-131,133-136
+  s_dfa214738b8d9f::t_53cb93f4e7cf9d 2
+  s_dfa214738b8d9f::t_85dc1c3f88720f 1,3,13-21,30-31,38-40,61-62,90-103,107-108,112-113,118-119,124,132,137-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2a32d36682d00fcc06191f38d4b25098356db4b9",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_53cb93f4e7cf9d": 1,
+    "t_5e26ca32480c2f": 1,
+    "t_61cb7388e6b7c9": 3,
+    "t_85dc1c3f88720f": 1,
+    "t_ae43d9c2a656a5": 1
+  }
+}

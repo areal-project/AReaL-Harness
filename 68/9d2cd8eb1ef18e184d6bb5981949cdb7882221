@@ -1,0 +1,29 @@
+clients/gui/packages/client/src/index.ts
+  s_fb084ebaac76a2::t_780dfc046e81e3 744,753-768,796,805-808,828-829
+clients/gui/renderer/src/ComposerUploads.test.ts
+  s_fb084ebaac76a2::t_e6fc41305268f2 342-449
+clients/gui/scripts/composer-files-acceptance.mjs
+  s_fb084ebaac76a2::t_f0334c222e03be 155
+core/host/src/server.rs
+  s_fb084ebaac76a2::t_d4c13407f07f65 1998-2029,2031-2032,2034-2040,2042-2069
+core/host/src/server_tests.rs
+  s_fb084ebaac76a2::t_9adc8b220ce01f 3035-3173
+core/service-host/src/lib.rs
+  s_fb084ebaac76a2::t_c505a8aa5753e1 350-351
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "689d2cd8eb1ef18e184d6bb5981949cdb7882221",
+  "prompts": {},
+  "sessions": {
+    "s_fb084ebaac76a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23129-a0ad-7ce3-afc6-e129425945a5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

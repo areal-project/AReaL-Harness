@@ -1,0 +1,56 @@
+clients/gui/packages/workbench/client/desktop-contract/transport.cjs
+  s_dfa214738b8d9f::t_2a154217f8cf1f 262-263,266-268,272
+schemas/areal-host-protocol-v1.json
+  s_dfa214738b8d9f::t_2a154217f8cf1f 26953-26955,27089-27120,27124-27317,27430-27445,27447-27505,27507,27586,27591-27592,27598
+scripts/tests/test_host_protocol_schema.py
+  s_dfa214738b8d9f::t_2a154217f8cf1f 143-151,209-217
+scripts/tests/host_protocol_typescript.py
+  s_dfa214738b8d9f::t_2a154217f8cf1f 35-40
+clients/gui/scripts/unknown-outcome-baseline.json
+  s_dfa214738b8d9f::t_2a154217f8cf1f 67
+docs/api/host.en.md
+  s_dfa214738b8d9f::t_2a154217f8cf1f 181-182
+core/host/src/manage_service_tests.rs
+  s_dfa214738b8d9f::t_2a154217f8cf1f 140,152,162-254
+  s_dfa214738b8d9f::t_e36964adf7f7e5 255-256
+core/host/src/manage_service.rs
+  s_dfa214738b8d9f::t_2a154217f8cf1f 136-183,2432-2435,2510,2516-2520
+core/protocol/generated/host_protocol.rs
+  s_dfa214738b8d9f::t_2a154217f8cf1f 31348-31349,31358-31361,31567-31573,31578-31588,31590-31604,31611-31648,31651-31652,31656,31663-31671,31677-31678,31683-31730,31738-31739,31741-31742,31746-31748,31752-31762,31766-31772,31777-31834,31849-31857,31866-31916
+  s_dfa214738b8d9f::t_53789f47a8e2f3 2,31917
+examples/desktop-api/schedule-host.mjs
+  s_dfa214738b8d9f::t_2a154217f8cf1f 4,81-91,442,444-450,477
+docs/api/host.md
+  s_dfa214738b8d9f::t_2a154217f8cf1f 181-182
+clients/gui/renderer/src/host-workbench.test.ts
+  s_dfa214738b8d9f::t_2a154217f8cf1f 12,836-856
+  s_dfa214738b8d9f::t_b73b8fef6586f8 857-858
+scripts/generate-host-protocol.py
+  s_dfa214738b8d9f::t_2a154217f8cf1f 55-56,143-144,177-206,435-439
+core/host/src/loopback_tests.rs
+  s_dfa214738b8d9f::t_2a154217f8cf1f 884,896
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_dfa214738b8d9f::t_2a154217f8cf1f 736
+  s_dfa214738b8d9f::t_09fe334889483d 2
+clients/gui/packages/workbench/client/desktop-contract/generated/management-thread-protocol.cjs
+  s_dfa214738b8d9f::t_2a154217f8cf1f 474,476,478,480,482,484,486-514,516-528,530,532
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f78f8a389b23d343bb02ebbf0a9269ef7437da7a",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2a154217f8cf1f": 3
+  }
+}

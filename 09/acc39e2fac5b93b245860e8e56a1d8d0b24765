@@ -1,0 +1,87 @@
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 89,101,117
+scripts/tests/test_host_protocol_schema.py
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 143-151,209-217
+clients/gui/renderer/src/i18n/messages/composerPriority.ts
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 18-21
+docs/api/host.en.md
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 181-182
+core/engine/src/plugin_hooks/review_tests.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 217-329
+clients/gui/renderer/src/DraftComposer.tsx
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 23,610,657,659,694,704,720,724-725,742,760-766,770-773,777-778
+schemas/areal-host-protocol-v1.json
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 26953-26955,27089-27120,27124-27317,27430-27445,27447-27505,27507,27586,27591-27592,27598
+core/host/src/manage_service_tests.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 140,152,162-254
+  s_dfa214738b8d9f::t_bd396c0455cecd 255-256
+scripts/generate-host-protocol.py
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 55-56,143-144,177-206,435-439
+docs/guides/programmatic-tools.md
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 17-18
+scripts/tests/host_protocol_typescript.py
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 35-40
+core/host/src/workbench_route_tests.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 3050-3054,3068-3083,3092,3094-3096,3098,3103-3104
+docs/guides/programmatic-tools.en.md
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 17-18
+clients/gui/renderer/src/ComposerSubmission.ts
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 5-6,40-44,143-144
+core/protocol/generated/host_protocol.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 2,31348-31349,31358-31361,31567-31573,31578-31588,31590-31604,31611-31648,31651-31652,31656,31663-31671,31677-31678,31683-31730,31738-31739,31741-31742,31746-31748,31752-31762,31766-31772,31777-31834,31849-31857,31866-31916
+  s_dfa214738b8d9f::t_c96668ff060c0d 31917
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 255-323
+clients/gui/scripts/unknown-outcome-baseline.json
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 67
+core/engine/tests/fault_isolation.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 303-305
+clients/gui/packages/workbench/client/desktop-contract/transport.cjs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 262-263,266-268,272
+core/engine/src/tools/extensions.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 137,141-143,149
+clients/gui/renderer/src/host-workbench.test.ts
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 12,836-856
+  s_dfa214738b8d9f::t_c4b7606f8d6e14 857-858
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 2,736
+docs/api/host.md
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 181-182
+core/engine/src/permissions.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 44-58,281-287,295-296
+examples/desktop-api/schedule-host.mjs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 4,81-91,442,444-450,477
+core/engine/src/desktop/server.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 366
+core/host/src/loopback_tests.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 884,896
+core/host/src/manage_service.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 136-184,2433-2436,2511,2517-2521
+clients/gui/renderer/src/draftCreationValidation.test.tsx
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 1-4,9,11-12,14-16,18,20-25,34,140-233
+  s_dfa214738b8d9f::t_c69ce6f2810dea 234
+core/host/src/schedule_connection.rs
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 632
+clients/gui/renderer/src/Composer.tsx
+  s_dfa214738b8d9f::t_cb68c3f1d70e94 6,706-709,738-741
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "09acc39e2fac5b93b245860e8e56a1d8d0b24765",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07db5845ec6a04": 5,
+    "t_cb68c3f1d70e94": 5
+  }
+}
