@@ -13,6 +13,66 @@ import {
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 
+export async function installedGuiRevision(app, evidencePath) {
+  const readBuild = async (bundle) =>
+    JSON.parse(await readFile(join(bundle, "Contents/Resources/desktop-build.json"), "utf8"));
+  const build = await readBuild(app);
+  let source = build.source;
+  if (!source && evidencePath) {
+    const receipt = JSON.parse(await readFile(evidencePath, "utf8"));
+    if (receipt.executableSha256) {
+      const bytes = await readFile(join(app, "Contents/MacOS/AReaL Harness GUI"));
+      if (createHash("sha256").update(bytes).digest("hex") !== receipt.executableSha256)
+        throw Error("Installed GUI executable differs from the recorded installation receipt");
+      execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
+    } else {
+      // 旧构建回执指向签名前的产物，桌面内容身份在签名时保持稳定。
+      const original = await readBuild(receipt.app);
+      if (!/^[0-9a-f]{64}$/.test(build.identity) || original.identity !== build.identity)
+        throw Error("Installed GUI identity differs from the package evidence");
+    }
+    source = receipt.source;
+  }
+  if (!source)
+    throw Error(
+      "Installed GUI has no embedded source. Supply its original --installed-evidence package-evidence.json",
+    );
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(source.revision) || source.dirty !== false)
+    throw Error("Installed GUI has no clean, identifiable source commit");
+  return source.revision;
+}
+
+export async function checkPackageSources({
+  root,
+  candidate,
+  installedApp,
+  installedEvidence,
+  requiredRefs = [],
+}) {
+  if (installedApp === "") throw Error("--replace-installed requires an application path");
+  if (installedEvidence !== undefined && !installedApp)
+    throw Error("--installed-evidence requires --replace-installed");
+  if (requiredRefs.includes("")) throw Error("--require-ref requires a branch or commit");
+  const refs = installedApp
+    ? [await installedGuiRevision(installedApp, installedEvidence), ...requiredRefs]
+    : requiredRefs;
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const revisions = [
+    ...new Set(
+      refs.map((ref) => git("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`)),
+    ),
+  ];
+  const missing = new Set();
+  for (const revision of revisions) {
+    // 右侧独有提交按补丁等价去重；未合入的合并提交也保留，避免吞掉手工冲突解法。
+    const commits = git("rev-list", "--right-only", "--cherry-pick", `${candidate}...${revision}`);
+    if (commits) for (const sha of commits.split("\n")) missing.add(sha);
+  }
+  if (missing.size)
+    throw Error(`Candidate ${candidate} is missing required commits:\n${[...missing].join("\n")}`);
+  return revisions;
+}
+
 export function createTimings(onUpdate = () => {}) {
   const stages = [];
   function begin(name) {

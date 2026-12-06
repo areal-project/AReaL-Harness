@@ -116,6 +116,7 @@
   },
   {
     "script": "test:service-feedback",
+    "testFiles": ["scripts/service-feedback-journey.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["service", "lifecycle"],

@@ -65,6 +65,62 @@ class ReleaseAcceptanceSummaryTests(unittest.TestCase):
         ):
             self.assertEqual(by_id[unverified_id]["status"], "unverified")
 
+    def package_manifest(self, journey, *, passed=True, failure=None, revision=None):
+        return self.write_json(
+            f"{journey}.json",
+            {
+                "packageJourney": {
+                    "journey": journey,
+                    "candidateRevision": revision,
+                    "dirty": False,
+                    "signatureVerified": True,
+                    "artifactSha": self.artifact,
+                },
+                "passed": passed,
+                "firstFailure": failure,
+                "commit": self.rev,
+            },
+        )
+
+    def test_local_package_keeps_approval_failure_beside_composer_success(self):
+        reports = {
+            key: self.package_manifest(key, revision=self.rev)
+            for key in ("interactions", "composer")
+        }
+
+        def summary():
+            return self.mod.build_summary(self.candidate, reports, ROOT, local_package=True)
+
+        self.assertEqual(summary()["overall"], "ready")
+        failure = "approval replaces ordinary input"
+        reports["interactions"] = self.package_manifest(
+            "interactions", passed=False, failure=failure, revision=self.rev
+        )
+        result = summary()
+        self.assertEqual(result["overall"], "blocked")
+        self.assertEqual([item["status"] for item in result["items"]], ["failed", "passed"])
+        self.assertIn(failure, self.mod.render_markdown(result))
+        reports["interactions"] = reports["composer"]
+        self.assertEqual(summary()["items"][0]["status"], "unverified")
+        del reports["interactions"]
+        self.assertEqual(summary()["overall"], "incomplete")
+
+    def test_local_package_rejects_other_revision_artifact_and_source_runs(self):
+        def status(report):
+            return self.mod.build_summary(
+                self.candidate, {"composer": report}, ROOT, local_package=True
+            )["items"][1]["status"]
+
+        self.assertEqual(status(self.package_manifest("composer", revision="old")), "stale")
+        self.assertEqual(status(self.package_manifest("composer")), "unverified")
+        self.assertEqual(
+            status(self.write_json("source.json", {"commit": self.rev, "passed": True})),
+            "unverified",
+        )
+        report = self.package_manifest("composer", revision=self.rev)
+        self.candidate.artifact_sha = "a different executable"
+        self.assertEqual(status(report), "stale")
+
     def test_stale_revision_and_artifact_mismatch_block_release(self):
         stale = self.write_json(
             "stale.json",

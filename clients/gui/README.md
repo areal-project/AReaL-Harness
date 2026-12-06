@@ -369,6 +369,22 @@ pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg --sign
 pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg,zip --signing notarized --identity "$CSC_NAME" --keychain-profile "$APPLE_KEYCHAIN_PROFILE"
 ```
 
+为本地替换构建候选包时，把实际安装路径传给 `--replace-installed`。每个需整合的分支或提交传一个 `--require-ref`。打包在构建前核对干净候选提交是否包含现装 GUI 和指定提交的历史或等价补丁，缺项会列出完整 SHA。首次安装可单独使用 `--require-ref`。
+
+```sh
+pnpm --dir clients/gui run dist --formats app --signing developer-id --identity "$CSC_NAME" --replace-installed "/Applications/AReaL Harness GUI.app" --require-ref feature-branch
+```
+
+GUI 源码提交保存在包内 `Contents/Resources/desktop-build.json`。旧包缺少该字段时，附加 `--installed-evidence /path/to/package-evidence.json`，并保留该回执 `app` 字段指向的原始 `.app` 以核对桌面内容身份。预检只读取现装应用。 若旧构建目录已清理，可在同一参数下提供原安装记录中的 `source`（含 `revision` 和 `dirty`）及 `executableSha256`。检查会核对签名主程序摘要与整包签名。
+
+本地候选包的审批与 Composer 分别运行 `test:interactions` 和 `test:composer`，两次都把 `AREAL_GUI_EXECUTABLE` 指向同一隔离副本的主程序。用两次输出目录中的 `manifest.json` 汇总，`--artifact-sha` 传入该签名主程序的 SHA-256。每条旅程保留自己的首次失败。 旧包可用 `AREAL_GUI_PACKAGE_EVIDENCE` 指向上述已记录的安装回执。
+
+```sh
+python3 scripts/release-acceptance-summary.py --local-package --strict \
+  --candidate-revision "$GUI_REVISION" --artifact-sha "$EXECUTABLE_SHA256" \
+  --interactions "$INTERACTION_DIR/manifest.json" --composer "$COMPOSER_DIR/manifest.json"
+```
+
 两份支持后台快照、后台构建身份不同的 Developer ID 签名包，可用以下命令验收覆盖升级。在临时安装目录中让旧 Host 保持长任务，核对覆盖前后与新 Host 接班后三次凭据读回，并验证新建项目与重新唤醒。验收只使用随机测试凭据。
 
 ```sh

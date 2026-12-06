@@ -371,6 +371,22 @@ pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg --sign
 pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats dmg,zip --signing notarized --identity "$CSC_NAME" --keychain-profile "$APPLE_KEYCHAIN_PROFILE"
 ```
 
+For a local replacement build, pass the actual installation path to `--replace-installed`. Repeat `--require-ref` for each branch or commit to include. Before building, packaging checks whether the clean candidate commit includes the installed GUI and the specified refs by ancestry or equivalent patches. It lists the full SHA of each missing commit. A first installation can use `--require-ref` on its own.
+
+```sh
+pnpm --dir clients/gui run dist --formats app --signing developer-id --identity "$CSC_NAME" --replace-installed "/Applications/AReaL Harness GUI.app" --require-ref feature-branch
+```
+
+The GUI source commit is embedded in `Contents/Resources/desktop-build.json`. For an older installation without this field, add `--installed-evidence /path/to/package-evidence.json` and retain the original `.app` at the receipt’s `app` path so the check can match the desktop content identity. The preflight only reads the installed app. If the original staging directory was removed, the same option accepts the original installation record with `source` (including `revision` and `dirty`) and `executableSha256`. The check verifies the signed executable digest and the bundle signature.
+
+Run `test:interactions` and `test:composer` with `AREAL_GUI_EXECUTABLE` pointing to the same isolated copy of the candidate. Summarize their two `manifest.json` files using the signed executable’s SHA-256. Each journey retains its own first failure. For an older package, point `AREAL_GUI_PACKAGE_EVIDENCE` at the recorded installation receipt described above.
+
+```sh
+python3 scripts/release-acceptance-summary.py --local-package --strict \
+  --candidate-revision "$GUI_REVISION" --artifact-sha "$EXECUTABLE_SHA256" \
+  --interactions "$INTERACTION_DIR/manifest.json" --composer "$COMPOSER_DIR/manifest.json"
+```
+
 To exercise replacement with two snapshot-capable Developer ID apps that have distinct backend builds, run the command below. It holds a turn on the old Host in a temporary installation, checks a synthetic credential before and after replacement and after the new Host takes over, and exercises project creation and wake-up.
 
 ```sh

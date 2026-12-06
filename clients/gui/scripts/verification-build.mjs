@@ -1,7 +1,8 @@
+import { installedGuiRevision } from "./package-build.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile, unlink, rmdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 export async function verificationDoctor({ root, binary, evidence }) {
@@ -45,5 +46,40 @@ export async function lockVerificationSlot(binary) {
   return async () => {
     await unlink(owner);
     await rmdir(lock);
+  };
+}
+
+// macOS 签名主程序的摘要绑定整包资源封印；复用的 Core 有自己的源码版本。
+export async function packagedJourneyIdentity(executable, journey) {
+  if (!executable || process.platform !== "darwin") return undefined;
+  const resources = join(dirname(executable), "../Resources");
+  const build = await readFile(join(resources, "desktop-build.json"), "utf8").then(
+    JSON.parse,
+    (error) => {
+      if (error.code !== "ENOENT") throw error;
+      return {};
+    },
+  );
+  const signature = spawnSync(
+    "/usr/bin/codesign",
+    ["--verify", "--deep", "--strict", join(resources, "../..")],
+    { timeout: 30000 },
+  );
+  let source = build.source;
+  if (!source && process.env.AREAL_GUI_PACKAGE_EVIDENCE) {
+    const revision = await installedGuiRevision(
+      join(resources, "../.."),
+      process.env.AREAL_GUI_PACKAGE_EVIDENCE,
+    );
+    source = { revision, dirty: false };
+  }
+  return {
+    journey,
+    signatureVerified: signature.status === 0,
+    candidateRevision: source?.revision ?? null,
+    dirty: source?.dirty ?? null,
+    artifactSha: createHash("sha256")
+      .update(await readFile(executable))
+      .digest("hex"),
   };
 }

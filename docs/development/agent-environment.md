@@ -20,7 +20,7 @@ make baseline-diff BASE=origin/codex/one-protocol-integration CMD='cargo test -p
 make baseline-diff BASE=... CMD='pnpm --dir clients/gui exec vp test run' PREPARE='make gui-install'
 ```
 
-在基准提交和当前工作区各跑一遍，只列状态变化的用例。基准上本来就红的不算回归；只有“基准通过、现在失败”才让命令失败。基准工作区和产物在 `target/baseline*`，可复用、可直接删。
+基准提交和当前工作区运行同一条命令。当前通过或两边复现相同失败时，脚本返回 0。确认回归返回 1，两边都失败但诊断无法匹配时返回 2。两份原始日志保存在 `target/baseline/logs/`。
 
 ## 名字一致性
 
