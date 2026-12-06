@@ -16,7 +16,7 @@ import { useSettingsOperation } from "./useSettingsOperation.js";
 import { useDraftBlocker, useGuardedNavigation } from "./UnsavedChanges.js";
 import { ModelEditor } from "./ModelEditor.js";
 import { ChatGPTSubscription, subscriptionStatusLabel } from "./ChatGPTSubscription.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Pencil,
   Trash2,
@@ -402,6 +402,61 @@ export function ModelSettings({
             : application?.kind === "saved" && !dirty
               ? t("settings.modelSettings.saved")
               : "";
+  const showSaveFooter = !picker && current !== CHATGPT && !!provider;
+  const canShortcutSave =
+    showSaveFooter && dirty && !busy && !modelDraft && !remove && !resetStorageOpen;
+  const triggerSaveRef = useRef<() => void>(() => {});
+  triggerSaveRef.current = () => {
+    void run(async () => {
+      await save();
+    });
+  };
+  useEffect(() => {
+    if (!canShortcutSave) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "s"
+      ) {
+        event.preventDefault();
+        triggerSaveRef.current();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [canShortcutSave]);
+  const retryApplyButton =
+    application?.kind === "failed" ? (
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        disabled={busy}
+        onClick={() =>
+          void run(async () => {
+            try {
+              state.accept(
+                await api({
+                  operation: "apply",
+                  expectedRevision: state.value?.revision,
+                }),
+              );
+            } finally {
+              await state.refresh();
+            }
+          })
+        }
+      >
+        {t("settings.modelSettings.retryApply")}
+      </Button>
+    ) : null;
+  const configurationStatusContent = busy
+    ? t("settings.modelSettings.saving")
+    : !state.value
+      ? t("settings.modelSettings.loading")
+      : applicationMessage;
   const refreshCatalog = () =>
     navigate(() => {
       discard();
@@ -565,599 +620,336 @@ export function ModelSettings({
           </Button>
         </aside>
         <div className="provider-detail">
-          <div
-            className="provider-file-status"
-            role="status"
-            aria-label={t("settings.modelSettings.configurationStatus")}
-          >
-            {busy
-              ? t("settings.modelSettings.saving")
-              : !state.value
-                ? t("settings.modelSettings.loading")
-                : applicationMessage}
-            {application?.kind === "failed" && (
-              <Button
-                variant="link"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    try {
-                      state.accept(
-                        await api({
-                          operation: "apply",
-                          expectedRevision: state.value?.revision,
-                        }),
-                      );
-                    } finally {
-                      await state.refresh();
-                    }
-                  })
-                }
+          <div className="provider-detail-scroll">
+            {!showSaveFooter && (
+              <div
+                className="provider-file-status"
+                role="status"
+                aria-label={t("settings.modelSettings.configurationStatus")}
               >
-                {t("settings.modelSettings.retryApply")}
-              </Button>
+                {configurationStatusContent}
+                {retryApplyButton}
+              </div>
             )}
-          </div>
-          {overrides.length > 0 && (
-            <p className="settings-muted" role="status">
-              {t("settings.modelSettings.commandLineOrEnvironmentSettingsOverrideFile")}
-              {overrides
-                .map(
-                  ([field, source]) =>
-                    `${field}：${(source as Data).name ?? (source as Data).flag}`,
-                )
-                .join(" ")}
-            </p>
-          )}
-          {picker && (
-            <ProviderTemplatePicker
-              disabled={busy}
-              onBack={() => choose(current ?? CHATGPT)}
-              onCreate={(definition) => {
-                if (definition.subscription) {
-                  choose(CHATGPT);
-                  return;
-                }
-                const authentication = definition.authMethods?.includes("apiKey")
-                  ? "apiKey"
-                  : "none";
-                discovery.invalidate();
-                setChecked([]);
-                setSelected("");
-                setDraft(newConnectionDraft(definition, authentication, state.value?.revision));
-                setKey(authentication === "apiKey" ? "" : undefined);
-                setKeyVisible(false);
-                setPicker(false);
-                setError("");
-                setMessage("");
-              }}
-            />
-          )}
-          <div hidden={picker || (current !== CHATGPT && !provider)}>
-            <header className="provider-detail-heading">
-              <div>
-                <h2>
-                  {current === CHATGPT
-                    ? "ChatGPT"
-                    : provider?.name || t("settings.modelSettings.newProvider")}
-                </h2>
-                <p
-                  className="settings-muted"
-                  role="status"
-                  aria-label={t("settings.modelSettings.providerStatus")}
-                >
-                  {current === CHATGPT
-                    ? accountLabel || t("settings.modelSettings.loadingSubscriptionStatus")
-                    : savedStatus(baseline)}
-                </p>
-              </div>
-              {current !== CHATGPT && provider && (
-                <div className="provider-heading-actions">
-                  <label className="provider-enable-control">
-                    {t("settings.modelSettings.enable")}
-                    <Switch
-                      disabled={busy}
-                      aria-label={t("settings.modelSettings.enableProvider")}
-                      checked={provider.enabled}
-                      onCheckedChange={(enabled) => edit({ enabled })}
-                    />
-                  </label>
-                  {provider.id && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={t("settings.modelSettings.moreProviderActions")}
-                            disabled={busy}
-                          />
-                        }
-                      >
-                        <MoreHorizontal size={16} />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          aria-label={t("settings.modelSettings.removeValue", {
-                            value0: provider.name,
-                          })}
-                          disabled={busy}
-                          onClick={() => navigate(() => setRemove(provider))}
-                        >
-                          <Trash2 size={14} />
-                          {t("settings.modelSettings.removeProvider")}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
-                </div>
-              )}
-            </header>
-            <div hidden={current !== CHATGPT} className="chatgpt-subscription-panel">
-              <ChatGPTSubscription
-                action={action}
-                status={subscription}
-                connectionState={connectionState}
-                onStatusChange={setLoadedSubscription}
+            {overrides.length > 0 && (
+              <p className="settings-muted" role="status">
+                {t("settings.modelSettings.commandLineOrEnvironmentSettingsOverrideFile")}
+                {overrides
+                  .map(
+                    ([field, source]) =>
+                      `${field}：${(source as Data).name ?? (source as Data).flag}`,
+                  )
+                  .join(" ")}
+              </p>
+            )}
+            {picker && (
+              <ProviderTemplatePicker
+                disabled={busy}
+                onBack={() => choose(current ?? CHATGPT)}
+                onCreate={(definition) => {
+                  if (definition.subscription) {
+                    choose(CHATGPT);
+                    return;
+                  }
+                  const authentication = definition.authMethods?.includes("apiKey")
+                    ? "apiKey"
+                    : "none";
+                  discovery.invalidate();
+                  setChecked([]);
+                  setSelected("");
+                  setDraft(newConnectionDraft(definition, authentication, state.value?.revision));
+                  setKey(authentication === "apiKey" ? "" : undefined);
+                  setKeyVisible(false);
+                  setPicker(false);
+                  setError("");
+                  setMessage("");
+                }}
               />
-            </div>
-            {current === CHATGPT ? (
-              <div className="provider-model-section">
-                <div className="provider-connection-summary">
-                  <span>{accountLabel || t("settings.modelSettings.chatgptSubscription")}</span>
-                </div>
-                <h3>
-                  {t("settings.modelSettings.modelCount", {
-                    count: accountModels.length,
-                  })}
-                </h3>
-                {modelSearch}
-                <div
-                  className="subscription-model-list provider-model-scroll"
-                  aria-label={t("settings.modelSettings.chatgptModels")}
-                >
-                  {subscriptionModels.map((model) => (
-                    <div key={model.id} className="provider-model-row">
-                      <div className="provider-model-label">
-                        <strong>{model.displayName || model.name || model.id}</strong>
-                      </div>
-                    </div>
-                  ))}
-                  {!subscriptionModels.length && (
-                    <p className="settings-muted provider-list-empty">
-                      {modelQuery
-                        ? t("settings.modelSettings.noMatchingModels")
-                        : accountReady
-                          ? t("settings.modelSettings.noModelsAvailableForThisAccount")
-                          : t("settings.modelSettings.signInOrRefreshYourAccountIn")}
-                    </p>
-                  )}
-                </div>
-              </div>
-            ) : provider ? (
-              <fieldset disabled={busy} className="provider-inline provider-connection-form">
+            )}
+            <div hidden={picker || (current !== CHATGPT && !provider)}>
+              <header className="provider-detail-heading">
                 <div>
-                  <label className="mb-1 block text-ui-base text-foreground-subtle">
-                    {t("settings.modelProvider.apiFormat")}
-                  </label>
-                  <ProviderApiFormatSelect
-                    value={provider.protocol}
-                    onChange={(protocol) => editConnection({ protocol })}
-                  />
-                </div>
-                <div className="provider-name-field">
-                  <label className="settings-muted" htmlFor="provider-name">
-                    {t("settings.modelSettings.providerName")}
-                  </label>
-                  <div className="provider-name-control">
-                    <Input
-                      id="provider-name"
-                      aria-label={t("settings.modelSettings.providerName")}
-                      size="lg"
-                      value={provider.name}
-                      onChange={(event) => edit({ name: event.target.value })}
-                      emphasis="strong"
-                      className="flex-1"
-                    />
-                  </div>
-                </div>
-                <ProviderBaseUrlSection
-                  baseUrlValue={provider.baseUrl}
-                  onBaseUrlChange={(baseUrl) => editConnection({ baseUrl })}
-                  onBaseUrlBlur={() => {}}
-                />
-                <div>
-                  <span className="mb-1 block text-ui-base text-foreground-subtle">
-                    {t("settings.modelSettings.authentication")}
-                  </span>
-                  <SettingsSelect
-                    aria-label={t("settings.modelSettings.authentication")}
-                    value={authentication}
-                    onValueChange={(value) => {
-                      reveal.reset();
-                      setKeyVisible(false);
-                      editConnection({
-                        authentication: value as "apiKey" | "none",
-                      });
-                      setError("");
-                      if (value === "none") setKey(undefined);
-                    }}
+                  <h2>
+                    {current === CHATGPT
+                      ? "ChatGPT"
+                      : provider?.name || t("settings.modelSettings.newProvider")}
+                  </h2>
+                  <p
+                    className="settings-muted"
+                    role="status"
+                    aria-label={t("settings.modelSettings.providerStatus")}
                   >
-                    <option value="apiKey">API Key</option>
-                    <option value="none">{t("settings.modelSettings.noAuthentication")}</option>
-                  </SettingsSelect>
+                    {current === CHATGPT
+                      ? accountLabel || t("settings.modelSettings.loadingSubscriptionStatus")
+                      : savedStatus(baseline)}
+                  </p>
                 </div>
-                {authentication === "apiKey" && (
-                  <div>
-                    {provider.id && providerCredentialError && !key && (
-                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                        <p role="status">
-                          {providerCredentialError === "migrationPending"
-                            ? t("settings.modelSettings.credentialMigrating")
-                            : providerCredentialError === "storageLocked"
-                              ? t("settings.modelSettings.keychainLocked")
-                              : providerCredentialError === "storageAuthorizationRequired"
-                                ? t("settings.modelSettings.keychainAuthorizationRequired")
-                                : providerCredentialError === "credentialHostRestartRequired"
-                                  ? t("settings.modelSettings.credentialHostRestartRequired")
-                                  : providerCredentialError === "storageTimeout"
-                                    ? t("settings.modelSettings.storageTimeout")
-                                    : providerCredentialError === "envelopeCorrupted"
-                                      ? t("settings.modelSettings.envelopeCorrupted")
-                                      : providerCredentialError === "checkUnavailable"
-                                        ? t("settings.modelSettings.credentialCheckUnavailable")
-                                        : providerCredentialError === "storageMissing"
-                                          ? t("settings.modelSettings.storedCredentialMissing")
-                                          : t("settings.modelSettings.missingCredentials")}
-                        </p>
-                        {(providerCredentialError === "storageAuthorizationRequired" ||
-                          providerCredentialError === "storageLocked") && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
+                {current !== CHATGPT && provider && (
+                  <div className="provider-heading-actions">
+                    <label className="provider-enable-control">
+                      {t("settings.modelSettings.enable")}
+                      <Switch
+                        disabled={busy}
+                        aria-label={t("settings.modelSettings.enableProvider")}
+                        checked={provider.enabled}
+                        onCheckedChange={(enabled) => edit({ enabled })}
+                      />
+                    </label>
+                    {provider.id && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={t("settings.modelSettings.moreProviderActions")}
+                              disabled={busy}
+                            />
+                          }
+                        >
+                          <MoreHorizontal size={16} />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            aria-label={t("settings.modelSettings.removeValue", {
+                              value0: provider.name,
+                            })}
                             disabled={busy}
-                            onClick={() =>
-                              void run(async () => {
-                                const result = await api({ operation: "authorizeStorage" });
-                                state.accept(result);
-                                await state.refresh();
-                                setMessage({ id: "settings.modelSettings.keychainAuthorized" });
-                              })
-                            }
+                            onClick={() => navigate(() => setRemove(provider))}
                           >
-                            {providerCredentialError === "storageAuthorizationRequired"
-                              ? t("settings.modelSettings.authorizeKeychain")
-                              : t("settings.modelSettings.unlockKeychain")}
-                          </Button>
-                        )}
-                        {(providerCredentialError === "storageMissing" ||
-                          providerCredentialError === "envelopeCorrupted") && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={busy || pendingReset.status !== "missing"}
-                            onClick={() => setResetStorageOpen(true)}
-                          >
-                            {t("settings.modelSettings.resetCredentialStorage")}
-                          </Button>
-                        )}
-                        {(providerCredentialError === "storageTimeout" ||
-                          providerCredentialError === "checkUnavailable" ||
-                          providerCredentialError === "credentialHostRestartRequired") && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void state.refreshWith(() =>
-                                api({ operation: "list", recheck: true }),
-                              )
-                            }
-                          >
-                            {t("settings.modelSettings.retryCredentialCheck")}
-                          </Button>
-                        )}
-                      </div>
+                            <Trash2 size={14} />
+                            {t("settings.modelSettings.removeProvider")}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     )}
-                    <ProviderApiKeySection
-                      apiKeyConfigured={apiKeyConfigured}
-                      apiKeyLoading={reveal.loading}
-                      apiKeyValue={key || reveal.value}
-                      apiKeyVisible={key ? keyVisible : !!reveal.value}
-                      onApiKeyChange={(value) => {
-                        reveal.reset();
-                        setKey(value);
-                        editConnection({});
-                      }}
-                      onToggleApiKeyVisibility={() => {
-                        if (key) setKeyVisible(!keyVisible);
-                        else {
-                          setKeyVisible(false);
-                          void reveal.toggle();
-                        }
-                      }}
-                      onApiKeyBlur={() => {}}
-                    />
                   </div>
                 )}
+              </header>
+              <div hidden={current !== CHATGPT} className="chatgpt-subscription-panel">
+                <ChatGPTSubscription
+                  action={action}
+                  status={subscription}
+                  connectionState={connectionState}
+                  onStatusChange={setLoadedSubscription}
+                />
+              </div>
+              {current === CHATGPT ? (
                 <div className="provider-model-section">
                   <div className="provider-connection-summary">
-                    <span>
-                      {dirty ? t("settings.modelSettings.unsavedChanges") : savedStatus(baseline)}
-                    </span>
-                    <Button
-                      variant="outline"
-                      disabled={busy || !canProbe || !provider.models.some((m: Data) => m.enabled)}
-                      onClick={() =>
-                        void testModel(provider.models.find((model: Data) => model.enabled).id)
-                      }
-                    >
-                      {t("settings.modelSettings.testConnection")}
-                    </Button>
+                    <span>{accountLabel || t("settings.modelSettings.chatgptSubscription")}</span>
                   </div>
-                  <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-ui-base text-foreground-subtle">
-                      {t("settings.modelSettings.modelCount", {
-                        count: provider.models.length,
-                      })}
-                    </span>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="secondary"
-                        disabled={!discoveryConnection || discovery.state.kind === "loading"}
-                        onClick={() => {
-                          setChecked([]);
-                          discovery.refresh();
-                        }}
-                      >
-                        {t("settings.modelSettings.fetchModels")}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={() =>
-                          setModelDraft({
-                            model: withDefaultModelCapabilities(
-                              {
-                                id: "",
-                                enabled: true,
-                                parameters: {},
-                              },
-                              provider.parameters,
-                            ),
-                            index: -1,
-                          })
-                        }
-                      >
-                        {t("settings.modelSettings.addModel")}
-                      </Button>
-                    </div>
-                  </div>
-                  <DelayedVisible active={discovery.state.kind === "loading"}>
-                    <p className="settings-muted" role="status">
-                      {t("settings.modelSettings.fetchingModels")}
-                    </p>
-                  </DelayedVisible>
-                  {discovery.state.kind === "failed" && (
-                    <FeedbackNotice
-                      tone="error"
-                      message={discovery.state.message}
-                      detail={discovery.state.detail}
-                    />
-                  )}
-                  {discovery.state.kind === "ready" && (
-                    <div
-                      className="provider-discovered-models"
-                      aria-label={t("settings.modelSettings.selectModels")}
-                    >
-                      <p className="settings-muted">
-                        {t(
-                          discovery.state.models.length
-                            ? "settings.modelSettings.chooseModelsToAddFromTheService"
-                            : "settings.modelSettings.emptyDiscovery",
-                        )}
-                      </p>
-                      {discovery.state.models.map((id) => (
-                        <label key={id}>
-                          <Input
-                            unstyled
-                            data-slot={undefined}
-                            type="checkbox"
-                            disabled={provider.models.some((model: Data) => model.id === id)}
-                            checked={
-                              checked.includes(id) ||
-                              provider.models.some((model: Data) => model.id === id)
-                            }
-                            onChange={(event) =>
-                              setChecked(
-                                event.target.checked
-                                  ? [...checked, id]
-                                  : checked.filter((value) => value !== id),
-                              )
-                            }
-                          />
-                          {id}
-                        </label>
-                      ))}
-                      {discovery.state.models.length > 0 && (
-                        <Button
-                          variant="secondary"
-                          disabled={!checked.length}
-                          onClick={() => {
-                            const result = discovery.state;
-                            if (result.kind !== "ready") return;
-                            edit({
-                              models: [
-                                ...provider.models,
-                                ...discoveredModels(provider, checked, result.modelParameters),
-                              ],
-                            });
-                            setChecked([]);
-                          }}
-                        >
-                          {t("settings.modelSettings.addSelectedModels")}
-                        </Button>
-                      )}
-                    </div>
-                  )}
+                  <h3>
+                    {t("settings.modelSettings.modelCount", {
+                      count: accountModels.length,
+                    })}
+                  </h3>
                   {modelSearch}
-                  {provider.models.length ? (
-                    <div className="provider-model-scroll overflow-hidden rounded-lg border border-input-border bg-input">
-                      {visibleModels.map(({ model, index }: { model: Data; index: number }) => (
-                        <div
-                          key={`${model.id}:${index}`}
-                          className="provider-model-row flex items-center gap-2 px-3 py-2 border-b border-input-border last:border-b-0"
-                        >
-                          <div className="min-w-0 flex-1 provider-model-label">
-                            <strong>{model.displayName || model.id}</strong>
-                            {model.displayName && model.displayName !== model.id && (
-                              <small>{model.id}</small>
-                            )}
-                          </div>
-                          {probe[model.id] && (
-                            <small>{t("settings.modelSettings.connected")}</small>
-                          )}
-                          <Switch
-                            disabled={busy}
-                            size="sm"
-                            aria-label={t("settings.modelSettings.enableModelValue", {
-                              value0: model.id,
-                            })}
-                            checked={model.enabled}
-                            onCheckedChange={(enabled) =>
-                              edit({
-                                models: provider.models.map((m: Data, i: number) =>
-                                  i === index ? { ...m, enabled } : m,
-                                ),
-                              })
-                            }
-                          />
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              render={
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label={t("settings.modelSettings.moreActionsForModelValue", {
-                                    value0: model.displayName || model.id,
-                                  })}
-                                  disabled={busy}
-                                />
+                  <div
+                    className="subscription-model-list provider-model-scroll"
+                    aria-label={t("settings.modelSettings.chatgptModels")}
+                  >
+                    {subscriptionModels.map((model) => (
+                      <div key={model.id} className="provider-model-row">
+                        <div className="provider-model-label">
+                          <strong>{model.displayName || model.name || model.id}</strong>
+                        </div>
+                      </div>
+                    ))}
+                    {!subscriptionModels.length && (
+                      <p className="settings-muted provider-list-empty">
+                        {modelQuery
+                          ? t("settings.modelSettings.noMatchingModels")
+                          : accountReady
+                            ? t("settings.modelSettings.noModelsAvailableForThisAccount")
+                            : t("settings.modelSettings.signInOrRefreshYourAccountIn")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : provider ? (
+                <fieldset disabled={busy} className="provider-inline provider-connection-form">
+                  <div>
+                    <label className="mb-1 block text-ui-base text-foreground-subtle">
+                      {t("settings.modelProvider.apiFormat")}
+                    </label>
+                    <ProviderApiFormatSelect
+                      value={provider.protocol}
+                      onChange={(protocol) => editConnection({ protocol })}
+                    />
+                  </div>
+                  <div className="provider-name-field">
+                    <label className="settings-muted" htmlFor="provider-name">
+                      {t("settings.modelSettings.providerName")}
+                    </label>
+                    <div className="provider-name-control">
+                      <Input
+                        id="provider-name"
+                        aria-label={t("settings.modelSettings.providerName")}
+                        size="lg"
+                        value={provider.name}
+                        onChange={(event) => edit({ name: event.target.value })}
+                        emphasis="strong"
+                        className="flex-1"
+                      />
+                    </div>
+                  </div>
+                  <ProviderBaseUrlSection
+                    baseUrlValue={provider.baseUrl}
+                    onBaseUrlChange={(baseUrl) => editConnection({ baseUrl })}
+                    onBaseUrlBlur={() => {}}
+                  />
+                  <div>
+                    <span className="mb-1 block text-ui-base text-foreground-subtle">
+                      {t("settings.modelSettings.authentication")}
+                    </span>
+                    <SettingsSelect
+                      aria-label={t("settings.modelSettings.authentication")}
+                      value={authentication}
+                      onValueChange={(value) => {
+                        reveal.reset();
+                        setKeyVisible(false);
+                        editConnection({
+                          authentication: value as "apiKey" | "none",
+                        });
+                        setError("");
+                        if (value === "none") setKey(undefined);
+                      }}
+                    >
+                      <option value="apiKey">API Key</option>
+                      <option value="none">{t("settings.modelSettings.noAuthentication")}</option>
+                    </SettingsSelect>
+                  </div>
+                  {authentication === "apiKey" && (
+                    <div>
+                      {provider.id && providerCredentialError && !key && (
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <p role="status">
+                            {providerCredentialError === "migrationPending"
+                              ? t("settings.modelSettings.credentialMigrating")
+                              : providerCredentialError === "storageLocked"
+                                ? t("settings.modelSettings.keychainLocked")
+                                : providerCredentialError === "storageAuthorizationRequired"
+                                  ? t("settings.modelSettings.keychainAuthorizationRequired")
+                                  : providerCredentialError === "credentialHostRestartRequired"
+                                    ? t("settings.modelSettings.credentialHostRestartRequired")
+                                    : providerCredentialError === "storageTimeout"
+                                      ? t("settings.modelSettings.storageTimeout")
+                                      : providerCredentialError === "envelopeCorrupted"
+                                        ? t("settings.modelSettings.envelopeCorrupted")
+                                        : providerCredentialError === "checkUnavailable"
+                                          ? t("settings.modelSettings.credentialCheckUnavailable")
+                                          : providerCredentialError === "storageMissing"
+                                            ? t("settings.modelSettings.storedCredentialMissing")
+                                            : t("settings.modelSettings.missingCredentials")}
+                          </p>
+                          {(providerCredentialError === "storageAuthorizationRequired" ||
+                            providerCredentialError === "storageLocked") && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() =>
+                                void run(async () => {
+                                  const result = await api({ operation: "authorizeStorage" });
+                                  state.accept(result);
+                                  await state.refresh();
+                                  setMessage({ id: "settings.modelSettings.keychainAuthorized" });
+                                })
                               }
                             >
-                              <MoreHorizontal size={16} />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                aria-label={t("settings.modelSettings.testModelValue", {
-                                  value0: model.id,
-                                })}
-                                disabled={busy || !canProbe || !model.enabled}
-                                onClick={() => void testModel(model.id)}
-                              >
-                                <Unplug size={14} />
-                                {t("settings.modelSettings.testConnection")}
-                              </DropdownMenuItem>
-
-                              <DropdownMenuItem
-                                aria-label={t("settings.modelSettings.editModelValue", {
-                                  value0: model.id,
-                                })}
-                                disabled={busy}
-                                onClick={() =>
-                                  setModelDraft({
-                                    model,
-                                    index,
-                                  })
-                                }
-                              >
-                                <Pencil size={14} />
-                                {t("settings.modelSettings.editModel")}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                aria-label={t("settings.modelSettings.moveModelValueUp", {
-                                  value0: model.id,
-                                })}
-                                disabled={busy || index === 0}
-                                onClick={() => {
-                                  const models = [...provider.models];
-                                  [models[index - 1], models[index]] = [
-                                    models[index],
-                                    models[index - 1],
-                                  ];
-                                  edit({ models });
-                                }}
-                              >
-                                <ArrowUp size={14} />
-                                {t("settings.modelSettings.moveUp")}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                aria-label={t("settings.modelSettings.moveModelValueDown", {
-                                  value0: model.id,
-                                })}
-                                disabled={busy || index === provider.models.length - 1}
-                                onClick={() => {
-                                  const models = [...provider.models];
-                                  [models[index + 1], models[index]] = [
-                                    models[index],
-                                    models[index + 1],
-                                  ];
-                                  edit({ models });
-                                }}
-                              >
-                                <ArrowDown size={14} />
-                                {t("settings.modelSettings.moveDown")}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                aria-label={t("settings.modelSettings.deleteModelValue", {
-                                  value0: model.id,
-                                })}
-                                disabled={busy}
-                                onClick={() =>
-                                  edit({
-                                    models: provider.models.filter(
-                                      (_: Data, i: number) => i !== index,
-                                    ),
-                                  })
-                                }
-                              >
-                                <Trash2 size={14} />
-                                {t("settings.modelSettings.deleteModel")}
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
+                              {providerCredentialError === "storageAuthorizationRequired"
+                                ? t("settings.modelSettings.authorizeKeychain")
+                                : t("settings.modelSettings.unlockKeychain")}
+                            </Button>
+                          )}
+                          {(providerCredentialError === "storageMissing" ||
+                            providerCredentialError === "envelopeCorrupted") && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={busy || pendingReset.status !== "missing"}
+                              onClick={() => setResetStorageOpen(true)}
+                            >
+                              {t("settings.modelSettings.resetCredentialStorage")}
+                            </Button>
+                          )}
+                          {(providerCredentialError === "storageTimeout" ||
+                            providerCredentialError === "checkUnavailable" ||
+                            providerCredentialError === "credentialHostRestartRequired") && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() =>
+                                void state.refreshWith(() =>
+                                  api({ operation: "list", recheck: true }),
+                                )
+                              }
+                            >
+                              {t("settings.modelSettings.retryCredentialCheck")}
+                            </Button>
+                          )}
                         </div>
-                      ))}
-                      {!visibleModels.length && (
-                        <EmptyState
-                          size="compact"
-                          title={t("settings.modelSettings.noMatchingModels")}
-                          action={
-                            modelQuery ? (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setModelQuery("")}
-                              >
-                                {t("settings.pluginCenter.clearSearch")}
-                              </Button>
-                            ) : undefined
-                          }
-                        />
                       )}
+                      <ProviderApiKeySection
+                        apiKeyConfigured={apiKeyConfigured}
+                        apiKeyLoading={reveal.loading}
+                        apiKeyValue={key || reveal.value}
+                        apiKeyVisible={key ? keyVisible : !!reveal.value}
+                        onApiKeyChange={(value) => {
+                          reveal.reset();
+                          setKey(value);
+                          editConnection({});
+                        }}
+                        onToggleApiKeyVisibility={() => {
+                          if (key) setKeyVisible(!keyVisible);
+                          else {
+                            setKeyVisible(false);
+                            void reveal.toggle();
+                          }
+                        }}
+                        onApiKeyBlur={() => {}}
+                      />
                     </div>
-                  ) : (
-                    <EmptyState
-                      size="compact"
-                      title={t("settings.modelSettings.noModelsYetAddAModelOr")}
-                      action={
+                  )}
+                  <div className="provider-model-section">
+                    <div className="provider-connection-summary">
+                      <span>{savedStatus(baseline)}</span>
+                      <Button
+                        variant="outline"
+                        disabled={
+                          busy || !canProbe || !provider.models.some((m: Data) => m.enabled)
+                        }
+                        onClick={() =>
+                          void testModel(provider.models.find((model: Data) => model.enabled).id)
+                        }
+                      >
+                        {t("settings.modelSettings.testConnection")}
+                      </Button>
+                    </div>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-ui-base text-foreground-subtle">
+                        {t("settings.modelSettings.modelCount", {
+                          count: provider.models.length,
+                        })}
+                      </span>
+                      <div className="flex gap-2">
                         <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
+                          variant="secondary"
+                          disabled={!discoveryConnection || discovery.state.kind === "loading"}
+                          onClick={() => {
+                            setChecked([]);
+                            discovery.refresh();
+                          }}
+                        >
+                          {t("settings.modelSettings.fetchModels")}
+                        </Button>
+                        <Button
+                          variant="secondary"
                           onClick={() =>
                             setModelDraft({
                               model: withDefaultModelCapabilities(
@@ -1174,56 +966,327 @@ export function ModelSettings({
                         >
                           {t("settings.modelSettings.addModel")}
                         </Button>
-                      }
-                    />
-                  )}
-                </div>
-                <SettingsDisclosure title={<> {t("settings.modelSettings.advancedParameters")}</>}>
-                  <div className="settings-field-pair mt-3">
-                    <label>
-                      {t("settings.modelSettings.maximumOutputTokens")}
-                      <Input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={provider.parameters.maxOutputTokens ?? ""}
-                        onChange={(event) =>
-                          edit({
-                            parameters: {
-                              ...provider.parameters,
-                              maxOutputTokens:
-                                event.target.value === "" ? null : Number(event.target.value),
-                            },
-                          })
+                      </div>
+                    </div>
+                    <DelayedVisible active={discovery.state.kind === "loading"}>
+                      <p className="settings-muted" role="status">
+                        {t("settings.modelSettings.fetchingModels")}
+                      </p>
+                    </DelayedVisible>
+                    {discovery.state.kind === "failed" && (
+                      <FeedbackNotice
+                        tone="error"
+                        message={discovery.state.message}
+                        detail={discovery.state.detail}
+                      />
+                    )}
+                    {discovery.state.kind === "ready" && (
+                      <div
+                        className="provider-discovered-models"
+                        aria-label={t("settings.modelSettings.selectModels")}
+                      >
+                        <p className="settings-muted">
+                          {t(
+                            discovery.state.models.length
+                              ? "settings.modelSettings.chooseModelsToAddFromTheService"
+                              : "settings.modelSettings.emptyDiscovery",
+                          )}
+                        </p>
+                        {discovery.state.models.map((id) => (
+                          <label key={id}>
+                            <Input
+                              unstyled
+                              data-slot={undefined}
+                              type="checkbox"
+                              disabled={provider.models.some((model: Data) => model.id === id)}
+                              checked={
+                                checked.includes(id) ||
+                                provider.models.some((model: Data) => model.id === id)
+                              }
+                              onChange={(event) =>
+                                setChecked(
+                                  event.target.checked
+                                    ? [...checked, id]
+                                    : checked.filter((value) => value !== id),
+                                )
+                              }
+                            />
+                            {id}
+                          </label>
+                        ))}
+                        {discovery.state.models.length > 0 && (
+                          <Button
+                            variant="secondary"
+                            disabled={!checked.length}
+                            onClick={() => {
+                              const result = discovery.state;
+                              if (result.kind !== "ready") return;
+                              edit({
+                                models: [
+                                  ...provider.models,
+                                  ...discoveredModels(provider, checked, result.modelParameters),
+                                ],
+                              });
+                              setChecked([]);
+                            }}
+                          >
+                            {t("settings.modelSettings.addSelectedModels")}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                    {modelSearch}
+                    {provider.models.length ? (
+                      <div className="provider-model-scroll overflow-hidden rounded-lg border border-input-border bg-input">
+                        {visibleModels.map(({ model, index }: { model: Data; index: number }) => (
+                          <div
+                            key={`${model.id}:${index}`}
+                            className="provider-model-row flex items-center gap-2 px-3 py-2 border-b border-input-border last:border-b-0"
+                          >
+                            <div className="min-w-0 flex-1 provider-model-label">
+                              <strong>{model.displayName || model.id}</strong>
+                              {model.displayName && model.displayName !== model.id && (
+                                <small>{model.id}</small>
+                              )}
+                            </div>
+                            {probe[model.id] && (
+                              <small>{t("settings.modelSettings.connected")}</small>
+                            )}
+                            <Switch
+                              disabled={busy}
+                              size="sm"
+                              aria-label={t("settings.modelSettings.enableModelValue", {
+                                value0: model.id,
+                              })}
+                              checked={model.enabled}
+                              onCheckedChange={(enabled) =>
+                                edit({
+                                  models: provider.models.map((m: Data, i: number) =>
+                                    i === index ? { ...m, enabled } : m,
+                                  ),
+                                })
+                              }
+                            />
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={t(
+                                      "settings.modelSettings.moreActionsForModelValue",
+                                      {
+                                        value0: model.displayName || model.id,
+                                      },
+                                    )}
+                                    disabled={busy}
+                                  />
+                                }
+                              >
+                                <MoreHorizontal size={16} />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem
+                                  aria-label={t("settings.modelSettings.testModelValue", {
+                                    value0: model.id,
+                                  })}
+                                  disabled={busy || !canProbe || !model.enabled}
+                                  onClick={() => void testModel(model.id)}
+                                >
+                                  <Unplug size={14} />
+                                  {t("settings.modelSettings.testConnection")}
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                  aria-label={t("settings.modelSettings.editModelValue", {
+                                    value0: model.id,
+                                  })}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setModelDraft({
+                                      model,
+                                      index,
+                                    })
+                                  }
+                                >
+                                  <Pencil size={14} />
+                                  {t("settings.modelSettings.editModel")}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  aria-label={t("settings.modelSettings.moveModelValueUp", {
+                                    value0: model.id,
+                                  })}
+                                  disabled={busy || index === 0}
+                                  onClick={() => {
+                                    const models = [...provider.models];
+                                    [models[index - 1], models[index]] = [
+                                      models[index],
+                                      models[index - 1],
+                                    ];
+                                    edit({ models });
+                                  }}
+                                >
+                                  <ArrowUp size={14} />
+                                  {t("settings.modelSettings.moveUp")}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  aria-label={t("settings.modelSettings.moveModelValueDown", {
+                                    value0: model.id,
+                                  })}
+                                  disabled={busy || index === provider.models.length - 1}
+                                  onClick={() => {
+                                    const models = [...provider.models];
+                                    [models[index + 1], models[index]] = [
+                                      models[index],
+                                      models[index + 1],
+                                    ];
+                                    edit({ models });
+                                  }}
+                                >
+                                  <ArrowDown size={14} />
+                                  {t("settings.modelSettings.moveDown")}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  aria-label={t("settings.modelSettings.deleteModelValue", {
+                                    value0: model.id,
+                                  })}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    edit({
+                                      models: provider.models.filter(
+                                        (_: Data, i: number) => i !== index,
+                                      ),
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={14} />
+                                  {t("settings.modelSettings.deleteModel")}
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        ))}
+                        {!visibleModels.length && (
+                          <EmptyState
+                            size="compact"
+                            title={t("settings.modelSettings.noMatchingModels")}
+                            action={
+                              modelQuery ? (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setModelQuery("")}
+                                >
+                                  {t("settings.pluginCenter.clearSearch")}
+                                </Button>
+                              ) : undefined
+                            }
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <EmptyState
+                        size="compact"
+                        title={t("settings.modelSettings.noModelsYetAddAModelOr")}
+                        action={
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setModelDraft({
+                                model: withDefaultModelCapabilities(
+                                  {
+                                    id: "",
+                                    enabled: true,
+                                    parameters: {},
+                                  },
+                                  provider.parameters,
+                                ),
+                                index: -1,
+                              })
+                            }
+                          >
+                            {t("settings.modelSettings.addModel")}
+                          </Button>
                         }
                       />
-                    </label>
+                    )}
                   </div>
-                </SettingsDisclosure>
-              </fieldset>
-            ) : null}
-            {current !== CHATGPT && provider && (
-              <div className="provider-save-actions" data-dirty={dirty ? "true" : "false"}>
-                <span role="status" className="provider-save-status">
-                  {dirty ? (
-                    <>
-                      <span className="provider-dirty-dot" aria-hidden="true" />
-                      <span>{t("settings.modelSettings.unsavedChanges")}</span>
-                    </>
-                  ) : (
-                    ""
-                  )}
-                </span>
+                  <SettingsDisclosure
+                    title={<> {t("settings.modelSettings.advancedParameters")}</>}
+                  >
+                    <div className="settings-field-pair mt-3">
+                      <label>
+                        {t("settings.modelSettings.maximumOutputTokens")}
+                        <Input
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={provider.parameters.maxOutputTokens ?? ""}
+                          onChange={(event) =>
+                            edit({
+                              parameters: {
+                                ...provider.parameters,
+                                maxOutputTokens:
+                                  event.target.value === "" ? null : Number(event.target.value),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </SettingsDisclosure>
+                </fieldset>
+              ) : null}
+            </div>
+            {!picker && current !== CHATGPT && !provider && (
+              <EmptySettings>
+                {state.loading
+                  ? t("settings.modelSettings.loadingProviders")
+                  : t("settings.modelSettings.selectAProviderOnTheLeftOr")}
+              </EmptySettings>
+            )}
+          </div>
+          {showSaveFooter && (
+            <div className="provider-save-actions" data-dirty={dirty ? "true" : "false"}>
+              <div
+                role="status"
+                aria-label={t("settings.modelSettings.configurationStatus")}
+                className="provider-save-status"
+              >
+                {busy ? (
+                  <span>{t("settings.modelSettings.saving")}</span>
+                ) : dirty ? (
+                  <>
+                    <span className="provider-dirty-dot" aria-hidden="true" />
+                    <span className="provider-save-dirty-label">
+                      {t("settings.modelSettings.unsavedChanges")}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {configurationStatusContent && <span>{configurationStatusContent}</span>}
+                    {retryApplyButton}
+                  </>
+                )}
+              </div>
+              <div className="provider-save-buttons">
+                {dirty && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      provider.id ? navigate(discard) : choose(items[0]?.id ?? CHATGPT)
+                    }
+                  >
+                    {t("settings.modelSettings.cancelChanges")}
+                  </Button>
+                )}
                 <Button
-                  variant="ghost"
-                  disabled={busy || !dirty}
-                  onClick={() =>
-                    provider.id ? navigate(discard) : choose(items[0]?.id ?? CHATGPT)
-                  }
-                >
-                  {t("settings.modelSettings.cancelChanges")}
-                </Button>
-                <Button
+                  type="button"
                   disabled={busy || !dirty}
                   onClick={() =>
                     void run(async () => {
@@ -1234,14 +1297,7 @@ export function ModelSettings({
                   {busy ? t("settings.modelSettings.saving2") : t("settings.modelSettings.save")}
                 </Button>
               </div>
-            )}
-          </div>
-          {!picker && current !== CHATGPT && !provider && (
-            <EmptySettings>
-              {state.loading
-                ? t("settings.modelSettings.loadingProviders")
-                : t("settings.modelSettings.selectAProviderOnTheLeftOr")}
-            </EmptySettings>
+            </div>
           )}
         </div>
       </div>

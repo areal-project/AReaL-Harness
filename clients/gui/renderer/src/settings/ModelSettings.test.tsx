@@ -18,6 +18,8 @@ const credential = vi.hoisted(() => ({
   dialogStates: undefined as Map<number, boolean> | undefined,
   booleanHook: 0,
   authorize: undefined as (() => void) | undefined,
+  dirtyDraft: false,
+  draftInjected: false,
 }));
 vi.mock("../components/ui/button.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../components/ui/button.js")>();
@@ -53,6 +55,19 @@ vi.mock("react", async (importOriginal) => {
       if (initial === null && !credential.selected) {
         credential.selected = true;
         return react.useState("provider");
+      }
+      if (initial === null && credential.dirtyDraft && !credential.draftInjected) {
+        credential.draftInjected = true;
+        return react.useState({
+          id: "provider",
+          name: "Provider Edited",
+          enabled: true,
+          apiKeyEnv: "API_KEY",
+          models: [{ id: "model", enabled: true }],
+          parameters: {},
+          protocol: "responses",
+          baseUrl: "https://example.com",
+        });
       }
       const state = react.useState(initial);
       if (credential.dialogStates && typeof initial === "boolean") {
@@ -130,6 +145,8 @@ beforeEach(() => {
   credential.confirmReset = undefined;
   credential.resumeReset = undefined;
   credential.revision = "revision-A";
+  credential.dirtyDraft = false;
+  credential.draftInjected = false;
   credential.refresh.mockReset();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -358,5 +375,30 @@ describe("provider delete isolation", () => {
     expect(nameIdx).toBeGreaterThan(-1);
     const nameFieldSlice = markup.slice(nameIdx, nameIdx + 400);
     expect(nameFieldSlice).not.toContain("settings.modelSettings.removeValue");
+  });
+});
+
+describe("provider save footer usability", () => {
+  it("keeps status inside the pinned footer and hides cancelChanges when clean", () => {
+    const markup = renderToStaticMarkup(createElement(ModelSettings, { action: vi.fn() }));
+    expect(markup).not.toContain('class="provider-file-status"');
+    expect(markup).toContain('class="provider-save-actions" data-dirty="false"');
+    expect(markup).toContain("settings.modelSettings.savedAndApplied");
+    expect(markup).not.toContain("settings.modelSettings.cancelChanges");
+    expect(markup).toMatch(
+      /<button[^>]*\sdisabled=""[^>]*>settings\.modelSettings\.save<\/button>/,
+    );
+  });
+
+  it("reveals cancelChanges and enables save with dirty indicator when modified", () => {
+    credential.dirtyDraft = true;
+    const markup = renderToStaticMarkup(createElement(ModelSettings, { action: vi.fn() }));
+    expect(markup).toContain('class="provider-save-actions" data-dirty="true"');
+    expect(markup).toContain('class="provider-dirty-dot"');
+    expect(markup).toContain("settings.modelSettings.unsavedChanges");
+    expect(markup).toContain("settings.modelSettings.cancelChanges");
+    expect(markup).not.toMatch(
+      /<button[^>]*\sdisabled=""[^>]*>settings\.modelSettings\.save<\/button>/,
+    );
   });
 });

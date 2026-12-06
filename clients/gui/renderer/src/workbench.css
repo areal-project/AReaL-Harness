@@ -368,16 +368,6 @@ kbd {
   max-width: 100%;
   text-align: center;
 }
-.draft-task-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(var(--spacing-inline) * 5.5);
-  height: calc(var(--spacing-inline) * 5.5);
-  border-radius: var(--radius-panel);
-  border: var(--border-width-default) solid var(--color-border-hairline);
-  color: var(--color-foreground-subtlest);
-}
 .draft-task-prompt p {
   margin: 0;
   font-size: var(--text-heading-app);

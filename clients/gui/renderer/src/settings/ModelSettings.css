@@ -1,6 +1,10 @@
 /* Provider and model editors share one draft and Core save/apply owner. */
 .model-settings {
   container-type: inline-size;
+  --provider-surface-bg: var(--color-background);
+}
+.settings-modal-dialog .model-settings {
+  --provider-surface-bg: var(--color-settings-modal-surface);
 }
 .model-settings .provider-settings {
   height: auto;
@@ -58,6 +62,13 @@
 .model-settings .provider-detail {
   border-left: var(--border-width-default) solid var(--color-border);
   padding-left: var(--spacing-panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.model-settings .provider-detail-scroll {
+  min-width: 0;
+  min-height: 0;
 }
 .model-settings .provider-file-status {
   min-height: 0;
@@ -189,7 +200,7 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--color-background);
+  background: var(--provider-surface-bg);
   margin-top: var(--spacing-inline);
   padding-block: var(--spacing-inline);
 }
@@ -223,29 +234,42 @@
 }
 .model-settings .provider-save-actions {
   position: sticky;
-  bottom: var(--spacing-field);
+  bottom: 0;
   z-index: 2;
-  background: var(--color-background);
-  justify-content: flex-end;
+  background: var(--provider-surface-bg);
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: var(--spacing-3);
   border-top: var(--border-width-default) solid var(--color-border);
-  padding-block: var(--spacing-field);
+  padding-block: var(--spacing-3);
   margin-top: var(--spacing-section);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
 }
 .model-settings .provider-save-actions[data-dirty="true"] {
-  background: var(--color-card);
-  border: var(--border-width-default) solid var(--color-border-hover);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-result-raised);
-  padding: var(--spacing-inline) var(--spacing-field);
+  border-top-color: var(--color-border-hover);
 }
 .model-settings .provider-save-status {
   flex: 1;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--spacing-inline);
   font-size: var(--text-ui-caption);
   color: var(--color-foreground-subtle);
+}
+.model-settings .provider-save-dirty-label {
+  color: var(--color-foreground);
+  font-weight: var(--font-weight-medium);
+}
+.model-settings .provider-save-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  margin-left: auto;
+  flex-shrink: 0;
 }
 .model-settings .provider-dirty-dot {
   width: var(--spacing-inline);
@@ -253,6 +277,62 @@
   border-radius: var(--radius-pill);
   background: var(--color-settings-attention-indicator);
   flex-shrink: 0;
+}
+
+/* 桌面宽设置弹窗内锁定主从双栏高度，右栏表单独立滚动、底栏固定贴底不遮挡内容。 */
+@media (min-width: 1060px) {
+  .settings-modal-dialog .settings-workspace:has(> .model-settings-page) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: var(--spacing-panel);
+  }
+  .settings-modal-dialog .settings-workspace .model-settings-page {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .settings-modal-dialog .model-settings {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .settings-modal-dialog .model-settings .provider-settings {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .settings-modal-dialog .model-settings .provider-navigation {
+    position: static;
+    height: 100%;
+    max-height: none;
+  }
+  .settings-modal-dialog .model-settings .provider-detail {
+    height: 100%;
+    overflow: hidden;
+  }
+  .settings-modal-dialog .model-settings .provider-detail-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding-inline: var(--spacing-1);
+    margin-inline: calc(var(--spacing-1) * -1);
+    padding-bottom: var(--spacing-section);
+  }
+  .settings-modal-dialog .model-settings .provider-save-actions {
+    position: static;
+    flex-shrink: 0;
+    margin-top: 0;
+    padding: var(--spacing-3) 0 0;
+  }
+}
+
+/* 窄窗回退单栏滚动时去除底部留白，使吸底保存栏紧贴弹窗底缘不漏出下方内容。 */
+@media (max-width: 1059px) {
+  .settings-modal-dialog .settings-workspace:has(> .model-settings-page) {
+    padding-bottom: 0;
+  }
 }
 
 .model-settings .subscription-settings {
