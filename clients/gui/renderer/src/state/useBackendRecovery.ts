@@ -20,17 +20,11 @@ export function useBackendRecovery(
     setBackendActionError("");
   }, [
     snapshot.connection?.recovery,
-    snapshot.backendUpdate?.state,
-    snapshot.backendUpdate?.kind,
-    snapshot.backendUpdate?.targetDigest,
-    snapshot.backendUpdate?.hostManaged,
-    snapshot.backendUpdate?.message,
     snapshot.desktopCapabilities?.currentCommands,
     snapshot.lifecycle?.phase,
     snapshot.lifecycle?.requestId,
-    snapshot.lifecycle?.recovery?.requestId,
   ]);
-  const runBackendAction = async (kind: BackendStatusAction, requestId?: string) => {
+  const runBackendAction = async (kind: BackendStatusAction) => {
     if (backendActionInFlight.current) return;
     backendActionInFlight.current = true;
     setBackendActionPending(true);
@@ -38,14 +32,6 @@ export function useBackendRecovery(
     try {
       if (kind === "status") {
         onStatus();
-      } else if (kind === "update") {
-        await resourceAction("serviceLifecycle", { operation: "update" });
-      } else if (kind === "recover") {
-        const result = await resourceAction(
-          "serviceLifecycle",
-          requestId ? { operation: "recover", requestId } : { operation: "recover" },
-        );
-        if ("recovered" in result && result.recovered) await reconnectService();
       } else if (kind === "check") {
         await resourceAction("serviceLifecycle", { operation: "check" });
       } else {

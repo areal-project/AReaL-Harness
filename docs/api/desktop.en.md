@@ -14,7 +14,7 @@ Thread snapshots and Item notifications accept the optional `agentMessage.phase`
 
 The desktop backend supports `tasks.preview` and `tasks.observe` with `requestId` and `viewEpoch` when `service.commandContract` is `areal.desktop-commands.v3`. `preview` reads published snapshots only. `observe` reads live catalogs for connected owners and snapshots for cold owners without starting project Core services. An older backend may stay connected and continue existing work, but Main rejects these queries with `SERVICE_COMMAND_UNSUPPORTED` when the command contract is absent or different. It does not substitute `list`, which may start a project.
 
-When the command contract is incompatible, the task manager retains loaded tasks and directs users to Settings > General > App updates. The optional boolean `backendUpdate.hostManaged` identifies a handoff owned by the Host. A busy pending switch stays in update details. Unresolved operations are checked in Advanced diagnostics. The deployment identity includes the desktop contract entry and its split protocol files.
+When the desktop contract changes, use Settings → General → App updates to update the application.
 
 ## Desktop host worktree contract
 
@@ -329,25 +329,15 @@ Shared services expose `server/status.configuration` as `{modelRevision,applied,
 
 Quit checks unsaved drafts and reads `host.activity` from the Desktop-owned generation. Active Agent turns or terminal tasks prompt for Stop & Quit or Cancel. An idle Host stops directly. An incomplete observation leaves the app open. Quit, bundle relaunch and update installation wait for process exit and lease release. Install also checks package users.
 
-Main writes Host-wide stop intent as a `kind="stopHost"` reference in the existing `service-control.json` v4 alongside old Desktop references. It binds home, hostId, generation, requestId, and strategy, and synchronizes the file and directory before dispatch. Recovery only queries `host.operation` or offline `areal host operation`. Missing, partial, and cleanup-unconfirmed outcomes retain the original ID. A completed request does not prove that a successor generation stopped; a new explicit stop checks the current authenticated Host. The interface receives receipt projections without Host credentials or paths.
+Main retains the original stop request ID, Host identity and generation through quit. Host durably records its receipt. After a lost response Main checks that receipt before reporting completion.
 
-For Host, `stopService` returns a `stopHost` projection in `operation` with the request ID, phase, and project targets. The legacy Desktop path continues to return its lifecycle receipt. Once a stop initiated by the current connection completes, Main disconnects that GUI's observation connection and restores it only after explicit user reconnection.
+Electron Main owns the lifetime of the Host it starts. Closing the last window keeps the same Host and Remote connection. Quitting stops that generation and disconnects Remote. Relaunch starts a new generation and restores the saved device grants.
 
-A completed or explicitly blocked Host stop allows the user to reconnect explicitly; an unknown request only allows inspection. If Desktop is still alive, Main restores its Host client through the fixed `hostReconnect` request, which accepts only the current Main socket. Reconnection verifies the original sourceId and reads project bindings without reimporting legacy data, starting project Core services, or replaying submissions. Verified control references are removed only after reconnection succeeds.
-
-Host disconnection closes Desktop's separate Remote Gateway. Explicit reconnection waits for the old Gateway's persistence work and local listeners to close before creating a replacement. The replacement acquires the Host execution lease, checks the original Remote write receipt, and then reads the identity, grants, and configuration. A healthy Gateway is retained. An unknown request, persistence failure, or occupied lease makes recovery fail and retains the original control references.
+Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.
 
 The embedded browser belongs to the authenticated Electron Main attachment in Host. When the attachment disconnects, Host revokes its dedicated project Core leases. Shared Core services and active Turns continue. Ordinary conversation observers can close independently of browser ownership.
 
 A successor Main restores observation through its own attachment. Without Main, new Threads and schedule preparation omit the embedded browser tool. An explicit send or opening the browser preview can rebind an idle Thread. After losing the connection, clients inspect the original receipts for unconfirmed calls.
-
-Host `lifecycle.read` checks `stopProject`, `updateProject`, and `interruptTurn` receipts against their source, original request ID, and desktop generation. Pending writes restrict the original project or thread. Desktop stop uses `host.stop`. Desktop updates use the Host handoff protocol and acknowledge completion after the successor Main attaches.
-
-For a worktree chat, Main resolves the selected logical project and thread to the current execution project and Core instance before preparing interruptTurn. The durable Main reference retains the original logical project for retry identity and UI guards; the request targets retain the actual Core generation. Reusing a request ID for another project is rejected.
-
-On first read, Main atomically imports the current GUI profile’s `service-control.json` into version 4. A completed stop holds until explicit reconnect. A completed update is settled without another dispatch. Missing receipt or exit evidence preserves the original request and target generations for read-only checks. Unidentified, corrupt, and foreign-home files remain intact and block startup. Host continues importing schedule suppression from original receipts and `host.update` retains its independent reference.
-
-Application quit observes resources with `purpose="quit"`. Desktop retains every owned target and shares a five-second budget across status reads without reconnecting unavailable targets. Disconnected or timed-out targets return `observation="unavailable"`, without idle state or empty task lists. They require native confirmation before the original generation receives a cancel request. Confirmation rechecks target identity, generation, and impact. A change in observation availability also invalidates confirmation. Registry, ownership, explicit Core RPC errors, and malformed result structures still block the operation. A closed connection only means observation is unavailable. The Host independently verifies the original identity and cleanup receipts. Updates and resource management retain strict observation.
 
 ## Task Mode integration
 

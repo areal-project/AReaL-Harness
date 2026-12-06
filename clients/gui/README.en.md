@@ -501,3 +501,5 @@ Before upgrading, back up GUI data (normally `~/Library/Application Support/ARea
 Previews are manual ad-hoc installations without Developer ID distribution signing or notarization, and do not advance the formal update channel. Use isolated data or make a backup first. Older formal versions may not read preview data; moving from preview to formal requires manual installation and separate validation. Do not disable security protection or clear quarantine attributes to bypass system rejection.
 
 See [Browser](../../docs/api/browser.en.md) for automation boundaries. `pnpm --dir clients/gui run test:automation` uses isolated Electron/Core and synthetic sites. Source acceptance does not establish package, notarization or real-provider acceptance.
+
+Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.

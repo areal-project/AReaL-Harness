@@ -7,6 +7,7 @@ const ready = {
   hostGeneration: "g1",
   connectionId: "c1",
   gatewayGeneration: "gw",
+  capabilities: ["observe", "submit", "interrupt"],
   grantRevision: 3,
   methods: ["session.send", "turn.stop"],
   writeLimits: { textBytes: 65536 },
@@ -81,6 +82,19 @@ describe("paired connection transport", () => {
     });
     client.onSession({ event: "shell.changed" });
     expect(life.events).toEqual([{ event: "shell.changed" }]);
+  });
+
+  it("keeps conversation submission unavailable to an observer", async () => {
+    const { client } = fakeClient();
+    client.set("connected", {
+      ready: {
+        ...ready,
+        capabilities: ["observe", "review"],
+        methods: ["session.send", "session.control", "session.create", "attention.read"],
+      },
+    });
+    const connection = await pairedTransport(client)(lifecycle().value);
+    expect(connection.identity.writeMethods).toEqual(["attention.read"]);
   });
 
   it("reports a close once when the paired connection drops and stops forwarding events", async () => {

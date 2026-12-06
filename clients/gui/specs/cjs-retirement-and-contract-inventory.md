@@ -8,18 +8,17 @@
 | --- | --- |
 | **全新安装也走导入**。`app/src/core/service-client.cjs` 创建 `GuiSourceSession`。`packages/client/node/gui-source.cjs` 的 `publish()` 创建并规范化三个目录，查询 `gui.source`。首次查空时，持单实例锁的 adapter 用 `gui.attachSource`、稳定 requestId 和 `gui.import` 发布，再查 sourceId。`core/host/src/server.rs::client_state` 把 attach 绑定到 socket/connection，import 检查 expectedGeneration、登记 published slots、导入 schedules 并唤醒。 | 先给 Host 提供持久、幂等的首次 source 登记及查回路径。`projects.register` 登记项目，现有 `gui.source` 查询记录，单独调用两者都无法完成首次发布。用空 profile 启动、接入工作台、添加项目、重启再查同一 sourceId；第二 profile 独立。另用已发布/仍 pending 的旧 profile 验证原 migrationId、原凭据与退休回执可查。延后凭据导入的 `sourcePublished` 不能当作所有槽均已完成。达到这两个条件再移除 import 依赖。 |
 | **已迁移用户的本地 Relay 仍用原库**。`migration.rs::local_relay_home` 核对 source、规范路径和 `provider-credentials.json` 的 fence；旧身份声明有本地 Relay 而原库缺失会报错。`local_relay.rs::start_runners` 选择 `<coreHome>/relay-service/local` 或 `<hostHome>/host/local-relay/data`，持有 `writer.lock`。前者另起 `relay-legacy-guard.cjs`，用 `.service-user-data` 取得原 Electron singleton，核对 ready 中的 home、PID 及进程存活。 | 先停旧写者，在排他锁内完成已有库接管，持久记录原身份与目标目录。覆盖有历史的库、空安装、缺库、fence 改变、接管中断后再启动。用原设备/房间及已有数据验证接管；失锁停 Relay，清理 runner 完成后才释放 guard。接管完成标志能够跨重启阻止旧写者时，才可移除 guard、启动参数及其测试。 |
-| **v4 是在用的控制文件**。`service-client.cjs::readControl` 调用 `service-control.cjs::importControl`。同一函数既校验 v4 的 home、stoppedByUser、hostUpdate、references，又将 v1/无版本、v2、v3 转成 v4；stopDesktop/updateDesktop 转为 originalRequest 并核对离线回执。 | 先抽出独立 v4 reader，保留私有文件有界读取、外来 home/损坏隔离、畸形引用拒绝、原代际、原请求、主动停止状态。用有效/损坏 v4、跨 home、离线 UNKNOWN 和重启验证。旧 v2/v3 转换还会拒绝重复 ID；v4 的 `readReferences` 当前只校验逐项形状。旧 reader 退出前，处理完旧控制文件及调度抑制依赖的原始证据。 |
 | **项目与 Cloud 迁移尾项**。`migration.rs::Alias::submission_file` 用旧项目别名定位提交文件。`cloud.rs::legacy_pending` 读取 `cloud.json`，旧密文阻止空 Vault 被新配置覆盖，Main 的 `cloud.import` 带原文摘要。 | 逐项迁移旧别名的 pending/outcome、Cloud 凭据到相应所有者；核对原 stop ID、hostId、generation、文件摘要及 Vault revision。覆盖未受理、已完成、未知、锁定 Vault 和导入中断。只在原记录得到权威结算后删除旧格式例外，保留现行离线双锁、明确拒绝的核对和原回执读取。 |
 
 ### Step 1 实施结果
 
-新 profile 经 `gui.registerSource` 发布。已迁移来源沿用原回执，待处理的凭据按原 `migrationId` 继续交接。Host 在 `writer.lock` 内冻结旧 Relay 写者，复制原数据库和 WAL，持久记录目标目录。Electron 读取 v4 控制文件时拒绝旧格式或重复请求 ID。离线缺少原停止回执时保留 UNKNOWN。Cloud 的零修订槽遇到未确认密文时阻止写入，保留原文件。手写生产 CommonJS 上限收紧为 103。
+新 profile 经 `gui.registerSource` 发布。已迁移来源沿用原回执，待处理的凭据按原 `migrationId` 继续交接。Host 在 `writer.lock` 内冻结旧 Relay 写者，复制原数据库和 WAL，持久记录目标目录。桌面启动忽略旧版控制文件。离线缺少原停止回执时保留 UNKNOWN。Cloud 的零修订槽遇到未确认密文时阻止写入，保留原文件。手写生产 CommonJS 上限收紧为 103。
 
 ## Step 2–3 的桌面入口
 
 **Step 2A 已迁出**。桌面 `chooseProjectDirectory` 返回系统选择的规范目录，桌面与网页共用 `chooseHostProject` 向 Host 登记。`bugReport`、`browserData`、`exportDiagnostics`、`revealProviderKey` 和 `pluginArchive` 已有具名 IPC，请求与回执由 `packages/workbench/client/shell-ipc.ts` 校验。该阶段过渡 bridge 余 `command`、`snapshot`。`pluginArchiveImport` 在 Main 消费选择票据后仍由后台提交原请求，保留按 `requestId` 核对的语义。
 
-**Step 2B 已迁出**。通用命令表的 `mainCommands` 与 `desktopOperations` 已清空。`hostLifecycle` 负责本机显式启动、核对与确认恢复、停止和退出，安装与升级分别走 `hostInstallation`、`hostUpdate`。设置页经公开 `desktop.command(resources, status)` 读取当前来源的资源投影，离线从本机状态判断是否已停止。普通进程走 `manage.read/command`，原请求回执走 `desktop.command(manage, processSubmission)`。`terminalProcess` 持有原窗口终端操作，按 ID 操作时核对原 attachment。该阶段过渡 bridge 仍为 `command`、`snapshot`。
+**Step 2B 已迁出**。通用命令表的 `mainCommands` 与 `desktopOperations` 已清空。`hostLifecycle` 负责本机显式启动、核对停止回执和退出；登录服务安装走 `hostInstallation`。设置页经公开 `desktop.command(resources, status)` 读取当前来源的资源投影，离线从本机状态判断是否已停止。普通进程走 `manage.read/command`，原请求回执走 `desktop.command(manage, processSubmission)`。`terminalProcess` 持有原窗口终端操作，按 ID 操作时核对原 attachment。该阶段过渡 bridge 仍为 `command`、`snapshot`。
 
 下表 R/M/T 为迁移基点的静态调用表达式数。取 Git 跟踪的 GUI JS/TS，排除 `generated/`、`vendor/`、`build/`、`dist/`；R 为 `renderer/src`，M 为 `app/src`，T 为 GUI 内 `.test`/`.spec` 及 `scripts/` 的测试与工具。按 TypeScript AST 计数：一次调用前两个实参中出现同名字符串或对象的字面量 `operation` 即计一次，含校验和测试调用。动态参数、分支比较和变量别名需沿表中分派点追踪，0 表示此口径未命中。bridge 三行另按实际 `.command()` 等成员调用计数，M 单列对应 `handleDesktopIpc` 注册。数字用于定位源码，不能推算运行频率。
 
@@ -31,12 +30,9 @@
 | 已退役 bridge `command`（Step 2F） | 1/1/74 | Step 2C 后仅旧烟测经 preload `areal-core:command` → Main → serviceBackend；Step 2D–2F 将旧 `arealDesktop.command()` 探针迁到领域方法、真实 UI 动作或具名原生接口。 | `readCommandInvocation`、`readCommandResult`、`validateCommandResponse` 与下列领域 decoder。每个写操作切换时须验证同一权威回执。 |
 | transitional bridge `chooseProject` | 1/1/21 | Main 选目录、realpath、再验 trusted、`addProject` 调本机 `worktree.project.add` 子调用；网页 `chooseHostProject` 已走 remote `worktree.project.add`。仅保留原生选目录，登记交给同一 Host。 | `readProject`、projectId 与原 epoch 校验；取消返回 null。登记响应丢失时先查原目录对应的项目，再刷新 shell。 |
 | transitional Main `serviceStatus` | 1/1/9 | `serviceBackend.serviceStatus()` 走原生 resource 状态读取；local `backend.status`/`host.status` 提供相关读数。迁前对齐 canStop、starting、busy、providerUpdating 及项目范围。 | DC `serviceStatus`；只读，连接未就绪保留不可用状态。 |
-| transitional Main `recoverResources` | 2/0/0 | `recoverBackend({allowOfflineHandoffClear:false})`；local `lifecycle.read`、`host.operation` 提供原操作证据；尚缺一对一公开恢复命令。 | DC `recoveryResult`；按原引用核对，离线未决不能隐式清除。 |
 | transitional Main `connectService` | 3/0/3 | `createWorkbenchRoutes` 先调用桌面 `init()`，随后 `client.retry()` 并检查 ready；去掉对 Main 启动的依赖后走 Host 连接。 | DC 只接受 null 成功值；须以客户端真实 ready 结算。显式重连与已主动停止的语义分开。 |
-| shell Main `serviceLifecycle` | 6/0/6 | Main quitCoordinator、serviceBackend；check/update/stop/recover 接 local `lifecycle.read`、`host.stop`/停止后重启；quitInterface/stopAndQuit/forceQuit 含原生窗口决策。 | DC `lifecycleResult`/恢复结果按子操作校验。保留原 stop/update 回执与退出、清理证据。 |
+| shell Main `serviceLifecycle` | — | Main 协调退出、重启与查询当前停止回执。 | 校验 Host 身份、代际、原请求与退出证据。 |
 | shell Main `hostInstallation` | 2/0/0 | 本机安装器的 status/install/uninstall；缺远端安装授权入口。 | DC 安装状态；从本机已安装程序和服务状态结算，卸载前核对停止。 |
-| shell Main `hostUpdate` | 3/0/0 | 本机升级适配 → local `host.updateStatus`/`host.update`。 | DC `hostUpdateReceipt`；prepare/apply 绑定 requestId、targetVersion，重启恢复原引用。 |
-| shell Main `stopService` | 2/0/8 | 原生停止确认 → requestStopService → Host 生命周期。 | DC `lifecycleResult` 或 canceled；要求目标代际停止、引用结算。 |
 | shell Main `browserData` | 2/0/0 | Main preview、Electron 本地 partition 及浏览器数据导入；无等价公开 Host 方法。 | DC `browserImport` 等；status 可重读，导入或清理响应丢失后重新检查 partition，避免重复清理。 |
 | shell Main `bugReport` | 1/0/8 | Main 本地草稿、截图、读/删/存、导出对话框；Host diagnostics 只提供诊断材料。 | `bug-report.cjs`；绑定报告 ID、诊断 token，导出取消/写入分开，存储结果可读回。 |
 | shell Main `exportDiagnostics` | 1/0/2 | Main 收集后显示保存框；公开 `diagnostics.collect` 可复用，最终文件归本机。 | DC 校验 canceled/path；仅明确选定路径且写入完成才报导出成功。 |

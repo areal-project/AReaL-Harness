@@ -368,20 +368,26 @@ const quit = async () => {
   app = null;
 };
 const originalStopReference = async ({ hostId, generation }) => {
-  const control = await readFile(join(env.AREAL_GUI_USER_DATA, "service-control.json"), "utf8")
+  const home = env.AREAL_HARNESS_SERVICE_HOME;
+  const stop = await readFile(join(home, "host/stop.json"), "utf8")
     .then(JSON.parse)
     .catch((error) => {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-  return control?.references.find(
-    (entry) =>
-      entry.kind === "stopHost" && entry.hostId === hostId && entry.generation === generation,
-  );
+  if (stop?.hostId !== hostId || stop.generation !== generation) return null;
+  return {
+    kind: "stopHost",
+    home,
+    hostId,
+    generation,
+    requestId: stop.requestId,
+    strategy: stop.strategy,
+  };
 };
 const confirmGuiStop = async (host) => {
   const reference = await originalStopReference(host);
-  assert.ok(reference, "GUI persisted the original Host stop request");
+  assert.ok(reference, "Host persisted the original stop request");
   stoppingGenerations.add(host.generation);
   const receipt = await readOfflineHostReceipt(binary, reference);
   assert.equal(receipt?.state, "completed", "the original GUI stop must be confirmed");

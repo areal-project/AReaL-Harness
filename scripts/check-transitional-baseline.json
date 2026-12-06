@@ -67,7 +67,7 @@
   "core/host/src/launch.rs": 1,
   "core/host/src/lib.rs": 3,
   "core/host/src/local_relay.rs": 1,
-  "core/host/src/migration.rs": 88,
+  "core/host/src/migration.rs": 84,
   "core/host/src/migration/progressive.rs": 6,
   "core/host/src/migration/retirement.rs": 1,
   "core/host/src/migration/retirement/tests.rs": 8,

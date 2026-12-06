@@ -1139,22 +1139,6 @@ export const remoteMessages = {
     "zh-CN": "后台状态读取失败，请重试。{value0}",
     en: "Could not read background service status. Try again. {value0}",
   },
-  "settings.serviceStatusSettings.backgroundServiceStopped": {
-    "zh-CN": "后台已关闭",
-    en: "Background service stopped",
-  },
-  "settings.serviceStatusSettings.stopCanceled": {
-    "zh-CN": "已取消关闭",
-    en: "Stop canceled",
-  },
-  "settings.serviceStatusSettings.stopResultNeedsConfirmation": {
-    "zh-CN": "关闭结果待确认",
-    en: "Stop result needs confirmation",
-  },
-  "settings.serviceStatusSettings.backgroundServiceRestoredConfigurationAndHistoryWere": {
-    "zh-CN": "后台已恢复，配置和历史已保留。",
-    en: "Background service restored. Configuration and history were retained.",
-  },
   "settings.serviceStatusSettings.exportCanceled": {
     "zh-CN": "已取消导出",
     en: "Export canceled",
@@ -1175,27 +1159,6 @@ export const remoteMessages = {
   "settings.host.loginDescription": {
     "zh-CN": "开启前请先完成任务，并在高级诊断中停止当前服务。",
     en: "Finish your tasks and stop the current service in Advanced diagnostics before enabling this option.",
-  },
-  "settings.host.update": { "zh-CN": "后台更新", en: "Background service update" },
-  "settings.host.updateDescription": {
-    "zh-CN": "应用本机已安装的版本。",
-    en: "Apply a version already installed on this computer.",
-  },
-  "settings.host.restartPending": {
-    "zh-CN": "版本 {value0} 等待后台重启。",
-    en: "Version {value0} is waiting for the background service to restart.",
-  },
-  "settings.host.checkUpdate": { "zh-CN": "检查原请求", en: "Check original request" },
-  "settings.host.targetVersion": { "zh-CN": "目标版本", en: "Target version" },
-  "settings.host.prepareUpdate": { "zh-CN": "准备更新", en: "Prepare update" },
-  "settings.host.applyUpdate": { "zh-CN": "空闲时重启并更新", en: "Restart and update when idle" },
-  "settings.host.idleUpdate": {
-    "zh-CN": "后台忙碌时会拒绝此次重启，可稍后检查状态。",
-    en: "A busy service rejects this restart. You can check its state later.",
-  },
-  "settings.host.originalUpdatePending": {
-    "zh-CN": "原升级请求尚未结算，请检查原请求。",
-    en: "The original update request is unsettled. Check that request.",
   },
   "settings.serviceStatusSettings.sharedBackgroundService": {
     "zh-CN": "共享后台",
@@ -1261,14 +1224,6 @@ export const remoteMessages = {
     "zh-CN": "阻塞事项列在下方；打开对应对话、任务或进程处理后再检查。",
     en: "Blocking items are listed below. Open the relevant conversation, task, or process, resolve them, then check again.",
   },
-  "settings.serviceStatusSettings.resourceCheckAndRecovery": {
-    "zh-CN": "资源检查与恢复",
-    en: "Resource check and recovery",
-  },
-  "settings.serviceStatusSettings.checkAndRecover": {
-    "zh-CN": "检查与恢复",
-    en: "Check and recover",
-  },
   "settings.serviceStatusSettings.processing": {
     "zh-CN": "正在处理…",
     en: "Processing…",
@@ -1292,22 +1247,6 @@ export const remoteMessages = {
   "settings.serviceStatusSettings.exportDiagnostics": {
     "zh-CN": "导出诊断包…",
     en: "Export diagnostics…",
-  },
-  "settings.serviceStatusSettings.previousBackgroundServiceReview": {
-    "zh-CN": "原后台核查结果",
-    en: "Previous background service review",
-  },
-  "settings.serviceStatusSettings.cleanupConfirmed": {
-    "zh-CN": "清理已确认",
-    en: "Cleanup confirmed",
-  },
-  "settings.serviceStatusSettings.safeToStop": {
-    "zh-CN": "可安全停止",
-    en: "Safe to stop",
-  },
-  "settings.serviceStatusSettings.needsReview": {
-    "zh-CN": "待核查",
-    en: "Needs review",
   },
   "settings.serviceStatusSettings.workspaceNotStarted": {
     "zh-CN": "工作区尚未启动",

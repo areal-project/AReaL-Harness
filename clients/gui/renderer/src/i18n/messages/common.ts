@@ -1,9 +1,4 @@
 export const commonMessages = {
-  "backend.updateAutomatic": {
-    "zh-CN": "新版本已安装，当前任务完成后会自动切换。",
-    en: "The new version is installed. The app will switch automatically when current work finishes.",
-  },
-  "settings.diagnostics.build": { "zh-CN": "目标构建摘要", en: "Target build digest" },
   "settings.diagnostics.generation": { "zh-CN": "运行实例代际", en: "Instance generation" },
   "upgrade.title": { "zh-CN": "开始使用新版", en: "Start using the new version" },
   "upgrade.description": {
@@ -677,7 +672,6 @@ export const commonMessages = {
     "zh-CN": "正在确认原操作结果。",
     en: "Checking the original action’s result.",
   },
-  "backend.updating": { "zh-CN": "正在切换版本…", en: "Switching versions…" },
   "backend.reconnecting": {
     "zh-CN": "正在恢复连接，历史和草稿已保留…",
     en: "Restoring the connection. Your history and draft are saved…",
@@ -686,27 +680,16 @@ export const commonMessages = {
     "zh-CN": "暂时无法恢复任务状态。历史和草稿已保留，请查看详情。",
     en: "Task status could not be restored. Your history and draft are saved. View the details.",
   },
-  "backend.updateFailed": {
-    "zh-CN": "未能切换到新版本。请查看详情后重试。",
-    en: "Couldn’t switch to the new version. Check the details and try again.",
-  },
   "backend.updateRequired": {
     "zh-CN": "发送需要新版本。请前往设置 → 常规 → 应用更新，草稿已保留。",
     en: "Sending requires the new version. Open Settings > General > App updates. Your draft is saved.",
-  },
-  "backend.updatePending": {
-    "zh-CN": "新版本已安装。可在任务完成后选择“立即切换”。",
-    en: "The new version is installed. Choose Switch now when your work is finished.",
   },
   "backend.stopped": { "zh-CN": "后台已停止。", en: "The backend has stopped." },
   "backend.checkState": {
     "zh-CN": "后台连接与运行状态待检查。",
     en: "Check the backend connection and running state.",
   },
-  "backend.recover": { "zh-CN": "恢复连接…", en: "Restore connection…" },
-  "backend.update": { "zh-CN": "立即切换", en: "Switch now" },
   "backend.details": { "zh-CN": "诊断信息", en: "Diagnostics" },
-  "backend.updatingAction": { "zh-CN": "正在切换…", en: "Switching…" },
   "backend.check": { "zh-CN": "查看操作状态", en: "Check action status" },
   "backend.reconnect": { "zh-CN": "重新连接", en: "Reconnect" },
 
@@ -747,29 +730,6 @@ export const commonMessages = {
   },
   "startup.check": { "zh-CN": "查看操作状态", en: "Check action status" },
   "startup.reconnect": { "zh-CN": "重新连接", en: "Reconnect" },
-  "startup.recover": { "zh-CN": "恢复连接…", en: "Restore connection…" },
-  "startup.recoverHint": {
-    "zh-CN": "上次版本切换未完成，原连接已关闭。可恢复连接后查看任务。",
-    en: "The previous connection closed before the version switch finished. Restore the connection to check your tasks.",
-  },
-  "startup.recoverConfirmTitle": {
-    "zh-CN": "恢复此次版本切换？",
-    en: "Recover this version switch?",
-  },
-  "startup.recoverConfirmDescription": {
-    "zh-CN": "旧版本已停止。恢复会清除这次未完成的切换记录，并启动已安装的版本。",
-    en: "The previous version has stopped. Recovery clears this incomplete switch record and starts the installed version.",
-  },
-  "startup.recoverConfirmImpact": {
-    "zh-CN": "项目、历史和设置都会保留。如果此前仍有运行中的任务，启动后请检查其结果。",
-    en: "Your projects, history, and settings are preserved. If tasks were running before, check their results after startup.",
-  },
-  "startup.recoverConfirmAction": { "zh-CN": "恢复连接", en: "Restore connection" },
-  "startup.recoverConfirmCancel": {
-    "zh-CN": "暂不处理",
-    en: "Keep waiting",
-  },
-  "startup.recoverConfirmPending": { "zh-CN": "正在恢复连接…", en: "Restoring connection…" },
   "startup.quit": { "zh-CN": "退出应用", en: "Quit app" },
   "startup.back": { "zh-CN": "返回加载界面", en: "Back to loading" },
   "startup.projectStartFailed": {

@@ -28,15 +28,6 @@ test("retired shell operations reject generic IPC and validate their named reque
   for (const [name, shell, request] of [
     ["serviceLifecycle", "hostLifecycle", { operation: "check" }],
     ["hostInstallation", "hostInstallation", { operation: "status" }],
-    [
-      "hostUpdate",
-      "hostUpdate",
-      {
-        operation: "apply",
-        requestId: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
-        targetVersion: "1.0",
-      },
-    ],
     ["bugReport", "bugReport", { operation: "list" }],
     ["browserData", "browserData", { operation: "status" }],
     ["exportDiagnostics", "exportDiagnostics", {}],
@@ -62,6 +53,8 @@ test("retired shell operations reject generic IPC and validate their named reque
     assert.deepEqual(readShellRequest(shell, request), request);
     assert.throws(() => validateShellResponse(shell, request, {}));
   }
+  for (const operation of ["recover", "stop", "update"])
+    assert.throws(() => readShellRequest("hostLifecycle", { operation }));
   assert.throws(() =>
     readShellRequest("pluginArchive", {
       operation: "pluginArchiveImport",
@@ -190,7 +183,6 @@ const cases = [
     },
     {
       projects: [],
-      backendUpdate: { state: "pending", kind: "busy", hostManaged: true, targetDigest: "build" },
       library: {
         projects: {},
         threads: {},
@@ -351,20 +343,6 @@ test("command response type examples agree with runtime rejection", () => {
         : validateCommandResponse;
     assert.equal(validate(name, params, valid), undefined, name);
     assert.throws(() => validate(name, params, invalid), undefined, name);
-  }
-});
-
-test("the desktop handoff ownership flag is optional and strictly boolean", () => {
-  const [, request, snapshot] = cases.find(([name]) => name === "configure");
-  for (const hostManaged of [undefined, false, true, "true", null]) {
-    const validate = () =>
-      validateCommandResponse("configure", request, {
-        ...snapshot,
-        backendUpdate: { state: "pending", kind: "busy", hostManaged },
-      });
-    if (hostManaged === undefined || typeof hostManaged === "boolean")
-      assert.doesNotThrow(validate);
-    else assert.throws(validate);
   }
 });
 

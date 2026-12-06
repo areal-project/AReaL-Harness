@@ -14,24 +14,6 @@ const states = new Set([
 ]);
 /** @param {unknown} value @returns {value is Record<string,unknown>} */
 const record = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-/** @param {unknown} value @returns {value is string} */
-const uuid = (value) =>
-  typeof value === "string" &&
-  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
-/** @param {unknown} value @returns {value is HostReference} */
-function hostReference(value) {
-  return (
-    record(value) &&
-    value.kind === "stopHost" &&
-    uuid(value.requestId) &&
-    uuid(value.hostId) &&
-    uuid(value.generation) &&
-    typeof value.home === "string" &&
-    (value.pid === undefined || (Number.isSafeInteger(value.pid) && Number(value.pid) > 1)) &&
-    require("node:path").isAbsolute(value.home) &&
-    (value.strategy === "ifIdle" || value.strategy === "cancel")
-  );
-}
 /** @param {HostReference} reference @param {unknown} value @returns {HostReceipt} */
 function readHostReceipt(reference, value) {
   if (
@@ -136,7 +118,6 @@ function isSettledHostRefusal(receipt) {
   );
 }
 module.exports = {
-  hostReference,
   readHostReceipt,
   projectHostReceipt,
   readOfflineHostReceipt,

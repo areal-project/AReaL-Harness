@@ -46,6 +46,6 @@ test("业务走 IPC 的入口只减不增", () => {
 test("通用 IPC 不再持有桌面操作或本机生命周期", () => {
   assert.deepEqual(capabilities.desktopOperations, {});
   assert.deepEqual(capabilities.mainCommands, {});
-  for (const method of ["hostLifecycle", "hostUpdate", "hostInstallation", "terminalProcess"])
+  for (const method of ["hostLifecycle", "hostInstallation", "terminalProcess"])
     assert.equal(capabilities.bridge[method].kind, "shell");
 });

@@ -1,9 +1,7 @@
 import { desktopBridge } from "./support/desktop-fixture.mjs";
-import { readNativeState } from "./support/host-observation.mts";
 import { createHash, randomUUID } from "node:crypto";
-import { execFileSync, spawnSync, spawn } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { applicationFixture } from "./application-fixture.mjs";
-import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import {
@@ -17,17 +15,7 @@ if (!relayProtocol) await requireBrowserTransport(transport, "remote-gui-quit-e2
 import assert from "node:assert/strict";
 import { selectConversation, captureSmokeFailure } from "./smoke-navigation.mjs";
 import { createRequire } from "node:module";
-import {
-  mkdir,
-  readFile,
-  writeFile,
-  readdir,
-  access,
-  lstat,
-  unlink,
-  open,
-  cp,
-} from "node:fs/promises";
+import { mkdir, readFile, writeFile, readdir, access, lstat, unlink, cp } from "node:fs/promises";
 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -309,7 +297,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       ? { safeStorageService: keychainService, hostVaultService: hostService }
       : { hostVaultDirectory: join(env.AREAL_HARNESS_SERVICE_HOME, "host/vault") }),
   };
-  let app, page, browser, remote, projectId, threadId, adapter, child, fixtureHost;
+  let app, page, browser, remote, projectId, threadId, adapter, child, reconnectProtocol;
   let protocol, protocolSocket, protocolReady, protocolSnapshot;
   const protocolEvents = [];
   report.protocolEvents = protocolEvents;
@@ -355,7 +343,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     report.visualEvidence.push({ name, png, aria });
     delete report.visualCapturePending;
   };
-  const launch = async (expectedReady = true) => {
+  const launch = async () => {
     app = await electron.launch({
       executablePath,
       args: isMac ? [] : [fixture.path],
@@ -392,20 +380,17 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     assert.equal(actual.contextIsolation, true);
     assert.equal(actual.nodeIntegration, false);
     assert.equal(actual.desktopLifetime, undefined);
-    if (expectedReady) {
-      await until(async () => (await state()).connection?.state === "ready", "Main instance ready");
-      const client = new HostClient();
-      try {
-        await client.connect(env.AREAL_HARNESS_SERVICE_HOME);
-        actual.host = { hostId: client.hostId, generation: client.generation };
-        const status = await client.status();
-        assert.equal(status.hostId, client.hostId);
-        assert.equal(status.generation, client.generation);
-      } finally {
-        client.close();
-      }
-    } else
-      assert.equal(await exists(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json")), false);
+    await until(async () => (await state()).connection?.state === "ready", "Main instance ready");
+    const client = new HostClient();
+    try {
+      await client.connect(env.AREAL_HARNESS_SERVICE_HOME);
+      actual.host = { hostId: client.hostId, generation: client.generation };
+      const status = await client.status();
+      assert.equal(status.hostId, client.hostId);
+      assert.equal(status.generation, client.generation);
+    } finally {
+      client.close();
+    }
     await noDesktopProcess(`Main launch ${child.pid}`);
     report.instanceDoctors ??= [];
     report.instanceDoctors.push(actual);
@@ -417,7 +402,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     report.cleanup.push({ kind: "application quit requested", pid });
     await app
       .evaluate(({ app }) => {
-        globalThis.responses = [0];
+        globalThis.responses = [1];
         app.quit();
       })
       .catch((error) => {
@@ -524,33 +509,6 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       Object.assign(env, conformance.childEnv, {
         SSL_CERT_FILE: conformance.childEnv.NODE_EXTRA_CA_CERTS,
       });
-      const hostLog = await open(join(scratch, "fixture-host.log"), "a", 0o600);
-      fixtureHost = spawn(env.AREAL_CORE_BIN, ["host", "run"], {
-        env: { ...env, AREAL_HARNESS_HOME: env.AREAL_HARNESS_SERVICE_HOME },
-        stdio: ["ignore", "ignore", hostLog.fd],
-      });
-      await hostLog.close();
-      report.prestartedHost = {
-        pid: fixtureHost.pid,
-        binary: env.AREAL_CORE_BIN,
-        caPath: env.SSL_CERT_FILE,
-      };
-      fixtureHost.once("exit", (code, signal) =>
-        Object.assign(report.prestartedHost, { exitCode: code, signal }),
-      );
-      await until(async () => {
-        assert.equal(fixtureHost.exitCode, null, "isolated CA Host remains running");
-        const client = new HostClient();
-        try {
-          const hello = await client.connect(env.AREAL_HARNESS_SERVICE_HOME);
-          report.prestartedHost.identity = { hostId: hello.hostId, generation: hello.generation };
-          return true;
-        } catch {
-          return false;
-        } finally {
-          client.close();
-        }
-      }, "public CLI Host with isolated CA ready before GUI attaches");
     }
     await launch();
     await app.evaluate(({ dialog }, workspace) => {
@@ -564,6 +522,34 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       "isolated project ready",
     );
     projectId = (await state()).projects.find((project) => project.root === workspace).id;
+    ({ threadId } = await call("create", {
+      projectId,
+      profile: { id: "standard", revision: "v1" },
+    }));
+    await app.evaluate(({ app, BrowserWindow }) => {
+      app.focus({ steal: true });
+      BrowserWindow.getAllWindows()[0].focus();
+    });
+    const remoteContextPart = {
+      type: "reviewComment",
+      comment: {
+        id: "remote-review-comment",
+        path: "approved.txt",
+        root: workspace,
+        scope: "working-tree",
+        ref: "",
+        token: "remote-review",
+        head: "head",
+        base: "base",
+        side: "additions",
+        start: 1,
+        end: 1,
+        snippet: "approved fixture output",
+        body: "Remote structured review comment",
+      },
+    };
+    await call("send", { projectId, threadId, text: prompt, contextParts: [remoteContextPart] });
+    await selectConversation(page, threadId);
     await button("设置").click();
     await button("手机连接").click();
     // 生产后台 safeStorage gate 是唯一 oracle；不替换加密实现。
@@ -607,39 +593,47 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       const WebSocket = require("ws");
       const locator = new URL(invite);
       const fragment = new URLSearchParams(locator.hash.slice(1));
-      protocolSocket = new WebSocket(locator.origin.replace(/^https:/, "wss:") + "/remote/socket", {
-        origin: locator.origin,
-        ca: await readFile(conformance.childEnv.NODE_EXTRA_CA_CERTS),
-      });
-      protocol = new RemoteConnection({
-        socket: protocolSocket,
-        identity: await createIdentity(),
-        host: fragment.get("host"),
-        room: fragment.get("room"),
-        hello: {
-          displayName: "RC13 Relay protocol phone",
-          clientKind: "ios",
-          inviteSecret: fragment.get("invite"),
-        },
-        isCurrent: () => true,
-        onClose() {
-          report.protocolDisconnected = true;
-        },
-      });
-      protocolReady = protocol.connect({
-        onHandshake() {},
-        onReady(ready) {
-          report.protocolReady = ready;
-        },
-        onSession(event) {
-          protocolEvents.push({
-            event: event.event,
-            sequence: event.sequence,
-            subscriptionId: event.subscriptionId,
-          });
-          if (event.snapshot) protocolSnapshot = event.snapshot;
-        },
-      });
+      const identity = await createIdentity();
+      reconnectProtocol = async (pairing) => {
+        protocolSocket = new WebSocket(
+          locator.origin.replace(/^https:/, "wss:") + "/remote/socket",
+          {
+            origin: locator.origin,
+            ca: await readFile(conformance.childEnv.NODE_EXTRA_CA_CERTS),
+          },
+        );
+        protocol = new RemoteConnection({
+          socket: protocolSocket,
+          identity,
+          host: fragment.get("host"),
+          room: fragment.get("room"),
+          hello: {
+            displayName: "RC13 Relay protocol phone",
+            clientKind: "ios",
+            ...(pairing ? { inviteSecret: fragment.get("invite") } : {}),
+          },
+          isCurrent: () => true,
+          onClose() {
+            report.protocolDisconnected = true;
+          },
+        });
+        protocolReady = protocol.connect({
+          onHandshake() {},
+          onReady(ready) {
+            report.protocolReady = ready;
+          },
+          onSession(event) {
+            protocolEvents.push({
+              event: event.event,
+              sequence: event.sequence,
+              subscriptionId: event.subscriptionId,
+            });
+            if (event.snapshot) protocolSnapshot = event.snapshot;
+          },
+        });
+        return protocolReady;
+      };
+      protocolReady = reconnectProtocol(true);
       protocolReady.catch(() => {});
       await until(
         async () => (await call("remoteControl", { operation: "status" })).pending.length === 1,
@@ -659,6 +653,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
         localStorage.setItem(key, JSON.stringify({ ...prefs, nextPromptSuggestions: false }));
       });
       await remote.goto(invite);
+      await remote.getByLabel("记住此设备", { exact: false }).check();
       await remote.getByRole("button", { name: "连接电脑", exact: true }).click();
       await remote
         .getByRole("status")
@@ -689,34 +684,6 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     await dump(page, "pair-approved-gui");
     if (!relayProtocol) await dump(remote, "pair-approved-pwa");
     await button("返回应用").click();
-    ({ threadId } = await call("create", {
-      projectId,
-      profile: { id: "standard", revision: "v1" },
-    }));
-    await selectConversation(page, threadId);
-    await app.evaluate(({ app, BrowserWindow }) => {
-      app.focus({ steal: true });
-      BrowserWindow.getAllWindows()[0].focus();
-    });
-    const remoteContextPart = {
-      type: "reviewComment",
-      comment: {
-        id: "remote-review-comment",
-        path: "approved.txt",
-        root: workspace,
-        scope: "working-tree",
-        ref: "",
-        token: "remote-review",
-        head: "head",
-        base: "base",
-        side: "additions",
-        start: 1,
-        end: 1,
-        snippet: "approved fixture output",
-        body: "Remote structured review comment",
-      },
-    };
-    await call("send", { projectId, threadId, text: prompt, contextParts: [remoteContextPart] });
     const interaction = await until(
       async () =>
         project(await state())?.state?.interactions[threadId]?.data?.find(
@@ -730,11 +697,6 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     assert.equal(interaction.turnId, turnId);
     report.original = { projectId, threadId, turnId, interactionId: interaction.requestId };
     adapter = await json(descriptorPath);
-    if (relayProtocol) {
-      assert.equal(adapter.pid, fixtureHost.pid);
-      assert.equal(adapter.hostId, report.prestartedHost.identity.hostId);
-      assert.equal(adapter.generation, report.prestartedHost.identity.generation);
-    }
     report.hostPid = adapter.pid;
     report.hostId = adapter.hostId;
     report.hostGeneration = adapter.generation;
@@ -798,38 +760,29 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       protocolSnapshot = opened.snapshot;
       await readProtocolReview();
     } else {
-      const projectButton = remote.getByRole("button", { name: "workspace", exact: true });
-      if ((await projectButton.getAttribute("aria-expanded")) === "true")
-        await projectButton.click();
-      await projectButton.click();
-      await remote.locator(`.remote-session-row[data-thread-id="${threadId}"]`).click();
-      await remote.getByRole("button", { name: "返回项目列表", exact: true }).click();
-      await remote.getByRole("button", { name: "审阅待处理事项", exact: true }).click();
-      await until(async () => {
-        if (
-          (await remote.locator("#attention-more").isVisible()) &&
-          (await remote.locator("#attention-more").isEnabled())
-        )
-          await remote.locator("#attention-more").click();
-        return !(await remote.locator("#attention-allow").isDisabled());
-      }, "full authoritative review");
-      assert.equal(
-        await remote.locator("#attention-target").textContent(),
-        `Thread ${threadId} · Turn ${turnId} · 交互 ${interaction.requestId}`,
-      );
-      assert.match(await remote.locator("#attention-body").textContent(), /approved.txt/);
+      await remote.getByTestId(`task-item-${threadId}`).click();
+      const pendingTurn = remote.locator(`[data-turn-id="${turnId}"]`);
+      await pendingTurn.getByText("approved.txt", { exact: true }).first().waitFor();
+      await remote.getByRole("button", { name: "允许一次", exact: true }).waitFor();
     }
     assert.equal(await exists(join(workspace, "approved.txt")), false);
     assert.deepEqual(stages, ["approval"]);
-    await dump(page, "before-quit-original-pending-gui");
-    if (!relayProtocol) await dump(remote, "before-quit-reviewed-approval-pwa");
-    await quit();
+    await dump(page, "before-window-close-original-pending-gui");
+    if (!relayProtocol) await dump(remote, "before-window-close-reviewed-approval-pwa");
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await until(
+      () =>
+        app.evaluate(
+          ({ BrowserWindow }) => !BrowserWindow.getAllWindows().some((w) => w.isVisible()),
+        ),
+      "Desktop window hidden",
+    );
     await sameOwner();
-    await noDesktopProcess("GUI exited");
-    const keptPower = await powerActive("GUI exited with original approval pending");
+    await noDesktopProcess("window closed");
+    const keptPower = await powerActive("window closed with original approval pending");
     assert.equal(keptPower.helper.pid, headlessPower.helper.pid);
     checks.push(
-      "normal GUI exit preserves production Host identity and generation and original Core generation with approval pending",
+      "window close preserves production Host identity and generation and original Core generation with approval pending",
     );
     if (relayProtocol) {
       const review = await readProtocolReview();
@@ -892,27 +845,15 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       const remoteUserMessage = protocolSnapshot.turns[0].items.find(
         (item) => item.type === "userMessage",
       );
-      assert.equal(
-        remoteUserMessage.content.find((part) => part.type === "text").contextParts[0].comment.body,
-        "Remote structured review comment",
-      );
+      assert.ok(remoteUserMessage.preview.includes(prompt));
     } else {
-      await remote.locator("#attention-refresh").click();
+      const pendingTurn = remote.locator(`[data-turn-id="${turnId}"]`);
+      await remote.getByRole("button", { name: "允许一次", exact: true }).click();
       await until(
-        async () => !(await remote.locator("#attention-allow").isDisabled()),
-        "review after GUI exit",
-      );
-      await remote.locator("#attention-allow").click();
-      await remote.getByRole("button", { name: "关闭审阅", exact: true }).click();
-      await remote.locator(`.remote-session-row[data-thread-id="${threadId}"]`).click();
-      await until(
-        async () =>
-          (await remote
-            .locator(`#remote-session-ui [data-turn-id="${turnId}"]`)
-            .getAttribute("data-turn-status")) === "completed",
+        async () => (await pendingTurn.getAttribute("data-turn-status")) === "completed",
         "original remote turn completed",
       );
-      assert.equal(await remote.locator("#remote-session-ui [data-turn-id]").count(), 1);
+      assert.equal(await remote.locator("section[data-turn-id]").count(), 1);
       await remote.getByRole("button", { name: "已发送的 1 个评论", exact: true }).click();
       await remote.getByText("Remote structured review comment", { exact: true }).waitFor();
     }
@@ -931,11 +872,11 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     });
     checks.push(
       relayProtocol
-        ? "Relay protocol allowOnce after GUI exit completes the original turn and filesystem effect"
-        : "PWA allowOnce after GUI exit completes the original turn and filesystem effect",
+        ? "Relay protocol allowOnce after window close completes the original turn and filesystem effect"
+        : "PWA allowOnce after window close completes the original turn and filesystem effect",
     );
-    if (!relayProtocol) await dump(remote, "after-quit-original-completed-pwa");
-    await launch();
+    if (!relayProtocol) await dump(remote, "window-closed-original-completed-pwa");
+    await app.evaluate(({ app }) => app.emit("activate"));
     await until(async () => project(await state())?.state?.connected, "reopened GUI connected");
     await call("open", { projectId, threadId });
     await until(
@@ -953,13 +894,15 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       "Remote structured review comment",
       "Remote 重开历史保留结构化 contextParts",
     );
-    const originalDetails = await readTurnToolDetails({
-      command: call,
-      readThread: async () => thread(await state()),
-      projectId,
-      threadId,
-      turnId,
-    });
+    for (const item of restored.turns[0].items) {
+      if (item.type === "historyDeferred" && item.originalType === "dynamicToolCall")
+        await page.evaluate(
+          ({ itemId, target }) =>
+            globalThis[Symbol.for("areal.host.read")].reads.loadItem(itemId, target),
+          { itemId: item.id, target: { projectId, threadId } },
+        );
+    }
+    const originalDetails = thread(await state()).turns.find((turn) => turn.id === turnId);
     const tools = originalDetails.items.filter(
       (item) => item.type === "dynamicToolCall" && item.tool === "fs_create",
     );
@@ -983,7 +926,12 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       );
       report.hostProjectId = registrations[0].projectId;
       const { snapshot } = await journalClient.journal(report.hostProjectId).read();
-      outcomes = Object.values(snapshot.outcomes).filter((value) => value.remote);
+      outcomes = Object.values(snapshot.outcomes).filter(
+        (value) =>
+          value.remote &&
+          value.method === "areal/interaction/respond" &&
+          value.threadId === threadId,
+      );
     } finally {
       journalClient.close();
     }
@@ -1012,27 +960,21 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       );
       return !status.busy && !status.activeCommands && !status.starting && !status.providerUpdating;
     }, "service settled");
-    // 仅为正常公开停止对话框提供显式选择，不改变服务实现。
-    await app.evaluate(() => {
-      globalThis.responses = [1];
-    });
-    assert.equal(
-      (await page.evaluate(() => window.arealDesktop.hostLifecycle({ operation: "stop" }))).value
-        .stopped,
-      true,
-    );
-    const control = await json(join(env.AREAL_GUI_USER_DATA, "service-control.json"));
-    assert.equal(control.version, 3);
-    const references = control.references.filter(
-      (reference) =>
-        reference.kind === "stopHost" &&
-        reference.hostId === adapter.hostId &&
-        reference.generation === adapter.generation,
-    );
-    assert.equal(references.length, 1, "persisted original Host stop intent");
-    const stopReceipt = await readOfflineHostReceipt(env.AREAL_CORE_BIN, references[0]);
-    assert.equal(stopReceipt?.state, "completed");
-    report.stopIntent = { reference: references[0], receipt: stopReceipt };
+    await quit();
+    const stop = await json(join(env.AREAL_HARNESS_SERVICE_HOME, "host/stop.json"));
+    assert.equal(stop.generation, adapter.generation);
+    assert.equal(stop.hostId, adapter.hostId);
+    const reference = {
+      kind: "stopHost",
+      home: env.AREAL_HARNESS_SERVICE_HOME,
+      hostId: adapter.hostId,
+      generation: adapter.generation,
+      requestId: stop.requestId,
+      strategy: "cancel",
+    };
+    const receipt = await readOfflineHostReceipt(env.AREAL_CORE_BIN, reference);
+    assert.equal(receipt?.state, "completed");
+    report.stopIntent = { reference, receipt };
     for (const proof of report.power.filter((entry) => entry.helper))
       assert.equal(
         alive(proof.helper.pid),
@@ -1046,38 +988,48 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     if (relayProtocol)
       await until(() => protocol.closed, "production Relay client disconnected after Host stop");
     else {
-      await remote
-        .getByRole("status")
-        .getByText(/已断开|不可用/)
-        .waitFor();
+      await remote.locator('body[data-connection="disconnected"]').waitFor();
     }
-    await quit();
-    await launch(false);
-    report.stoppedSnapshot = await until(async () => {
-      const snapshot = await readNativeState(page);
-      return (
-        snapshot.connection?.state === "unavailable" &&
-        snapshot.connection.recovery === "reconnect" && {
-          connection: snapshot.connection,
-          lifecycle: snapshot.lifecycle,
-          serviceSummary: snapshot.serviceSummary,
-        }
-      );
-    }, "persisted stop blocks automatic start");
-    assert.equal(await exists(descriptorPath), false);
-    assert.equal(alive(adapter.pid), false);
+    await launch();
+    const next = await json(descriptorPath);
+    assert.notEqual(next.generation, adapter.generation);
+    assert.equal(next.hostId, adapter.hostId);
+    if (relayProtocol) {
+      await reconnectProtocol(false);
+      const activation = await protocol.request({
+        method: "project.activate",
+        context: { projectId },
+        params: {},
+      });
+      assert.notEqual(activation.state, "blocked");
+      await until(async () => {
+        const catalog = await protocol.request({ method: "project.list", params: {} });
+        return catalog.projects.some(
+          (project) => project.projectId === projectId && project.connectionState === "online",
+        );
+      }, "original remote project ready on successor Host");
+      const opened = await protocol.request({
+        method: "session.open",
+        context: { projectId },
+        params: { threadId },
+      });
+      assert.equal(opened.snapshot.turns[0].id, turnId);
+    } else {
+      await remote.locator('body[data-connection="connected"]').waitFor({ timeout: 60000 });
+      await remote.getByTestId(`task-item-${threadId}`).click();
+      await remote.locator(`[data-turn-id="${turnId}"][data-turn-status="completed"]`).waitFor();
+    }
     assert.deepEqual(stages, ["approval", "completion"]);
     assert.deepEqual(modelErrors, []);
     checks.push(
-      "public stopService persists stopped intent, disconnects Remote and prevents automatic restart",
+      "Quit stops the Desktop-owned Host and disconnects Remote. Relaunch reconnects the approved device.",
     );
-    await dump(page, "final-stopped-gui");
-    if (!relayProtocol) await dump(remote, "final-disconnected-pwa");
     report.status = "passed";
   } catch (error) {
     report.error = error.message.replace(/#(?:host|invite)=[^\s"']+/g, "#[redacted]");
     report.modelErrors = modelErrors;
     if (page) await captureSmokeFailure(page, scratch, error);
+    if (remote) await dump(remote, "failure-pwa").catch(() => {});
     process.exitCode = report.status === "blocked" ? 2 : 1;
   } finally {
     // 失败时保留独占 scratch 与 PID 供人工恢复，绝不强杀未知或未结算工作。

@@ -430,7 +430,6 @@ function startDesktop() {
       connection: snapshot.connection,
       desktopCapabilities: snapshot.desktopCapabilities,
       serviceSummary: snapshot.serviceSummary,
-      backendUpdate: snapshot.backendUpdate,
       lifecycle: snapshot.lifecycle,
       menuBar: snapshot.menuBar,
       networkPolicy: snapshot.networkPolicy,
@@ -533,7 +532,7 @@ function startDesktop() {
           let connectedOnce = false;
           const connectBackend = async () => {
             // 用户显式打开桌面时恢复后台，后续自动重连尊重会话内的停止意图。
-            await serviceBackend.init({ automatic: connectedOnce, resumeStopped: !connectedOnce });
+            await serviceBackend.init({ automatic: connectedOnce });
             if (serviceBackend.status.connected) {
               connectedOnce = true;
               void serviceBackend
@@ -630,7 +629,7 @@ function startDesktop() {
               app.exit(0);
               return;
             }
-            await serviceBackend.init({ automatic: false, resumeStopped: true });
+            await serviceBackend.init();
             publish();
             windowController.revealWindow({ checkBundle: false });
           };
@@ -725,29 +724,9 @@ function startDesktop() {
                     },
                   },
                   {
-                    label: nativeText("backend.checkStatus"),
-                    click: () => {
-                      void serviceBackend
-                        .checkLifecycle()
-                        .catch((error) => serviceBackend.reportLifecycleError(error));
-                    },
-                  },
-                  {
                     id: "shared-host-activity",
                     label: nativeText("host.unknown"),
                     enabled: false,
-                  },
-                  {
-                    label: nativeText("host.stopMenu"),
-                    click: async () => {
-                      try {
-                        await confirmHostStop(serviceBackend, showMessageBox);
-                        hostActivityRefreshedAt = 0;
-                        refreshHostMenu();
-                      } catch (error) {
-                        serviceBackend.reportLifecycleError(error);
-                      }
-                    },
                   },
                   { type: "separator" },
                   {

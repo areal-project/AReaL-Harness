@@ -429,10 +429,6 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     ),
   );
   handleDesktopIpc(
-    "areal-core:host-update",
-    shellHandler("hostUpdate", (params) => serviceBackend.hostUpdate(params)),
-  );
-  handleDesktopIpc(
     "areal-core:host-lifecycle",
     shellHandler("hostLifecycle", async (params) => {
       switch (params.operation) {
@@ -441,16 +437,8 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
           return null;
         case "check":
           return serviceBackend.checkLifecycle();
-        case "update":
+        case "relaunch":
           return quitCoordinator.requestQuit("relaunch");
-        case "stop":
-          return requestStopService();
-        case "recover":
-          return serviceBackend.recoverBackend(
-            params.requestId
-              ? { allowOfflineHandoffClear: true, expectedRequestId: params.requestId }
-              : { allowOfflineHandoffClear: false },
-          );
         case "quitInterface":
           return quitCoordinator.requestQuit();
         case "stopAndQuit":

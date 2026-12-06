@@ -17,18 +17,19 @@ Host is the only client entry and owns project registration, activation, and cro
 
 ## Persisted state and invariants map
 
-Before editing `clients/gui/packages/client/src/node/host-client.ts`, `clients/gui/app/src/core/service-client.cjs`, `clients/gui/app/src/core/service-control.cjs`, or `core/host/src/service_run.rs`, check ownership, lock order, and cross-language anchors below:
+Before editing `clients/gui/packages/client/src/node/host-client.ts`, `clients/gui/app/src/core/service-client.cjs`, or `core/host/src/service_run.rs`, check ownership, lock order, and cross-language anchors below:
 
 | Persisted file | Write owner | Purpose and core invariants |
 | --- | --- | --- |
 | `host/stop.json` | Host `server.rs` | Current Host stop receipt. Recovery reads the durable operation by its original request ID and checks the Host identity and generation. |
 | `host/service-run.json` | Host `service_run.rs` | Runtime state and clean-exit proof. `lastCleanExitHostId` and `lastCleanExitGeneration` must bind to the same generation; an earlier generation's `clean` exit never proves the current generation exited cleanly. |
-| `profile/service-control.json` | Electron Main `service-control.cjs` | Version 4 preserves explicit stop intent, update references and the original desktop `stopHost` or `stopDesktop` requests. Earlier formats, duplicate operation IDs and invalid files block startup and retain their original bytes. Startup blocking and recovery projection share `classifyRecoveryState()` as a single precedence authority; explicit recovery binds to the displayed `recovery.requestId`. |
 
 - **Cross-language parity anchors**:
   - Private file reads: `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, regular file + owner + `0600` mode, 256 KiB cap (Rust [storage.rs](../../core/local-service/src/storage.rs) ↔ JS `privateJson`).
   - Settled refusal: `state === "blocked"` with empty `projects` requires `hostBlocked === true` or `preparationInterrupted === true` (Rust `areal_host::settled_refusal` ↔ JS `isSettledRefusal`).
   - Shared contract vectors: [host-lifecycle-contract-vectors.json](../../schemas/host-lifecycle-contract-vectors.json), verified by both Rust `core/host/tests/lifecycle_contract_vectors.rs` and GUI `clients/gui/scripts/desktop-owner.test.cjs`.
+
+Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.
 
 ## Acceptance
 

@@ -518,10 +518,8 @@ function ActiveConversation() {
         />
       )}
       {!conversationSubmitReadOnly &&
-        (!session.readOnly ||
-          (!platformReadOnly &&
-            "persistedHistory" in thread &&
-            thread.persistedHistory === true)) &&
+        (!("persistedHistory" in thread && thread.persistedHistory === true) ||
+          !platformReadOnly) &&
         (!thread.cloud || !readOnly) && (
           <div className={empty ? "draft-composer" : "active-composer"}>
             {(empty ||

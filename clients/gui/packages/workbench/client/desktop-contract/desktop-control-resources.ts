@@ -53,20 +53,6 @@ export type ResourceInspection = {
     awaitingResponse: boolean;
   }>;
 };
-export type RecoveryService = {
-  clients: number;
-  activeCommands: number;
-  starting: number;
-  providerUpdating: boolean;
-  connected?: boolean;
-  busy?: boolean;
-  browserCore?: Record<string, string | null>;
-  browserControlEndpoints?: string[];
-  remote?: { enabled?: boolean; connections?: number };
-  lifecycle?: Record<string, unknown>;
-  targets?: Array<{ projectId: string; serviceId?: string | null; generation?: string | null }>;
-  [key: string]: unknown;
-};
 export type ResourceStatus = Record<string, unknown> & {
   resources?: Array<Record<string, unknown> & { threadId?: unknown }> | null;
   activeTurns?: Array<{ threadId: string; turnId: string }> | null;
@@ -326,42 +312,6 @@ export function lifecycleDecision(value: unknown): value is LifecycleDecision {
     )
   );
 }
-export function readRecoveryService(value: unknown): RecoveryService {
-  if (!recoveryService(value)) throw invalid();
-  return value;
-}
-function recoveryService(value: unknown): value is RecoveryService {
-  return (
-    record(value) &&
-    count(value.clients) &&
-    count(value.activeCommands) &&
-    count(value.starting) &&
-    typeof value.providerUpdating === "boolean" &&
-    (value.browserCore === undefined ||
-      (record(value.browserCore) &&
-        Object.values(value.browserCore).every(
-          (item) => item === null || typeof item === "string",
-        ))) &&
-    (value.browserControlEndpoints === undefined || strings(value.browserControlEndpoints)) &&
-    (value.connected === undefined || typeof value.connected === "boolean") &&
-    (value.busy === undefined || typeof value.busy === "boolean") &&
-    (value.lifecycle === undefined || record(value.lifecycle)) &&
-    (value.remote === undefined ||
-      (record(value.remote) &&
-        (value.remote.enabled === undefined || typeof value.remote.enabled === "boolean") &&
-        (value.remote.connections === undefined || count(value.remote.connections)))) &&
-    (value.targets === undefined ||
-      (Array.isArray(value.targets) &&
-        value.targets.every(
-          (target) =>
-            record(target) &&
-            typeof target.projectId === "string" &&
-            (target.serviceId == null || typeof target.serviceId === "string") &&
-            (target.generation == null || typeof target.generation === "string"),
-        )))
-  );
-}
-
 /** The model intentionally leaves queue payload extensions opaque. Count only its observed status field. */
 export function readQueueCounts(values: unknown[]) {
   const items = values.map((value) => {

@@ -1,6 +1,6 @@
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
@@ -16,8 +16,7 @@ const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
 const { HostClient } = require("@areal/client/node");
 const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
-const mode = process.argv[2];
-assert.ok(["desktop", "host"].includes(mode), "choose desktop or host");
+
 const binary = process.env.AREAL_CORE_BIN;
 assert.ok(binary && isAbsolute(binary), "AREAL_CORE_BIN must be an absolute fixed-bundle path");
 const sha = (data) => createHash("sha256").update(data).digest("hex");
@@ -29,7 +28,7 @@ const hashes = Object.fromEntries(
     ]),
   ),
 );
-const scratch = await makeTempDir(`areal-stop-${mode}-`);
+const scratch = await makeTempDir(`areal-stop-quit-`);
 const env = { ...process.env };
 for (const key of Object.keys(env))
   if (/^(AREAL_|OPENAI_|ANTHROPIC_)/.test(key) || key === "ELECTRON_RUN_AS_NODE") delete env[key];
@@ -46,7 +45,6 @@ Object.assign(env, {
 });
 await writeFile(env.AREAL_CORE_CONFIG, "schema_version=1\n");
 const eventsPath = join(scratch, "events.jsonl");
-const stopId = randomUUID();
 const bootstrap = `
 const assert = require('node:assert/strict');
 const { appendFileSync } = require('node:fs');
@@ -73,14 +71,13 @@ require('electron').dialog.showMessageBox = async (...args) => {
 const { SharedCoreBackend } = require(${JSON.stringify(join(gui, "app/src/core/service-client.cjs"))});
 const originalStop = SharedCoreBackend.prototype.requestHostStop;
 SharedCoreBackend.prototype.requestHostStop = async function(options) {
- const request = {...options, requestId: ${JSON.stringify(stopId)}};
+ const request = options;
  record({event:'stop-request', request});
  try { const result = await originalStop.call(this,request); record({event:'stop-receipt',result}); return result; }
  catch (error) { record({event:'stop-error',message:error.message}); throw error; }
 };
 `;
 const result = {
-  mode,
   binary,
   hashes,
   source: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
@@ -184,33 +181,9 @@ try {
   await launch();
   const firstHost = await observeHost();
   result.before = firstHost;
-  originalStop = {
-    kind: "stopHost",
-    requestId: stopId,
-    home: env.AREAL_HARNESS_SERVICE_HOME,
-    hostId: firstHost.hostId,
-    generation: firstHost.generation,
-    strategy: "cancel",
-  };
-  result.originalStop = originalStop;
   result.reached.push("first GUI ready");
   await capture("before-stop");
-  if (mode === "desktop") {
-    await page.getByRole("button", { name: "设置", exact: true }).click();
-    await page.getByRole("button", { name: "常规", exact: true }).click();
-    await page.getByRole("button", { name: "打开高级诊断", exact: true }).click();
-    const toggle = page.getByRole("switch", { name: "后台服务", exact: true });
-    await toggle.waitFor();
-    await capture("stop-control");
-    await toggle.click();
-  } else {
-    await app.evaluate(({ Menu }) => {
-      const menu = Menu.getApplicationMenu().items[0].submenu;
-      const i = menu.items.findIndex((item) => item.id === "shared-host-activity");
-      if (i < 0) throw new Error("Missing Host menu");
-      menu.items[i + 1].click();
-    });
-  }
+  await quit();
   const receipt = await until(async () => {
     const recorded = await events();
     const failure = recorded.find((e) => e.event === "dialog-error" || e.event === "stop-error");
@@ -220,30 +193,22 @@ try {
   assert.equal(receipt.result?.operation?.phase, "completed");
   assert.equal(receipt.result.stopped, true);
   const stopEvents = await events();
-  const confirmations = stopEvents.filter(
-    (event) => event.event === "dialog" && event.dialogId === "host.stopQuestion",
-  );
   const requests = stopEvents.filter((event) => event.event === "stop-request");
-  assert.equal(confirmations.length, 1);
-  assert.deepEqual(
-    requests.map(({ request }) => request),
-    [
-      {
-        strategy: "cancel",
-        requestId: stopId,
-        expectedTarget: {
-          home: env.AREAL_HARNESS_SERVICE_HOME,
-          hostId: firstHost.hostId,
-          generation: firstHost.generation,
-        },
-      },
-    ],
-  );
-  assert.ok(stopEvents.indexOf(confirmations[0]) < stopEvents.indexOf(requests[0]));
+  assert.equal(stopEvents.filter((event) => event.event === "dialog").length, 0);
+  assert.equal(requests.length, 1);
+  const requestId = receipt.result.operation.requestId;
+  originalStop = {
+    kind: "stopHost",
+    requestId,
+    home: env.AREAL_HARNESS_SERVICE_HOME,
+    hostId: firstHost.hostId,
+    generation: firstHost.generation,
+    strategy: "cancel",
+  };
+  result.originalStop = originalStop;
   result.receipt = receipt;
   result.reached.push("stop receipt completed");
-  await capture("after-stop");
-  await quit();
+
   result.reached.push("GUI exited");
   const authoritative = await readOfflineHostReceipt(binary, originalStop);
   assert.equal(authoritative?.state, "completed");
@@ -352,7 +317,7 @@ try {
       .filter(([, ok]) => !ok)
       .map(([id]) => id),
     cleanup: { status: result.cleanupError ? "failed" : "passed", evidence: [evidenceFile] },
-    scope: `Isolated source Electron desktop + real shared Host (${mode} stop mode); packaged app not run`,
+    scope: `Isolated source Electron desktop + real shared Host (quit stop mode); packaged app not run`,
   };
   await writeFile(businessReportPath, JSON.stringify(businessReport, null, 2));
   console.log(JSON.stringify(result, null, 2));

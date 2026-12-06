@@ -1,11 +1,9 @@
 import type {
-  HostUpdateReceipt,
   RemoteRequest,
   Requests,
   Name,
   Canceled,
   LifecycleResult,
-  RecoveryResult,
   ServiceStatus,
   BrowserImportResult,
   NetworkInspection,
@@ -33,42 +31,16 @@ function only(value: Record<string, unknown>, keys: string[]) {
 function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N] {
   if (!modelRecord(value)) return false;
   if (name === "bugReport") return bugReport.isRequest(value);
-  if (
-    [
-      "serviceStatus",
-      "stopService",
-      "recoverResources",
-      "exportDiagnostics",
-      "connectService",
-    ].includes(name)
-  )
+  if (["serviceStatus", "exportDiagnostics", "connectService"].includes(name))
     return Object.keys(value).length === 0;
   if (name === "hostInstallation")
     return (
       ["status", "install", "uninstall"].includes(String(value.operation)) &&
       only(value, ["operation"])
     );
-  if (name === "hostUpdate") {
-    if (["status", "check"].includes(String(value.operation))) return only(value, ["operation"]);
-    return (
-      ["prepare", "apply"].includes(String(value.operation)) &&
-      typeof value.requestId === "string" &&
-      /^[a-f0-9-]{36}$/i.test(value.requestId) &&
-      typeof value.targetVersion === "string" &&
-      /^[0-9][a-z0-9.-]{0,95}$/i.test(value.targetVersion) &&
-      only(value, ["operation", "requestId", "targetVersion"])
-    );
-  }
   if (name === "serviceLifecycle") {
-    if (value.operation === "recover") {
-      return (
-        only(value, ["operation", "requestId"]) &&
-        (value.requestId === undefined ||
-          (typeof value.requestId === "string" && /^[a-f0-9-]{36}$/i.test(value.requestId)))
-      );
-    }
     return (
-      ["check", "update", "stop", "quitInterface", "stopAndQuit", "forceQuit"].some(
+      ["check", "relaunch", "quitInterface", "stopAndQuit", "forceQuit"].some(
         (entry) => value.operation === entry,
       ) && only(value, ["operation"])
     );
@@ -449,35 +421,6 @@ function canceled(value: unknown): value is Canceled {
     (value.kind === undefined || typeof value.kind === "string")
   );
 }
-function recoveryResult(value: unknown): value is RecoveryResult {
-  return (
-    canceled(value) ||
-    (modelRecord(value) &&
-      typeof value.recovered === "boolean" &&
-      (value.canceled === undefined || typeof value.canceled === "boolean") &&
-      (value.lifecycle === undefined || isLifecycleProjection(value.lifecycle)))
-  );
-}
-function hostUpdateReceipt(value: unknown): value is HostUpdateReceipt {
-  return (
-    modelRecord(value) &&
-    value.version === 1 &&
-    ["requestId", "hostId", "generation", "targetVersion"].every(
-      (key) => typeof value[key] === "string",
-    ) &&
-    ["prepare", "apply"].includes(String(value.action)) &&
-    [
-      "acceptedPending",
-      "prepared",
-      "blocked",
-      "partial",
-      "settlementIncomplete",
-      "admissionUnknown",
-      "completed",
-    ].includes(String(value.state)) &&
-    (value.message === undefined || typeof value.message === "string")
-  );
-}
 function response(name: Name, request: Record<string, unknown>, value: unknown) {
   if (name === "bugReport") return bugReport.isResponse(request, value);
   if (name === "hostInstallation")
@@ -486,38 +429,16 @@ function response(name: Name, request: Record<string, unknown>, value: unknown) 
       typeof value.installed === "boolean" &&
       (value.label === undefined || typeof value.label === "string")
     );
-  if (name === "hostUpdate")
-    return (
-      modelRecord(value) &&
-      typeof value.supported === "boolean" &&
-      typeof value.restartPending === "boolean" &&
-      (value.targetVersion === null || typeof value.targetVersion === "string") &&
-      (value.prepareRequestId === null || typeof value.prepareRequestId === "string") &&
-      (value.operation === null || hostUpdateReceipt(value.operation))
-    );
   if (name === "connectService") return value === null;
   if (name === "exportDiagnostics")
     return canceled(value) || (modelRecord(value) && typeof value.path === "string");
   if (name === "serviceStatus") return serviceStatus(value);
-  if (name === "stopService") return lifecycleResult(value) || canceled(value);
-  if (name === "recoverResources") return recoveryResult(value);
   if (name === "serviceLifecycle") {
     if (request.operation === "check") return isLifecycleProjection(value);
-    if (request.operation === "recover") return recoveryResult(value);
-    if (
-      request.operation === "quitInterface" ||
-      request.operation === "stopAndQuit" ||
-      request.operation === "forceQuit"
-    )
-      return (
-        lifecycleResult(value) ||
-        canceled(value) ||
-        (modelRecord(value) && typeof value.stopped === "boolean" && value.quitting === true)
-      );
     return (
       lifecycleResult(value) ||
       canceled(value) ||
-      (request.operation === "update" && recoveryResult(value))
+      (modelRecord(value) && typeof value.stopped === "boolean" && value.quitting === true)
     );
   }
   if (!modelRecord(value)) return false;
@@ -563,4 +484,4 @@ function validateResponse<N extends Name, P extends Requests[N]>(
     });
   }
 }
-export { hostUpdateReceipt, isRequest, isRemoteRequest, validateResponse, isRemoteStatus };
+export { isRequest, isRemoteRequest, validateResponse, isRemoteStatus };

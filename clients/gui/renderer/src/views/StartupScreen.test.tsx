@@ -112,19 +112,3 @@ it("renders settings view with back button when settingsPage is active during st
   expect(html).toContain("startup.back");
   expect(html).toContain("SettingsBody");
 });
-
-it("prominently shows offline recovery hint and action when lifecycle recovery is available", () => {
-  const html = renderStartup({
-    connection: { state: "unavailable", message: "handoff unconfirmed" },
-    lifecycle: {
-      supported: false,
-      operations: [],
-      recovery: { canRecover: true, message: "recoverable offline handoff", projects: [] },
-    },
-    lifecycleBlocked: true,
-  });
-  expect(html).toContain("startup.failed");
-  expect(html).toContain("startup.recoverHint");
-  expect(html).toContain("startup.recover");
-  expect(html).toContain("startup.check");
-});

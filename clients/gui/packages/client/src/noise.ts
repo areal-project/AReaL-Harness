@@ -29,6 +29,7 @@ export function remoteReadConnection(
     throw new Error("Host read contract unavailable");
   const gatewayGeneration = ready.gatewayGeneration;
   const grantRevision = ready.grantRevision;
+  const canSubmit = Array.isArray(ready.capabilities) && ready.capabilities.includes("submit");
   const writable =
     options.writes === true &&
     ready.negotiatedCapabilities.includes("gui-write-v1") &&
@@ -88,7 +89,10 @@ export function remoteReadConnection(
       ...(writable
         ? {
             writeMethods: (ready.methods as unknown[]).filter(
-              (method): method is string => typeof method === "string",
+              (method): method is string =>
+                typeof method === "string" &&
+                (canSubmit ||
+                  !["session.send", "session.control", "session.create"].includes(method)),
             ),
             writeLimits: Object.fromEntries(
               Object.entries(ready.writeLimits as Record<string, unknown>).filter(

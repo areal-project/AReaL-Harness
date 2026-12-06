@@ -35,13 +35,13 @@ ITEMS = (
         "signed-app-lifecycle",
         "签名与公证 .app 启动、退出与重开验收",
         "packaged-app",
-        "在 Mac 隔离目录验证签名 .app（spctl/codesign + 启动→退出→重开）并产出验收 JSON",
+        "在 Mac 隔离目录验证签名 .app（spctl/codesign + 关窗保持连接→退出并确认 Host 停止→重开）并产出验收 JSON",
     ),
     (
         "upgrade-and-recovery",
         "升级与失败恢复验收",
         "packaged-app",
-        "pnpm --dir clients/gui run test:desktop-owner && pnpm --dir clients/gui run test:update",
+        "make desktop-lifecycle-smoke && pnpm --dir clients/gui run test:update",
     ),
     (
         "isolated-legacy-data",

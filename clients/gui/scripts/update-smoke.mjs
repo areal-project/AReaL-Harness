@@ -65,10 +65,7 @@ async function launch(executable, name, reopen = false) {
   });
   return { app, page };
 }
-async function close({ app, page }) {
-  await page
-    .evaluate(() => window.arealDesktop.hostLifecycle({ operation: "stop" }))
-    .catch(() => {});
+async function close({ app }) {
   await app.close();
 }
 async function openUpdate(page) {
@@ -82,42 +79,6 @@ try {
   instance = await launch(process.env.AREAL_GUI_EXECUTABLE, "feedback");
   const { app, page } = instance;
   await page.getByTestId("areal-workbench").waitFor();
-  const native = await page.evaluate(() => window.arealDesktop.nativeState());
-  const showSwitch = (update) =>
-    app.evaluate(
-      ({ BrowserWindow }, snapshot) => {
-        BrowserWindow.getAllWindows()[0].webContents.send(
-          "areal-core:native-state-changed",
-          snapshot,
-        );
-      },
-      { ...native, backendUpdate: update },
-    );
-  const pending = { state: "pending", kind: "busy", targetDigest: "fixture-target-build" };
-  const toast = page.getByTestId("toast");
-  await showSwitch({ state: "failed" });
-  await toast.getByRole("button", { name: "立即切换", exact: true }).waitFor();
-  await showSwitch({ ...pending, hostManaged: true });
-  await toast.waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "常规", exact: true }).click();
-  await page
-    .getByText("新版本已安装，当前任务完成后会自动切换。", { exact: true })
-    .waitFor({ timeout: 8000 });
-  assert.equal(await page.getByTestId("toast").count(), 0);
-  await page.getByRole("button", { name: "立即切换", exact: true }).waitFor();
-  assert.equal(await page.getByText(pending.targetDigest, { exact: true }).count(), 0);
-  assert.equal(await page.getByText("更新后台", { exact: true }).count(), 0);
-  await page.getByRole("switch", { name: "登录后可用", exact: true }).waitFor();
-  await showSwitch(pending);
-  await page.getByText("新版本已安装。可在任务完成后选择“立即切换”。", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "打开高级诊断", exact: true }).click();
-  await page.getByText(pending.targetDigest, { exact: true }).waitFor();
-  await page.getByRole("button", { name: "返回应用", exact: true }).click();
-  await showSwitch(undefined);
-  checks.push(
-    "A busy handoff stays quiet. App updates distinguishes durable automatic switching from manual switching, and advanced diagnostics shows the target build.",
-  );
   for (const targetVersion of ["0.1.12", "0.1.11"]) {
     await app.evaluate(async ({ app, ipcMain, BrowserWindow }, targetVersion) => {
       const read = process

@@ -9,8 +9,7 @@
     "test": "pnpm run build && node ../../scripts/host-client.test.mjs"
   },
   "dependencies": {
-    "@areal/remote-client": "workspace:*",
-    "@areal/workbench": "workspace:*"
+    "@areal/remote-client": "workspace:*"
   },
   "exports": {
     ".": "./src/index.ts",

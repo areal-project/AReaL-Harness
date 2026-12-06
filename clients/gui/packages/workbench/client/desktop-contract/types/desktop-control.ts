@@ -1,33 +1,4 @@
-export type HostUpdateReceipt = {
-  version: 1;
-  requestId: string;
-  hostId: string;
-  generation: string;
-  action: "prepare" | "apply";
-  targetVersion: string;
-  state:
-    | "acceptedPending"
-    | "prepared"
-    | "blocked"
-    | "partial"
-    | "settlementIncomplete"
-    | "admissionUnknown"
-    | "completed";
-  message?: string;
-};
-
-export type HostUpdateStatus = {
-  restartPending: boolean;
-  targetVersion: string | null;
-  prepareRequestId: string | null;
-  operation: HostUpdateReceipt | null;
-};
-
 export type HostInstallationRequest = { operation: "status" | "install" | "uninstall" };
-
-export type HostUpdateRequest =
-  | { operation: "status" | "check" }
-  | { operation: "prepare" | "apply"; requestId: string; targetVersion: string };
 
 export type HostInstallation = { installed: boolean; label?: string };
 
@@ -94,17 +65,12 @@ export type Requests = {
   bugReport: import("@areal/workbench/desktop-contract/bug-report").Request;
   serviceLifecycle:
     | { operation: "check" }
-    | { operation: "update" }
-    | { operation: "stop" }
-    | { operation: "recover"; requestId?: string }
+    | { operation: "relaunch" }
     | { operation: "quitInterface" }
     | { operation: "stopAndQuit" }
     | { operation: "forceQuit" };
   hostInstallation: HostInstallationRequest;
-  hostUpdate: HostUpdateRequest;
   serviceStatus: Record<string, never>;
-  stopService: Record<string, never>;
-  recoverResources: Record<string, never>;
   browserData:
     | { operation: "status" }
     | { operation: "importChrome" }
@@ -128,14 +94,6 @@ export type LifecycleResult = {
     | import("../shared.js").LifecycleViewOperation;
   kind?: string;
 };
-
-export type RecoveryResult =
-  | {
-      recovered: boolean;
-      canceled?: boolean;
-      lifecycle?: import("../shared.js").LifecycleProjection;
-    }
-  | Canceled;
 
 export type QuitResult = LifecycleResult | Canceled | { stopped: boolean; quitting: true };
 
@@ -292,43 +250,31 @@ export type Response<N extends Name, P = Requests[N]> = N extends "bugReport"
       ? Canceled | { path: string }
       : N extends "hostInstallation"
         ? HostInstallation
-        : N extends "hostUpdate"
-          ? HostUpdateStatus & { supported: boolean }
-          : N extends "serviceStatus"
-            ? ServiceStatus
-            : N extends "stopService"
-              ? LifecycleResult | Canceled
-              : N extends "recoverResources"
-                ? RecoveryResult
-                : N extends "browserData"
-                  ? P extends { operation: "status" }
-                    ? { persistent: true; shared: true; busy: boolean }
-                    : P extends { operation: "importChrome" }
-                      ? BrowserImportResult
-                      : { success: true }
-                  : N extends "remoteControl"
-                    ? P extends { operation: "pair" }
-                      ? { payload: string; qr: string; expiresAt: number }
-                      : P extends { operation: "networkPropose" }
-                        ? NetworkProposal
-                        : P extends { operation: "networkProposeScope" }
-                          ? NetworkProposal & {
-                              sourceScope?: "private" | "public";
-                              scope: "private" | "public";
-                            }
-                          : P extends { operation: "relayRoomsList" }
-                            ? RelayRoomsListResult
-                            : P extends { operation: "relayRoomRevoke" }
-                              ? RelayRoomRevokeResult | RemoteStatus
-                              : RemoteStatus
-                    : N extends "serviceLifecycle"
-                      ? P extends { operation: "check" }
-                        ? import("../shared.js").LifecycleProjection
-                        : P extends { operation: "recover" }
-                          ? RecoveryResult
-                          : P extends { operation: "quitInterface" | "stopAndQuit" | "forceQuit" }
-                            ? QuitResult
-                            : P extends { operation: "update" }
-                              ? LifecycleResult | Canceled | RecoveryResult
-                              : LifecycleResult | Canceled
-                      : never;
+        : N extends "serviceStatus"
+          ? ServiceStatus
+          : N extends "browserData"
+            ? P extends { operation: "status" }
+              ? { persistent: true; shared: true; busy: boolean }
+              : P extends { operation: "importChrome" }
+                ? BrowserImportResult
+                : { success: true }
+            : N extends "remoteControl"
+              ? P extends { operation: "pair" }
+                ? { payload: string; qr: string; expiresAt: number }
+                : P extends { operation: "networkPropose" }
+                  ? NetworkProposal
+                  : P extends { operation: "networkProposeScope" }
+                    ? NetworkProposal & {
+                        sourceScope?: "private" | "public";
+                        scope: "private" | "public";
+                      }
+                    : P extends { operation: "relayRoomsList" }
+                      ? RelayRoomsListResult
+                      : P extends { operation: "relayRoomRevoke" }
+                        ? RelayRoomRevokeResult | RemoteStatus
+                        : RemoteStatus
+              : N extends "serviceLifecycle"
+                ? P extends { operation: "check" }
+                  ? import("../shared.js").LifecycleProjection
+                  : QuitResult
+                : never;

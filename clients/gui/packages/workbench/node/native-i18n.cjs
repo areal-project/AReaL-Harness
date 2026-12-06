@@ -32,12 +32,6 @@ const nativeMessages = {
   "update.reconnect": { "zh-CN": "恢复应用连接", en: "Restore app connection" },
   "update.blockedTitle": { "zh-CN": "暂时无法继续安装", en: "Installation is on hold" },
   "update.reviewInstall": { "zh-CN": "查看安装选项", en: "Review install options" },
-  "backend.checkStatus": { "zh-CN": "核对操作状态…", en: "Check action status…" },
-  "host.switchQuestion": {
-    "zh-CN": "中断当前任务并切换到新版本？",
-    en: "Interrupt current tasks and switch versions?",
-  },
-  "host.keepRunning": { "zh-CN": "继续运行", en: "Keep running" },
   "host.keepRunningAndReturn": { "zh-CN": "暂不停止，返回应用", en: "Keep running" },
   "recovery.creationNotAdmitted": {
     "zh-CN": "Core 已确认原会话创建未受理，草稿已保留。",
@@ -55,7 +49,6 @@ const nativeMessages = {
   },
   "host.takeoverConfirm": { "zh-CN": "停止并启动桌面", en: "Stop & Launch Desktop" },
   "host.stopAndQuit": { "zh-CN": "停止任务并退出", en: "Stop tasks and quit" },
-  "host.stopMenu": { "zh-CN": "停止所有项目的任务…", en: "Stop work in all projects…" },
   "host.stopQuestion": { "zh-CN": "停止所有项目的任务？", en: "Stop work in all projects?" },
   "host.stopImpact": {
     "zh-CN":
@@ -118,7 +111,6 @@ const nativeMessages = {
     "zh-CN": "退出应用会停止定时安排触发并断开手机连接。安排定义、待发送输入和历史保留。\n",
     en: "Quitting stops scheduled triggers and disconnects mobile connections. Schedule definitions, pending inputs and history are retained.\n",
   },
-  "lifecycle.cancelAndUpdate": { "zh-CN": "中断任务并切换", en: "Interrupt tasks and switch" },
   "lifecycle.cancelAndStop": { "zh-CN": "取消任务并停止", en: "Cancel tasks and stop" },
   "lifecycle.activeWork": {
     "zh-CN": "仍有任务或操作在进行，请核对任务状态。",

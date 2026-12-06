@@ -50,7 +50,7 @@ require('electron').dialog.showMessageBox = async (...args) => {
  const options = args.at(-1); const response = options.message === '退出 AReaL Harness？' ? 0 : 1; record({event:'dialog', options, response}); return {response};
 };
 const { SharedCoreBackend } = require(${JSON.stringify(join(gui, "app/src/core/service-client.cjs"))});
-for (const name of ['requestHostStop', 'stopService']) {
+for (const name of ['requestHostStop']) {
  const original = SharedCoreBackend.prototype[name];
  SharedCoreBackend.prototype[name] = async function(...args) {
   record({event:'stop-request', name, args});

@@ -47,6 +47,24 @@ Object.assign(env, {
   NO_PROXY: "127.0.0.1,localhost,::1",
   no_proxy: "127.0.0.1,localhost,::1",
 });
+// 模拟从旧版升级。原文件保留在用户目录，整个启动与退出旅程应照常完成。
+await mkdir(env.AREAL_GUI_USER_DATA, { recursive: true });
+const hostDirectory = join(env.AREAL_HARNESS_SERVICE_HOME, "host");
+await mkdir(hostDirectory, { recursive: true, mode: 0o700 });
+await writeFile(
+  join(env.AREAL_GUI_USER_DATA, "service-control.json"),
+  JSON.stringify({
+    version: 4,
+    home: env.AREAL_CORE_HOME,
+    stoppedByUser: true,
+    afterExit: "stayStopped",
+    references: [],
+  }),
+  { mode: 0o600 },
+);
+for (const name of ["desktop-upgrade.json", "desktop-build.json"])
+  await writeFile(join(hostDirectory, name), "{", { mode: 0o600 });
+await mkdir(join(env.AREAL_HARNESS_SERVICE_HOME, "runtime/bundles"), { recursive: true });
 const eventsPath = join(scratch, "events.jsonl");
 const bootstrap = `
 const { appendFileSync } = require('node:fs');
@@ -115,7 +133,7 @@ let application,
   corePids = [],
   passed = false,
   cleanup;
-let remoteSocket, remoteClient, remoteIdentity, remoteBefore, desktopPid;
+let remoteSocket, remoteClient, remoteIdentity, remoteBefore;
 let remoteResult = remoteEnabled ? "not reached" : "not run; requires authorization";
 const until = async (read, label, timeout = 60000) => {
   const deadline = Date.now() + timeout;
@@ -270,6 +288,9 @@ try {
   assert.equal((await events()).filter((e) => e.event === "dialog").length, 0);
   assert.throws(() => process.kill(hostPid, 0), { code: "ESRCH" });
   host.close();
+  checks.push(
+    "startup ignores obsolete stop intent, interrupted upgrade, cached build and runtime bundles",
+  );
   checks.push("idle quit releases the original Host without confirmation");
   await launch();
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
@@ -432,27 +453,16 @@ try {
         status: grant.status,
       },
     };
-    desktopPid = JSON.parse(await readFile(join(env.AREAL_CORE_HOME, "service.json"), "utf8")).pid;
     await writeFile(
       join(scratch, "remote-public-before.json"),
       JSON.stringify(remoteBefore, null, 2),
     );
   }
-  await responses([1]);
-  await app.evaluate(({ Menu }) => {
-    const menu = Menu.getApplicationMenu().items[0].submenu;
-    const index = menu.items.findIndex((item) => item.id === "shared-host-activity");
-    if (index < 0) throw new Error("Missing Host menu");
-    menu.items[index + 1].click();
-  });
-  await until(
-    async () =>
-      (await events()).some(
-        (e) => e.event === "stop-receipt" && e.result?.operation?.phase === "completed",
-      ),
-    "menu stop completed",
-  );
-  assert.equal(child.exitCode, null, "menu stop retains GUI");
+  await quit();
+  await exited();
+  const completed = (await events()).find((event) => event.event === "stop-receipt");
+  assert.equal(completed?.result.receipt.generation, oldGeneration);
+  assert.equal(completed.result.receipt.state, "completed");
   await until(() => {
     try {
       process.kill(hostPid, 0);
@@ -469,10 +479,7 @@ try {
     );
   }
   host.close();
-  const reconnect = await page.evaluate(() =>
-    window.arealDesktop.hostLifecycle({ operation: "start" }),
-  );
-  assert.equal(reconnect.ok, true, JSON.stringify(reconnect));
+  await launch();
   host = new HostClient();
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
   assert.notEqual(host.generation, oldGeneration);
@@ -492,10 +499,6 @@ try {
     "explicit project open after reconnect",
   );
   if (remoteEnabled) {
-    assert.equal(
-      JSON.parse(await readFile(join(env.AREAL_CORE_HOME, "service.json"), "utf8")).pid,
-      desktopPid,
-    );
     const state = await until(async () => {
       const value = await remoteControl({ operation: "status" });
       return value.directUrl ? value : null;
@@ -517,7 +520,7 @@ try {
     assert.ok(description.methods.includes("host.describe"));
     remoteSocket.terminate();
     checks.push(
-      "Remote Direct and grant recover on retained Desktop after Host restart; authenticated readonly request succeeds",
+      "Remote Direct and grant recover on relaunched Desktop after Host restart; authenticated readonly request succeeds",
     );
     remoteResult = "passed";
   }
@@ -528,13 +531,13 @@ try {
       .filter(Boolean),
   );
   checks.push(
-    "menu stop keeps GUI; explicit reconnect creates successor Host and explicit open reconnects project",
+    "application quit releases the original Host; relaunch restores the project on a successor generation",
   );
   await send("Stop this running turn.");
   await responses([0]);
   await quit();
   await until(
-    async () => (await events()).filter((e) => e.event === "dialog").length === 2,
+    async () => (await events()).filter((e) => e.event === "dialog").length === 1,
     "stop canceled",
   );
   assert.equal(child.exitCode, null);
@@ -560,7 +563,7 @@ try {
   assert.equal(receipt?.result?.operation?.phase, "completed");
   assert.equal(receipt.result.stopped, true);
   const dialogs = (await events()).filter((e) => e.event === "dialog");
-  assert.equal(dialogs.length, 3);
+  assert.equal(dialogs.length, 2);
   assert.ok(dialogs.every((e) => e.options.cancelId === 0 && e.options.buttons.length === 2));
   checks.push("busy quit cancellation keeps the turn; confirmation stops the Host and exits");
   passed = true;

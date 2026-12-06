@@ -14,7 +14,7 @@ Thread 快照和 Item 通知支持可选 `agentMessage.phase`，生命周期、�
 
 桌面后台的 `service.commandContract` 为 `areal.desktop-commands.v3` 时，支持带 `requestId`、`viewEpoch` 的 `tasks.preview` 与 `tasks.observe`。`preview` 只读已发布快照；`observe` 对已连接 owner 读取实时目录，对冷 owner 读取快照，不启动项目 Core。旧后台可以继续连接和承载已有任务，但 Main 不向缺失或不同命令契约的后台发送这两种查询，返回 `SERVICE_COMMAND_UNSUPPORTED`，不改用可能启动项目的 `list`。
 
-任务中心发现命令契约不兼容时保留已加载任务，并指向设置 → 常规 → 应用更新。桌面快照的可选布尔值 `backendUpdate.hostManaged` 表示 Host 已接管交接。因任务忙碌而延后的切换在更新详情展示，未决操作在高级诊断中核对。部署身份包含桌面契约入口及其拆分协议文件。
+桌面契约变化时，可在设置 → 常规 → 应用更新中升级应用。
 
 ## 桌面宿主 Worktree 契约
 
@@ -327,25 +327,15 @@ features.goals=true 表示服务支持 Goal，无需单独配置开关；Goal �
 
 退出应用先核对未保存的草稿，再查询本代 Host 的 `host.activity`。有活动 Agent 回合或终端任务时显示“停止并退出”和“取消”。空闲时直接停止，观察不完整时保留现场。退出、覆盖重启及更新安装均等待本代进程退出及租约释放。安装前还会检查安装包占用。
 
-Main 把全 Host 停止意图作为 `kind="stopHost"` 引用写入原 `service-control.json` v4，与旧 Desktop 引用并存。引用绑定 home、hostId、generation、requestId 和 strategy，文件与目录同步后才分发。恢复只查询 `host.operation` 或离线 `areal host operation`；缺失、部分、清理未确认均保留原 ID。已完成请求不证明后继代际已停止，新明确停止意图须核对当前认证 Host。界面只展示回执投影，不接收 Host 凭据或路径。
+Main 在退出期间保留原停止请求 ID、Host 身份和代际。Host 持久化回执。响应丢失时，Main 先核对原回执再报告完成。
 
-`stopService` 的 Host 响应以 `operation` 返回 `stopHost` 投影，包含请求 ID、阶段和项目目标；旧 Desktop 路径仍返回其生命周期回执。当前连接发起的停止完成后，Main 断开该 GUI 的观察连接，仅在用户显式重连后恢复。
+Electron Main 持有其启动的 Host 的生命周期。关闭最后一个窗口时，同一 Host 和 Remote 连接继续工作。退出应用会停止这一代 Host 并断开 Remote。重新启动会创建新的 Host 代际并恢复已保存的设备授权。
 
-已完成或明确阻止的 Host 停止允许用户显式重新连接；未知请求只允许核查。若 Desktop 仍存活，Main 通过固定 `hostReconnect` 请求恢复其 Host 客户端；该请求仅接受当前 Main socket。重连核对原 sourceId 并读取项目绑定，不重新导入旧数据、不启动项目 Core、不重放提交。重连成功后才移除已核查的控制引用。
-
-Host 断连会关闭 Desktop 的独立 Remote Gateway。显式重连等待旧 Gateway 的持久写入和本地监听资源关闭，再创建新实例。新实例先取得 Host execution lease，核查原 Remote 写入回执，再读取身份、grants 和配置。健康 Gateway 不替换；原请求未知、持久化失败或 lease 被占用时，恢复返回错误并保留原控制引用。
+桌面应用从当前安装包启动，忽略旧版本遗留的停止意图、构建缓存和升级记录。项目、历史与 Host 原始操作回执仍由各自的存储持有。
 
 嵌入式浏览器由已认证的 Electron Main 通过 Host 附接。附接断开时，Host 撤销该附接的项目专用 Core 租约；共享 Core 和活动轮次继续运行。普通会话观察的关闭不影响浏览器归属。
 
 后继 Main 通过自己的附接恢复观察。没有 Main 时，新会话与定时准备省略嵌入式浏览器工具；空闲会话可通过显式发送或打开预览重新绑定。连接丢失后沿原回执核对不确定的调用。
-
-Host 的 `lifecycle.read` 按来源、原请求 ID 和桌面代际核对 `stopProject`、`updateProject` 和 `interruptTurn` 回执。项目与线程的未决写入只限制原范围。桌面停止使用 `host.stop`，更新使用 Host 交接协议；后继 Main 完成实际接入后才确认交接。
-
-工作树聊天中，Main 在准备 interruptTurn 前，将所选逻辑项目和聊天解析到当前执行项目及 Core 实例。Main 的持久引用保留原逻辑项目，用于重复请求身份及界面阻断；请求 targets 保留实际 Core 代际。同一请求 ID 不能改绑其他项目。
-
-Main 首次读取当前 GUI 用户数据中的 `service-control.json` 时，将旧引用原子导入版本 4。已完成停止保留到用户显式重连，已完成更新不重复派发。缺少匹配回执或退出证据时，保留原请求和目标代际供只读核查。无身份、损坏和其他 home 的文件保留原件并阻止启动。项目调度抑制仍由 Host 从原始回执导入，`host.update` 仍核对其独立引用。
-
-应用退出前的资源观察使用 `purpose="quit"`。Desktop 保留完整所属目标范围，状态读取共享 5 秒预算，断连目标不先重连。连接不可用或读取超时的目标返回 `observation="unavailable"`，不填充空闲状态或空任务列表，并要求原生确认后提交原代际的 cancel 请求。确认后再次核对目标、代际和影响，观察可用性变化也会使确认失效。登记、归属、Core 明确返回的 RPC 错误和无效结果结构仍阻止操作。连接关闭仅表示观察不可用；Host 仍独立核验原身份和清理回执。更新与资源管理保留严格观察。
 
 ## Task Mode 接入
 

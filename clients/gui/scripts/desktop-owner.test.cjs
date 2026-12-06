@@ -176,28 +176,27 @@ test("fresh profiles retain separate sources and project bindings across Host re
   }
 });
 
-test("v4 reader distinguishes missing records from loose, oversized, linked and FIFO records", async (t) => {
-  const { readControlV4 } = require("../app/src/core/service-control.cjs");
+test("Host discovery rejects loose, oversized, linked and FIFO descriptors", async (t) => {
   const fs = require("node:fs/promises");
-  const home = await realpath(await trackedMkdtemp(join(tmpdir(), "control-v4-")));
+  const home = await realpath(await trackedMkdtemp(join(tmpdir(), "host-private-")));
+  const dir = join(home, "host");
+  await fs.mkdir(dir, { mode: 0o700 });
   t.after(() => fs.rm(home, { recursive: true, force: true }));
-  const file = join(home, "control.json");
-  const value = { version: 4, home, stoppedByUser: true, references: [] };
-  assert.equal(await readControlV4(file, home), null);
-  await writeFile(file, JSON.stringify(value), { mode: 0o600 });
-  assert.deepEqual(await readControlV4(file, home), value);
-  assert.deepEqual(await readControlV4(file, join(home, "other")), { foreignControl: true });
-  const link = join(home, "link");
-  await fs.symlink(file, link);
-  assert.deepEqual(await readControlV4(link, home), { corruptControl: true });
+  const file = join(dir, "host.json");
+  const client = new HostClient();
+  await assert.rejects(client.connect(home), { code: "ENOENT" });
+  await writeFile(file, "{}", { mode: 0o644 });
   await fs.chmod(file, 0o644);
-  assert.deepEqual(await readControlV4(file, home), { corruptControl: true });
+  await assert.rejects(client.connect(home), /private/);
   await fs.chmod(file, 0o600);
-  await fs.truncate(file, 64 * 1024 * 1024 + 1);
-  assert.deepEqual(await readControlV4(file, home), { corruptControl: true });
-  const fifo = join(home, "fifo");
-  require("node:child_process").execFileSync("mkfifo", [fifo]);
-  assert.deepEqual(await readControlV4(fifo, home), { corruptControl: true });
+  await fs.truncate(file, 256 * 1024 + 1);
+  await assert.rejects(client.connect(home), /private/);
+  await fs.rename(file, join(dir, "other"));
+  await fs.symlink(join(dir, "other"), file);
+  await assert.rejects(client.connect(home), { code: "ELOOP" });
+  await fs.unlink(file);
+  require("node:child_process").execFileSync("mkfifo", [file]);
+  await assert.rejects(client.connect(home), /private/);
 });
 
 // 真实 Unix socket 上的忙碌 CLI 替身只实现认证和停止，便于精确控制确认框打开期间的换代。

@@ -254,10 +254,8 @@ try {
   );
   for (const patch of [
     { connection: { state: "connecting" } },
-    { connection: { state: "ready" }, backendUpdate: { state: "applying" } },
-    { backendUpdate: { state: "pending", kind: "busy", hostManaged: true } },
     {
-      backendUpdate: null,
+      connection: { state: "ready" },
       lifecycle: {
         supported: true,
         operations: [],

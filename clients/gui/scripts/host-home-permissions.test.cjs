@@ -56,6 +56,7 @@ test("a late event from an old Host socket does not close the new connection", a
       version: 1,
       hostId: "host",
       generation: "generation",
+      pid: process.pid,
       socketPath,
       authFile: join(directory, "auth.json"),
     }),

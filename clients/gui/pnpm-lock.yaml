@@ -212,9 +212,6 @@ importers:
       '@areal/remote-client':
         specifier: workspace:*
         version: link:../remote-client
-      '@areal/workbench':
-        specifier: workspace:*
-        version: link:../workbench
     devDependencies:
       '@types/node':
         specifier: 24.10.1

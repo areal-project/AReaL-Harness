@@ -11,7 +11,6 @@ import type {
   LifecycleReceipt,
   LifecycleViewTarget,
   LifecycleViewOperation,
-  RecoveryView,
   LifecycleProjection,
   AgentProfile,
   ServiceThread,
@@ -340,9 +339,7 @@ function lifecycleViewOperation(value: unknown): value is LifecycleViewOperation
   return (
     modelRecord(value) &&
     typeof value.requestId === "string" &&
-    (value.kind === "stopHost" ||
-      value.kind === "originalRequest" ||
-      KINDS.some((kind) => value.kind === kind)) &&
+    (value.kind === "stopHost" || KINDS.some((kind) => value.kind === kind)) &&
     typeof value.phase === "string" &&
     ["threadId", "turnId", "message"].every(
       (key) => value[key] === undefined || typeof value[key] === "string",
@@ -352,20 +349,6 @@ function lifecycleViewOperation(value: unknown): value is LifecycleViewOperation
       value.desktopExit === "notRequested") &&
     Array.isArray(value.targets) &&
     value.targets.every(lifecycleViewTarget)
-  );
-}
-function isRecoveryView(value: unknown): value is RecoveryView {
-  return (
-    modelRecord(value) &&
-    typeof value.canRecover === "boolean" &&
-    typeof value.message === "string" &&
-    (value.requestId === undefined || typeof value.requestId === "string") &&
-    Array.isArray(value.projects) &&
-    value.projects.every(
-      (project) =>
-        modelRecord(project) &&
-        ["projectId", "root", "state", "message"].every((key) => typeof project[key] === "string"),
-    )
   );
 }
 function isLifecycleProjection(value: unknown): value is LifecycleProjection {
@@ -379,14 +362,12 @@ function isLifecycleProjection(value: unknown): value is LifecycleProjection {
     ) &&
     (value.kind === undefined ||
       value.kind === "stopHost" ||
-      value.kind === "originalRequest" ||
       KINDS.some((kind) => value.kind === kind)) &&
     (value.desktopExit === undefined ||
       value.desktopExit === "requested" ||
       value.desktopExit === "notRequested") &&
     (value.targets === undefined ||
-      (Array.isArray(value.targets) && value.targets.every(lifecycleViewTarget))) &&
-    (value.recovery === undefined || isRecoveryView(value.recovery))
+      (Array.isArray(value.targets) && value.targets.every(lifecycleViewTarget)))
   );
 }
 function agentProfile(value: unknown): value is AgentProfile {
@@ -573,20 +554,6 @@ function isDesktopSnapshot(value: unknown): value is DesktopSnapshot {
           (state) => modelRecord(value.serviceSummary) && value.serviceSummary.state === state,
         ))) &&
     (value.connection === undefined || desktopConnection(value.connection)) &&
-    (value.backendUpdate === undefined ||
-      (modelRecord(value.backendUpdate) &&
-        ["applying", "pending", "failed"].some(
-          (state) => modelRecord(value.backendUpdate) && value.backendUpdate.state === state,
-        ) &&
-        (value.backendUpdate.kind === undefined ||
-          value.backendUpdate.kind === "busy" ||
-          value.backendUpdate.kind === "unresolved") &&
-        (value.backendUpdate.hostManaged === undefined ||
-          typeof value.backendUpdate.hostManaged === "boolean") &&
-        (value.backendUpdate.targetDigest === undefined ||
-          typeof value.backendUpdate.targetDigest === "string") &&
-        (value.backendUpdate.message === undefined ||
-          typeof value.backendUpdate.message === "string"))) &&
     (value.lifecycle === undefined || isLifecycleProjection(value.lifecycle))
   );
 }
@@ -699,11 +666,9 @@ export {
   isReceipt,
   KINDS,
   isLifecycleReceipt,
-  isLifecycleReceiptBody,
   lifecycleViewOperation,
   readLifecycleReceipt,
   isLifecycleProjection,
-  isRecoveryView,
   isServiceProject,
   isDesktopSnapshot,
   readDesktopSnapshot,

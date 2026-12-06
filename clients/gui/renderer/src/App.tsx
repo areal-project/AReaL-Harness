@@ -450,7 +450,6 @@ function AppContent({ services }: { services: PlatformServices }) {
     lifecyclePhase: snapshot.lifecycle?.phase,
     networkPolicyStatus: snapshot.networkPolicy?.blocked ? "blocked" : undefined,
     networkPolicyReason: snapshot.networkPolicy?.code ?? undefined,
-    updateState: snapshot.backendUpdate?.state,
     recallReasons: snapshot.diagnosticsRecall?.reasons,
   };
   const taskActions = (
@@ -551,7 +550,6 @@ function AppContent({ services }: { services: PlatformServices }) {
           <BackendStatusNotice
             summary={snapshot.serviceSummary}
             connection={snapshot.connection}
-            update={snapshot.backendUpdate}
             lifecycle={snapshot.lifecycle}
             currentCommands={
               snapshot.desktopCapabilities?.currentCommands ??
@@ -559,7 +557,7 @@ function AppContent({ services }: { services: PlatformServices }) {
             }
             pending={backendActionPending}
             error={backendActionError}
-            onAction={(kind, requestId) => void runBackendAction(kind, requestId)}
+            onAction={(kind) => void runBackendAction(kind)}
           />
         )}
         {!initialReleased && !projectFailureReady ? (
@@ -581,7 +579,7 @@ function AppContent({ services }: { services: PlatformServices }) {
             settingsPage={settingsOpen ? settingsPage : undefined}
             onCloseSettings={() => setSettingsOpen(false)}
             onRetry={() => void retryRestoration()}
-            onBackendAction={(kind, requestId) => void runBackendAction(kind, requestId)}
+            onBackendAction={(kind) => void runBackendAction(kind)}
             onSettings={() => {
               const failed =
                 restorationFailed ||

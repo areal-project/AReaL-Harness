@@ -174,7 +174,6 @@ const desktopBridge = {
   terminalProcess: (request) => invokeDesktop("areal-core:terminal-process", request),
   hostLifecycle: (request) => invokeDesktop("areal-core:host-lifecycle", request),
   hostInstallation: (request) => invokeDesktop("areal-core:host-installation", request),
-  hostUpdate: (request) => invokeDesktop("areal-core:host-update", request),
   pluginArchive: (request) => invokeDesktop("areal-core:plugin-archive", request),
   /** @returns {Promise<unknown>} */
   chooseTaskDirectory: () => invokeDesktop("areal-core:choose-task-directory"),

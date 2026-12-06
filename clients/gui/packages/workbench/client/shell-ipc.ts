@@ -12,7 +12,7 @@ export type TerminalRequest = Extract<
 
 export type ShellRequests = Pick<
   control.Requests,
-  "bugReport" | "browserData" | "exportDiagnostics" | "hostInstallation" | "hostUpdate"
+  "bugReport" | "browserData" | "exportDiagnostics" | "hostInstallation"
 > & {
   hostLifecycle: control.Requests["serviceLifecycle"] | { operation: "start" };
   terminalProcess: TerminalRequest | { operation: "owns"; id: string };
@@ -64,7 +64,6 @@ export function readShellRequest<N extends keyof ShellRequests>(
           : control.isRequest("serviceLifecycle", raw);
       break;
     case "hostInstallation":
-    case "hostUpdate":
     case "browserData":
     case "bugReport":
     case "exportDiagnostics":

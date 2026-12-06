@@ -4,6 +4,8 @@
 
 Status: accepted target design, in progress. This supersedes the lifecycle ownership statements in [ADR 0008](0008-remote-host-ownership.en.md). The current GUI-owned background follows the application lifetime pipe. Closing a window and quitting the application have different guarantees; a separate process alone does not survive GUI quit.
 
+Electron Main owns the lifetime of the Host it starts. Closing the last window keeps the same Host and Remote connection. Quitting stops that generation and disconnects Remote. Relaunch starts a new generation and restores the saved device grants.
+
 One Rust Host per OS user owns the top of the project service supervision chain. CLI, TUI, GUI, Web, and the phone are clients; Core retains authority over Threads, Turns, Tasks, and execution receipts. A single owner avoids transitions between GUI-owned and background-owned lifecycles. Electron still owns native windows and desktop-only tools; the Host does not depend on GUI modules.
 
 An old ownerless service cannot inherit an EOF pipe that was not passed at startup, so migration uses controlled restart. Active legacy services remain `legacyPending`. After idle drain or explicit cancellation, existing stop receipts, cleanup proofs, and released locks permit a fresh Host-owned generation. Editing registration metadata cannot claim adoption.

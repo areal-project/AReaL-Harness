@@ -22,7 +22,6 @@ const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
 const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
 const { HostClient } = require("@areal/client/node");
-const { nativeText } = require("@areal/workbench/node/native-i18n");
 const binary = resolve(process.env.AREAL_CORE_BIN || join(gui, "../../target/debug/areal"));
 const scratch = await makeTempDir("areal-lifecycle-");
 const workspace = join(scratch, "demo");
@@ -111,30 +110,7 @@ async function projectStatus() {
     client.close();
   }
 }
-async function menuStop(confirm) {
-  return application.evaluate(
-    async ({ dialog, Menu }, { confirm, stopMenu, defaultLabel }) => {
-      const dialogs = [];
-      const show = dialog.showMessageBox;
-      const menu = Menu.getApplicationMenu().items.flatMap((item) => item.submenu?.items ?? []);
-      const target = menu.find(({ label }) => [stopMenu, defaultLabel].includes(label));
-      if (!target) throw Error("Native stop menu unavailable");
-      dialog.showMessageBox = async (...args) => {
-        const { message, buttons } = args.at(-1);
-        dialogs.push({ message, buttons });
-        return { response: confirm ? 1 : 0 };
-      };
-      try {
-        await target.click(target);
-        return dialogs;
-      } finally {
-        dialog.showMessageBox = show;
-      }
-    },
-    { confirm, stopMenu: nativeText("host.stopMenu"), defaultLabel: "Stop background…" },
-  );
-}
-async function verifyStop(host, { replacing = false } = {}) {
+async function verifyStop(host) {
   const stopped = await until(async () => {
     const path = join(env.AREAL_HARNESS_SERVICE_HOME, "host", "stop.json");
     const receipt = await readFile(path, "utf8")
@@ -157,7 +133,7 @@ async function verifyStop(host, { replacing = false } = {}) {
     pid: host.pid,
   };
   stops.push(reference);
-  if (!replacing) await assertApplicationStopped(binary, env, { hostPid: host.pid });
+  await assertApplicationStopped(binary, env, { hostPid: host.pid });
   await until(() => {
     try {
       process.kill(host.pid, 0);
@@ -170,8 +146,7 @@ async function verifyStop(host, { replacing = false } = {}) {
   assert.equal((await readOfflineHostReceipt(binary, reference))?.state, "completed");
   return stopped;
 }
-console.log("Lifecycle evidence:", scratch);
-try {
+const launch = async () => {
   application = await electron.launch({
     executablePath: require("electron"),
     args: [
@@ -200,6 +175,10 @@ try {
   });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('[data-startup-ready="true"][data-testid="areal-workbench"]').waitFor();
+};
+console.log("Lifecycle evidence:", scratch);
+try {
+  await launch();
   originalHost = await readFixtureHost(env);
   assert.ok(originalHost?.pid > 1);
   await openProjectInDesktop(application, page, workspace);
@@ -288,9 +267,16 @@ try {
   assert.equal((await coreState()).thread.turns.at(-1)?.status, "inProgress");
   checks.push("checking and invalid lifecycle commands preserve the original active Core");
 
-  const declined = await menuStop(false);
-  assert.equal(declined.length, 1);
-  assert.equal(await input.innerText(), preservedDraft);
+  await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await until(
+    () =>
+      application.evaluate(
+        ({ BrowserWindow }) => !BrowserWindow.getAllWindows().some((w) => w.isVisible()),
+      ),
+    "window hidden",
+  );
+  await application.evaluate(({ app }) => app.emit("activate"));
+  assert.equal(await page.getByTestId("chat-input").innerText(), preservedDraft);
   assert.deepEqual((await coreState()).queue.items, originalQueue);
   assert.equal((await coreState()).thread.turns.at(-1)?.status, "inProgress");
   assert.equal(
@@ -298,26 +284,15 @@ try {
     originalHost.generation,
   );
 
-  const confirmed = await menuStop(true);
-  assert.deepEqual(confirmed, declined);
-  await verifyStop(originalHost);
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await workbench().waitFor();
-  const ticket = await page.evaluate(async () => {
-    try {
-      await window.arealDesktop.getHostTicket();
-      return "issued";
-    } catch {
-      return "unavailable";
-    }
+  const originalProcess = application.process();
+  await application.evaluate(({ app, dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1 });
+    app.quit();
   });
-  assert.equal(ticket, "unavailable", "document reload and ticket retry cannot start another Host");
-  assert.equal(await readFixtureHost(env), null);
-  assert.equal(requests.length, 1, "stop never sends queued input");
-  checks.push("native menu cancellation and confirmed stop preserve queued input without replay");
-
-  const reconnect = page.getByRole("button", { name: "重新连接", exact: true }).first();
-  await reconnect.click();
+  await verifyStop(originalHost);
+  await until(() => originalProcess.exitCode === 0, "Electron exited");
+  application = null;
+  await launch();
   const successor = await until(async () => {
     const current = await readFixtureHost(env);
     return current?.generation !== originalHost.generation && current;
@@ -334,59 +309,9 @@ try {
   assert.equal(retained.queue.paused, true);
   assert.deepEqual(retained.queue.items, originalQueue);
   assert.equal(requests.length, 1);
-  assert.equal(await input.innerText(), preservedDraft);
+  assert.equal(await page.getByTestId("chat-input").innerText(), preservedDraft);
   await page.screenshot({ path: join(scratch, "reopened-paused.png") });
   checks.push("explicit reconnect preserves original turn, paused queue and draft");
-
-  await application.evaluate(({ dialog }) => {
-    globalThis.lifecycleUpdatePrompts = [];
-    dialog.showMessageBox = async (...args) => {
-      globalThis.lifecycleUpdatePrompts.push(args.at(-1).message);
-      return { response: 1 };
-    };
-  });
-  const currentBuild = await page.evaluate(() =>
-    globalThis[Symbol.for("areal.host.read")].call("serviceLifecycle", { operation: "update" }),
-  );
-  assert.equal(currentBuild.recovered, true);
-  assert.equal((await readFixtureHost(env)).generation, successor.generation);
-  assert.equal((await application.evaluate(() => globalThis.lifecycleUpdatePrompts)).length, 0);
-  checks.push("checking the current build confirms attachment without reporting a stop");
-
-  const stopped = await command("serviceLifecycle", { operation: "stop" });
-  assert.equal(stopped.value.stopped, true, JSON.stringify(stopped));
-  const updated = await command("serviceLifecycle", { operation: "update" });
-  assert.equal(updated.ok, true, JSON.stringify(updated));
-  assert.equal(updated.value.stopped, true);
-  const afterUpdate = await readFixtureHost(env);
-  assert.ok(afterUpdate && afterUpdate.generation !== successor.generation);
-  originalHost = afterUpdate;
-  const updateReceipt = await verifyStop(successor, { replacing: true });
-  assert.equal(updateReceipt.requestId, stopped.value.operation.requestId);
-  assert.equal(updateReceipt.requestId, updated.value.operation.requestId);
-  assert.equal((await application.evaluate(() => globalThis.lifecycleUpdatePrompts)).length, 1);
-  for (const pid of [reopened.service.hostPid, reopened.service.corePid]) {
-    assert.ok(Number.isSafeInteger(pid) && pid > 1);
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-  }
-  await until(
-    () =>
-      page.evaluate((generation) => {
-        const status = globalThis[Symbol.for("areal.host.read")].reads.status();
-        return status.connection === "ready" && status.identity.hostGeneration === generation;
-      }, afterUpdate.generation),
-    "Renderer connected to the updated Host generation",
-  );
-  const resumed = await command("connect", { projectId: alias, threadId, resumeScheduling: true });
-  assert.equal(resumed.ok, true, JSON.stringify(resumed));
-  await selectConversation(page, threadId);
-  const afterUpdateThread = await coreState();
-  assert.equal(afterUpdateThread.thread.turns.at(-1).id, originalTurn.id);
-  assert.deepEqual(afterUpdateThread.queue.items, originalQueue);
-  assert.equal(afterUpdateThread.queue.paused, true);
-  assert.equal(await input.innerText(), preservedDraft);
-  assert.equal(requests.length, 1);
-  checks.push("explicit update replaces the original Host after one confirmed stop without replay");
 } catch (error) {
   errors.push(error.stack ?? String(error));
   if (page && !page.isClosed()) await captureSmokeFailure(page, scratch, error);

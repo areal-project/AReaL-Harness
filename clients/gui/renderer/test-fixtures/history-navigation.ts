@@ -101,7 +101,6 @@ const bridge: DesktopBridge = {
   recoverUpdateResources: async () => ({ state: "idle" }),
   chooseProjectDirectory: async () => null,
   hostInstallation: unexpectedShell,
-  hostUpdate: unexpectedShell,
   hostLifecycle: unexpectedShell,
   terminalProcess: unexpectedShell,
   bugReport: unexpectedShell,

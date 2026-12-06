@@ -17,18 +17,19 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 
 ## 持久状态与不变量速查
 
-修改 `clients/gui/packages/client/src/node/host-client.ts`、`clients/gui/app/src/core/service-client.cjs`、`clients/gui/app/src/core/service-control.cjs` 或 `core/host/src/service_run.rs` 前，先核对下表所有权、锁顺序与跨语言锚点：
+修改 `clients/gui/packages/client/src/node/host-client.ts`、`clients/gui/app/src/core/service-client.cjs` 或 `core/host/src/service_run.rs` 前，先核对下表所有权、锁顺序与跨语言锚点：
 
 | 持久文件 | 写所有者 | 作用与核心不变量 |
 | --- | --- | --- |
 | `host/stop.json` | Host `server.rs` | Host 级停止回执指针。恢复按原请求 ID 查询持久回执并核对 Host 与代际。 |
 | `host/service-run.json` | Host `service_run.rs` | 运行态与干净退出证明；`lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，不能用更早一代的 `clean` 证明当前代退出。 |
-| `profile/service-control.json` | Electron Main `service-control.cjs` | v4 记录保留主动停止意图、升级引用及桌面发起 `stopHost` 或 `stopDesktop` 时的原请求。早期格式、重复操作 ID 和损坏文件阻止启动并保留原字节。启动拦截与恢复投影必须共用 `classifyRecoveryState()` 单一优先级，确认动作必须绑定原 `recovery.requestId`。 |
 
 - **跨语言对齐锚点**：
   - 私有文件读取：`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`、普通文件 + 属主 + `0600` 权限、256 KiB 上限（Rust [storage.rs](../../core/local-service/src/storage.rs) ↔ JS `privateJson`）。
   - 拒绝回执结算：`state === "blocked"` 且空项目列表时须具备 `hostBlocked === true` 或 `preparationInterrupted === true`（Rust `areal_host::settled_refusal` ↔ JS `isSettledRefusal`）。
   - 共享契约向量：[host-lifecycle-contract-vectors.json](../../schemas/host-lifecycle-contract-vectors.json) 由 Rust `core/host/tests/lifecycle_contract_vectors.rs` 与 GUI `clients/gui/scripts/desktop-owner.test.cjs` 共同校验。
+
+桌面应用从当前安装包启动，忽略旧版本遗留的停止意图、构建缓存和升级记录。项目、历史与 Host 原始操作回执仍由各自的存储持有。
 
 ## 验收
 

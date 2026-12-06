@@ -280,31 +280,13 @@ test("unknown activity leaves Host running", async () => {
   await assert.rejects(confirmHostQuit(f.backend, f.notify), { code: "LIFECYCLE_INCOMPLETE" });
   assert.deepEqual(f.stops, []);
 });
-test("switching versions defaults to keeping tasks running and confirms the original target", async () => {
-  const expectedTarget = { home: "/fixture", hostId: "original", generation: "one" };
-  const options = { mode: "update", activity: active, expectedTarget };
-  const keep = fixture(active, [0]);
-  assert.deepEqual(await confirmHostStop(keep.backend, keep.notify, undefined, options), {
-    canceled: true,
-  });
-  const [dialog] = keep.dialogs;
-  assert.equal(dialog.defaultId, 0);
-  assert.equal(dialog.cancelId, 0);
-  assert.deepEqual(dialog.buttons, ["继续运行", "中断任务并切换"]);
-  assert.match(dialog.detail, /1 个对话轮次/);
-  assert.match(dialog.detail, /所有项目.*终端/);
-  assert.deepEqual(keep.stops, []);
-  const interrupt = fixture(active, [1]);
-  await confirmHostStop(interrupt.backend, interrupt.notify, undefined, options);
-  assert.deepEqual(interrupt.stops, [{ strategy: "cancel", expectedTarget }]);
-});
-test("confirmed menu stop returns a validated public operation", async () => {
+test("confirmed stop returns a validated quit operation", async () => {
   const f = fixture(active, [1]);
   const result = await confirmHostStop(f.backend, f.notify);
   assert.deepEqual(result, { stopped: true, operation });
-  validateShellResponse("hostLifecycle", { operation: "stop" }, result);
+  validateShellResponse("hostLifecycle", { operation: "quitInterface" }, result);
 });
-test("menu stop uses the same confirmed operation and incomplete cleanup stays visible", async () => {
+test("updater stop uses the same confirmed operation and incomplete cleanup stays visible", async () => {
   const f = fixture(active, [1]);
   f.backend.requestHostStop = async (request) => {
     f.stops.push(request);

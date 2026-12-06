@@ -1830,14 +1830,6 @@ export const pluginMessages = {
     "zh-CN": "配置已保存，重启后台后生效。",
     en: "Configuration saved. Restart the backend to apply it.",
   },
-  "settings.hooksSettings.restartCancelledYourConfigurationIsSaved": {
-    "zh-CN": "已取消重启，配置仍保留。",
-    en: "Restart canceled. Your configuration is saved.",
-  },
-  "settings.hooksSettings.theBackendHasNotStoppedConfigurationHas": {
-    "zh-CN": "后台尚未停止，配置尚未应用。",
-    en: "The backend has not stopped. Configuration has not been applied.",
-  },
   "settings.hooksSettings.theBackendReconnectedCheckTheLoadStatus": {
     "zh-CN": "后台已重新连接，请查看各项目的加载状态。",
     en: "The backend reconnected. Check the load status of each project.",

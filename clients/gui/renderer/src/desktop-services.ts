@@ -139,9 +139,8 @@ export function shellOperation(
   name: string,
   request: Record<string, unknown>,
 ): keyof ShellRequests | undefined {
-  if (name === "serviceLifecycle" || name === "stopService" || name === "recoverResources")
-    return "hostLifecycle";
-  if (name === "hostUpdate" || name === "hostInstallation") return name;
+  if (name === "serviceLifecycle") return "hostLifecycle";
+  if (name === "hostInstallation") return name;
   if (name === "bugReport" || name === "browserData" || name === "exportDiagnostics") return name;
   if (name === "providers" && request.operation === "revealKey") return "revealProviderKey";
   if (
@@ -158,16 +157,11 @@ export async function callShell<N extends keyof ShellRequests>(
   params: Record<string, unknown>,
 ) {
   const { readShellRequest, validateShellResponse } = await import("@areal/workbench/shell-ipc");
-  let raw = params;
-  if (name === "stopService" || name === "recoverResources") {
-    if (Object.keys(params).length) throw new Error("无效生命周期请求");
-    raw = { operation: name === "stopService" ? "stop" : "recover" };
-  }
+  const raw = params;
   const request = readShellRequest(method, raw);
   const write =
     (method === "hostLifecycle" && raw.operation !== "check") ||
     (method === "hostInstallation" && raw.operation !== "status") ||
-    (method === "hostUpdate" && (raw.operation === "prepare" || raw.operation === "apply")) ||
     (method === "terminalProcess" &&
       raw.operation !== "owns" &&
       commandSemantics("manage", raw).effect === "mutation") ||
@@ -312,7 +306,6 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     shell: {
       hostLifecycle: bridge.hostLifecycle,
       hostInstallation: bridge.hostInstallation,
-      hostUpdate: bridge.hostUpdate,
       terminalProcess: bridge.terminalProcess,
       bugReport: bridge.bugReport,
       browserData: bridge.browserData,

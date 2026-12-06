@@ -37,7 +37,6 @@ export type DesktopInvokeArguments = {
   "areal-core:host-installation": [
     request: import("./shell-ipc.js").ShellRequests["hostInstallation"],
   ];
-  "areal-core:host-update": [request: import("./shell-ipc.js").ShellRequests["hostUpdate"]];
   "areal-core:plugin-archive": [request: unknown];
   "areal-core:choose-projectless-directory": [];
   "areal-core:choose-task-directory": [];

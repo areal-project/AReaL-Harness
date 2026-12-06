@@ -25,38 +25,20 @@ function hostActivityLabel(activity) {
   );
 }
 
-/** @param {Notify} notify @param {{activity?:Activity|null,mode?:'stop'|'update'}} options */
-async function askHostStop(notify, options) {
-  const isUpdate = options.mode === "update";
-  const detail =
-    isUpdate && options.activity !== undefined
-      ? `${hostActivityLabel(options.activity)}\n\n${nativeText("host.stopImpact")}`
-      : nativeText("host.stopImpact");
+/** @param {Backend} backend @param {Notify} notify */
+async function confirmHostStop(backend, notify) {
+  const target = backend.desktopOwner?.target;
   const answer = await notify({
     type: "warning",
-    message: nativeText(isUpdate ? "host.switchQuestion" : "host.stopQuestion"),
-    detail,
-    buttons: [
-      nativeText(isUpdate ? "host.keepRunning" : "host.keepRunningAndReturn"),
-      nativeText(isUpdate ? "lifecycle.cancelAndUpdate" : "lifecycle.cancelAndStop"),
-    ],
+    message: nativeText("host.stopQuestion"),
+    detail: nativeText("host.stopImpact"),
+    buttons: [nativeText("host.keepRunningAndReturn"), nativeText("lifecycle.cancelAndStop")],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
   });
-  return answer.response === 1;
-}
-
-/**
- * @param {Backend} backend
- * @param {Notify} notify
- * @param {()=>void} [onStopping]
- * @param {{expectedTarget?:{home:string,hostId:string,generation:string},activity?:Activity|null,mode?:'stop'|'update'}} [options]
- */
-async function confirmHostStop(backend, notify, onStopping = () => {}, options = {}) {
-  const target = options.expectedTarget ?? backend.desktopOwner?.target;
-  if (!(await askHostStop(notify, options))) return { canceled: true };
-  return stopHost(backend, onStopping, target);
+  if (answer.response !== 1) return { canceled: true };
+  return stopHost(backend, () => {}, target);
 }
 /** @param {Backend} backend @param {()=>void} onStopping @param {{home:string,hostId:string,generation:string}} [expectedTarget] */
 async function stopHost(backend, onStopping, expectedTarget) {
@@ -97,4 +79,4 @@ async function confirmHostQuit(backend, notify, onStopping = () => {}) {
   return stopHost(backend, onStopping, target);
 }
 
-module.exports = { askHostStop, hostActivityLabel, confirmHostQuit, confirmHostStop };
+module.exports = { hostActivityLabel, confirmHostQuit, confirmHostStop };

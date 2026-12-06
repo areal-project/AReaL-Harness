@@ -463,46 +463,8 @@ try {
   await launch(restarted);
   await choose(restarted, workspace);
   await quit(restarted);
-  await until(
-    () => restarted.app.evaluate(() => globalThis.__quitDialogs.length === 1),
-    "idle quit confirmation",
-  );
-  assert.equal(restarted.process.exitCode, null, "Canceling idle quit preserves the application");
-  await callWorkbenchCommand(restarted.page, "providers", { operation: "list" });
-  await restarted.app.evaluate(() => {
-    globalThis.__quitConfirm = true;
-  });
-  await quit(restarted);
   await gone(restarted);
-  checks.push(
-    "idle application quit asks for confirmation; cancel preserves the application and approval completes physical cleanup",
-  );
-  const stopped = await fixture(scratch, config, "stopped");
-  entries.push(stopped);
-  await launch(stopped);
-  await until(async () => {
-    const status = await stopped.page.evaluate(() =>
-      globalThis[Symbol.for("areal.host.read")].call("serviceStatus", {}),
-    );
-    return status.canStop;
-  }, "backend is idle before the explicit stop");
-  const stopResult = await stopped.page.evaluate(() =>
-    window.arealDesktop.hostLifecycle({ operation: "stop" }),
-  );
-  assert.equal(stopResult.ok, true, JSON.stringify(stopResult));
-  assert.equal(stopResult.value.stopped, true, JSON.stringify(stopResult));
-  await quit(stopped);
-  await until(
-    () => stopped.app.evaluate(() => globalThis.__quitDialogs.length === 1),
-    "quit confirms with the backend already stopped",
-  );
-  assert.equal(stopped.process.exitCode, null, "Canceling local-only quit preserves the window");
-  await stopped.app.evaluate(() => {
-    globalThis.__quitConfirm = true;
-  });
-  await quit(stopped);
-  await gone(stopped);
-  checks.push("quit still confirms and supports cancellation after the owned backend has stopped");
+  checks.push("idle application quit stops the owned generation without a prompt");
   const scheduled = await fixture(scratch, config, "scheduled");
   entries.push(scheduled);
   await launch(scheduled);
@@ -541,24 +503,8 @@ try {
     schedule: { at: Math.floor(Date.now() / 1000) + 3600, timeZone: "UTC" },
   });
   await quit(scheduled);
-  await until(
-    () => scheduled.app.evaluate(() => globalThis.__quitDialogs.length > 0),
-    "scheduled service quit impact",
-  );
-  const scheduleDialog = await scheduled.app.evaluate(() => globalThis.__quitDialogs.at(-1));
-  assert.equal(
-    scheduleDialog.detail,
-    "正在运行的对话和任务将中断。应用关闭期间，定时任务不会运行，手机连接也将断开。",
-  );
-  assert.equal(scheduled.process.exitCode, null);
-  await scheduled.app.evaluate(() => {
-    globalThis.__quitConfirm = true;
-  });
-  await quit(scheduled);
   await gone(scheduled);
-  checks.push(
-    "idle enabled schedules display quit impact and permit cancel; confirmation stops triggering without deleting definitions",
-  );
+  checks.push("idle future schedules permit quit and preserve their definitions");
 
   for (const signal of ["SIGTERM", "SIGKILL"])
     for (const target of ["Main", "Desktop"]) {

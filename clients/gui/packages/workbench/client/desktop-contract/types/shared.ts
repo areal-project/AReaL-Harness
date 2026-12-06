@@ -127,20 +127,13 @@ export type LifecycleViewTarget = { projectId: string; phase: string; message?: 
 
 export type LifecycleViewOperation = {
   requestId: string;
-  kind: LifecycleKind | "stopHost" | "originalRequest";
+  kind: LifecycleKind | "stopHost";
   phase: string;
   targets: LifecycleViewTarget[];
   threadId?: string;
   turnId?: string;
   desktopExit?: "notRequested" | "requested";
   message?: string;
-};
-
-export type RecoveryView = {
-  canRecover: boolean;
-  message: string;
-  requestId?: string;
-  projects: Array<{ projectId: string; root: string; state: string; message: string }>;
 };
 
 export type LifecycleProjection = {
@@ -150,10 +143,9 @@ export type LifecycleProjection = {
   message?: string;
   error?: string;
   requestId?: string;
-  kind?: LifecycleKind | "stopHost" | "originalRequest";
+  kind?: LifecycleKind | "stopHost";
   desktopExit?: "notRequested" | "requested";
   targets?: LifecycleViewTarget[];
-  recovery?: RecoveryView;
 };
 
 export type AgentProfile = {
@@ -271,13 +263,6 @@ export type DesktopSnapshot = {
   verifiedDesktopHost?: { hostId: string; generation: string };
   serviceSummary?: { state: "running" | "stopped" | "unknown"; busy: boolean };
   connection?: DesktopConnection;
-  backendUpdate?: {
-    state: "applying" | "pending" | "failed";
-    kind?: "busy" | "unresolved";
-    hostManaged?: boolean;
-    targetDigest?: string;
-    message?: string;
-  };
   lifecycle?: LifecycleProjection;
   [key: string]: unknown;
 };

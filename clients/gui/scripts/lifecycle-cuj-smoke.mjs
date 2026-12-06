@@ -231,10 +231,9 @@ async function runMainLifecycle() {
         const opts = args.at(-1) || {};
         let response = opts.cancelId ?? 0;
         if (globalThis.__cujDialogMode === "force-close") {
-          response = opts.message === "退出 AReaL Harness？" ? 0 : 1;
+          response = 1;
         } else if (globalThis.__cujDialogMode === "stop-and-quit") {
-          if (opts.message === "退出 AReaL Harness？") response = 1;
-          else if (opts.message === "停止所有项目的任务？") response = 1;
+          if (opts.type === "question" && opts.buttons?.length === 2) response = 1;
           else response = opts.cancelId ?? 0;
         } else if (globalThis.__cujDialogMode === "cancel") {
           response = opts.cancelId ?? 0;

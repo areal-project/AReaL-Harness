@@ -583,18 +583,6 @@ try {
         "fixture cleanup",
         20000,
       );
-      if (!rust) {
-        await app.evaluate(({ dialog }) => {
-          const old = dialog.showMessageBox;
-          dialog.showMessageBox = async (...args) =>
-            args.at(-1).message === "停止共享后台服务？" ? { response: 1 } : old(...args);
-        });
-        assert.equal(
-          (await page.evaluate(() => window.arealDesktop.hostLifecycle({ operation: "stop" })))
-            .value.stopped,
-          true,
-        );
-      }
     } catch (error) {
       errors.push(`cleanup: ${error.message}`);
     }
@@ -606,12 +594,6 @@ try {
     try {
       await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
       originalHost = { hostId: host.hostId, generation: host.generation };
-      if (app)
-        await app.evaluate(({ dialog }) => {
-          const old = dialog.showMessageBox;
-          dialog.showMessageBox = async (...args) =>
-            args.at(-1).message === "退出 AReaL Harness？" ? { response: 0 } : old(...args);
-        });
     } catch (error) {
       errors.push(`Host identity: ${error.message}`);
       passed = false;
@@ -629,10 +611,17 @@ try {
     const host = new HostClient();
     try {
       assert.ok(originalHost, "original Host identity was captured");
-      await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
-      assert.equal(host.hostId, originalHost.hostId);
-      assert.equal(host.generation, originalHost.generation);
-      const stop = await host.stop(randomUUID(), originalHost.generation, "cancel");
+      const pointer = JSON.parse(
+        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/stop.json"), "utf8"),
+      );
+      const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+      const stop = await readOfflineHostReceipt(binary, {
+        ...originalHost,
+        home: env.AREAL_HARNESS_SERVICE_HOME,
+        kind: "stopHost",
+        strategy: "cancel",
+        requestId: pointer.requestId,
+      });
       await writeFile(join(scratch, "rust-final-stop.json"), JSON.stringify(stop, null, 2));
       assert.equal(stop.state, "completed");
       assert.equal(stop.hostId, originalHost.hostId);

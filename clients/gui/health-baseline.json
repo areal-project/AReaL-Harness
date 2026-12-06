@@ -6,7 +6,6 @@
     "ipcAdded": [
       "command bugReport",
       "command hostInstallation",
-      "command hostUpdate",
       "command recovery",
       "operation projectless.scratch"
     ]
@@ -183,11 +182,11 @@
     "app/src/core/preview/tool-contract.cjs": 0,
     "app/src/core/preview/urls.cjs": 23,
     "app/src/core/proxy-relay.cjs": 97,
+    "app/src/core/service-control.cjs": 0,
     "app/src/core/service-client.cjs": 1575,
     "app/src/core/service-command-compatibility.cjs": 47,
     "app/src/core/service-config.cjs": 85,
     "app/src/core/service-connection.cjs": 0,
-    "app/src/core/service-control.cjs": 676,
     "app/src/core/shared-browser-profile.cjs": 186,
     "app/src/core/snapshots/ActiveWindow.ts": 117,
     "app/src/core/snapshots/DesktopSnapShots.ts": 416,

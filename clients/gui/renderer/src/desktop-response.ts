@@ -62,15 +62,6 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
   serviceSummary: z
     .object({ state: z.enum(["running", "stopped", "unknown"]), busy: z.boolean() })
     .optional(),
-  backendUpdate: z
-    .object({
-      state: z.enum(["applying", "pending", "failed"]),
-      kind: z.enum(["busy", "unresolved"]).optional(),
-      hostManaged: z.boolean().optional(),
-      targetDigest: z.string().optional(),
-      message: z.string().optional(),
-    })
-    .optional(),
   lifecycle: z
     .object({
       supported: z.boolean(),
@@ -82,21 +73,6 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
       kind: z.string().optional(),
       desktopExit: z.string().optional(),
       targets: z.array(target).optional(),
-      recovery: z
-        .object({
-          canRecover: z.boolean(),
-          message: z.string(),
-          requestId: z.string().optional(),
-          projects: z.array(
-            z.object({
-              projectId: z.string(),
-              root: z.string(),
-              state: z.string(),
-              message: z.string(),
-            }),
-          ),
-        })
-        .optional(),
     })
     .optional(),
   library: fields.optional(),

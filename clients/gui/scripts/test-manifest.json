@@ -247,7 +247,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle", "desktop", "remote"],
     "requires": ["electron", "core-binary", "gui-build", "git", "python3"],
-    "notes": "Isolated shared Host quit and reconnect. Remote identity recovery is opt-in and requires authorization for test Keychain writes on macOS."
+    "notes": "Desktop-owned Host quit and reconnect with obsolete upgrade files on disk. Remote identity recovery is opt-in and requires authorization for test Keychain writes on macOS."
   },
   {
     "script": "test:stop-reopen",
@@ -255,7 +255,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle", "desktop"],
     "requires": ["electron", "core-binary", "gui-build", "git", "python3"],
-    "notes": "Isolated real GUI startup, explicit Host stop, GUI exit and reopen through both the settings switch and application menu."
+    "notes": "Isolated real GUI startup, application menu quit, original Host exit and reopen with a new Host generation."
   },
   {
     "script": "test:crash-recovery",

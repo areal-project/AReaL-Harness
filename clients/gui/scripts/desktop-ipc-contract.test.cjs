@@ -206,7 +206,6 @@ test("retired lifecycle actions cannot be dispatched by generic IPC", () => {
     recoverResources: {},
     stopService: {},
     hostInstallation: { operation: "status" },
-    hostUpdate: { operation: "check" },
     serviceLifecycle: { operation: "check" },
   }))
     assert.throws(() => readCommandInvocation(name, request, { serviceOnly: false }), {

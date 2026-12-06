@@ -14,7 +14,6 @@ const { WorkspaceNetworkPolicy } = require("./browser-network.cjs");
 const { SharedBrowserProfile } = require("./shared-browser-profile.cjs");
 const { isProvablyUnrelatedPsLine } = require("../update/package-users.cjs");
 const { createUpdater } = require("../update/controller.cjs");
-const { SharedCoreBackend } = require("./service-client.cjs");
 const { BugReports } = require("./bug-reports.cjs");
 /** @type {typeof import("./window-controller.js")} */
 const { createWindowController } = require("./generated/window-controller.cjs");
@@ -232,70 +231,6 @@ test("package-users re-queries unparseable ps lines for stat and canonical path 
     false,
   );
   assert.equal(await isProvablyUnrelatedPsLine("??? unparseable line ???", bundle), false);
-});
-
-test("corrupt service-control.json (including {}) blocks init, submitHostStop, and persistReferences without overwriting bytes", async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "areal-control-corrupt-"));
-  try {
-    const userData = path.join(dir, "userData");
-    const home = path.join(dir, "coreHome");
-    await fs.mkdir(userData, { recursive: true });
-    await fs.mkdir(home, { recursive: true });
-    const controlPath = path.join(userData, "service-control.json");
-    await fs.writeFile(controlPath, "{}", { mode: 0o600 });
-
-    const backend = new SharedCoreBackend({
-      app: /** @type {any} */ ({ getPath: () => userData, getVersion: () => "0.1.20" }),
-      home,
-      hostHome: path.join(dir, "hostHome"),
-      onChange: () => {},
-    });
-    const read = await backend.readControl();
-    assert.equal(read?.corruptControl, true);
-
-    await backend.init({ automatic: true });
-    assert.equal(backend.connectionState.state, "unavailable");
-    assert.equal(await fs.readFile(controlPath, "utf8"), "{}");
-
-    await assert.rejects(
-      () => backend.submitHostStop("ifIdle"),
-      (err) => Boolean(err && /** @type {any} */ (err).code === "CONTROL_CORRUPT"),
-    );
-    await assert.rejects(
-      () => backend.persistReferences(),
-      (err) => Boolean(err && /** @type {any} */ (err).code === "CONTROL_CORRUPT"),
-    );
-    assert.equal(await fs.readFile(controlPath, "utf8"), "{}");
-
-    // 仅含 {"home":"/other"} 缺少合法结构的记录也必须判为损坏而非 foreignControl。
-    await fs.writeFile(controlPath, JSON.stringify({ home: "/var/other-home" }));
-    assert.equal((await backend.readControl())?.corruptControl, true);
-
-    // 合法的他目录记录必须被识别为 foreignControl，且带引用的 persistReferences 不得覆盖原文件。
-    const validForeign = JSON.stringify({
-      version: 4,
-      home: "/var/other-home",
-      stoppedByUser: true,
-      references: [],
-    });
-    await fs.writeFile(controlPath, validForeign);
-    assert.equal((await backend.readControl())?.foreignControl, true);
-    backend.hostReferences.set("11111111-1111-4111-8111-111111111111", {
-      kind: "stopHost",
-      requestId: "11111111-1111-4111-8111-111111111111",
-      home,
-      hostId: "host-1",
-      generation: "gen-1",
-      strategy: "ifIdle",
-    });
-    await assert.rejects(
-      () => backend.persistReferences(),
-      (err) => Boolean(err && /** @type {any} */ (err).code === "CONTROL_FOREIGN"),
-    );
-    assert.equal(await fs.readFile(controlPath, "utf8"), validForeign);
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
 });
 
 test("SharedBrowserProfile token-scoped host registration prevents slow old close from unregistering reopened host", () => {

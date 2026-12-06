@@ -122,20 +122,7 @@ export interface Snapshot {
     prerequisite?: HostPrerequisite;
   };
   serviceSummary?: { state: "running" | "stopped" | "unknown"; busy: boolean };
-  backendUpdate?: {
-    state: "applying" | "pending" | "failed";
-    kind?: "busy" | "unresolved";
-    hostManaged?: boolean;
-    targetDigest?: string;
-    message?: string;
-  };
   lifecycle?: {
-    recovery?: {
-      canRecover: boolean;
-      message: string;
-      requestId?: string;
-      projects: { projectId: string; root: string; state: string; message: string }[];
-    };
     supported: boolean;
     phase?: string;
     message?: string;

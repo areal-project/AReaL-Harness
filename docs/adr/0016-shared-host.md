@@ -4,6 +4,8 @@
 
 状态为已接受的目标设计，实施中。本文取代 [ADR 0008](0008-remote-host-ownership.md) 的生命周期所有权叙述。当前 GUI-owned 后台受应用生命期管道约束，关闭窗口与退出应用的保证不同，独立进程本身不保证 ⌘Q 后存活。
 
+Electron Main 持有其启动的 Host 的生命周期。关闭最后一个窗口时，同一 Host 和 Remote 连接继续工作。退出应用会停止这一代 Host 并断开 Remote。重新启动会创建新的 Host 代际并恢复已保存的设备授权。
+
 每 OS 用户由一个 Rust Host 持有项目服务监督链顶端。CLI、TUI、GUI、Web 与手机都是客户端；Core 保留 Thread、Turn、Task 与执行收据权威。采用单一 owner，避免 GUI 托管和后台托管转换产生两套生命周期。Electron 仍拥有原生窗口与桌面专属工具，Host 不依赖 GUI 模块。
 
 旧无 owner 服务无法在启动后继承未传入的 EOF 管道，因此采用受控重启。活跃旧服务保持 `legacyPending`；空闲或显式取消排空后，以既有停止回执、清理证明与锁释放核验，再启动新 Host-owned generation。修改登记不能宣称接管。

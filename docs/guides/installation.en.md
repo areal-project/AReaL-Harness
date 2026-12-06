@@ -137,7 +137,7 @@ brew install --cask areal-project/tap/areal-harness@beta
 
 The GUI bundles a background program of the same version and updates itself, so `brew upgrade` skips it by default. It receives formal releases only; turn on "Get beta versions" under Settings > General > App updates > Advanced to receive betas, and the background updates with it. Turning it off never downgrades: the app stays on its version until a formal release catches up. Installs from `areal-harness@beta` also need this switch turned on to keep receiving betas.
 
-After installation, App updates shows whether the new version will take over automatically when tasks finish. Choose **Switch now** for a manual switch. If work is active, the confirmation defaults to **Keep running**. Open Advanced diagnostics to review an unresolved switch.
+Use Check for updates in Settings → General, then Restart to update when the download is ready. Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.
 
 ## Installing from source
 

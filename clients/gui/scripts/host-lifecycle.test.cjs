@@ -8,7 +8,6 @@ const { mkdir, realpath, writeFile, readFile, chmod } = require("node:fs/promise
 const { trackedMkdtemp } = require("./support/host-cleanup.cjs");
 const { join } = require("node:path");
 const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
-const { readReferences } = require("../app/src/core/service-control.cjs");
 const { readHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
 const { validateResponse } = require("@areal/workbench/desktop-contract/desktop-control");
 const { isLifecycleProjection } = require("@areal/workbench/desktop-contract/shared");
@@ -219,92 +218,29 @@ for (const failure of [
   });
 }
 
-for (const action of ["prepare", "apply"]) {
-  test(`Host update ${action} settles its original wrapped receipt after reconnect`, async (t) => {
-    const f = await fixture(t, ["updates"]);
-    const requestId = randomUUID();
-    let original;
-    f.setHandler(async (request, socket) => {
-      if (request.method === "host.update") {
-        const control = JSON.parse(await readFile(f.backend.controlPath, "utf8"));
-        assert.equal(control.hostUpdate.requestId, requestId);
-        original = {
-          version: 1,
-          requestId,
-          hostId: f.hostId,
-          generation: f.generation,
-          action,
-          targetVersion: "0.1.9",
-          state: action === "prepare" ? "prepared" : "completed",
-          evidence: { target: "/private/target" },
-        };
-        socket.destroy();
-        return;
-      }
-      if (request.method === "host.operation") {
-        assert.equal(request.params.requestId, requestId);
-        return { operation: original };
-      }
-      assert.equal(request.method, "host.updateStatus");
-      return {
-        restartPending: action === "prepare",
-        targetVersion: "0.1.9",
-        prepareRequestId: requestId,
-        operation: original,
-      };
-    });
-    await assert.rejects(
-      f.backend.hostUpdate({ operation: action, requestId, targetVersion: "0.1.9" }),
-    );
-    await f.setGeneration(randomUUID());
-    const restarted = new SharedCoreBackend({
-      app: { getPath: () => f.profile },
-      home: f.home,
-      hostHome: f.hostHome,
-    });
-    const status = await restarted.hostUpdate({ operation: "check" });
-    assert.equal(status.operation.requestId, requestId);
-    assert.equal(status.operation.generation, f.generation);
-    assert.equal(status.operation.state, action === "prepare" ? "prepared" : "completed");
-    assert.equal("evidence" in status.operation, false);
-    assert.equal(restarted.hostUpdateReference, null);
-    assert.equal(f.calls.filter((call) => call.method === "host.update").length, 1);
-  });
-}
-test("Host update null lookup preserves UNKNOWN and blocks a new mutation without replay", async (t) => {
-  const f = await fixture(t, ["updates"]);
-  const requestId = randomUUID();
-  f.setHandler(async (request, socket) => {
-    if (request.method === "host.update") {
-      socket.destroy();
-      return;
-    }
-    assert.equal(request.method, "host.operation");
-    assert.equal(request.params.requestId, requestId);
-    return { operation: null };
-  });
-  await assert.rejects(
-    f.backend.hostUpdate({ operation: "prepare", requestId, targetVersion: "0.1.9" }),
-  );
-  const restarted = new SharedCoreBackend({
-    app: { getPath: () => f.profile },
+test("Desktop startup ignores an old stayStopped profile and interrupted upgrade files", async (t) => {
+  const f = await fixture(t);
+  const control = join(f.profile, "service-control.json");
+  const stop = JSON.stringify({
+    version: 4,
     home: f.home,
-    hostHome: f.hostHome,
+    stoppedByUser: true,
+    references: [],
+    afterExit: "stayStopped",
   });
-  const status = await restarted.hostUpdate({ operation: "check" });
-  assert.equal(status.operation.state, "admissionUnknown");
-  assert.equal(status.operation.requestId, requestId);
-  await assert.rejects(
-    restarted.hostUpdate({ operation: "prepare", requestId: randomUUID(), targetVersion: "0.1.9" }),
-    /原升级请求结果待核查/,
-  );
-  assert.equal(
-    JSON.parse(await readFile(restarted.controlPath, "utf8")).hostUpdate.requestId,
-    requestId,
-  );
-  assert.equal(f.calls.filter((call) => call.method === "host.update").length, 1);
+  await writeFile(control, stop, { mode: 0o600 });
+  await writeFile(join(f.hostHome, "host/desktop-upgrade.json"), "{", { mode: 0o600 });
+  let starts = 0;
+  f.backend.initialize = async () => {
+    starts++;
+    f.backend.status.connected = true;
+  };
+  await f.backend.init();
+  assert.equal(starts, 1);
+  assert.equal(f.backend.status.connected, true);
+  assert.equal(await readFile(control, "utf8"), stop);
 });
-test("Host activity is passive and whole-Host stop is durable before one dispatch", async (t) => {
+test("Host activity is passive and whole-Host stop is bound to one dispatch", async (t) => {
   const f = await fixture(t);
   const activity = {
     complete: true,
@@ -326,12 +262,6 @@ test("Host activity is passive and whole-Host stop is durable before one dispatc
     if (request.method === "host.operation")
       return { operation: f.receipt(request.params.requestId) };
     assert.equal(request.method, "host.stop");
-    const control = JSON.parse(await readFile(f.backend.controlPath, "utf8"));
-    assert.equal(control.version, 3);
-    assert.equal(control.references[0].kind, "stopHost");
-    assert.equal(control.references[0].requestId, request.params.requestId);
-    assert.equal(control.references[0].home, f.hostHome);
-    assert.equal(control.references[0].generation, f.generation);
     return f.receipt(request.params.requestId);
   });
   let closed = false;
@@ -343,7 +273,9 @@ test("Host activity is passive and whole-Host stop is durable before one dispatc
   const result = await f.backend.requestHostStop({ strategy: "cancel" });
   assert.equal(result.stopped, true);
   assert.equal(result.operation.kind, "stopHost");
-  assert.doesNotThrow(() => validateResponse("stopService", {}, result));
+  assert.doesNotThrow(() =>
+    validateResponse("serviceLifecycle", { operation: "quitInterface" }, result),
+  );
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
   assert.equal(f.backend.guiTerminals.size, 0);
   assert.equal(f.backend.terminalConnections.closed, true);
@@ -360,7 +292,7 @@ test("Host activity is passive and whole-Host stop is durable before one dispatc
   assert.equal(f.backend.snapshot().connection.state, "ready");
   assert.equal(f.backend.hostReferences.size, 0);
 });
-test("lost stop response and reopened Main only query the durable original ID", async (t) => {
+test("lost stop response is reconciled by original ID during quit", async (t) => {
   const f = await fixture(t);
   let stopped;
   f.setHandler(async (request, socket) => {
@@ -376,98 +308,14 @@ test("lost stop response and reopened Main only query the durable original ID", 
   const first = await f.backend.requestHostStop({ strategy: "cancel" });
   assert.equal(first.stopped, false);
   assert.equal(first.operation.phase, "admissionUnconfirmed");
-  const reopened = new SharedCoreBackend({
-    app: { getPath: () => f.profile },
-    home: f.home,
-    hostHome: f.hostHome,
-  });
-  reopened.attach = async () => {
-    throw new Error("pending Host read must not attach");
-  };
-  await reopened.checkLifecycle();
-  assert.equal(reopened.connectionState.recovery, "check");
-  assert.equal(reopened.canReconnect(), false);
-  const again = await reopened.requestHostStop({ strategy: "cancel" });
+  assert.equal(f.backend.canReconnect(), false);
+  const again = await f.backend.requestHostStop({ strategy: "cancel" });
   assert.equal(again.operation.requestId, stopped);
   assert.equal(again.stopped, false);
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
-  await assert.rejects(reopened.completeApplicationQuit(), { code: "LIFECYCLE_INCOMPLETE" });
-  assert.equal(
-    JSON.parse(await readFile(reopened.controlPath, "utf8")).references[0].requestId,
-    stopped,
-  );
   f.operations.set(stopped, f.receipt(stopped));
-  await reopened.checkLifecycle();
-  assert.equal(reopened.hostReceipts.get(stopped).state, "completed");
-  assert.equal(reopened.connectionState.recovery, "reconnect");
-  let starts = 0;
-  reopened.initialize = async () => {
-    starts++;
-  };
-  assert.deepEqual(await reopened.recoverBackend(), {
-    recovered: true,
-  });
-  assert.equal(starts, 1);
-});
-test("missing original receipt stays UNKNOWN and preserves project references", async (t) => {
-  const f = await fixture(t),
-    requestId = randomUUID();
-  const original = {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
-  };
-  const desktop = {
-    kind: "stopProject",
-    requestId: randomUUID(),
-    desktopGeneration: randomUUID(),
-    mode: "cancel",
-    targets: [],
-    desktop: { pid: process.pid, identity: "old-desktop" },
-  };
-  f.backend.lifecycleReferences.set(desktop.requestId, desktop);
-  f.backend.hostReferences.set(requestId, original);
-  await f.backend.persistReferences();
-  const value = readReferences(
-    JSON.parse(await readFile(f.backend.controlPath, "utf8")).references,
-  );
-  assert.equal(value.length, 2);
-  const result = await f.backend.requestHostStop({ strategy: "cancel" });
-  assert.equal(result.stopped, false);
-  assert.equal(result.operation.requestId, requestId);
-  await assert.rejects(f.backend.completeApplicationQuit(), { code: "LIFECYCLE_INCOMPLETE" });
-  assert.equal(
-    readReferences(JSON.parse(await readFile(f.backend.controlPath, "utf8")).references).length,
-    2,
-  );
-  assert.equal(
-    f.calls.some((request) => request.method === "host.stop"),
-    false,
-  );
-  await assert.rejects(f.backend.requestHostStop({ strategy: "ifIdle", requestId }), {
-    code: "LIFECYCLE_REQUEST_CONFLICT",
-  });
-});
-test("an unidentified Desktop stop stays unchanged during startup and recovery", async (t) => {
-  const f = await fixture(t);
-  const original = JSON.stringify({
-    state: "unconfirmed",
-    home: f.backend.home,
-    legacyRecovery: { phase: "retiring" },
-  });
-  await writeFile(f.backend.controlPath, original);
-  f.backend.initialize = async () => assert.fail("Must not start a replacement backend");
-  await f.backend.init();
-  const lifecycle = await f.backend.checkLifecycle();
-  assert.equal(lifecycle.phase, "admissionUnconfirmed");
-  assert.equal(lifecycle.recovery.canRecover, false);
-  await assert.rejects(f.backend.recoverBackend(), { code: "CONTROL_CORRUPT" });
-  await assert.rejects(f.backend.persistReferences(), { code: "CONTROL_CORRUPT" });
-  assert.equal(await readFile(f.backend.controlPath, "utf8"), original);
-  assert.deepEqual(f.calls, []);
+  await f.backend.checkLifecycle();
+  assert.equal(f.backend.hostReceipts.get(stopped).state, "completed");
 });
 test("Host stop receipt requires original identities and completed child proof", () => {
   const reference = {
@@ -647,7 +495,6 @@ test("automatic initialization checks completed stop without starting Host; expl
   };
   f.operations.set(requestId, f.receipt(requestId));
   f.backend.hostReferences.set(requestId, reference);
-  await f.backend.persistReferences();
   let starts = 0;
   f.backend.initialize = async () => {
     starts++;
@@ -699,7 +546,6 @@ test("blocked automatic startup checks an unproven refusal until the original re
     generation: f.generation,
     strategy: "cancel",
   });
-  await f.backend.persistReferences();
   let starts = 0;
   f.backend.initialize = async () => {
     starts++;
@@ -709,9 +555,7 @@ test("blocked automatic startup checks an unproven refusal until the original re
   assert.equal(f.backend.connectionState.recovery, "check");
   assert.equal(f.backend.hostReferences.has(requestId), true);
   f.operations.set(requestId, { ...f.receipt(requestId, "blocked"), preparationInterrupted: true });
-  assert.deepEqual(await f.backend.recoverBackend(), {
-    recovered: true,
-  });
+  await f.backend.init();
   assert.equal(starts, 1);
 });
 test("unverifiable successor discovery does not report the original completion as a fresh stop", async (t) => {
@@ -749,16 +593,12 @@ test("failed explicit reconnect keeps the original Host reference durable", asyn
     generation: f.generation,
     strategy: "cancel",
   });
-  await f.backend.persistReferences();
   f.backend.initialize = async () => {
     throw new Error("explicit reconnect failed");
   };
   await assert.rejects(f.backend.init(), /explicit reconnect failed/);
   assert.equal(f.backend.hostReferences.has(requestId), true);
-  assert.equal(
-    JSON.parse(await readFile(f.backend.controlPath, "utf8")).references[0].requestId,
-    requestId,
-  );
+  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
 });
 test("missing Core executable preserves the original explicit Host recovery intent", async (t) => {
   const f = await fixture(t);
@@ -772,7 +612,6 @@ test("missing Core executable preserves the original explicit Host recovery inte
     generation: f.generation,
     strategy: "cancel",
   });
-  await f.backend.persistReferences();
   let reconnects = 0;
   f.backend.connectNativeBrowser = async () => {
     reconnects++;
@@ -780,16 +619,10 @@ test("missing Core executable preserves the original explicit Host recovery inte
   await assert.rejects(f.backend.init(), /Host 后台启动配置不完整/);
   assert.equal(reconnects, 0);
   assert.equal(f.backend.hostReferences.has(requestId), true);
-  assert.equal(
-    JSON.parse(await readFile(f.backend.controlPath, "utf8")).references[0].requestId,
-    requestId,
-  );
+  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
   await assert.rejects(f.backend.initialize(), /Host 后台启动配置不完整/);
   assert.equal(f.backend.hostReferences.has(requestId), true);
-  assert.equal(
-    JSON.parse(await readFile(f.backend.controlPath, "utf8")).references[0].requestId,
-    requestId,
-  );
+  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
   assert.equal(reconnects, 0);
 });
 test("explicit reconnect rejects a simultaneous new stop before any dispatch", async (t) => {
@@ -804,7 +637,6 @@ test("explicit reconnect rejects a simultaneous new stop before any dispatch", a
     generation: f.generation,
     strategy: "cancel",
   });
-  await f.backend.persistReferences();
   const entered = Promise.withResolvers(),
     release = Promise.withResolvers();
   f.backend.initialize = async () => {
@@ -820,10 +652,7 @@ test("explicit reconnect rejects a simultaneous new stop before any dispatch", a
     f.calls.some((request) => request.method === "host.stop"),
     false,
   );
-  assert.equal(
-    JSON.parse(await readFile(f.backend.controlPath, "utf8")).references[0].requestId,
-    requestId,
-  );
+  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
   release.resolve();
   await connecting;
 });
@@ -855,10 +684,7 @@ test("an in-flight stop rejects reconnect and keeps the new UNKNOWN reference du
   const result = await stopping;
   assert.equal(result.stopped, false);
   assert.equal(f.backend.hostReferences.has(requestId), true);
-  assert.equal(
-    JSON.parse(await readFile(f.backend.controlPath, "utf8")).references[0].requestId,
-    requestId,
-  );
+  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
   await f.backend.init();
   assert.equal(starts, 0);
   assert.equal(f.backend.hostReferences.has(requestId), true);
@@ -878,7 +704,6 @@ test("automatic initialization resumes after a definitively refused Host stop", 
   };
   f.operations.set(requestId, { ...f.receipt(requestId, "blocked"), preparationInterrupted: true });
   f.backend.hostReferences.set(requestId, reference);
-  await f.backend.persistReferences();
   let starts = 0;
   f.backend.initialize = async () => {
     starts++;
@@ -1341,61 +1166,6 @@ test("a native Core rejection keeps its original ID and no-mutation outcome", as
   );
 });
 
-for (const replaced of [false, true])
-  test(`native lifecycle recovery reads the original Host receipt (replacement=${replaced})`, async (t) => {
-    const f = await fixture(t);
-    const requestId = randomUUID(),
-      desktopGeneration = randomUUID();
-    const reference = {
-      requestId,
-      desktopGeneration,
-      kind: "stopProject",
-      mode: "cancel",
-      desktop: { pid: process.pid, identity: "original-desktop" },
-      targets: [
-        { projectId: "project", serviceId: "original-core", generation: "original-generation" },
-      ],
-    };
-    const receipt = {
-      version: 1,
-      requestId,
-      desktopGeneration,
-      kind: "stopProject",
-      mode: "cancel",
-      phase: "completed",
-      desktopExit: "notRequested",
-      targets: [{ ...reference.targets[0], phase: "completed" }],
-    };
-    f.setHandler(async (frame) => {
-      if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-      assert.equal(frame.method, "desktop.core.call");
-      assert.equal(frame.params.call, "lifecycle.read");
-      assert.deepEqual(frame.params.params, {
-        sourceId: "source",
-        operation: "reconcile",
-        requestId,
-        desktopGeneration,
-      });
-      if (replaced) f.backend.nativeBrowserEpoch = {};
-      return receipt;
-    });
-    await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-    t.after(() => f.backend.closeNativeBrowser());
-    f.backend.status.connected = true;
-    f.backend.lifecycleReferences.set(requestId, reference);
-    if (replaced) {
-      await assert.rejects(
-        f.backend.readLifecycle(reference),
-        (error) => error.code === "RESYNC_REQUIRED",
-      );
-      assert.equal(f.backend.lifecycleReferences.get(requestId), reference);
-      assert.equal(f.backend.lifecycleReceipts.size, 0);
-    } else {
-      assert.deepEqual(await f.backend.readLifecycle(reference), receipt);
-      assert.equal(f.backend.lifecycleReferences.size, 0);
-    }
-  });
-
 test("resource settings use the native source without a Node connection", async (t) => {
   const f = await fixture(t);
   const request = { operation: "skills", scope: "user" };
@@ -1413,82 +1183,6 @@ test("resource settings use the native source without a Node connection", async 
   t.after(() => f.backend.closeNativeBrowser());
   f.backend.status.connected = true;
   assert.deepEqual(await f.backend.command("resources", request), response);
-});
-
-test("cold lifecycle recovery reads the original receipt without opening a workbench connection", async (t) => {
-  const f = await fixture(t);
-  f.backend.options.guiProfile = f.profile;
-  const requestId = randomUUID(),
-    desktopGeneration = randomUUID();
-  const reference = {
-    requestId,
-    desktopGeneration,
-    kind: "stopProject",
-    mode: "cancel",
-    desktop: { pid: process.pid, identity: "original-desktop" },
-    targets: [{ projectId: "project", serviceId: "core", generation: "original" }],
-  };
-  f.backend.lifecycleReferences.set(requestId, reference);
-  const receipt = {
-    version: 1,
-    requestId,
-    desktopGeneration,
-    kind: reference.kind,
-    mode: reference.mode,
-    phase: "admissionUnconfirmed",
-    desktopExit: "notRequested",
-    targets: [{ ...reference.targets[0], phase: "admissionUnconfirmed" }],
-  };
-  f.setHandler(async (frame) => {
-    assert.equal(frame.method, "lifecycle.read");
-    assert.deepEqual(frame.params, {
-      profile: f.profile,
-      requestId,
-      desktopGeneration,
-      operation: "reconcile",
-    });
-    return receipt;
-  });
-  assert.deepEqual(await f.backend.readLifecycle(reference), receipt);
-  assert.equal(f.backend.lifecycleReferences.get(requestId), reference);
-  assert.equal(f.calls.filter((frame) => frame.method === "lifecycle.read").length, 1);
-});
-
-test("offline original Desktop receipt preserves its bytes and UNKNOWN state", async (t) => {
-  const f = await fixture(t);
-  f.backend.options.guiProfile = f.profile;
-  f.backend.options.hostHome = join(f.root, "offline-host");
-  const requestId = randomUUID(),
-    desktopGeneration = randomUUID();
-  const reference = {
-    requestId,
-    desktopGeneration,
-    kind: "stopProject",
-    mode: "cancel",
-    desktop: { pid: process.pid, identity: "original-desktop" },
-    targets: [{ projectId: "project", serviceId: "core", generation: "original" }],
-  };
-  const receipt = {
-    version: 1,
-    requestId,
-    desktopGeneration,
-    kind: reference.kind,
-    mode: reference.mode,
-    phase: "admissionUnconfirmed",
-    desktopExit: "notRequested",
-    targets: [{ ...reference.targets[0], phase: "admissionUnconfirmed" }],
-  };
-  const directory = join(f.home, "lifecycle-operations");
-  await mkdir(directory, { mode: 0o700 });
-  const path = join(directory, requestId + ".json");
-  const bytes = JSON.stringify(receipt);
-  await writeFile(path, bytes, { mode: 0o600 });
-  assert.deepEqual(await f.backend.readLifecycle(reference), receipt);
-  await assert.rejects(f.backend.readLifecycle({ ...reference, desktopGeneration: randomUUID() }), {
-    code: "LIFECYCLE_RECEIPT_INVALID",
-  });
-  assert.equal(await readFile(path, "utf8"), bytes);
-  assert.deepEqual(f.calls, []);
 });
 
 test("Skill Creator preparation uses native Host without a Node connection", async (t) => {
@@ -1908,8 +1602,7 @@ test("native recovery stops through the original Host receipt without Node lifec
   const result = await confirmHostStop(f.backend, async () => ({ response: 1 }));
   assert.equal(result.stopped, true);
   assert.equal(result.operation.kind, "stopHost");
-  const saved = readReferences((await f.backend.readControl()).references);
-  assert.equal(saved[0].requestId, result.operation.requestId);
+  assert.ok(f.backend.hostReferences.has(result.operation.requestId));
   assert.equal(f.backend.status.connected, false);
   assert.equal(f.backend.nativeBrowserEpoch, undefined);
 });
@@ -2037,29 +1730,22 @@ test("Host startup failure never falls back to a Main writer", async (t) => {
 });
 
 for (const fails of [false, true]) {
-  test(`concurrent initialization shares control read and ${fails ? "failure" : "connection"}`, async (t) => {
+  test(`concurrent initialization shares one ${fails ? "failure" : "connection"}`, async (t) => {
     const f = await fixture(t);
     let release,
-      reads = 0,
       starts = 0;
     const gate = new Promise((resolve) => {
       release = resolve;
     });
-    f.backend.readControl = async () => {
-      reads++;
-      await gate;
-      return null;
-    };
     const failure = new Error("fixture initialization failure");
     f.backend.initialize = async () => {
       starts++;
-
+      await gate;
       if (fails) throw failure;
     };
     const pending = Promise.allSettled(Array.from({ length: 8 }, () => f.backend.init()));
     release();
     const results = await pending;
-    assert.equal(reads, 1, "the shared attempt must cover asynchronous control-file reads");
     assert.equal(starts, 1, "concurrent callers must not replace each other's connection");
     assert.equal(f.backend.connecting, null);
     assert.equal(f.backend.initializing, false);
@@ -2079,25 +1765,6 @@ for (const fails of [false, true]) {
     }
   });
 }
-
-test("disposal during control read prevents initialization", async (t) => {
-  const f = await fixture(t);
-  let release,
-    starts = 0;
-  f.backend.readControl = () =>
-    new Promise((resolve) => {
-      release = resolve;
-    });
-  f.backend.initialize = async () => {
-    starts++;
-  };
-  const pending = assert.rejects(f.backend.init(), /GUI 连接已关闭/);
-  f.backend.disposed = true;
-  release(null);
-  await pending;
-  assert.equal(starts, 0);
-  assert.equal(f.backend.connecting, null);
-});
 
 test("default desktop profile identity follows the bundled deployment", (t) => {
   const { serviceOptions } = require("../app/src/core/service-config.cjs");
@@ -2194,200 +1861,6 @@ test("synchronous pre-admission host.stop refusal cleans up only the refused ref
     (error) => error?.code === "admissionUnknown",
   );
   assert.equal(f.backend.hostReferences.has(refused), false);
-  const control = await f.backend.readControl();
-  const stored = control ? readReferences(control) : [];
-  assert.equal(
-    stored.some((item) => item.requestId === refused),
-    false,
-  );
-});
-
-test("classifyRecoveryState and lifecycleProjection maintain strict precedence across the full state matrix", () => {
-  const {
-    classifyRecoveryState,
-    lifecycleProjection,
-  } = require("../app/src/core/service-control.cjs");
-  const handoff = { requestId: "handoff-req-1", hostId: "host-1", generation: "gen-1" };
-  const hostRef = {
-    requestId: "host-stop-1",
-    kind: "stopHost",
-    hostId: "host-1",
-    generation: "gen-1",
-    strategy: "cancel",
-  };
-  const lifecycleRef = {
-    requestId: "desktop-stop-1",
-    kind: "originalRequest",
-    mode: "cancel",
-    targets: [],
-  };
-
-  let cases = 0;
-  for (const blocked of [false, true]) {
-    for (const hostRefState of ["none", "unconfirmed", "settled"]) {
-      for (const hasPendingLifecycle of [false, true]) {
-        for (const connected of [false, true]) {
-          for (const hasOfflineHandoff of [false, true]) {
-            cases++;
-            const ctx = {
-              controlIssue: blocked
-                ? Object.assign(new Error("旧停止记录缺少可核查的操作身份"), {
-                    code: "LIFECYCLE_INCOMPLETE",
-                  })
-                : null,
-              status: { connected, lifecycle: { version: 2 } },
-              hostReferences:
-                hostRefState === "none" ? new Map() : new Map([[hostRef.requestId, hostRef]]),
-              hostReceipts:
-                hostRefState === "settled"
-                  ? new Map([
-                      [
-                        hostRef.requestId,
-                        {
-                          requestId: hostRef.requestId,
-                          hostId: hostRef.hostId,
-                          generation: hostRef.generation,
-                          strategy: "cancel",
-                          state: "completed",
-                          projects: [],
-                        },
-                      ],
-                    ])
-                  : new Map(),
-              hostRecoveryState: () => ({
-                recovery: hostRefState === "unconfirmed" ? "check" : "settled",
-              }),
-              lifecycleReferences: hasPendingLifecycle
-                ? new Map([[lifecycleRef.requestId, lifecycleRef]])
-                : new Map(),
-              lifecycleReceipts: new Map(),
-              offlineHandoff: hasOfflineHandoff ? handoff : null,
-              lifecycleError: null,
-            };
-
-            const expectedKind = blocked
-              ? "blockedControl"
-              : hostRefState === "unconfirmed"
-                ? "unconfirmedHostStop"
-                : hasPendingLifecycle
-                  ? "pendingLifecycle"
-                  : !connected && hasOfflineHandoff
-                    ? "offlineHandoff"
-                    : hostRefState === "settled"
-                      ? "settledHostStop"
-                      : "idle";
-
-            const actual = classifyRecoveryState.call(ctx);
-            assert.equal(
-              actual.kind,
-              expectedKind,
-              `matrix mismatch: blocked=${blocked} hostRef=${hostRefState} pending=${hasPendingLifecycle} connected=${connected} handoff=${hasOfflineHandoff}`,
-            );
-
-            const projection = lifecycleProjection.call(ctx);
-            if (expectedKind === "blockedControl") {
-              assert.equal(projection.recovery?.canRecover, false);
-            } else if (expectedKind === "offlineHandoff") {
-              assert.equal(projection.recovery?.canRecover, true);
-              assert.equal(projection.recovery?.requestId, handoff.requestId);
-            } else {
-              assert.equal(projection.recovery, undefined);
-            }
-          }
-        }
-      }
-    }
-  }
-  assert.equal(cases, 48);
-});
-
-// 固定来源样本只替换隔离目录与已退出的测试进程身份。
-function controlSample(kind, index = 1) {
-  return {
-    kind,
-    requestId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-    desktopGeneration: "00000000-0000-4000-8000-000000000010",
-    desktop: { pid: process.pid, identity: "original desktop" },
-    mode: "cancel",
-    targets: [
-      { projectId: `project-${index}`, serviceId: `service-${index}`, generation: "first" },
-    ],
-    ...(kind === "interruptTurn" ? { threadId: "thread", turnId: "turn" } : {}),
-  };
-}
-async function copyControlSample(f, value) {
-  const path = join(f.root, "source.json");
-  const bytes = typeof value === "string" ? value : JSON.stringify(value);
-  await writeFile(path, bytes, { mode: 0o600 });
-  await require("node:fs/promises").copyFile(path, f.backend.controlPath);
-  return bytes;
-}
-for (const version of [undefined, 1, 2, 3, 4]) {
-  test(`unsupported or duplicate control references block both reopens (${version})`, async (t) => {
-    const f = await fixture(t);
-    const ref = controlSample("stopProject");
-    const bytes = await copyControlSample(f, {
-      home: f.home,
-      version,
-      references: [ref, ref],
-      stoppedByUser: false,
-    });
-    for (let i = 0; i < 2; i++) {
-      const backend = new SharedCoreBackend({ ...f.backend.options, app: f.backend.app });
-      backend.initialize = async () => assert.fail("blocked control started Host");
-      await backend.init({ automatic: true });
-      await assert.rejects(backend.persistReferences(), { code: "CONTROL_CORRUPT" });
-      assert.equal(await readFile(backend.controlPath, "utf8"), bytes);
-    }
-  });
-}
-
-test("an imported original stop waits for matching generation, targets and exit evidence", async (t) => {
-  const f = await fixture(t);
-  const original = controlSample("stopDesktop");
-  original.desktop.pid = require("node:child_process").spawnSync(process.execPath, ["-e", ""]).pid;
-  const receipt = {
-    ...original,
-    version: 1,
-    targets: original.targets.map((target) => ({ ...target, phase: "completed" })),
-    phase: "acceptedPending",
-    desktopExit: "notRequested",
-  };
-  await copyControlSample(f, {
-    home: f.home,
-    version: 4,
-    stoppedByUser: false,
-    references: [
-      {
-        ...original,
-        kind: "originalRequest",
-        originalKind: "stopDesktop",
-        afterExit: "stayStopped",
-      },
-    ],
-  });
-  const dir = join(f.home, "lifecycle-operations");
-  await mkdir(dir);
-  const path = join(dir, original.requestId + ".json");
-  for (const evidence of [
-    receipt,
-    { ...receipt, desktopExit: "requested", desktopGeneration: randomUUID() },
-    { ...receipt, desktopExit: "requested", targets: [] },
-  ]) {
-    await writeFile(path, JSON.stringify(evidence), { mode: 0o600 });
-    const view = await f.backend.checkLifecycle();
-    assert.equal(view.requestId, original.requestId);
-    await assert.rejects(f.backend.requestHostStop({ strategy: "cancel" }), {
-      requestId: original.requestId,
-    });
-    assert.equal((await f.backend.readControl()).references.length, 1);
-  }
-  await writeFile(path, JSON.stringify({ ...receipt, desktopExit: "requested" }));
-  await f.backend.checkLifecycle();
-  const saved = await f.backend.readControl();
-  assert.equal(saved.stoppedByUser, true);
-  assert.deepEqual(saved.references, []);
-  assert.deepEqual(f.calls, []);
 });
 
 test("named shell handlers authorize the sender and import only the selected project archive once", async (t) => {
