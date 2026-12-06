@@ -20,7 +20,7 @@ make baseline-diff BASE=origin/codex/one-protocol-integration CMD='cargo test -p
 make baseline-diff BASE=... CMD='pnpm --dir clients/gui exec vp test run' PREPARE='make gui-install'
 ```
 
-Runs the same command on the base commit and the working tree and lists only cases whose status changed. Cases already red on the base are not regressions; only "passed on base, fails now" fails the command. The base worktree and build live under `target/baseline*` and can be deleted.
+The script runs the same command on the base commit and the working tree. It exits with 0 when the candidate passes or both runs reproduce the same failure, 1 for a confirmed regression, and 2 when both runs fail with unmatched diagnostics. Both raw logs are in `target/baseline/logs/`.
 
 ## Name consistency
 

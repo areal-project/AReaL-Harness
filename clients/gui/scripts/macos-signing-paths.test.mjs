@@ -458,3 +458,66 @@ Module.registerHooks({ load(url, context, next) {
     }
   },
 );
+
+test("replacement preflight compares the installed GUI and requested refs across cherry-picks", async (t) => {
+  const { checkPackageSources } = await import("./package-build.mjs");
+  const root = await mkdtemp(join(tmpdir(), "areal-package-sources-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  git("config", "user.name", "Package fixture");
+  git("config", "user.email", "fixture@example.org");
+  git("config", "commit.gpgsign", "false");
+  git("config", "core.hooksPath", "/dev/null");
+  const commit = async (name) => {
+    await writeFile(join(root, name), name);
+    git("add", name);
+    git("commit", "--quiet", "-m", name);
+    return git("rev-parse", "HEAD");
+  };
+  const base = await commit("base");
+  const installed = await commit("installed");
+  const feature = await commit("feature");
+  git("checkout", "--quiet", "-b", "candidate", base);
+  const first = await commit("independent");
+  const resourceDir = join(root, "installed.app/Contents/Resources");
+  await mkdir(join(resourceDir, "areal-core"), { recursive: true });
+  await writeFile(
+    join(resourceDir, "areal-core/manifest.json"),
+    JSON.stringify({ sourceRevision: first }),
+  );
+  const metadata = join(resourceDir, "desktop-build.json");
+  const identity = "a".repeat(64);
+  const source = { revision: installed, dirty: false };
+  await writeFile(metadata, JSON.stringify({ identity, source }));
+  const options = { root, installedApp: join(root, "installed.app"), requiredRefs: [feature] };
+  await assert.rejects(
+    checkPackageSources({ ...options, candidate: first }),
+    (error) => error.message.includes(installed) && error.message.includes(feature),
+  );
+  git("cherry-pick", installed, feature);
+  const final = git("rev-parse", "HEAD");
+  assert.notEqual(final, feature);
+  assert.deepEqual(await checkPackageSources({ ...options, candidate: final }), [
+    installed,
+    feature,
+  ]);
+  assert.deepEqual(await checkPackageSources({ root, candidate: final, requiredRefs: [base] }), [
+    base,
+  ]);
+  await writeFile(metadata, JSON.stringify({ identity }));
+  await assert.rejects(checkPackageSources({ ...options, candidate: final }), /installed-evidence/);
+  const evidence = join(root, "package-evidence.json");
+  const original = join(root, "original.app");
+  const originalResources = join(original, "Contents/Resources");
+  await mkdir(originalResources, { recursive: true });
+  await writeFile(evidence, JSON.stringify({ app: original, source }));
+  await writeFile(
+    join(originalResources, "desktop-build.json"),
+    JSON.stringify({ identity: "b".repeat(64) }),
+  );
+  const previous = { ...options, candidate: final, installedEvidence: evidence };
+  await assert.rejects(checkPackageSources(previous), /identity/);
+  await writeFile(join(originalResources, "desktop-build.json"), JSON.stringify({ identity }));
+  assert.deepEqual(await checkPackageSources(previous), [installed, feature]);
+});

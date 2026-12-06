@@ -1,3 +1,4 @@
+import { packagedJourneyIdentity } from "./verification-build.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
@@ -62,6 +63,11 @@ const binary = process.env.AREAL_GUI_EXECUTABLE
   ? resolve(dirname(process.env.AREAL_GUI_EXECUTABLE), "../Resources/areal-core/bin/areal")
   : process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 assert.ok(binary, "AREAL_CORE_BIN must point to the actual built Core");
+let firstFailure;
+const packageJourney = await packagedJourneyIdentity(
+  process.env.AREAL_GUI_EXECUTABLE,
+  runMode === "verify" ? "interactions" : `interactions/${runMode}`,
+);
 const scratch = await makeTempDir("areal-gui-");
 const workspace = join(scratch, "workspace");
 await mkdir(workspace);
@@ -1106,6 +1112,7 @@ try {
     console.log("PASS:", checks);
   }
 } catch (error) {
+  firstFailure = error.message ?? String(error);
   errors.push(error.stack || String(error));
   await writeFile(join(scratch, "received.json"), JSON.stringify(received, null, 2));
   if (page)
@@ -1193,6 +1200,8 @@ try {
     JSON.stringify(
       {
         passed,
+        packageJourney,
+        firstFailure,
         mode: runMode,
         manualReady,
         manualExitReason,
