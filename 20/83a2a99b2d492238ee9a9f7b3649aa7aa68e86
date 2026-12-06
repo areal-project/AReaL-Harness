@@ -1,0 +1,151 @@
+docs/api/desktop.en.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 330,332
+docs/design/backend-lifecycle.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 15,20,24
+  s_a5e47dc3e39a36::t_b0c4fa52c3b446 13,29,31
+docs/design/architecture.en.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 5,211
+clients/gui/app/src/core/service-control.cjs
+  s_a5e47dc3e39a36::t_7fbfdbc9eff93d 584
+clients/gui/scripts/host-quit.test.cjs
+  s_a5e47dc3e39a36::t_feebaca975e269 958
+clients/gui/README.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 202,234,236,328
+  s_a5e47dc3e39a36::t_42924a04a9cb7b 334,386,389
+docs/design/architecture.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 5,206
+clients/gui/scripts/gui-host-quit-smoke.mjs
+  s_a5e47dc3e39a36::t_ab8ff36c54ad65 296,483-488
+  s_a5e47dc3e39a36::t_2351a3f2971b2f 294-295
+docs/api/local-service.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 106
+  s_a5e47dc3e39a36::t_6ae5a571d22a21 165
+clients/gui/app/src/ipc/host-ticket.ts
+  s_a5e47dc3e39a36::t_cc775a20a9ec77 14,24,33
+clients/gui/packages/client/src/node/host-client.ts
+  s_a5e47dc3e39a36::t_006a97fb44fbd0 25,28-33,35-38,76-92,94-100,180-182,206,209,587,589-590,604-606,610-612,620,623-626,628-636,661-666,669-672,674-675,677-678,689,694,698,735,742,744-745,749,752-753,756,758,760,764,767,769,772-774,776-777,779,786-788,792,795
+  s_a5e47dc3e39a36::t_75cb513dbd725a 199,207
+  s_a5e47dc3e39a36::t_04eb6bc6a4703f 614-619,702-727,778
+  s_a5e47dc3e39a36::t_6358cedfaf88c8 580,588,591-603,765,789-790,796
+  s_a5e47dc3e39a36::t_0b099e70bb39a9 13,93,572-579,581-586,607-609,613,621-622,627,637-660,667-668,673,676,679-688,690-693,695-697,699-701,728-734,736-741,743,746-748,750-751,754-755,757,759,761-763,766,768,770-771,775,780-785,791,793-794,797-805,899-901
+docs/api/local-service.en.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 106
+  s_a5e47dc3e39a36::t_ac5521de10ad9c 165
+clients/gui/app/src/core/native-host-transport.ts
+  s_a5e47dc3e39a36::t_cc775a20a9ec77 300,308,325-332
+docs/design/backend-lifecycle.en.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 15,20,24
+  s_a5e47dc3e39a36::t_93096c0c9657f1 13,29,31
+clients/gui/app/src/core/service-client.cjs
+  s_a5e47dc3e39a36::t_cc775a20a9ec77 1045,1056,1069,1214
+core/host/src/lib.rs
+  s_a5e47dc3e39a36::t_75cb513dbd725a 45
+docs/api/desktop.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 328,330
+clients/gui/app/src/core/quit-coordinator.ts
+  s_a5e47dc3e39a36::t_feebaca975e269 492
+clients/gui/app/src/core/main.cjs
+  s_a5e47dc3e39a36::t_75cb513dbd725a 535
+  s_a5e47dc3e39a36::t_45a2c20879a218 499-502
+  s_a5e47dc3e39a36::t_cc775a20a9ec77 505
+  s_a5e47dc3e39a36::t_2df92e54d4a94d 536
+clients/gui/scripts/desktop-owner.test.cjs
+  s_a5e47dc3e39a36::t_feebaca975e269 20,30,40-41,56,60-62,81,84,90-91,93-120,122,149,162,176-177,201,253,262,337,357,371,376,390
+  s_a5e47dc3e39a36::t_2fc7b8e3a7834b 54,251,264-318,336
+  s_a5e47dc3e39a36::t_6358cedfaf88c8 211-250
+  s_a5e47dc3e39a36::t_75cb513dbd725a 55
+  s_a5e47dc3e39a36::t_30e9df6ca3d441 5-6,36,50-51,57,59,63-69,71,73-78,80,82-83,202-210,252,254-261,263,319-335,338-356,358-370,372-375,377-389,391-398
+clients/gui/README.en.md
+  s_a5e47dc3e39a36::t_2f8986ea72daa5 204,234,236,356
+  s_a5e47dc3e39a36::t_d89af1fa022bf3 388,391
+AGENTS.md
+  s_a5e47dc3e39a36::t_ce5890d350f215 61
+clients/gui/AGENTS.md
+  s_a5e47dc3e39a36::t_cd33c53d886b10 7
+clients/gui/app/src/core/bundle-guard.ts
+  s_a5e47dc3e39a36::t_5106e352142e50 50,79,164
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_a5e47dc3e39a36::t_dd155cb62678e2 404,445
+clients/gui/app/src/core/host-quit.cjs
+  s_a5e47dc3e39a36::t_31e0fbbc092f66 5,57,59-62,66,78-81,83-97
+clients/gui/app/src/ipc/provider-key.ts
+  s_a5e47dc3e39a36::t_c452ad9c5fa010 7,16-17
+clients/gui/app/src/update/package-users.cjs
+  s_a5e47dc3e39a36::t_e454a54e642a71 5
+clients/gui/package.json
+  s_a5e47dc3e39a36::t_6ab748408aab80 78
+clients/gui/packages/client/scripts/build.mts
+  s_a5e47dc3e39a36::t_53b97d4d43ba48 6
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_a5e47dc3e39a36::t_23d508a9ba0272 2,181
+clients/gui/renderer/src/i18n/messages/remote.ts
+  s_a5e47dc3e39a36::t_cc80c28a933176 1236-1238
+clients/gui/renderer/src/settings/ServiceStatusSettings.tsx
+  s_a5e47dc3e39a36::t_9639a87b8714b0 238
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  s_a5e47dc3e39a36::t_47ac79fb615cda 59,230-240
+clients/gui/scripts/stage-app.mjs
+  s_a5e47dc3e39a36::t_18b3c193362e3e 208
+clients/gui/scripts/test-manifest.json
+  s_a5e47dc3e39a36::t_cb13e8e4bf016a 1048,1050,1053
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_a5e47dc3e39a36::t_8a9bb3bd3eb494 12,36
+core/AGENTS.md
+  s_a5e47dc3e39a36::t_1d39052ce09147 3
+core/host/src/credential_io.rs
+  s_a5e47dc3e39a36::t_7e340317382f24 58-61,68-79,81-82,386-403,1677-1678
+core/host/src/gateway/owner.rs
+  s_a5e47dc3e39a36::t_f98670c583f0b4 594-602
+core/host/src/idle.rs
+  s_a5e47dc3e39a36::t_c049ee8c728d45 99-100,155-156
+core/host/src/server.rs
+  s_a5e47dc3e39a36::t_fb13e83de7d312 337,541-574,580,631-633,716,809-812,835,839-846,850-853,922,928-930,1237,4053-4076,4121,4123
+core/host/src/service.rs
+  s_a5e47dc3e39a36::t_1fe322dad38366 49
+core/local-service/src/gui_owner.rs
+  s_a5e47dc3e39a36::t_c13be0d5aa3df3 110-120
+core/protocol/generated/host_protocol.rs
+  s_a5e47dc3e39a36::t_7cc87a2518c3e0 2,5496-5503,5508
+docs/api/host.en.md
+  s_a5e47dc3e39a36::t_99ebc2f719fb63 445,453,455
+docs/api/host.md
+  s_a5e47dc3e39a36::t_fbf58bd6a32be6 453,455
+docs/development/testing.en.md
+  s_a5e47dc3e39a36::t_d1d2c1930574e0 247
+docs/development/testing.md
+  s_a5e47dc3e39a36::t_470c29260c0484 263
+schemas/areal-host-protocol-v1.json
+  s_a5e47dc3e39a36::t_b177c55b02cbc2 1627-1632
+scripts/release-acceptance-summary.py
+  s_a5e47dc3e39a36::t_d82623efacf409 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2083a2a99b2d492238ee9a9f7b3649aa7aa68e86",
+  "prompts": {},
+  "sessions": {
+    "s_a5e47dc3e39a36": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24942-be05-7133-8005-656e2730cb9c",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_006a97fb44fbd0": 1,
+    "t_04eb6bc6a4703f": 1,
+    "t_2f8986ea72daa5": 1,
+    "t_2fc7b8e3a7834b": 1,
+    "t_45a2c20879a218": 1,
+    "t_6358cedfaf88c8": 1,
+    "t_67147b0d647f6a": 1,
+    "t_75cb513dbd725a": 1,
+    "t_7fbfdbc9eff93d": 1,
+    "t_ab8ff36c54ad65": 1,
+    "t_cc775a20a9ec77": 1,
+    "t_feebaca975e269": 1
+  }
+}
