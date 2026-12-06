@@ -83,6 +83,39 @@ pub(crate) fn failure_stage(error: &anyhow::Error) -> &'static str {
     .unwrap_or("serviceEvidence")
 }
 
+/// 返回不含路径与敏感信息的静态子原因，便于定位 `serviceEvidence` 等不可用来源。
+pub(crate) fn failure_reason(error: &anyhow::Error) -> &'static str {
+    let checks = [
+        ("known service record is missing", "missingServiceRecord"),
+        (
+            "previous activation has no service record",
+            "unregisteredLaunchInputs",
+        ),
+        (
+            "service does not match the registered project",
+            "serviceIdentityMismatch",
+        ),
+        ("project has no current supervised Core", "unsupervisedCore"),
+        (
+            "service changed during observation",
+            "serviceChangedDuringObservation",
+        ),
+        ("project lifecycle is busy", "lockHeld"),
+        ("invalid lifecycle lock", "invalidLifecycleLock"),
+        (
+            "unsupported lifecycle assessment version",
+            "unsupportedAssessmentVersion",
+        ),
+    ];
+    for cause in error.chain() {
+        let text = cause.to_string();
+        if let Some((_, label)) = checks.iter().find(|(needle, _)| text.contains(needle)) {
+            return label;
+        }
+    }
+    "other"
+}
+
 fn existing_lock(path: &Path) -> Result<Option<File>> {
     let file = match OpenOptions::new()
         .read(true)
@@ -195,5 +228,24 @@ mod tests {
                 idle_allowed: false
             }
         );
+    }
+
+    #[test]
+    fn failure_reason_classifies_known_service_evidence_causes() {
+        assert_eq!(
+            failure_reason(&anyhow::anyhow!("project has no current supervised Core")),
+            "unsupervisedCore"
+        );
+        assert_eq!(
+            failure_reason(&anyhow::anyhow!("project lifecycle is busy").context("lifecycleLock")),
+            "lockHeld"
+        );
+        assert_eq!(
+            failure_reason(&anyhow::anyhow!(
+                "previous activation has no service record"
+            )),
+            "unregisteredLaunchInputs"
+        );
+        assert_eq!(failure_reason(&anyhow::anyhow!("unexpected io")), "other");
     }
 }

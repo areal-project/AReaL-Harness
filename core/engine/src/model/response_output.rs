@@ -153,6 +153,10 @@ impl ResponseOutputs {
         let old = entry.raw.as_object_mut().unwrap();
         let fields = item.as_object().unwrap();
         let keep = |key: &str, value: &Value| {
+            // 空串密文占位不得覆盖已确认的推理密文。
+            if key == "encrypted_content" && value.as_str() == Some("") {
+                return false;
+            }
             !(value.is_null()
                 && matches!(
                     key,

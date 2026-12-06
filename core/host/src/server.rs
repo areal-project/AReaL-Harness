@@ -297,6 +297,8 @@ struct Slot {
     live_ensure: Option<LiveEnsure>,
     live_idle_stop: Option<LiveIdleStop>,
     probe_failures: u8,
+    /// 去重连续相同的活动观察失败日志，避免轮询刷屏；恢复成功或状态变化时重置。
+    last_activity_unavailable: Option<(&'static str, &'static str)>,
     /// 供单测观察 `prepare_activation` 产出的投影启动输入（未进入 `before_launch` 前不会提前写盘 `inputs.json`）。
     #[cfg(test)]
     last_prepared_inputs: Option<LaunchInputs>,
@@ -362,6 +364,7 @@ impl Slot {
             live_ensure: None,
             live_idle_stop: None,
             probe_failures: 0,
+            last_activity_unavailable: None,
             #[cfg(test)]
             last_prepared_inputs: None,
         }
@@ -1882,10 +1885,9 @@ impl Host {
                     )
                 };
                 if !stable {
-                    eprintln!("Host activity unavailable: projectId={id} stage=hostLifecycleState");
-                    return None;
+                    return Err(("hostLifecycleState", "unstableSlot"));
                 }
-                match crate::activity::observe(
+                crate::activity::observe(
                     &self.home,
                     &registration,
                     &self.owner(),
@@ -1893,16 +1895,12 @@ impl Host {
                     known_service.as_ref(),
                 )
                 .await
-                {
-                    Ok(activity) => Some(activity),
-                    Err(cause) => {
-                        eprintln!(
-                            "Host activity unavailable: projectId={id} stage={}",
-                            crate::activity::failure_stage(&cause)
-                        );
-                        None
-                    }
-                }
+                .map_err(|cause| {
+                    (
+                        crate::activity::failure_stage(&cause),
+                        crate::activity::failure_reason(&cause),
+                    )
+                })
             })
             .await
             .unwrap_or_else(|_| {
@@ -1911,9 +1909,33 @@ impl Host {
                 } else {
                     "hostLifecycleGate"
                 };
-                eprintln!("Host activity unavailable: projectId={id} stage={stage}");
-                None
+                Err((stage, "timeout"))
             });
+            let observed = match observed {
+                Ok(activity) => {
+                    if let Some(slot) = self.slots.borrow_mut().get_mut(&id) {
+                        slot.last_activity_unavailable = None;
+                    }
+                    Some(activity)
+                }
+                Err((stage, reason)) => {
+                    let should_log = self
+                        .slots
+                        .borrow_mut()
+                        .get_mut(&id)
+                        .map(|slot| {
+                            slot.last_activity_unavailable.replace((stage, reason))
+                                != Some((stage, reason))
+                        })
+                        .unwrap_or(true);
+                    if should_log {
+                        eprintln!(
+                            "Host activity unavailable: projectId={id} stage={stage} reason={reason}"
+                        );
+                    }
+                    None
+                }
+            };
             let observed = observed.filter(|activity| {
                 let ProjectActivity::Observed { active_tasks, .. } = activity else {
                     return false;

@@ -56,6 +56,10 @@ fn unavailable_tool_host_retains_determinate_rejection() {
         effort["error"]["code"],
         "MODEL_REASONING_EFFORT_UNSUPPORTED"
     );
+    assert_eq!(
+        effort["error"]["message"],
+        "当前模型不支持所选思考强度，请改选支持的档位或默认配置"
+    );
     assert!(!effort.to_string().contains("private diagnostic"));
     record["error"]["data"]["reason"] = json!("REQUEST_REJECTED");
     assert_eq!(
