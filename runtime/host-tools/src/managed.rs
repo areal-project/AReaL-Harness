@@ -9,7 +9,7 @@ use std::{
 
 const MAX_ENTRIES: usize = 256;
 const MAX_CONFIG: u64 = 64 * 1024;
-const DIRECTORY_VARIABLES: &[&str] = &[
+pub(crate) const DIRECTORY_VARIABLES: &[&str] = &[
     "HOME",
     "XDG_DATA_HOME",
     "XDG_CONFIG_HOME",
@@ -28,7 +28,8 @@ const DIRECTORY_VARIABLES: &[&str] = &[
     "BUN_INSTALL",
     "DENO_INSTALL",
 ];
-const VERSION_VARIABLES: &[&str] = &["RUSTUP_TOOLCHAIN", "PYENV_VERSION", "RBENV_VERSION"];
+pub(crate) const VERSION_VARIABLES: &[&str] =
+    &["RUSTUP_TOOLCHAIN", "PYENV_VERSION", "RBENV_VERSION"];
 
 /// 只传递发现所需的路径/版本提示到 Runtime，绝不直接注入受限任务。
 pub fn deployment_environment() -> BTreeMap<String, OsString> {

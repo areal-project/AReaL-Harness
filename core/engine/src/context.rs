@@ -124,7 +124,7 @@ fn clean_error_display(error: &anyhow::Error) -> String {
     }
 }
 
-fn summary_retry_reason(error: &anyhow::Error) -> (bool, bool, bool) {
+fn summary_retry_reason(error: &anyhow::Error) -> (bool, bool, bool, bool) {
     let output_truncated = matches!(
         error.downcast_ref::<model::ModelFailure>(),
         Some(model::ModelFailure::Truncated)
@@ -137,13 +137,30 @@ fn summary_retry_reason(error: &anyhow::Error) -> (bool, bool, bool) {
         error.downcast_ref::<model::ModelFailure>(),
         Some(model::ModelFailure::EmptyCompletion)
     );
-    let input_overflow = model::terminal_outcome(error).is_some_and(|outcome| {
+    let outcome = model::terminal_outcome(error);
+    let input_overflow = outcome.as_ref().is_some_and(|outcome| {
         matches!(
             outcome.code.as_str(),
             "LLM_CONTEXT_WINDOW_EXCEEDED" | "MODEL_REQUEST_TOO_LARGE"
         )
     });
-    (output_truncated, empty_completion, input_overflow)
+    let parameter_rejected = outcome.as_ref().is_some_and(|outcome| {
+        outcome.code == "MODEL_PARAMETER_UNSUPPORTED"
+            || (outcome.code == "LLM_RESPONSE_FAILED"
+                && matches!(
+                    outcome
+                        .details
+                        .as_ref()
+                        .and_then(|d| d["code"].as_str().or(d["errorType"].as_str())),
+                    Some("invalid_request_error" | "bad_request_error")
+                ))
+    });
+    (
+        output_truncated,
+        empty_completion,
+        input_overflow,
+        parameter_rejected,
+    )
 }
 
 pub(crate) fn request_tokens(messages: &[Message], tools: &[Value]) -> anyhow::Result<usize> {
@@ -1699,6 +1716,7 @@ impl Engine {
             let mut attempt = 0;
             let mut network_retries: usize = 0;
             let mut truncation_retry = false;
+            let mut summary_reasoning_fallback = model::SummaryReasoningFallback::LowWhenUnset;
             let summary_logical_id = id();
             let mut retry_state = watchdog::RetryState::default();
             // 只有存储压力时使用已记录证据，不为不可回放的推理再次付费摘要。
@@ -1798,13 +1816,13 @@ impl Engine {
                     let pending = tokio::time::timeout_at(response_deadline.deadline(), model::REQUEST_OWNER.scope((snapshot.id.clone(), snapshot.turns.last().map_or_else(String::new, |t| t.id.clone())), permit.scope(async {
                         let meter = crate::request_meter::RequestMeter::new(generation.clone());
                         let call = model.chat_with_limits(input.clone(), summary_tools.clone(), model::RequestPurpose::Summary, model::ToolCallLimits { require_call: false, max_calls: 0, max_buffer_bytes: self.limits.max_tool_buffer_bytes }, summary_output_cap);
-                        let scoped = model::RESPONSE_BUFFER_LIMIT.scope(self.limits.max_response_bytes, async {
+                        let scoped = model::RESPONSE_BUFFER_LIMIT.scope(self.limits.max_response_bytes, model::SUMMARY_REASONING_FALLBACK.scope(summary_reasoning_fallback, async {
                             if truncation_retry {
                                 model::SUMMARY_TRUNCATION_RETRY.scope((), call).await
                             } else {
                                 call.await
                             }
-                        });
+                        }));
                         crate::execution_trace::REQUEST_TRACE.scope(trace_context.clone(), scoped).await.map(|stream| meter.wrap(stream))
                     })));
                     tokio::pin!(pending);
@@ -1923,15 +1941,21 @@ impl Engine {
                     if matches!(decision, watchdog::RetryDecision::RepeatedEmptyStream) { return Err(error); }
                     return Err(error.context(CompactionFailure("bounded Core network recovery exhausted after 5 retries")));
                 }
-                let (output_truncated, empty_completion, input_overflow) =
+                let (output_truncated, empty_completion, input_overflow, parameter_rejected) =
                     summary_retry_reason(&error);
-                let retryable =
-                    validation_failed || output_truncated || empty_completion || input_overflow;
+                let retryable = validation_failed
+                    || output_truncated
+                    || empty_completion
+                    || input_overflow
+                    || (parameter_rejected && attempt == 0);
                 if !retryable || (attempt + 1 >= 2 && !validation_failed) {
                     return Err(error.context(CompactionFailure("summary request failed")));
                 }
                 attempt += 1;
                 network_retries = 0;
+                if parameter_rejected {
+                    summary_reasoning_fallback = model::SummaryReasoningFallback::OmitWhenUnset;
+                }
                 let mut recovery_limit = None;
                 if input_overflow {
                     if preserved_prefix.take().is_some() {

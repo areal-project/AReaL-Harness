@@ -85,6 +85,7 @@ impl Supervisor {
                     env: BTreeMap::new(),
                     tty: false,
                     pipe_stdin: false,
+                    detach: false,
                     limits: LimitRequest::default(),
                 };
                 let operation = new_operation(request.operation_id.clone(), digest);

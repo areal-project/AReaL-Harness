@@ -1,5 +1,9 @@
 // API 总窗口；输入预算仍需扣除输出预留。来源见 docs/guides/configuration.md。
 const CONTEXT_WINDOWS: &[(&str, usize)] = &[
+    ("gpt-6.2-sol", 1_050_000),
+    ("gpt-6.2-terra", 1_050_000),
+    ("gpt-6.2-astra", 450_000),
+    ("gpt-6.2-luna", 1_050_000),
     ("gpt-6.1-sol", 1_050_000),
     ("gpt-6.1-terra", 1_050_000),
     ("gpt-6-sol", 1_050_000),
@@ -34,6 +38,10 @@ const CONTEXT_WINDOWS: &[(&str, usize)] = &[
     ("deepseek-v4-flash-vision-exp", 1_000_000),
     ("qwen3.8-max", 1_000_000),
     ("qwen3.8-flash", 1_000_000),
+    ("qwen3.8-27b", 262_144),
+    ("qwen38-27b-flywheel", 262_144),
+    ("qwen-3.8-27b-flywheel", 262_144),
+    ("areal_qwen38_27b_flywheel", 262_144),
     ("qwen3.7-max", 1_000_000),
     ("qwen3.7-plus", 1_000_000),
     ("qwen3.7-flash", 1_000_000),
@@ -60,7 +68,8 @@ pub(crate) fn known_context_window(model_id: &str) -> Option<usize> {
 // 订阅默认与 API 总窗口不同；账号目录有报告时由调用方优先采用。
 pub(crate) fn subscription_context_window(model_id: &str) -> Option<usize> {
     match model_id {
-        "gpt-6.1-sol" | "gpt-6.1-terra" => Some(500_000),
+        "gpt-6.2-sol" | "gpt-6.2-terra" | "gpt-6.2-astra" | "gpt-6.2-luna" | "gpt-6.1-sol"
+        | "gpt-6.1-terra" => Some(500_000),
         "gpt-6-astra" | "gpt-6-sol" | "gpt-6-luna" | "gpt-5.6-sol" | "gpt-5.6-terra"
         | "gpt-5.6-luna" | "gpt-5.5" | "gpt-5.4" | "gpt-5.4-mini" => Some(272_000),
         "gpt-5.3-codex-spark" => Some(128_000),

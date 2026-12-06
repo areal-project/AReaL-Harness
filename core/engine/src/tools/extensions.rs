@@ -1329,6 +1329,7 @@ impl Invocation<'_> {
                 env: BTreeMap::new(),
                 tty: false,
                 pipe_stdin: true,
+                detach: false,
                 limits: rt::LimitRequest {
                     wall_time_ms: Some(timeout_ms.min(scope.limits.wall_time_ms)),
                     output_bytes: Some(

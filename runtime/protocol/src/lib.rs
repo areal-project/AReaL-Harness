@@ -196,7 +196,7 @@ pub struct OwnerRevocation {
     pub scope_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartProcess {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,6 +211,8 @@ pub struct StartProcess {
     pub tty: bool,
     #[serde(default)]
     pub pipe_stdin: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detach: bool,
     #[serde(default)]
     pub limits: LimitRequest,
 }

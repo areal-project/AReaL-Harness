@@ -617,10 +617,10 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         tool(
             "run_command",
             &format!(
-                "Run command text with bash -o pipefail -c, or pass argv for a direct executable. Supply exactly one of command/argv; argv does not interpret shell operators. Collects output until completion or the wait budget, up to yieldMs (default {}, or {} for PTY). If only waiting/collection follows, use collect(await tools.run_command(...)) inside tool_program. Early yield outside collect is for independent work or interactive judgment. Inspect commandStatus and outputReadComplete. Non-PTY stdin is closed by default (legacy configurations may keep it open); stdinOpen explicitly selects open/closed. Use stdinOpen=true only when intending to write input, then write_process(close=true) to send EOF. Shell redirection still works. A running silent process is not proof it needs input; inspect its command and input contract before waiting or terminating. Turn completion reclaims commands.",
+                "Run command text with bash -o pipefail -c, or pass argv for a direct executable. Supply exactly one of command/argv; argv does not interpret shell operators. Collects output until completion or the wait budget, up to yieldMs (default {}, or {} for PTY). If only waiting/collection follows, use collect(await tools.run_command(...)) inside tool_program. Early yield outside collect is for independent work or interactive judgment. Inspect commandStatus and outputReadComplete. Non-PTY stdin is closed by default (legacy configurations may keep it open); stdinOpen explicitly selects open/closed. Use stdinOpen=true only when intending to write input, then write_process(close=true) to send EOF. Shell redirection still works. A running silent process is not proof it needs input; inspect its command and input contract before waiting or terminating. Turn completion reclaims ordinary commands (detach=false). Set detach=true (unrestricted full-access only, incompatible with tty/stdinOpen) only when the user task explicitly requires starting a persistent background daemon or server that must remain running after this command and session exit; redirect its stdio (e.g. >/path/to/service.log 2>&1 </dev/null) and verify readiness in a subsequent check.",
                 policy.command_wait_ms, policy.pty_wait_ms
             ),
-            json!({"command":{"type":"string","minLength":1},"argv":{"type":"array","items":{"type":"string"},"minItems":1},"cwd":path,"timeoutMs":{"type":"integer","minimum":1},"yieldMs":{"type":"integer","minimum":0},"tty":{"type":"boolean","default":false},"stdinOpen":{"type":"boolean","default":false}}),
+            json!({"command":{"type":"string","minLength":1},"argv":{"type":"array","items":{"type":"string"},"minItems":1},"cwd":path,"timeoutMs":{"type":"integer","minimum":1},"yieldMs":{"type":"integer","minimum":0},"tty":{"type":"boolean","default":false},"stdinOpen":{"type":"boolean","default":false},"detach":{"type":"boolean","default":false}}),
             &[],
         ),
         tool(
@@ -711,6 +711,8 @@ struct Command {
     tty: bool,
     #[serde(default)]
     stdin_open: bool,
+    #[serde(default)]
+    detach: bool,
 }
 // Optional means the field may be absent; an explicit null is not an integer.
 fn present_wait<'de, D: serde::Deserializer<'de>>(
@@ -860,6 +862,14 @@ fn request_with_policy(
             "argv must contain at least one argument"
         );
         anyhow::ensure!(command.timeout_ms > 0, "invalid command time budget");
+        anyhow::ensure!(
+            !(call.name == "verify_command" && command.detach),
+            "verify_command cannot use detach=true"
+        );
+        anyhow::ensure!(
+            !(command.detach && (command.tty || command.stdin_open)),
+            "detach=true cannot be combined with tty=true or stdinOpen=true"
+        );
         return Ok(Request::Command(command));
     }
     if call.name == "read_process" {
@@ -1920,6 +1930,7 @@ async fn execute(
                     env: command.environment,
                     tty: command.tty,
                     pipe_stdin: !command.tty && command.stdin_open,
+                    detach: command.detach,
                     limits: rt::LimitRequest {
                         wall_time_ms: Some(command.timeout_ms),
                         output_bytes: None,
@@ -2025,6 +2036,7 @@ pub(crate) async fn verify_command(
             env: BTreeMap::new(),
             tty: false,
             pipe_stdin: false,
+            detach: false,
             limits: rt::LimitRequest::default(),
         })
         .await?;

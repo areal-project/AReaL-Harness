@@ -382,6 +382,7 @@ async fn command_run(
                 env,
                 tty: false,
                 pipe_stdin: true,
+                detach: false,
                 limits: rt::LimitRequest {
                     wall_time_ms: Some(wall_ms),
                     output_bytes: Some(output_limit),

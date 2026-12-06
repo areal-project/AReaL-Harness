@@ -718,8 +718,14 @@ impl Supervisor {
             toolchain_roots: self.config.toolchain_roots.clone(),
             tty: request.tty,
             pipe_stdin: request.pipe_stdin,
+            detach: request.detach,
             network: scope.info.network,
         };
+        if request.detach && (request.tty || request.pipe_stdin) {
+            return Err(invalid(
+                "detached processes cannot allocate a PTY or keep stdin open",
+            ));
+        }
         if let Some(program) = task_program {
             // 使用已验证的目标执行，避免再次通过调用方的软链接解析。
             execution.argv[0] = program.to_string_lossy().into_owned();
@@ -741,6 +747,11 @@ impl Supervisor {
                 .iter()
                 .any(|p| p == std::path::Path::new("/"))
             && execution.network == NetworkRequest::Inherit;
+        if request.detach && !unrestricted_environment {
+            return Err(denied(
+                "detached background services require unrestricted full-access permissions",
+            ));
+        }
         if unrestricted_environment {
             // 只有未收窄的宿主执行复用登录会话的 SSH agent；不继承 token 或私钥。
             // 固定只读输入也会启用 native 沙箱，不能因此泄漏宿主 HOME 或认证 socket。
@@ -763,6 +774,7 @@ impl Supervisor {
             for (name, value) in areal_runtime_host_tools::deployment_environment()
                 .into_iter()
                 .chain(areal_runtime_host_tools::network_environment())
+                .chain(areal_runtime_host_tools::unrestricted_runtime_environment())
             {
                 if let Some(value) = value.to_str() {
                     execution

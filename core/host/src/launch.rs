@@ -158,6 +158,7 @@ pub(crate) fn allowed_environment(name: &str) -> bool {
     areal_config::is_config_environment_name(name)
         || areal_config::PROXY_ENV_VARS.contains(&name)
         || areal_config::TLS_ENV_VARS.contains(&name)
+        || areal_runtime_host_tools::is_toolchain_environment_name(name)
         || matches!(
             name,
             "SSH_AUTH_SOCK"

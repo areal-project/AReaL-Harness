@@ -370,8 +370,11 @@ fn runtime_env(
     }
     // SSH agent 是宿主认证能力；只交给完整授权部署，Runtime 再按有效 Scope 收窄。
     // 不透传 token、私钥或 askpass 程序，也不把该能力放入普通工具链发现环境。
-    if full_access && let Some(socket) = std::env::var_os("SSH_AUTH_SOCK") {
-        command.env("SSH_AUTH_SOCK", socket);
+    if full_access {
+        command.envs(areal_runtime_host_tools::unrestricted_runtime_environment());
+        if let Some(socket) = std::env::var_os("SSH_AUTH_SOCK") {
+            command.env("SSH_AUTH_SOCK", socket);
+        }
     }
     if credentials {
         for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {

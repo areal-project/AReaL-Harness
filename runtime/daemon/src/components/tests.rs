@@ -92,6 +92,7 @@ fn request(runtime: &Supervisor) -> StartProcess {
         env: BTreeMap::new(),
         tty: false,
         pipe_stdin: false,
+        detach: false,
         limits: LimitRequest::default(),
     }
 }

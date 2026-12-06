@@ -1411,6 +1411,7 @@ fn process(runtime: &Supervisor, scope: &str) -> StartProcess {
         env: BTreeMap::new(),
         tty: false,
         pipe_stdin: false,
+        detach: false,
         limits: LimitRequest::default(),
     }
 }

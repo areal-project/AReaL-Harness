@@ -52,7 +52,7 @@ fn children() -> io::Result<Vec<i32>> {
         .collect()
 }
 
-fn setup(filter: i32) -> io::Result<()> {
+fn setup(filter: i32, subreaper: bool) -> io::Result<()> {
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = stop as *const () as usize;
@@ -64,7 +64,7 @@ fn setup(filter: i32) -> io::Result<()> {
         }
         action.sa_sigaction = libc::SIG_DFL;
         if libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut()) < 0
-            || libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) < 0
+            || (subreaper && libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) < 0)
         {
             return Err(io::Error::last_os_error());
         }
@@ -93,7 +93,7 @@ fn setup(filter: i32) -> io::Result<()> {
     Ok(())
 }
 
-fn supervise(leader: i32, control: i32, receipt: &mut Receipt) -> i32 {
+fn supervise(leader: i32, control: i32, receipt: &mut Receipt, detach: bool) -> i32 {
     let mut leader_status = None;
     let mut failure = None;
     let mut deadline = None;
@@ -129,6 +129,10 @@ fn supervise(leader: i32, control: i32, receipt: &mut Receipt) -> i32 {
             }
             if pid == leader {
                 leader_status = Some(status);
+                if detach && !STOPPING.load(Ordering::Relaxed) && failure.is_none() {
+                    receipt.finish(&format!("OK {status}"));
+                    return 0;
+                }
                 STOPPING.store(true, Ordering::Relaxed);
             }
         }
@@ -152,6 +156,12 @@ fn supervise(leader: i32, control: i32, receipt: &mut Receipt) -> i32 {
             continue;
         }
         let until = *deadline.get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
+        if detach {
+            let _ = unsafe { libc::kill(-leader, libc::SIGKILL) };
+            if leader_status.is_none() {
+                let _ = unsafe { libc::kill(leader, libc::SIGKILL) };
+            }
+        }
         let owned = children().unwrap_or_else(|error| {
             failure.get_or_insert_with(|| format!("cannot enumerate adopted children: {error}"));
             if leader_status.is_none() {
@@ -185,7 +195,7 @@ fn supervise(leader: i32, control: i32, receipt: &mut Receipt) -> i32 {
 pub fn run() -> i32 {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let descriptor = |index: usize| args.get(index)?.to_str()?.parse::<i32>().ok();
-    let (Some(control), Some(receipt), Some(tty), Some(filter), Some(arguments)) = (
+    let (Some(control), Some(receipt), Some(mode), Some(filter), Some(arguments)) = (
         descriptor(0),
         descriptor(1),
         descriptor(2),
@@ -197,7 +207,7 @@ pub fn run() -> i32 {
     if control < 3
         || receipt < 3
         || control == receipt
-        || !matches!(tty, 0 | 1)
+        || !matches!(mode, 0..=2)
         || (filter != -1 && filter < 3)
         || filter == control
         || filter == receipt
@@ -209,6 +219,8 @@ pub fn run() -> i32 {
     {
         return 1;
     }
+    let tty = i32::from(mode == 1);
+    let detach = mode == 2;
     let _control = unsafe { File::from_raw_fd(control) };
     let mut receipt = Receipt(Some(unsafe { File::from_raw_fd(receipt) }));
     let result = (|| {
@@ -225,7 +237,7 @@ pub fn run() -> i32 {
             .split(|byte| *byte == 0)
             .map(|argument| std::ffi::OsString::from_vec(argument.to_vec()))
             .collect();
-        setup(filter)?;
+        setup(filter, !detach)?;
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]);
         unsafe {
@@ -254,5 +266,5 @@ pub fn run() -> i32 {
             libc::close(descriptor);
         }
     }
-    supervise(child.id() as i32, control, &mut receipt)
+    supervise(child.id() as i32, control, &mut receipt, detach)
 }

@@ -160,7 +160,9 @@ impl Local {
         } else {
             String::new()
         };
-        let profile = json!({"id":"claude-cli","revision":format!("{:x}",Sha256::digest(format!("{instructions}{skill_refs:?}").as_bytes())),"displayName":"Claude CLI client","instructions":instructions,"skills":skill_refs,"readOnly":args.permission_mode=="plan"});
+        let read_only = args.permission_mode == "plan";
+        let allow_thread_processes = !read_only;
+        let profile = json!({"id":"claude-cli","revision":format!("{:x}",Sha256::digest(format!("{instructions}{skill_refs:?}{allow_thread_processes}").as_bytes())),"displayName":"Claude CLI client","instructions":instructions,"skills":skill_refs,"readOnly":read_only,"allowThreadProcesses":allow_thread_processes});
         deployment["profiles"]
             .as_array_mut()
             .context("deployment profiles must be an array")?
@@ -265,7 +267,7 @@ impl Local {
             task_credential_command: args.task_credential_command.clone(),
             allow_write: args.allow_write,
             allow_network: args.allow_network,
-            allow_concurrent_writes: args.allow_concurrent_writes,
+            allow_concurrent_writes: args.allow_concurrent_writes || !read_only,
             no_deployment_mcp: args.strict_mcp_config && mcp.is_empty(),
             ..Default::default()
         };

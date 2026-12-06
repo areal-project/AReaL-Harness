@@ -184,6 +184,8 @@ struct StreamError {
     #[serde(skip)]
     has_unrecognized: bool,
     #[serde(skip)]
+    is_context_overflow: bool,
+    #[serde(skip)]
     body_sha256: Option<String>,
     #[serde(skip)]
     after_transport_retry: bool,
@@ -354,10 +356,20 @@ impl StreamError {
             .or_else(|| envelope["response"]["error"]["message"].as_str());
 
         let private_detail = private_error_detail(envelope);
+        let code = pick_label("code");
+        let error_type = pick_label("type");
+        let is_context_overflow = matches!(
+            code.as_deref().or(error_type.as_deref()),
+            Some("invalid_request_error" | "bad_request_error")
+        ) && msg_str.is_some_and(|msg| {
+            let lower = msg.to_ascii_lowercase();
+            lower.contains("longer than the model's context length")
+                || lower.contains("maximum context length is")
+        });
         Self {
             event_type,
-            code: pick_label("code"),
-            error_type: pick_label("type"),
+            code,
+            error_type,
             reason: pick_label("reason"),
             error_shape: match primary {
                 Value::Object(_) => "object",
@@ -377,6 +389,7 @@ impl StreamError {
             has_permanent,
             has_transient,
             has_unrecognized,
+            is_context_overflow,
             body_sha256: None,
             after_transport_retry: false,
             private_detail: PrivateErrorDetail(private_detail),
@@ -548,7 +561,7 @@ fn stream_outcome(detail: &StreamError, source: &str) -> areal_protocol::TurnOut
     let has = |name: &str| labels.iter().any(|v| v.as_deref() == Some(name));
     let (code, class) = if unsupported_parameter(detail) {
         ("MODEL_PARAMETER_UNSUPPORTED", "infrastructure")
-    } else if has("context_length_exceeded") {
+    } else if has("context_length_exceeded") || detail.is_context_overflow {
         ("LLM_CONTEXT_WINDOW_EXCEEDED", "agent")
     } else if has("max_tokens") || has("max_output_tokens") {
         ("LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED", "agent")
@@ -723,6 +736,12 @@ pub(crate) enum ChatRuntimePolicy {
     Standalone,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SummaryReasoningFallback {
+    LowWhenUnset,
+    OmitWhenUnset,
+}
+
 // 请求归属用于审计；运行状态说明只影响 Chat 编码，不改变用途、路由或计量。
 tokio::task_local! {
     pub(crate) static REQUEST_OWNER: (String, String);
@@ -733,6 +752,10 @@ tokio::task_local! {
     pub(crate) static GOAL_REQUEST: Arc<std::sync::atomic::AtomicBool>;
     // 摘要首次尝试已观测到输出截断时，允许第二次重试继承模型配置的更大 max_output_tokens（仍受 Goal cap 约束）。
     pub(crate) static SUMMARY_TRUNCATION_RETRY: ();
+    // 未显式配置 summary_reasoning_effort 时，上下文压缩默认降为低推理档位，网关拒绝时自动省去推理参数。
+    pub(crate) static SUMMARY_REASONING_FALLBACK: SummaryReasoningFallback;
+    // Responses 高推理模式下，为默认 16 KiB 输出上限提供求解输出保底并在纯思维链耗尽后阶梯抬升（仍受 Goal cap 约束）。
+    pub(crate) static SOLVE_OUTPUT_FLOOR: u64;
 }
 
 /// Local admission measurements, not provider/GPU utilization or RPM/TPM.
@@ -1738,12 +1761,58 @@ impl Model for HttpModel {
         if let Some(value) = self.options.top_k {
             body["top_k"] = json!(value);
         }
-        if let Some(summary) = &self.options.reasoning_summary {
+        let summary_fallback = if purpose == RequestPurpose::Summary
+            && self.options.summary_reasoning_effort.is_none()
+        {
+            SUMMARY_REASONING_FALLBACK.try_with(|mode| *mode).ok()
+        } else {
+            None
+        };
+        if let Some(summary) = &self.options.reasoning_summary
+            && !matches!(
+                summary_fallback,
+                Some(SummaryReasoningFallback::OmitWhenUnset)
+            )
+        {
             body["reasoning"] = json!({"summary":summary});
         }
         let solve_effort = self.options.reasoning_effort.as_deref();
         let effort = match purpose {
-            RequestPurpose::Summary | RequestPurpose::PromptPrediction => self
+            RequestPurpose::Summary => {
+                if let Some(explicit) = self.options.summary_reasoning_effort.as_deref() {
+                    Some(explicit)
+                } else {
+                    match summary_fallback {
+                        Some(SummaryReasoningFallback::OmitWhenUnset) => None,
+                        Some(SummaryReasoningFallback::LowWhenUnset)
+                            if matches!(
+                                solve_effort,
+                                Some("medium" | "high" | "xhigh" | "max")
+                            ) =>
+                        {
+                            let capabilities = resolved_capabilities(
+                                &self.endpoint,
+                                &self.name,
+                                self.options.capabilities.as_ref(),
+                            );
+                            match capabilities
+                                .as_ref()
+                                .filter(|c| c.reasoning)
+                                .and_then(|c| c.reasoning_effort_options.as_ref())
+                            {
+                                None => Some("low"),
+                                Some(opts) if opts.iter().any(|e| e == "low") => Some("low"),
+                                Some(opts) if opts.iter().any(|e| e == "minimal") => {
+                                    Some("minimal")
+                                }
+                                Some(_) => solve_effort,
+                            }
+                        }
+                        _ => solve_effort,
+                    }
+                }
+            }
+            RequestPurpose::PromptPrediction => self
                 .options
                 .summary_reasoning_effort
                 .as_deref()
@@ -1776,7 +1845,22 @@ impl Model for HttpModel {
                 ModelProtocol::Responses => body["reasoning"]["effort"] = json!(effort),
             }
         }
-        let output_tokens = match (self.options.max_output_tokens, cap) {
+        let configured_output = if purpose == RequestPurpose::Solve
+            && self.protocol == ModelProtocol::Responses
+            && self.options.max_output_tokens == Some(16 * 1024)
+            && matches!(solve_effort, Some("high" | "xhigh" | "max"))
+            && let Ok(escalated_floor) = SOLVE_OUTPUT_FLOOR.try_with(|v| *v)
+            && let Some(window) = self
+                .capabilities()
+                .context_window_tokens
+                .filter(|w| *w >= 131_072)
+        {
+            let floor = escalated_floor.max(32 * 1024).min((window / 3) as u64);
+            Some((16 * 1024).max(floor))
+        } else {
+            self.options.max_output_tokens
+        };
+        let output_tokens = match (configured_output, cap) {
             (Some(configured), Some(cap)) => Some(configured.min(cap)),
             (configured, cap) => configured.or(cap),
         };
@@ -2760,5 +2844,153 @@ mod reasoning_parameter_tests {
             server.abort();
             let _ = server.await;
         }
+    }
+
+    #[test]
+    fn structured_vllm_context_length_response_failed_maps_without_leaking_message() {
+        let detail = StreamError::from_value(
+            &json!({
+                "type": "response.failed",
+                "response": {
+                    "error": {
+                        "code": "invalid_request_error",
+                        "message": "BadRequestError: The input (270056 tokens) is longer than the model's context length (262144 tokens). secret-prompt"
+                    }
+                }
+            }),
+            "response.failed",
+        );
+        let error = anyhow::Error::new(detail);
+        assert!(!is_network_error(&error));
+        let outcome = terminal_outcome(&error).unwrap();
+        assert_eq!(outcome.code, "LLM_CONTEXT_WINDOW_EXCEEDED");
+        assert!(
+            !serde_json::to_string(&outcome)
+                .unwrap()
+                .contains("secret-prompt")
+        );
+    }
+
+    #[tokio::test]
+    async fn responses_solve_output_floor_and_summary_reasoning_fallback_respect_explicit_caps() {
+        use axum::{Router, routing::post};
+        use futures_util::StreamExt;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Router::new().route(
+            "/v1/responses",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let tx = tx.clone();
+                async move {
+                    tx.send(body).unwrap();
+                    (
+                        [("content-type", "text/event-stream")],
+                        "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"m\",\"output_index\":0,\"content_index\":0,\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut model = HttpModel::with_protocol(
+            endpoint,
+            "qwen38-27b-flywheel".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            reasoning_effort: Some("xhigh".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        model.client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        // Scoped Solve floor raises default 16k -> 32k -> 64k while still honoring Goal cap.
+        SOLVE_OUTPUT_FLOOR
+            .scope(0, async {
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "solve")],
+                        vec![],
+                        RequestPurpose::Solve,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+            })
+            .await;
+        let solve_default = rx.recv().await.unwrap();
+        assert_eq!(solve_default["max_output_tokens"], 32768);
+        assert_eq!(solve_default["reasoning"]["effort"], "xhigh");
+
+        SOLVE_OUTPUT_FLOOR
+            .scope(64 * 1024, async {
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "solve")],
+                        vec![],
+                        RequestPurpose::Solve,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "solve")],
+                        vec![],
+                        RequestPurpose::Solve,
+                        Some(4096),
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+            })
+            .await;
+        assert_eq!(rx.recv().await.unwrap()["max_output_tokens"], 65536);
+        assert_eq!(rx.recv().await.unwrap()["max_output_tokens"], 4096);
+
+        // Summary fallback lowers unset summary effort to "low" first and omits reasoning on retry.
+        SUMMARY_REASONING_FALLBACK
+            .scope(SummaryReasoningFallback::LowWhenUnset, async {
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "sum")],
+                        vec![],
+                        RequestPurpose::Summary,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+            })
+            .await;
+        assert_eq!(rx.recv().await.unwrap()["reasoning"]["effort"], "low");
+
+        SUMMARY_REASONING_FALLBACK
+            .scope(SummaryReasoningFallback::OmitWhenUnset, async {
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "sum")],
+                        vec![],
+                        RequestPurpose::Summary,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+            })
+            .await;
+        assert!(rx.recv().await.unwrap().get("reasoning").is_none());
+
+        server.abort();
+        let _ = server.await;
     }
 }
