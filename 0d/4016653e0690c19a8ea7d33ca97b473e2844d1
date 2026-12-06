@@ -1,0 +1,100 @@
+clients/gui/packages/client/src/index.ts
+  h_6273be3493c652 744,753-768,796,805-808,828-829
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  h_6273be3493c652 2,738
+clients/gui/packages/workbench/client/desktop-contract/transport.ts
+  h_6273be3493c652 237-238,241-243,247
+clients/gui/renderer/src/Composer.tsx
+  h_6273be3493c652 6,709-712,741-744
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  h_6273be3493c652 255-323
+clients/gui/renderer/src/ComposerSubmission.ts
+  h_6273be3493c652 5-6,40-44,143-144
+clients/gui/renderer/src/ComposerUploads.test.ts
+  h_6273be3493c652 342-449
+clients/gui/renderer/src/DraftComposer.tsx
+  h_6273be3493c652 23,610,657,659,694,704,720,724-725,742,760-766,770-773,777-778
+clients/gui/renderer/src/desktop-response.ts
+  h_6273be3493c652 201,211-215
+clients/gui/renderer/src/draftCreationValidation.test.tsx
+  h_6273be3493c652 1-4,9,11-12,14-16,18,20-25,34,140-234
+clients/gui/renderer/src/host-workbench.test.ts
+  h_6273be3493c652 13,1007-1029
+clients/gui/renderer/src/i18n/messages/composerPriority.ts
+  h_6273be3493c652 18-21
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  h_6273be3493c652 89,101,117
+clients/gui/scripts/composer-files-acceptance.mjs
+  h_6273be3493c652 156
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  h_6273be3493c652 51,53,57-71,195,214-219,222-227,232
+clients/gui/scripts/host-lifecycle.test.cjs
+  h_6273be3493c652 2701
+clients/gui/scripts/journey-manifest.json
+  h_6273be3493c652 138-139
+clients/gui/scripts/unknown-outcome-baseline.json
+  h_6273be3493c652 67
+core/engine/src/desktop/server.rs
+  h_6273be3493c652 366
+core/engine/src/permissions.rs
+  h_6273be3493c652 44-58,281-287,295-296
+core/engine/src/plugin_hooks/review_tests.rs
+  h_6273be3493c652 217-329
+core/engine/src/tools.rs
+  h_6273be3493c652 2389-2399
+core/engine/src/tools/extensions.rs
+  h_6273be3493c652 137,141-143,149,193,431-432,439-440,449-450,476,647,942,946,1453-1459,1461,1515-1521,1527,1532-1534,1580,1584-1592,1594,1610,1613-1615,1620,1625,1670
+core/engine/tests/fault_isolation.rs
+  h_6273be3493c652 303-305
+core/host/src/loopback_tests.rs
+  h_6273be3493c652 884,896
+core/host/src/manage_service.rs
+  h_6273be3493c652 136-184,2433-2436,2511,2517-2521
+core/host/src/manage_service_tests.rs
+  h_6273be3493c652 140,152,162-256
+core/host/src/schedule_connection.rs
+  h_6273be3493c652 632
+core/host/src/server.rs
+  h_6273be3493c652 2004-2035,2037-2038,2040-2046,2048-2075
+core/host/src/server_tests.rs
+  h_6273be3493c652 3035-3173
+core/host/src/workbench_route_tests.rs
+  h_6273be3493c652 3050-3054,3068-3083,3092,3094-3096,3098,3103-3104
+core/protocol/generated/host_protocol.rs
+  h_6273be3493c652 2,31365-31366,31375-31378,31584-31590,31595-31605,31607-31621,31628-31665,31668-31669,31673,31680-31688,31694-31695,31700-31747,31755-31756,31758-31759,31763-31765,31769-31779,31783-31789,31794-31851,31866-31874,31883-31934
+core/service-host/src/lib.rs
+  h_6273be3493c652 350-351
+docs/api/host.en.md
+  h_6273be3493c652 181-182
+docs/api/host.md
+  h_6273be3493c652 181-182
+docs/guides/programmatic-tools.en.md
+  h_6273be3493c652 17-18
+docs/guides/programmatic-tools.md
+  h_6273be3493c652 17-18
+docs/guides/tools.en.md
+  h_6273be3493c652 81-82
+docs/guides/tools.md
+  h_6273be3493c652 84-85
+examples/desktop-api/schedule-host.mjs
+  h_6273be3493c652 4,81-91,442,444-450,477
+schemas/areal-host-protocol-v1.json
+  h_6273be3493c652 26959-26961,27095-27126,27130-27323,27436-27451,27453-27511,27513,27592,27597-27598,27604
+scripts/generate-host-protocol.py
+  h_6273be3493c652 55-56,143-144,177-206,435-439
+scripts/tests/host_protocol_typescript.py
+  h_6273be3493c652 35-40
+scripts/tests/test_host_protocol_schema.py
+  h_6273be3493c652 143-151,209-217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0d4016653e0690c19a8ea7d33ca97b473e2844d1",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
