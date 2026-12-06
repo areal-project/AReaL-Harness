@@ -1,0 +1,112 @@
+clients/gui/scripts/package.mjs
+  s_9f0a92131f8d20::t_239879c45d784c 3,38-40,49-50,128-139,352,433
+  s_9f0a92131f8d20::t_f4959acf85a78a 140-141,343
+  s_9f0a92131f8d20::t_25f1d1727eabbd 342,344-346
+clients/gui/README.md
+  s_9f0a92131f8d20::t_18c0b783ed92e9 380
+  s_9f0a92131f8d20::t_f4959acf85a78a 372-377,387
+  s_9f0a92131f8d20::t_015adffd9a3326 378-379,381-386
+scripts/tests/test_release_acceptance_summary.py
+  s_9f0a92131f8d20::t_2566484863267a 68-75,77-123
+  s_9f0a92131f8d20::t_015adffd9a3326 76
+clients/gui/scripts/service-feedback-journey.mjs
+  s_9f0a92131f8d20::t_c08adcf87774b9 1-298
+  s_9f0a92131f8d20::t_126ae2c4827330 336
+  s_9f0a92131f8d20::t_7d33dc0caaa096 299-335,337-364
+clients/gui/scripts/package-build.mjs
+  s_9f0a92131f8d20::t_25f1d1727eabbd 52-53,55
+  s_9f0a92131f8d20::t_015adffd9a3326 23-28,30-33
+  s_9f0a92131f8d20::t_18c0b783ed92e9 16
+  s_9f0a92131f8d20::t_54da0cd6f890f2 29
+  s_9f0a92131f8d20::t_239879c45d784c 17-22,34-36,40-44,59,65-70,73-75
+  s_9f0a92131f8d20::t_f4959acf85a78a 37-39,45-51,54,56-58,60-64,71-72
+clients/gui/scripts/service-feedback-smoke.mjs
+  s_9f0a92131f8d20::t_c08adcf87774b9 8-9,14-15,17-22,24-34,36-40,62,75-78
+  s_9f0a92131f8d20::t_126ae2c4827330 3,42,44-56,63-68,71-74,87-93
+  s_9f0a92131f8d20::t_fd68765aa3d145 1-2,4-5,41,57-61,69-70,80-85
+clients/gui/package.json
+  s_9f0a92131f8d20::t_2566484863267a 20
+scripts/tests/test_baseline_diff.py
+  s_9f0a92131f8d20::t_d8fca74c8011e3 31-35
+  s_9f0a92131f8d20::t_dbca6619b0a4de 62-63,65-67,69
+  s_9f0a92131f8d20::t_2f2c3b312f4c41 1-30,36-61,70-75
+  s_9f0a92131f8d20::t_b39238bf5bd16c 64,68
+clients/gui/scripts/test-manifest.json
+  s_9f0a92131f8d20::t_2566484863267a 119
+clients/gui/README.en.md
+  s_9f0a92131f8d20::t_015adffd9a3326 380-381,383-388
+  s_9f0a92131f8d20::t_f4959acf85a78a 374-379,389
+  s_9f0a92131f8d20::t_18c0b783ed92e9 382
+scripts/baseline-diff.py
+  s_9f0a92131f8d20::t_2f2c3b312f4c41 111-115
+  s_9f0a92131f8d20::t_819b2411140fe7 34-35,46-47
+  s_9f0a92131f8d20::t_7ddbf1e37fd057 8-9,42,44-45,48-52,123,129-132,139,141-147
+  s_9f0a92131f8d20::t_dbca6619b0a4de 43,119
+  s_9f0a92131f8d20::t_54da0cd6f890f2 3
+  s_9f0a92131f8d20::t_d8fca74c8011e3 134-138,140
+  s_9f0a92131f8d20::t_7635c5ee514619 133
+clients/gui/scripts/service-feedback-runner.test.mjs
+  s_9f0a92131f8d20::t_c08adcf87774b9 1-7,25-34,41-46,51-54
+  s_9f0a92131f8d20::t_126ae2c4827330 38,47-49
+  s_9f0a92131f8d20::t_42bc57bc12dab3 23,55-67
+  s_9f0a92131f8d20::t_d095352957f489 9,35-37,39-40
+  s_9f0a92131f8d20::t_4f0a79c7bed4b5 8,10-22,24,50
+clients/gui/scripts/verification-build.mjs
+  s_9f0a92131f8d20::t_18c0b783ed92e9 1,68-75,79-80
+  s_9f0a92131f8d20::t_015adffd9a3326 5,51-67,76-78,81-83
+  s_9f0a92131f8d20::t_6b5d4c03aced3f 84-85
+clients/gui/scripts/composer-smoke.mjs
+  s_9f0a92131f8d20::t_015adffd9a3326 1,75-76,2208,2314-2315
+docs/development/agent-environment.md
+  s_9f0a92131f8d20::t_015adffd9a3326 23
+clients/gui/AGENTS.md
+  s_9f0a92131f8d20::t_34e0e66e5a5917 8
+docs/development/agent-environment.en.md
+  s_9f0a92131f8d20::t_015adffd9a3326 23
+clients/gui/scripts/macos-signing-paths.test.mjs
+  s_9f0a92131f8d20::t_3399c85684e921 461-484,489-493,497-500,508-514,519-523
+  s_9f0a92131f8d20::t_f4959acf85a78a 485-488,494-496,501-507,515-518
+scripts/release-acceptance-summary.py
+  s_9f0a92131f8d20::t_16121ea1510dde 73-79,281-298,305,310-314,319-321,329-331,336-337,339-343,371,382,407-409,457-459,476-479,499-501
+  s_9f0a92131f8d20::t_015adffd9a3326 322-323
+  s_9f0a92131f8d20::t_2566484863267a 299-304,306-309,315-318,324-328,344-355,390-392,453-456
+clients/gui/scripts/interaction-smoke.mjs
+  s_9f0a92131f8d20::t_b6766f8731879c 1,66-70,1115,1203-1204
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "091ee5313f8aaa6411200c8c610865e400f81534",
+  "prompts": {},
+  "sessions": {
+    "s_9f0a92131f8d20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a248bb-f0f7-7d81-bad9-30bee004adc9",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_015adffd9a3326": 2,
+    "t_126ae2c4827330": 2,
+    "t_16121ea1510dde": 2,
+    "t_18c0b783ed92e9": 2,
+    "t_239879c45d784c": 2,
+    "t_2566484863267a": 2,
+    "t_25f1d1727eabbd": 2,
+    "t_2f2c3b312f4c41": 2,
+    "t_3399c85684e921": 2,
+    "t_34e0e66e5a5917": 2,
+    "t_42bc57bc12dab3": 2,
+    "t_54da0cd6f890f2": 2,
+    "t_7ddbf1e37fd057": 2,
+    "t_819b2411140fe7": 2,
+    "t_c08adcf87774b9": 2,
+    "t_d095352957f489": 2,
+    "t_d8fca74c8011e3": 2,
+    "t_dbca6619b0a4de": 2,
+    "t_f4959acf85a78a": 2
+  }
+}
