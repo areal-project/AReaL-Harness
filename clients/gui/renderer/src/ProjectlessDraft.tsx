@@ -126,6 +126,10 @@ export function ProjectlessDraft({
     ownerSuppressed ||
     Boolean(error || owner?.error || owner?.state?.error) ||
     owner?.state?.hostState === "unavailable";
+  const ownerSchedulingPaused =
+    owner?.state?.hostState === "ready" &&
+    ownerSuppressed &&
+    !(error || owner?.error || owner?.state?.error);
   const preparation: WorkspacePreparationState =
     ready && owner?.state?.connected && !ownerSuppressed
       ? { kind: "ready" }
@@ -140,7 +144,7 @@ export function ProjectlessDraft({
     setError("");
     try {
       if (ownerId)
-        await readAction("connect", {
+        await action("connect", {
           projectId: ownerId,
           ...(ownerSuppressed ? { resumeScheduling: true } : {}),
         });
@@ -160,7 +164,9 @@ export function ProjectlessDraft({
         preparationStatus={
           <WorkspacePreparationStatus
             state={preparation}
-            scope={ownerId ? "connection" : "workspace"}
+            scope={
+              ownerId ? (ownerSchedulingPaused ? "schedulingPaused" : "connection") : "workspace"
+            }
             onRetry={preparation.kind === "unavailable" ? retry : undefined}
           />
         }

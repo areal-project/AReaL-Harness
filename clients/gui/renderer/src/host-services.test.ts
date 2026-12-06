@@ -3375,7 +3375,8 @@ it("settles connect with resumeScheduling after explicitlyStopped only when shel
   vi.stubGlobal("window", page);
   let phase: ShellProject["state"] = "stopped";
   let serviceGeneration: string | undefined;
-  let adoptOnConnect = false;
+  let adoptOnConnect: false | "resume" | "plain" = false;
+  let failRefresh = false;
   const wire = transport();
   const factory: NonNullable<HostClientOptions["transport"]> = async (lifecycle) => {
     const base = await wire.factory(lifecycle);
@@ -3385,7 +3386,8 @@ it("settles connect with resumeScheduling after explicitlyStopped only when shel
       transport: {
         ...base.transport,
         async request(method, params, context) {
-          if (method === "shell.subscribe")
+          if (method === "shell.subscribe") {
+            if (failRefresh) throw new Error("refresh failed");
             return {
               ...identity,
               subscriptionId: "shell",
@@ -3402,18 +3404,23 @@ it("settles connect with resumeScheduling after explicitlyStopped only when shel
                 navigation: [navigation],
               },
             };
+          }
           return base.transport.request(method, params, context);
         },
         async write(method, params) {
-          expect(method).toBe("desktop.command");
-          expect(params).toEqual({
-            sourceId: "source",
-            command: "connect",
-            request: { projectId: "alias", resumeScheduling: true },
-          });
+          if (method === "project.activate") {
+            expect(params).toEqual({});
+          } else {
+            expect(method).toBe("desktop.command");
+            expect(params).toEqual({
+              sourceId: "source",
+              command: "connect",
+              request: { projectId: "alias", resumeScheduling: true },
+            });
+          }
           if (adoptOnConnect) {
             phase = "ready";
-            serviceGeneration = "adopted-gen";
+            serviceGeneration = adoptOnConnect === "plain" ? "adopted-plain-gen" : "adopted-gen";
           }
           return {
             projectId: "canonical",
@@ -3435,13 +3442,40 @@ it("settles connect with resumeScheduling after explicitlyStopped only when shel
       activationReason: "explicitlyStopped",
     });
 
-    adoptOnConnect = true;
+    adoptOnConnect = "resume";
+    failRefresh = true;
+    await expect(
+      services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
+    ).rejects.toMatchObject({
+      code: "ACTIVATION_BLOCKED",
+      activationReason: "explicitlyStopped",
+    });
+
+    failRefresh = false;
     await expect(
       services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
     ).resolves.toEqual({ routed: true });
     expect((await services.snapshot()).projects[0]).toMatchObject({
       id: "alias",
       core: { serviceGeneration: "adopted-gen" },
+      scheduling: { suppressed: true },
+      state: { hostState: "ready" },
+    });
+
+    await expect(
+      services.writes!.route("connect", { projectId: "alias", resumeScheduling: true }),
+    ).rejects.toMatchObject({
+      code: "ACTIVATION_BLOCKED",
+      activationReason: "explicitlyStopped",
+    });
+
+    adoptOnConnect = "plain";
+    await expect(services.writes!.route("connect", { projectId: "alias" })).resolves.toEqual({
+      routed: true,
+    });
+    expect((await services.snapshot()).projects[0]).toMatchObject({
+      id: "alias",
+      core: { serviceGeneration: "adopted-plain-gen" },
       scheduling: { suppressed: true },
       state: { hostState: "ready" },
     });

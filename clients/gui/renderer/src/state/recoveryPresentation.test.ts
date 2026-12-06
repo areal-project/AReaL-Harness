@@ -6,6 +6,7 @@ import {
   sameRecoveryOwner,
   type RecoveryOperation,
 } from "../recoveryPresentation.js";
+import { diagnosticDetail } from "../errors/errorCopy.js";
 import { catalogs } from "../i18n/messages.js";
 import type { Translate } from "../i18n/uiMessage.js";
 
@@ -186,4 +187,27 @@ test.each([
   expect(
     recoveryMessage({ ...failure, submissionUnknown: true }, "operation", (id) => catalogs.en[id]),
   ).toBe(catalogs.en["recovery.operationUnconfirmed"]);
+});
+
+test("diagnosticDetail preserves structured activation fields without duplicates", () => {
+  expect(
+    diagnosticDetail({
+      code: "ACTIVATION_BLOCKED",
+      causeCode: "storageLocked",
+      activationReason: "blocked",
+      activationId: "act-42",
+      message: "blocked",
+      stage: "activate",
+      diagnosticId: "diag-7",
+    }),
+  ).toBe("blocked · ACTIVATION_BLOCKED · storageLocked · act-42 · activate · #diag-7");
+  expect(
+    diagnosticDetail({
+      detail: "storageLocked failed",
+      causeCode: "storageLocked",
+      activationReason: "explicitlyStopped",
+      activationId: "act-99",
+      diagnosticId: "diag-9",
+    }),
+  ).toBe("storageLocked failed · explicitlyStopped · act-99 · #diag-9");
 });

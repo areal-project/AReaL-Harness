@@ -145,6 +145,34 @@ impl HostExit {
         }
     }
 }
+enum PreviousGenerationCheck {
+    Confirmed,
+    UnconfirmedLocksFree { message: &'static str },
+    LocksHeld,
+}
+
+fn lifecycle_lock_free(path: &std::path::Path) -> Result<bool> {
+    use fs2::FileExt;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file()
+            && metadata.uid() == unsafe { libc::geteuid() }
+            && metadata.mode() & 0o022 == 0,
+        "untrusted lifecycle lock"
+    );
+    match FileExt::try_lock_shared(&file) {
+        Ok(()) => Ok(true),
+        Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+        Err(cause) => Err(cause.into()),
+    }
+}
+
 #[derive(Clone)]
 struct LiveEnsure {
     request_id: String,
@@ -3432,11 +3460,43 @@ impl Host {
         } else {
             None
         };
+        let mut prior_boot_activation = false;
+        if let Some(existing) = current.as_ref() {
+            if existing.owner.as_ref() == Some(&self.owner()) {
+                if existing.state == State::Unavailable {
+                    self.cleanup_proof(existing).await?;
+                }
+            } else if existing.state != State::Ready && existing.state != State::Stopping {
+                match self.inspect_previous_generation(existing).await? {
+                    PreviousGenerationCheck::Confirmed => {}
+                    PreviousGenerationCheck::UnconfirmedLocksFree { .. }
+                        if matches!(
+                            &existing.owner,
+                            Some(Owner::Host { host_id, generation })
+                                if host_id == &self.identity.host_id
+                                    && generation != &self.identity.generation
+                        ) =>
+                    {
+                        prior_boot_activation = true;
+                    }
+                    PreviousGenerationCheck::LocksHeld => {
+                        return Err(error(
+                            "migrationBlocked",
+                            "original generation still holds lifecycle locks",
+                        ));
+                    }
+                    PreviousGenerationCheck::UnconfirmedLocksFree { message } => {
+                        return Err(error("migrationBlocked", message));
+                    }
+                }
+            }
+        }
         // 只给下一代 Core 使用当前网络和工具设置；继续复用运行中代际的原始启动输入。
         if using_saved_inputs
-            && current
+            && (current
                 .as_ref()
                 .is_none_or(|service| service.state == State::Stopped)
+                || prior_boot_activation)
         {
             gui_project::refresh_saved_configuration(self, &registration, &mut inputs).await?;
         }
@@ -3460,26 +3520,6 @@ impl Host {
             &wire::operation_path(&self.home, &input.request_id),
             &journal,
         )?;
-        let mut prior_boot_activation = false;
-        if let Some(previous) = current.as_ref().filter(|s| {
-            s.owner.as_ref() != Some(&self.owner())
-                && s.state != State::Ready
-                && s.state != State::Stopping
-        }) {
-            match self.cleanup_proof(previous).await {
-                Ok(()) => {}
-                Err(cause)
-                    if cause
-                        .downcast_ref::<wire::Error>()
-                        .is_some_and(|e| e.code == "migrationBlocked")
-                        && previous.state == State::Stopped
-                        && matches!(previous.owner, Some(Owner::Host { .. })) =>
-                {
-                    prior_boot_activation = true;
-                }
-                Err(cause) => return Err(cause),
-            }
-        }
         if let Some(service) = current
             .as_ref()
             .filter(|s| s.state == State::Ready || s.state == State::Stopping)
@@ -3654,6 +3694,19 @@ impl Host {
                 slot.uncertain_start = false;
             }
         }
+        if prior_boot_activation
+            && !activation_checked.get()
+            && result
+                .as_ref()
+                .is_err_and(|cause| cause.downcast_ref::<wire::Error>().is_none())
+            && (!lifecycle_lock_free(&registration.data_dir.join("service.lock")).unwrap_or(false)
+                || !lifecycle_lock_free(&registration.data_dir.join("owner.lock")).unwrap_or(false))
+        {
+            return Err(error(
+                "migrationBlocked",
+                "original generation still holds lifecycle locks",
+            ));
+        }
         let service = result?;
         ensure!(
             service.owner.as_ref() == Some(&self.owner()),
@@ -3686,48 +3739,81 @@ impl Host {
             service: Some(service),
         })?)
     }
-    async fn cleanup_proof(&self, service: &Service) -> Result<()> {
-        ensure!(
-            service.state == State::Stopped,
-            "migrationBlocked: original generation still holds lifecycle locks"
-        );
-        let directory = storage::registry(&self.home, &service.identity.service_id)?;
-        if let Some(proof) =
-            storage::read_optional::<storage::CleanupReceipt>(&directory.join("cleanup.json"))?
-            && proof.version == VERSION
-            && proof.identity == service.identity
-            && proof.owner == service.owner
-            && proof.cleanup_confirmed
-        {
-            return Ok(());
-        }
-        if let Some(proof) =
-            storage::read_optional::<storage::CrashReceipt>(&directory.join("crash.json"))?
-            && proof.identity == service.identity
-            && proof.cleanup_confirmed
-        {
-            return Ok(());
-        }
-        for path in storage::json_records(&directory.join("operations"), false)? {
-            let receipt: storage::StopReceipt = storage::read(&path)?;
-            if receipt.service.identity == service.identity
-                && receipt.cleanup_confirmed
-                && let Some(operation) = areal_local_service::operation(
-                    &self.home,
-                    &service.identity.service_id,
-                    &service.identity.generation,
-                    &receipt.operation.request_id,
-                )
-                .await?
-                && operation.state == StopOperationState::Completed
-            {
-                return Ok(());
+    async fn inspect_previous_generation(
+        &self,
+        service: &Service,
+    ) -> Result<PreviousGenerationCheck> {
+        match service.state {
+            State::Ready | State::Stopping => Ok(PreviousGenerationCheck::LocksHeld),
+            State::Unavailable => {
+                for name in ["service.lock", "owner.lock"] {
+                    let free = lifecycle_lock_free(&service.identity.data_dir.join(name)).map_err(
+                        |cause| {
+                            error(
+                                "migrationBlocked",
+                                format!("cannot inspect lifecycle lock {name}: {cause:#}"),
+                            )
+                        },
+                    )?;
+                    if !free {
+                        return Ok(PreviousGenerationCheck::LocksHeld);
+                    }
+                }
+                Ok(PreviousGenerationCheck::UnconfirmedLocksFree {
+                    message: "original generation ended unavailable without confirmed Runtime cleanup",
+                })
+            }
+            State::Stopped => {
+                let directory = storage::registry(&self.home, &service.identity.service_id)?;
+                if let Some(proof) = storage::read_optional::<storage::CleanupReceipt>(
+                    &directory.join("cleanup.json"),
+                )? && proof.version == VERSION
+                    && proof.identity == service.identity
+                    && proof.owner == service.owner
+                    && proof.cleanup_confirmed
+                {
+                    return Ok(PreviousGenerationCheck::Confirmed);
+                }
+                if let Some(proof) =
+                    storage::read_optional::<storage::CrashReceipt>(&directory.join("crash.json"))?
+                    && proof.identity == service.identity
+                    && proof.cleanup_confirmed
+                {
+                    return Ok(PreviousGenerationCheck::Confirmed);
+                }
+                for path in storage::json_records(&directory.join("operations"), false)? {
+                    let receipt: storage::StopReceipt = storage::read(&path)?;
+                    if receipt.service.identity == service.identity
+                        && receipt.cleanup_confirmed
+                        && let Some(operation) = areal_local_service::operation(
+                            &self.home,
+                            &service.identity.service_id,
+                            &service.identity.generation,
+                            &receipt.operation.request_id,
+                        )
+                        .await?
+                        && operation.state == StopOperationState::Completed
+                    {
+                        return Ok(PreviousGenerationCheck::Confirmed);
+                    }
+                }
+                Ok(PreviousGenerationCheck::UnconfirmedLocksFree {
+                    message: "original generation has no confirmed Runtime cleanup receipt",
+                })
             }
         }
-        Err(error(
-            "migrationBlocked",
-            "original generation has no confirmed Runtime cleanup receipt",
-        ))
+    }
+    async fn cleanup_proof(&self, service: &Service) -> Result<()> {
+        match self.inspect_previous_generation(service).await? {
+            PreviousGenerationCheck::Confirmed => Ok(()),
+            PreviousGenerationCheck::LocksHeld => Err(error(
+                "migrationBlocked",
+                "original generation still holds lifecycle locks",
+            )),
+            PreviousGenerationCheck::UnconfirmedLocksFree { message } => {
+                Err(error("migrationBlocked", message))
+            }
+        }
     }
     async fn find_pending_blocker(&self, project_id: &str, current: &str) -> Result<Option<Value>> {
         for path in storage::json_records(&self.home.join("host/operations"), false)? {

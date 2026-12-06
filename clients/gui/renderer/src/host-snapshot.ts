@@ -524,6 +524,7 @@ export function createHostSnapshotProjector(
           fresh && project.state === "ready" && (!desktop || localExecutionReady === true),
         ...(desktop ? { executionLocalReady: localExecutionReady } : {}),
         executionHostState: fresh ? project.state : undefined,
+        executionSchedulingSuppressed: project.scheduleActivationSuppressed === true,
         executionError: null,
         ...(project.worktree ? { worktree: project.worktree } : {}),
       };

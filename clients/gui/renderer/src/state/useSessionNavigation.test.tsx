@@ -1162,3 +1162,61 @@ it("holds previous thread for up to 60ms on cold local switch and commits atomic
     vi.useRealTimers();
   }
 });
+
+it("projects execution worktree scheduling suppression independently from the logical project", () => {
+  seed.snapshot = {
+    connection: { state: "ready" },
+    projects: [
+      {
+        id: owner.projectId,
+        root: "/fixture",
+        scheduling: { suppressed: false },
+        state: {
+          connected: true,
+          hostState: "ready",
+          threads: {
+            "wt-paused": {
+              id: "wt-paused",
+              executionRoot: "/fixture-wt-paused",
+              executionConnected: false,
+              executionHostState: "ready",
+              executionSchedulingSuppressed: true,
+            },
+          },
+        },
+      },
+    ],
+  };
+  const paused = fixture(true, async () => {}, false, false, "wt-paused");
+  expect(paused.navigation.project?.scheduling?.suppressed).toBe(true);
+  expect(paused.navigation.project?.state?.hostState).toBe("ready");
+  paused.navigation.dispose();
+
+  seed.snapshot = {
+    connection: { state: "ready" },
+    projects: [
+      {
+        id: owner.projectId,
+        root: "/fixture",
+        scheduling: { suppressed: true },
+        state: {
+          connected: false,
+          hostState: "stopped",
+          threads: {
+            "wt-live": {
+              id: "wt-live",
+              executionRoot: "/fixture-wt-live",
+              executionConnected: true,
+              executionHostState: "ready",
+              executionSchedulingSuppressed: false,
+            },
+          },
+        },
+      },
+    ],
+  };
+  const live = fixture(true, async () => {}, false, false, "wt-live");
+  expect(live.navigation.project?.scheduling?.suppressed).toBe(false);
+  expect(live.navigation.project?.state?.connected).toBe(true);
+  live.navigation.dispose();
+});

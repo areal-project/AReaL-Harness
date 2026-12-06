@@ -15,6 +15,18 @@ import {
   type RecoveryOwner,
 } from "../recoveryPresentation.js";
 
+type ConnectAttempt = { scope: string };
+
+function settleConnect(pending: Set<ConnectAttempt>, attempt: ConnectAttempt) {
+  if (!pending.has(attempt)) return false;
+  // Set 按发起顺序迭代。结算后，同一作用域内更早的调用即使迟到，也不能再改写错误通知。
+  for (const entry of pending) {
+    if (entry.scope === attempt.scope) pending.delete(entry);
+    if (entry === attempt) break;
+  }
+  return true;
+}
+
 export function useRecoveryNotices(
   services: PlatformServices,
   snapshot: Snapshot,
@@ -22,6 +34,7 @@ export function useRecoveryNotices(
 ) {
   const { t } = useI18n();
   const [notices, setNotices] = useState<RecoveryNotice[]>([]);
+  const pendingConnects = useRef(new Set<ConnectAttempt>());
   const [dismissedNotices, setDismissedNotices] = useState<Set<string>>(() => new Set());
   const selectedRecoveryOwner = useRef<RecoveryOwner>({
     projectId: "",
@@ -153,7 +166,7 @@ export function useRecoveryNotices(
   }, []);
   const operationNotices = notices.filter(
     (notice) =>
-      notice.projectId === selection.projectId &&
+      (notice.viewProjectId ?? notice.projectId) === selection.projectId &&
       notice.threadId === selection.threadId &&
       !dismissedNotices.has(notice.id) &&
       (notice.kind !== "unconfirmed" || unresolved.has(notice.id)),
@@ -161,16 +174,22 @@ export function useRecoveryNotices(
   const action: Action = useCallback<Action>(
     async (name, params) => {
       const selected = selectedRecoveryOwner.current;
-      const target = recoverySnapshot.current.projects.find(
-        (item) =>
-          item.id ===
-          (("projectId" in params ? params.projectId : undefined) ?? selected.projectId),
-      );
+      const targetProjectId =
+        ("projectId" in params ? params.projectId : undefined) ?? selected.projectId;
+      const target = recoverySnapshot.current.projects.find((item) => item.id === targetProjectId);
       const owner = {
-        projectId: ("projectId" in params ? params.projectId : undefined) ?? selected.projectId,
+        projectId: targetProjectId,
         threadId: ("threadId" in params ? params.threadId : undefined) ?? selected.threadId,
         connectionGeneration: target?.core?.connectionGeneration ?? selected.connectionGeneration,
       };
+      // 项目外草稿页选中的 projectId 为空串；保留真实 projectId 供 UNKNOWN 核对，仅用 viewProjectId 决定展示视图。
+      const viewProjectId =
+        selected.projectId === "" && (!target || target.projectless) ? "" : undefined;
+      const connectScope = `connect:${JSON.stringify([
+        viewProjectId ?? owner.projectId,
+        owner.projectId,
+        owner.threadId,
+      ])}:`;
       const scoped =
         name === "workspace" &&
         selection.threadId &&
@@ -189,8 +208,17 @@ export function useRecoveryNotices(
               ("requestId" in params ? params.requestId : undefined) ?? crypto.randomUUID(),
           }
         : scoped;
+      const connectAttempt = name === "connect" ? { scope: connectScope } : undefined;
+      if (connectAttempt) pendingConnects.current.add(connectAttempt);
       try {
-        return await call(services, name, request);
+        const result = await call(services, name, request);
+        if (connectAttempt && settleConnect(pendingConnects.current, connectAttempt)) {
+          setNotices((previous) => {
+            const next = previous.filter((notice) => !notice.id.startsWith(connectScope));
+            return next.length === previous.length ? previous : next;
+          });
+        }
+        return result;
       } catch (cause) {
         const failure = cause as RecoveryFailure;
         const composerRefusal = name === "send" && failure.outcome?.kind === "rejected";
@@ -218,12 +246,15 @@ export function useRecoveryNotices(
             failure.submissionUnknown === true ||
             failure.outcome?.kind === "admitted" ||
             failure.outcome?.kind === "unconfirmed";
+          const replaceConnect = connectAttempt && !unconfirmed;
           const id =
             unconfirmed && requestId
               ? `operation:${owner.projectId}:${requestId}`
-              : crypto.randomUUID();
+              : replaceConnect
+                ? `${connectScope}${crypto.randomUUID()}`
+                : crypto.randomUUID();
           const latest = recoverySnapshot.current.projects.find(
-            (item) => item.id === owner.projectId,
+            (item) => item.id === targetProjectId,
           );
           if (
             (latest?.core?.connectionGeneration ?? owner.connectionGeneration) ===
@@ -233,29 +264,42 @@ export function useRecoveryNotices(
               (entry: Data) => entry.params?.requestId === requestId,
             )?.operation;
             markReported(failure);
+            if (replaceConnect && !settleConnect(pendingConnects.current, connectAttempt))
+              throw cause;
+            const detailText = (failure as { detail?: string }).detail ?? rawText(failure);
+            const detailParts = [
+              detailText,
+              failure.code !== undefined ? String(failure.code) : undefined,
+              failure.causeCode,
+              failure.activationReason,
+              failure.activationId,
+              failure.reason,
+              operation?.method,
+            ].filter(
+              (value): value is string => typeof value === "string" && value.trim().length > 0,
+            );
             setNotices((previous) => [
-              ...previous.filter((notice) => notice.id !== id),
+              ...previous.filter(
+                (notice) =>
+                  notice.id !== id && !(replaceConnect && notice.id.startsWith(connectScope)),
+              ),
               {
                 ...owner,
+                ...(viewProjectId !== undefined ? { viewProjectId } : {}),
                 id,
                 requestId,
                 operation: operation ?? pendingOperation,
                 kind: unconfirmed ? "unconfirmed" : "error",
                 message: recoveryMessage(failure, "operation", t),
                 settings: recoverySettings(failure),
-                detail: [
-                  (failure as { detail?: string }).detail ?? rawText(failure),
-                  failure.code,
-                  failure.reason,
-                  operation?.method,
-                ]
-                  .filter((value) => value !== undefined)
-                  .join("\n"),
+                detail: [...new Set(detailParts)].join("\n"),
               },
             ]);
           }
         }
         throw cause;
+      } finally {
+        if (connectAttempt) pendingConnects.current.delete(connectAttempt);
       }
     },
     [services, selection.projectId, selection.threadId, t],

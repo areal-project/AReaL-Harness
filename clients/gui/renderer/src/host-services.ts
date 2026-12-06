@@ -874,16 +874,62 @@ export function createHostReadServices(
           project,
           typeof params.threadId === "string" ? params.threadId : undefined,
         );
-        const activation = await activateProject(
-          activationProjectId,
-          "connect",
-          params.resumeScheduling === true
-            ? {
-                projectId: project.id,
-                ...(typeof params.threadId === "string" ? { threadId: params.threadId } : {}),
-              }
-            : undefined,
+        const beforeShellState = client.readsSnapshot().shell;
+        const beforeShell =
+          "value" in beforeShellState ? beforeShellState.value : beforeShellState.previous;
+        const beforeTarget = beforeShell?.snapshot.projects.find(
+          (value) => value.projectId === activationProjectId,
         );
+        const previousGeneration =
+          beforeTarget !== undefined
+            ? beforeTarget.serviceGeneration
+            : (project.core?.serviceGeneration ?? undefined);
+        let activation: Awaited<ReturnType<typeof activateProject>>;
+        try {
+          activation = await activateProject(
+            activationProjectId,
+            "connect",
+            params.resumeScheduling === true
+              ? {
+                  projectId: project.id,
+                  ...(typeof params.threadId === "string" ? { threadId: params.threadId } : {}),
+                }
+              : undefined,
+          );
+        } catch (cause) {
+          const failure = cause as { code?: string; activationReason?: string };
+          // 跨重启首次恢复接管旧代际时，Host 会保持调度暂停并返回 explicitlyStopped；
+          // 仅当本次刷新 Shell 成功且确认出现新就绪代际、仍处于调度暂停时视为本次连接已结算。
+          if (
+            failure?.code === "ACTIVATION_BLOCKED" &&
+            failure?.activationReason === "explicitlyStopped"
+          ) {
+            let refreshedShell = false;
+            try {
+              await client.refreshShell();
+              refreshedShell = true;
+            } catch {}
+            const current = client.snapshot();
+            const shell = client.readsSnapshot().shell;
+            const refreshed =
+              refreshedShell && shell.state === "fresh"
+                ? shell.value.snapshot.projects.find(
+                    (value) => value.projectId === activationProjectId,
+                  )
+                : undefined;
+            if (
+              current.connection === "ready" &&
+              current.identity.connectionId === original.identity.connectionId &&
+              refreshed?.state === "ready" &&
+              typeof refreshed.serviceGeneration === "string" &&
+              refreshed.serviceGeneration &&
+              refreshed.scheduleActivationSuppressed === true &&
+              refreshed.serviceGeneration !== previousGeneration
+            )
+              return { routed: true };
+          }
+          throw cause;
+        }
         await client.refreshShell();
         const current = client.snapshot();
         const shell = client.readsSnapshot().shell;

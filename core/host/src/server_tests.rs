@@ -404,6 +404,26 @@ fn prior_boot_unavailable_host_activation_recovers_and_preserves_blocking_codes(
     });
 }
 #[test]
+fn lifecycle_lock_free_rejects_fifo_without_blocking() {
+    let root = tempfile::tempdir().unwrap();
+    let fifo = root.path().join("owner.lock");
+    let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let probe_path = fifo.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(lifecycle_lock_free(&probe_path));
+    });
+    let err = rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("lifecycle_lock_free must not block on FIFO")
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("untrusted lifecycle lock"),
+        "{err:#}"
+    );
+}
+#[test]
 fn task_rejection_keeps_safe_core_code_and_definitive_outcome_on_local_wire() {
     let error: anyhow::Error = task_catalog::TaskRejection(
         json!({"code":-32009,"message":"private","data":{"outcome":{"kind":"rejected"}}}),

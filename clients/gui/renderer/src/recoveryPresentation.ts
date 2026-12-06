@@ -24,6 +24,7 @@ export type RecoveryOwner = { projectId: string; threadId: string; connectionGen
 export type RestorationOwner = RecoveryOwner & { hostGeneration?: string; connectionId?: string };
 export type RecoveryNotice = RecoveryOwner & {
   id: string;
+  viewProjectId?: string;
   message: string;
   kind: "error" | "unconfirmed";
   requestId?: string;

@@ -640,6 +640,10 @@ export const commonMessages = {
   "workspace.preparing": { "zh-CN": "正在准备运行环境…", en: "Preparing the environment…" },
   "workspace.connectionUnavailable": { "zh-CN": "连接暂不可用", en: "Connection unavailable" },
   "workspace.preparationUnavailable": { "zh-CN": "准备暂未完成", en: "Preparation unavailable" },
+  "workspace.schedulingPaused": {
+    "zh-CN": "已恢复，调度已暂停",
+    en: "Recovered, scheduling paused",
+  },
   "workspace.draftEditable": {
     "zh-CN": "草稿已保留，可以继续输入和添加本地附件。连接就绪后可发送。",
     en: "Your draft is saved. You can keep writing and attach local files. Sending will be available when connected.",
@@ -659,6 +663,7 @@ export const commonMessages = {
   },
   "recovery.resetProfile": { "zh-CN": "恢复默认配置", en: "Restore default configuration" },
   "recovery.reconnectProject": { "zh-CN": "重新连接项目", en: "Reconnect project" },
+  "recovery.resumeScheduling": { "zh-CN": "恢复调度", en: "Resume scheduling" },
   "recovery.retryPrepare": { "zh-CN": "重试准备", en: "Retry preparation" },
   "backend.operationFailed": {
     "zh-CN": "操作未完成，请查看具体原因。",

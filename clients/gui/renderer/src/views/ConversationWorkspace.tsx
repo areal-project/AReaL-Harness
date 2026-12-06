@@ -545,7 +545,8 @@ function ActiveConversation() {
                       project={project}
                       threadId={thread?.id}
                       cloud={!!thread.cloud}
-                      action={resourceAction}
+                      action={action}
+                      readAction={resourceAction}
                       backendReady={snapshot.connection?.state === "ready"}
                     />
                   )}
@@ -870,7 +871,8 @@ function DraftConversation() {
                 project={project}
                 showBranch={false}
                 cloud={inCloud}
-                action={resourceAction}
+                action={action}
+                readAction={resourceAction}
                 backendReady={snapshot.connection?.state === "ready"}
               />
             )}

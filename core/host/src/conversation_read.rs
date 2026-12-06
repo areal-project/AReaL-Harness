@@ -551,6 +551,7 @@ impl ConversationReader {
             return Ok(None);
         };
         let home = host.home.clone();
+        let current_owner = host.owner();
         let id = thread_id.to_owned();
         let expected = expected_generation.map(str::to_owned);
         let copied = registration.clone();
@@ -568,6 +569,11 @@ impl ConversationReader {
                     || service.identity.data_dir != copied.data_dir
                     || service.identity.workspace != copied.workspace
                     || binding.as_ref() != Some(&copied.workspace)
+                    || service.state == areal_protocol::service::State::Unavailable
+                    || service
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| owner != &current_owner)
                     || expected
                         .as_ref()
                         .is_some_and(|generation| generation != &service.identity.generation)

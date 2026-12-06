@@ -113,6 +113,10 @@ function conversationProject(project: Snapshot["projects"][number] | undefined, 
         logicalRoot: project.root,
         root: execution.executionRoot ?? execution.worktree.directory,
         core: { ...project.core, ...execution.executionCore },
+        scheduling:
+          typeof execution.executionSchedulingSuppressed === "boolean"
+            ? { ...project.scheduling, suppressed: execution.executionSchedulingSuppressed }
+            : project.scheduling,
         state: {
           ...project.state,
           connected: execution.executionConnected ?? project.state?.connected,

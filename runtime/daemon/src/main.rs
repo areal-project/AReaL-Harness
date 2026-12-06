@@ -68,6 +68,13 @@ struct Args {
     /// Docker perf only: use Bubblewrap inside the runner container.
     #[arg(long, value_enum, default_value_t)]
     sandbox_profile: SandboxProfileArg,
+    /// 收到停止信号后等待已连接调用方完成优雅关闭的宽限时间；0 表示立即退出。
+    #[arg(
+        long,
+        default_value_t = 0,
+        value_parser = clap::value_parser!(u64).range(0..=20_000)
+    )]
+    signal_grace_ms: u64,
 }
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -181,7 +188,16 @@ async fn main() -> Result<()> {
     });
     let result: Result<()> = async {
         match RuntimeHost::launch_with_profile(config, args.sandbox_profile.into()).await {
-            Ok(runtime) => areal_runtime::serve(read, write, runtime, stop).await?,
+            Ok(runtime) => {
+                areal_runtime::serve_with_grace(
+                    read,
+                    write,
+                    runtime,
+                    stop,
+                    std::time::Duration::from_millis(args.signal_grace_ms),
+                )
+                .await?
+            }
             // RuntimeHost 已等待启动回滚；失败握手明确区分已清理与清理未知。
             Err(error) => areal_runtime::reject_startup(read, write, error).await?,
         }

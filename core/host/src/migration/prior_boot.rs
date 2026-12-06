@@ -164,18 +164,127 @@ fn stamp(metadata: &std::fs::Metadata) -> Stamp {
         },
     }
 }
-fn precedes_boot(stamp: &Stamp, boot: &Boot) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TreePolicy {
+    Strict,
+    HostActivation,
+}
+const MAX_BENIGN_BASELINE_SHM_BYTES: u64 = 64 * 1024;
+fn stamp_coherent(stamp: &Stamp) -> bool {
     [&stamp.birth_time, &stamp.modified_time, &stamp.changed_time]
         .iter()
-        .all(|time| time.valid() && time.before(&boot.boot_time))
+        .all(|time| time.valid())
         && !stamp.changed_time.before(&stamp.birth_time)
         && !stamp.changed_time.before(&stamp.modified_time)
 }
-fn tree(data: &Path, boot: &Boot) -> Result<Tree> {
+fn precedes_boot(stamp: &Stamp, boot: &Boot) -> bool {
+    stamp_coherent(stamp)
+        && [&stamp.birth_time, &stamp.modified_time, &stamp.changed_time]
+            .iter()
+            .all(|time| time.before(&boot.boot_time))
+}
+fn trusted_regular_file(metadata: &std::fs::Metadata) -> bool {
+    metadata.is_file()
+        && metadata.nlink() == 1
+        && metadata.uid() == unsafe { libc::geteuid() }
+        && metadata.mode() & 0o022 == 0
+}
+fn tree(data: &Path, boot: &Boot, policy: TreePolicy) -> Result<Tree> {
+    fn walk_baselines_dir(
+        root: &Path,
+        dir: &Path,
+        dir_meta: &std::fs::Metadata,
+        boot: &Boot,
+        entries: &mut Vec<(PathBuf, Stamp)>,
+    ) -> Result<()> {
+        let dir_stamp = stamp(dir_meta);
+        let dir_precedes = precedes_boot(&dir_stamp, boot);
+        if !dir_precedes {
+            ensure!(
+                dir_stamp.birth_time.valid()
+                    && dir_stamp.birth_time.before(&boot.boot_time)
+                    && stamp_coherent(&dir_stamp),
+                "legacy Store was modified during or after this kernel boot"
+            );
+        }
+        let db_precedes_boot = match std::fs::symlink_metadata(dir.join("baseline.sqlite3")) {
+            Ok(meta) => trusted_regular_file(&meta) && precedes_boot(&stamp(&meta), boot),
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => false,
+            Err(cause) => return Err(cause.into()),
+        };
+        let wal_is_clean_or_empty =
+            match std::fs::symlink_metadata(dir.join("baseline.sqlite3-wal")) {
+                Ok(meta) => {
+                    if !trusted_regular_file(&meta) {
+                        false
+                    } else {
+                        let wal_stamp = stamp(&meta);
+                        precedes_boot(&wal_stamp, boot)
+                            || (meta.len() == 0 && stamp_coherent(&wal_stamp))
+                    }
+                }
+                Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => true,
+                Err(cause) => return Err(cause.into()),
+            };
+        let mut saw_post_boot_sidecar = false;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let child_path = entry.path();
+            let name = entry.file_name();
+            if name == "baseline.sqlite3"
+                || name == "baseline.sqlite3-wal"
+                || name == "baseline.sqlite3-shm"
+            {
+                let child_meta = std::fs::symlink_metadata(&child_path)?;
+                ensure!(
+                    trusted_regular_file(&child_meta),
+                    "legacy Store tree has an untrusted entry"
+                );
+                let child_stamp = stamp(&child_meta);
+                if name == "baseline.sqlite3" {
+                    ensure!(
+                        precedes_boot(&child_stamp, boot),
+                        "legacy Store was modified during or after this kernel boot"
+                    );
+                } else if name == "baseline.sqlite3-wal" {
+                    if !precedes_boot(&child_stamp, boot) {
+                        ensure!(
+                            db_precedes_boot
+                                && child_meta.len() == 0
+                                && stamp_coherent(&child_stamp),
+                            "legacy Store was modified during or after this kernel boot"
+                        );
+                        saw_post_boot_sidecar = true;
+                    }
+                } else if !precedes_boot(&child_stamp, boot) {
+                    ensure!(
+                        db_precedes_boot
+                            && wal_is_clean_or_empty
+                            && child_meta.len() <= MAX_BENIGN_BASELINE_SHM_BYTES
+                            && stamp_coherent(&child_stamp),
+                        "legacy Store was modified during or after this kernel boot"
+                    );
+                    saw_post_boot_sidecar = true;
+                }
+                entries.push((child_path.strip_prefix(root)?.into(), child_stamp));
+            } else {
+                walk(root, &child_path, boot, TreePolicy::Strict, entries)?;
+            }
+        }
+        if !dir_precedes {
+            ensure!(
+                db_precedes_boot && saw_post_boot_sidecar,
+                "legacy Store was modified during or after this kernel boot"
+            );
+        }
+        entries.push((dir.strip_prefix(root)?.into(), dir_stamp));
+        Ok(())
+    }
     fn walk(
         root: &Path,
         path: &Path,
         boot: &Boot,
+        policy: TreePolicy,
         entries: &mut Vec<(PathBuf, Stamp)>,
     ) -> Result<()> {
         let metadata = std::fs::symlink_metadata(path)?;
@@ -185,6 +294,14 @@ fn tree(data: &Path, boot: &Boot) -> Result<Tree> {
                 && metadata.mode() & 0o022 == 0,
             "legacy Store tree has an untrusted entry"
         );
+        if policy == TreePolicy::HostActivation
+            && path != root
+            && path.parent() == Some(root)
+            && path.file_name() == Some(std::ffi::OsStr::new("baselines"))
+            && metadata.is_dir()
+        {
+            return walk_baselines_dir(root, path, &metadata, boot, entries);
+        }
         let stamp = stamp(&metadata);
         ensure!(
             precedes_boot(&stamp, boot),
@@ -193,13 +310,13 @@ fn tree(data: &Path, boot: &Boot) -> Result<Tree> {
         entries.push((path.strip_prefix(root)?.into(), stamp));
         if metadata.is_dir() {
             for entry in std::fs::read_dir(path)? {
-                walk(root, &entry?.path(), boot, entries)?;
+                walk(root, &entry?.path(), boot, policy, entries)?;
             }
         }
         Ok(())
     }
     let mut entries = Vec::new();
-    walk(data, data, boot, &mut entries)?;
+    walk(data, data, boot, policy, &mut entries)?;
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(Tree {
         sha256: storage::digest(&serde_json::to_vec(&entries)?),
@@ -268,7 +385,7 @@ pub(super) fn observe(
         serde_json::to_value(&service)? == serde_json::to_value(expected)?,
         "legacy descriptor changed during observation"
     );
-    let store_tree = tree(&binding.data_dir, &boot)?;
+    let store_tree = tree(&binding.data_dir, &boot, TreePolicy::Strict)?;
     for root in [&record.source.legacy_service_home, home] {
         let services = root.join("services");
         if !services.exists() {
@@ -301,7 +418,7 @@ pub(super) fn observe(
     let mut checked = Vec::new();
     file.read_to_end(&mut checked)?;
     ensure!(
-        checked == bytes && tree(&binding.data_dir, &boot)? == store_tree,
+        checked == bytes && tree(&binding.data_dir, &boot, TreePolicy::Strict)? == store_tree,
         "legacy descriptor or Store changed during observation"
     );
     ensure!(
@@ -421,7 +538,7 @@ pub(crate) fn host_activation(
                 "another service maps this Store"
             );
         }
-        let store_tree = tree(&registration.data_dir, &boot)?;
+        let store_tree = tree(&registration.data_dir, &boot, TreePolicy::HostActivation)?;
         for (path, file) in &locks {
             ensure!(
                 stamp(&file.metadata()?) == stamp(&std::fs::symlink_metadata(path)?),
@@ -515,7 +632,7 @@ pub(crate) fn with_test_boot<T>(offset_seconds: i64, run: impl FnOnce() -> T) ->
 #[cfg(test)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn test_tree_digest(data: &Path) -> Result<String> {
-    Ok(tree(data, &Boot::current()?)?.sha256)
+    Ok(tree(data, &Boot::current()?, TreePolicy::Strict)?.sha256)
 }
 
 #[cfg(all(test, target_os = "macos"))]
