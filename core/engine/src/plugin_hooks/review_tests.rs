@@ -214,6 +214,119 @@ async fn trust_project_hook(engine: &Arc<Engine>, workspace: &Path, home: &Path,
     })).unwrap()).await.unwrap();
 }
 
+#[cfg(feature = "native-tests")]
+#[tokio::test]
+async fn hard_denied_core_containers_do_not_admit_reviewed_plugin_hooks() -> anyhow::Result<()> {
+    let bin =
+        PathBuf::from(std::env::var_os("AREAL_TEST_BIN_DIR").expect("verified native binaries"))
+            .canonicalize()?;
+    let temp = tempfile::tempdir()?;
+    let workspace = temp.path().join("work");
+    std::fs::create_dir(&workspace)?;
+    let workspace = workspace.canonicalize()?;
+    let client = areal_runtime_client::Client::launch(
+        &bin.join("areal-runtime"),
+        &bin.join("areal-runtime-fs"),
+        &workspace,
+        true,
+    )
+    .await?;
+    let model = Arc::new(LeaseFixture(tokio::sync::Semaphore::new(0)));
+    let engine = Engine::open_with_runtime(
+        &temp.path().join("data"),
+        model.clone(),
+        Limits::default(),
+        crate::tools::RuntimeConfig {
+            client: client.clone(),
+            workspace: workspace.clone(),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        },
+    )?;
+    engine.set_permissions(
+        areal_config::PermissionConfig {
+            deny: ["tool_search", "edit_files", "tool_program"]
+                .map(str::to_owned)
+                .into(),
+            allow: vec!["plan_read".into()],
+            ..Default::default()
+        },
+        None,
+    )?;
+    // 仅配置经过审阅的插件 hook。用权威调用记录计数，命令本身没有副作用。
+    trust_project_hook(
+        &engine,
+        &workspace,
+        &temp.path().join("home"),
+        json!({"hooks":{
+            "PreToolUse":[{"hooks":[{"type":"command","command":"true"}]}]
+        }}),
+    )
+    .await;
+    let thread = engine.create(workspace.display().to_string()).await?;
+    let turn = engine.start(&thread.id, vec![Input::text("hold")]).await?;
+    model.0.acquire().await?.forget();
+    let cell = engine.cell(&thread.id).await?;
+    for (name, args) in [
+        ("plan_read", json!({})),
+        ("tool_search", json!({"query":"plan"})),
+        (
+            "edit_files",
+            json!({"files":[{"path":"unused.txt","text":"unused"}]}),
+        ),
+        ("tool_program", json!({"code":"return;"})),
+    ] {
+        engine
+            .tool(
+                &cell,
+                &CancellationToken::new(),
+                crate::model::ToolCall {
+                    id: name.into(),
+                    name: name.into(),
+                    arguments: args.to_string(),
+                },
+                usize::MAX,
+            )
+            .await?;
+    }
+    let snapshot = engine.read(&thread.id, true).await?;
+    engine.interrupt(&thread.id, &turn.id).await?;
+    engine.shutdown().await;
+    client.shutdown().await?;
+    let runs = &snapshot.desktop.as_ref().unwrap().hook_runs;
+    let ids: Vec<_> = runs
+        .iter()
+        .filter(|r| r.event == "PreToolUse")
+        .map(|r| (r.tool_use_id.as_deref(), r.outcome.as_str()))
+        .collect();
+    assert_eq!(ids, [(Some("plan_read"), "succeeded")]);
+    for name in ["plan_read", "tool_search", "edit_files", "tool_program"] {
+        let (success, content) = snapshot.turns[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::DynamicToolCall {
+                    call_id,
+                    success,
+                    content_items,
+                    ..
+                } if call_id == name => Some((success, content_items)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(*success, Some(name == "plan_read"), "{name}");
+        if name != "plan_read" {
+            assert!(
+                serde_json::to_string(content)?.contains("tool denied by permissions.deny"),
+                "{name}: {content:?}"
+            );
+        }
+    }
+    assert!(!workspace.join("unused.txt").exists());
+    Ok(())
+}
+
 #[tokio::test]
 async fn archive_freezes_only_its_thread_while_snapshot_owns_workspace() {
     closing_during_snapshot(false).await;

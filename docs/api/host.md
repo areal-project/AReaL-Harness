@@ -178,6 +178,8 @@ GUI 的 `LaunchInputs.schedulePreparation` 显式选择 `managed` 或 `external`
 
 本机 WebSocket 对业务写入、独立查询、原命令查询与停止请求分别限流。共用 Gateway 方法的通道由 Host Schema 的 `x-lane` 声明。需要原观察会话状态的分页请求（如 `session.body`）沿用串行会话处理。业务写入额度耗尽不占用读取与恢复额度；准入前的容量拒绝返回 `submissionUnknown:false` 和具体队列原因，已受理但结果不明的命令仍只按原 ID 查询。项目状态探测超时保留原执行身份；连接关闭、权威归属变化或服务回执另行确认失效。连接关闭诊断记录项目、代际、连接与原因，不记录凭据。
 
+工作台通过 `manage.read` 的 `server` 操作读取项目 Core 状态。`readReady` 和 `executionReady` 分别表示可读和可执行；`resources` 与 `unresolvedTools` 保留 Core 报告的准备、运行和待清理项目。只有单项任务准备可以带 `preparationId`；聚合计数不能归到某一个请求。`manage.command` 的 `serverDrain` 使用 `ifIdle`：忙时仍拒绝排空，返回的状态必须表明 Core 已停止受理新工作；这并不证明进程已退出或资源已清理完毕。
+
 ## 全局活动
 
 `host.activity` 返回全部已登记项目，包括由 CLI 或 TUI 启动且 GUI 尚未连接的项目。`ProjectActivity` 是以下两种结果之一：

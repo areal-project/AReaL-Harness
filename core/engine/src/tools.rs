@@ -2385,16 +2385,18 @@ fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
     } else if matches!(name, "run_command" | "read_process")
         && value["processComplete"] == true
         && value["exitCode"] != 0
-        && ["stdout", "stderr"]
-            .into_iter()
-            .filter_map(|field| value[field].as_str())
-            .any(|output| {
-                output.contains("Operation not permitted") || output.contains("Permission denied")
-            })
     {
-        value["guidance"] = json!(
-            "Check the target path and current grants. Ordinary file permissions can also cause this error. If external access is needed, use a new run_command with minimal permissionRequest.readRoots or writeRoots and a justification. Inspect possible partial effects before deciding whether to retry."
-        );
+        let stdout = value["stdout"].as_str().unwrap_or("");
+        let stderr = value["stderr"].as_str().unwrap_or("");
+        if extensions::developer_shim_error(stdout, stderr) {
+            value["guidance"] = json!(extensions::DEVELOPER_SHIM_GUIDANCE);
+        } else if [stdout, stderr].into_iter().any(|output| {
+            output.contains("Operation not permitted") || output.contains("Permission denied")
+        }) {
+            value["guidance"] = json!(
+                "Check the target path and current grants. Ordinary file permissions can also cause this error. If external access is needed, use a new run_command with minimal permissionRequest.readRoots or writeRoots and a justification. Inspect possible partial effects before deciding whether to retry."
+            );
+        }
     }
 }
 

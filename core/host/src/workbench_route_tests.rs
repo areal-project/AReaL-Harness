@@ -3047,8 +3047,11 @@ async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() 
                             socket.send(Message::Text(json!({"jsonrpc":"2.0","id":q["id"],"error":error}).to_string().into())).await.unwrap();
                             continue;
                         }
-                        assert_eq!(q["params"]["cols"],80);
-                        json!({"accepted":true,"operationId":"resize-original"})
+                        match q["params"]["cols"].as_u64() {
+                            Some(80) => json!({"accepted":true,"operationId":"resize-original"}),
+                            Some(81) => json!({"accepted":true,"operationId":""}),
+                            other => panic!("unexpected resize {other:?}"),
+                        }
                     },
                     "areal/process/write"=>{
                         assert_eq!(q["params"]["dataBase64"],"YQ==");
@@ -3062,7 +3065,22 @@ async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() 
                 socket.send(Message::Text(json!({"jsonrpc":"2.0","id":q["id"],"result":result}).to_string().into())).await.unwrap();
             }
         });
-        let command=|request:Value| {let host=host.clone();let attachment=attachment.to_owned();async move {host.schedules.connections.frontend_call(&host,&json!({"attachmentId":attachment,"call":"terminal.command","params":request})).await}};
+        // 原生窗口经独立的 Unix 调用连接使用附件；要断言客户端收到的错误码。
+        let (client, server) = tokio::net::UnixStream::pair().unwrap();
+        let server = tokio::task::spawn_local(crate::server::connection_loop(host.clone(), server));
+        let mut client = tokio::io::BufReader::new(client);
+        let mut exchange = async |method: &str, params: Value| {
+            let id = uuid::Uuid::new_v4().to_string();
+            crate::wire::write(client.get_mut(), &json!({"version":1,"id":id,"method":method,"params":params})).await.unwrap();
+            let reply = crate::wire::read(&mut client).await.unwrap().unwrap();
+            assert_eq!(reply["id"], id);
+            match reply.get("error") {
+                Some(error) => Err(error.clone()),
+                None => Ok(reply.get("result").unwrap().clone()),
+            }
+        };
+        exchange("hello", json!({"authToken":host.token,"protocolVersions":[1],"capabilities":["desktopCore"]})).await.unwrap();
+        let mut command = async |request: Value| exchange("desktop.core.call", json!({"attachmentId":attachment,"call":"terminal.command","params":request})).await;
         let request_id=uuid::Uuid::new_v4().to_string();
         let request=json!({"operation":"processStart","projectId":alias,"threadId":"terminal-thread","guiOwned":true,"requestId":request_id,"lifetime":"thread","argv":["/bin/sh"],"tty":true});
         assert_eq!(command(request.clone()).await.unwrap()["id"],"native-process");
@@ -3071,15 +3089,19 @@ async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() 
         assert_eq!(original["confirmed"],true);assert_eq!(original["result"]["id"],"native-process");
         assert_eq!(command(json!({"operation":"process","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true})).await.unwrap()["id"],"native-process");
         assert_eq!(calls.borrow().iter().filter(|call|call["method"]=="areal/process/start").count(),1);
-        assert_eq!(command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":80,"rows":24})).await.unwrap()["accepted"],true);
+        assert_eq!(command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":80,"rows":24})).await.unwrap(),json!({"accepted":true,"operationId":"resize-original"}));
         let rejected = command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":0,"rows":24})).await.unwrap_err();
-        assert_eq!(rejected.downcast_ref::<crate::wire::Error>().unwrap().code, "COMMAND_FAILED");
+        assert_eq!(rejected["code"], "COMMAND_FAILED");
+        let malformed = command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":81,"rows":24})).await.unwrap_err();
+        assert_eq!(malformed["code"], "SUBMISSION_UNKNOWN");
         let lost = command(json!({"operation":"processWrite","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"dataBase64":"YQ=="})).await.unwrap_err();
-        assert_eq!(lost.to_string(), "SUBMISSION_UNKNOWN");
+        assert_eq!(lost["code"], "SUBMISSION_UNKNOWN");
         assert_eq!(calls.borrow().iter().filter(|call|call["method"]=="areal/process/write").count(),1);
         host.schedules.connections.frontend_disconnect("terminal-main");
         assert!(command(json!({"operation":"process","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true})).await.is_err());
         core.await.unwrap();
+        drop(client);
+        server.await.unwrap().unwrap();
     }).await;
 }
 

@@ -153,6 +153,7 @@ export async function runComposerFilesAcceptance({
     );
     await page.locator(`[data-turn-id="${turn.id}"][data-turn-status="completed"]`).waitFor();
     await page.getByTestId("pending-message").waitFor({ state: "hidden" });
+    await until(async () => project(await state()).pending.length === 0, "submission settled");
     return turn;
   };
   const users = (body) =>

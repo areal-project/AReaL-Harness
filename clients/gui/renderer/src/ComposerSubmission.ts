@@ -2,6 +2,8 @@ import { snapShotContext, snapShotAttachmentMeta } from "./snapshots/source.js";
 import { consumeSnapShotFiles } from "./snapshots/drafts.js";
 import { forgetComposerUploads } from "./ComposerUploadState.js";
 import { uploadComposerFiles } from "./ComposerUploads.js";
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { writeSubmissionIdentity } from "./resilience/safeStorage.js";
 import {
   composerInput,
   hasMissingComposerFiles,
@@ -34,6 +36,11 @@ import {
   conversationQuotes,
   type ComposerCommand,
 } from "./composerCommand.js";
+
+export function persistComposerSend(draftKey: string, requestId: string) {
+  if (!writeSubmissionIdentity(`${draftKey}:pending`, requestId).ok)
+    throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
+}
 
 // Both the first message and later turns use the same attachment and admission path.
 export async function submitMessage(
@@ -110,7 +117,6 @@ export async function submitMessage(
     .join("\n\n");
   let sent: unknown;
   try {
-    options.onSendStart?.();
     const submission = commandForSubmission(command, {
       projectId,
       text: feedback ? (input.text ? `${input.text}\n\n${feedback}` : feedback) : input.text,
@@ -134,6 +140,8 @@ export async function submitMessage(
         ? { requestId: options.requestId }
         : {}),
     });
+    // 附件与参数准备完成后才登记消息身份，登记失败不得派发。
+    options.onSendStart?.();
     sent =
       submission.action === "send"
         ? await action("send", submission.params as CommandParams<"send">)

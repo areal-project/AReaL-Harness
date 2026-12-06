@@ -134,25 +134,19 @@ impl Invocation<'_> {
                 ));
             }
         }
-        let container_hooks = matches!(self.entry.backend, Backend::Core)
+        let core_container = matches!(self.entry.backend, Backend::Core)
             && matches!(
                 self.call.name.as_str(),
                 "tool_search" | "edit_files" | "tool_program"
-            )
-            && self.matching_hooks().next().is_some();
-        // 容器被部署策略明确禁止时，不能为它运行有副作用的命令 hook。
-        if container_hooks
-            && self
-                .engine
-                .permission_action(self.cell, &self.call.name, &arguments)
-                .await
-                == "deny"
-        {
+            );
+        // 部署策略硬拒绝容器时，插件和 tools.hooks 都不能先收到这次调用。
+        if core_container && self.engine.explicitly_denies_tool(&self.call.name) {
             return Err(rt::Error::new(
                 rt::ErrorCode::PermissionDenied,
                 "tool denied by permissions.deny",
             ));
         }
+        let container_hooks = core_container && self.matching_hooks().next().is_some();
         let (hook_name, hook_input) = crate::plugin_hooks::tool_input(&self.call.name, &arguments);
         let effects = self
             .engine
@@ -196,7 +190,7 @@ impl Invocation<'_> {
             }
             // Core 编排负责收齐已准入叶子；取消不能在外层丢弃解释器与结算 future。
             let _owner = self.admit_execution(admission::Stage::Tool).await?;
-            let (success, value) = self.invoke(&arguments, None).await?;
+            let (success, value) = self.invoke(&arguments, None, false).await?;
             return self
                 .codex_post(&arguments, success, value, post_hook_failure)
                 .await;
@@ -434,14 +428,16 @@ impl Invocation<'_> {
             || matches!(self.entry.backend, Backend::Mcp(_) | Backend::Plugin(_))
         {
             // 编排容器和外部后端负责结算已派发调用；不能先丢弃执行 future。
-            self.invoke(&arguments, browser_plan.as_ref()).await
+            self.invoke(&arguments, browser_plan.as_ref(), can_request)
+                .await
         } else if matches!(self.entry.backend, Backend::Builtin)
             && matches!(
                 self.call.name.as_str(),
                 "fs_write" | "fs_create" | "fs_apply_patches"
             )
         {
-            self.invoke(&arguments, browser_plan.as_ref()).await
+            self.invoke(&arguments, browser_plan.as_ref(), can_request)
+                .await
         } else if matches!(self.entry.backend, Backend::Builtin)
             && matches!(self.call.name.as_str(), "run_command" | "verify_command")
         {
@@ -450,7 +446,8 @@ impl Invocation<'_> {
                 .runtime
                 .as_ref()
                 .expect("registered Runtime tool");
-            let mut invocation = Box::pin(self.invoke(&arguments, browser_plan.as_ref()));
+            let mut invocation =
+                Box::pin(self.invoke(&arguments, browser_plan.as_ref(), can_request));
             tokio::select! {
                 biased;
                 result = &mut invocation => result,
@@ -476,7 +473,7 @@ impl Invocation<'_> {
         } else {
             tokio::select! {
                 biased;
-                result = self.invoke(&arguments, browser_plan.as_ref()) => result,
+                result = self.invoke(&arguments, browser_plan.as_ref(), can_request) => result,
                 _ = self.cancel.cancelled() => {
                     if trusted_observation || matches!(self.entry.backend, Backend::Builtin) && self.call.name=="read_process" {
                         let mut error=rt::Error::new(rt::ErrorCode::ScopeClosed,"observation cancelled; no result was collected; no process was terminated");
@@ -647,6 +644,7 @@ impl Invocation<'_> {
         &self,
         args: &Value,
         approval_plan: Option<&Value>,
+        can_request: bool,
     ) -> rt::Result<(bool, Value)> {
         trajectory::record_json(
             &tracing::Span::current(),
@@ -941,10 +939,11 @@ impl Invocation<'_> {
                         .await;
                     }
                 }
-                if !success && self.call.name == "run_command" {
+                if !success && matches!(self.call.name.as_str(), "run_command" | "verify_command") {
                     add_command_sandbox_guidance(
                         &mut result,
                         restricted_command_scope,
+                        can_request && self.call.name == "run_command",
                         command_argv.as_deref().unwrap_or_default(),
                     );
                 }
@@ -1451,10 +1450,15 @@ pub(crate) fn restricted_process_scope(scope: &rt::ScopeInfo) -> bool {
         || scope.network == rt::NetworkRequest::Deny
 }
 
+pub(super) const DEVELOPER_SHIM_GUIDANCE: &str = "If a macOS developer shim reported this error, use the Runtime PATH to select python3, git, or cc. The diagnostic alone does not establish why the tool failed.";
+
+pub(super) fn developer_shim_error(stdout: &str, stderr: &str) -> bool {
+    let has = |needle: &str| stdout.contains(needle) || stderr.contains(needle);
+    has("xcode-select: error:") || has("xcrun: error:") || has(": error: developer directory ")
+}
+
 pub(crate) fn developer_shim_guidance(output: &str) -> Option<&'static str> {
-    ["xcode-select: error:", "xcrun: error:", "developer directory '/Library/Developer/CommandLineTools' isn't accessible"].iter().any(|s| output.contains(s)).then_some(
-        "Use python3 from the controlled Runtime PATH in scripts and commands instead of hard-coding /usr/bin/python3. Use the Runtime PATH for git or cc as well."
-    )
+    developer_shim_error(output, "").then_some(DEVELOPER_SHIM_GUIDANCE)
 }
 
 fn browser_termination(
@@ -1508,24 +1512,26 @@ fn browser_termination(
     }
 }
 
-fn add_command_sandbox_guidance(result: &mut Value, restricted_scope: bool, argv: &[String]) {
+// 保留 Runtime 的 sandboxDenied 退出事实不变；仅在受限作用域出现典型沙箱报错时补充排障指引。
+fn add_command_sandbox_guidance(
+    result: &mut Value,
+    restricted_scope: bool,
+    can_request: bool,
+    argv: &[String],
+) {
     if !restricted_scope {
         return;
     }
     let stdout = result["stdout"].as_str().unwrap_or("");
     let stderr = result["stderr"].as_str().unwrap_or("");
+    let has = |needle: &str| stdout.contains(needle) || stderr.contains(needle);
     if let Some(signal) = browser_termination(result, stdout, stderr, argv) {
         result["guidance"] = json!(format!(
             "{signal} For browser tasks, prefer the managed browser_v1 tool."
         ));
-    } else if let Some(guidance) =
-        developer_shim_guidance(stdout).or_else(|| developer_shim_guidance(stderr))
-    {
-        result["guidance"] = json!(guidance);
-    } else if [stdout, stderr]
-        .iter()
-        .any(|s| s.contains("Operation not permitted") || s.contains("Permission denied"))
-    {
+    } else if developer_shim_error(stdout, stderr) {
+        result["guidance"] = json!(DEVELOPER_SHIM_GUIDANCE);
+    } else if can_request && (has("Operation not permitted") || has("Permission denied")) {
         result["guidance"] = json!(
             "This diagnostic alone does not identify the cause. Use $TMPDIR for temporary files needed by later calls; /tmp may be private to one command or unwritable. If additional access is allowed, permissionRequest grants incremental access for this call. The base scope already includes workspace://repo; omit it from readRoots and writeRoots. Request only the specific existing directory needed outside that scope. Inspect any partial effects before deciding on another call."
         );
@@ -1571,12 +1577,21 @@ mod guidance_tests {
     #[test]
     fn command_sandbox_guidance_preserves_exit_facts_and_scopes_to_restricted_runs() {
         let mut xcrun = json!({"sandboxDenied":false,"stdout":"","stderr":"xcode-select: error: unable to read data link at '/var/select/developer_dir'"});
-        add_command_sandbox_guidance(&mut xcrun, true, &[]);
+        add_command_sandbox_guidance(&mut xcrun, true, false, &[]);
         assert_eq!(xcrun["sandboxDenied"], false);
         assert!(xcrun["guidance"].as_str().unwrap().contains("PATH"));
 
+        for can_request in [false, true] {
+            let mut clt_shim = json!({"sandboxDenied":false,"stdout":"","stderr":"python3: error: developer directory '/Library/Developer/CommandLineTools' isn't accessible (errno=Operation not permitted)\n"});
+            add_command_sandbox_guidance(&mut clt_shim, true, can_request, &[]);
+            assert_eq!(clt_shim["sandboxDenied"], false);
+            let guidance = clt_shim["guidance"].as_str().unwrap();
+            assert!(guidance.contains("Runtime PATH"), "{guidance}");
+            assert!(!guidance.contains("permissionRequest"), "{guidance}");
+        }
+
         let mut eperm = json!({"sandboxDenied":false,"stdout":"","stderr":"PermissionError: [Errno 1] Operation not permitted: '/tmp/pkgset.json'"});
-        add_command_sandbox_guidance(&mut eperm, true, &[]);
+        add_command_sandbox_guidance(&mut eperm, true, true, &[]);
         assert_eq!(eperm["sandboxDenied"], false);
         assert!(
             eperm["guidance"].as_str().unwrap().contains("$TMPDIR")
@@ -1592,19 +1607,22 @@ mod guidance_tests {
         }
         let mut eacces = json!({"sandboxDenied":true,"exitCode":1,"stderr":"Permission denied"});
         let facts = eacces.clone();
-        add_command_sandbox_guidance(&mut eacces, true, &[]);
+        add_command_sandbox_guidance(&mut eacces, true, true, &[]);
         assert!(eacces.as_object_mut().unwrap().remove("guidance").is_some());
+        assert_eq!(eacces, facts);
+        // 只读轮不能扩权；即使 Runtime 明确记录拒绝，也只保留原始事实。
+        add_command_sandbox_guidance(&mut eacces, true, false, &[]);
         assert_eq!(eacces, facts);
 
         let mut missing =
             json!({"sandboxDenied":false,"exitCode":1,"stderr":"No such file or directory"});
         let facts = missing.clone();
-        add_command_sandbox_guidance(&mut missing, true, &[]);
+        add_command_sandbox_guidance(&mut missing, true, true, &[]);
         assert_eq!(missing, facts);
 
         let mut unrestricted = eperm.clone();
         unrestricted.as_object_mut().unwrap().remove("guidance");
-        add_command_sandbox_guidance(&mut unrestricted, false, &[]);
+        add_command_sandbox_guidance(&mut unrestricted, false, true, &[]);
         assert!(unrestricted.get("guidance").is_none());
     }
 
@@ -1649,7 +1667,7 @@ mod guidance_tests {
             let mut result = evidence;
             result["sandboxDenied"] = json!(false);
             let facts = result.clone();
-            add_command_sandbox_guidance(&mut result, restricted, &[argv.into()]);
+            add_command_sandbox_guidance(&mut result, restricted, false, &[argv.into()]);
             let guidance = result.as_object_mut().unwrap().remove("guidance");
             assert_eq!(result, facts);
             assert_eq!(guidance.is_some(), observed.is_some());

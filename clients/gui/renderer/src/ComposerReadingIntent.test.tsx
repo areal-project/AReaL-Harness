@@ -252,6 +252,75 @@ describe("Composer reading intent across unknown boundaries", () => {
       attachmentDrafts.delete(f.key);
     },
   );
+  it("never registers a message while its attachment is uploading or its receipt is unknown", async () => {
+    const f = fixture(false, true);
+    let reject!: (cause: Error) => void;
+    f.action.mockReset().mockImplementationOnce(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    observed.submit!("keep the draft");
+    await vi.waitFor(() => expect(f.action).toHaveBeenCalledOnce());
+    const whileUploading = localStorage.getItem(`${f.key}:pending`);
+    reject(
+      Object.assign(new Error("upload reply lost"), {
+        requestId: "upload-id",
+        submissionUnknown: true,
+      }),
+    );
+    await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
+    expect(whileUploading).toBeNull();
+    expect(localStorage.getItem(`${f.key}:pending`)).toBeNull();
+    f.render();
+    expect(observed.composer?.submitDisabled).toBe(false);
+    expect(f.action.mock.calls.map(([name]) => name)).toEqual(["media"]);
+    attachmentDrafts.delete(f.key);
+    readingViews.delete(f.owner);
+  });
+  it("blocks the message when the prepared upload succeeds but its send identity cannot be saved", async () => {
+    const f = fixture(false, true);
+    const text = "keep my uploaded attachment";
+    localStorage.setItem(f.key, text);
+    const set = localStorage.setItem.bind(localStorage);
+    const storage = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key === `${f.key}:pending`) throw new DOMException("full", "QuotaExceededError");
+      set(key, value);
+    });
+    try {
+      f.action.mockResolvedValueOnce({ uri: "areal://blob/file", mimeType: "text/plain" });
+      observed.submit!(text);
+      await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
+      expect(f.action.mock.calls.map(([name]) => name)).toEqual(["media"]);
+      expect(localStorage.getItem(`${f.key}:pending`)).toBeNull();
+      expect(localStorage.getItem(f.key)).toBe(text);
+      expect(attachmentDrafts.get(f.key)).toHaveLength(1);
+      f.render();
+      expect(observed.composer?.submitDisabled).toBe(false);
+    } finally {
+      storage.mockRestore();
+      attachmentDrafts.delete(f.key);
+      readingViews.delete(f.owner);
+    }
+  });
+  it("sends with the saved identity and keeps it when the send reply is lost without an ID", async () => {
+    const f = fixture(false, true);
+    let recordedAtSend: string | null = null;
+    f.action.mockResolvedValueOnce({ uri: "areal://blob/file", mimeType: "text/plain" });
+    f.action.mockImplementationOnce(async () => {
+      recordedAtSend = localStorage.getItem(`${f.key}:pending`);
+      throw Object.assign(new Error("send response lost"), { submissionUnknown: true });
+    });
+    observed.submit!("keep the original send");
+    await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
+    expect(f.action.mock.calls.map(([name]) => name)).toEqual(["media", "send"]);
+    expect(recordedAtSend).toBeTypeOf("string");
+    expect(f.action.mock.calls[1][1]).toMatchObject({ requestId: recordedAtSend });
+    expect(localStorage.getItem(`${f.key}:pending`)).toBe(recordedAtSend);
+    readingViews.delete(f.owner);
+    attachmentDrafts.delete(f.key);
+  });
   it("does not recreate reading intent when the reader leaves during upload", async () => {
     const f = fixture(false, true);
     let resolveUpload!: (value: { uri: string; mimeType: string }) => void;

@@ -2698,7 +2698,7 @@ test("named shell handlers authorize the sender and import only the selected pro
   const {
     registerDesktopIpcHandlers,
   } = require("../app/src/core/generated/desktop-ipc-handlers.cjs");
-  const { symlink } = require("node:fs/promises");
+  const { rm, symlink } = require("node:fs/promises");
   const root = await trackedMkdtemp(join(require("node:os").tmpdir(), "areal-shell-ipc-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const link = join(root, "selected");

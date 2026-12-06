@@ -86,8 +86,7 @@ test("strips raw markdown link syntax from workspace file references in sidebar 
     summaries: [
       {
         id: "md-link",
-        preview:
-          "[popup-book-v3-arealharness](</workspace/example/Downloads/popup-book-v3/>) 制作绘本",
+        preview: "[popup-book-v3-arealharness](</workspace/src/Downloads/popup-book-v3/>) 制作绘本",
       },
     ],
   };
@@ -99,7 +98,7 @@ test("strips raw markdown link syntax from workspace file references in sidebar 
 
 test("strips truncated markdown link targets when cold-start summary.preview is cut at 120 chars", () => {
   const truncatedPreview =
-    "请先核对 [diagram](</workspace/example/Documents/Projects/very-long-workspace-folder-name/sub/assets/architecture/final-overview…";
+    "请先核对 [diagram](</workspace/src/Documents/Projects/very-long-workspace-folder-name/sub/assets/architecture/final-overview…";
   const coldProject = {
     id: "p",
     summaries: [{ id: "cold-link", preview: truncatedPreview }],
@@ -115,7 +114,7 @@ test("strips truncated relative paths and angle-bracket links cut before ')' whi
     id: "p",
     summaries: [
       { id: "rel-link", preview: "检查 [main.ts](./packages/very/long/path/src/index…" },
-      { id: "angle-cut", preview: "查看 [diagram](</workspace/example/path/file.md>" },
+      { id: "angle-cut", preview: "查看 [diagram](</workspace/src/path/file.md>" },
       { id: "renamed", preview: "原始消息", name: "Compare [v1](old) and [v2](new)" },
     ],
     summariesLoaded: true,

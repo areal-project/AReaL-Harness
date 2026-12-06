@@ -198,7 +198,7 @@ export { isLibraryState } from "@areal/workbench/desktop-contract/library-media"
  */
 export function hostCommandError(name: string, params: Record<string, unknown>, error: unknown) {
   const shaped = desktopError(error);
-  if (typeof shaped.code === "number" || (shaped.code !== undefined && !outcomeUnknown(error)))
+  if (typeof shaped.code === "number" || (shaped.code !== undefined && !outcomeUnknown(shaped)))
     return shaped;
   let write = true;
   let requestId: string | undefined;
@@ -208,6 +208,11 @@ export function hostCommandError(name: string, params: Record<string, unknown>, 
     const original = semantics.requestId ? params[semantics.requestId] : undefined;
     if (typeof original === "string") requestId = original;
   } catch {}
+  if (shaped.code !== undefined) {
+    // 已有明确错误码但结果仍未决时，只补齐原请求身份，不改写原始错误形状以保持重复解码幂等。
+    const originalId = shaped.requestId ?? (write ? requestId : undefined);
+    return originalId === undefined ? shaped : { ...shaped, requestId: originalId };
+  }
   return write
     ? {
         ...shaped,

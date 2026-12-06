@@ -10,7 +10,7 @@ import {
   outcomeUnknown,
   desktopWindowCommand,
 } from "./host-workbench.js";
-import { hostCommandError } from "./desktop-response.js";
+import { hostCommandError, readCommandResult } from "./desktop-response.js";
 import type { PlatformServices } from "./services.js";
 import { refreshModelCatalogs } from "./host-auxiliary-reads.js";
 
@@ -1002,6 +1002,29 @@ describe("local web desktop commands", () => {
     expect(capabilities?.settings).toContain("providers");
     expect(capabilities?.settings).not.toContain("电脑控制");
     expect(hostPlatformCapabilities(client, undefined, undefined)?.mutations).toBe(false);
+  });
+
+  it("keeps an unconfirmed direct drain visible unless Host supplied a definite outcome", async () => {
+    const workbench = vi.fn();
+    const client = { writable: () => true, workbench } as unknown as HostClient;
+    const command = hostDesktopCommand(client, hostCommandError);
+    const params = { operation: "serverDrain" as const, projectId: "p" };
+    for (const [detail, unknown] of [
+      [{}, true],
+      [{ submissionUnknown: false }, false],
+      [{ outcome: { kind: "rejected" }, submissionUnknown: true }, false],
+    ] as const) {
+      workbench.mockRejectedValueOnce(
+        Object.assign(new Error("unconfirmed drain"), { code: "SUBMISSION_UNKNOWN", ...detail }),
+      );
+      const result = await command("manage", params);
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("unexpected drain receipt");
+      expect(result.error.code).toBe("SUBMISSION_UNKNOWN");
+      expect(result.error.submissionUnknown === true).toBe(unknown);
+      expect(readCommandResult(result)).toEqual(result);
+    }
+    expect(workbench).toHaveBeenCalledTimes(3);
   });
 
   it("preserves a migration block for read-only history recovery", async () => {
