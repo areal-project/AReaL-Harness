@@ -653,24 +653,30 @@ async fn run_local_mode_inner(
     }
     let journal = crate::journal::Journal::new(&home)?;
     let remote = crate::remote_state::RemoteState::new(&home);
-    let stop: Option<Value> = match storage::read_optional(&directory.join("stop.json")) {
-        Ok(stop) => {
-            stop.filter(|v| !ReceiptState::is(v, ReceiptState::Completed) && !settled_refusal(v))
-        }
-        Err(_) => {
-            // host/stop.json 损坏时保留未知停止占位以阻断新停止准入，同时允许 Host 启动服务健康项目。
-            crate::fault_events::record_and_log(
-                "stopPointerCorrupt",
-                "host.startup",
-                "stop",
-                "stop.json",
-                true,
-            );
-            Some(json!({
-                "version": VERSION,
-                "requestId": "corrupt-stop-pointer",
-                "state": "admissionUnknown"
-            }))
+    let stop: Option<Value> = if desktop.is_some() {
+        // 桌面端显式启动的新一代强绑定 Host 已取得 host.lock，不继承上一代遗留的未结算 stop.json；
+        // 各项目写入排他由各自 start.lock / service.lock / owner.lock 与 Runtime 租约独立守卫，
+        // 历史停止回执仍保留在 host/operations/ 中供诊断查询。
+        None
+    } else {
+        match storage::read_optional(&directory.join("stop.json")) {
+            Ok(stop) => stop
+                .filter(|v| !ReceiptState::is(v, ReceiptState::Completed) && !settled_refusal(v)),
+            Err(_) => {
+                // host/stop.json 损坏时保留未知停止占位以阻断新停止准入，同时允许 Host 启动服务健康项目。
+                crate::fault_events::record_and_log(
+                    "stopPointerCorrupt",
+                    "host.startup",
+                    "stop",
+                    "stop.json",
+                    true,
+                );
+                Some(json!({
+                    "version": VERSION,
+                    "requestId": "corrupt-stop-pointer",
+                    "state": "admissionUnknown"
+                }))
+            }
         }
     };
     let (changes, _) = watch::channel(0);

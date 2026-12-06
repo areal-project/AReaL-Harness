@@ -3014,3 +3014,102 @@ async fn project_status_preserves_ready_on_transient_unavailable_while_core_sess
         })
         .await;
 }
+
+#[tokio::test]
+async fn desktop_owned_host_ignores_prior_generation_unsettled_stop_pointer() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().canonicalize().unwrap().join("home");
+            storage::private_dir(&home).unwrap();
+            storage::private_dir(&home.join("host/operations")).unwrap();
+            let request = uuid::Uuid::new_v4().to_string();
+            let stale_stop = json!({
+                "version": VERSION,
+                "requestId": request,
+                "hostId": uuid::Uuid::new_v4().to_string(),
+                "generation": uuid::Uuid::new_v4().to_string(),
+                "strategy": "cancel",
+                "state": "settlementIncomplete",
+                "projects": []
+            });
+            storage::write(&home.join("host/stop.json"), &stale_stop).unwrap();
+            storage::write(
+                &wire::operation_path(&home, &request),
+                &Operation {
+                    digest: "fixture".into(),
+                    receipt: stale_stop.clone(),
+                    evidence: Value::Null,
+                },
+            )
+            .unwrap();
+
+            let (read_end, _write_end) = std::os::unix::net::UnixStream::pair().unwrap();
+            let raw_fd = std::os::fd::IntoRawFd::into_raw_fd(read_end);
+            assert_eq!(unsafe { libc::fcntl(raw_fd, libc::F_SETFD, 0) }, 0);
+            let lifetime =
+                unsafe { areal_local_service::gui_owner::OwnerLifetime::from_inherited_fd(raw_fd) }
+                    .unwrap();
+            let owner = DesktopOwner {
+                app_run_id: uuid::Uuid::new_v4(),
+                generation: uuid::Uuid::new_v4(),
+                lifetime,
+                ready: Cell::new(false),
+                shutdown: Notify::new(),
+            };
+            let bin = std::env::current_exe()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_path_buf();
+            let workspace = root.path().join("workspace");
+            std::fs::create_dir(&workspace).unwrap();
+            let registration = ProjectRegistration {
+                project_id: "new-project".into(),
+                workspace: workspace.canonicalize().unwrap(),
+                data_dir: home.join("new-data"),
+                source: ProjectSource::Cli,
+                default_binding: false,
+            };
+
+            let home_for_run = home.clone();
+            let task = tokio::task::spawn_local(async move {
+                run_local_mode_inner(
+                    RunOptions {
+                        home: home_for_run,
+                        bin_dir: bin,
+                    },
+                    false,
+                    false,
+                    Some(&owner),
+                )
+                .await
+            });
+            let client = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Ok(client) = Client::connect_at(home.clone()).await {
+                        return client;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+
+            // 桌面强绑定新代 Host 必须正常开放准入，不被上一代的 settlementIncomplete 锁死。
+            let status = client.status().await.unwrap();
+            assert!(!status.stop_intent);
+            client
+                .register(&uuid::Uuid::new_v4().to_string(), registration)
+                .await
+                .unwrap();
+            // 历史停止回执仍在 host/operations/ 中保留可读。
+            let observed = client.operation(&request).await.unwrap().unwrap();
+            assert_eq!(observed["requestId"], request);
+
+            task.abort();
+            let _ = task.await;
+        })
+        .await;
+}
