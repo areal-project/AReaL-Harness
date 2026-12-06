@@ -1,0 +1,128 @@
+docs/development/shared-host-spec.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 74,94,102
+docs/api/core.en.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 79-80
+  s_3de1694b850b92::t_410ed1a4b1f9cd 143
+core/host/src/server.rs
+  s_3de1694b850b92::t_68db30f83c1a85 3406-3417,3419-3422,3425,3427-3431,3433-3434,3436,3438,3443,3573-3580,3582,3656-3691,3694-3695,3697,3699-3704,3735-3764,3838-3842,3948,3961,4064,4072,4105,4111-4115,4119
+  s_3de1694b850b92::t_156a54526ff09b 785-791,3144,3418,3432,3435,3437,3696
+scripts/shared-host-smoke.mjs
+  s_3de1694b850b92::t_76a108defba0a0 872,932-937
+  s_3de1694b850b92::t_a8f226a304f874 5,25,29,38,92,521-531,536,851-871,873-931,938-943,945-993,1228-1230
+core/app-server/src/lib.rs
+  s_3de1694b850b92::t_5428f9f7af392a 1131-1141,1153-1155,1157
+  s_3de1694b850b92::t_1a7b623678db45 1156
+core/engine/src/task_mode/schedule.rs
+  s_3de1694b850b92::t_5428f9f7af392a 528,561-564,568,590-591,603-605,615
+  s_3de1694b850b92::t_ef3522a1352bb0 542
+docs/api/host.en.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 258,260,262
+core/local-service/src/client.rs
+  s_3de1694b850b92::t_68db30f83c1a85 161,834-835,837-843,845,847-850,852-854,856-865,880,882-907,939,1427,1437,1449
+  s_3de1694b850b92::t_e62e392be4aede 148-160,558,743-744,833,836,844,846,851,866-869,871-874,876-879,881,937-938,1267-1269,1277,1334-1336,1344,1411,1418-1426,1428-1436,1438-1448,1463-1465,1478
+core/engine/src/task_mode/desktop_schedules_tests/toolset_tests.rs
+  s_3de1694b850b92::t_5428f9f7af392a 151
+docs/development/shared-host-spec.en.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 74,94,102
+docs/development/testing.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 531
+core/host/src/schedule_connection.rs
+  s_3de1694b850b92::t_5428f9f7af392a 2143
+  s_3de1694b850b92::t_68db30f83c1a85 1879
+  s_3de1694b850b92::t_12c41126024865 2150
+docs/api/local-service.en.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 251
+  s_3de1694b850b92::t_47f46d6b4617a4 171
+core/engine/src/task_mode/desktop_schedules.rs
+  s_3de1694b850b92::t_5428f9f7af392a 72-80,95,427-437
+  s_3de1694b850b92::t_4805a8e7e497cf 71
+docs/api/core.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 74-75
+  s_3de1694b850b92::t_b2296ad39bf16e 138
+docs/development/testing.en.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 513
+core/engine/src/task_mode/mod.rs
+  s_3de1694b850b92::t_5428f9f7af392a 85,87
+core/local-service/src/lib.rs
+  s_3de1694b850b92::t_68db30f83c1a85 12
+core/host/src/activity.rs
+  s_3de1694b850b92::t_68db30f83c1a85 4,50
+  s_3de1694b850b92::t_d42bd4cea94b61 51,89,102
+docs/api/host.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 258,260,262
+core/local-service/src/storage.rs
+  s_3de1694b850b92::t_68db30f83c1a85 617,619,633,648-655,682-685
+  s_3de1694b850b92::t_bad54773b98340 100,586-616,618,620-632,634,639-642,656-681,688-689,705,709,720
+core/engine/src/task_mode/desktop_schedules_tests.rs
+  s_3de1694b850b92::t_5428f9f7af392a 994,1000-1001,1129-1132,1164,1166-1169
+  s_3de1694b850b92::t_3ae5d6fcfa86d2 991-993
+  s_3de1694b850b92::t_c1a22122786140 995-999
+  s_3de1694b850b92::t_88dc7809085518 1002-1004
+docs/api/local-service.md
+  s_3de1694b850b92::t_41bd8c1d0af9ee 251
+  s_3de1694b850b92::t_970f2f60b2d28e 171
+Cargo.lock
+  s_3de1694b850b92::t_a4659c69e4f0b6 420
+core/engine/examples/desktop-schema.rs
+  s_3de1694b850b92::t_21dd4a24090ef3 248
+core/engine/src/store.rs
+  s_3de1694b850b92::t_d83dfc9f94c25a 160,166-167,186-197
+core/engine/src/task_mode/ledger.rs
+  s_3de1694b850b92::t_6e689b33f19974 22-25,261-276
+core/engine/src/task_mode/scheduler.rs
+  s_3de1694b850b92::t_d4182733ff0888 372-380
+core/engine/src/turns.rs
+  s_3de1694b850b92::t_ae0e7f824770a7 1241-1248
+core/host/src/gateway/interaction_tests.rs
+  s_3de1694b850b92::t_44f1139f8ae55b 2146,2284
+core/host/src/gateway/upload_settlement_tests.rs
+  s_3de1694b850b92::t_2b7fd58959ebfc 431,465
+core/host/src/loopback_tests.rs
+  s_3de1694b850b92::t_02cf21b2e69f99 751
+core/host/src/migration/progressive.rs
+  s_3de1694b850b92::t_6961cc45eeb21b 151
+core/host/src/schedule_connection_tests.rs
+  s_3de1694b850b92::t_18bb9ebf7b19a6 1129,1250,1257,1289-1290,1294,1296
+core/host/src/schedules.rs
+  s_3de1694b850b92::t_d62c20ff8da3ee 30,45,459
+core/host/src/server_tests.rs
+  s_3de1694b850b92::t_d2902be234ae48 117-119,126,942,1513,1564,1566,1585,1605,1619,1637,1649,1653-1659,2883-2884,2888-2889,2950
+core/host/src/workbench_route_tests.rs
+  s_3de1694b850b92::t_1cbf46a4ed8d3f 3869
+core/local-service/src/native_process.rs
+  s_3de1694b850b92::t_8ee2fee142c609 22,36,39-42,65-71,75,80,85,88-94,116-122,127-128,136,140
+core/service-host/src/launcher.rs
+  s_3de1694b850b92::t_e1af05fd043f4b 576-600,757,893-899,907-911,999,1043
+core/service-host/src/lib.rs
+  s_3de1694b850b92::t_052d8a223b7a9e 95,100-104
+runtime/daemon/Cargo.toml
+  s_3de1694b850b92::t_5bcb7cd2adc5c0 23
+runtime/daemon/src/main.rs
+  s_3de1694b850b92::t_c3e6747653d772 78-80,85-91,202-203,210-218
+scripts/local-service-smoke.mjs
+  s_3de1694b850b92::t_cc9f5acfa53492 683,689,692
+scripts/shared-host-schedule-smoke.mjs
+  s_3de1694b850b92::t_3c93603c1779c5 286,309-311,316,326-332,349-356
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f9d9658ed483324bb9a38199045043f6caa2b57d",
+  "prompts": {},
+  "sessions": {
+    "s_3de1694b850b92": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24963-edba-7c42-b911-423f2edc825a",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_41bd8c1d0af9ee": 1,
+    "t_5428f9f7af392a": 1,
+    "t_68db30f83c1a85": 1,
+    "t_76a108defba0a0": 1
+  }
+}
