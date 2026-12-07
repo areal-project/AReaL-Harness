@@ -1,0 +1,34 @@
+clients/gui/packages/ui/src/workbench/settings-navigation/settings-navigation.tsx
+  h_6273be3493c652 128,175,183-189
+clients/gui/pnpm-lock.yaml
+  h_6273be3493c652 430-432,1711-1713,2349-2449,2453-2455,4469-4476,4979-4984,5500-5504,5952-5994,7544-7545,7955-8004,8007-8008,8619,8626-8638,8667,8675-8693,8712-8720,8742,10324-10330,11000-11002,11690-11711,12327-12341,12383-12406
+clients/gui/renderer/package.json
+  h_6273be3493c652 48
+clients/gui/renderer/src/NewTaskButtonGroup.tsx
+  h_6273be3493c652 2,28,34
+clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx
+  h_6273be3493c652 2-3,31,57-65
+clients/gui/renderer/src/navigationIcons.test.tsx
+  h_6273be3493c652 1-125
+clients/gui/renderer/src/navigationIcons.tsx
+  h_6273be3493c652 1-90
+clients/gui/renderer/src/settings/SettingsWorkspace.tsx
+  h_6273be3493c652 5,23-24
+clients/gui/renderer/src/settings/applicationPreferences.ts
+  h_6273be3493c652 63-67
+clients/gui/renderer/src/settings/settingsNavigation.tsx
+  h_6273be3493c652 3-17,28,34,40,52-57,63,75,81,87,93,99,105,111,123
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  h_6273be3493c652 36,554,559
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e260c730787c4c7ac2f41aed5475cd591c3eb0f1",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
