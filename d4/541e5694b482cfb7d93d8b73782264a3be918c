@@ -1,0 +1,14 @@
+clients/gui/renderer/src/ModelTrajectoryPane.tsx
+  h_6273be3493c652 88-89,121-122,163,166,610-614
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d4541e5694b482cfb7d93d8b73782264a3be918c",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
