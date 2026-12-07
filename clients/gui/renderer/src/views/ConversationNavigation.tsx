@@ -475,6 +475,10 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
     dragSource,
     dragTitle,
   } = useSidebarContext();
+  const pinnedRows = sortRows(
+    visibleRows.filter((r) => r.pinned),
+    sortMode("Pinned"),
+  );
   return (
     <NavigationSidebar
       id="areal-sidebar"
@@ -517,17 +521,20 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                     />
                   </SidebarDragSurface>
                   <div id="sidebar-pinned" hidden={!!collapsedProjects["sidebar:pinned"]}>
+                    {/* 置顶会话排在置顶项目之前，避免紧贴折叠项目正下方时被误看成该项目的子会话。 */}
+                    {pinnedRows.length > 0 && (
+                      <ul
+                        className={pinnedProjects.length > 0 ? "sidebar-pinned-threads" : undefined}
+                        data-sidebar-pinned-threads
+                      >
+                        {pinnedRows.map((row) => (
+                          <SidebarTaskRow key={`${row.owner.id}:${row.summary.id}`} row={row} />
+                        ))}
+                      </ul>
+                    )}
                     {pinnedProjects.map((owner) => (
                       <SidebarProjectGroup key={owner.id} owner={owner} />
                     ))}
-                    <ul>
-                      {sortRows(
-                        visibleRows.filter((r) => r.pinned),
-                        sortMode("Pinned"),
-                      ).map((row) => (
-                        <SidebarTaskRow key={`${row.owner.id}:${row.summary.id}`} row={row} />
-                      ))}
-                    </ul>
                   </div>
                 </section>
               )}

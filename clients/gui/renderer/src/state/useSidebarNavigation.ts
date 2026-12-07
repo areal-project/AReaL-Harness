@@ -47,7 +47,11 @@ export function useSidebarNavigation(props: SidebarNavigationProps) {
   const { snapshot, projects, summaries, action } = props;
 
   const { t } = useI18n();
-  const view = useSyncExternalStore(props.navigation.subscribe, props.navigation.getSnapshot);
+  const view = useSyncExternalStore(
+    props.navigation.subscribe,
+    props.navigation.getSnapshot,
+    props.navigation.getSnapshot,
+  );
   const search = view.query;
   const archived = view.archived;
   const searchOpen = view.searchOpen;

@@ -316,6 +316,9 @@ kbd {
   padding-bottom: calc(var(--spacing-inline) * 3 / 4);
   margin-bottom: calc(var(--spacing-inline) * 3 / 4);
 }
+.sidebar-pinned-threads {
+  margin-bottom: var(--spacing-inline);
+}
 .project-row:has([data-popup-open]) {
   background: var(--color-sidebar-item);
 }
