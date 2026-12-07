@@ -422,6 +422,116 @@ describe("withHistoryTopology", () => {
     );
     expect(gapGroup?.progress).toBe(false);
   });
+
+  it("exposes newestPageId on multi-page internal gaps while keeping id at the oldest missing page", () => {
+    const gaps = historyGaps({
+      baselineFirstItemId: "t10-u1",
+      pages: [
+        {
+          pageId: "p-older",
+          data: [
+            {
+              sourceTurnId: "t2",
+              sourceItemId: "t2-u1",
+              item: { id: "t2-u1", type: "userMessage", content: [{ type: "text", text: "t2" }] },
+            },
+          ],
+        },
+      ],
+      pageRecords: [
+        { id: "p-newest-gap", items: [{ turnId: "t9" }] },
+        { id: "p-mid-gap", items: [{ turnId: "t6" }] },
+        { id: "p-oldest-gap", items: [{ turnId: "t3" }] },
+        { id: "p-older", items: [{ turnId: "t2" }] },
+      ],
+    });
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({
+      id: "p-oldest-gap",
+      newestPageId: "p-newest-gap",
+      beforeItemId: "t10-u1",
+      atTop: false,
+    });
+  });
+
+  it("places omitted history topology items before newer baseline items in the same turn", () => {
+    const p0Evicted = pageTopology([
+      {
+        sourceTurnId: "t1",
+        sourceItemId: "t1-omitted",
+        sourceTurnStatus: "completed",
+        item: {
+          id: "t1-omitted",
+          type: "dynamicToolCall",
+          tool: "edit_files",
+          status: "failed",
+          success: false,
+        },
+      },
+    ]);
+    const p1Resident = pageTopology([
+      {
+        sourceTurnId: "t1",
+        sourceItemId: "t1-u1",
+        sourceTurnStatus: "completed",
+        item: { id: "t1-u1", type: "userMessage", content: [{ type: "text", text: "prompt" }] },
+      },
+    ]);
+    const gaps = historyGaps({
+      baselineFirstItemId: "t1-final",
+      pages: [
+        {
+          pageId: "p1",
+          data: [
+            {
+              sourceTurnId: "t1",
+              sourceItemId: "t1-u1",
+              item: {
+                id: "t1-u1",
+                type: "userMessage",
+                content: [{ type: "text", text: "prompt" }],
+              },
+            },
+          ],
+        },
+      ],
+      pageRecords: [
+        { id: "p0", items: p0Evicted },
+        { id: "p1", items: p1Resident },
+      ],
+    });
+    const [turn1] = withHistoryTopology({
+      id: "main",
+      turns: [
+        {
+          id: "t1",
+          status: "completed",
+          items: [
+            {
+              id: "t1-u1",
+              type: "userMessage",
+              content: [{ type: "text", text: "prompt" }],
+              historySource: { threadId: "main", turnId: "t1", itemId: "t1-u1" },
+            },
+            { id: "t1-final", type: "agentMessage", phase: "final_answer", text: "done" },
+          ],
+        },
+      ],
+      displayHistory: {
+        pageTopology: [
+          { id: "p0", items: p0Evicted },
+          { id: "p1", items: p1Resident },
+        ],
+        gaps,
+      },
+    });
+    expect(turn1.items.map((item: { id: string }) => item.id)).toEqual([
+      "t1-u1",
+      "t1-omitted",
+      "p0",
+      "t1-final",
+    ]);
+  });
 });
 
 describe("cacheHistoryPages turn-preserving eviction", () => {
@@ -496,6 +606,53 @@ describe("cacheHistoryPages turn-preserving eviction", () => {
     expect(residentIds).toContain("p1");
     expect(residentIds).toContain("p16");
     expect(residentIds).not.toContain("p2");
+  });
+
+  it("advances nextCursor and complete when a rescan starts earlier and crosses owner.nextCursor", () => {
+    const owner = refreshReadingWindow(
+      undefined,
+      {
+        connectionId: "conn",
+        gatewayGeneration: 1,
+        subscriptionId: "sub",
+        serviceGeneration: 1,
+        projectId: "proj",
+        threadId: "main",
+      } as never,
+      {
+        thread: {
+          id: "main",
+          turns: [
+            { id: "t10", status: "completed", items: [{ id: "t10-u1", type: "userMessage" }] },
+          ],
+        },
+        history: { complete: false, nextCursor: "c0" },
+      } as never,
+    );
+    const makePage = (i: number, complete = false) => ({
+      pageId: `p${i}`,
+      cursor: `c${i}`,
+      snapshotId: "snap-1",
+      nextCursor: complete ? null : `c${i + 1}`,
+      complete,
+      data: [
+        {
+          sourceThreadId: "main",
+          sourceTurnId: `t${9 - i}`,
+          sourceTurnStatus: "completed",
+          sourceItemId: `i${i}`,
+          turn: { id: `t${9 - i}` },
+          item: { id: `i${i}`, type: "agentMessage", text: `msg ${i}` },
+        },
+      ],
+    });
+    expect(cacheHistoryPages(owner, [makePage(0)], "c0")).toBe(true);
+    expect(cacheHistoryPages(owner, [makePage(1)], "c1")).toBe(true);
+    expect(owner.nextCursor).toBe("c2");
+    const scanned = [makePage(0), makePage(1), makePage(2), makePage(3, true)];
+    expect(cacheHistoryPages(owner, scanned, "c0", scanned)).toBe(true);
+    expect(owner.nextCursor).toBeUndefined();
+    expect(owner.complete).toBe(true);
   });
 });
 

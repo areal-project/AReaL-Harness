@@ -1651,6 +1651,42 @@ describe("Host renderer read authority", () => {
       restored.turns.flatMap((turn: { items: unknown[] }) => turn.items).length,
     ).toBeLessThanOrEqual(1601);
   });
+
+  it("retains all scanned history pages within budget during ensureAnchor without creating a gap", async () => {
+    const pageEntry = (index: number) => ({
+      ...entry,
+      sourceTurnId: `turn-${index}`,
+      sourceItemId: `item-${index}`,
+      turn: { id: `turn-${index}`, status: "completed" },
+      item: { id: `item-${index}`, type: "agentMessage", text: `body ${index}` },
+    });
+    const native = { ...observation, history: { ...observation.history, nextCursor: "page-1" } };
+    const wire = transport(native, (params) => {
+      const index = Number(String(params.cursor).split("-").at(-1));
+      return {
+        snapshotId: "history",
+        complete: index === 7,
+        nextCursor: index === 7 ? null : `page-${index + 1}`,
+        data: [pageEntry(index)],
+      };
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    await until(services);
+    const reads = services.reads!;
+    await reads.selectSession({ projectId: "alias", threadId: "thread" });
+    const generation = (await services.snapshot()).projects[0].state.threads.thread.displayHistory
+      .viewGeneration;
+    expect(
+      await reads.ensureAnchor("restore", 1, { turnId: "turn-6", itemId: "item-6" }, generation),
+    ).toBe("ready");
+    const restored = (await services.snapshot()).projects[0].state.threads.thread;
+    expect(restored.displayHistory.gaps).toEqual([]);
+    const ids = restored.turns.flatMap((turn: { items: { id: string }[] }) =>
+      turn.items.map((item) => item.id),
+    );
+    for (let index = 1; index <= 6; ++index) expect(ids).toContain(`item-${index}`);
+    expect(ids).toContain("latest-item");
+  });
   it("takes only shell state from the desktop; projects, settings, tasks and side chats come from Host", async () => {
     const page = new EventTarget();
     vi.stubGlobal("window", page);
