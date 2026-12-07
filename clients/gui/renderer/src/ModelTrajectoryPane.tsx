@@ -85,7 +85,8 @@ export function ModelTrajectoryPane({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
       setBusy(true);
-      let shouldPoll = true;
+      // 读取失败时停止后台轮询，交由用户手动刷新重试，避免持续报错时每 2 秒循环重试。
+      let shouldPoll = false;
       try {
         const value = await loadTraceTree(
           action,
@@ -117,7 +118,8 @@ export function ModelTrajectoryPane({
     };
   }, [action, projectId, thread.id, revision, t]);
 
-  const initialLoading = !root && busy;
+  // 失败后手动刷新时保留回退视图挂载，避免卸载账本并闪烁全屏加载态。
+  const initialLoading = !root && busy && !error;
   const fallback = useMemo<TraceNode>(
     () => ({
       threadId: thread.id,
@@ -158,10 +160,10 @@ export function ModelTrajectoryPane({
   );
   const coverage = useMemo(
     () => [
-      ...(root ? traceCoverage(root) : busy ? [t("trace.loading")] : []),
+      ...(root ? traceCoverage(root) : initialLoading ? [t("trace.loading")] : []),
       ...(error ? [error] : []),
     ],
-    [root, busy, error, t],
+    [root, initialLoading, error, t],
   );
 
   const activityLabel = useCallback(
@@ -605,13 +607,11 @@ export function ModelTrajectoryPane({
           data-tone={coverage.length > 0 && root ? "warning" : undefined}
         >
           <span className="trajectory-status-bar-text">
-            {busy && !root
-              ? t("trace.loading")
-              : hasActiveFilter
-                ? `${t("trace.matches")} ${filteredRecords.length}${coverage.length ? ` · ${t("trace.coverage")}` : ""}`
-                : timelineRange !== null
-                  ? `${t("trace.rangeSelected")} · ${timelineFocusIds?.size ?? 0}`
-                  : coverage.join(" · ")}
+            {hasActiveFilter
+              ? `${t("trace.matches")} ${filteredRecords.length}${coverage.length ? ` · ${t("trace.coverage")}` : ""}`
+              : timelineRange !== null
+                ? `${t("trace.rangeSelected")} · ${timelineFocusIds?.size ?? 0}`
+                : coverage.join(" · ")}
           </span>
           <span className="trajectory-status-bar-actions">
             {timelineRange !== null && (
