@@ -34,9 +34,13 @@ const execution=(executionId,title,turnId,requestId)=>({executionId,title,status
 const calls=[];
 function response(threadId,turns,executions=[],sources=[]){return {threadId,title:threadId,page:{data:turns.flatMap(rec),nextCursor:null,complete:true},activeTurn:null,sources,executions:{data:executions,nextOffset:null},queue:null,readAtMs:Date.now()};}
 let releaseInitial;
+let releaseRecovery;
+let failRoot=true;
+let rootAttempts=0;
 const initialGate=new Promise((resolve)=>{releaseInitial=resolve;});
-const action=async(name,p)=>{calls.push({name,...p}); if(name==='manage'&&!p.cursor&&!p.executionId&&calls.filter((c)=>c.name==='manage'&&!c.cursor&&!c.executionId).length===1) await initialGate; if(name==='media') return {bytes:Array.from(new TextEncoder().encode('first line\\nraw unique needle\\nlast line'))}; if(name!=='manage') return {}; if(p.executionId==='child') return response('child-thread',[child],[execution('nested','Nested agent','child-turn','nested-call')]); if(p.executionId==='nested') return response('nested-thread',[nested]); if(p.executionId==='worker') return response('worker-thread',[worker],[],[{threadId:'worker-thread',title:'Worker'}]); if(p.cursor==='older') return response('root',[old]); const value=response('root',[rootTurn],[execution('child','Child agent','recent','call-spawn'),execution('worker','Isolated worker','recent','missing-call')]); value.page.nextCursor='older'; value.page.complete=false; return value;};
-window.traceFixture={calls,releaseInitial};
+const recoveryGate=new Promise((resolve)=>{releaseRecovery=resolve;});
+const action=async(name,p)=>{calls.push({name,...p}); if(name==='manage'&&!p.cursor&&!p.executionId){rootAttempts+=1; if(rootAttempts===1) await initialGate; if(failRoot){const err=new Error('RESOURCE_UNAVAILABLE'); err.code='RESOURCE_UNAVAILABLE'; throw err;} if(rootAttempts===2) await recoveryGate;} if(name==='media') return {bytes:Array.from(new TextEncoder().encode('first line\\nraw unique needle\\nlast line'))}; if(name!=='manage') return {}; if(p.executionId==='child') return response('child-thread',[child],[execution('nested','Nested agent','child-turn','nested-call')]); if(p.executionId==='nested') return response('nested-thread',[nested]); if(p.executionId==='worker') return response('worker-thread',[worker],[],[{threadId:'worker-thread',title:'Worker'}]); if(p.cursor==='older') return response('root',[old]); const value=response('root',[rootTurn],[execution('child','Child agent','recent','call-spawn'),execution('worker','Isolated worker','recent','missing-call')]); value.page.nextCursor='older'; value.page.complete=false; return value;};
+window.traceFixture={calls,releaseInitial,releaseRecovery,enableRecovery:()=>{failRoot=false;}};
 createRoot(document.getElementById('root')).render(React.createElement(ApplicationIntlProvider,null,React.createElement(TooltipProvider,null,React.createElement(ModelTrajectoryPane,{thread:{id:'root',turns:[partialFallbackTurn]},title:'Trace fixture',projectId:'project',action,refresh:async()=>{},onClose:()=>{}}))));
 `;
 const vite = await createServer({
@@ -99,8 +103,25 @@ try {
   assert.equal(await page.locator('[data-trajectory-turn="partial-tail"]').count(), 0);
   assert.equal(await page.locator('[data-kind="assistant"]').count(), 0);
   await page.evaluate(() => window.traceFixture.releaseInitial());
+  await page.getByText("要打开的内容已不存在，或暂时打不开。", { exact: true }).waitFor();
+  await page.locator('[data-trajectory-turn="partial-tail"]').waitFor();
+  const callsAfterFailure = await page.evaluate(() => window.traceFixture.calls.length);
+  await page.waitForTimeout(2600);
+  assert.equal(
+    await page.evaluate(() => window.traceFixture.calls.length),
+    callsAfterFailure,
+    "failed executionTrace read must not keep polling every 2s",
+  );
+  assert.equal(await page.getByText("正在读取完整历史与子代理…", { exact: true }).count(), 0);
+  await page.evaluate(() => window.traceFixture.enableRecovery());
+  await page.getByRole("button", { name: "刷新轨迹" }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-trajectory-turn="partial-tail"]').count(), 1);
+  assert.equal(await page.getByText("正在读取完整历史与子代理…", { exact: true }).count(), 0);
+  await page.evaluate(() => window.traceFixture.releaseRecovery());
   await page.locator('[data-trajectory-turn="recent"]').waitFor();
   await page.locator('[data-trajectory-turn="old"]').waitFor();
+  report.checks.push("failed trace read stops polling and manual retry recovers without flashing");
   assert.equal(
     await page
       .locator('[data-trajectory-turn="recent"] [data-kind="assistant"] .trajectory-content-text')
