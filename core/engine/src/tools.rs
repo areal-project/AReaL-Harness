@@ -177,8 +177,19 @@ impl Handles {
     }
 
     fn resolve(&self, name: &str, args: &mut Value, runtime: &RuntimeConfig) -> anyhow::Result<()> {
-        if matches!(name, "fs_list" | "search_files") && args.get("path").is_none() {
+        if matches!(name, "fs_list" | "search_files")
+            && args
+                .get("path")
+                .is_none_or(|v| v.is_null() || v.as_str() == Some(""))
+        {
             args["path"] = json!(".");
+        }
+        if matches!(name, "run_command" | "verify_command")
+            && args
+                .get("cwd")
+                .is_some_and(|v| v.is_null() || v.as_str() == Some(""))
+        {
+            args["cwd"] = json!(".");
         }
         for field in ["path", "cwd"] {
             if let Some(path) = args[field].as_str() {
@@ -781,6 +792,20 @@ fn request_with_policy(
     );
     if crate::permissions::read_permission_tool(&call.name) {
         args.as_object_mut().unwrap().remove("permissionRequest");
+    }
+    if matches!(call.name.as_str(), "fs_list" | "search_files")
+        && args
+            .get("path")
+            .is_some_and(|v| v.is_null() || v.as_str() == Some(""))
+    {
+        args["path"] = json!(".");
+    }
+    if matches!(call.name.as_str(), "run_command" | "verify_command")
+        && args
+            .get("cwd")
+            .is_some_and(|v| v.is_null() || v.as_str() == Some(""))
+    {
+        args["cwd"] = json!(".");
     }
     for field in ["path", "cwd"] {
         if let Some(path) = args.get(field).and_then(Value::as_str) {
@@ -1617,6 +1642,10 @@ impl Engine {
                 );
             }
         }
+        if parent_call_id.is_none() && matches!(call.name.as_str(), "run_command" | "read_process")
+        {
+            compact_settled_command_metadata(&mut result);
+        }
         // 原生结果附带本轮真实已用时间；不插入额外用户消息或改变回执版本。
         // 协调回执不装饰该字段，避免把动态计时误判为新的交接结论。
         if runtime.is_some() && native_metadata {
@@ -2157,11 +2186,31 @@ pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Resul
         );
     }
     if runtime.client.info().capabilities["fullAccess"] == true
-        && Path::new(path).is_absolute()
-        && !Path::new(path).starts_with(&runtime.workspace)
+        && (path_has_parent_traversal(path)
+            || (Path::new(path).is_absolute() && !Path::new(path).starts_with(&runtime.workspace)))
     {
+        let base = if Path::new(path).is_absolute() {
+            PathBuf::from(path)
+        } else {
+            runtime.workspace.join(path)
+        };
+        let mut cleaned = PathBuf::new();
+        for comp in base.components() {
+            match comp {
+                std::path::Component::Prefix(p) => cleaned.push(p.as_os_str()),
+                std::path::Component::RootDir => cleaned.push(comp.as_os_str()),
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    cleaned.pop();
+                    if cleaned.as_os_str().is_empty() {
+                        cleaned.push(std::path::MAIN_SEPARATOR_STR);
+                    }
+                }
+                std::path::Component::Normal(part) => cleaned.push(part),
+            }
+        }
         // 宿主模式解析已存在的父目录，使 /tmp 等系统别名绑定到实际目标。
-        let mut parent = Path::new(path);
+        let mut parent = cleaned.as_path();
         let mut tail = Vec::new();
         let root = loop {
             if let Ok(root) = parent.canonicalize() {
@@ -2178,6 +2227,15 @@ pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Resul
         return resource_uri(&format!("workspace://host{}", canonical.display()), runtime);
     }
     workspace_uri(path, &runtime.workspace)
+}
+
+fn path_has_parent_traversal(path: &str) -> bool {
+    if path.is_empty() || path.contains('\0') || path.contains("://") {
+        return false;
+    }
+    Path::new(path)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
 async fn owned_process(client: &Client, scope: &str, process: &str) -> rt::Result<rt::ProcessInfo> {
@@ -2412,6 +2470,51 @@ fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
     }
 }
 
+fn compact_settled_command_metadata(result: &mut Value) {
+    let clean_settled = result["state"] == "exited"
+        && result["outputClosed"] == true
+        && result["outputReadComplete"] == true
+        && result["gap"] == false
+        && result["truncated"] == false
+        && result["cleanupConfirmed"] == true
+        && result.get("cleanupError").is_none()
+        && result["stdout"].as_str().map_or(0, str::len)
+            + result["stderr"].as_str().map_or(0, str::len)
+            <= result["outputPageBytes"].as_u64().unwrap_or(8192) as usize;
+    if !clean_settled {
+        return;
+    }
+    let Some(obj) = result.as_object_mut() else {
+        return;
+    };
+    for key in [
+        "collectedFromCursor",
+        "collectionLimitBytes",
+        "collectionPages",
+        "outputPageBytes",
+        "requestedOutputView",
+        "evidenceStatus",
+        "nextAction",
+        "effectiveTimeoutMs",
+        "stdoutBytes",
+        "stderrBytes",
+    ] {
+        obj.remove(key);
+    }
+    if obj.get("stdinMode").and_then(Value::as_str) == Some("closed") {
+        obj.remove("stdinMode");
+    }
+    if obj.get("sandboxDenied").and_then(Value::as_bool) == Some(false) {
+        obj.remove("sandboxDenied");
+    }
+    if obj.get("signal").is_some_and(Value::is_null) {
+        obj.remove("signal");
+    }
+    if obj.get("stopReason").is_some_and(Value::is_null) {
+        obj.remove("stopReason");
+    }
+}
+
 fn apply_output_view(result: &mut Value, argv: &[String]) {
     if let Some(view) = output::project(
         argv,
@@ -2567,5 +2670,92 @@ mod request_tests {
             Request::File(rt::FileCommand::ApplyPatches { path, patches, .. })
                 if path == "workspace://repo/src/lib.rs" && patches.len() == 1
         ));
+    }
+
+    #[test]
+    fn empty_optional_directory_defaults_and_settled_command_metadata_compacts_safely() {
+        for (name, args) in [
+            ("fs_list", json!({"path": ""})),
+            ("fs_list", json!({"path": null})),
+            ("search_files", json!({"pattern": "todo", "path": ""})),
+        ] {
+            let call = ToolCall {
+                id: "opt".into(),
+                name: name.into(),
+                arguments: args.to_string(),
+            };
+            let parsed = request(&call).unwrap();
+            assert!(matches!(
+                parsed,
+                Request::File(rt::FileCommand::List { path, .. } | rt::FileCommand::Search { path, .. })
+                    if path == "workspace://repo"
+            ));
+        }
+        let cmd = ToolCall {
+            id: "cmd".into(),
+            name: "run_command".into(),
+            arguments: json!({"command": "pwd", "cwd": ""}).to_string(),
+        };
+        assert!(matches!(
+            request(&cmd).unwrap(),
+            Request::Command(Command { cwd, .. }) if cwd == "workspace://repo"
+        ));
+
+        let mut settled = json!({
+            "processId": "p1",
+            "state": "exited",
+            "returnReason": "completed",
+            "exitCode": 0,
+            "signal": null,
+            "sandboxDenied": false,
+            "stopReason": null,
+            "stdout": "ok\n",
+            "stderr": "",
+            "stdoutBytes": 3,
+            "stderrBytes": 0,
+            "outputPageBytes": 8192,
+            "nextCursor": "c1",
+            "outputClosed": true,
+            "gap": false,
+            "truncated": false,
+            "commandStatus": "succeeded",
+            "cleanupConfirmed": true,
+            "processComplete": true,
+            "outputReadComplete": true,
+            "collectedFromCursor": null,
+            "collectionLimitBytes": 1048576,
+            "collectionPages": 1,
+            "evidenceStatus": "collected",
+            "outputIntegrity": "retained",
+            "nextAction": "Retained output has been read to its end.",
+            "requestedOutputView": "auto",
+            "effectiveTimeoutMs": 600000,
+            "stdinMode": "closed"
+        });
+        let before_len = settled.to_string().len();
+        compact_settled_command_metadata(&mut settled);
+        assert!(settled.to_string().len() + 200 < before_len);
+        assert_eq!(settled["gap"], false);
+        assert_eq!(settled["truncated"], false);
+        assert_eq!(settled["outputReadComplete"], true);
+        assert_eq!(settled["exitCode"], 0);
+        assert!(settled.get("collectionLimitBytes").is_none());
+        assert!(settled.get("nextAction").is_none());
+
+        let mut unfinished = json!({
+            "state": "running",
+            "outputClosed": false,
+            "outputReadComplete": false,
+            "gap": false,
+            "truncated": false,
+            "cleanupConfirmed": false,
+            "stdout": "still running",
+            "stderr": "",
+            "outputPageBytes": 8192,
+            "nextAction": "Continue"
+        });
+        let expected = unfinished.clone();
+        compact_settled_command_metadata(&mut unfinished);
+        assert_eq!(unfinished, expected);
     }
 }

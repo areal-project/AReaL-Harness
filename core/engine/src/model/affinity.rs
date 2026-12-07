@@ -143,6 +143,7 @@ impl Pool {
 impl Lease {
     pub(super) fn headers(&self) -> HeaderMap {
         let mut headers = HeaderMap::new();
+        headers.insert("session_id", self.thread.clone());
         headers.insert("session-id", self.thread.clone());
         headers.insert("thread-id", self.thread.clone());
         if let Some(state) = self.state.get() {
@@ -235,6 +236,7 @@ mod tests {
         let first = pool
             .begin(model, owner("turn"), RequestPurpose::Solve)
             .unwrap();
+        assert_eq!(first.headers()["session_id"], "thread");
         assert_eq!(first.headers()["session-id"], "thread");
         capture(&first, "first");
         capture(&first, "later");

@@ -457,7 +457,7 @@ fn audit_http_error(audit: &mut audit::Audit, error: &anyhow::Error) {
 async fn http_failure(
     mut response: reqwest::Response,
     outer_deadline: Option<tokio::time::Instant>,
-    sent_chat_cache_key: bool,
+    sent_cache_key_protocol: Option<ModelProtocol>,
 ) -> anyhow::Error {
     let status = response.status();
     let request_id = correlation_id(response.headers(), "x-request-id");
@@ -477,7 +477,8 @@ async fn http_failure(
                     _ => return None,
                 }
             }
-            let check_cache_key = sent_chat_cache_key && status == reqwest::StatusCode::BAD_REQUEST;
+            let check_cache_key =
+                sent_cache_key_protocol.is_some() && status == reqwest::StatusCode::BAD_REQUEST;
             let value: Value = match serde_json::from_slice(&bytes) {
                 Ok(value) => value,
                 Err(_) if check_cache_key => {
@@ -519,9 +520,14 @@ async fn http_failure(
         .filter(|detail| unsupported_parameter(detail))
         .and_then(|detail| detail.parameter)
     {
-        Some("prompt_cache_key") => {
-            "; endpoint rejected prompt_cache_key: disable model.chat_prompt_cache for this endpoint"
-        }
+        Some("prompt_cache_key") => match sent_cache_key_protocol {
+            Some(ModelProtocol::Responses) => {
+                "; endpoint rejected prompt_cache_key: disable model.responses_prompt_cache for this endpoint"
+            }
+            _ => {
+                "; endpoint rejected prompt_cache_key: disable model.chat_prompt_cache for this endpoint"
+            }
+        },
         Some("reasoning.effort") => {
             "; reasoning effort was rejected: choose a supported effort or service default in the model menu, or edit the provider/model configuration"
         }
@@ -2044,7 +2050,9 @@ impl Model for HttpModel {
                 Ok(response) => Err(http_failure(
                     response,
                     None,
-                    self.options.chat_prompt_cache && body.get("prompt_cache_key").is_some(),
+                    ((self.options.chat_prompt_cache || self.options.responses_prompt_cache)
+                        && body.get("prompt_cache_key").is_some())
+                    .then_some(self.protocol),
                 )
                 .await),
                 Err(error) => Err(error.without_url().into()),
@@ -2790,7 +2798,7 @@ mod outcome_tests {
                 .send()
                 .await
                 .unwrap();
-            let error = http_failure(response, None, false).await;
+            let error = http_failure(response, None, None).await;
             let outcome = terminal_outcome(&error).unwrap();
             assert_eq!(outcome.code, code);
             if let Some(reason) = expected_reason {
@@ -3058,7 +3066,7 @@ mod reasoning_parameter_tests {
                 .send()
                 .await
                 .unwrap();
-            let err = http_failure(response, None, false).await;
+            let err = http_failure(response, None, None).await;
             assert_eq!(
                 is_network_error(&err),
                 expected_retryable,
