@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { FileMenuChevronIcon, SearchIcon as Search } from "../interfaceIcons.js";
+import { FileMenuChevronIcon } from "../interfaceIcons.js";
+import { NavSearchIcon } from "../navigationIcons.js";
 import { Button } from "../components/ui/button.js";
 
 type ApplicationEntry = {
@@ -27,6 +28,7 @@ export function ApplicationRail({
           key={item.id}
           variant="ghost-subtle"
           size="rail"
+          data-kubai-trigger
           active={activeId === item.id}
           aria-label={item.label}
           title={item.label}
@@ -52,8 +54,15 @@ export function SidebarWorkspaceHeader({
   return (
     <div className="sidebar-workspace-header">
       <strong>{title}</strong>
-      <Button variant="ghost" size="icon" aria-label="搜索任务" title="搜索任务" onClick={onSearch}>
-        <Search />
+      <Button
+        variant="ghost"
+        size="icon"
+        data-kubai-trigger
+        aria-label="搜索任务"
+        title="搜索任务"
+        onClick={onSearch}
+      >
+        <NavSearchIcon />
       </Button>
     </div>
   );

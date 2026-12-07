@@ -125,6 +125,7 @@ export function SettingsNavigation({
                 <button
                   type="button"
                   className="settings-navigation-item"
+                  data-kubai-trigger
                   aria-current={activeId === item.id ? "page" : undefined}
                   aria-pressed={activeId === item.id}
                   disabled={navigationBusy}
@@ -171,6 +172,7 @@ export function SettingsNavigation({
             <button
               type="button"
               className="icon-button settings-back"
+              data-kubai-trigger
               aria-label={labels.back}
               disabled={navigationBusy}
               onClick={onBack}
@@ -178,7 +180,13 @@ export function SettingsNavigation({
               {backIcon}
             </button>
           </TitleTooltip>
-          <button type="button" className="icon-button" aria-label={labels.forward} disabled>
+          <button
+            type="button"
+            className="icon-button"
+            data-kubai-trigger
+            aria-label={labels.forward}
+            disabled
+          >
             {forwardIcon}
           </button>
         </div>

@@ -45,6 +45,7 @@
     "clsx": "2.1.1",
     "cmdk": "1.1.1",
     "katex": "0.16.47",
+    "kubai-icons-react": "^0.21.1",
     "lexical": "0.42.0",
     "lucide-react": "1.47.0",
     "pdfjs-dist": "6.4.299",

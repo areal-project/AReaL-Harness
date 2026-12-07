@@ -60,7 +60,11 @@ const subscribeMotion = (listener: () => void) => {
 };
 export function useReducedMotion() {
   const { reducedMotion } = useApplicationPreferences();
-  const system = useSyncExternalStore(subscribeMotion, () => motionQuery?.matches ?? false);
+  const system = useSyncExternalStore(
+    subscribeMotion,
+    () => motionQuery?.matches ?? false,
+    () => false,
+  );
   return reducedMotion === "on" || (reducedMotion === "system" && system);
 }
 export function useAppearance(dark: boolean) {

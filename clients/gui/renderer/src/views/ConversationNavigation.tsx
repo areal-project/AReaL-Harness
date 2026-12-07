@@ -28,12 +28,12 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { HoverActions } from "../components/ui/hover-actions.js";
 import {
-  ComposerPlusIcon,
   ProjectFolderIcon,
   ProjectNewChatIcon,
   ProjectOpenFolderIcon,
 } from "../homeChromeIcons.js";
 import { DismissIcon, MoreOptionsIcon, SearchIcon } from "../interfaceIcons.js";
+import { NavAddProjectIcon } from "../navigationIcons.js";
 import { NewTaskButtonGroup } from "../NewTaskButtonGroup.js";
 import type { Data } from "../services.js";
 import { SidebarDragSurface } from "../sidebarDrag.js";
@@ -551,11 +551,12 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                       type="button"
                       variant="ghost-subtle"
                       size="icon-sm"
+                      data-kubai-trigger
                       aria-label={t("settings.openProject")}
                       title={t("settings.openProject")}
                       onClick={() => void requestNavigation(() => void choose())}
                     >
-                      <ComposerPlusIcon className="size-3.5" />
+                      <NavAddProjectIcon className="size-3.5" />
                     </Button>
                   )}
                   {(!libraryReadOnly || onUpgradeHistory) && (

@@ -1,5 +1,5 @@
 import { Button } from "@areal/ui";
-import { SquarePen } from "./interfaceIcons.js";
+import { NavNewTaskIcon } from "./navigationIcons.js";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
@@ -25,12 +25,13 @@ export function NewTaskButtonGroup({
             aria-label={label}
             aria-keyshortcuts={mac ? "Meta+N" : "Control+N"}
             disabled={disabled}
+            data-kubai-trigger
             data-testid="task-new-button"
             onClick={onCreateTask}
           />
         }
       >
-        <SquarePen className="size-4" aria-hidden="true" />
+        <NavNewTaskIcon className="size-4" aria-hidden="true" />
         <span>{label}</span>
       </TooltipTrigger>
       <TooltipContent role="tooltip" side="top" sideOffset={2}>

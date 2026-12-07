@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { SettingsNavigation as View } from "@areal/ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useNavigationBusy } from "./UnsavedChanges.js";
-import { NavigationBackIcon, NavigationForwardIcon } from "../interfaceIcons.js";
+import { NavBackIcon, NavForwardIcon } from "../navigationIcons.js";
 import "./SettingsWorkspace.css";
 import "@areal/ui/workbench.css";
 export type { SettingsNavigationGroup } from "@areal/ui/compositions";
@@ -20,8 +20,8 @@ export function SettingsNavigation(
       {...props}
       locale={locale}
       navigationBusy={navigationBusy}
-      backIcon={<NavigationBackIcon size={16} />}
-      forwardIcon={<NavigationForwardIcon size={16} />}
+      backIcon={<NavBackIcon size={16} />}
+      forwardIcon={<NavForwardIcon size={16} />}
       labels={{
         back: t("settings.settingsWorkspace.backToApp"),
         forward: t("settings.settingsWorkspace.forward"),
