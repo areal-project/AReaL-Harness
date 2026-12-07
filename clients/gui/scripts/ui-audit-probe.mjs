@@ -1,29 +1,74 @@
 // GUI L2/L3 自动化巡检探针：在真实浏览器中对设计系统预览执行多视图亮暗/宽窄/18px 定量扫描、
-// Web Animations API 动效与 reduced-motion 采集，并生成带编号的 Contact Sheet 供视觉审查。
+// 全过程 Layout Shift（load + steady + 元素归因）、Web Animations API 动效与 reduced-motion 采集，
+// 可选开启弱网节流（--throttle slow4g|3g）与红框录屏对比（--record-video / --compare），
+// 并生成带编号的 Contact Sheet 供视觉审查。
 // 先运行 pnpm --dir clients/gui design:build，再运行：
-//   pnpm --dir clients/gui audit:ui [-- --out <证据目录>]
+//   pnpm --dir clients/gui audit:ui [-- --out <证据目录> --throttle slow4g --record-video]
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  applyNetworkAndCpuThrottle,
+  compareLayoutShiftVideos,
+  installLayoutShiftObserver,
+  readLayoutShifts,
+  setLayoutShiftPhase,
+  slugifyName,
+  summarizeShifts,
+} from "./support/layout-shift-probe.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(gui, "dist/design-system");
 const require = createRequire(join(gui, "app/package.json"));
 const { chromium } = require("playwright-core");
 
-const outArgIndex = process.argv.indexOf("--out");
+function flagValue(name) {
+  const index = process.argv.indexOf(name);
+  if (index <= 0) return null;
+  const next = process.argv[index + 1];
+  return next && !next.startsWith("--") ? next : null;
+}
+
+const compareIndex = process.argv.indexOf("--compare");
+if (compareIndex > 0) {
+  const beforeDir = process.argv[compareIndex + 1];
+  const afterDir = process.argv[compareIndex + 2];
+  if (!beforeDir || !afterDir) {
+    throw new Error(
+      "用法：node scripts/ui-audit-probe.mjs --compare <beforeDir> <afterDir> [--out <dir>]",
+    );
+  }
+  const compareOut = resolve(flagValue("--out") ?? join(dirname(resolve(afterDir)), "compare"));
+  const videos = compareLayoutShiftVideos(
+    join(resolve(beforeDir), "videos"),
+    join(resolve(afterDir), "videos"),
+    compareOut,
+  );
+  console.log(JSON.stringify({ compared: videos.length, outDir: compareOut, videos }));
+  process.exit(0);
+}
+
+const outArg = flagValue("--out");
+const throttlePreset = flagValue("--throttle") ?? "none";
+const recordVideo = process.argv.includes("--record-video");
 const journeyReportPath = process.env.AREAL_JOURNEY_REPORT
   ? resolve(process.env.AREAL_JOURNEY_REPORT)
   : null;
 const outDir = journeyReportPath
   ? dirname(journeyReportPath)
-  : outArgIndex > 0 && process.argv[outArgIndex + 1]
-    ? resolve(process.argv[outArgIndex + 1])
+  : outArg
+    ? resolve(outArg)
     : await mkdtemp(join(tmpdir(), "areal-ui-audit-"));
 await mkdir(outDir, { recursive: true });
+const videoDir = join(outDir, "videos");
+const videoTmpDir = join(outDir, ".video-tmp");
+if (recordVideo) {
+  await mkdir(videoDir, { recursive: true });
+  await mkdir(videoTmpDir, { recursive: true });
+}
 
 const server = createServer(async (req, res) => {
   try {
@@ -63,36 +108,26 @@ const browser = await chromium.launch({
 });
 
 async function openRoute(
-  context,
+  browserInstance,
   route,
-  { dark = false, width = 1280, height = 800, fontSize = 14, locale = "zh-CN" } = {},
+  { id = "view", dark = false, width = 1280, height = 800, fontSize = 14, locale = "zh-CN" } = {},
 ) {
-  const page = await context.newPage();
-  await page.setViewportSize({ width, height });
+  const isNarrow = width <= 420;
+  const pageContext = await browserInstance.newContext({
+    viewport: { width, height },
+    ...(isNarrow ? { isMobile: true, hasTouch: true } : {}),
+    ...(recordVideo ? { recordVideo: { dir: videoTmpDir, size: { width, height } } } : {}),
+  });
+  const page = await pageContext.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
   });
 
+  await installLayoutShiftObserver(page, { outline: recordVideo, initialPhase: "load" });
   await page.addInitScript(
     ({ dark, fontSize, locale }) => {
-      window.__clsTotal = 0;
-      window.__clsEntries = [];
-      try {
-        new PerformanceObserver((list) => {
-          for (const entry of list.getEntries()) {
-            if (!entry.hadRecentInput) {
-              window.__clsTotal += entry.value;
-              window.__clsEntries.push({
-                value: Number(entry.value.toFixed(4)),
-                t: Math.round(entry.startTime),
-              });
-            }
-          }
-        }).observe({ type: "layout-shift", buffered: true });
-      } catch {}
-
       window.__animEvents = [];
       const rec = (type) => (e) => {
         const el = e.target;
@@ -123,9 +158,20 @@ async function openRoute(
     { dark, fontSize, locale },
   );
 
+  if (throttlePreset !== "none") {
+    await applyNetworkAndCpuThrottle(pageContext, page, {
+      network: throttlePreset,
+      disableCache: true,
+      cpuThrottleRate: isNarrow ? 4 : 1,
+    });
+  }
+
   await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
   await page.goto(`${origin}/design-system.html${route}`, { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
+
+  // 首屏加载阶段结束，切换阶段以区分脚本模拟偏好切换与稳态期间的偏移。
+  await setLayoutShiftPhase(page, "setup");
 
   // 通过预览页内置主题/字号下拉控件切换（若存在），确保 React 主题状态真实生效。
   if (dark) {
@@ -144,17 +190,28 @@ async function openRoute(
     }
   }
   await page.waitForTimeout(150);
-  // 切换主题/字号下拉是脚本模拟的用户偏好设置，之后重置 CLS 计数以测量稳态下的真实布局偏移。
-  await page.evaluate(() => {
-    window.__clsTotal = 0;
-    window.__clsEntries = [];
-  });
+  await setLayoutShiftPhase(page, "steady");
   await page.waitForTimeout(200);
-  return { page, errors };
+
+  const close = async () => {
+    const video = recordVideo ? page.video() : null;
+    await pageContext.close();
+    if (video) {
+      const targetFile = `${slugifyName(id)}.webm`;
+      await video.saveAs(join(videoDir, targetFile));
+      return `videos/${targetFile}`;
+    }
+    return null;
+  };
+  return { page, errors, close };
 }
 
 async function measureLayout(page, label) {
-  return await page.evaluate((label) => {
+  const shifts = (await readLayoutShifts(page)).filter((s) => s.phase !== "setup");
+  const shiftSummary = summarizeShifts(shifts);
+  const steadyShifts = shifts.filter((s) => s.phase === "steady" && !s.afterInput);
+  const steadyCls = summarizeShifts(steadyShifts).totalCls;
+  const domMetrics = await page.evaluate((label) => {
     const docOverflowX =
       document.documentElement.scrollWidth - document.documentElement.clientWidth;
     const clippedButtons = [];
@@ -225,7 +282,6 @@ async function measureLayout(page, label) {
       label,
       lang: document.documentElement.lang,
       docOverflowX,
-      clsTotal: Number((window.__clsTotal || 0).toFixed(4)),
       clippedButtonsCount: clippedButtons.length,
       clippedButtons: clippedButtons.slice(0, 8),
       stretchedGhostButtonsCount: stretchedGhostButtons.length,
@@ -234,6 +290,15 @@ async function measureLayout(page, label) {
       promptPrimaryBias: promptPrimaryBias.slice(0, 8),
     };
   }, label);
+  return {
+    ...domMetrics,
+    clsTotal: steadyCls,
+    loadCls: shiftSummary.loadCls,
+    steadyCls,
+    interactiveShifts: shiftSummary.interactiveShifts,
+    loadShiftCount: shifts.filter((s) => s.phase === "load" && !s.afterInput).length,
+    topShiftSources: shiftSummary.topSources.slice(0, 6),
+  };
 }
 
 /** 将多张截图按 contact-sheet-review 规范合成带编号标签的总览 PNG。 */
@@ -273,7 +338,16 @@ export async function buildContactSheet(context, { filename, title, cols = 2, it
   return outPath;
 }
 
-const report = { outDir, layoutAudit: [], motionProbe: [], consoleErrors: [], sheets: [] };
+const report = {
+  outDir,
+  throttle: throttlePreset,
+  recordVideo,
+  layoutAudit: [],
+  motionProbe: [],
+  consoleErrors: [],
+  sheets: [],
+  videos: [],
+};
 const context = await browser.newContext();
 
 try {
@@ -412,18 +486,24 @@ try {
 
   const captured = [];
   for (const item of views) {
-    const { page, errors } = await openRoute(context, item.route, item);
+    const { page, errors, close } = await openRoute(browser, item.route, item);
     if (errors.length) report.consoleErrors.push({ id: item.id, errors });
-    report.layoutAudit.push(await measureLayout(page, item.id));
+    const metrics = await measureLayout(page, item.id);
     const path = join(outDir, `${item.id}.png`);
     await page.screenshot({ path });
+    const video = await close();
+    if (video) {
+      metrics.video = video;
+      report.videos.push(video);
+    }
+    report.layoutAudit.push(metrics);
     captured.push({ ...item, path });
-    await page.close();
   }
 
   // 动效与 reduced-motion 运行时采样
   for (const reducedMotion of [false, true]) {
-    const { page } = await openRoute(context, "?ui-library", {
+    const { page, close } = await openRoute(browser, "?ui-library", {
+      id: reducedMotion ? "motion-reduced" : "motion-normal",
       dark: false,
       width: 1280,
       height: 800,
@@ -454,7 +534,7 @@ try {
       anims,
       events,
     });
-    await page.close();
+    await close();
   }
 
   const sheetPath = await buildContactSheet(context, {
@@ -468,6 +548,11 @@ try {
   await writeFile(join(outDir, "ui-audit-report.json"), JSON.stringify(report, null, 2));
   const maxOverflowX = Math.max(0, ...report.layoutAudit.map((r) => r.docOverflowX));
   const maxCls = Math.max(0, ...report.layoutAudit.map((r) => r.clsTotal));
+  const maxLoadCls = Math.max(0, ...report.layoutAudit.map((r) => r.loadCls ?? 0));
+  const interactiveShiftTotal = report.layoutAudit.reduce(
+    (sum, r) => sum + (r.interactiveShifts || 0),
+    0,
+  );
   const stretchedGhostTotal = report.layoutAudit.reduce(
     (sum, r) => sum + (r.stretchedGhostButtonsCount || 0),
     0,
@@ -573,14 +658,19 @@ try {
       views: report.layoutAudit.length,
       maxOverflowX,
       maxCls,
+      maxLoadCls,
+      interactiveShiftTotal,
       stretchedGhostTotal,
       promptPrimaryBiasTotal,
       reducedMotionAnims,
       sheets: report.sheets,
+      videos: report.videos,
     }),
   );
   if (!allPassed) process.exitCode = 1;
 } finally {
+  await context.close().catch(() => {});
   await browser.close();
   server.close();
+  if (recordVideo) await rm(videoTmpDir, { recursive: true, force: true }).catch(() => {});
 }

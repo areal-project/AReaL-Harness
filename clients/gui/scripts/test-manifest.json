@@ -1164,6 +1164,16 @@
     "platforms": ["darwin", "linux"],
     "areas": ["design-system", "ui"],
     "requires": ["browser", "gui-build"],
-    "notes": "Quantitative multi-view UI audit (Light/Dark, zh-CN/en, 1280/420@18px/390, overflow/CLS/reduced-motion) and contact sheet generator."
+    "testFiles": ["scripts/support/layout-shift-probe.mjs"],
+    "notes": "Quantitative multi-view UI audit (Light/Dark, zh-CN/en, 1280/420@18px/390, overflow/full-load & steady CLS/reduced-motion, optional throttling & video) and contact sheet generator."
+  },
+  {
+    "script": "test:layout-shift",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["ui", "composer", "settings", "conversation"],
+    "requires": ["browser", "core-binary", "git", "gui-build"],
+    "testFiles": ["scripts/support/layout-shift-probe.mjs"],
+    "notes": "Real shared Web Workbench layout-shift audit under Slow 4G + disabled cache + mobile 4x CPU at desktop (1440x900) and mobile (390x844), recording load & post-interaction CLS, moving element selectors, button width jitter, and optional red-outline comparison videos."
   }
 ]

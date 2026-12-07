@@ -16,9 +16,11 @@ pnpm --dir clients/gui design:build
 pnpm --dir clients/gui test:design
 pnpm --dir clients/gui test:design -- --conversation-system
 pnpm --dir clients/gui audit:ui
+# 涉及异步加载、流式对话、表单/设置切换或移动端布局时，追加弱网冷启 + 交互偏移取证：
+pnpm --dir clients/gui audit:layout-shift -- --network slow4g --record-video --label before
 ```
 
-`test:design` 最后一行 JSON 的 `scratch` 是本次证据目录：截图、计算样式、`manifest.json`、`accessibility.json` 与 `contrast-matrix.json` 都在里面。`audit:ui` 补充采集多视图亮暗/宽窄/18px 的水平溢出、CLS、Web Animations API 动效时长与 `reduced-motion` 归零情况，并自动合成带编号的 `contact-sheet-overview.png` 供横向视觉比对。改动涉及的场景没有截图时，先补检查用例，再下视觉结论。
+`test:design` 最后一行 JSON 的 `scratch` 是本次证据目录：截图、计算样式、`manifest.json`、`accessibility.json` 与 `contrast-matrix.json` 都在里面。`audit:ui` 补充采集多视图亮暗/宽窄/18px 的水平溢出、全过程（`loadCls` + `steadyCls` + 挪动元素归因）CLS、Web Animations API 动效时长与 `reduced-motion` 归零情况，并自动合成带编号的 `contact-sheet-overview.png` 供横向视觉比对（可加 `-- --throttle slow4g --record-video` 开启弱网与红框录屏）。`audit:layout-shift` 在隔离真实共享 Web Workbench 上按 Slow 4G + 禁缓存 + 移动端 4× CPU 节流覆盖桌面（1440×900）与手机（390×844）的冷启与核心交互流，输出 `report.md` / `report.json` 及红框录屏，修复后可用 `-- --compare <beforeDir> <afterDir>` 合成左右对比视频。改动涉及的场景没有截图或动态证据时，先补检查用例，再下视觉结论。
 
 业务与 UI/UX 回归优先在 Web（`test:web-journeys` / `audit:ui`）取证；仅原生标题栏、毛玻璃材质、系统菜单/弹窗、Keychain、IME 组合态与 `WebContentsView` 等桌面外壳能力使用隔离 Electron 验证。
 
@@ -60,7 +62,7 @@ pnpm --dir clients/gui audit:ui
 
 - **拔鼠标测试**：仅用 `Tab` / `Shift+Tab` / 方向键 / `Enter` / `Esc` 走完核心路径，弹窗与菜单关闭后焦点回到原触发器。
 - **贴边测试**：触发器位于视口边缘时，浮层自动避让不裁切，锚点不漂移。
-- **反馈节奏**：点击后 100ms 内可见即时状态反馈（评估鸿沟）；加载 >300ms 才出骨架屏，不闪烁；可逆操作优先 Undo。
+- **反馈节奏与布局稳定性**：点击后 100ms 内可见即时状态反馈（评估鸿沟）；加载 >300ms 才出骨架屏，不闪烁；可逆操作优先 Undo。按 `audit:layout-shift` 复核弱网冷启与交互后偏移：无无故 `Mis-tap`（可点击元素位移）、按钮变字（如复制/保存）不改宽、异步媒体/懒加载不塌陷重排、开弹窗锁滚不致整页横移。
 - **破坏性测试**：注入 50 字长标题、空数据、错误态、窄窗口、18px 字号与暗黑切换，确认无布局崩坏与未跟主题的色块。
 
 ## 5. 判断题
