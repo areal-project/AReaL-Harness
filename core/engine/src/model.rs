@@ -251,6 +251,23 @@ impl StreamError {
                 _ => Some("<unknown>"),
             }
         }
+        fn structured_code(value: &Value) -> Option<&str> {
+            match value {
+                Value::Null => None,
+                Value::String(s) => Some(s),
+                Value::Number(n) => match n.as_u64() {
+                    Some(408 | 504 | 524) => Some("gateway_timeout"),
+                    Some(409 | 425 | 500 | 502 | 503 | 520 | 522) => Some("server_error"),
+                    Some(429) => Some("rate_limit_exceeded"),
+                    Some(400 | 413 | 422) => Some("invalid_request_error"),
+                    Some(401) => Some("unauthorized"),
+                    Some(403) => Some("forbidden"),
+                    Some(404) => Some("not_found_error"),
+                    _ => Some("<unknown>"),
+                },
+                _ => Some("<unknown>"),
+            }
+        }
         fn scalar_label(raw: &str) -> Option<&str> {
             let raw = raw.trim();
             (!raw.is_empty()
@@ -301,7 +318,7 @@ impl StreamError {
         if let Some(s) = envelope.as_str().and_then(scalar_label) {
             observe(Some(s), false);
         }
-        observe(structured(&envelope["code"]), false);
+        observe(structured_code(&envelope["code"]), false);
         observe(structured(&envelope["type"]), true);
         observe(structured(&envelope["reason"]), false);
         for nested in [
@@ -316,7 +333,7 @@ impl StreamError {
             if let Some(s) = nested.as_str().and_then(scalar_label) {
                 observe(Some(s), false);
             } else if nested.is_object() {
-                observe(structured(&nested["code"]), false);
+                observe(structured_code(&nested["code"]), false);
                 observe(structured(&nested["type"]), true);
                 observe(structured(&nested["reason"]), false);
             } else if !nested.is_null() && !nested.is_string() {
@@ -2992,5 +3009,63 @@ mod reasoning_parameter_tests {
 
         server.abort();
         let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn numeric_http_status_code_in_error_envelope_preserves_transient_retryability() {
+        use axum::{Router, http::StatusCode, routing::post};
+        for (status, body, expected_retryable) in [
+            (
+                502,
+                json!({"error":{"type":"server_error","code":502}}).to_string(),
+                true,
+            ),
+            (
+                503,
+                json!({"error":{"type":"service_unavailable","code":503,"message":"overloaded"}})
+                    .to_string(),
+                true,
+            ),
+            (
+                429,
+                json!({"error":{"type":"insufficient_quota","code":429}}).to_string(),
+                false,
+            ),
+            (
+                502,
+                json!({"error":{"type":"server_error","code":73}}).to_string(),
+                false,
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                axum::serve(
+                    listener,
+                    Router::new().route(
+                        "/",
+                        post(move || async move { (StatusCode::from_u16(status).unwrap(), body) }),
+                    ),
+                )
+                .await
+                .unwrap();
+            });
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .post(format!("http://{address}/"))
+                .send()
+                .await
+                .unwrap();
+            let err = http_failure(response, None, false).await;
+            assert_eq!(
+                is_network_error(&err),
+                expected_retryable,
+                "status={status}"
+            );
+            server.abort();
+            let _ = server.await;
+        }
     }
 }

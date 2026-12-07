@@ -161,8 +161,7 @@ impl Local {
             String::new()
         };
         let read_only = args.permission_mode == "plan";
-        let allow_thread_processes = !read_only;
-        let profile = json!({"id":"claude-cli","revision":format!("{:x}",Sha256::digest(format!("{instructions}{skill_refs:?}{allow_thread_processes}").as_bytes())),"displayName":"Claude CLI client","instructions":instructions,"skills":skill_refs,"readOnly":read_only,"allowThreadProcesses":allow_thread_processes});
+        let profile = json!({"id":"claude-cli","revision":format!("{:x}",Sha256::digest(format!("{instructions}{skill_refs:?}").as_bytes())),"displayName":"Claude CLI client","instructions":instructions,"skills":skill_refs,"readOnly":read_only,"allowThreadProcesses":false});
         deployment["profiles"]
             .as_array_mut()
             .context("deployment profiles must be an array")?
