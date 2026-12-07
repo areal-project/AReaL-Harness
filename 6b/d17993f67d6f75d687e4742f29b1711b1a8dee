@@ -1,0 +1,48 @@
+clients/gui/design-system/rule-registry.json
+  h_6273be3493c652 1096,1873,1876,2659,2662
+clients/gui/packages/ui/src/activity-icons.tsx
+  h_6273be3493c652 136-147
+clients/gui/packages/workbench/client/history-projection.ts
+  h_6273be3493c652 117,120-131,138-139
+clients/gui/renderer/src/AgentIdentity.test.ts
+  h_6273be3493c652 2,28-40
+clients/gui/renderer/src/AgentIdentity.tsx
+  h_6273be3493c652 7-8,15-31
+clients/gui/renderer/src/AgentResources.css
+  h_6273be3493c652 39-42,46-57
+clients/gui/renderer/src/Messages.md
+  h_6273be3493c652 81
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 55,1199-1214,1251-1252,1351-1359,1362,1374,1502-1528,1534,1540,1582,1791-1795
+clients/gui/renderer/src/ToolEvent.tsx
+  h_6273be3493c652 20-26,28-32,122,143,212-215,217,309,311-313,334,349,351-353
+clients/gui/renderer/src/TurnExecution.test.tsx
+  h_6273be3493c652 350-444
+clients/gui/renderer/src/conversationPresentation.test.ts
+  h_6273be3493c652 9,11,1070-1158
+clients/gui/renderer/src/conversationPresentation.ts
+  h_6273be3493c652 629,850-861,877,882-883,968,1047,1301-1311,1318,1329,1336,1340,1346-1366
+clients/gui/renderer/src/conversationTurns.test.ts
+  h_6273be3493c652 5,225-499
+clients/gui/renderer/src/conversationTurns.ts
+  h_6273be3493c652 30-39,113
+clients/gui/renderer/src/host-history-cache.ts
+  h_6273be3493c652 139-149,151,156
+clients/gui/renderer/src/i18n/messages/common.ts
+  h_6273be3493c652 820-827,1256-1260
+clients/gui/scripts/design-system-conversation-demo.mjs
+  h_6273be3493c652 73,82
+clients/gui/scripts/design-system-smoke.mjs
+  h_6273be3493c652 1163,1172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6bd17993f67d6f75d687e4742f29b1711b1a8dee",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
