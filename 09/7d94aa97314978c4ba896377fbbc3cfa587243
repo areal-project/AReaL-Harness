@@ -1,0 +1,34 @@
+clients/gui/design-system/rule-registry.json
+  h_6273be3493c652 1819,1890
+clients/gui/renderer/src/Messages.md
+  h_6273be3493c652 48,62,87
+clients/gui/renderer/src/TurnElapsed.tsx
+  h_6273be3493c652 15
+clients/gui/renderer/src/TurnExecution.test.tsx
+  h_6273be3493c652 267,284-285,287
+clients/gui/renderer/src/TurnExecution.tsx
+  h_6273be3493c652 256
+clients/gui/renderer/src/TurnProgress.test.tsx
+  h_6273be3493c652 79,103-104,107,171-172
+clients/gui/renderer/src/activity-runs.cases.json
+  h_6273be3493c652 102,110
+clients/gui/renderer/src/conversationPresentation.test.ts
+  h_6273be3493c652 363,366-369,383,423,426,480,509
+clients/gui/renderer/src/conversationPresentation.ts
+  h_6273be3493c652 240,244,256-257,259,261,270-275,277,305,310,316,318
+clients/gui/scripts/conversation-flow-smoke.mjs
+  h_6273be3493c652 345
+clients/gui/scripts/design-system-smoke.mjs
+  h_6273be3493c652 1029
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "097d94aa97314978c4ba896377fbbc3cfa587243",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
