@@ -5812,12 +5812,6 @@ button[aria-label="停止"] {
   font-family: var(--font-mono);
   color: var(--color-foreground-subtlest);
 }
-.turn-elapsed-freshness {
-  flex: none;
-  color: var(--color-foreground-subtlest);
-  font-size: var(--text-ui-caption);
-  white-space: nowrap;
-}
 .conversation-event {
   display: flex;
   align-items: center;

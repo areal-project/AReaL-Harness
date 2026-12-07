@@ -46,6 +46,9 @@ describe("TurnProgress heading", () => {
             status,
             durationMs: 929000,
             startedAt: Math.floor(Date.now() / 1000) - 929,
+            trace: {
+              activities: [{ id: "a1", startedAtMs: Date.now() - 5_000 }],
+            },
           },
           children: "Activity content",
         }),
@@ -56,6 +59,7 @@ describe("TurnProgress heading", () => {
       expect(markup).toContain("aria-expanded=");
       expect(markup).toContain("aria-controls=");
       expect(markup).not.toContain("turn-failure-indicator");
+      expect(markup).not.toContain("turn-elapsed-freshness");
       expect(markup).not.toContain("circle-alert");
       expect(markup).not.toContain("chat.progress.unconfirmed");
     },

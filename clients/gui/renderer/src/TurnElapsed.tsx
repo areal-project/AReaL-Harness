@@ -23,52 +23,6 @@ function durationText(milliseconds: number, t: ReturnType<typeof useI18n>["t"]):
   });
 }
 
-// 超过 1 分钟的长程运行轮次补充“几秒/几分前有进展”，避免用户看大时长秒表误以为卡死。
-const LONG_RUN_FRESHNESS_THRESHOLD_MS = 60_000;
-
-/** 从 Core 权威轨迹与条目时间提取本轮最近一次真实活动时间（毫秒），无记录时不猜测。 */
-export function latestTurnActivityAtMs(turn: Data): number | undefined {
-  let latest: number | undefined;
-  const considerMs = (value: unknown) => {
-    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-      latest = latest === undefined ? value : Math.max(latest, value);
-    }
-  };
-  const activities: Data[] = Array.isArray(turn.trace?.activities) ? turn.trace.activities : [];
-  for (const activity of activities) {
-    if (!activity || typeof activity !== "object") continue;
-    considerMs(activity.completedAtMs);
-    considerMs(activity.startedAtMs);
-  }
-  const items: Data[] = Array.isArray(turn.items) ? turn.items : [];
-  for (const item of items) {
-    if (!item || typeof item !== "object") continue;
-    if (typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt) && item.updatedAt > 0)
-      considerMs(item.updatedAt * 1000);
-    if (typeof item.createdAt === "number" && Number.isFinite(item.createdAt) && item.createdAt > 0)
-      considerMs(item.createdAt * 1000);
-  }
-  return latest;
-}
-
-export function runningFreshnessLabel(
-  turn: Data,
-  nowMs: number,
-  t: ReturnType<typeof useI18n>["t"],
-): string | undefined {
-  if (turn.status !== "inProgress") return undefined;
-  const startedMs =
-    Number.isSafeInteger(turn.startedAt) && turn.startedAt > 0 ? turn.startedAt * 1000 : undefined;
-  if (startedMs === undefined || nowMs - startedMs < LONG_RUN_FRESHNESS_THRESHOLD_MS)
-    return undefined;
-  const lastMs = latestTurnActivityAtMs(turn);
-  if (lastMs === undefined || nowMs < lastMs) return undefined;
-  const ageSeconds = Math.floor((nowMs - lastMs) / 1000);
-  if (ageSeconds < 15) return t("chat.progress.updatedJustNow");
-  if (ageSeconds < 60) return t("chat.progress.updatedSecondsAgo", { seconds: ageSeconds });
-  return t("chat.progress.updatedMinutesAgo", { minutes: Math.floor(ageSeconds / 60) });
-}
-
 /** Refresh only the display. History and reconnect retain Core's original start. */
 export function TurnElapsed({
   turn,
@@ -109,8 +63,6 @@ export function TurnElapsed({
             })
           : undefined
     : completedTimeLabel(turn, t);
-  const freshness =
-    running && connected && !awaiting ? runningFreshnessLabel(turn, now, t) : undefined;
   if (!label && !disclosure) return null;
   if (!running && !disclosure && label) {
     return (
@@ -139,11 +91,6 @@ export function TurnElapsed({
           </Button>
         ) : (
           <span className="turn-progress-summary">{label}</span>
-        )}
-        {freshness && (
-          <span className="turn-elapsed-freshness" data-testid="turn-elapsed-freshness">
-            {`· ${freshness}`}
-          </span>
         )}
         {indicator}
       </div>

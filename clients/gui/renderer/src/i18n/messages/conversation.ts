@@ -59,18 +59,6 @@ export const conversationMessages = {
     "zh-CN": "{minutes, plural, =0 {} other {# 分 }}{seconds} 秒",
     en: "{minutes, plural, =0 {} other {#m }}{seconds}s",
   },
-  "chat.progress.updatedJustNow": {
-    "zh-CN": "刚刚有进展",
-    en: "Updated just now",
-  },
-  "chat.progress.updatedSecondsAgo": {
-    "zh-CN": "{seconds} 秒前有进展",
-    en: "Updated {seconds}s ago",
-  },
-  "chat.progress.updatedMinutesAgo": {
-    "zh-CN": "{minutes} 分钟前有进展",
-    en: "Updated {minutes}m ago",
-  },
   "chat.activity.status": {
     "zh-CN":
       "{state, select, awaiting {等待你批准} running {执行中} denied {已拒绝} invalidArguments {参数无效} permissionDenied {权限受限} failed {失败} unsettled {结果待确认} stopped {已停止} other {已完成}}",

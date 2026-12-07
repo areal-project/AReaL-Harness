@@ -2,7 +2,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { TurnActivity, TurnExecution } from "./TurnExecution.js";
-import { latestTurnActivityAtMs, runningFreshnessLabel } from "./TurnElapsed.js";
 import {
   hasTraceProgressSteps,
   traceProgressSteps,
@@ -328,33 +327,5 @@ describe("TurnTraceSteps", () => {
     expect(markup).toContain("chat.timeline.continue");
     expect(markup).toContain("chat.timeline.retry.showDetail");
     expect(markup).not.toContain("upstream gateway timeout");
-  });
-
-  it("formats long-run activity freshness only from authoritative timestamps", () => {
-    const t = (id: string, values?: Record<string, unknown>) =>
-      values
-        ? `${id}(${Object.entries(values)
-            .map(([k, v]) => `${k}=${v}`)
-            .join(",")})`
-        : id;
-    const nowMs = 1_700_000_200_000;
-    const shortTurn = {
-      status: "inProgress",
-      startedAt: Math.floor((nowMs - 20_000) / 1000),
-      trace: { activities: [{ id: "a1", startedAtMs: nowMs - 5_000 }] },
-    };
-    expect(runningFreshnessLabel(shortTurn, nowMs, t as never)).toBeUndefined();
-
-    const longTurn = {
-      status: "inProgress",
-      startedAt: Math.floor((nowMs - 180_000) / 1000),
-      trace: {
-        activities: [{ id: "a1", startedAtMs: nowMs - 30_000, completedAtMs: nowMs - 22_000 }],
-      },
-    };
-    expect(latestTurnActivityAtMs(longTurn)).toBe(nowMs - 22_000);
-    expect(runningFreshnessLabel(longTurn, nowMs, t as never)).toBe(
-      "chat.progress.updatedSecondsAgo(seconds=22)",
-    );
   });
 });
