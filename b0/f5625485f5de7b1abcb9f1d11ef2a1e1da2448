@@ -1,0 +1,24 @@
+.agents/skills/verify-areal-harness/SKILL.md
+  h_6273be3493c652 235-236
+.agents/skills/verify-areal-harness/scripts/long-task-soak.mjs
+  h_6273be3493c652 1-1942
+.agents/skills/verify-areal-harness/scripts/long-task-soak.test.mjs
+  h_6273be3493c652 1-181
+.agents/skills/verify-areal-harness/scripts/patrol-runner.mjs
+  h_6273be3493c652 35,38,69-71,106-131,139-140,166-179,190,227-231,304-305,384-436,466,472
+.agents/skills/verify-areal-harness/scripts/patrol-runner.test.mjs
+  h_6273be3493c652 91-129
+.github/workflows/gui-daily-soak.yml
+  h_6273be3493c652 1-201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b0f5625485f5de7b1abcb9f1d11ef2a1e1da2448",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
