@@ -3,10 +3,25 @@ import { useI18n } from "../../i18n/IntlProvider.js";
 import { cn } from "../lib/utils.js";
 import type { MessageResponseProps } from "./message-response-renderer.js";
 
-const MarkdownResponse = lazy(async () => {
-  const { MessageResponse } = await import("./message-response-renderer.js");
-  return { default: MessageResponse };
-});
+let messageResponseModule:
+  | Promise<{ default: typeof import("./message-response-renderer.js").MessageResponse }>
+  | undefined;
+
+function loadMessageResponse() {
+  messageResponseModule ??= import("./message-response-renderer.js").then(
+    ({ MessageResponse }) => ({ default: MessageResponse }),
+  );
+  return messageResponseModule;
+}
+
+/** 在启动空闲期或会话切换开始时预热 Markdown 渲染块，避免首次切入长会话先画纯文本占位再二次撑开。 */
+export function preloadMessageResponse() {
+  return loadMessageResponse().catch(() => {
+    messageResponseModule = undefined;
+  });
+}
+
+const MarkdownResponse = lazy(loadMessageResponse);
 
 class MessageResponseBoundary extends Component<
   {

@@ -1,6 +1,8 @@
 import type { ReadingAnchor } from "./readingViews.js";
 // 发送后、Core 受理前，阅读目标是本地待发消息；受理后换成同位置的真实用户消息。
 export const pendingTurnTarget = "pending-turn-start";
+/** 懒加载 Markdown 正文首次提交到 DOM 时冒泡通知阅读容器，在绘制前同步重算贴底/阅读锚点。 */
+export const messageResponseSettled = "areal:message-response-settled";
 /** 发送目标所在分区：待发消息或最新轮次；其他轮次不再是发送目标。 */
 export function responseSection(element: HTMLElement, turnId?: string, latestTurnId?: string) {
   if (turnId === pendingTurnTarget)

@@ -30,4 +30,37 @@ describe("MessageCodeBlock contract (R-MESSAGECODEBLOCK-002)", () => {
     expect(codeOnly).not.toContain('aria-label="预览图形"');
     expect(codeOnly).toContain("graph TD; A--&gt;");
   });
+
+  it("reserves intrinsic minHeight matching line count and line height to avoid post-paint code jumps", () => {
+    let capturedStyle: Record<string, unknown> | undefined;
+    renderToStaticMarkup(
+      <MessageCodeBlock
+        code={"line 1\nline 2\nline 3\nline 4"}
+        language="ts"
+        streaming={false}
+        fontSizePx={12}
+        CodeComponent={({ code, style }) => {
+          capturedStyle = style as Record<string, unknown> | undefined;
+          return <pre>{code}</pre>;
+        }}
+      />,
+    );
+    expect(capturedStyle?.["--diffs-line-height"]).toBe("20px");
+    expect(capturedStyle?.minHeight).toBe("80px");
+
+    let emptyStyle: Record<string, unknown> | undefined;
+    renderToStaticMarkup(
+      <MessageCodeBlock
+        code=""
+        language="text"
+        streaming={false}
+        fontSizePx={12}
+        CodeComponent={({ style }) => {
+          emptyStyle = style as Record<string, unknown> | undefined;
+          return <pre />;
+        }}
+      />,
+    );
+    expect(emptyStyle?.minHeight).toBeUndefined();
+  });
 });

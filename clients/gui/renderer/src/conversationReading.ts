@@ -84,6 +84,22 @@ export function beginReadingRestore(
     attempts: 0,
   };
 }
+export type ReadingViewport = { width: number; height: number; scrollHeight: number };
+
+/**
+ * 异步内容（懒加载 Markdown、代码块或图片）在 ResizeObserver 对账前改变 scrollHeight 时，
+ * 浏览器可能先派发 scroll 事件；只要读者处于贴底跟随且未向上离开原位置，不能误判为主动回看历史。
+ */
+export function isLayoutGrowthWhileFollowing(
+  viewport: ReadingViewport | undefined,
+  current: { scrollTop: number; scrollHeight: number },
+  previousTop: number | undefined,
+  following: boolean,
+): boolean {
+  if (!viewport || !following || current.scrollHeight === viewport.scrollHeight) return false;
+  return previousTop === undefined || current.scrollTop >= previousTop - 1;
+}
+
 export function settleReadingRestore(
   state: ReadingState,
   request: ReadingIdentity,

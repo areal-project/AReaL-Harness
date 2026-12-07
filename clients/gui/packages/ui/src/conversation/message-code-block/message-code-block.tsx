@@ -48,9 +48,13 @@ export function MessageCodeBlock({
   const [showSource, setShowSource] = useState(false);
   const [wrap, setWrap] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const lineHeightPx = fontSizePx + 8;
+  const lineCount = code.length > 0 ? code.split("\n").length : 0;
   const viewerStyle: typeof codeStyle = {
     ...codeStyle,
-    "--diffs-line-height": `${fontSizePx + 8}px`,
+    "--diffs-line-height": `${lineHeightPx}px`,
+    // @pierre/diffs 异步挂载 Shadow DOM；按行数与固定行高预留固有高度，避免切换长会话首帧后再撑开导致布局偏移与滚动抖动。
+    ...(lineCount > 0 ? { minHeight: `${lineCount * lineHeightPx}px` } : {}),
   };
   const copy = async () => {
     try {

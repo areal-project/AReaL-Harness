@@ -15,6 +15,7 @@ import {
   memo,
   useCallback,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,6 +55,7 @@ import {
 } from "./markdown-table.js";
 import { STREAMDOWN_CONTROLS } from "./streamdown-controls.js";
 import { parsePluginStableId } from "../../mentions/mentionMarkdown.js";
+import { messageResponseSettled } from "../../conversationReadingDom.js";
 // Markdown file resources and agent replies often contain bare relative links and
 // images; make their URL kind explicit before Streamdown's URL hardening, which
 // otherwise renders them as "[blocked]". Resource readers and replies opt in.
@@ -594,9 +596,13 @@ export const MessageResponse = memo(function MessageResponse({
       expandDiagram,
     ],
   );
+  const rootRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    rootRef.current?.dispatchEvent(new Event(messageResponseSettled, { bubbles: true }));
+  }, []);
   return (
     <>
-      <div className={className}>
+      <div ref={rootRef} className={className}>
         <MarkdownSurface
           streaming={streaming}
           theme={theme}

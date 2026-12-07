@@ -6,6 +6,8 @@
   text-rendering: optimizeLegibility;
   font-size: var(--text-ui-lg);
   color: var(--color-foreground);
+  /* 让 kubai-icons/line 的 solid-tint / line-duo 混色基准跟随当前亮暗主题背景。 */
+  --kl-bg: var(--color-background);
 }
 * {
   box-sizing: border-box;
@@ -556,6 +558,8 @@ button.composer-project:hover > svg,
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  /* Messages.tsx 独占贴底跟随与逻辑锚点恢复，关闭浏览器原生滚动锚定避免双头抢写 scrollTop。 */
+  overflow-anchor: none;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
   scrollbar-width: thin;

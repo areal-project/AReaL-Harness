@@ -3,6 +3,7 @@ import {
   beginReadingRestore,
   changeReadingIntent,
   createReadingState,
+  isLayoutGrowthWhileFollowing,
   readingDisclosure,
   rememberDisclosure,
   settleReadingRestore,
@@ -104,5 +105,43 @@ describe("conversation reading ownership", () => {
     });
     const next = beginReadingRestore(restoring, { ...anchor, itemId: "next" });
     expect(settleReadingRestore(next, restoring, "ready")).toBe(next);
+  });
+  it("ignores layout-induced scrollHeight growth while following unless the reader scrolled upward", () => {
+    const viewport = { width: 1000, height: 732, scrollHeight: 14000 };
+    // 异步内容增高 240px（超过 120px 阈值）且 scrollTop 未上移时，保持贴底跟随不被误拆为回看。
+    expect(
+      isLayoutGrowthWhileFollowing(
+        viewport,
+        { scrollTop: 13268, scrollHeight: 14240 },
+        13268,
+        true,
+      ),
+    ).toBe(true);
+    // 读者主动向上滚动（scrollTop 显著小于 previousTop）时，即使同时发生高度变化也必须尊重离开意图。
+    expect(
+      isLayoutGrowthWhileFollowing(
+        viewport,
+        { scrollTop: 13000, scrollHeight: 14240 },
+        13268,
+        true,
+      ),
+    ).toBe(false);
+    // 非贴底态或 scrollHeight 未变化时不拦截。
+    expect(
+      isLayoutGrowthWhileFollowing(
+        viewport,
+        { scrollTop: 13268, scrollHeight: 14240 },
+        13268,
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      isLayoutGrowthWhileFollowing(
+        viewport,
+        { scrollTop: 13268, scrollHeight: 14000 },
+        13268,
+        true,
+      ),
+    ).toBe(false);
   });
 });

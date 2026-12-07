@@ -12,6 +12,7 @@ import { call, type Action, type PlatformServices, type Snapshot } from "../serv
 import { conversationCatalog } from "./conversationCatalog.js";
 import { markRendererStartup } from "./startupTiming.js";
 import { isProjectHibernated } from "./userStates.js";
+import { preloadMessageResponse } from "../components/ai-elements/message.js";
 import { consumeSkipRestoredSession } from "../resilience/crashBreaker.js";
 import { safeReadString, safeRemoveItem, safeWritePreference } from "../resilience/safeStorage.js";
 export type InitialLocation =
@@ -772,6 +773,7 @@ export function useSessionNavigation(
     options?: { waitForReady?: boolean },
   ) => {
     beginSessionLoad(id);
+    if (id) void preloadMessageResponse();
     const logicalBefore = snapshotRef.current.projects.find((item) => item.id === pid);
     const target = conversationProject(logicalBefore, id);
     const owner = {

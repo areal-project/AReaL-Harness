@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import { TitleTooltip } from "@areal/ui";
 import { BugReportDialog } from "../BugReportDialog.js";
 import type { RuntimeSnapshotHints } from "../resilience/feedbackLinks.js";
-import { Bot, Bug, Cloud, Route } from "lucide-react";
+import { Bug, Cloud, Route } from "lucide-react";
 import { ApplicationRail } from "../app-shell/ApplicationNavigation.js";
 import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
 import { Button } from "../components/ui/button.js";
@@ -14,18 +14,20 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { stageComposerDraft } from "../composerDraftStorage.js";
-import { ProjectFolderIcon, SidePanelIcon, SidebarToggleIcon } from "../homeChromeIcons.js";
+import { ProjectFolderIcon, SidePanelIcon, TaskSummaryIcon } from "../homeChromeIcons.js";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { MoreOptionsIcon } from "../interfaceIcons.js";
 import {
-  Home,
-  MoreOptionsIcon,
-  NavigationBackIcon,
-  NavigationForwardIcon,
-  ScheduledIcon,
-  Settings,
-} from "../interfaceIcons.js";
+  NavBackIcon,
+  NavForwardIcon,
+  NavSidebarToggleIcon,
+  RailBotsIcon,
+  RailHomeIcon,
+  RailPluginsIcon,
+  RailSettingsIcon,
+  RailTasksIcon,
+} from "../navigationIcons.js";
 import { type PlatformServices } from "../services.js";
-import { SettingsPluginIcon } from "../settings/settingsNavIcons.js";
 import { useLabsFeature } from "../settings/labsFeatures.js";
 import { useGuardedNavigation } from "../settings/UnsavedChanges.js";
 import { projectUserState } from "../state/userStates.js";
@@ -81,7 +83,9 @@ export function WorkbenchRail({
         {
           id: "home",
           label: t("common.navigation.home"),
-          icon: <Home active={!pluginsOpen && !botsOpen && !settingsOpen && !taskCenterOpen} />,
+          icon: (
+            <RailHomeIcon filled={!pluginsOpen && !botsOpen && !settingsOpen && !taskCenterOpen} />
+          ),
           onSelect: () =>
             requestNavigation(() => {
               if (taskCenterOpen)
@@ -97,7 +101,7 @@ export function WorkbenchRail({
         {
           id: "tasks",
           label: t("operations.schedules.title"),
-          icon: <ScheduledIcon />,
+          icon: <RailTasksIcon filled={taskCenterOpen} />,
           onSelect: () =>
             requestNavigation(() => {
               surfaces.leavePlugins();
@@ -110,7 +114,7 @@ export function WorkbenchRail({
         {
           id: "plugins",
           label: t("settings.plugins.title"),
-          icon: <SettingsPluginIcon />,
+          icon: <RailPluginsIcon filled={pluginsOpen} />,
           onSelect: () =>
             requestNavigation(() => {
               rememberPluginTask();
@@ -123,7 +127,7 @@ export function WorkbenchRail({
         {
           id: "bots",
           label: t("bots.title"),
-          icon: <Bot strokeWidth={1.6} />,
+          icon: <RailBotsIcon filled={botsOpen} />,
           onSelect: () =>
             requestNavigation(() => {
               surfaces.leavePlugins();
@@ -150,6 +154,7 @@ export function WorkbenchRail({
             <Button
               variant="ghost-subtle"
               size="rail"
+              data-kubai-trigger
               active={settingsOpen}
               className="relative"
               aria-label={t("settings.title")}
@@ -157,7 +162,7 @@ export function WorkbenchRail({
               aria-current={settingsOpen ? "page" : undefined}
               onClick={() => showPanel("settings")}
             >
-              <Settings />
+              <RailSettingsIcon filled={settingsOpen} />
               {trajectoryAttention && (
                 <span
                   aria-label={t("settings.trajectory.attention")}
@@ -190,6 +195,7 @@ export function WorkspaceNavigation({
       <Button
         variant="ghost-subtle"
         size="icon"
+        data-kubai-trigger
         aria-label={
           sidebar ? t("common.navigation.collapseSidebar") : t("common.navigation.expandSidebar")
         }
@@ -197,28 +203,30 @@ export function WorkspaceNavigation({
         aria-controls="areal-sidebar"
         onClick={() => setSidebar(!sidebar)}
       >
-        <SidebarToggleIcon />
+        <NavSidebarToggleIcon />
       </Button>
       <div className="workspace-history-controls">
         <Button
           variant="ghost-subtle"
           size="icon"
+          data-kubai-trigger
           aria-label={t("common.navigation.back")}
           title={t("common.navigation.backShortcut")}
           disabled={taskCenterOpen || workspaceHistory.index <= 0}
           onClick={() => traverseWorkspaceHistory(-1)}
         >
-          <NavigationBackIcon size={16} />
+          <NavBackIcon size={16} />
         </Button>
         <Button
           variant="ghost-subtle"
           size="icon"
+          data-kubai-trigger
           aria-label={t("common.navigation.forward")}
           title={t("common.navigation.forwardShortcut")}
           disabled={taskCenterOpen || workspaceHistory.index >= workspaceHistory.entries.length - 1}
           onClick={() => traverseWorkspaceHistory(1)}
         >
-          <NavigationForwardIcon size={16} />
+          <NavForwardIcon size={16} />
         </Button>
       </div>
     </div>
@@ -414,7 +422,7 @@ export function ConversationHeader({
       <div className="header-tools">
         {!readOnly && !pluginsOpen && !settingsOpen && !taskCenterOpen && (
           <>
-            {thread && project && !empty && (
+            {thread && project && !empty ? (
               <TaskResourcesPopover
                 fileOpen={session.contextualFileOpen}
                 key={panelOwner}
@@ -454,6 +462,21 @@ export function ConversationHeader({
                 onAgent={(id) => showPanel(`agent:${id}`)}
                 onFile={openFile}
               />
+            ) : (
+              project &&
+              !thread &&
+              !!threadId && (
+                /* 加载态保留等宽占位，避免顶栏右移 */
+                <Button
+                  variant="ghost-subtle"
+                  size="icon"
+                  type="button"
+                  disabled
+                  aria-label={t("chat.resources.trigger")}
+                >
+                  <TaskSummaryIcon />
+                </Button>
+              )
             )}
             <Button
               variant="ghost-subtle"

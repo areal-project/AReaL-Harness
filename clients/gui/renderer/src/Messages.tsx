@@ -22,7 +22,9 @@ import {
   beginReadingRestore,
   changeReadingIntent,
   createReadingState,
+  isLayoutGrowthWhileFollowing,
   settleReadingRestore,
+  type ReadingViewport,
 } from "./conversationReading.js";
 import { observeResize } from "@areal/ui/observe-resize";
 import { DelayedVisible } from "@areal/ui";
@@ -213,7 +215,7 @@ export function Messages({
   const olderInFlight = useRef<object | undefined>(undefined);
   const scrollbarReading = useRef<number | undefined>(undefined);
   const touchReading = useRef<{ y: number; requested: boolean } | undefined>(undefined);
-  const readingViewport = useRef<{ width: number; height: number } | undefined>(undefined);
+  const readingViewport = useRef<ReadingViewport | undefined>(undefined);
   const owner = JSON.stringify([project.id, thread.id, embedded]);
   // 历史投影可能重挂消息，阅读器由对话按消息身份持有。
   const [diagram, setDiagram] = useState<(DiagramSelection & { owner: string }) | null>(null);
@@ -371,6 +373,15 @@ export function Messages({
     )
       return;
     const previous = readingViews.get(activeOwner.current ?? owner);
+    if (
+      isLayoutGrowthWhileFollowing(
+        viewport,
+        element,
+        previous?.top,
+        reading.current.kind === "following",
+      )
+    )
+      return;
     const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
     // Scrollbar, keyboard and turn navigation can leave the tail without a
     // wheel event. Release only on departure, not on layout-driven growth.
@@ -394,6 +405,11 @@ export function Messages({
         anchor: readingDom.readingAnchor(element),
       });
     rememberReading();
+    readingViewport.current = {
+      width: element.clientWidth,
+      height: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    };
     const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
     setOverflowBelow(remainingBelow > 2);
     setReadingHistory(
@@ -766,7 +782,11 @@ export function Messages({
           requestAnimationFrame(() => layoutReading.current());
         }
       }
-      readingViewport.current = { width: element.clientWidth, height: element.clientHeight };
+      readingViewport.current = {
+        width: element.clientWidth,
+        height: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      };
       const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
       setOverflowBelow(remainingBelow > 2);
       setReadingHistory(
@@ -828,7 +848,19 @@ export function Messages({
         },
       });
     };
+    let settledLayoutQueued = false;
+    let effectActive = true;
+    const onMessageResponseSettled = () => {
+      // 多个懒加载 MessageResponse 在同一次 Suspense 提交中落地时，合并到当前微任务检查点（绘制前）执行一次对账。
+      if (settledLayoutQueued) return;
+      settledLayoutQueued = true;
+      queueMicrotask(() => {
+        settledLayoutQueued = false;
+        if (effectActive && activeOwner.current === owner) layoutReading.current();
+      });
+    };
     element.addEventListener(progressAutoCollapse, autoCollapse);
+    element.addEventListener(readingDom.messageResponseSettled, onMessageResponseSettled);
     element.addEventListener("wheel", wheel, { passive: false });
     element.addEventListener("pointerdown", cancelPendingReading);
     element.addEventListener("keydown", cancelPendingReading);
@@ -840,9 +872,11 @@ export function Messages({
       layout,
     );
     return () => {
+      effectActive = false;
       layoutReading.current = () => {};
       stopObserving();
       element.removeEventListener(progressAutoCollapse, autoCollapse);
+      element.removeEventListener(readingDom.messageResponseSettled, onMessageResponseSettled);
       element.removeEventListener("wheel", wheel);
       element.removeEventListener("pointerdown", cancelPendingReading);
       element.removeEventListener("keydown", cancelPendingReading);
