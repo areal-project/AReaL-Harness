@@ -1,0 +1,20 @@
+clients/gui/renderer/src/ComposerCompactionAndReconcile.test.tsx
+  h_6273be3493c652 1-435
+clients/gui/renderer/src/host-snapshot.test.ts
+  h_6273be3493c652 1-204
+core/app-server/tests/browser_attach.rs
+  h_6273be3493c652 979-1002
+core/host/src/loopback_tests.rs
+  h_6273be3493c652 1735-1760
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "75898d1a9b009d83c06cbcb52b56a2a305960b6d",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
