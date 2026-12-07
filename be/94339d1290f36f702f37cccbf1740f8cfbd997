@@ -1,0 +1,26 @@
+clients/gui/packages/client/src/websocket.ts
+  h_6273be3493c652 159-166
+clients/gui/renderer/src/Composer.tsx
+  h_6273be3493c652 27,192-195,266-276,301-302,372-373,492-499,559,580-631,633-644,934-981,1039-1040,1042,1151-1159,1171,1175-1179,1307,1389-1395,1618-1619,1621
+clients/gui/renderer/src/host-snapshot.ts
+  h_6273be3493c652 129-133,151
+clients/gui/renderer/src/i18n/messages/common.ts
+  h_6273be3493c652 706-709,719,796-803,872-875
+core/app-server/src/lib.rs
+  h_6273be3493c652 1320
+core/host/src/execution_preparation.rs
+  h_6273be3493c652 58-71,165,401-453
+core/host/src/loopback.rs
+  h_6273be3493c652 1086-1089,1097,1103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "be94339d1290f36f702f37cccbf1740f8cfbd997",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
