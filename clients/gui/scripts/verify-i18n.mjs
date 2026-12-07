@@ -91,6 +91,7 @@ const nativeExamples = {
   "browser.frameQuestion": { origin: "https://example.test:4317" },
   "browser.developmentQuestion": { origin: "http://localhost:4317" },
   "lifecycle.mobileConnections": { count: 7 },
+  "host.takeoverBlocked": { pid: 1234 },
   "host.tasks": { count: 3 },
   "host.turns": { count: 2 },
   "host.unknownWithTasks": { count: 4 },

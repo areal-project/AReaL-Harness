@@ -822,6 +822,47 @@ async fn queued_files_stop_on_scope_revocation_and_admission_deadline() {
 }
 
 #[tokio::test]
+async fn cumulative_output_admission_identifies_the_exhausted_ancestor_even_after_queueing() {
+    for root_limit in [1, 2] {
+        let directory = tempfile::tempdir().unwrap();
+        let executor = Executor::new(false);
+        let mut config = Config::read_only(directory.path().into());
+        config.limits.output_bytes = 1;
+        config.cumulative_output_bytes = Some(root_limit);
+        config.limits.max_processes = 1;
+        let runtime = Supervisor::new(config, executor.clone()).unwrap();
+        let info = runtime.connection_info();
+        let mut request = child(&runtime, &info.root_scope_id);
+        request.limits.output_bytes = Some(1);
+        let scope = runtime.create_scope(request).unwrap().scope_id;
+        let first = runtime.start(process(&runtime, &scope)).await.unwrap();
+        let queued = {
+            let runtime = runtime.clone();
+            let request = process(&runtime, &scope);
+            tokio::spawn(async move { runtime.start_queued(request).await })
+        };
+        bounded(async {
+            while runtime.status()["queuedProcesses"] != 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        executor.finish(&first.process_id, b"x").await;
+        for error in [
+            bounded(queued).await.unwrap().unwrap_err(),
+            runtime.start(process(&runtime, &scope)).await.unwrap_err(),
+        ] {
+            assert_eq!(error.code, ErrorCode::ResourceExhausted);
+            assert_eq!(
+                error.details.unwrap(),
+                serde_json::json!({"reason":if root_limit == 1 {"RUNTIME_CUMULATIVE_OUTPUT_EXHAUSTED"} else {"SCOPE_CUMULATIVE_OUTPUT_EXHAUSTED"}, "resource":"outputBytes", "rootExhausted":root_limit == 1,"used":1,"limit":1,"runtimeEpoch":info.runtime_epoch})
+            );
+        }
+        bounded(runtime.shutdown()).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn exhausted_output_is_not_treated_as_temporary_file_capacity() {
     let directory = tempfile::tempdir().unwrap();
     let executor = Executor::new(false);

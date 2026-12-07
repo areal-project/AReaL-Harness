@@ -177,9 +177,18 @@ sys.stdin.buffer.read()
                 runtime = json.loads((root / "runtime.json").read_text())["args"]
                 core = json.loads((root / "core.json").read_text())["args"]
                 self.assertEqual(runtime[runtime.index("--max-processes") + 1], expected)
-                self.assertNotIn("--cumulative-output-bytes", runtime)
+                self.assertEqual(
+                    runtime[runtime.index("--cumulative-output-bytes") + 1], "134217728"
+                )
                 self.assertNotIn("--runtime-max-processes", core)
                 self.assertNotIn("--max-processes", core)
+
+    def test_explicit_single_command_cumulative_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.fixture(directory, extra=("--runtime-output-bytes", "8388608"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            runtime = json.loads((Path(directory) / "runtime.json").read_text())["args"]
+            self.assertEqual(runtime[runtime.index("--cumulative-output-bytes") + 1], "8388608")
 
     def test_cumulative_output_and_operations_are_independent(self):
         with tempfile.TemporaryDirectory() as directory:

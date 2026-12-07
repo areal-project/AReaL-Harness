@@ -531,6 +531,15 @@ pub struct RuntimeConfig {
     pub command_scratch: Option<PathBuf>,
 }
 
+impl RuntimeConfig {
+    pub(crate) fn process_output_limit(&self, requested: u64, scope: &rt::ScopeInfo) -> u64 {
+        let ceiling = self.client.info().capabilities["processLimits"]["outputBytes"]
+            .as_u64()
+            .unwrap_or(scope.limits.output_bytes);
+        requested.min(scope.limits.output_bytes).min(ceiling)
+    }
+}
+
 pub fn definitions() -> Vec<Value> {
     definitions_with_policy(&ToolPolicy::default())
 }
@@ -1629,6 +1638,13 @@ impl Engine {
             let items = &state.thread.turns.last().unwrap().items;
             let used = state.active.as_ref().map_or(0, |a| a.tool_calls);
             if outcome == ToolOutcome::Failed {
+                if let Some(error) = object.get("error")
+                    && error["code"] == "RESOURCE_EXHAUSTED"
+                    && error["details"]["rootExhausted"] == true
+                    && error["details"]["reason"] == "RUNTIME_CUMULATIVE_OUTPUT_EXHAUSTED"
+                {
+                    object.insert("runtimeRecoveryNote".into(), json!("The project runtime has exhausted its cumulative output budget. Other tools that need runtime output will also be refused in this epoch. Summarize verified progress and end this turn. The shared project service automatically rotates after it is idle and outstanding resources have settled; exclusive launchers require a drained restart."));
+                }
                 let repeats = previous_matching_failures(items, &call, &item_id);
                 if repeats > 0 {
                     object.insert("previousMatchingFailures".into(), json!(repeats));
@@ -1676,6 +1692,11 @@ impl Engine {
             && let Some(note) = result.get("recoveryNote").and_then(Value::as_str)
         {
             content.push(json!({"type":"inputText","text":format!("previousMatchingFailures={}: {note}", result["previousMatchingFailures"])}));
+        }
+        if let Some(content) = custom_content.as_mut()
+            && let Some(note) = result.get("runtimeRecoveryNote").and_then(Value::as_str)
+        {
+            content.push(json!({"type":"inputText", "text":note}));
         }
         let complete_skill = skill::is_complete_result(skill_load, success, &result);
         let program_process = native_metadata

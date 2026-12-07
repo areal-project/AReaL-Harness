@@ -61,11 +61,15 @@ export const conversationMessages = {
   },
   "chat.activity.status": {
     "zh-CN":
-      "{state, select, awaiting {等待你批准} running {执行中} denied {已拒绝} invalidArguments {参数无效} permissionDenied {权限受限} failed {失败} unsettled {结果待确认} stopped {已停止} other {已完成}}",
-    en: "{state, select, awaiting {Waiting for your approval} running {Running} denied {Denied} invalidArguments {Invalid arguments} permissionDenied {Permission denied} failed {Failed} unsettled {Result unconfirmed} stopped {Stopped} other {Completed}}",
+      "{state, select, awaiting {等待你批准} running {执行中} denied {已拒绝} invalidArguments {参数无效} permissionDenied {权限受限} projectOutputLimit {工作区输出已达上限} scopeOutputLimit {任务输出已达上限} failed {失败} unsettled {结果待确认} stopped {已停止} other {已完成}}",
+    en: "{state, select, awaiting {Waiting for your approval} running {Running} denied {Denied} invalidArguments {Invalid arguments} permissionDenied {Permission denied} projectOutputLimit {Workspace output limit reached} scopeOutputLimit {Task output limit reached} failed {Failed} unsettled {Result unconfirmed} stopped {Stopped} other {Completed}}",
   },
   "chat.activity.stillRunning": { "zh-CN": "仍在运行", en: "Still running" },
   "chat.activity.turnFailed": { "zh-CN": "回合失败", en: "Turn failed" },
+  "chat.activity.outputRecovery": {
+    "zh-CN": "结束本轮后，工作区会在所有任务空闲时自动恢复。",
+    en: "End this turn. The workspace will recover automatically once all work has settled.",
+  },
   "chat.activity.rawRecord": { "zh-CN": "查看工具原始记录", en: "View raw tool record" },
   "chat.activity.openFile": { "zh-CN": "打开 {path}", en: "Open {path}" },
   "chat.command.exitCode": { "zh-CN": "退出码 {code}", en: "exit code {code}" },

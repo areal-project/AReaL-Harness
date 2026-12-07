@@ -1310,12 +1310,12 @@ impl Invocation<'_> {
         input: &Value,
         output_limit: usize,
     ) -> rt::Result<Value> {
-        let client = &self
+        let runtime = self
             .engine
             .runtime
             .as_ref()
-            .expect("command requires Runtime")
-            .client;
+            .expect("command requires Runtime");
+        let client = &runtime.client;
         let scope: rt::ScopeInfo = client
             .call("scope.get", json!({"scopeId":scope_id}))
             .await?;
@@ -1332,7 +1332,7 @@ impl Invocation<'_> {
                 limits: rt::LimitRequest {
                     wall_time_ms: Some(timeout_ms.min(scope.limits.wall_time_ms)),
                     output_bytes: Some(
-                        ((output_limit + MAX_RESULT) as u64).min(scope.limits.output_bytes),
+                        runtime.process_output_limit((output_limit + MAX_RESULT) as u64, &scope),
                     ),
                     max_processes: None,
                 },

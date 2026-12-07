@@ -257,7 +257,7 @@ async fn command_run(
         .timeout_secs
         .saturating_mul(1000)
         .min(parent_info.limits.wall_time_ms);
-    let output_limit = (OUTPUT_LIMIT as u64).min(parent_info.limits.output_bytes);
+    let output_limit = runtime.process_output_limit(OUTPUT_LIMIT as u64, &parent_info);
     let mut permissions = engine.active_permissions(cell).await?;
     if hook.read_only {
         // Build the capability explicitly rather than inheriting broad launcher

@@ -660,6 +660,23 @@ impl Supervisor {
         result
     }
 
+    fn output_exhaustion(&self, state: &Registry, ancestors: &[String]) -> Option<Error> {
+        // 祖先列表以根结尾；多个预算同时耗尽时报告影响范围最大的一个。
+        let scope = ancestors
+            .iter()
+            .rev()
+            .map(|id| &state.scopes[id].info)
+            .find(|scope| scope.output_bytes >= scope.limits.output_bytes)?;
+        let root = scope.scope_id == self.root;
+        let mut error = exhausted("ancestor cumulative output budget exhausted");
+        error.details = Some(json!({
+            "reason": if root { "RUNTIME_CUMULATIVE_OUTPUT_EXHAUSTED" } else { "SCOPE_CUMULATIVE_OUTPUT_EXHAUSTED" },
+            "rootExhausted":root, "resource":"outputBytes", "used":scope.output_bytes,
+            "limit":scope.limits.output_bytes, "runtimeEpoch":self.epoch
+        }));
+        Some(error)
+    }
+
     fn register_process(
         self: &Arc<Self>,
         state: &mut Registry,
@@ -830,10 +847,10 @@ impl Supervisor {
         for ancestor in &ancestors {
             let scope = &state.scopes[ancestor];
             ensure_active(scope)?;
-            if charge_output && scope.info.output_bytes >= scope.info.limits.output_bytes {
-                return Err(exhausted("ancestor cumulative output budget exhausted"));
-            }
             at_capacity |= scope.executing >= scope.info.limits.max_processes;
+        }
+        if charge_output && let Some(error) = self.output_exhaustion(state, &ancestors) {
+            return Err(error);
         }
         if limits.max_processes == 0 || limits.output_bytes == 0 {
             return Err(exhausted("process budget is zero"));
@@ -927,12 +944,9 @@ impl Supervisor {
                 } else if Instant::now() >= deadline {
                     Err(exhausted("process admission deadline exceeded"))
                 } else if process.charge_output
-                    && process.ancestors.iter().any(|id| {
-                        let scope = &state.scopes[id].info;
-                        scope.output_bytes >= scope.limits.output_bytes
-                    })
+                    && let Some(error) = self.output_exhaustion(&state, &process.ancestors)
                 {
-                    Err(exhausted("ancestor cumulative output budget exhausted"))
+                    Err(error)
                 } else if process.executing {
                     let scope = process.info.scope_id.clone();
                     let file_operation = process.file_operation.clone();

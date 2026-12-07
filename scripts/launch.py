@@ -13,6 +13,8 @@ import time
 import threading
 from pathlib import Path
 
+DEFAULT_RUNTIME_OUTPUT_BYTES = 128 * 1024 * 1024
+
 CORE_OPTIONS = (
     "permissions",
     "config",
@@ -527,10 +529,11 @@ def main():
                     str(max(args.command_timeout_ms, args.desktop_process_timeout_ms or 0)),
                     "--output-bytes",
                     str(args.command_output_bytes),
-                    *(
-                        ["--cumulative-output-bytes", str(args.runtime_output_bytes)]
+                    "--cumulative-output-bytes",
+                    str(
+                        args.runtime_output_bytes
                         if args.runtime_output_bytes is not None
-                        else []
+                        else max(DEFAULT_RUNTIME_OUTPUT_BYTES, args.command_output_bytes)
                     ),
                     "--max-processes",
                     str(args.runtime_max_processes),

@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
+pub const DEFAULT_RUNTIME_OUTPUT_BYTES: u64 = 128 * 1024 * 1024;
+
+pub fn effective_runtime_output_bytes(command: u64, cumulative: Option<u64>) -> u64 {
+    cumulative.unwrap_or_else(|| command.max(DEFAULT_RUNTIME_OUTPUT_BYTES))
+}
+
 /// 所有本地入口共用启动参数；客户端外观不属于服务配置。
 #[derive(Clone, Default, clap::Args, Serialize, Deserialize)]
 #[group(multiple = true)]
@@ -451,7 +457,7 @@ impl LaunchSpec {
                 "maxProcesses":args.runtime_max_processes.unwrap_or(4),
                 "maxScopes":args.runtime_max_scopes.unwrap_or(256),
                 "maxOperations":args.runtime_max_operations.unwrap_or(4096),
-                "cumulativeOutput":args.runtime_output_bytes.unwrap_or(args.command_output_bytes.unwrap_or(8*1024*1024)),"toolchain":resolved.workgroup_toolchain}),
+                "cumulativeOutput":effective_runtime_output_bytes(args.command_output_bytes.unwrap_or(8*1024*1024), args.runtime_output_bytes),"toolchain":resolved.workgroup_toolchain}),
             ),
             ("deployment", json!(files)),
             ("binaries", json!(binaries)),
@@ -569,6 +575,44 @@ mod tests {
         for invalid in ["0", "-1", "4294967296"] {
             assert!(Cli::try_parse_from(["areal", "--runtime-max-processes", invalid]).is_err());
         }
+    }
+
+    #[test]
+    fn persisted_default_uses_current_cumulative_output_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = LaunchContext {
+            cwd: dir.path().join("workspace"),
+            home: dir.path().join("service"),
+            homedir: Some(dir.path().into()),
+            environment: Default::default(),
+        };
+        std::fs::create_dir(&context.cwd).unwrap();
+        for name in [
+            "areal",
+            "areal-runtime",
+            "areal-runtime-fs",
+            "areal-runtime-reaper",
+        ] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        let persisted = serde_json::to_value(LocalArgs::default()).unwrap();
+        let args: LocalArgs = serde_json::from_value(persisted).unwrap();
+        let spec =
+            |args: &LocalArgs| LaunchSpec::in_context(args, dir.path().into(), &context).unwrap();
+        let cold = spec(&args);
+        assert_eq!(cold.args.runtime_output_bytes, None);
+        let explicit = |limit| {
+            spec(&LocalArgs {
+                runtime_output_bytes: Some(limit),
+                ..args.clone()
+            })
+        };
+        assert_eq!(cold.fingerprint, explicit(128 << 20).fingerprint);
+        assert_ne!(
+            cold.components["runtime"],
+            explicit(8 << 20).components["runtime"]
+        );
+        assert_eq!(effective_runtime_output_bytes(256 << 20, None), 256 << 20);
     }
 
     #[test]

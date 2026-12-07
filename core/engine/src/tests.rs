@@ -1,6 +1,47 @@
 use super::*;
 mod upload_quota;
 
+#[cfg(all(unix, feature = "native-tests"))]
+pub(crate) async fn runtime_process(
+    repo: &Path,
+    root: &Path,
+    extra: &[&str],
+) -> (tokio::process::Child, Arc<areal_runtime_client::Client>) {
+    use std::process::Stdio;
+    let bin = std::path::PathBuf::from(
+        std::env::var_os("AREAL_TEST_BIN_DIR").expect("verified Runtime bundle"),
+    );
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = tokio::process::Command::new("/usr/bin/python3");
+        command.args(["-I","-S","-c","import subprocess,sys; r=subprocess.run(sys.argv[1:]).returncode; sys.exit(r if r>=0 else 128-r)"]).arg(bin.join("areal-runtime"));
+        command
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut command = tokio::process::Command::new(bin.join("areal-runtime"));
+    let mut child = command
+        .arg("--workspace")
+        .arg(repo)
+        .args(["--sandbox-profile", "full-access"])
+        .args(extra)
+        .current_dir(repo)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let client = areal_runtime_client::Client::connect(
+        child.stdout.take().unwrap(),
+        child.stdin.take().unwrap(),
+    )
+    .await
+    .unwrap();
+    (child, client)
+}
+
 #[tokio::test]
 async fn fork_settled_failure_and_interruption_preserve_status() {
     let dir = tempfile::tempdir().unwrap();

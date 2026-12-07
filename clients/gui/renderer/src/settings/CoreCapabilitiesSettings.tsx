@@ -2,19 +2,114 @@ import { Badge, EmptyState } from "@areal/ui";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { projectUserState } from "../state/userStates.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActionButton } from "../components/ui/action-button.js";
 import { SettingsDialog } from "./common.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 
-import type { Data } from "../services.js";
+import { modelRecord, type Action, type Data, type ManagementResponseMap } from "../services.js";
+
+const metrics = ["outputBytes", "operations", "scopes"] as const;
+
+export function runtimeUsage(
+  runtime: ManagementResponseMap["server"]["runtime"],
+  expectedEpoch?: string,
+) {
+  if (
+    !runtime ||
+    typeof runtime.runtimeEpoch !== "string" ||
+    !runtime.runtimeEpoch ||
+    runtime.state === "unavailable" ||
+    (expectedEpoch && runtime.runtimeEpoch !== expectedEpoch)
+  )
+    return null;
+  const rows = [];
+  for (const metric of metrics) {
+    const count = runtime[metric];
+    if (
+      !modelRecord(count) ||
+      typeof count.used !== "number" ||
+      !Number.isSafeInteger(count.used) ||
+      count.used < 0 ||
+      typeof count.limit !== "number" ||
+      !Number.isSafeInteger(count.limit) ||
+      count.limit <= 0
+    )
+      return null;
+    rows.push({ metric, used: count.used, limit: count.limit });
+  }
+  return { epoch: runtime.runtimeEpoch, rows };
+}
+
+function RuntimeUsage({
+  action,
+  projectId,
+  epoch,
+}: {
+  action: Action;
+  projectId: string;
+  epoch?: string;
+}) {
+  const { t, locale } = useI18n();
+  const [sample, setSample] = useState<{
+    usage: NonNullable<ReturnType<typeof runtimeUsage>>;
+    readAt: Date;
+  } | null>();
+  useEffect(() => {
+    let current = true;
+    void action("manage", { operation: "server", projectId }).then(
+      (result) => {
+        if (!current) return;
+        const usage = runtimeUsage(result.runtime, epoch);
+        setSample(usage ? { usage, readAt: new Date() } : null);
+      },
+      () => {
+        if (current) setSample(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [action, projectId, epoch]);
+  if (!sample)
+    return (
+      <SettingsRow
+        label={t("settings.capacity.title")}
+        control={t(sample === undefined ? "common.loading" : "settings.capacity.unavailable")}
+      />
+    );
+  return (
+    <>
+      <SettingsRow
+        label={t("settings.capacity.readAt")}
+        control={sample.readAt.toLocaleTimeString(locale)}
+      />
+      <SettingsRow
+        label={t("settings.coreCapabilitiesSettings.runtimeInstance")}
+        control={null}
+        description={<span className="break-all">{sample.usage.epoch}</span>}
+      />
+      {sample.usage.rows.map(({ metric, used, limit }) => (
+        <SettingsRow
+          key={metric}
+          label={t(`settings.capacity.${metric}`)}
+          control={`${used.toLocaleString(locale)} / ${limit.toLocaleString(locale)}`}
+        />
+      ))}
+    </>
+  );
+}
 
 /** Read-only deployment projection; viewing it never connects or starts Core. */
 export function CoreCapabilitiesSettings({
   projects,
+  selectedProjectId,
+  action,
   connected,
 }: {
   projects: Data[];
+  selectedProjectId?: string;
+  action: Action;
   connected: boolean;
 }) {
   const { t } = useI18n();
@@ -54,8 +149,9 @@ export function CoreCapabilitiesSettings({
               const core = project.core,
                 available = connected && projectUserState(project).canAct;
               const error = project.error || project.state?.error;
+              const selected = project.id === selectedProjectId;
               const hasDiagnostics = Boolean(
-                core?.binary || core?.apiVersion || core?.runtimeEpoch,
+                selected || core?.binary || core?.apiVersion || core?.runtimeEpoch,
               );
               return (
                 <SettingsGroupCard key={project.id}>
@@ -168,7 +264,25 @@ export function CoreCapabilitiesSettings({
                             control={<span>{core.apiVersion}</span>}
                           />
                         )}
-                        {core?.runtimeEpoch && (
+                        {selected &&
+                          (available ? (
+                            <RuntimeUsage
+                              key={JSON.stringify([
+                                project.id,
+                                core?.runtimeEpoch,
+                                core?.connectionGeneration,
+                              ])}
+                              action={action}
+                              projectId={project.id}
+                              epoch={core?.runtimeEpoch}
+                            />
+                          ) : (
+                            <SettingsRow
+                              label={t("settings.capacity.title")}
+                              control={t("settings.capacity.unavailable")}
+                            />
+                          ))}
+                        {!selected && core?.runtimeEpoch && (
                           <SettingsRow
                             control={null}
                             label={t("settings.coreCapabilitiesSettings.runtimeInstance")}

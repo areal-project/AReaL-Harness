@@ -317,6 +317,8 @@ struct State {
 }
 struct Cell {
     browser_permits: Mutex<HashSet<String>>,
+    // 一个 Engine 只绑定一个 Runtime epoch，按会话记住已送达指标，跨轮和历史压缩仍有效。
+    announced_runtime_metrics: std::sync::Mutex<[bool; 3]>,
     hooks: plugin_hooks::Session,
     inherited_registry: Option<tools::Registry>,
     exclusive_writer: bool,
@@ -384,6 +386,7 @@ impl Cell {
                 .unwrap_or_else(|| Path::new(""))
                 .join(format!("agent-{}", thread.id)),
             browser_permits: Mutex::new(HashSet::new()),
+            announced_runtime_metrics: Default::default(),
             hooks: plugin_hooks::Session::new(&thread),
             inherited_registry: thread
                 .parent_thread_id
@@ -437,6 +440,7 @@ pub struct Engine {
     permissions: permissions::Permissions,
     default_models: std::sync::RwLock<default_model::DefaultModels>,
     configuration_status: std::sync::RwLock<Value>,
+    runtime_budget_sample: std::sync::RwLock<Option<generation::RuntimeBudgetSample>>,
     goals: goals::Goals,
     task_modes: task_mode::Tasks,
     threads: RwLock<catalog::ThreadCatalog>,
@@ -859,6 +863,7 @@ impl Engine {
             permissions,
             default_models: Default::default(),
             configuration_status: Default::default(),
+            runtime_budget_sample: Default::default(),
             goals,
             task_modes,
             desktop,

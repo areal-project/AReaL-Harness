@@ -6,6 +6,37 @@ const ROUND_WARNING_WINDOW: usize = 8;
 const ROUND_LIMIT: &str = "The model round limit for this Turn is ";
 const NO_ROUND_LIMIT: &str = "This Turn has no model round limit. Earlier round limits and final-round notices do not apply.";
 
+const BUDGET_METRICS: [&str; 3] = ["outputBytes", "operations", "scopes"];
+
+pub(super) struct RuntimeBudgetSample {
+    epoch: String,
+    metrics: [Option<(u64, u64)>; 3],
+}
+
+impl RuntimeBudgetSample {
+    pub(super) fn from_status(status: &Value, expected_epoch: &str) -> Option<Self> {
+        (status["runtimeEpoch"].as_str() == Some(expected_epoch)).then(|| Self {
+            epoch: expected_epoch.to_owned(),
+            metrics: BUDGET_METRICS.map(|name| {
+                status[name]["used"]
+                    .as_u64()
+                    .zip(status[name]["limit"].as_u64())
+            }),
+        })
+    }
+
+    fn warnings(&self, announced: [bool; 3]) -> impl Iterator<Item = (usize, String)> + '_ {
+        self.metrics.iter().zip(BUDGET_METRICS).enumerate().filter_map(move |(index, (metric, name))| {
+            let (used, limit) = (*metric)?;
+            if announced[index] || limit == 0 || u128::from(used) * 5 < u128::from(limit) * 4 {
+                return None;
+            }
+            let warning = format!("Project runtime {} reached at least 80% of its {name} budget. Save verified progress and prepare to finish this turn before capacity runs out.", self.epoch);
+            Some((index, warning))
+        })
+    }
+}
+
 fn latest_runtime_status(history: &[Message], matches: impl Fn(&str) -> bool) -> Option<&str> {
     history.iter().rev().find_map(|message| {
         if message.role == "areal_context"
@@ -542,6 +573,14 @@ impl Engine {
             let conversation_reference = self
                 .conversation_reference_reminder(&reference_thread)
                 .await?;
+            let announced = *cell.announced_runtime_metrics.lock().unwrap();
+            let budget_warnings: Vec<_> = self
+                .runtime_budget_sample
+                .read()
+                .unwrap()
+                .iter()
+                .flat_map(|sample| sample.warnings(announced))
+                .collect();
             let (
                 messages,
                 live_context,
@@ -576,6 +615,11 @@ impl Engine {
                 let history_tokens = context::estimate_tokens(&messages);
                 // 已发送提示仍与其输出一起保留；未接受的新提示不能先挡住已结算尾轮的压缩边界。
                 let mut live_context = Vec::new();
+                for (_, warning) in &budget_warnings {
+                    if latest_runtime_status(&messages, |s| s == warning).is_none() {
+                        live_context.push(Message::text("system", warning));
+                    }
+                }
                 if let Some(reference) = &conversation_reference {
                     live_context.push(Message::text("system", reference.clone()));
                 }
@@ -857,6 +901,10 @@ impl Engine {
                     emit_item(cell, "item/started", &thread_id, &turn_id, &context);
                     emit_item(cell, "item/completed", &thread_id, &turn_id, &context);
                 }
+            }
+            // 仅在请求通过预检、上下文写入后消费提示。
+            for (index, _) in budget_warnings {
+                cell.announced_runtime_metrics.lock().unwrap()[index] = true;
             }
             preflight_compactions = 0;
             // 本地重建未发送请求时不消费一次性恢复提示，也不增加求解轮数。
@@ -2259,6 +2307,27 @@ async fn complete_reasoning(
 #[cfg(test)]
 mod round_budget_tests {
     use super::*;
+
+    #[test]
+    fn cumulative_output_warnings_check_each_metric_and_reject_stale_samples() {
+        let mut status = json!({"runtimeEpoch":"a"});
+        for metric in BUDGET_METRICS {
+            status[metric] = json!({"used":79,"limit":100});
+        }
+        for metric in BUDGET_METRICS {
+            status[metric]["used"] = json!(80);
+            let sample = RuntimeBudgetSample::from_status(&status, "a").unwrap();
+            let warnings: Vec<_> = sample.warnings([false; 3]).collect();
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0].1.contains(metric));
+            let mut announced = [false; 3];
+            announced[warnings[0].0] = true;
+            assert_eq!(sample.warnings(announced).count(), 0);
+            assert!(RuntimeBudgetSample::from_status(&status, "b").is_none());
+            status[metric]["used"] = json!(79);
+        }
+        assert!(RuntimeBudgetSample::from_status(&Value::Null, "a").is_none());
+    }
 
     #[test]
     fn quoted_headers_in_goals_and_child_results_do_not_reannounce_unchanged_snapshots() {

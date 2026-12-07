@@ -601,9 +601,21 @@ function isApprovalDenied(item: Data): boolean {
 }
 
 /** 未进入实际执行就被参数校验或权限策略拦截的失败，不能展示为“已运行”。 */
-function preExecutionFailureKind(item: Data): "invalidArguments" | "permissionDenied" | undefined {
+function preExecutionFailureKind(item: Data) {
   if (item.success !== false && item.status !== "failed") return undefined;
   const err = toolError(item);
+  if (err?.code === "RESOURCE_EXHAUSTED") {
+    if (
+      err.details?.reason === "RUNTIME_CUMULATIVE_OUTPUT_EXHAUSTED" &&
+      err.details.rootExhausted === true
+    )
+      return "projectOutputLimit";
+    if (
+      err.details?.reason === "SCOPE_CUMULATIVE_OUTPUT_EXHAUSTED" &&
+      err.details.rootExhausted === false
+    )
+      return "scopeOutputLimit";
+  }
   if (err?.code === "INVALID_ARGUMENT") return "invalidArguments";
   if (err?.code === "PERMISSION_DENIED" && err?.message !== "tool approval denied")
     return "permissionDenied";

@@ -271,6 +271,11 @@ impl Engine {
         let runtime = match &self.runtime {
             Some(r) => match r.client.status().await {
                 Ok(v) => {
+                    *self.runtime_budget_sample.write().unwrap() =
+                        crate::generation::RuntimeBudgetSample::from_status(
+                            &v,
+                            &r.client.info().runtime_epoch,
+                        );
                     let scope_id = &r.client.info().root_scope_id;
                     let scope: areal_runtime_protocol::Result<areal_runtime_protocol::ScopeInfo> =
                         r.client
@@ -300,6 +305,7 @@ impl Engine {
                     v
                 }
                 Err(_) => {
+                    *self.runtime_budget_sample.write().unwrap() = None;
                     resources.push(json!({"kind":"runtime","state":"unavailable",
                         "epoch":r.client.info().runtime_epoch}));
                     json!({"state":"unavailable","epoch":r.client.info().runtime_epoch})

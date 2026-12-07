@@ -214,6 +214,55 @@ async fn trust_project_hook(engine: &Arc<Engine>, workspace: &Path, home: &Path,
     })).unwrap()).await.unwrap();
 }
 
+#[cfg(all(unix, feature = "native-tests"))]
+#[tokio::test]
+async fn cumulative_output_does_not_inflate_hook_process_requests() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join("work");
+    std::fs::create_dir(&repo)?;
+    let repo = repo.canonicalize()?;
+    let (mut child, client) = crate::tests::runtime_process(
+        &repo,
+        temp.path(),
+        &[
+            "--output-bytes",
+            "4096",
+            "--cumulative-output-bytes",
+            "134217728",
+        ],
+    )
+    .await;
+    let engine = Engine::open_with_runtime(
+        &temp.path().join("data"),
+        Arc::new(Fixture),
+        Limits::default(),
+        crate::tools::RuntimeConfig {
+            client: client.clone(),
+            workspace: repo.clone(),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        },
+    )?;
+    trust_project_hook(&engine,&repo,&temp.path().join("home"),json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":"cat >/dev/null; printf done > hook-result"}]}]}})).await;
+    let thread = engine.create(repo.display().to_string()).await?;
+    engine
+        .start(&thread.id, vec![Input::text("finish")])
+        .await?;
+    let done = engine.wait(&thread.id).await?;
+    let runs = &done.desktop.unwrap().hook_runs;
+    assert!(
+        runs.iter()
+            .any(|r| r.event == "Stop" && r.outcome == "succeeded"),
+        "{runs:?}"
+    );
+    assert_eq!(std::fs::read(repo.join("hook-result"))?, b"done");
+    engine.shutdown().await;
+    client.shutdown().await?;
+    assert!(child.wait().await?.success());
+    Ok(())
+}
+
 #[cfg(feature = "native-tests")]
 #[tokio::test]
 async fn hard_denied_core_containers_do_not_admit_reviewed_plugin_hooks() -> anyhow::Result<()> {

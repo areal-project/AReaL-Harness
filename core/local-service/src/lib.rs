@@ -14,7 +14,10 @@ pub use client::{
     is_stop_not_dispatched, list, operation, probe, reconnect, recover_crashed, restart, rpc,
     select, status, status_with_recovery, stop, stop_operation, stop_with_generation,
 };
-pub use spec::{LaunchContext, LaunchSpec, LocalArgs, parse_agent_profile};
+pub use spec::{
+    DEFAULT_RUNTIME_OUTPUT_BYTES, LaunchContext, LaunchSpec, LocalArgs,
+    effective_runtime_output_bytes, parse_agent_profile,
+};
 
 pub fn raw_home() -> anyhow::Result<std::path::PathBuf> {
     // 服务登记可单独隔离；配置位置继续由 core/config 的 home 规则决定。

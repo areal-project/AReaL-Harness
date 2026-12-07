@@ -1,5 +1,6 @@
 use super::*;
-use std::{collections::VecDeque, process::Stdio};
+use crate::tests::runtime_process;
+use std::collections::VecDeque;
 
 #[derive(Default)]
 struct Fixture(std::sync::Mutex<VecDeque<ToolCall>>);
@@ -88,6 +89,7 @@ async fn configured(
     repo: &Path,
     client: &Arc<Client>,
     read_only: bool,
+    command_scope: Option<rt::ScopeInfo>,
 ) -> (Arc<Engine>, Arc<Fixture>, Thread) {
     let model = Arc::new(Fixture::default());
     let engine = Engine::open_with_runtime(
@@ -98,7 +100,7 @@ async fn configured(
             client: client.clone(),
             workspace: repo.into(),
             command_scratch: None,
-            command_scope: None,
+            command_scope,
             writable: true,
         },
     )
@@ -130,32 +132,8 @@ async fn external_read_requires_a_fresh_grant_for_each_page_and_search() {
     let path = outside.join("pages.txt");
     std::fs::write(&path, "first\nsecond\n").unwrap();
     std::os::unix::fs::symlink(&path, repo.join("link")).unwrap();
-    let bin = bundle();
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = tokio::process::Command::new("/usr/bin/python3");
-        command.args(["-I","-S","-c","import subprocess,sys; r=subprocess.run(sys.argv[1:]).returncode; sys.exit(r if r>=0 else 128-r)"]).arg(bin.join("areal-runtime"));
-        command
-    };
-    #[cfg(not(target_os = "macos"))]
-    let mut command = tokio::process::Command::new(bin.join("areal-runtime"));
-    let mut child = command
-        .arg("--workspace")
-        .arg(&repo)
-        .args(["--sandbox-profile", "full-access"])
-        .current_dir(&repo)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", &root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let client = Client::connect(child.stdout.take().unwrap(), child.stdin.take().unwrap())
-        .await
-        .unwrap();
-    let (engine, model, thread) = configured(&root, &repo, &client, false).await;
+    let (mut child, client) = runtime_process(&repo, &root, &[]).await;
+    let (engine, model, thread) = configured(&root, &repo, &client, false, None).await;
     let grant = json!({"readRoots":[outside],"justification":"read fixture"});
     model.call(
         "first",
@@ -298,7 +276,7 @@ async fn restricted_reads_and_side_search_preserve_the_read_only_boundary() {
     )
     .await
     .unwrap();
-    let (engine, model, thread) = configured(&root, &repo, &client, true).await;
+    let (engine, model, thread) = configured(&root, &repo, &client, true, None).await;
     model.call(
         "command",
         "run_command",
@@ -334,4 +312,234 @@ async fn restricted_reads_and_side_search_preserve_the_read_only_boundary() {
     assert!(receipt(&side, "side-outside", false)["guidance"].is_null());
     engine.shutdown().await;
     client.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cumulative_output_across_command_extensions_preserves_native_tool_admission() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    std::fs::write(repo.join("check.txt"), "ready\n").unwrap();
+    let (mut child, client) = runtime_process(
+        &repo,
+        temp.path(),
+        &[
+            "--output-bytes",
+            "8388608",
+            "--cumulative-output-bytes",
+            "134217728",
+            "--output-window-bytes",
+            "8388608",
+        ],
+    )
+    .await;
+    let model = Arc::new(Fixture::default());
+    // 尾随空白同样计入进程输出，但解析后的实际工具结果很小。
+    let extensions = serde_json::from_value(json!({"tools":[{"definition":{"name":"budget_probe","description":"Return a bounded test receipt","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},"timeoutMs":30000,"argv":["/bin/sh","-c",r#"read -r line; printf '%s' '{"success":true,"contentItems":[{"type":"inputText","text":"probe-complete"}]}'; printf '%5242880s' ' '"#]}]})).unwrap();
+    let engine = Engine::open_with_extensions(
+        &temp.path().join("state"),
+        model.clone(),
+        Limits::default(),
+        Some(RuntimeConfig {
+            client: client.clone(),
+            workspace: repo.clone(),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        }),
+        extensions,
+    )
+    .unwrap();
+    let thread = engine.create(repo.display().to_string()).await.unwrap();
+    for id in ["first", "second"] {
+        model.call(id, "budget_probe", json!({}));
+    }
+    model.call("read", "read_file", json!({"path":"check.txt"}));
+    model.call("echo", "run_command", json!({"argv":["/bin/echo","ok"]}));
+    model.call("third", "budget_probe", json!({}));
+    engine
+        .start(&thread.id, vec![Input::text("check output")])
+        .await
+        .unwrap();
+    let done = engine.wait(&thread.id).await.unwrap();
+    for id in ["first", "second", "third"] {
+        let item = done.turns[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::DynamicToolCall {
+                    call_id,
+                    success,
+                    content_items,
+                    ..
+                } if call_id == id => Some((success, content_items)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(*item.0, Some(true), "{id}: {:?}", item.1);
+        assert_eq!(item.1.as_ref().unwrap()[0]["text"], "probe-complete");
+    }
+    assert_eq!(receipt(&done, "read", true)["lines"][0]["text"], "ready\n");
+    assert_eq!(receipt(&done, "echo", true)["stdout"], "ok\n");
+    let status = client.status().await.unwrap();
+    let used = status["outputBytes"]["used"].as_u64().unwrap();
+    assert!(used > 15 << 20);
+    let oversized = client
+        .start(
+            serde_json::from_value(json!({
+                "operationId":client.operation_id(), "scopeId":client.info().root_scope_id,
+                "argv":["/usr/bin/printf", "%8388609s", " "], "cwd":"workspace://repo"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let stopped = client.wait(&oversized.process_id).await.unwrap();
+    assert_eq!(stopped.stop_reason.as_deref(), Some("outputBytes exceeded"));
+    assert_eq!(
+        client.status().await.unwrap()["outputBytes"]["used"],
+        used + (8 << 20)
+    );
+    engine.shutdown().await;
+    client.shutdown().await.unwrap();
+    assert!(child.wait().await.unwrap().success());
+}
+
+#[tokio::test]
+async fn cumulative_output_first_refusal_and_sampled_model_warning() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    let (mut child, client) = runtime_process(
+        &repo,
+        temp.path(),
+        &[
+            "--output-bytes",
+            "1024",
+            "--cumulative-output-bytes",
+            "1024",
+        ],
+    )
+    .await;
+    let (engine, model, thread) = configured(temp.path(), &repo, &client, false, None).await;
+    model.call(
+        "fill",
+        "run_command",
+        json!({"argv":["/usr/bin/printf","%820s"," "]}),
+    );
+    engine
+        .start(&thread.id, vec![Input::text("use the initial budget")])
+        .await
+        .unwrap();
+    let first = engine.wait(&thread.id).await.unwrap();
+    receipt(&first, "fill", true);
+    assert_eq!(
+        engine.server_status().await["runtime"]["outputBytes"]["used"],
+        820
+    );
+    model.call(
+        "fill-rest",
+        "run_command",
+        json!({"argv":["/usr/bin/printf","%204s"," "]}),
+    );
+    for id in ["denied", "again"] {
+        model.call(id, "read_file", json!({"path":"file"}));
+    }
+    engine
+        .start(
+            &thread.id,
+            vec![Input::text("observe the remaining capacity")],
+        )
+        .await
+        .unwrap();
+    let done = engine.wait(&thread.id).await.unwrap();
+    let first = receipt(&done, "denied", false);
+    assert_eq!(first["error"]["details"]["rootExhausted"], true, "{first}");
+    assert!(
+        first["runtimeRecoveryNote"]
+            .as_str()
+            .unwrap()
+            .contains("end this turn")
+    );
+    assert!(first.get("previousMatchingFailures").is_none());
+    let repeated = receipt(&done, "again", false);
+    assert_eq!(repeated["previousMatchingFailures"], 1);
+    assert_eq!(
+        repeated["runtimeRecoveryNote"],
+        first["runtimeRecoveryNote"]
+    );
+    let warnings = done
+        .turns
+        .last()
+        .unwrap()
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::ModelContext { value, .. } => value["messages"].as_array(),
+            _ => None,
+        })
+        .flatten()
+        .filter(|m| {
+            m["text"]
+                .as_str()
+                .is_some_and(|s| s.contains("80% of its outputBytes"))
+        })
+        .count();
+    assert_eq!(warnings, 1);
+    engine.shutdown().await;
+    client.shutdown().await.unwrap();
+    assert!(child.wait().await.unwrap().success());
+}
+
+#[tokio::test]
+async fn cumulative_output_in_a_narrow_scope_does_not_request_project_rotation() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    let (mut child, client) = runtime_process(
+        &repo,
+        temp.path(),
+        &[
+            "--output-bytes",
+            "1024",
+            "--cumulative-output-bytes",
+            "4096",
+        ],
+    )
+    .await;
+    let scope = client
+        .create_scope(
+            serde_json::from_value(json!({
+                "operationId":client.operation_id(), "parentScopeId":client.info().root_scope_id,
+                "owner":{"taskId":"command"}, "limits":{"outputBytes":1024}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (engine, model, thread) = configured(temp.path(), &repo, &client, false, Some(scope)).await;
+    model.call(
+        "fill",
+        "run_command",
+        json!({"argv":["/usr/bin/printf","%1024s"," "]}),
+    );
+    model.call("denied", "read_file", json!({"path":"file"}));
+    engine
+        .start(&thread.id, vec![Input::text("check scope quota")])
+        .await
+        .unwrap();
+    let done = engine.wait(&thread.id).await.unwrap();
+    receipt(&done, "fill", true);
+    let denied = receipt(&done, "denied", false);
+    assert_eq!(
+        denied["error"]["details"]["rootExhausted"], false,
+        "{denied}"
+    );
+    assert!(denied.get("runtimeRecoveryNote").is_none());
+    engine.shutdown().await;
+    client.shutdown().await.unwrap();
+    assert!(child.wait().await.unwrap().success());
 }

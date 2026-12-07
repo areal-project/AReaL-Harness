@@ -334,6 +334,34 @@ describe("activityRuns groups", () => {
       ]),
     ).toBe("读取技能说明");
   });
+  it("distinguishes confirmed workspace exhaustion from a narrower limit or an unknown outcome", () => {
+    const failed = (reason: string, rootExhausted: boolean, outcome = "failed") =>
+      tool("q", "run_command", {
+        status: "failed",
+        success: false,
+        execution: { outcome },
+        contentItems: [
+          {
+            type: "inputText",
+            text: JSON.stringify({
+              error: { code: "RESOURCE_EXHAUSTED", details: { reason, rootExhausted } },
+            }),
+          },
+        ],
+      });
+    expect(toolPresentation(failed("RUNTIME_CUMULATIVE_OUTPUT_EXHAUSTED", true)).failureKind).toBe(
+      "projectOutputLimit",
+    );
+    expect(toolPresentation(failed("SCOPE_CUMULATIVE_OUTPUT_EXHAUSTED", false)).failureKind).toBe(
+      "scopeOutputLimit",
+    );
+    expect(
+      toolPresentation(failed("FILE_OUTPUT_LIMIT_EXCEEDED", false)).failureKind,
+    ).toBeUndefined();
+    expect(
+      toolPresentation(failed("RUNTIME_CUMULATIVE_OUTPUT_EXHAUSTED", true, "unknown")).failureKind,
+    ).toBeUndefined();
+  });
   it("classifies pre-execution INVALID_ARGUMENT and PERMISSION_DENIED failures distinctly", () => {
     const invalidArg = tool("t1", "run_command", {
       status: "failed",

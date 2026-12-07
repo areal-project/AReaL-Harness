@@ -211,6 +211,8 @@ export function WorkbenchSettings({
             onOpen={initialReleased ? onOpen : undefined}
           />
           <CoreCapabilitiesSettings
+            selectedProjectId={project?.id}
+            action={resourceAction}
             projects={snapshot.projects}
             connected={snapshot.connection?.state === "ready"}
           />

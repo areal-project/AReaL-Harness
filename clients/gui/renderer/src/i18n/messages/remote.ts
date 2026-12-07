@@ -1408,6 +1408,12 @@ export const remoteMessages = {
     "zh-CN": "后台接口版本",
     en: "Core API version",
   },
+  "settings.capacity.readAt": { "zh-CN": "用量读取时间", en: "Usage read at" },
+  "settings.capacity.title": { "zh-CN": "运行用量", en: "Runtime usage" },
+  "settings.capacity.unavailable": { "zh-CN": "当前用量不可用", en: "Current usage unavailable" },
+  "settings.capacity.outputBytes": { "zh-CN": "累计输出（字节）", en: "Cumulative output (bytes)" },
+  "settings.capacity.operations": { "zh-CN": "累计操作数", en: "Operations used" },
+  "settings.capacity.scopes": { "zh-CN": "累计执行范围数", en: "Execution scopes used" },
   "settings.coreCapabilitiesSettings.runtimeInstance": {
     "zh-CN": "运行环境",
     en: "Runtime instance",

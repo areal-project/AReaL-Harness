@@ -12,7 +12,8 @@
 | `--file-helper` | Defaults to trusted `areal-runtime-fs` beside the daemon |
 | `--max-processes` | 4 registered commands across descendant Scopes, including startup/cleanup; not internal fork counts |
 | `--wall-time-ms` | 30000 per process, including queuing and startup |
-| `--output-bytes` | 8 MiB cumulative per connection, not refunded on process exit |
+| `--output-bytes` | 8 MiB per process |
+| `--cumulative-output-bytes` | The standalone daemon defaults to `--output-bytes`. Process exit does not refund usage. The local service defaults `--runtime-output-bytes` to `max(128 MiB, command_output_bytes)`. Set it to the single-command limit to retain the previous behavior. |
 | `--output-window-bytes` | 64 KiB/process, maximum 8 MiB, also bounded to 1024 chunks |
 | `--sandbox-profile` | Standalone daemon: native; product launcher: full-access; controlled Linux containers: outer-container-perf |
 
@@ -52,6 +53,8 @@ The product launcher supplies scratch automatically and advertises `verify_comma
 EOF, SIGINT/SIGTERM or explicit close shuts admission and awaits resources. Dropping an RPC waiter does not cancel an operation; revoke/terminate and then wait. Lost backend facts or failed cleanup preserve UNKNOWN and budget occupancy, close new admission and return CLEANUP_FAILED.
 
 Each epoch defaults to retaining at most 256 Scopes and 4096 operations. Closed Scopes and operation deduplication records remain until shutdown; records cannot be deleted to reuse an epoch. At 80% Scope, operation or cumulative output usage, a shared local service's trusted Host confirms Core is idle, atomically fences work admission, waits for the old Core/Runtime to exit cleanly, and starts a new epoch. The Host identity, service lease, history and submission receipts survive; clients rediscover the endpoint and restore observation without replaying execution. Active Turns, Goals, queued input, background tasks, terminals, compaction and unconfirmed resource cleanup defer rotation. Historical UNKNOWN records retain their inspection requirements. A single continuously running task can still exhaust its epoch; exclusive launchers and standalone daemons still require explicit drain/restart. Shared service arguments include `--runtime-max-scopes` (minimum 4, default 256) and `--runtime-max-operations`.
+
+When the shared service samples any of these metrics at or above 80%, Core prompts the model to save progress and finish. For cumulative output admission failures, `details.rootExhausted` distinguishes the project limit from a narrower Scope limit. Only a project-wide failure suggests waiting for idle rotation. The runtime environment details in GUI diagnostics show the sample time, instance and all three counters for the selected project.
 
 Capacity observation and rotation admission have three-second deadlines; Host shutdown can cancel rotation admission, and an unknown outcome never authorizes a replacement. Capacity maintenance does not apply binary, permission or other pending deployment changes. Configuration drift or failed observation preserves the original instance; unconfirmed cleanup never permits a replacement. Helpers coordinate target files and commands coordinate write roots by default. Other Runtimes/host editors do not participate, so external CAS is not guaranteed.
 

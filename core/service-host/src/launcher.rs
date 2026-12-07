@@ -298,6 +298,13 @@ impl Args {
                 .into(),
             "--output-bytes".into(),
             self.command_output_bytes.to_string().into(),
+            "--cumulative-output-bytes".into(),
+            areal_local_service::effective_runtime_output_bytes(
+                self.command_output_bytes,
+                self.runtime_output_bytes,
+            )
+            .to_string()
+            .into(),
             "--max-processes".into(),
             self.runtime_max_processes.to_string().into(),
             "--max-scopes".into(),
@@ -314,9 +321,6 @@ impl Args {
             "--signal-grace-ms".into(),
             RUNTIME_SIGNAL_GRACE_MS.into(),
         ];
-        if let Some(bytes) = self.runtime_output_bytes {
-            out.extend(["--cumulative-output-bytes".into(), bytes.to_string().into()]);
-        }
         for path in &self.task_credential_command {
             out.extend([
                 "--task-credential-command".into(),
@@ -1453,6 +1457,30 @@ mod tests {
         );
         assert_eq!(&tail, b"stopped\n");
         writer.close();
+    }
+
+    #[test]
+    fn runtime_args_separate_process_and_cumulative_output() {
+        let mut args = Args::try_parse_from(["areal launcher", "--workspace", "/tmp"]).unwrap();
+        for (explicit, expected) in [(None, "134217728"), (Some(8388608), "8388608")] {
+            args.runtime_output_bytes = explicit;
+            args.validate().unwrap();
+            let argv = args.runtime_args(
+                Path::new("/workspace"),
+                Path::new("/scratch"),
+                Path::new("/helper"),
+            );
+            for (flag, value) in [
+                ("--cumulative-output-bytes", expected),
+                ("--output-bytes", "8388608"),
+                ("--output-window-bytes", "8388608"),
+            ] {
+                assert!(
+                    argv.windows(2)
+                        .any(|pair| pair[0] == flag && pair[1] == value)
+                );
+            }
+        }
     }
 
     #[test]

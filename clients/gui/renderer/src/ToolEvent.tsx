@@ -588,6 +588,11 @@ export function ToolEvent({
           <ActivityRowChevron open={open} />
         </ActivityRowButton>
       )}
+      {view.failureKind === "projectOutputLimit" && (
+        <p role="status" className="tool-result tool-failed">
+          {t("chat.activity.outputRecovery")}
+        </p>
+      )}
       {imageError && (
         <p role="status" className="tool-result tool-failed">
           {imageError}
