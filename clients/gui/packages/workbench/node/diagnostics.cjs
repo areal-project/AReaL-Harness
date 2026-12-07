@@ -105,6 +105,7 @@ const CODES = new Set([
   "CHUNK_LOAD_FAILED",
   "BOOTSTRAP_FAILED",
   "REMOTE_WORKBENCH_MOUNT_FAILED",
+  "RESIZE_OBSERVER_LOOP",
 ]);
 const RENDERER_SOURCES = new Set([
   "window-error",

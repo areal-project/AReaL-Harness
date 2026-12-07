@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { processItems, toolPresentation } from "./conversationPresentation.js";
 import type { Action, Data } from "./services.js";
 
@@ -12,16 +12,21 @@ export function useWorkspaceChanges(project: Data, thread: Data, action: Action)
   const request = useRef(action);
   request.current = action;
   const turn = thread.turns?.at(-1);
-  const tools = processItems(turn?.items ?? [], turn?.status).filter(
-    (item: Data) => item.type === "dynamicToolCall" && !item.processOwnerId,
-  );
-  const checkpoint = JSON.stringify([
-    turn?.id,
-    turn?.status,
-    tools
-      .filter((item: Data) => !toolPresentation(item).running && !item.processUnsettled)
-      .map((item: Data) => item.id),
-  ]);
+  const turnItems = turn?.items;
+  const turnId = turn?.id;
+  const turnStatus = turn?.status;
+  const checkpoint = useMemo(() => {
+    const tools = processItems(turnItems ?? [], turnStatus).filter(
+      (item: Data) => item.type === "dynamicToolCall" && !item.processOwnerId,
+    );
+    return JSON.stringify([
+      turnId,
+      turnStatus,
+      tools
+        .filter((item: Data) => !toolPresentation(item).running && !item.processUnsettled)
+        .map((item: Data) => item.id),
+    ]);
+  }, [turnId, turnItems, turnStatus]);
   const connected = thread.executionConnected ?? !!project.state?.connected;
   useEffect(() => {
     if (!connected) return;

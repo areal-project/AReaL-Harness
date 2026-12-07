@@ -71,7 +71,13 @@ const ALLOWED_ERROR_CODES = new Set([
   "BOOTSTRAP_FAILED",
   "OFFLINE",
   "REMOTE_WORKBENCH_MOUNT_FAILED",
+  "RESIZE_OBSERVER_LOOP",
 ]);
+
+const RESIZE_OBSERVER_LOOP_RE =
+  /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\.?$/i;
+const RESIZE_OBSERVER_DEDUPE_MS = 5_000;
+let lastResizeObserverLoopAt = 0;
 
 function sanitizeErrorName(value: unknown): string {
   if (typeof value !== "string") return "Error";
@@ -248,6 +254,7 @@ export function getRendererErrorRecords(): readonly RendererErrorRecord[] {
 
 export function clearRendererErrorRecords(): void {
   records.length = 0;
+  lastResizeObserverLoopAt = 0;
 }
 
 export function subscribeRendererErrors(sink: ErrorSink): () => void {
@@ -272,11 +279,28 @@ export function installGlobalRendererErrorCapture(): () => void {
   if (installed || typeof window === "undefined") return () => {};
   installed = true;
   const onError = (event: ErrorEvent) => {
+    const rawMessage = typeof event.message === "string" ? event.message : ""; // raw-error-ok: 仅匹配静态浏览器 ResizeObserver 告警，不渲染也不导出自由文本
+    const isResizeObserverLoop = !event.error && RESIZE_OBSERVER_LOOP_RE.test(rawMessage.trim());
+    if (isResizeObserverLoop) {
+      const now = Date.now();
+      // 同运行期连续布局帧内的 ResizeObserver 良性告警合并节流，防止刷爆黑匣子挤掉真实崩溃。
+      if (now - lastResizeObserverLoopAt < RESIZE_OBSERVER_DEDUPE_MS) return;
+      lastResizeObserverLoopAt = now;
+      recordRendererError({
+        source: "window-error",
+        errorCode: "RESIZE_OBSERVER_LOOP",
+        cause: { name: "Error" },
+      });
+      return;
+    }
+    const syntheticStack = event.filename
+      ? `Error\n    at ${event.filename}:${event.lineno}:${event.colno}`
+      : "";
     recordRendererError({
       source: "window-error",
       cause: event.error ?? {
         name: "Error",
-        stack: event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : "",
+        stack: syntheticStack,
       },
     });
   };

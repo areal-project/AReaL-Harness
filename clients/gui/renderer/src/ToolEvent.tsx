@@ -5,7 +5,7 @@ import { useI18n } from "./i18n/IntlProvider.js";
 // Adapted from ZCode ToolSummaryRow / ToolLayout; Codex reference guides presentation.
 // Core owns all outcomes.
 import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ActivityRow,
   ActivityRowButton,
@@ -44,12 +44,91 @@ function fileName(path: string): string {
 }
 
 const FILE_TOOLS = new Set([
+  "edit_files",
   "fs_create",
   "fs_write",
   "fs_apply_patch",
   "fs_apply_patches",
   "fs_read",
 ]);
+
+const EDIT_FILE_STATUS_LABEL: Record<string, string> = {
+  APPLIED: "已应用",
+  FAILED: "失败",
+  NOT_RUN: "未执行",
+  UNKNOWN: "状态待确认",
+};
+
+function formatEditFilesArgs(args: Data | null): { heading: string; argsText: string } {
+  const files = recordItems(args?.files);
+  const paths = files
+    .map((file) => (typeof file.path === "string" ? file.path.trim() : ""))
+    .filter(Boolean);
+  const heading =
+    paths.length === 1
+      ? paths[0]
+      : paths.length > 1
+        ? `批量文件编辑（${paths.length} 个文件）`
+        : "edit_files";
+  if (!files.length) {
+    return { heading, argsText: JSON.stringify(args, null, 2) };
+  }
+  const sections = files.map((file, index) => {
+    const path =
+      typeof file.path === "string" && file.path.trim() ? file.path : `文件 #${index + 1}`;
+    if (typeof file.text === "string") {
+      return `=== ${path}（新建）===\n${file.text}`;
+    }
+    const patches = recordItems(file.patches);
+    if (patches.length > 0) {
+      const body = patches
+        .map((patch, patchIndex) => {
+          const oldText = typeof patch.oldText === "string" ? patch.oldText : "";
+          const newText = typeof patch.newText === "string" ? patch.newText : "";
+          return `[补丁 ${patchIndex + 1}]\n--- 原文 ---\n${oldText}\n+++ 新文 +++\n${newText}`;
+        })
+        .join("\n\n");
+      return `=== ${path}（${patches.length} 处补丁）===\n${body}`;
+    }
+    return `=== ${path} ===\n${JSON.stringify(file, null, 2)}`;
+  });
+  return { heading, argsText: sections.join("\n\n") };
+}
+
+function formatEditFilesResult(rawResult: string, running: boolean): string {
+  if (!rawResult) return running ? "等待工具输出…" : "无文本输出";
+  try {
+    const parsed = JSON.parse(rawResult);
+    if (!parsed || typeof parsed !== "object") return rawResult;
+    const lines: string[] = [];
+    if (parsed.error && typeof parsed.error === "object") {
+      const code = typeof parsed.error.code === "string" ? parsed.error.code : "ERROR";
+      // raw-error-ok: 仅用于展开后的工具原始记录面板，替代原样输出转义 JSON 回执
+      const message = typeof parsed.error.message === "string" ? parsed.error.message : "";
+      lines.push(message ? `${code}: ${message}` : code);
+    }
+    const files = recordItems(parsed.files);
+    for (const file of files) {
+      const path = typeof file.path === "string" && file.path ? file.path : `#${file.index ?? "?"}`;
+      const status =
+        typeof file.status === "string"
+          ? (EDIT_FILE_STATUS_LABEL[file.status] ?? file.status)
+          : "未知";
+      const err = file.receipt?.data?.error;
+      // raw-error-ok: 仅用于展开后的工具原始记录面板，呈现逐文件原始失败回执
+      const errDetail = err && typeof err === "object" ? err.message : undefined;
+      const reason =
+        err && typeof err === "object"
+          ? [err.code, errDetail].filter((v) => typeof v === "string" && v).join(": ")
+          : "";
+      lines.push(reason ? `${status} · ${path}（${reason}）` : `${status} · ${path}`);
+    }
+    if (lines.length > 0) return lines.join("\n");
+  } catch {
+    // 非 JSON 回执保持原始文本展示。
+  }
+  return rawResult;
+}
 
 /** 文件类工具展开时展示可读代码与摘要回执，避免直接把转义 JSON 和内部字段摊给用户。 */
 function formatFileToolRecord(
@@ -58,6 +137,13 @@ function formatFileToolRecord(
 ): { heading: string; argsText: string; resultText: string } | null {
   if (!FILE_TOOLS.has(item.tool)) return null;
   const args = item.arguments && typeof item.arguments === "object" ? item.arguments : null;
+  const rawResult = recordItems(item.contentItems)
+    .map((c: Data) => c.text ?? "")
+    .join("\n");
+  if (item.tool === "edit_files") {
+    const { heading, argsText } = formatEditFilesArgs(args);
+    return { heading, argsText, resultText: formatEditFilesResult(rawResult, running) };
+  }
   const rawPath = typeof args?.path === "string" ? args.path : "";
   const heading = rawPath || item.tool;
 
@@ -77,9 +163,6 @@ function formatFileToolRecord(
     argsText = JSON.stringify(item.arguments, null, 2);
   }
 
-  const rawResult = recordItems(item.contentItems)
-    .map((c: Data) => c.text ?? "")
-    .join("\n");
   let resultText = rawResult || (running ? "等待工具输出…" : "无文本输出");
   if (rawResult) {
     try {
@@ -233,10 +316,13 @@ export function ToolEvent({
   const isCommand = ["run_command", "verify_command", "read_process", "terminate_process"].includes(
     item.tool,
   );
-  const file =
-    onFile && !view.failed && !view.running
-      ? verifiedFileReceipts([item]).values().next().value
-      : undefined;
+  const file = useMemo(
+    () =>
+      onFile && !view.failed && !view.running
+        ? verifiedFileReceipts([item]).values().next().value
+        : undefined,
+    [onFile, view.failed, view.running, item],
+  );
   const readOnly = item.tool === "fs_read";
   useEffect(() => {
     setReview(undefined);

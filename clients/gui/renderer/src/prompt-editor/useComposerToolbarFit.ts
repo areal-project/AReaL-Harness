@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { observeResize } from "@areal/ui/observe-resize";
 
 /** 仅拥有 DOM 布局投影；权限、Plan 和 CUA 业务状态仍由原有 hooks 管理。 */
 function fitComposerToolbar(root: HTMLElement) {
@@ -74,30 +75,58 @@ export function useComposerToolbarFit() {
       try {
         fitComposerToolbar(probe);
         for (const key of ["composerModelIcon", "composerProviderCompact"]) {
-          if (probe.dataset[key]) root.dataset[key] = probe.dataset[key];
-          else delete root.dataset[key];
+          const next = probe.dataset[key];
+          if (next) {
+            if (root.dataset[key] !== next) root.dataset[key] = next;
+          } else if (key in root.dataset) {
+            delete root.dataset[key];
+          }
         }
         const modelMaxWidth = probe.style.getPropertyValue("--composer-model-max-width");
-        if (modelMaxWidth) root.style.setProperty("--composer-model-max-width", modelMaxWidth);
-        else root.style.removeProperty("--composer-model-max-width");
+        const prevMaxWidth = root.style.getPropertyValue("--composer-model-max-width");
+        if (modelMaxWidth) {
+          if (prevMaxWidth !== modelMaxWidth)
+            root.style.setProperty("--composer-model-max-width", modelMaxWidth);
+        } else if (prevMaxWidth) {
+          root.style.removeProperty("--composer-model-max-width");
+        }
         const live = root.querySelectorAll<HTMLElement>("[data-composer-collapse-priority]");
         const measured = probe.querySelectorAll<HTMLElement>("[data-composer-collapse-priority]");
         live.forEach((control, index) => {
-          if (measured[index]?.dataset.composerCompact) control.dataset.composerCompact = "true";
-          else delete control.dataset.composerCompact;
+          const nextCompact = measured[index]?.dataset.composerCompact;
+          if (nextCompact) {
+            if (control.dataset.composerCompact !== "true")
+              control.dataset.composerCompact = "true";
+          } else if ("composerCompact" in control.dataset) {
+            delete control.dataset.composerCompact;
+          }
         });
       } finally {
         probe.remove();
       }
     };
-    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    let resizeFrame: number | null = null;
+    const scheduleUpdate = () => {
+      // 将 ResizeObserver 回调合并到绘制帧，避免在尺寸交付期间同步修改被观测子节点触发 ResizeObserver loop。
+      if (resizeFrame !== null) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = null;
+        update();
+      });
+    };
+    let stopResize: (() => void) | null = null;
     const observe = () => {
-      resize?.disconnect();
-      resize?.observe(root);
-      for (const element of root.querySelectorAll<HTMLElement>(
-        "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions]",
-      ))
-        resize?.observe(element);
+      stopResize?.();
+      stopResize = null;
+      if (typeof ResizeObserver !== "undefined") {
+        const targets: HTMLElement[] = [
+          root,
+          ...root.querySelectorAll<HTMLElement>(
+            "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions]",
+          ),
+        ];
+        stopResize = observeResize(targets, scheduleUpdate);
+      }
       update();
     };
     // 不观察布局属性自身，防止写 data-composer-compact 引起递归测量。
@@ -105,7 +134,8 @@ export function useComposerToolbarFit() {
     mutations.observe(root, { childList: true, subtree: true, characterData: true });
     observe();
     return () => {
-      resize?.disconnect();
+      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
+      stopResize?.();
       mutations.disconnect();
     };
   }, []);

@@ -248,9 +248,10 @@ export function activityRunHeading(
   );
   const views = tools.map((item) => ({ item, view: toolPresentation(item) }));
   // 等待审批、用户拒绝或参数/权限拦截均未进入实际执行，不纳入过去式阶段短语，避免误报“已修改文件”或“已运行命令”。
-  const executedItems = views
-    .filter(({ view }) => view.state !== "awaiting" && view.state !== "denied" && !view.failureKind)
-    .map(({ item }) => item);
+  const executedViews = views.filter(
+    ({ view }) => view.state !== "awaiting" && view.state !== "denied" && !view.failureKind,
+  );
+  const executedItems = executedViews.map(({ item }) => item);
   if (executedItems.length === 0) {
     const hasAwaiting = views.some(({ view }) => view.state === "awaiting");
     if (hasAwaiting) {
@@ -276,28 +277,46 @@ export function activityRunHeading(
     }
     return { label: t("chat.activity.run.generic", { tense: "done" }) };
   }
-  const phrases = activityRunStages({ items: executedItems }).map((stage) => {
+  const phrases: string[] = [];
+  for (const stage of activityRunStages({ items: executedItems })) {
     if (stageRank(stage) === 0) {
+      const editViews = executedViews.filter(({ item }) => activityStage(item) === stage);
       const paths = new Set(
-        views
-          .filter(({ item, view }) => view.state === "completed" && activityStage(item) === stage)
-          .flatMap(({ item, view }) =>
-            item.tool === "edit_files"
-              ? editFileEntries(item.arguments).map((file) => file.path)
-              : [view.detail],
-          )
-          .filter(Boolean),
+        editViews.flatMap(({ item, view }) => appliedEditPaths(item, view)).filter(Boolean),
       );
-      return t("chat.activity.run.edits", { tense: "done", count: paths.size });
+      const hasSucceededOrRunningEdit = editViews.some(
+        ({ view }) => view.state === "completed" || view.running,
+      );
+      // 全部编辑调用均未生效（如 CONFLICT 失败）时绝不输出肯定式“已修改文件”。
+      if (paths.size === 0 && !hasSucceededOrRunningEdit) continue;
+      phrases.push(t("chat.activity.run.edits", { tense: "done", count: paths.size }));
+      continue;
     }
     const runKey = STAGE_RUN_KEY[stage];
-    if (runKey) return t(runKey, { tense: "done" });
-    return toolActionText(
-      executedItems.find((item) => activityStage(item) === stage)!,
-      "done",
-      t,
+    if (runKey) {
+      phrases.push(t(runKey, { tense: "done" }));
+      continue;
+    }
+    phrases.push(
+      toolActionText(
+        executedItems.find((item) => activityStage(item) === stage)!,
+        "done",
+        t,
+      ),
     );
-  });
+  }
+  if (phrases.length === 0) {
+    if (executedViews.some(({ view }) => view.state === "unsettled")) {
+      return { label: t("chat.activity.status", { state: "unsettled" }) };
+    }
+    if (executedViews.some(({ view }) => view.failed)) {
+      return { label: t("chat.activity.status", { state: "failed" }) };
+    }
+    if (executedViews.some(({ view }) => view.state === "stopped")) {
+      return { label: t("chat.activity.status", { state: "stopped" }) };
+    }
+    return { label: t("chat.activity.run.generic", { tense: "done" }) };
+  }
   // 英文短语接在逗号后时首字母小写（“Edited 2 files, explored”）；中文不受影响。
   const label = [...new Set(phrases)]
     .map((phrase, index) => (index ? phrase.charAt(0).toLowerCase() + phrase.slice(1) : phrase))
@@ -336,6 +355,24 @@ export function editFileEntries(args: Data | undefined): Data[] {
   return recordItems(args?.files).filter(
     (file) => typeof file.path === "string" && file.path.trim(),
   );
+}
+
+/** 仅统计经回执确认已实际生效的文件路径；部分成功的 edit_files 只计入 status=APPLIED 项。 */
+function appliedEditPaths(item: Data, view: ReturnType<typeof toolPresentation>): string[] {
+  if (item.tool === "edit_files") {
+    const parsed = firstToolJson(item);
+    if (Array.isArray(parsed?.files)) {
+      return recordItems(parsed.files)
+        .filter(
+          (file) => file.status === "APPLIED" && typeof file.path === "string" && file.path.trim(),
+        )
+        .map((file) => file.path);
+    }
+    return view.state === "completed"
+      ? editFileEntries(item.arguments).map((file) => file.path)
+      : [];
+  }
+  return view.state === "completed" && view.detail ? [view.detail] : [];
 }
 
 function missingFileProbe(item: Data, turnStatus?: string): boolean {
@@ -465,11 +502,16 @@ function stripLeadingInlineEnv(segment: string): string {
   return rest;
 }
 
+const MAX_COMMAND_PREVIEW_CACHE = 512;
+const commandPreviewCache = new Map<string, string>();
+
 /**
  * 规范化单行命令预览：剥离外层 bash -c、工作区 cd/source/export/sleep 样板与前导环境变量，
  * 把真正可辨识的核心命令推到行首；完整原始命令始终保留在 detailHint 悬停与展开详情里。
  */
 export function normalizeCommandPreview(raw: string): string {
+  const cached = commandPreviewCache.get(raw);
+  if (cached !== undefined) return cached;
   let text = raw.trim();
   if (!text) return "";
   // 剥离外层 shell -c / -lc 包装（引号包裹或裸参数形式）。
@@ -508,19 +550,47 @@ export function normalizeCommandPreview(raw: string): string {
   }
   core = stripLeadingInlineEnv(core);
   const normalized = core.replace(/\s+/g, " ").trim();
-  return normalized || statusTarget(raw) || raw.trim();
+  const result = normalized || statusTarget(raw) || raw.trim();
+  if (commandPreviewCache.size >= MAX_COMMAND_PREVIEW_CACHE) {
+    const oldest = commandPreviewCache.keys().next().value;
+    if (oldest !== undefined) commandPreviewCache.delete(oldest);
+  }
+  commandPreviewCache.set(raw, result);
+  return result;
+}
+
+const firstToolJsonCache = new WeakMap<
+  Data,
+  { contentItems: unknown; text: unknown; value: Data | undefined }
+>();
+
+/** 缓存首条文本回执的 JSON 解析结果，避免长 Turn 流式更新时每秒重复 JSON.parse 上千次大输出。 */
+function firstToolJson(item: Data): Data | undefined {
+  const [part] = recordItems(item.contentItems);
+  const text =
+    (part?.type === "inputText" || part?.type === "text") && typeof part.text === "string"
+      ? part.text
+      : undefined;
+  const cached = firstToolJsonCache.get(item);
+  if (cached && cached.contentItems === item.contentItems && cached.text === text) {
+    return cached.value;
+  }
+  let value: Data | undefined;
+  if (text !== undefined) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) value = parsed;
+    } catch {
+      value = undefined;
+    }
+  }
+  firstToolJsonCache.set(item, { contentItems: item.contentItems, text, value });
+  return value;
 }
 
 function toolError(item: Data): Data | undefined {
-  const [part] = recordItems(item.contentItems);
-  if ((part?.type !== "inputText" && part?.type !== "text") || typeof part.text !== "string")
-    return undefined;
-  try {
-    const err = JSON.parse(part.text)?.error;
-    return err && typeof err === "object" ? err : undefined;
-  } catch {
-    return undefined;
-  }
+  const err = firstToolJson(item)?.error;
+  return err && typeof err === "object" ? err : undefined;
 }
 
 /** 用户在权限审批卡主动点击拒绝产生的回执（tool approval denied），区别于策略拦截与执行失败。 */
@@ -752,19 +822,45 @@ export function timelineItems(items: Data[]): Data[] {
   return result;
 }
 
+const commandResultCache = new WeakMap<
+  Data,
+  { contentItems: unknown; firstText: unknown; count: number; value: Data }
+>();
+
 /** Parse only public tool results, never provider context. */
 export function commandResult(item: Data): Data {
   if (!["run_command", "verify_command", "read_process", "terminate_process"].includes(item.tool))
     return {};
-  for (const part of recordItems(item.contentItems)) {
+  const parts = recordItems(item.contentItems);
+  const firstText = parts[0]?.text;
+  const cached = commandResultCache.get(item);
+  if (
+    cached &&
+    cached.contentItems === item.contentItems &&
+    cached.firstText === firstText &&
+    cached.count === parts.length
+  ) {
+    return cached.value;
+  }
+  let resolved: Data = {};
+  for (const part of parts) {
     try {
       const value = JSON.parse(part.text);
-      if (value && typeof value === "object" && !Array.isArray(value)) return value;
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        resolved = value;
+        break;
+      }
     } catch {
       /* Non-JSON tool output remains available in details. */
     }
   }
-  return {};
+  commandResultCache.set(item, {
+    contentItems: item.contentItems,
+    firstText,
+    count: parts.length,
+    value: resolved,
+  });
+  return resolved;
 }
 
 const startsProcess = (item: Data) =>
@@ -870,11 +966,29 @@ function projectInlineThinkingItems(items: Data[], turnStatus?: string): Data[] 
   return projected;
 }
 
+const processItemsCache = new WeakMap<
+  Data[],
+  Map<string, { len: number; tail: unknown; tailText: unknown; result: Data[] }>
+>();
+
 /** One-to-one projection of a single turn. Only an unambiguous earlier Core
  * process start can own observations. Preserve raw members and explicit stop /
  * failed-read actions; consumers may hide processOwnerId rows, never delete them.
  */
 export function processItems(items: Data[], turnStatus?: string): Data[] {
+  const statusKey = turnStatus ?? "";
+  const tail = items.at(-1);
+  const tailText = tail?.text;
+  let byStatus = processItemsCache.get(items);
+  const cached = byStatus?.get(statusKey);
+  if (
+    cached &&
+    cached.len === items.length &&
+    cached.tail === tail &&
+    cached.tailText === tailText
+  ) {
+    return cached.result;
+  }
   const results = items.map(commandResult);
   const starts = new Map<string, number[]>();
   items.forEach((item, index) => {
@@ -967,7 +1081,13 @@ export function processItems(items: Data[], turnStatus?: string): Data[] {
           !hasSubsequentOmittedHistory),
     };
   });
-  return projectInlineThinkingItems(processed, turnStatus);
+  const projected = projectInlineThinkingItems(processed, turnStatus);
+  if (!byStatus) {
+    byStatus = new Map();
+    processItemsCache.set(items, byStatus);
+  }
+  byStatus.set(statusKey, { len: items.length, tail, tailText, result: projected });
+  return projected;
 }
 
 /** Compose readable conversation nodes from Core items without changing their identity or order. */
@@ -979,30 +1099,33 @@ export function executionSegments(
 ): Data[] {
   const result: Data[] = [];
   let group: Data | undefined;
-  const projected = processItems(
-    items.map((item) =>
-      item.type === "historyDeferred" && item.originalType === "dynamicToolCall"
-        ? item.historyOmitted
-          ? {
-              id: item.id,
-              type: "dynamicToolCall",
-              historyActivityBreak: item.historyActivityBreak,
-              ...(item.historyFailed === true ? { historyFailed: true } : {}),
-              historyOmitted: true,
-            }
-          : {
-              ...(item.preview ?? {
+  const hasDeferredTools = items.some(
+    (item) => item.type === "historyDeferred" && item.originalType === "dynamicToolCall",
+  );
+  const normalizedItems = hasDeferredTools
+    ? items.map((item) =>
+        item.type === "historyDeferred" && item.originalType === "dynamicToolCall"
+          ? item.historyOmitted
+            ? {
                 id: item.id,
                 type: "dynamicToolCall",
-                tool: "tool",
-                arguments: {},
-              }),
-              deferredHistory: item,
-            }
-        : item,
-    ),
-    turnStatus,
-  );
+                historyActivityBreak: item.historyActivityBreak,
+                ...(item.historyFailed === true ? { historyFailed: true } : {}),
+                historyOmitted: true,
+              }
+            : {
+                ...(item.preview ?? {
+                  id: item.id,
+                  type: "dynamicToolCall",
+                  tool: "tool",
+                  arguments: {},
+                }),
+                deferredHistory: item,
+              }
+          : item,
+      )
+    : items;
+  const projected = processItems(normalizedItems, turnStatus);
   const residentIds = new Set<string>();
   let firstUser: Data | undefined;
   for (const item of projected) {

@@ -6,6 +6,7 @@ import {
   clearRendererErrorRecords,
   extractProductStackFrames,
   getRendererErrorRecords,
+  installGlobalRendererErrorCapture,
   recordRendererError,
 } from "./rendererErrorBuffer.js";
 import {
@@ -414,6 +415,67 @@ describe("Slice 2 Renderer resilience", () => {
       openFeedbackUrl(url);
       expect(openedViaWindow).toEqual([url]);
     } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it("classifies and throttles ResizeObserver loop window errors and parses synthetic filename frames", () => {
+    clearRendererErrorRecords();
+    const listeners = new Map<string, (event: unknown) => void>();
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+        removeEventListener: (type: string) => listeners.delete(type),
+      },
+      configurable: true,
+      writable: true,
+    });
+    let uninstall = () => {};
+    try {
+      uninstall = installGlobalRendererErrorCapture();
+      const onError = listeners.get("error");
+      expect(onError).toBeDefined();
+
+      // 连续触发的 ResizeObserver loop 告警应归类为 RESIZE_OBSERVER_LOOP 并去重，不泄漏原始文本。
+      onError?.({
+        error: null,
+        message: "ResizeObserver loop completed with undelivered notifications.",
+        filename: "",
+        lineno: 0,
+        colno: 0,
+      });
+      onError?.({
+        error: null,
+        message: "ResizeObserver loop completed with undelivered notifications.",
+        filename: "",
+        lineno: 0,
+        colno: 0,
+      });
+      const afterLoop = getRendererErrorRecords();
+      expect(afterLoop).toHaveLength(1);
+      expect(afterLoop[0].errorCode).toBe("RESIZE_OBSERVER_LOOP");
+      expect(JSON.stringify(afterLoop[0])).not.toContain("undelivered notifications");
+
+      // 无 event.error 但带可信产品 filename 时应正确解析出产品栈帧。
+      onError?.({
+        error: null,
+        message: "Script error.",
+        filename: "areal-ui://app/assets/index-abc.js",
+        lineno: 42,
+        colno: 9,
+      });
+      const afterSynthetic = getRendererErrorRecords();
+      expect(afterSynthetic).toHaveLength(2);
+      expect(afterSynthetic[1].frames).toEqual([
+        { file: "assets/index-abc.js", line: 42, column: 9, fn: undefined },
+      ]);
+    } finally {
+      uninstall();
       Object.defineProperty(globalThis, "window", {
         value: originalWindow,
         configurable: true,

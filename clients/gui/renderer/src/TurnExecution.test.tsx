@@ -442,4 +442,51 @@ describe("TurnExecution failures", () => {
     expect(markup).not.toContain("结果待确认");
     expect(markup).not.toContain("仍在运行");
   });
+
+  it("formats edit_files details with readable per-file arguments and receipts", () => {
+    const item = {
+      id: "ef-1",
+      type: "dynamicToolCall",
+      tool: "edit_files",
+      status: "failed",
+      success: false,
+      arguments: {
+        files: [
+          { path: "src/a.ts", patches: [{ oldText: "oldA", newText: "newA" }] },
+          { path: "src/b.ts", text: "export const b = 1;" },
+        ],
+      },
+      contentItems: [
+        {
+          type: "inputText",
+          text: JSON.stringify({
+            allApplied: false,
+            files: [
+              { index: 0, path: "src/a.ts", status: "APPLIED" },
+              {
+                index: 1,
+                path: "src/b.ts",
+                status: "FAILED",
+                receipt: { data: { error: { code: "CONFLICT", message: "file already exists" } } },
+              },
+            ],
+          }),
+        },
+      ],
+    };
+    const key = JSON.stringify(["p1", "t1", "turn-ef", "ef-1", "tool"]);
+    rememberDisclosure(key, true);
+    const markup = renderToStaticMarkup(
+      createElement(ToolEvent, {
+        item,
+        projectId: "p1",
+        threadId: "t1",
+        turnId: "turn-ef",
+      }),
+    );
+    expect(markup).toContain("批量文件编辑（2 个文件）");
+    expect(markup).toContain("=== src/a.ts（1 处补丁）===");
+    expect(markup).toContain("已应用 · src/a.ts");
+    expect(markup).toContain("失败 · src/b.ts（CONFLICT: file already exists）");
+  });
 });

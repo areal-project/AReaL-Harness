@@ -1301,4 +1301,123 @@ describe("inline <think> projection", () => {
       "agentMessage",
     ]);
   });
+
+  it("never reports '已修改文件' when all edit_files/fs_create calls failed with CONFLICT", () => {
+    const failedEditFiles = {
+      id: "e1",
+      type: "dynamicToolCall",
+      tool: "edit_files",
+      status: "failed",
+      success: false,
+      arguments: { files: [{ path: "workspace://scratch/probe.py", text: "x" }] },
+      contentItems: [
+        {
+          type: "inputText",
+          text: JSON.stringify({
+            allApplied: false,
+            files: [
+              {
+                index: 0,
+                path: "workspace://scratch/probe.py",
+                status: "FAILED",
+                receipt: {
+                  data: { error: { code: "CONFLICT", message: "file already exists" } },
+                },
+              },
+            ],
+          }),
+        },
+      ],
+    };
+    const failedCreate = {
+      id: "e2",
+      type: "dynamicToolCall",
+      tool: "fs_create",
+      status: "failed",
+      success: false,
+      arguments: { path: "workspace://scratch/probe.py", text: "x" },
+      contentItems: [
+        {
+          type: "inputText",
+          text: JSON.stringify({
+            error: { code: "CONFLICT", message: "file already exists" },
+          }),
+        },
+      ],
+    };
+    expect(activityRunLabel({ key: "工具", items: [failedEditFiles, failedCreate] }, t)).toBe(
+      "失败",
+    );
+    const enIntl = createIntl({ locale: "en", messages: catalogs.en });
+    const tEn: Translate = (id, values) => enIntl.formatMessage({ id }, values);
+    expect(activityRunLabel({ key: "工具", items: [failedEditFiles, failedCreate] }, tEn)).toBe(
+      "Failed",
+    );
+
+    // 混合了成功的探索与全部失败的编辑时，只显示真实发生的阶段，不伪报“已修改文件”。
+    const explored = {
+      id: "r1",
+      type: "dynamicToolCall",
+      tool: "read_file",
+      status: "completed",
+      success: true,
+      arguments: { path: "README.md" },
+      contentItems: [],
+    };
+    expect(activityRunLabel({ key: "工具", items: [explored, failedEditFiles] }, t)).toBe("已探索");
+
+    // 部分成功的 edit_files 只统计回执为 APPLIED 的文件数。
+    const partialEditFiles = {
+      id: "e3",
+      type: "dynamicToolCall",
+      tool: "edit_files",
+      status: "failed",
+      success: false,
+      arguments: {
+        files: [
+          { path: "src/a.ts", text: "a" },
+          { path: "src/b.ts", text: "b" },
+          { path: "src/c.ts", text: "c" },
+        ],
+      },
+      contentItems: [
+        {
+          type: "inputText",
+          text: JSON.stringify({
+            allApplied: false,
+            files: [
+              { index: 0, path: "src/a.ts", status: "APPLIED" },
+              { index: 1, path: "src/b.ts", status: "FAILED" },
+              { index: 2, path: "src/c.ts", status: "NOT_RUN" },
+            ],
+          }),
+        },
+      ],
+    };
+    expect(activityRunLabel({ key: "工具", items: [partialEditFiles] }, t)).toBe("已修改 1 个文件");
+  });
+
+  it("memoizes processItems for stable array references while invalidating on tail updates", () => {
+    const items = [
+      {
+        id: "cmd-1",
+        type: "dynamicToolCall",
+        tool: "run_command",
+        status: "completed",
+        success: true,
+        arguments: { command: "echo ok" },
+        contentItems: [
+          { type: "inputText", text: JSON.stringify({ exitCode: 0, state: "exited" }) },
+        ],
+      },
+      { id: "m-1", type: "agentMessage", phase: "commentary", text: "<think>step 1</think>" },
+    ];
+    const first = processItems(items, "inProgress");
+    const second = processItems(items, "inProgress");
+    expect(second).toBe(first);
+    const updated = [...items, { id: "m-2", type: "agentMessage", text: "done" }];
+    const third = processItems(updated, "completed");
+    expect(third).not.toBe(first);
+    expect(third.at(-1)?.text).toBe("done");
+  });
 });
