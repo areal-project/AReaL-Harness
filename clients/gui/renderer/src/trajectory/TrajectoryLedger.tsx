@@ -12,7 +12,11 @@ import {
 } from "lucide-react";
 import type { Data } from "../services.js";
 import { copyTrace } from "../trajectory-inspection.js";
-import { formatTraceDuration, traceStatusTone } from "../ModelTrajectoryHelpers.js";
+import {
+  formatTraceClockParts,
+  formatTraceDuration,
+  traceStatusTone,
+} from "../ModelTrajectoryHelpers.js";
 import { CopyTextAction } from "../MessageActions.js";
 import { useI18n, type MessageId } from "../i18n/IntlProvider.js";
 import { presentError } from "../errors/errorCopy.js";
@@ -101,6 +105,16 @@ export function TrajectoryLedger({
 
   const durationText = (ms?: number) => formatTraceDuration(ms, locale, t("trace.unrecorded"));
   const statusText = (value?: string) => t(statusKeys[value ?? ""] ?? "trace.unconfirmed");
+  const renderClockTimestamp = (ms?: number): ReactNode => {
+    const parts = formatTraceClockParts(ms);
+    if (!parts) return null;
+    return (
+      <span className="trajectory-meta-timestamp">
+        {parts.hms}
+        <span className="trajectory-meta-ms">{parts.millis}</span>
+      </span>
+    );
+  };
   const kindLabel = (kind: LedgerRecordKind): string => {
     switch (kind) {
       case "system":
@@ -200,6 +214,7 @@ export function TrajectoryLedger({
               </span>
               <span className="trajectory-subagent-title">{attachment.execution.title || id}</span>
               <span className="trajectory-subagent-end">
+                {attachment.startedAtMs != null && renderClockTimestamp(attachment.startedAtMs)}
                 <Badge size="sm" tone={traceStatusTone(attachment.execution.status)}>
                   {statusText(attachment.execution.status)}
                 </Badge>
@@ -408,9 +423,18 @@ export function TrajectoryLedger({
                 )}
               </span>
 
-              {(record.durationMs != null || record.isRunning) && (
+              {(record.startedAtMs != null || record.durationMs != null || record.isRunning) && (
                 <span className="trajectory-cell-meta" aria-hidden="true">
-                  {record.isRunning ? t("trace.running") : durationText(record.durationMs)}
+                  {record.startedAtMs != null && renderClockTimestamp(record.startedAtMs)}
+                  {record.startedAtMs != null &&
+                    (record.durationMs != null || record.isRunning) && (
+                      <span className="trajectory-meta-sep"> · </span>
+                    )}
+                  {(record.durationMs != null || record.isRunning) && (
+                    <span>
+                      {record.isRunning ? t("trace.running") : durationText(record.durationMs)}
+                    </span>
+                  )}
                 </span>
               )}
             </span>
@@ -565,6 +589,12 @@ export function TrajectoryLedger({
                   </Button>
                   <span className="trajectory-turn-inline-stats">
                     <span>{statusText(turnMeta.status)}</span>
+                    {turnMeta.startedAtMs != null && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        {renderClockTimestamp(turnMeta.startedAtMs)}
+                      </>
+                    )}
                     {turnMeta.durationMs != null && (
                       <span>· {durationText(turnMeta.durationMs)}</span>
                     )}

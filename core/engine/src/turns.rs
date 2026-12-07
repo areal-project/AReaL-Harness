@@ -203,10 +203,11 @@ impl Engine {
         if candidate.preview.is_empty() {
             candidate.preview = text.chars().take(120).collect();
         }
+        let admitted_at_ms = crate::execution_trace::now_ms();
         let mut turn = Turn {
             process_receipts: Vec::new(),
             trace: areal_protocol::TurnTrace {
-                started_at_ms: Some(crate::execution_trace::now_ms()),
+                started_at_ms: Some(admitted_at_ms),
                 ..Default::default()
             },
             interruption: None,
@@ -226,6 +227,7 @@ impl Engine {
             error: None,
             items: vec![Item::UserMessage {
                 created_at: Some(crate::now()),
+                created_at_ms: Some(admitted_at_ms),
                 id: id(),
                 content: input,
             }],
@@ -503,6 +505,7 @@ impl Engine {
             .map_err(|_| Error::Exhausted("steering mailbox is full".into()))?;
         let item = Item::UserMessage {
             created_at: Some(crate::now()),
+            created_at_ms: Some(crate::execution_trace::now_ms()),
             id: id(),
             content: input,
         };
@@ -1209,7 +1212,10 @@ impl Engine {
                 activity.status = "unknown".into();
             }
         }
+        let turn_completed_ms =
+            crate::execution_trace::now_ms().max(turn.trace.started_at_ms.unwrap_or(i64::MIN));
         turn.completed_at = Some(now());
+        turn.trace.completed_at_ms = Some(turn_completed_ms);
         turn.duration_ms = Some(elapsed_ms);
         for item in &mut turn.items {
             if let Item::DynamicToolCall {
@@ -1223,6 +1229,13 @@ impl Engine {
                 for hook in &mut execution.hooks {
                     if hook.outcome == areal_protocol::ToolOutcome::Running {
                         hook.outcome = areal_protocol::ToolOutcome::Unknown;
+                    }
+                }
+                if let Some(plugin) = &mut execution.plugin {
+                    for op in &mut plugin.operations {
+                        if op.outcome == areal_protocol::ToolOutcome::Running {
+                            op.outcome = areal_protocol::ToolOutcome::Unknown;
+                        }
                     }
                 }
                 if execution.outcome == areal_protocol::ToolOutcome::Running {
@@ -1265,6 +1278,34 @@ impl Engine {
         settlement_issues.attach(turn.error.as_mut());
         outcome::attach_admitted_stop(turn.error.as_mut(), admitted_stop);
         // 中断时仍提交已送达的文本前缀，不重放模型请求。
+        for item in turn
+            .items
+            .iter_mut()
+            .filter(|i| open_items.contains(i.id()))
+        {
+            match item {
+                Item::AgentMessage {
+                    text,
+                    created_at_ms,
+                    completed_at_ms,
+                    ..
+                } => {
+                    if created_at_ms.is_some() || !text.is_empty() {
+                        let base = completed_at_ms.unwrap_or(turn_completed_ms);
+                        *completed_at_ms = Some(base.max(created_at_ms.unwrap_or(base)));
+                    }
+                }
+                Item::Reasoning {
+                    created_at_ms,
+                    completed_at_ms,
+                    ..
+                } => {
+                    let base = completed_at_ms.unwrap_or(turn_completed_ms);
+                    *completed_at_ms = Some(base.max(created_at_ms.unwrap_or(base)));
+                }
+                _ => {}
+            }
+        }
         for item in turn.items.iter().filter(|i| open_items.contains(i.id())) {
             emit_item(&cell, "item/completed", &thread_id, &turn.id, item);
         }
@@ -1402,8 +1443,14 @@ impl Engine {
                 areal.turn.core_shutdown_observed = shutdown,
                 areal.turn.stop_requested = stop_requested,
                 areal.turn.settlement_issues = issues.as_deref(),
-                areal.turn.started_at_ms = turn.started_at.map(|t| t.saturating_mul(1000)),
-                areal.turn.completed_at_ms = turn.completed_at.map(|t| t.saturating_mul(1000)),
+                areal.turn.started_at_ms = turn
+                    .trace
+                    .started_at_ms
+                    .or_else(|| turn.started_at.map(|t| t.saturating_mul(1000))),
+                areal.turn.completed_at_ms = turn
+                    .trace
+                    .completed_at_ms
+                    .or_else(|| turn.completed_at.map(|t| t.saturating_mul(1000))),
                 areal.duration_ms = turn.duration_ms,
                 gen_ai.usage.input_tokens = turn.usage.as_ref().map(|u|u.input_tokens),
                 gen_ai.usage.output_tokens = turn.usage.as_ref().map(|u|u.output_tokens),

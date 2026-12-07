@@ -6,7 +6,7 @@ Open the invocation trace panel on the right of a conversation to inspect saved 
 
 ## Understand timing
 
-Queue waiting and actual execution are measured separately. Model requests retain each attempt's complete duration, wait for first content and subsequent generation, including failed attempts and retry waits. Tool duration may include approval and processing. Waiting for a subagent may overlap its execution; these values do not add up to turn elapsed time.
+Queue waiting and actual execution are measured separately. Each turn and entry displays recorded millisecond start, first-content arrival and completion timestamps; the details inspector toggles between local time and Unix timestamps. Model requests retain each attempt's complete duration, wait for first content and subsequent generation, including failed attempts and retry waits. Tool duration may include approval and processing. Waiting for a subagent may overlap its execution; these values do not add up to turn elapsed time.
 
 Expand subagent entries organized by delegation to inspect internal turns, model calls and tools. Core reads shared, nested and isolated-worker traces. Input or wait operations across turns reference the same execution. Task-owned agents and legacy agents with only a parent-conversation relationship appear in the conversation's subagent area when no creation turn is recorded; copying the whole conversation retains these agents.
 
@@ -22,7 +22,7 @@ Large tool results may be abbreviated. Expand a result and select “View origin
 
 ## Copying and retention
 
-Copy a turn including its subagents, the entire conversation, or filtered results. JSON includes timing, state, errors, model metadata and relationship identities. Partial reads retain explicit coverage information in the copy.
+Copy a turn including its subagents, the entire conversation, or filtered results. JSON includes millisecond epochs and RFC3339 timestamps with timezone offsets, durations, state, errors, model metadata and relationship identities. Partial reads retain explicit coverage information in the copy.
 
 Everyday diagnostic records are retained with Core conversation history independently of optional trajectory capture and upload settings. Old records missing new fields display “Not recorded”. Trace details contain recorded content and call metadata; complete model request payloads remain separate diagnostic material.
 

@@ -925,6 +925,8 @@ mod tests {
     fn message(id: &str, phase: Option<AgentMessagePhase>, text: &str) -> Item {
         Item::AgentMessage {
             created_at: None,
+            created_at_ms: None,
+            completed_at_ms: None,
             id: id.into(),
             text: text.into(),
             phase,
@@ -947,6 +949,8 @@ mod tests {
         t.turns[0].items.insert(
             1,
             Item::Reasoning {
+                created_at_ms: None,
+                completed_at_ms: None,
                 id: "reason".into(),
                 summary: vec![],
                 content: vec!["PRIVATE_REASONING".into()],
@@ -1118,6 +1122,8 @@ mod tests {
         let mut t = thread("root", None);
         t.turns[0].items.push(Item::AgentMessage {
             created_at: None,
+            created_at_ms: None,
+            completed_at_ms: None,
             phase: None,
             id: "large".into(),
             text: (0..70_000).map(|i| format!("line {i}\n")).collect(),
@@ -1142,6 +1148,8 @@ mod tests {
         let mut t = thread("root", None);
         t.turns[0].items.push(Item::AgentMessage {
             created_at: None,
+            created_at_ms: None,
+            completed_at_ms: None,
             phase: None,
             id: "msg".into(),
             text: "汉字 e\u{301} 👍🏽\t".repeat(100),

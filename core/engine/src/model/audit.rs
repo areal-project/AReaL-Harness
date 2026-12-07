@@ -229,6 +229,13 @@ impl Drop for Audit {
             self.value["outcome"] = json!("interrupted_or_unfinished");
         }
         self.value["durationMs"] = json!(self.started.elapsed().as_millis() as u64);
+        let started_unix_ms = self.value["startedAtUnixMs"].as_u64().unwrap_or(0);
+        let completed_unix_ms = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64)
+            .max(started_unix_ms);
+        self.value["completedAtUnixMs"] = json!(completed_unix_ms);
         self.save();
         // Keep a single collectable stream as well as individual crash-visible
         // snapshots. Artifact catalogs can otherwise fill before late requests.
@@ -311,6 +318,10 @@ mod tests {
             let journal = std::fs::read_to_string(directory.path().join("requests.jsonl")).unwrap();
             let row: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
             assert_eq!(row["outcome"], "failed");
+            assert!(
+                row["completedAtUnixMs"].as_u64().unwrap()
+                    >= row["startedAtUnixMs"].as_u64().unwrap()
+            );
             let path = Path::new(row["errorDetailFile"].as_str().unwrap());
             assert_eq!(
                 std::fs::metadata(path).unwrap().permissions().mode() & 0o777,

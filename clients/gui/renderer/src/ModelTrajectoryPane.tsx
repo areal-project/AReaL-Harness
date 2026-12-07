@@ -8,7 +8,7 @@ import {
   traceCoverage,
   type TraceNode,
 } from "./trajectory-inspection.js";
-import { traceNeedsPolling } from "./ModelTrajectoryHelpers.js";
+import { formatTraceIsoTimestamp, traceNeedsPolling } from "./ModelTrajectoryHelpers.js";
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
 import { errorText } from "./errors/errorCopy.js";
 import {
@@ -491,12 +491,20 @@ export function ModelTrajectoryPane({
           sort,
           coverage,
           readAtMs: tree.readAtMs,
+          readAtIso: formatTraceIsoTimestamp(tree.readAtMs) ?? null,
           records: filteredRecords.map((record) => ({
             threadId: record.node.threadId,
             turnId: record.turn.id,
             turnStatus: record.turn.status,
             outcomeCode: record.turn.error?.outcome?.code,
             outcomeReason: record.turn.error?.outcome?.details?.reason,
+            startedAtMs: record.startedAtMs ?? null,
+            completedAtMs: record.completedAtMs ?? null,
+            firstContentAtMs: record.firstContentAtMs ?? null,
+            durationMs: record.durationMs ?? null,
+            timestamp: formatTraceIsoTimestamp(record.startedAtMs) ?? null,
+            firstContentAt: formatTraceIsoTimestamp(record.firstContentAtMs) ?? null,
+            completedAt: formatTraceIsoTimestamp(record.completedAtMs) ?? null,
             path: record.path,
             entry: record.entry,
             ...(record.pairedResultEntry ? { resultEntry: record.pairedResultEntry } : {}),

@@ -135,6 +135,8 @@ describe("TrajectoryLedger", () => {
     expect(html).toContain('aria-label="trace.turn 1"');
     expect(html).toContain('data-execution-id="exec-sub-1"');
     expect(html).toContain("only-in-subagent-needle");
+    expect(html).toContain("trajectory-meta-timestamp");
+    expect(html).toContain("trajectory-meta-ms");
   });
 
   it("renders rows in actual duration-descending order when sortedRecords is provided", () => {

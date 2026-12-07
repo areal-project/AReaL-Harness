@@ -476,6 +476,8 @@ mod tests {
             serde_json::from_value(json!({"id":"turn","status":"completed","items":[]})).unwrap();
         let texts = || vec!["sample".to_owned(); 2048];
         turn.items.push(Item::Reasoning {
+            created_at_ms: None,
+            completed_at_ms: None,
             id: "thought".into(),
             summary: texts(),
             content: texts(),

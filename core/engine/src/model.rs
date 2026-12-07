@@ -1917,6 +1917,7 @@ impl Model for HttpModel {
             audit.value["httpAttempts"] = json!(attempt + 1);
             let result = request.send().await;
             if let Ok(response) = &result {
+                audit.mark_first("timeToResponseHeadersMs");
                 audit.value["sessionIdentitySent"] = json!(routing.is_some());
                 audit.value["turnStateSent"] = json!(turn_state_sent);
                 audit.value["turnStateReceived"] =
@@ -2098,6 +2099,9 @@ impl Model for HttpModel {
                         if matches!(&event, ModelEvent::ReasoningDelta { delta, .. } if !delta.is_empty())
                         {
                             audit.mark_first("timeToFirstReasoningDeltaMs");
+                        }
+                        if matches!(&event, ModelEvent::Progress | ModelEvent::ToolCall(_)) {
+                            audit.mark_first("timeToFirstProgressMs");
                         }
                         if let ModelEvent::Usage(usage) = &event {
                             let mut total: ModelUsage =

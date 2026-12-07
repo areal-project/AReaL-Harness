@@ -45,7 +45,13 @@ fn model_execution_view_inner(value: &mut Value, compact_batch: bool) {
     if value.get("executionId").is_some() {
         // 模型控制只接受 executionId；底层身份仍保存在执行记录和客户端诊断中。
         if let Some(object) = value.as_object_mut() {
-            for key in ["owner", "parentThreadId", "threadId", "turnId"] {
+            for key in [
+                "owner",
+                "parentThreadId",
+                "threadId",
+                "turnId",
+                "completedAtMs",
+            ] {
                 object.remove(key);
             }
         }
@@ -821,6 +827,7 @@ impl Engine {
         parent: &Cell,
         observed: &mut HashSet<String>,
         wait_all: bool,
+        wait_trace: &mut Option<crate::execution_trace::TraceTimer>,
     ) -> anyhow::Result<Value> {
         let ids = parent
             .state
@@ -838,7 +845,6 @@ impl Engine {
         for id in &ids {
             children.push(self.cell(id).await?);
         }
-        let mut wait_trace = None;
         loop {
             let mut pending = Vec::new();
             let mut unseen = false;
@@ -854,7 +860,7 @@ impl Engine {
             }
             // 不按派发顺序等待：较快子任务结束后即可让父任务消费其成果。
             if wait_trace.is_none() {
-                wait_trace = self
+                *wait_trace = self
                     .trace_begin(
                         parent,
                         "subagentWait",
@@ -864,9 +870,13 @@ impl Engine {
                     )
                     .await?;
             }
-            wait_any(&pending).await?;
+            if let Err(error) = wait_any(&pending).await {
+                let code = crate::outcome::activity_error(&error);
+                let _ = self.trace_finish(parent, wait_trace, Some(&code)).await;
+                return Err(error);
+            }
         }
-        self.trace_finish(parent, &mut wait_trace, None).await?;
+        self.trace_finish(parent, wait_trace, None).await?;
         let (result, settled) = summaries(&children).await?;
         // 只确认本次快照中的终态，避免漏掉快照完成后才结束的子任务。
         observed.extend(settled);
@@ -1531,12 +1541,16 @@ mod tests {
         let text = format!("{}{}", "中".repeat(1500), "\u{0001}".repeat(2500));
         state.thread.turns[0].items.push(Item::AgentMessage {
             created_at: None,
+            created_at_ms: None,
+            completed_at_ms: None,
             phase: None,
             id: id(),
             text: text.clone(),
         });
         state.thread.turns[0].items.push(Item::AgentMessage {
             created_at: None,
+            created_at_ms: None,
+            completed_at_ms: None,
             phase: None,
             id: id(),
             text: "\n \t".into(),
@@ -1658,6 +1672,8 @@ mod tests {
                 let mut state = cell.state.lock().await;
                 state.thread.turns[0].items.push(Item::AgentMessage {
                     created_at: None,
+                    created_at_ms: None,
+                    completed_at_ms: None,
                     phase: None,
                     id: id(),
                     text: "\u{0001}".repeat(3000),
@@ -1816,6 +1832,8 @@ mod tests {
             first.status = TurnStatus::Completed;
             first.items.push(Item::AgentMessage {
                 created_at: None,
+                created_at_ms: None,
+                completed_at_ms: None,
                 id: "original-reply".into(),
                 text: "原结果猫".into(),
                 phase: None,
@@ -1832,6 +1850,8 @@ mod tests {
             later.items.clear();
             later.items.push(Item::AgentMessage {
                 created_at: None,
+                created_at_ms: None,
+                completed_at_ms: None,
                 id: "later-reply".into(),
                 text: "later result".into(),
                 phase: None,
@@ -2025,5 +2045,49 @@ mod graceful_stop_tests {
             18
         );
         e.shutdown().await;
+    }
+
+    #[test]
+    fn model_execution_views_strip_completed_at_ms_to_preserve_zero_prompt_intrusion() {
+        let raw = json!({
+            "executionId": "exec-1",
+            "owner": {"kind": "turn", "threadId": "p1", "turnId": "t1"},
+            "parentThreadId": "p1",
+            "threadId": "c1",
+            "turnId": "ct1",
+            "startedAtMs": 1000,
+            "completedAtMs": 2500,
+            "durationMs": 1500,
+            "status": "completed",
+            "completed": [
+                {
+                    "executionId": "exec-2",
+                    "threadId": "c2",
+                    "turnId": "ct2",
+                    "startedAtMs": 1100,
+                    "completedAtMs": 2600,
+                    "title": "worker",
+                    "reason": "done",
+                    "receiptVersion": "abc",
+                    "capabilities": {"readHandoff": true, "sendInput": false}
+                }
+            ],
+            "pending": [
+                {
+                    "executionId": "exec-3",
+                    "completedAtMs": 2700
+                }
+            ]
+        });
+        for projected in [
+            model_execution_view(raw.clone()),
+            model_execution_view_v1(raw),
+        ] {
+            assert!(projected.get("completedAtMs").is_none());
+            assert!(projected["completed"][0].get("completedAtMs").is_none());
+            assert!(projected["pending"][0].get("completedAtMs").is_none());
+            assert_eq!(projected["executionId"], "exec-1");
+            assert_eq!(projected["durationMs"], 1500);
+        }
     }
 }

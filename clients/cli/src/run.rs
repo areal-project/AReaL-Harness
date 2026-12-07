@@ -21,6 +21,54 @@ pub fn emit(value: &Value) -> Result<()> {
     out.flush()?;
     Ok(())
 }
+
+pub fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64
+}
+
+pub fn format_utc_iso_ms(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let millis = ms.rem_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let mut y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    let hour = sod / 3600;
+    let minute = (sod % 3600) / 60;
+    let second = sod % 60;
+    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+pub fn stamp_event_at(mut value: Value, ms: i64) -> Value {
+    if let Some(map) = value.as_object_mut() {
+        map.entry("timestamp_ms").or_insert_with(|| json!(ms));
+        map.entry("timestamp")
+            .or_insert_with(|| json!(format_utc_iso_ms(ms)));
+    }
+    value
+}
+
+pub fn emit_event(value: Value) -> Result<()> {
+    emit(&stamp_event_at(value, now_unix_ms()))
+}
+
+fn emit_event_at(value: Value, ms: Option<i64>) -> Result<()> {
+    emit(&stamp_event_at(value, ms.unwrap_or_else(now_unix_ms)))
+}
 fn terminal_subtype(success: bool, error: &Value) -> &'static str {
     if success {
         return "success";
@@ -224,7 +272,7 @@ fn output_result(args: &Cli, result: &Value) -> Result<()> {
         out.flush()?;
         Ok(())
     } else {
-        emit(result)
+        emit_event(result.clone())
     }
 }
 async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec<Value>)> {
@@ -563,8 +611,8 @@ async fn execute_session(
         let mut visible = inspection_tool_names(&updated)?;
         visible.sort();
         visible.dedup();
-        emit(
-            &json!({"type":"system","subtype":"init","session_id":session,"uuid":key(),"cwd":thread["thread"]["cwd"],"model":model,"tools":visible,"permissionMode":if args.dangerously_skip_permissions{"bypassPermissions"}else if args.permission_mode=="inherit" {thread["permissionMode"].as_str().unwrap_or("YOLO")} else{args.permission_mode.as_str()}}),
+        emit_event(
+            json!({"type":"system","subtype":"init","session_id":session,"uuid":key(),"cwd":thread["thread"]["cwd"],"model":model,"tools":visible,"permissionMode":if args.dangerously_skip_permissions{"bypassPermissions"}else if args.permission_mode=="inherit" {thread["permissionMode"].as_str().unwrap_or("YOLO")} else{args.permission_mode.as_str()}}),
         )?;
     }
     let mut input_rx = stdin(args);
@@ -602,7 +650,7 @@ async fn execute_session(
                    rpc.call("areal/interaction/respond",answer).await?;continue;
                   }
                   if value["type"]=="control_request"&&value["request"]["subtype"]=="interrupt" {ensure!(value["request_id"].as_str().is_some_and(|id|!id.is_empty()),"control request_id required");if let Some(turn)=&active{rpc.call("turn/interrupt",json!({"threadId":session,"turnId":turn})).await?;}
-        if args.output_format=="stream-json"{emit(&json!({"type":"control_response","response":{"subtype":"success","request_id":value["request_id"],"response":{}}}))?;}continue;}
+        if args.output_format=="stream-json"{emit_event(json!({"type":"control_response","response":{"subtype":"success","request_id":value["request_id"],"response":{}}}))?;}continue;}
                   ensure!(outstanding<32,"CLI input queue capacity reached");let content=input(&value,&session)?;let request=value.get("uuid").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(key);
                   let method=if outstanding>0{"areal/turn/enqueue"}else{"areal/turn/start"};let result=rpc.call(method,json!({"requestId":request,"threadId":session,"input":content,"expectedConfigRevision":effective["revision"],"interactionMode":if !eof && args.input_format=="stream-json" && args.output_format=="stream-json" && args.permission_mode!="dontAsk" {"interactive"} else {"headless"}})).await?;
                   if let Some(turn)=result["turn"]["id"].as_str(){recovery::remember_start(&mut anchors,&result["turn"]);if accepted.insert(turn.into()){outstanding+=1;started.insert(turn.to_owned(),std::time::Instant::now());}active=Some(turn.into());}else{let id=result["queueItemId"].as_str().context("missing queue receipt")?;if queued.insert(id.into()){outstanding+=1;}}
@@ -621,15 +669,21 @@ async fn execute_session(
                     if let Some(turn) = &active {interrupted_streams.insert(turn.clone());}
                     pending.retain(|id,old| baseline.open_interactions.get(id)==Some(old));
                     for (id,request) in baseline.open_interactions {if !pending.contains_key(&id){recovered.push_back(json!({"method":"areal/interaction/requested","params":{"interaction":request}}));}}
-                    if args.output_format=="stream-json" {emit(&json!({"type":"system","subtype":"stream_reconnected","session_id":session,"uuid":key(),"missed_events":true}))?;}
+                    if args.output_format=="stream-json" {emit_event(json!({"type":"system","subtype":"stream_reconnected","session_id":session,"uuid":key(),"missed_events":true}))?;}
                     continue;
                   };
                   let p=&event["params"];let method=event["method"].as_str().unwrap_or("");
-                  if args.include_native_events && !from_snapshot && event.get("id").is_none() { emit(&json!({"type":"areal_event","event":event}))?; }
+                  let core_event_ms = p.get("startedAtMs").and_then(Value::as_i64)
+                      .or_else(|| p.get("completedAtMs").and_then(Value::as_i64))
+                      .or_else(|| p["turn"]["trace"]["completedAtMs"].as_i64())
+                      .or_else(|| p["turn"]["trace"]["startedAtMs"].as_i64())
+                      .or_else(|| p["activity"]["completedAtMs"].as_i64())
+                      .or_else(|| p["activity"]["startedAtMs"].as_i64());
+                  if args.include_native_events && !from_snapshot && event.get("id").is_none() { emit_event_at(json!({"type":"areal_event","event":event}), core_event_ms)?; }
                   if event.get("id").is_some(){rpc.send(json!({"id":event["id"],"error":{"code":-32601,"message":"CLI has no ambient tool host"}})).await?;continue;}
                   if method=="areal/interaction/requested" {let r=&p["interaction"];if r["threadId"]!=session||r["turnId"].as_str().is_none_or(|id| !accepted.contains(id)||settled.contains(id)){continue;}let id=r["requestId"].as_str().context("invalid interaction")?.to_owned(); if pending.get(&id)==Some(r){continue;}
                    if eof||args.input_format!="stream-json"||args.output_format!="stream-json"||args.permission_mode=="dontAsk"{failed=true;rpc.call("turn/interrupt",json!({"threadId":session,"turnId":r["turnId"]})).await?;continue;}
-                   emit(&json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool","tool_name":if r["kind"]=="question"{json!("AskUserQuestion")}else{r["tool"].clone()},"input":if r["kind"]=="question"{json!({"questions":r["questions"]})}else{r["effectiveArguments"].clone()},"tool_use_id":r["callId"]}}))?;pending.insert(id,r.clone());continue;
+                   emit_event(json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool","tool_name":if r["kind"]=="question"{json!("AskUserQuestion")}else{r["tool"].clone()},"input":if r["kind"]=="question"{json!({"questions":r["questions"]})}else{r["effectiveArguments"].clone()},"tool_use_id":r["callId"]}}))?;pending.insert(id,r.clone());continue;
                   }
                   if p["threadId"]!=session{continue;}
                   let turn=p["turnId"].as_str().or_else(||p["turn"]["id"].as_str()).unwrap_or("");
@@ -637,13 +691,14 @@ async fn execute_session(
                   if !accepted.contains(turn)||settled.contains(turn){continue;}
                   if method=="turn/started"{recovery::remember_start(&mut anchors,&p["turn"]);}
                   let item=&p["item"];let stream=args.output_format=="stream-json";
-                  if method=="item/started"&&item["type"]=="agentMessage"&&stream&&args.include_partial_messages{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[]}}}))?;emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}))?;}
-                  if method=="item/agentMessage/delta"&&stream&&args.include_partial_messages{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":p["delta"]}}}))?;}
-                  if method=="item/started"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{emit(&json!({"type":"assistant","uuid":item["id"],"session_id":session,"parent_tool_use_id":null,"message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[{"type":"tool_use","id":item["callId"],"name":item["tool"],"input":item["arguments"]}]}}))?;}
+                  if method=="item/started"&&item["type"]=="agentMessage"&&stream&&args.include_partial_messages{emit_event_at(json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[]}}}), core_event_ms)?;emit_event_at(json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}), core_event_ms)?;}
+                  if method=="item/agentMessage/delta"&&stream&&args.include_partial_messages{emit_event(json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":p["delta"]}}}))?;}
+                  if method=="item/started"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{emit_event_at(json!({"type":"assistant","uuid":item["id"],"session_id":session,"parent_tool_use_id":null,"message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[{"type":"tool_use","id":item["callId"],"name":item["tool"],"input":item["arguments"]}]}}), item["execution"]["startedAtMs"].as_i64().or(core_event_ms))?;}
                   if method=="item/completed"&&item["type"]=="agentMessage"{
-                   if stream&&args.include_partial_messages{for e in [json!({"type":"content_block_stop","index":0}),json!({"type":"message_stop"})]{emit(&json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":e}))?;}}
-        if stream&&args.verbose{emit(&json!({"type":"assistant","uuid":item["id"],"session_id":session,"parent_tool_use_id":null,"message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[{"type":"text","text":item["text"]}]}}))?;}}
-                  if method=="item/completed"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{let contents=item["contentItems"].as_array().map(|items|items.iter().map(|c|{if c["type"]=="inputText"{json!({"type":"text","text":c["text"]})}else{json!({"type":"text","text":if args.include_native_events {"Media retained in native Core event"} else {"UNSUPPORTED_CLI_MEDIA: read media through authenticated Core API"}})}}).collect::<Vec<_>>()).unwrap_or_default();emit(&json!({"type":"user","uuid":key(),"session_id":session,"parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":item["callId"],"is_error":item["success"]!=true,"content":contents}]}}))?;}
+                   let msg_completed_ms = item["completedAtMs"].as_i64().or(core_event_ms);
+                   if stream&&args.include_partial_messages{for e in [json!({"type":"content_block_stop","index":0}),json!({"type":"message_stop"})]{emit_event_at(json!({"type":"stream_event","uuid":key(),"session_id":session,"parent_tool_use_id":null,"event":e}), msg_completed_ms)?;}}
+        if stream&&args.verbose{emit_event_at(json!({"type":"assistant","uuid":item["id"],"session_id":session,"parent_tool_use_id":null,"message":{"id":item["id"],"type":"message","role":"assistant","model":model,"content":[{"type":"text","text":item["text"]}]}}), msg_completed_ms)?;}}
+                  if method=="item/completed"&&item["type"]=="dynamicToolCall"&&stream&&args.verbose{let contents=item["contentItems"].as_array().map(|items|items.iter().map(|c|{if c["type"]=="inputText"{json!({"type":"text","text":c["text"]})}else{json!({"type":"text","text":if args.include_native_events {"Media retained in native Core event"} else {"UNSUPPORTED_CLI_MEDIA: read media through authenticated Core API"}})}}).collect::<Vec<_>>()).unwrap_or_default();emit_event_at(json!({"type":"user","uuid":key(),"session_id":session,"parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":item["callId"],"is_error":item["success"]!=true,"content":contents}]}}), item["execution"]["completedAtMs"].as_i64().or(core_event_ms))?;}
                   if method=="turn/completed"{
                    let after_gap=interrupted_streams.remove(turn);
                    let receipt;
@@ -658,7 +713,22 @@ async fn execute_session(
                    if active.as_deref()==Some(turn){active=None;}pending.retain(|_,request|request["turnId"]!=turn);
                    let text=turn_result_text(t);
                    let subtype=terminal_subtype(success, &t["error"]);
-                   let mut result=json!({"type":"result","subtype":subtype,"is_error":!success,"session_id":session,"uuid":key(),"duration_ms":started.get(turn).map(|v|v.elapsed().as_millis()),"num_turns":rounds,"stop_reason":null});
+                   let turn_started_ms = t["trace"]["startedAtMs"]
+                       .as_i64()
+                       .or_else(|| t["startedAt"].as_i64().map(|s| s.saturating_mul(1000)));
+                   let recorded_completed_ms = t["trace"]["completedAtMs"].as_i64().or_else(|| {
+                       t["completedAt"]
+                           .as_i64()
+                           .map(|s| s.saturating_mul(1000))
+                           .filter(|ms| *ms >= turn_started_ms.unwrap_or(i64::MIN))
+                   });
+                   let envelope_completed_ms = recorded_completed_ms
+                       .or_else(|| (!from_snapshot).then(now_unix_ms))
+                       .or(turn_started_ms)
+                       .unwrap_or_else(now_unix_ms);
+                   let mut result=stamp_event_at(json!({"type":"result","subtype":subtype,"is_error":!success,"session_id":session,"uuid":key(),"duration_ms":t["durationMs"].as_u64().or_else(||started.get(turn).map(|v|v.elapsed().as_millis() as u64)),"num_turns":rounds,"stop_reason":null}), envelope_completed_ms);
+                   if let Some(started_ms) = turn_started_ms { result["started_at_ms"] = json!(started_ms); }
+                   if let Some(completed_ms) = recorded_completed_ms.or_else(|| (!from_snapshot).then_some(envelope_completed_ms)) { result["completed_at_ms"] = json!(completed_ms); }
                    if success {result["result"]=json!(text);} else {result["errors"]=json!([t["error"]["message"].as_str().unwrap_or(if t["status"]=="interrupted"{"Turn interrupted"}else{"Turn failed or output could not be represented"})]);}
                    if !t["error"].is_null(){result["error"]=t["error"].clone();}
                    if !t["usage"].is_null(){let u=&t["usage"];result["usage"]=json!({"input_tokens":u["inputTokens"],"output_tokens":u["outputTokens"],"cache_read_input_tokens":u["cachedInputTokens"]});}
@@ -668,7 +738,8 @@ async fn execute_session(
                      let q=rpc.call("areal/queue/list",json!({"threadId":session})).await?;
                      for entry in q["items"].as_array().context("invalid queue snapshot")? {
                       if queued.contains(entry["id"].as_str().unwrap_or(""))&&entry["status"]!="completed"&&entry["turnId"]!=turn {
-                       terminal_results.push(json!({"type":"result","subtype":"error_during_execution","is_error":true,"session_id":session,"uuid":key(),"errors":["Accepted input remains in the durable queue; inspect before resuming"],"num_turns":0,"stop_reason":null}));
+                       let err_ms = now_unix_ms();
+                       terminal_results.push(stamp_event_at(json!({"type":"result","subtype":"error_during_execution","is_error":true,"session_id":session,"uuid":key(),"errors":["Accepted input remains in the durable queue; inspect before resuming"],"num_turns":0,"stop_reason":null,"completed_at_ms":err_ms}), err_ms));
                       }
                      }
                     }

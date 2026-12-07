@@ -1084,11 +1084,14 @@ async fn legacy_text_sessions_load_and_upgrade_on_next_write() {
                 items: vec![
                     Item::UserMessage {
                         created_at: None,
+                        created_at_ms: None,
                         id: uuid::Uuid::new_v4().to_string(),
                         content: vec![Input::text("old")],
                     },
                     Item::AgentMessage {
                         created_at: None,
+                        created_at_ms: None,
+                        completed_at_ms: None,
                         phase: None,
                         id: uuid::Uuid::new_v4().to_string(),
                         text: "reply:old".into(),

@@ -1490,6 +1490,8 @@ mod tests {
         );
         t.turns[0].items.push(Item::AgentMessage {
             created_at: None,
+            created_at_ms: None,
+            completed_at_ms: None,
             id: "empty".into(),
             text: String::new(),
             phase: None,
@@ -1662,11 +1664,14 @@ mod tests {
         t.turns[0].items = vec![
             Item::UserMessage {
                 created_at: None,
+                created_at_ms: None,
                 id: "you".into(),
                 content: vec![Input::text("question")],
             },
             Item::AgentMessage {
                 created_at: None,
+                created_at_ms: None,
+                completed_at_ms: None,
                 phase: None,
                 id: "agent".into(),
                 text: "answer".into(),

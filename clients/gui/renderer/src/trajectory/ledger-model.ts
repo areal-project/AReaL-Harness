@@ -7,7 +7,7 @@ import {
   traceReferences,
   type TraceNode,
 } from "../trajectory-inspection.js";
-import { isQuietTraceEntry } from "../ModelTrajectoryHelpers.js";
+import { formatTraceExactTime, isQuietTraceEntry } from "../ModelTrajectoryHelpers.js";
 import {
   additionalSettlementMessages,
   turnSettlementMessage,
@@ -34,8 +34,10 @@ export type LedgerRequestBoundary = {
   label: string;
   status?: string;
   startedAtMs?: number;
+  completedAtMs?: number;
   durationMs?: number;
   firstContentMs?: number;
+  firstContentAtMs?: number;
   generationMs?: number;
   error?: string;
   retryCount: number;
@@ -53,6 +55,9 @@ export type LedgerTurnMeta = {
   turn: Data;
   turnNumber: number;
   status: string;
+  queuedAtMs?: number;
+  startedAtMs?: number;
+  completedAtMs?: number;
   queueDurationMs?: number;
   durationMs?: number;
   subagentCount: number;
@@ -99,8 +104,10 @@ export type LedgerRecord = {
   isRunning: boolean;
   isQuiet: boolean;
   startedAtMs?: number;
+  completedAtMs?: number;
   durationMs?: number;
   firstContentMs?: number;
+  firstContentAtMs?: number;
   callId?: string;
   assistantRecordId?: string;
   childToolRecordIds: string[];
@@ -120,6 +127,8 @@ export type LedgerSubagentAttachment = {
   parentNode: TraceNode;
   parentTurnId?: string;
   requestId?: string;
+  startedAtMs?: number;
+  completedAtMs?: number;
   spanMs?: number;
   error?: string;
   nodes: LedgerNodeModel[];
@@ -325,11 +334,25 @@ export function buildLedgerProjection(
         `${options.turnPrefix} ${parentTurnId ?? options.unrecordedLabel}`,
         child.execution.title || child.execution.executionId,
       ];
+      const childStartedAtMs =
+        typeof child.execution.startedAtMs === "number"
+          ? child.execution.startedAtMs
+          : childTurns.length > 0 && typeof childTurns[0]?.trace?.startedAtMs === "number"
+            ? childTurns[0].trace.startedAtMs
+            : undefined;
+      const childCompletedAtMs =
+        typeof child.execution.completedAtMs === "number"
+          ? child.execution.completedAtMs
+          : childTurns.length === 1 && typeof childTurns[0]?.trace?.completedAtMs === "number"
+            ? childTurns[0].trace.completedAtMs
+            : undefined;
       const attachment: LedgerSubagentAttachment = {
         execution: child.execution,
         parentNode: node,
         parentTurnId,
         requestId: child.execution.requestId,
+        startedAtMs: childStartedAtMs,
+        completedAtMs: childCompletedAtMs,
         spanMs: Number.isFinite(spanMs) ? spanMs : undefined,
         error: child.error,
         nodes: child.nodes.map((childNode) =>
@@ -402,7 +425,15 @@ export function buildLedgerProjection(
       let turnToolCallCount = 0;
 
       const pushRecord = (record: Omit<LedgerRecord, "index">) => {
-        const created: LedgerRecord = { ...record, index: nextIndex++ };
+        const timeNeedle = [
+          formatTraceExactTime(record.startedAtMs),
+          formatTraceExactTime(record.completedAtMs),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLocaleLowerCase();
+        const searchText = timeNeedle ? `${record.searchText} ${timeNeedle}` : record.searchText;
+        const created: LedgerRecord = { ...record, searchText, index: nextIndex++ };
         turnRecords.push(created);
         nodeRecords.push(created);
         allRecords.push(created);
@@ -462,11 +493,13 @@ export function buildLedgerProjection(
           isRunning,
           isQuiet: false,
           startedAtMs: modelEntry.startedAtMs,
+          completedAtMs: modelEntry.completedAtMs,
           durationMs: ms,
           firstContentMs:
             typeof modelEntry.activity?.firstContentMs === "number"
               ? modelEntry.activity.firstContentMs
               : undefined,
+          firstContentAtMs: modelEntry.firstContentAtMs,
           childToolRecordIds: [],
           requestBoundary: boundary,
           requestId: boundary.id,
@@ -525,12 +558,20 @@ export function buildLedgerProjection(
           isError: isExceptionStatus(resolvedStatus),
           isRunning: turn.status === "inProgress" && modelEntry?.status === "running",
           isQuiet: false,
-          startedAtMs: modelEntry?.startedAtMs,
+          startedAtMs:
+            modelEntry?.startedAtMs ??
+            primary.startedAtMs ??
+            pendingEmptyAssistantEntries[0]?.startedAtMs,
+          completedAtMs:
+            modelEntry?.completedAtMs ??
+            pendingReasoningEntries.at(-1)?.completedAtMs ??
+            pendingEmptyAssistantEntries.at(-1)?.completedAtMs,
           durationMs: ms,
           firstContentMs:
             typeof modelEntry?.activity?.firstContentMs === "number"
               ? modelEntry.activity.firstContentMs
               : undefined,
+          firstContentAtMs: modelEntry?.firstContentAtMs,
           childToolRecordIds: [],
           requestBoundary: boundary,
           requestId: boundary?.id,
@@ -583,8 +624,10 @@ export function buildLedgerProjection(
               label: entry.label,
               status: resolvedStatus,
               startedAtMs: entry.startedAtMs,
+              completedAtMs: entry.completedAtMs,
               durationMs: ms,
               firstContentMs: firstMs,
+              firstContentAtMs: entry.firstContentAtMs,
               generationMs: genMs,
               error: typeof entry.activity.error === "string" ? entry.activity.error : undefined,
               retryCount: 0,
@@ -628,6 +671,7 @@ export function buildLedgerProjection(
               label: actLabel,
               status: resolvedStatus,
               startedAtMs: entry.startedAtMs,
+              completedAtMs: entry.completedAtMs,
               durationMs: ms,
               error: typeof entry.activity.error === "string" ? entry.activity.error : undefined,
               retryCount: 0,
@@ -664,6 +708,7 @@ export function buildLedgerProjection(
             isRunning: turn.status === "inProgress" && entry.status === "running",
             isQuiet: isQuietTraceEntry(entry),
             startedAtMs: entry.startedAtMs,
+            completedAtMs: entry.completedAtMs,
             durationMs: ms,
             childToolRecordIds: [],
             requestBoundary: boundary,
@@ -738,6 +783,22 @@ export function buildLedgerProjection(
                 ...(lastAssistantRecord.sourceEntries ?? [lastAssistantRecord.entry]),
                 entry,
               ];
+              if (!lastAssistantRecord.requestBoundary) {
+                if (
+                  entry.startedAtMs != null &&
+                  (lastAssistantRecord.startedAtMs == null ||
+                    entry.startedAtMs < lastAssistantRecord.startedAtMs)
+                ) {
+                  lastAssistantRecord.startedAtMs = entry.startedAtMs;
+                }
+                if (
+                  entry.completedAtMs != null &&
+                  (lastAssistantRecord.completedAtMs == null ||
+                    entry.completedAtMs > lastAssistantRecord.completedAtMs)
+                ) {
+                  lastAssistantRecord.completedAtMs = entry.completedAtMs;
+                }
+              }
               continue;
             }
             pendingReasoningChunks.push(entry.text);
@@ -795,12 +856,20 @@ export function buildLedgerProjection(
             isError: isExceptionStatus(resolvedStatus),
             isRunning: turn.status === "inProgress" && modelEntry?.status === "running",
             isQuiet: false,
-            startedAtMs: modelEntry?.startedAtMs ?? entry.startedAtMs,
+            startedAtMs:
+              modelEntry?.startedAtMs ??
+              pendingReasoningEntries[0]?.startedAtMs ??
+              entry.startedAtMs,
+            completedAtMs:
+              entry.completedAtMs ??
+              modelEntry?.completedAtMs ??
+              pendingReasoningEntries.at(-1)?.completedAtMs,
             durationMs: ms,
             firstContentMs:
               typeof modelEntry?.activity?.firstContentMs === "number"
                 ? modelEntry.activity.firstContentMs
                 : undefined,
+            firstContentAtMs: modelEntry?.firstContentAtMs,
             childToolRecordIds: [],
             requestBoundary: boundary,
             requestId: boundary?.id,
@@ -834,7 +903,12 @@ export function buildLedgerProjection(
           if (pairedResult) i += 1;
 
           // 若工具调用前有未落盘的 model activity 或思考，或之前没有任何 assistant 行，则生成一条 (tool call only) 助手行承载请求边界
-          if (pendingModelBoundary || pendingReasoningEntries.length > 0 || !lastAssistantRecord) {
+          if (
+            pendingModelBoundary ||
+            pendingReasoningEntries.length > 0 ||
+            pendingEmptyAssistantEntries.length > 0 ||
+            !lastAssistantRecord
+          ) {
             const boundary = pendingModelBoundary;
             const modelEntry = pendingModelEntry;
             const thinkingText = pendingReasoningChunks.length
@@ -850,7 +924,8 @@ export function buildLedgerProjection(
               ? `${node.threadId}:${turn.id}:${modelEntry.id}`
               : `${baseId}:assistant`;
             const syntheticEntry: TrajectoryEntry = modelEntry ??
-              pendingReasoningEntries[0] ?? {
+              pendingReasoningEntries[0] ??
+              pendingEmptyAssistantEntries[0] ?? {
                 id: `${entry.id}:assistant`,
                 role: "assistant",
                 label: options.toolCallOnlyLabel,
@@ -881,12 +956,20 @@ export function buildLedgerProjection(
               isError: isExceptionStatus(resolvedModelStatus),
               isRunning: turn.status === "inProgress" && modelEntry?.status === "running",
               isQuiet: false,
-              startedAtMs: modelEntry?.startedAtMs ?? entry.startedAtMs,
+              startedAtMs:
+                modelEntry?.startedAtMs ??
+                pendingReasoningEntries[0]?.startedAtMs ??
+                pendingEmptyAssistantEntries[0]?.startedAtMs,
+              completedAtMs:
+                modelEntry?.completedAtMs ??
+                pendingReasoningEntries.at(-1)?.completedAtMs ??
+                pendingEmptyAssistantEntries.at(-1)?.completedAtMs,
               durationMs: ms,
               firstContentMs:
                 typeof modelEntry?.activity?.firstContentMs === "number"
                   ? modelEntry.activity.firstContentMs
                   : undefined,
+              firstContentAtMs: modelEntry?.firstContentAtMs,
               childToolRecordIds: [],
               requestBoundary: boundary,
               requestId: boundary?.id,
@@ -983,6 +1066,7 @@ export function buildLedgerProjection(
             isRunning,
             isQuiet: false,
             startedAtMs: entry.startedAtMs,
+            completedAtMs: pairedResult?.completedAtMs ?? entry.completedAtMs,
             durationMs: ms,
             callId: entry.callId,
             assistantRecordId: lastAssistantRecord?.id,
@@ -1041,6 +1125,7 @@ export function buildLedgerProjection(
             isRunning: false,
             isQuiet: false,
             startedAtMs: entry.startedAtMs,
+            completedAtMs: entry.completedAtMs,
             durationMs: entry.durationMs,
             childToolRecordIds: [],
             createdChildren: [],
@@ -1083,12 +1168,21 @@ export function buildLedgerProjection(
         }
       }
 
+      const turnQueuedAtMs =
+        typeof turn.trace?.queuedAtMs === "number" ? turn.trace.queuedAtMs : undefined;
+      const turnStartedAtMs =
+        typeof turn.trace?.startedAtMs === "number" ? turn.trace.startedAtMs : undefined;
+      const turnCompletedAtMs =
+        typeof turn.trace?.completedAtMs === "number" ? turn.trace.completedAtMs : undefined;
       const turnMeta: LedgerTurnMeta = {
         key: tKey,
         node,
         turn,
         turnNumber,
         status: resolvedTurnStatus,
+        queuedAtMs: turnQueuedAtMs,
+        startedAtMs: turnStartedAtMs,
+        completedAtMs: turnCompletedAtMs,
         queueDurationMs: turn.trace?.queueDurationMs,
         durationMs: turnDuration,
         subagentCount: turnChildren.length,

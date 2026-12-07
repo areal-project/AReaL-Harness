@@ -87,6 +87,7 @@ async fn fork_settled_failure_and_interruption_preserve_status() {
             usage: None,
             items: vec![Item::UserMessage {
                 created_at: None,
+                created_at_ms: None,
                 id: id(),
                 content: vec![Input::text(turn_id)],
             }],
@@ -202,6 +203,7 @@ async fn fork_unknown_hook_requires_source_inspection_and_keeps_unknown() {
         items: vec![
             Item::UserMessage {
                 created_at: None,
+                created_at_ms: None,
                 id: id(),
                 content: vec![Input::text("lookup")],
             },
@@ -375,11 +377,14 @@ async fn fork_creation_faults_recover_only_committed_targets() {
             items: vec![
                 Item::UserMessage {
                     created_at: None,
+                    created_at_ms: None,
                     id: id(),
                     content: vec![Input::text("known prefix")],
                 },
                 Item::AgentMessage {
                     created_at: None,
+                    created_at_ms: None,
+                    completed_at_ms: None,
                     id: id(),
                     phase: None,
                     text: "known answer".into(),
@@ -542,6 +547,7 @@ async fn inherited_media_survives_release_gc_and_restart() {
         items: vec![
             Item::UserMessage {
                 created_at: None,
+                created_at_ms: None,
                 id: id(),
                 content: vec![Input::File {
                     url: media.uri.clone(),
@@ -699,6 +705,8 @@ async fn model_history_preserves_completion_batches_and_defers_tool_images() {
         items: vec![
             Item::AgentMessage {
                 created_at: None,
+                created_at_ms: None,
+                completed_at_ms: None,
                 phase: None,
                 id: "completion-1".into(),
                 text: "Inspect both".into(),
@@ -708,6 +716,8 @@ async fn model_history_preserves_completion_batches_and_defers_tool_images() {
             // An empty text item still marks a new model decision.
             Item::AgentMessage {
                 created_at: None,
+                created_at_ms: None,
+                completed_at_ms: None,
                 phase: None,
                 id: "completion-2".into(),
                 text: String::new(),
@@ -1644,11 +1654,13 @@ async fn compacted_history_preserves_steer_inside_an_automatic_goal_turn() {
         items: vec![
             Item::UserMessage {
                 created_at: None,
+                created_at_ms: None,
                 id: "automatic".into(),
                 content: vec![Input::text("Automatic continuation adds no authorization")],
             },
             Item::UserMessage {
                 created_at: None,
+                created_at_ms: None,
                 id: "repair".into(),
                 content: vec![
                     Input::text("修订：只修组合键；取消旧音乐任务。"),
@@ -1657,6 +1669,8 @@ async fn compacted_history_preserves_steer_inside_an_automatic_goal_turn() {
             },
             Item::AgentMessage {
                 created_at: None,
+                created_at_ms: None,
+                completed_at_ms: None,
                 id: "boundary".into(),
                 phase: None,
                 text: "verified".into(),
@@ -1726,6 +1740,8 @@ async fn persistence_encoding_benchmark() {
         items: (0..4000)
             .map(|n| Item::AgentMessage {
                 created_at: None,
+                created_at_ms: None,
+                completed_at_ms: None,
                 id: n.to_string(),
                 phase: None,
                 text: "Observed tool JSON: {\"file\":\"src/main.rs\",\"result\":\"verified\"}\n"

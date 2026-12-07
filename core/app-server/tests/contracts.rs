@@ -212,6 +212,7 @@ fn tool_journal_projection_preserves_pinned_upstream_item_schemas() {
             execution: Box::new(ToolExecution {
                 parent_call_id: None,
                 started_at_ms: None,
+                completed_at_ms: None,
                 permission_review: None,
                 permission_scopes: Vec::new(),
                 page: None,

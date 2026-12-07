@@ -11,6 +11,7 @@ fn receipt_version(value: &mut Value) -> Result<()> {
     for key in [
         "activity",
         "elapsedMs",
+        "completedAtMs",
         "text",
         "offset",
         "nextOffset",
@@ -823,6 +824,9 @@ impl Engine {
                 value["turnId"] = json!(turn_id);
                 value["durationMs"] = json!(turn.duration_ms);
                 value["startedAtMs"] = json!(turn.trace.started_at_ms);
+                if let Some(completed_at_ms) = turn.trace.completed_at_ms {
+                    value["completedAtMs"] = json!(completed_at_ms);
+                }
                 value["status"] = json!(match turn.status {
                     TurnStatus::InProgress => "running",
                     TurnStatus::Completed => "completed",
@@ -1307,8 +1311,9 @@ impl Engine {
     pub(crate) async fn settle_generation_groups(
         self: &Arc<Self>,
         cell: &Cell,
+        wait_trace: &mut Option<crate::execution_trace::TraceTimer>,
     ) -> anyhow::Result<Vec<Value>> {
-        let mut values = self.settle_turn_executions(cell, false).await?;
+        let mut values = self.settle_turn_executions(cell, false, wait_trace).await?;
         if let Some(service) = self.workgroups.get() {
             let owner = {
                 let state = cell.state.lock().await;
@@ -1325,10 +1330,11 @@ impl Engine {
         Ok(values)
     }
 
-    pub(crate) async fn settle_turn_executions(
+    async fn settle_turn_executions(
         self: &Arc<Self>,
         cell: &Cell,
         cancel: bool,
+        wait_trace: &mut Option<crate::execution_trace::TraceTimer>,
     ) -> Result<Vec<Value>> {
         let (turn_id, records) = {
             let state = cell.state.lock().await;
@@ -1352,7 +1358,7 @@ impl Engine {
                     .await?;
             }
             if matches!(record.execution, Some(ExecutionRef::Workgroup { .. })) {
-                let mut wait_trace = self
+                *wait_trace = self
                     .trace_begin(
                         cell,
                         "subagentWait",
@@ -1362,36 +1368,72 @@ impl Engine {
                     )
                     .await
                     .map_err(invalid)?;
-                loop {
-                    if !cancel
-                        && let Err(error) = self
-                            .finish_execution_delivery(&cell.id, &record.execution_id)
-                            .await
-                    {
-                        let mut value = self.execution_read(&cell.id, &record.execution_id).await?;
-                        value["error"] = json!(format!("delivery is incomplete: {error}"));
-                        values.push(value);
-                        break;
+                let step: Result<()> = async {
+                    loop {
+                        if !cancel
+                            && let Err(error) = self
+                                .finish_execution_delivery(&cell.id, &record.execution_id)
+                                .await
+                        {
+                            let mut value =
+                                self.execution_read(&cell.id, &record.execution_id).await?;
+                            value["error"] = json!(format!("delivery is incomplete: {error}"));
+                            values.push(value);
+                            break;
+                        }
+                        let value = self
+                            .execution_wait(&cell.id, &record.execution_id, 1000)
+                            .await?;
+                        if value["settled"] == true
+                            || value["status"] == "unknown"
+                            || value["status"] == "awaitingDelivery"
+                        {
+                            values.push(value);
+                            break;
+                        }
+                        if self.shutdown.is_cancelled() {
+                            return Err(Error::Closed);
+                        }
                     }
-                    let value = self
-                        .execution_wait(&cell.id, &record.execution_id, 1000)
-                        .await?;
-                    if value["settled"] == true
-                        || value["status"] == "unknown"
-                        || value["status"] == "awaitingDelivery"
-                    {
-                        values.push(value);
-                        break;
-                    }
-                    if self.shutdown.is_cancelled() {
-                        return Err(Error::Closed);
-                    }
+                    Ok(())
                 }
-                self.trace_finish(cell, &mut wait_trace, None)
+                .await;
+                if let Err(error) = step {
+                    let code = if matches!(error, Error::Closed) {
+                        "cancelled".to_owned()
+                    } else {
+                        error.to_string()
+                    };
+                    let _ = self.trace_finish(cell, wait_trace, Some(&code)).await;
+                    return Err(error);
+                }
+                self.trace_finish(cell, wait_trace, None)
                     .await
                     .map_err(invalid)?;
             }
         }
         Ok(values)
+    }
+}
+
+#[cfg(test)]
+mod receipt_version_tests {
+    use super::*;
+
+    #[test]
+    fn receipt_version_is_invariant_to_completed_at_ms() {
+        let mut without = json!({
+            "executionId": "exec-1",
+            "status": "completed",
+            "settled": true,
+            "durationMs": 420,
+            "startedAtMs": 1_700_000_000_000_i64,
+            "text": "handoff"
+        });
+        let mut with_ts = without.clone();
+        with_ts["completedAtMs"] = json!(1_700_000_000_420_i64);
+        receipt_version(&mut without).unwrap();
+        receipt_version(&mut with_ts).unwrap();
+        assert_eq!(without["receiptVersion"], with_ts["receiptVersion"]);
     }
 }

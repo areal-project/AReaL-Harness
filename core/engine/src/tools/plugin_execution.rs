@@ -68,6 +68,7 @@ impl FileBroker for Broker<'_, '_> {
         };
         let client = &invocation.engine.runtime.as_ref().unwrap().client;
         let operation = client.operation_id();
+        let op_started = std::time::Instant::now();
         let record = PluginOperation {
             operation_id: operation.clone(),
             kind: kind.into(),
@@ -78,6 +79,9 @@ impl FileBroker for Broker<'_, '_> {
             ),
             outcome: ToolOutcome::Running,
             result: None,
+            started_at_ms: Some(crate::execution_trace::now_ms()),
+            completed_at_ms: None,
+            duration_ms: None,
         };
         let mut admitted = false;
         invocation
@@ -125,6 +129,8 @@ impl FileBroker for Broker<'_, '_> {
                 json!({"code":error.code}),
             ),
         };
+        let op_duration_ms = op_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let op_completed_at_ms = crate::execution_trace::now_ms();
         invocation
             .edit(|execution, _| {
                 let record = execution
@@ -135,7 +141,13 @@ impl FileBroker for Broker<'_, '_> {
                     .iter_mut()
                     .find(|o| o.operation_id == operation)
                     .unwrap();
-                record.outcome = outcome;
+                record.outcome = outcome.clone();
+                record.duration_ms = Some(op_duration_ms);
+                if outcome != ToolOutcome::Unknown {
+                    record.completed_at_ms = Some(
+                        op_completed_at_ms.max(record.started_at_ms.unwrap_or(op_completed_at_ms)),
+                    );
+                }
                 record.result = Some(summary);
             })
             .await?;
@@ -175,6 +187,7 @@ impl FileBroker for Broker<'_, '_> {
             .await?;
         let client = &invocation.engine.runtime.as_ref().unwrap().client;
         let operation = client.operation_id();
+        let op_started = std::time::Instant::now();
         let record = PluginOperation {
             operation_id: operation.clone(),
             kind,
@@ -185,6 +198,9 @@ impl FileBroker for Broker<'_, '_> {
             ),
             outcome: ToolOutcome::Running,
             result: None,
+            started_at_ms: Some(crate::execution_trace::now_ms()),
+            completed_at_ms: None,
+            duration_ms: None,
         };
         let mut admitted = false;
         invocation
@@ -288,7 +304,18 @@ impl FileBroker for Broker<'_, '_> {
         {
             self.processes.lock().await.insert(id.into());
         }
-        invocation.edit(|execution,_|{let record=execution.plugin.as_mut().unwrap().operations.iter_mut().find(|r|r.operation_id==operation).unwrap();record.outcome=match &result{Ok(_)=>ToolOutcome::Succeeded,Err(e)if matches!(e.code,rt::ErrorCode::Unavailable|rt::ErrorCode::StaleHandle|rt::ErrorCode::CleanupFailed)=>ToolOutcome::Unknown,Err(_)=>ToolOutcome::Failed};record.result=Some(match &result{Ok(v)=>json!({"processId":v["processId"],"state":v["state"],"nextCursor":v["nextCursor"]}),Err(e)=>json!({"code":e.code})});}).await?;
+        let op_duration_ms = op_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let op_completed_at_ms = crate::execution_trace::now_ms();
+        invocation.edit(|execution,_|{
+            let record=execution.plugin.as_mut().unwrap().operations.iter_mut().find(|r|r.operation_id==operation).unwrap();
+            let outcome=match &result{Ok(_)=>ToolOutcome::Succeeded,Err(e)if matches!(e.code,rt::ErrorCode::Unavailable|rt::ErrorCode::StaleHandle|rt::ErrorCode::CleanupFailed)=>ToolOutcome::Unknown,Err(_)=>ToolOutcome::Failed};
+            record.duration_ms=Some(op_duration_ms);
+            if outcome != ToolOutcome::Unknown {
+                record.completed_at_ms=Some(op_completed_at_ms.max(record.started_at_ms.unwrap_or(op_completed_at_ms)));
+            }
+            record.outcome=outcome;
+            record.result=Some(match &result{Ok(v)=>json!({"processId":v["processId"],"state":v["state"],"nextCursor":v["nextCursor"]}),Err(e)=>json!({"code":e.code})});
+        }).await?;
         result
     }
 }

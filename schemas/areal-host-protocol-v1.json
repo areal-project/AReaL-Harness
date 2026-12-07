@@ -29894,6 +29894,17 @@
                 ],
                 "type": "object"
               },
+              "completedAtMs": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "delivery": {
                 "additionalProperties": true,
                 "properties": {
@@ -30164,6 +30175,17 @@
           ],
           "type": "object"
         },
+        "completedAtMs": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "delivery": {
           "additionalProperties": true,
           "properties": {
@@ -30413,6 +30435,17 @@
             "workgroupId"
           ],
           "type": "object"
+        },
+        "completedAtMs": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "delivery": {
           "additionalProperties": true,
@@ -30840,6 +30873,17 @@
                       "workgroupId"
                     ],
                     "type": "object"
+                  },
+                  "completedAtMs": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "delivery": {
                     "additionalProperties": true,
@@ -31905,6 +31949,18 @@
                 }
               ]
             },
+            "createdAtMs": {
+              "anyOf": [
+                {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                {
+                  "format": "int64",
+                  "type": "null"
+                }
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -31922,7 +31978,31 @@
         },
         {
           "properties": {
+            "completedAtMs": {
+              "anyOf": [
+                {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                {
+                  "format": "int64",
+                  "type": "null"
+                }
+              ]
+            },
             "createdAt": {
+              "anyOf": [
+                {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                {
+                  "format": "int64",
+                  "type": "null"
+                }
+              ]
+            },
+            "createdAtMs": {
               "anyOf": [
                 {
                   "format": "int64",
@@ -31966,11 +32046,35 @@
         {
           "description": "\u6a21\u578b\u663e\u5f0f\u8fd4\u56de\u7684\u601d\u8003\u6587\u672c\uff0c\u72ec\u7acb\u4e8e\u6b63\u6587\u4e14\u4e0d\u56de\u653e\u4e3a\u6a21\u578b\u8f93\u5165\u3002",
           "properties": {
+            "completedAtMs": {
+              "anyOf": [
+                {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                {
+                  "format": "int64",
+                  "type": "null"
+                }
+              ]
+            },
             "content": {
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "createdAtMs": {
+              "anyOf": [
+                {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                {
+                  "format": "int64",
+                  "type": "null"
+                }
+              ]
             },
             "id": {
               "type": "string"
@@ -32062,6 +32166,18 @@
         },
         {
           "properties": {
+            "createdAtMs": {
+              "anyOf": [
+                {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                {
+                  "format": "int64",
+                  "type": "null"
+                }
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -32297,6 +32413,18 @@
             }
           ]
         },
+        "completedAtMs": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "null"
+            }
+          ]
+        },
         "durationMs": {
           "anyOf": [
             {
@@ -32478,6 +32606,32 @@
     },
     "WorkbenchManagedHookExecution": {
       "properties": {
+        "completedAtMs": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "null"
+            }
+          ]
+        },
+        "durationMs": {
+          "anyOf": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "null"
+            }
+          ]
+        },
         "event": {
           "type": "string"
         },
@@ -32494,6 +32648,18 @@
           "x-opaque": true,
           "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
+        },
+        "startedAtMs": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -32712,6 +32878,32 @@
     },
     "WorkbenchManagedPluginOperation": {
       "properties": {
+        "completedAtMs": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "null"
+            }
+          ]
+        },
+        "durationMs": {
+          "anyOf": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "type": "string"
         },
@@ -32731,6 +32923,18 @@
           "x-opaque": true,
           "description": "Core \u672a\u5728 areal-core-v1.json \u58f0\u660e\u8be5\u5b57\u6bb5\u7ed3\u6784\uff0c\u6309\u539f\u6837\u900f\u4f20\u3002",
           "x-source": "schemas/areal-core-v1.json"
+        },
+        "startedAtMs": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -32767,6 +32971,18 @@
             "$ref": "#/$defs/WorkbenchManagedTraceActivity"
           },
           "type": "array"
+        },
+        "completedAtMs": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "null"
+            }
+          ]
         },
         "queueDurationMs": {
           "anyOf": [
@@ -32863,6 +33079,18 @@
               "type": "string"
             },
             {
+              "type": "null"
+            }
+          ]
+        },
+        "firstContentAtMs": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "format": "int64",
               "type": "null"
             }
           ]

@@ -50,6 +50,43 @@ export function formatTraceDuration(
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
+function dateParts(ms?: number | null) {
+  if (ms == null || !Number.isFinite(ms)) return undefined;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return undefined;
+  const p2 = (v: number) => String(v).padStart(2, "0");
+  return {
+    d,
+    p2,
+    ymd: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
+    hms: `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`,
+    millis: `.${String(d.getMilliseconds()).padStart(3, "0")}`,
+  };
+}
+
+/** 格式化为带本地时区偏移的 RFC3339 毫秒时间戳（如 2026-12-07T16:42:05.123+08:00），缺失值绝不伪造。 */
+export function formatTraceIsoTimestamp(ms?: number | null): string | undefined {
+  const p = dateParts(ms);
+  if (!p) return undefined;
+  const offsetMinutes = -p.d.getTimezoneOffset();
+  const absOffset = Math.abs(offsetMinutes);
+  return `${p.ymd}T${p.hms}${p.millis}${offsetMinutes >= 0 ? "+" : "-"}${p.p2(Math.floor(absOffset / 60))}:${p.p2(absOffset % 60)}`;
+}
+
+/** 格式化为本地精确日期与毫秒时间（YYYY-MM-DD HH:mm:ss.SSS）。 */
+export function formatTraceExactTime(ms?: number | null): string | undefined {
+  const p = dateParts(ms);
+  return p ? `${p.ymd} ${p.hms}${p.millis}` : undefined;
+}
+
+/** 格式化为紧凑时钟时间（HH:mm:ss 与 .SSS 分离，便于窄屏自适应）。 */
+export function formatTraceClockParts(
+  ms?: number | null,
+): { hms: string; millis: string } | undefined {
+  const p = dateParts(ms);
+  return p ? { hms: p.hms, millis: p.millis } : undefined;
+}
+
 export function isQuietTraceEntry(entry: TrajectoryEntry): boolean {
   return entry.activity?.kind === "retryWait";
 }

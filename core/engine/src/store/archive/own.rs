@@ -214,12 +214,16 @@ fn conversation_turn_trace(turn: &Turn) -> Value {
     }
     let activities: Vec<&areal_protocol::TraceActivity> =
         kept_indices.into_iter().map(|index| &raw[index]).collect();
-    json!({
+    let mut projected = json!({
         "startedAtMs": turn.trace.started_at_ms,
         "queuedAtMs": turn.trace.queued_at_ms,
         "queueDurationMs": turn.trace.queue_duration_ms,
         "activities": activities,
-    })
+    });
+    if let Some(completed_at_ms) = turn.trace.completed_at_ms {
+        projected["completedAtMs"] = json!(completed_at_ms);
+    }
+    projected
 }
 
 fn turn_presentation(turn: &Turn, conversation: bool) -> Value {
@@ -979,6 +983,7 @@ fn build_tool_preview(item_value: &Value, max_bytes: usize) -> Option<Value> {
                     | "operationId"
                     | "outcome"
                     | "startedAtMs"
+                    | "completedAtMs"
                     | "durationMs"
                     | "backend"
                     | "interactiveResult"

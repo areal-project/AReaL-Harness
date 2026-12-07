@@ -440,6 +440,8 @@ mod tests {
                     .items
                     .push(Item::AgentMessage {
                         created_at: Some(crate::now()),
+                        created_at_ms: Some(crate::execution_trace::now_ms()),
+                        completed_at_ms: None,
                         phase: None,
                         id: id(),
                         text: "observed evidence ".repeat(100),

@@ -524,3 +524,29 @@ async fn endpoint_uses_cli_environment_model_in_start_and_configure() {
         assert_eq!(sent["params"]["model"], expected);
     }
 }
+
+#[test]
+fn format_utc_iso_ms_and_stamp_event_preserve_exact_millisecond_boundaries() {
+    assert_eq!(format_utc_iso_ms(0), "1970-01-01T00:00:00.000Z");
+    assert_eq!(
+        format_utc_iso_ms(1_709_251_199_987),
+        "2024-02-29T23:59:59.987Z"
+    );
+    assert_eq!(
+        format_utc_iso_ms(1_796_632_902_045),
+        "2026-12-07T08:41:42.045Z"
+    );
+    assert_eq!(format_utc_iso_ms(-1), "1969-12-31T23:59:59.999Z");
+
+    let frame = stamp_event_at(
+        json!({"type": "assistant", "session_id": "s1"}),
+        1_796_632_902_045,
+    );
+    assert_eq!(frame["timestamp_ms"], 1_796_632_902_045_i64);
+    assert_eq!(frame["timestamp"], "2026-12-07T08:41:42.045Z");
+    assert_eq!(frame["type"], "assistant");
+
+    // 显式时间戳不会被重复覆盖。
+    let restamped = stamp_event_at(frame.clone(), 1_800_000_000_000);
+    assert_eq!(restamped, frame);
+}
