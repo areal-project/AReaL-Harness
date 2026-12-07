@@ -1,0 +1,24 @@
+clients/gui/renderer/src/ModelTrajectoryPane.test.tsx
+  h_6273be3493c652 1-71
+clients/gui/renderer/src/ModelTrajectoryPane.tsx
+  h_6273be3493c652 120,133-146,160-164,476-477,513,595,638-642
+clients/gui/renderer/src/trajectory/TrajectoryTimeline.tsx
+  h_6273be3493c652 89,101,264-266
+clients/gui/renderer/src/trajectory/ledger-model.test.ts
+  h_6273be3493c652 447-646
+clients/gui/renderer/src/trajectory/ledger-model.ts
+  h_6273be3493c652 399,425,477,486,503,541-545,554,613,684,718,721-742,751-758,772,788,811-816,825,897,902-909,919,1057
+clients/gui/scripts/execution-trace-ui-smoke.mjs
+  h_6273be3493c652 26-27,36-40,98-101,104-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "482141b3e68c0536fcf441e4e22dd26ed34caf27",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
