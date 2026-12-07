@@ -31,6 +31,7 @@ import { useRecoveryNotices } from "./state/useRecoveryNotices.js";
 import { useSessionNavigation } from "./state/useSessionNavigation.js";
 import { useSideConversations } from "./state/useSideConversations.js";
 import { preloadMessageResponse } from "./components/ai-elements/message.js";
+import { scheduleIdleTask } from "./lib/scheduleIdle.js";
 import { useStartupPresentation } from "./state/useStartupPresentation.js";
 import { useStartupRecovery } from "./state/useStartupRecovery.js";
 import { useWorkbenchAppearance } from "./state/useWorkbenchAppearance.js";
@@ -187,6 +188,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     { themeReady, startupReady, restorationFailed, projectFailureReady },
     restoration,
     restorationOwner,
+    { onInitialReleased: () => scheduleIdleTask(() => void preloadMessageResponse()) },
   );
   const preview = useWorkspacePreview(services, session, workspacePanels, setError);
   const { previewOwner, browserWorkspace, rememberPanelTrigger, openBrowser, onLink } = preview;
@@ -283,15 +285,6 @@ function AppContent({ services }: { services: PlatformServices }) {
     onError: () => onTrajectoryStatus(null),
   });
   const { readTurnReview, selectedCompletion, completionInterruptPending } = observation;
-  useEffect(() => {
-    if (!initialReleased) return;
-    if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(() => void preloadMessageResponse(), { timeout: 1000 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const timer = window.setTimeout(() => void preloadMessageResponse(), 150);
-    return () => window.clearTimeout(timer);
-  }, [initialReleased]);
   useEffect(observation.markForegroundCompletionRead, [
     initialReleased,
     project?.id,
