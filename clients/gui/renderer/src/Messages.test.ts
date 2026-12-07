@@ -20,4 +20,13 @@ describe("messages scroll container ownership", () => {
     const block = css.match(/\.messages\s*\{[^}]*\}/)?.[0] ?? "";
     expect(block).toContain("overflow-anchor: none;");
   });
+
+  it("de-emphasizes process commentary with subtle foreground token instead of primary text color", () => {
+    const css = readFileSync(new URL("./workbench.css", import.meta.url), "utf8");
+    const block =
+      css.match(
+        /\.turn-progress-body\s+\.assistant-message\[data-message-phase="commentary"\]\s*\{[^}]*\}/,
+      )?.[0] ?? "";
+    expect(block).toContain("color: var(--color-foreground-subtle);");
+  });
 });

@@ -77,6 +77,7 @@ import { UserFeedback } from "./UserFeedback.js";
 import { TurnHookStats } from "./TurnHookStats.js";
 import { agentAssignment } from "./AgentIdentity.js";
 import { ToolEvent } from "./ToolEvent.js";
+import { CollapsibleText } from "./CollapsibleText.js";
 import { TurnActivity, TurnExecution } from "./TurnExecution.js";
 import { SentUserMessage } from "./SentUserMessage.js";
 import {
@@ -592,12 +593,49 @@ export function Messages({
     },
     [fileOpen, onFile, project.id, thread.id],
   );
-  const renderAgentMessage = (entry: Data, turn: Data, deferActions = false) => {
+  const renderAgentMessage = (
+    entry: Data,
+    turn: Data,
+    deferActions = false,
+    collapsible = false,
+  ) => {
     if (!entry.text?.trim()) return null;
     const blocks = projectConversationContent(
       entry.text,
       turn.status === "completed",
       turn.status === "inProgress",
+    );
+    const streaming =
+      turn.status === "inProgress" &&
+      (entry.phase !== "commentary" ||
+        entry.id ===
+          turn.items?.findLast((item: Data) =>
+            ["agentMessage", "dynamicToolCall", "userMessage", "agentMedia"].includes(item.type),
+          )?.id);
+    const content = (
+      <ConversationContentView
+        blocks={blocks}
+        markdown={(text, offset) => (
+          <MessageResponse
+            diagramScope={JSON.stringify([owner, turn.id, entry.id, offset])}
+            onExpandDiagram={(selection) => setDiagram({ ...selection, owner })}
+            className="conversation-markdown"
+            preserveLineBreaks
+            streaming={streaming}
+            theme={dark ? "dark" : "light"}
+            onOpenExternalUrl={onLink}
+            onOpenFileLink={openReplyFile}
+            onRenderImage={(uri, name) =>
+              renderImage(uri, name, mediaOwner(entry, turn.id, mediaGeneration))
+            }
+            onRenderFileCard={renderFileCard}
+            fileLinks
+            webPreviews
+          >
+            {text}
+          </MessageResponse>
+        )}
+      />
     );
     return (
       <div
@@ -606,38 +644,13 @@ export function Messages({
         data-side-item-id={entry.id}
         key={entry.id}
       >
-        <ConversationContentView
-          blocks={blocks}
-          markdown={(text, offset) => (
-            <MessageResponse
-              diagramScope={JSON.stringify([owner, turn.id, entry.id, offset])}
-              onExpandDiagram={(selection) => setDiagram({ ...selection, owner })}
-              className="conversation-markdown"
-              preserveLineBreaks
-              streaming={
-                turn.status === "inProgress" &&
-                (entry.phase !== "commentary" ||
-                  entry.id ===
-                    turn.items?.findLast((item: Data) =>
-                      ["agentMessage", "dynamicToolCall", "userMessage", "agentMedia"].includes(
-                        item.type,
-                      ),
-                    )?.id)
-              }
-              theme={dark ? "dark" : "light"}
-              onOpenExternalUrl={onLink}
-              onOpenFileLink={openReplyFile}
-              onRenderImage={(uri, name) =>
-                renderImage(uri, name, mediaOwner(entry, turn.id, mediaGeneration))
-              }
-              onRenderFileCard={renderFileCard}
-              fileLinks
-              webPreviews
-            >
-              {text}
-            </MessageResponse>
-          )}
-        />
+        {collapsible && !streaming ? (
+          <CollapsibleText key={`${owner}:${entry.id}`} onExpandedChange={() => readHere()}>
+            {content}
+          </CollapsibleText>
+        ) : (
+          content
+        )}
       </div>
     );
   };
@@ -1211,7 +1224,7 @@ export function Messages({
                   };
                   const forkControls = (
                     <>
-                      {canFork && turn.status !== "inProgress" && (
+                      {canFork && turn.status !== "inProgress" && turn.status !== "failed" && (
                         <Button
                           type="button"
                           variant="ghost-subtle"
@@ -1226,23 +1239,26 @@ export function Messages({
                           <span>{t("chat.fork.label")}</span>
                         </Button>
                       )}
-                      {canFork && inspectTurn && turn.status !== "inProgress" && (
-                        <Button
-                          type="button"
-                          variant="ghost-subtle"
-                          size="xs"
-                          aria-label={t("chat.selection.inspectSourceTurn")}
-                          onClick={() =>
-                            document
-                              .querySelector<HTMLElement>(
-                                `[data-turn-id="${CSS.escape(inspectTurn)}"]`,
-                              )
-                              ?.scrollIntoView({ block: "center" })
-                          }
-                        >
-                          {t("chat.selection.inspectSource")}
-                        </Button>
-                      )}
+                      {canFork &&
+                        inspectTurn &&
+                        turn.status !== "inProgress" &&
+                        turn.status !== "failed" && (
+                          <Button
+                            type="button"
+                            variant="ghost-subtle"
+                            size="xs"
+                            aria-label={t("chat.selection.inspectSourceTurn")}
+                            onClick={() =>
+                              document
+                                .querySelector<HTMLElement>(
+                                  `[data-turn-id="${CSS.escape(inspectTurn)}"]`,
+                                )
+                                ?.scrollIntoView({ block: "center" })
+                            }
+                          >
+                            {t("chat.selection.inspectSource")}
+                          </Button>
+                        )}
                     </>
                   );
                   const allSegments = executionSegments(
@@ -1537,6 +1553,7 @@ export function Messages({
                               item,
                               turn,
                               item.id === finalMessage?.id,
+                              group.progress && item.phase === "commentary",
                             );
                           if (item.type === "agentMedia")
                             return (
@@ -1749,10 +1766,12 @@ export function Messages({
                             action={action}
                             inherited={isInherited}
                           />
-                          <span className="message-branch-meta">
-                            {forkControls}
-                            <MessageTime createdAt={responseMessage.createdAt} />
-                          </span>
+                          {turn.status !== "failed" && (
+                            <span className="message-branch-meta">
+                              {forkControls}
+                              <MessageTime createdAt={responseMessage.createdAt} />
+                            </span>
+                          )}
                           {live.responseActions?.(responseMessage)}
                           {!isInherited && !readOnly && (
                             <UserFeedback
@@ -1775,15 +1794,17 @@ export function Messages({
                             action={action}
                             inherited={isInherited}
                           />
-                          <span className="message-branch-meta">
-                            {forkControls}
-                            <MessageTime
-                              createdAt={
-                                turn.items?.findLast((item: Data) => item.type === "agentMessage")
-                                  ?.createdAt
-                              }
-                            />
-                          </span>
+                          {turn.status !== "failed" && (
+                            <span className="message-branch-meta">
+                              {forkControls}
+                              <MessageTime
+                                createdAt={
+                                  turn.items?.findLast((item: Data) => item.type === "agentMessage")
+                                    ?.createdAt
+                                }
+                              />
+                            </span>
+                          )}
                         </div>
                       ) : null}
                       {hasInterruption && stopHeading}
@@ -1809,11 +1830,14 @@ export function Messages({
                         </TimelineNotice>
                       )}
                       <ModelChanges changes={thread.desktop?.modelChanges} afterTurnId={turn.id} />
-                      {canFork && forkReason && turn.status !== "inProgress" && (
-                        <p id={`fork-reason-${turn.id}`} className="notice">
-                          {forkReason}
-                        </p>
-                      )}
+                      {canFork &&
+                        forkReason &&
+                        turn.status !== "inProgress" &&
+                        turn.status !== "failed" && (
+                          <p id={`fork-reason-${turn.id}`} className="notice">
+                            {forkReason}
+                          </p>
+                        )}
                       {canFork && forkError?.turnId === turn.id && (
                         <p role="alert" className="notice">
                           {forkError?.message /* raw-error-ok: 已呈现 */}

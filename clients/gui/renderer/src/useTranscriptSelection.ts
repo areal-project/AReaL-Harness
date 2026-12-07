@@ -136,19 +136,29 @@ export function useTranscriptSelection({
     const text = selected.toString();
     if (!text.trim()) return;
     const turnId = start.closest<HTMLElement>("[data-turn-id]")?.dataset.turnId;
-    const itemId = start.dataset.sideItemId;
-    if (!turnId || !itemId) return;
+    const rawItemId = start.dataset.sideItemId;
+    if (!turnId || !rawItemId) return;
+    const inlineThinkingSelection = rawItemId.endsWith(":think");
+    const canonicalItemId = inlineThinkingSelection
+      ? rawItemId.slice(0, -":think".length)
+      : rawItemId;
     const sourceTurn = (thread.turns ?? []).find((turn: Data) => turn.id === turnId);
-    const canonical = sourceTurn?.items?.find((item: Data) => item.id === itemId);
+    const canonical = sourceTurn?.items?.find(
+      (item: Data) =>
+        item.id === rawItemId || (inlineThinkingSelection && item.id === canonicalItemId),
+    );
     if (!canonical) return;
+    const itemId = canonical.id;
     const contentType: ConversationSelectionContentType =
-      canonical.type === "userMessage"
-        ? "user"
-        : canonical.type === "agentMessage"
-          ? "assistant"
-          : canonical.type === "reasoning"
-            ? "reasoning"
-            : "tool";
+      inlineThinkingSelection && canonical.id === canonicalItemId
+        ? "reasoning"
+        : canonical.type === "userMessage"
+          ? "user"
+          : canonical.type === "agentMessage"
+            ? "assistant"
+            : canonical.type === "reasoning"
+              ? "reasoning"
+              : "tool";
     const viewport = container.current.getBoundingClientRect();
     const visibleRects = [...range.getClientRects()].filter(
       (rect) =>

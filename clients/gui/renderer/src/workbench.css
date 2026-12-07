@@ -3443,6 +3443,10 @@ button[aria-label="停止"] {
 .assistant-message[data-message-phase="commentary"] {
   margin: var(--conversation-gap) 0;
 }
+/* 过程说明与最终回复共用字号和行高，只用次级前景色弱化过程层级（CONV-RHYTHM-01）。 */
+.turn-progress-body .assistant-message[data-message-phase="commentary"] {
+  color: var(--color-foreground-subtle);
+}
 .conversation-web-preview {
   display: flex;
   align-items: center;

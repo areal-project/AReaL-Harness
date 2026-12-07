@@ -14,6 +14,7 @@ import {
   hasForkPreTurnCompaction,
   hasVisibleProgressEntries,
   progressGroups,
+  splitInlineThinking,
   splitTurnTrailingNotices,
   activityRuns,
   isTruncatedReasoningFragment,
@@ -1152,5 +1153,152 @@ describe("processItems with omitted history tails", () => {
     expect(agentSettledStatusOf(thread, "child-ok")).toBe("completed");
     expect(agentSettledStatusOf(thread, "child-fail")).toBe("failed");
     expect(agentSettledStatusOf(thread, "child-timeout")).toBeUndefined();
+  });
+});
+
+describe("inline <think> projection", () => {
+  it("splits leading <think> blocks from visible text while keeping mid-message literal tags", () => {
+    expect(splitInlineThinking("<think>\nstep 1\n</think>\nI'll set up the skeleton.")).toEqual({
+      thinking: ["step 1"],
+      visible: "I'll set up the skeleton.",
+    });
+    expect(splitInlineThinking(" \n<think>first</think>\n<think>second</think>\nDone.")).toEqual({
+      thinking: ["first", "second"],
+      visible: "Done.",
+    });
+    expect(splitInlineThinking("<think>\nonly thinking\n</think>")).toEqual({
+      thinking: ["only thinking"],
+      visible: "",
+    });
+    expect(splitInlineThinking("Literal <think>example</think> in the middle")).toBeNull();
+    expect(splitInlineThinking("<think>still running</thi", true)).toEqual({
+      thinking: ["still running"],
+      visible: "",
+    });
+    expect(splitInlineThinking("<thi", true)).toEqual({
+      thinking: [],
+      visible: "",
+    });
+    expect(splitInlineThinking("<thi", false)).toBeNull();
+  });
+
+  it("keeps tool calls grouped across pure-<think> commentary and absorbs thinking into reasoning", () => {
+    const items = [
+      {
+        id: "t1",
+        type: "dynamicToolCall",
+        tool: "edit_files",
+        status: "completed",
+        success: true,
+        arguments: { files: [{ path: "a.txt" }] },
+      },
+      {
+        id: "m1",
+        type: "agentMessage",
+        phase: "commentary",
+        text: "<think>\nFirst, the parent directory is needed.\n</think>",
+      },
+      {
+        id: "t2",
+        type: "dynamicToolCall",
+        tool: "run_command",
+        status: "completed",
+        success: true,
+        arguments: { command: "mkdir -p work" },
+      },
+      {
+        id: "m2",
+        type: "agentMessage",
+        phase: "commentary",
+        text: "<think>\nNow retry edit_files.\n</think>\nReady to write.",
+      },
+    ];
+    const segments = executionSegments(items, "inProgress");
+    expect(segments.map((segment) => segment.type)).toEqual(["executionGroup", "agentMessage"]);
+    expect(segments[1].id).toBe("m2");
+    expect(segments[1].text).toBe("Ready to write.");
+
+    const rows = timelineItems(segments[0].items);
+    const runs = activityRuns(rows);
+    expect(runs).toHaveLength(2);
+    expect(runs[0].key).toBe("工具");
+    expect(runs[0].items.map((item) => item.type)).toEqual([
+      "dynamicToolCall",
+      "reasoningGroup",
+      "dynamicToolCall",
+    ]);
+    expect(runs[1].items[0].type).toBe("reasoningGroup");
+  });
+
+  it("routes final_answer leading <think> into TurnProgress and reports thinking while streaming", () => {
+    const completedItems = [
+      { id: "u1", type: "userMessage", content: [{ type: "text", text: "hi" }] },
+      {
+        id: "f1",
+        type: "agentMessage",
+        phase: "final_answer",
+        text: "<think>private draft</think>\nClean final reply.",
+      },
+    ];
+    const segments = executionSegments(completedItems, "completed");
+    const groups = progressGroups(segments, "turn-1", undefined, "f1");
+    expect(
+      groups.map((group) => ({
+        progress: group.progress,
+        types: group.entries.map((e) => e.item.type),
+      })),
+    ).toEqual([
+      { progress: false, types: ["userMessage"] },
+      { progress: true, types: ["executionGroup"] },
+      { progress: false, types: ["agentMessage"] },
+    ]);
+    expect(groups[2].entries[0].item.text).toBe("Clean final reply.");
+
+    const streamingLabel = activityLabel(
+      { state: { connected: true, threads: { th: { executionConnected: true } } } },
+      "th",
+      {
+        id: "turn-2",
+        status: "inProgress",
+        items: [
+          {
+            id: "m-stream",
+            type: "agentMessage",
+            phase: "commentary",
+            text: "<think>checking files...",
+          },
+        ],
+      },
+    );
+    expect(streamingLabel).toBe("正在思考…");
+  });
+
+  it("preserves anchored timeline notices after a pure-<think> agentMessage", () => {
+    const items = [
+      { id: "u1", type: "userMessage", content: [{ type: "text", text: "go" }] },
+      {
+        id: "m-only-think",
+        type: "agentMessage",
+        phase: "commentary",
+        text: "<think>checking context</think>",
+      },
+      { id: "f1", type: "agentMessage", phase: "final_answer", text: "done" },
+    ];
+    const notices = turnTimelineNotices({
+      id: "turn-notice",
+      items,
+      trace: {
+        activities: [
+          { id: "c1", kind: "compaction", status: "completed", afterItemId: "m-only-think" },
+        ],
+      },
+    });
+    const segments = executionSegments(items, "completed", notices);
+    expect(segments.map((s) => s.type)).toEqual([
+      "userMessage",
+      "executionGroup",
+      "timelineNotice",
+      "agentMessage",
+    ]);
   });
 });

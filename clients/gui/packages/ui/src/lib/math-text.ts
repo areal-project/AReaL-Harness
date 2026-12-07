@@ -6,6 +6,9 @@ const texCommandPattern = /\\[A-Za-z]+/;
 const simpleMathIdentifierPattern = /^(?:[A-Za-z]|[a-z][A-Za-z0-9]{1,2}|\d+(?:\.\d+)?)$/;
 const compactCurrencyRangePrefixPattern = /^(?:\d[\d,]*(?:\.\d+)?|\.\d+)[+\-*/]$/;
 const compactCurrencyAmountStartPattern = /^(?:\d|\.\d)/;
+const shellVariablePrefixPattern =
+  /^(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})[^$\s]*[/_+\-=:.]$/;
+const shellVariableStartPattern = /^(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/;
 
 function getMarkdownFence(line: string): { marker: string; length: number } | null {
   const match = markdownFencePattern.exec(line);
@@ -78,6 +81,18 @@ function isLikelyCompactCurrencyRangeText(
   return compactCurrencyAmountStartPattern.test(text.slice(closingIndex + 1));
 }
 
+function isLikelyShellVariableSequence(
+  text: string,
+  closingIndex: number,
+  content: string,
+): boolean {
+  if (!shellVariablePrefixPattern.test(content)) {
+    return false;
+  }
+
+  return shellVariableStartPattern.test(text.slice(closingIndex + 1));
+}
+
 function normalizeSingleDollarMathInText(text: string): string {
   if (!text.includes("$")) {
     return text;
@@ -104,6 +119,13 @@ function normalizeSingleDollarMathInText(text: string): string {
     if (isLikelyCompactCurrencyRangeText(text, closingIndex, content)) {
       // `$5-$10` 这类紧凑价格区间的第二个 `$` 会被误当成公式闭合符。
       // 只转义当前 `$`，让整段继续按普通文本渲染并保留美元符号。
+      output += "\\$";
+      continue;
+    }
+
+    if (isLikelyShellVariableSequence(text, closingIndex, content)) {
+      // `$BASE/$name`、`${DIR}/${FILE}` 这类连续 shell 变量会被误当成公式。
+      // 只转义当前 `$`，让后续变量继续按普通文本扫描。
       output += "\\$";
       continue;
     }

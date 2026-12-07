@@ -1,6 +1,7 @@
 import { Button } from "@areal/ui";
 import { useReducedMotion } from "./settings/applicationPreferences.js";
 import { createPortal } from "react-dom";
+import { splitInlineThinking } from "./conversationPresentation.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Data } from "./services.js";
 import { goalContinuationLabel } from "./conversationPresentation.js";
@@ -460,7 +461,8 @@ export function TurnNavigation({
             <p>
               {(previewTurn.items ?? [])
                 .filter((item: Data) => item.type === "agentMessage" && item.text)
-                .map((item: Data) => item.text)
+                .map((item: Data) => splitInlineThinking(item.text)?.visible ?? item.text)
+                .filter((text: string) => text.trim())
                 .join(" ")
                 .replace(/\s+/g, " ") ||
                 ({

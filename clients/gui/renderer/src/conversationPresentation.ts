@@ -775,6 +775,101 @@ const hasProcessState = (result: Data) =>
     result.commandStatus,
   );
 
+export interface InlineThinkingSplit {
+  thinking: string[];
+  visible: string;
+}
+
+const OPEN_THINK_TAG = "<think>";
+const CLOSE_THINK_TAG = "</think>";
+
+/**
+ * 识别模型输出开头的显式 `<think>...</think>` 思考块（边界与 Core `history_thinking.rs` 一致）：
+ * 仅剥离消息开头连续的 `<think>` 块，正文中段出现的字面 `<think>` 原样保留；
+ * 不修改 Core 持久记录，保持 RL / 多轮回放的字节保真。
+ */
+export function splitInlineThinking(text: string, streaming = false): InlineThinkingSplit | null {
+  let rest = text.trimStart();
+  if (!rest) return null;
+  if (!rest.startsWith(OPEN_THINK_TAG)) {
+    if (streaming && OPEN_THINK_TAG.startsWith(rest)) {
+      return { thinking: [], visible: "" };
+    }
+    return null;
+  }
+  const thinking: string[] = [];
+  while (rest.startsWith(OPEN_THINK_TAG)) {
+    const body = rest.slice(OPEN_THINK_TAG.length);
+    const closeIndex = body.indexOf(CLOSE_THINK_TAG);
+    if (closeIndex < 0) {
+      let openThought = body;
+      if (streaming) {
+        // 流式末尾若刚吐出半截 `</think>`（如 `</thi`），暂不暴露给实时思考预览。
+        for (let len = CLOSE_THINK_TAG.length - 1; len >= 1; len -= 1) {
+          if (openThought.endsWith(CLOSE_THINK_TAG.slice(0, len))) {
+            openThought = openThought.slice(0, -len);
+            break;
+          }
+        }
+      }
+      const trimmedThought = openThought.trim();
+      if (trimmedThought) thinking.push(trimmedThought);
+      return { thinking, visible: "" };
+    }
+    const trimmedThought = body.slice(0, closeIndex).trim();
+    if (trimmedThought) thinking.push(trimmedThought);
+    rest = body.slice(closeIndex + CLOSE_THINK_TAG.length).trimStart();
+  }
+  return { thinking, visible: rest };
+}
+
+function projectInlineThinkingItems(items: Data[], turnStatus?: string): Data[] {
+  const streaming = turnStatus === "inProgress";
+  let lastAgentIndex = -1;
+  if (streaming) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      if (items[i]?.type === "agentMessage" && !items[i]?.historyOmitted) {
+        lastAgentIndex = i;
+        break;
+      }
+    }
+  }
+  const projected: Data[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (
+      item?.type !== "agentMessage" ||
+      item.historyOmitted ||
+      typeof item.text !== "string" ||
+      !item.text
+    ) {
+      projected.push(item);
+      continue;
+    }
+    const split = splitInlineThinking(item.text, streaming && i === lastAgentIndex);
+    if (!split) {
+      projected.push(item);
+      continue;
+    }
+    if (split.thinking.length > 0) {
+      projected.push({
+        id: `${item.id}:think`,
+        type: "reasoning",
+        summary: [],
+        content: split.thinking,
+        sourceItemId: item.id,
+        createdAt: item.createdAt,
+      });
+    }
+    if (split.visible.length > 0) {
+      projected.push({ ...item, text: split.visible });
+    } else if (split.thinking.length === 0) {
+      projected.push({ ...item, text: "" });
+    }
+  }
+  return projected;
+}
+
 /** One-to-one projection of a single turn. Only an unambiguous earlier Core
  * process start can own observations. Preserve raw members and explicit stop /
  * failed-read actions; consumers may hide processOwnerId rows, never delete them.
@@ -807,7 +902,7 @@ export function processItems(items: Data[], turnStatus?: string): Data[] {
     if (item.tool === "read_process" && (hasProcessState(result) || item.status === "inProgress"))
       owners.set(index, items[start].id);
   });
-  return items.map((item, index) => {
+  const processed = items.map((item, index) => {
     if (owners.has(index)) return { ...item, processOwnerId: owners.get(index) };
     if (
       !startsProcess(item) ||
@@ -872,6 +967,7 @@ export function processItems(items: Data[], turnStatus?: string): Data[] {
           !hasSubsequentOmittedHistory),
     };
   });
+  return projectInlineThinkingItems(processed, turnStatus);
 }
 
 /** Compose readable conversation nodes from Core items without changing their identity or order. */
@@ -919,6 +1015,8 @@ export function executionSegments(
     }
     if (item.historyOmitted) continue;
     if (typeof item.id === "string" && item.id) residentIds.add(item.id);
+    if (typeof item.sourceItemId === "string" && item.sourceItemId)
+      residentIds.add(item.sourceItemId);
   }
   const firstItem = projected[0];
   const turnStartOmitted =
@@ -953,7 +1051,8 @@ export function executionSegments(
     result.push(...attached);
     group = undefined;
   };
-  for (const item of projected) {
+  for (let index = 0; index < projected.length; index += 1) {
+    const item = projected[index];
     if (item.type === "historyPageGap" && item.topologyKnown && !item.spansTurns) {
       if (group) group.items.push(item);
       else result.push(item);
@@ -1019,6 +1118,9 @@ export function executionSegments(
       }
     }
     flushAnchored(item.id);
+    if (typeof item.sourceItemId === "string" && projected[index + 1]?.id !== item.sourceItemId) {
+      flushAnchored(item.sourceItemId);
+    }
   }
   return result;
 }
