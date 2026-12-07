@@ -76,7 +76,7 @@ describe("TurnProgress heading", () => {
     expect(markup).not.toContain("Working for");
   });
 
-  it("counts failed tool steps in the finished heading", () => {
+  it("omits failed tool step counts from the finished heading", () => {
     const markup = renderToStaticMarkup(
       createElement(TurnProgress, {
         settled: true,
@@ -100,62 +100,11 @@ describe("TurnProgress heading", () => {
         children: "Activity content",
       }),
     );
-    expect(markup).toContain("Worked for 0m 44s · 1 failed");
+    expect(markup).toContain("Worked for 0m 44s");
+    expect(markup).not.toContain("failed");
   });
 
-  it("omits fs_stat NOT_FOUND probes from a completed turn heading while keeping real failures", () => {
-    const missingStat = (id: string, code = "NOT_FOUND") => ({
-      id,
-      type: "dynamicToolCall",
-      tool: "fs_stat",
-      status: "failed",
-      success: false,
-      arguments: { path: "src/AGENTS.md" },
-      contentItems: [{ type: "inputText", text: JSON.stringify({ error: { code } }) }],
-    });
-    const cleanMarkup = renderToStaticMarkup(
-      createElement(TurnProgress, {
-        settled: true,
-        summaryAvailable: true,
-        connected: true,
-        turn: {
-          id: "turn-clean",
-          status: "completed",
-          durationMs: 57000,
-          items: [
-            missingStat("s1"),
-            {
-              id: "s2",
-              type: "historyDeferred",
-              originalType: "dynamicToolCall",
-              preview: missingStat("s2"),
-            },
-          ],
-        },
-        children: "Activity content",
-      }),
-    );
-    expect(cleanMarkup).toContain("Worked for 0m 57s");
-    expect(cleanMarkup).not.toContain("failed");
-
-    const deniedMarkup = renderToStaticMarkup(
-      createElement(TurnProgress, {
-        settled: true,
-        summaryAvailable: true,
-        connected: true,
-        turn: {
-          id: "turn-denied",
-          status: "completed",
-          durationMs: 57000,
-          items: [missingStat("s1"), missingStat("s2", "PERMISSION_DENIED")],
-        },
-        children: "Activity content",
-      }),
-    );
-    expect(deniedMarkup).toContain("Worked for 0m 57s · 1 failed");
-  });
-
-  it("retains failed tool counts across evicted pages with known topology without double-counting fs_stat NOT_FOUND", () => {
+  it("omits intermediate tool failures from the finished heading across evicted pages", () => {
     const evicted = pageTopology([
       {
         sourceTurnId: "turn-evict",
@@ -219,7 +168,8 @@ describe("TurnProgress heading", () => {
         children: "Activity content",
       }),
     );
-    expect(markup).toContain("Worked for 95m 37s · 2 failed");
+    expect(markup).toContain("Worked for 95m 37s");
+    expect(markup).not.toContain("failed");
   });
 
   it("omits task status from continuation headings too", () => {

@@ -99,7 +99,7 @@
       ]
     },
     {
-      "name": "失败的步骤留在组内，标题末尾写出失败数",
+      "name": "失败的步骤留在组内，标题不追加失败数",
       "tools": [
         ["c1", "run_command"],
         ["c2", "run_command", {}, { "success": false, "execution": { "exitCode": 1 } }]
@@ -107,7 +107,7 @@
       "runs": [
         {
           "items": ["c1", "c2"],
-          "label": { "zh-CN": "已运行命令 · 1 个失败", "en": "Ran commands · 1 failure" }
+          "label": { "zh-CN": "已运行命令", "en": "Ran commands" }
         }
       ]
     }

@@ -253,14 +253,13 @@ export function TurnExecution({
         const icon = activityStageIcon(grouped ? activityRunStages(activities)[0] : null);
         const heading =
           run.key !== null
-            ? activityRunHeading(activities, t, turn.status)
+            ? activityRunHeading(activities, t)
             : {
                 label:
                   run.items[0].type === "reasoningGroup"
                     ? t("common.turn.reasoning")
                     : t("common.turn.activity"),
               };
-        const hasAttention = grouped && !!heading.failureSummary;
         // 展开后的活动组只放同质工具行；组内与前置的思考合并为底部一个次级推理抽屉，保留全部原记录。
         const visibleRows = grouped
           ? run.items.filter((item) => item.type !== "reasoningGroup")
@@ -294,8 +293,6 @@ export function TurnExecution({
             readingKey={readingKey && JSON.stringify([readingKey, run.id, "activity"])}
             presentation={grouped ? "collapsible" : "inline"}
             label={heading.label}
-            failureSummary={grouped ? heading.failureSummary : undefined}
-            tone={hasAttention ? "attention" : undefined}
             icon={grouped ? <ActivityIcon kind={icon} /> : undefined}
             status={last ? status : undefined}
           >

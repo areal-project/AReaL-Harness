@@ -360,11 +360,13 @@ describe("activityRuns groups", () => {
     expect(toolPresentation(permDenied).failureKind).toBe("permissionDenied");
     expect(
       activityRunLabel({ key: "工具", items: [invalidArg, { ...invalidArg, id: "t3" }] }, t),
-    ).toBe("参数无效 · 2 个失败");
+    ).toBe("参数无效");
     expect(
       activityRunLabel({ key: "工具", items: [permDenied, { ...permDenied, id: "t4" }] }, t),
-    ).toBe("权限受限 · 2 个失败");
-    expect(activityRunLabel({ key: "工具", items: [invalidArg, permDenied] }, t)).toBe("2 个失败");
+    ).toBe("权限受限");
+    expect(activityRunLabel({ key: "工具", items: [invalidArg, permDenied] }, t)).toBe(
+      "参数无效，权限受限",
+    );
     const denied = tool("t5", "run_command", {
       status: "failed",
       success: false,
@@ -378,9 +380,7 @@ describe("activityRuns groups", () => {
         },
       ],
     });
-    expect(activityRunLabel({ key: "工具", items: [denied, invalidArg] }, t)).toBe(
-      "已拒绝 · 1 个失败",
-    );
+    expect(activityRunLabel({ key: "工具", items: [denied, invalidArg] }, t)).toBe("已拒绝");
     expect(activityRunLabel({ key: "工具", items: [denied, { ...denied, id: "t6" }] }, t)).toBe(
       "已拒绝",
     );
@@ -420,10 +420,10 @@ describe("activityRunLabel phrases", () => {
   it("stays past tense while a child is still running", () => {
     expect(activityRunLabel(run(read("a"), read("b", "inProgress")), t)).toBe("已探索");
   });
-  it("states failures after the phrases", () => {
+  it("omits intermediate failure counts from the group heading", () => {
     const failed = tool("c2", "run_command", { success: false, execution: { exitCode: 1 } });
     expect(activityRunLabel(run(read("a"), tool("c1", "run_command"), failed), t)).toBe(
-      "已探索，已运行命令 · 1 个失败",
+      "已探索，已运行命令",
     );
   });
 });
@@ -477,7 +477,7 @@ describe("built-in file activities", () => {
     expect(executionOutcome([missing], "failed").failures).toBe(1);
     const items = [missing, probe("fs_stat", "PERMISSION_DENIED"), probe("read_file")];
     expect(executionOutcome(items, "completed").failures).toBe(2);
-    expect(activityRunLabel({ key: "工具", items }, t, "completed")).toBe("已探索 · 2 个失败");
+    expect(activityRunLabel({ key: "工具", items }, t, "completed")).toBe("已探索");
   });
   it("ignores deferred fs_stat NOT_FOUND previews on completed turns while counting other failures", () => {
     const deferred = (id: string, code: string) => ({
@@ -506,9 +506,7 @@ describe("built-in file activities", () => {
       "completed",
     ).flatMap((segment) => segment.items ?? []);
     expect(executionOutcome(withDenied, "completed").failures).toBe(1);
-    expect(activityRunLabel({ key: "工具", items: withDenied }, t, "completed")).toBe(
-      "已探索 · 1 个失败",
-    );
+    expect(activityRunLabel({ key: "工具", items: withDenied }, t, "completed")).toBe("已探索");
   });
   it("counts distinct paths across a batch and its native child calls", () => {
     const items = [

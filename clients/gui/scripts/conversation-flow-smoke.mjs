@@ -342,7 +342,7 @@ try {
     await summary.waitFor();
     if ((await summary.getAttribute("aria-expanded")) !== "true") await summary.click();
     const failedGroup = turn.getByRole("button", {
-      name: "已修改 7 个文件，已运行命令 · 1 个失败",
+      name: "已修改 7 个文件，已运行命令",
       exact: true,
     });
     await failedGroup.click();

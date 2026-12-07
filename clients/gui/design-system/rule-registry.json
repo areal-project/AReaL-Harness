@@ -1816,7 +1816,7 @@
       "title": "两条可见文字消息之间的工具调用合成一组，不论读、改还是运行命令",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "must",
-      "textSha256": "4a28e59ba39be52c15abffa728c7e6b2f2281dcc336b8ba9cb72c83fdacf64b7",
+      "textSha256": "a568b918321be93d7248cbee51f38dd905b8590d914709723acbae8ae7dbeaa8",
       "check": "clients/gui/scripts/activity-runs.test.mjs"
     },
     {
@@ -1887,7 +1887,7 @@
       "title": "过程耗时按界面语言显示：中文运行中为已工作 15 分 29 秒，完成后为工作了 15 分 29 秒",
       "owner": "clients/gui/renderer/src/Messages.md#混合内容与过程标题",
       "strength": "default",
-      "textSha256": "c2096bae32e5509486a6150322c0d4f4bad2f6180dc25415a7f5c9e8b9df4d0b"
+      "textSha256": "045c155a2c8db4022afa63574703106cbddd5d17ed24dc43e247266bd284f6b8"
     },
     {
       "id": "R-ACTIONBUTTON-007",

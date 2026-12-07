@@ -4,7 +4,6 @@ import { useI18n } from "./i18n/IntlProvider.js";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Data } from "./services.js";
 import { ActivityIcon } from "./ActivityIcon.js";
-import { executionOutcome, processItems } from "./conversationPresentation.js";
 
 /** Terminal duration is a Core receipt, never a sum of tool execution times. */
 export function completedTimeLabel(
@@ -13,19 +12,7 @@ export function completedTimeLabel(
 ): string | undefined {
   if (turn.status === "inProgress" || !Number.isSafeInteger(turn.durationMs) || turn.durationMs < 0)
     return undefined;
-  const rawItems: Data[] = Array.isArray(turn.items) ? turn.items : [];
-  const items = rawItems.map((item) =>
-    item.type === "historyDeferred" && item.originalType === "dynamicToolCall" && item.preview
-      ? item.preview
-      : item,
-  );
-  const omittedFailures = rawItems.filter(
-    (item) => item.historyOmitted === true && item.historyFailed === true,
-  ).length;
-  const failures =
-    executionOutcome(processItems(items, turn.status), turn.status).failures + omittedFailures;
-  const label = t("chat.progress.worked", { duration: durationText(turn.durationMs, t) });
-  return failures ? `${label} · ${t("chat.activity.part.failures", { count: failures })}` : label;
+  return t("chat.progress.worked", { duration: durationText(turn.durationMs, t) });
 }
 
 function durationText(milliseconds: number, t: ReturnType<typeof useI18n>["t"]): string {

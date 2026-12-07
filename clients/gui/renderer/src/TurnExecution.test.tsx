@@ -264,7 +264,7 @@ describe("TurnExecution failures", () => {
     expect(markup).toContain("row:f");
   });
 
-  it("marks attention tone, highlights failure count, and hides snake_case dev service names", () => {
+  it("keeps group headings calm without failure counts and hides snake_case dev service names", () => {
     const startService = { ...read("d1"), tool: "development_service_start", arguments: {} };
     const inspectService = { ...read("d2"), tool: "development_service_inspect", arguments: {} };
     const failedCmd = {
@@ -281,10 +281,10 @@ describe("TurnExecution failures", () => {
         renderItem: (item) => createElement("span", null, `row:${item.id}`),
       }),
     );
-    expect(markup).toContain('data-tone="attention"');
-    expect(markup).toContain('class="areal-activity-failure"');
+    expect(markup).not.toContain('data-tone="attention"');
+    expect(markup).not.toContain('class="areal-activity-failure"');
     expect(markup).toContain("已启动预览服务，已检查预览服务，已运行命令");
-    expect(markup).toContain("· 1 个失败");
+    expect(markup).not.toContain("· 1 个失败");
     expect(markup).not.toContain("development_service_start");
     expect(markup).not.toContain("development_service_inspect");
   });
