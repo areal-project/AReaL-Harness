@@ -22,6 +22,7 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
   const [failure, setFailure] = useState<{
     generation: string;
     itemId?: string;
+    pageId?: string;
     message: string;
   }>();
   const registration = useRef<{ generation: string; promise: Promise<unknown> } | undefined>(
@@ -100,6 +101,7 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
           setFailure({
             generation,
             itemId,
+            pageId,
             message: t("chat.history.loadFailed"),
           });
         return false;

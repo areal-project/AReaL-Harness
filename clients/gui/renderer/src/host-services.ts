@@ -457,7 +457,6 @@ export function createHostReadServices(
           owner.pageRecords.find((record) => !record.items.length)?.cursor ??
           owner.nextCursor;
         const start = cursor;
-        const nearby: HistoryPage[] = [];
         const scanned: HistoryPage[] = [];
         let bytes = 0;
         for (let reads = 0; cursor && reads < 32; ++reads) {
@@ -465,13 +464,11 @@ export function createHostReadServices(
           if (!current()) return "cancelled";
           bytes += encodedBytes(page);
           if (bytes > 8 * 1024 * 1024) return "limited";
-          nearby.push(page);
           scanned.push(page);
-          if (nearby.length > 2) nearby.shift();
           const found = page.data.find(matches);
           if (found) {
             if (found.item.type === "historyDeferred") return "limited";
-            return cachePages(owner, nearby, start, scanned) ? "ready" : "limited";
+            return cachePages(owner, scanned, start, scanned) ? "ready" : "limited";
           }
           cursor = page.nextCursor ?? undefined;
           if (page.complete) break;

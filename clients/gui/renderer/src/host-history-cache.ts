@@ -187,8 +187,11 @@ export function cacheHistoryPages(
     ...[...pages, ...stale].flatMap((page) => page.data.map((entry) => entry.sourceItemId)),
   ]);
   for (const id of owner.items.keys()) if (!shown.has(id)) owner.items.delete(id);
-  if (owner.nextCursor === startCursor) {
-    const last = incoming.at(-1);
+  if (
+    owner.nextCursor === startCursor ||
+    (owner.nextCursor !== undefined && scanned.some((page) => page.cursor === owner.nextCursor))
+  ) {
+    const last = scanned.at(-1);
     if (last) {
       owner.nextCursor = last.nextCursor ?? undefined;
       owner.complete = last.complete;

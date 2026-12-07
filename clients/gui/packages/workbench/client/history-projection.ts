@@ -129,10 +129,14 @@ export function historyGaps(window: {
             (item) => typeof item.turnId === "string" && item.turnId && item.turnId !== headTurnId,
           ),
         );
+    const atTop = index === window.pageRecords.length - 1;
+    const oldestId = window.pageRecords[index].id;
+    const newestId = window.pageRecords[start].id;
     gaps.push({
-      id: window.pageRecords[index === window.pageRecords.length - 1 ? start : index].id,
+      id: atTop ? newestId : oldestId,
+      ...(!atTop && newestId !== oldestId ? { newestPageId: newestId } : {}),
       beforeItemId,
-      atTop: index === window.pageRecords.length - 1,
+      atTop,
       topologyKnown,
       ...(turnId ? { turnId } : {}),
       ...(headTurnId && headTurnId !== turnId ? { headTurnId } : {}),

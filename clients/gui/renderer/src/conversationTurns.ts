@@ -47,16 +47,23 @@ export function withHistoryTopology(localThread: Data): Data[] {
   return turns.map((turn: Data) => {
     const tailGaps = tailGapsByTurn.get(turn.id) ?? [];
     // 线程头随每个增量重建，拓扑按内容比较。
-    const topology = JSON.stringify([pages, inlineGaps, tailGaps]);
+    const baselineFirstItemId = localThread.displayHistory?.baselineFirstItemId;
+    const topology = JSON.stringify([pages, inlineGaps, tailGaps, baselineFirstItemId]);
     const cached = merged.get(turn);
     if (cached?.topology === topology) return cached.turn;
-    const result = mergeTurn(turn, pages, inlineGaps, tailGaps);
+    const result = mergeTurn(turn, pages, inlineGaps, tailGaps, baselineFirstItemId);
     merged.set(turn, { topology, turn: result });
     return result;
   });
 }
 
-function mergeTurn(turn: Data, pages: Data[], inlineGaps: Data[], tailGaps: Data[]): Data {
+function mergeTurn(
+  turn: Data,
+  pages: Data[],
+  inlineGaps: Data[],
+  tailGaps: Data[],
+  baselineFirstItemId?: string,
+): Data {
   const items: Data[] = turn.items ?? [];
   const records: Data[] = [...pages]
     .reverse()
@@ -86,16 +93,27 @@ function mergeTurn(turn: Data, pages: Data[], inlineGaps: Data[], tailGaps: Data
         : [slot];
   });
   const ordered: Data[] = [];
+  const lastKnownIndex = items.findLastIndex((item) => known.has(item.id));
   let cursor = 0;
-  for (const item of items) {
+  let flushed = false;
+  for (const [i, item] of items.entries()) {
     if (known.has(item.id)) {
       const index = topology.findIndex((entry) => entry.id === item.id);
       while (cursor < index) ordered.push(topology[cursor++]);
       cursor = Math.max(cursor, index + 1);
+    } else if (
+      !flushed &&
+      !item.historySource &&
+      (lastKnownIndex >= 0 || item.id === baselineFirstItemId) &&
+      i > lastKnownIndex
+    ) {
+      ordered.push(...topology.slice(cursor).filter((entry) => !shown.has(entry.id)));
+      cursor = topology.length;
+      flushed = true;
     }
     ordered.push(item);
   }
-  ordered.push(...topology.slice(cursor).filter((item) => !shown.has(item.id)));
+  if (!flushed) ordered.push(...topology.slice(cursor).filter((entry) => !shown.has(entry.id)));
   const withInline = ordered.flatMap((item) => [
     ...inlineGaps
       .filter((gap: Data) => gap.beforeItemId === item.id)

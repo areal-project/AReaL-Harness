@@ -409,10 +409,9 @@ export function Messages({
     olderInFlight.current = request;
     try {
       const state = reading.current;
-      await history.retain(
-        state.revision,
-        state.kind === "holding" ? (state.anchor ?? null) : null,
-      );
+      await history
+        .retain(state.revision, state.kind === "holding" ? (state.anchor ?? null) : null)
+        .catch(() => {});
       if (reading.current.owner !== owner) return;
       await history.load(undefined, pageId);
     } finally {
@@ -424,6 +423,25 @@ export function Messages({
         });
       }
     }
+  };
+  const reloadGap = (gap: Data, trigger: HTMLElement | null) => {
+    const element = container.current;
+    if (trigger && element && typeof gap.newestPageId === "string" && gap.newestPageId) {
+      const anchor = readingDom.readingAnchor(element);
+      const anchorNode =
+        anchor &&
+        element.querySelector(
+          `[data-turn-id="${CSS.escape(anchor.turnId)}"] [data-side-item-id="${CSS.escape(anchor.itemId)}"]`,
+        );
+      if (
+        anchorNode &&
+        trigger.compareDocumentPosition(anchorNode) & Node.DOCUMENT_POSITION_FOLLOWING
+      ) {
+        void loadOlder(gap.newestPageId);
+        return;
+      }
+    }
+    void loadOlder(gap.id);
   };
   const autoLoadOlder = () => {
     const element = container.current;
@@ -879,6 +897,7 @@ export function Messages({
   }, [owner]);
   const live = useLiveFunctions({
     loadOlder,
+    reloadGap,
     readHere,
     releaseResponseSpace,
     rememberReading,
@@ -917,6 +936,30 @@ export function Messages({
       history.generation,
       turnIdentity(t),
     ]),
+  );
+  const failedPageId = !history.failure?.itemId && history.failure?.pageId;
+  const matchesFailedGap = (item: Data) =>
+    !!failedPageId &&
+    item.type === "historyPageGap" &&
+    (item.id === failedPageId || item.newestPageId === failedPageId);
+  const matchedGap =
+    failedPageId &&
+    dataItems(thread.turns).some((turn) => dataItems(turn.items).some(matchesFailedGap));
+  const retryHistory = history.failure && !history.failure.itemId && (
+    <>
+      <p role="alert">{history.failure.message /* raw-error-ok: 已是词条 */}</p>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={
+          localThread.displayHistory?.loadingLatest || localThread.displayHistory?.loadingOlder
+        }
+        onClick={() => void live.loadOlder?.(history.failure?.pageId)}
+      >
+        {t("recovery.retryView")}
+      </Button>
+    </>
   );
   return (
     <div className={embedded ? "messages-embedded" : "messages-shell"}>
@@ -1082,23 +1125,7 @@ export function Messages({
               </DelayedVisible>
             </div>
           )}
-          {history.failure && !history.failure.itemId && (
-            <div>
-              <p role="alert">{history.failure.message /* raw-error-ok: 已是词条 */}</p>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={
-                  localThread.displayHistory.loadingLatest ||
-                  localThread.displayHistory.loadingOlder
-                }
-                onClick={() => void loadOlder()}
-              >
-                {t("recovery.retryView")}
-              </Button>
-            </div>
-          )}
+          {!matchedGap && retryHistory && <div>{retryHistory}</div>}
           {thread.desktop?.archived && (
             <p role="status" className="notice">
               {t("chat.archived.readonlyNotice")}
@@ -1203,6 +1230,37 @@ export function Messages({
                   const omittedTurnFailures = omittedTurnItems.filter(
                     (item: Data) => item.historyFailed === true,
                   ).length;
+                  const renderGap = (gap: Data, compact = false) => {
+                    const cue =
+                      gap.tailGap === true
+                        ? omittedTurnFailures > 0
+                          ? t("chat.history.turnTailOmittedWithFailures", {
+                              count: omittedTurnFailures,
+                            })
+                          : t("chat.history.turnTailOmitted")
+                        : undefined;
+                    const inlineButton = compact && !cue && !matchesFailedGap(gap);
+                    const reload = (
+                      <Button
+                        key={gap.id}
+                        type="button"
+                        data-history-page-id={inlineButton ? gap.id : undefined}
+                        variant="ghost"
+                        size="sm"
+                        disabled={localThread.displayHistory?.loadingOlder}
+                        onClick={(event) => live.reloadGap?.(gap, event.currentTarget)}
+                      >
+                        {t("chat.history.reloadPage")}
+                      </Button>
+                    );
+                    if (inlineButton) return reload;
+                    return (
+                      <div key={gap.id} className="notice" data-history-page-id={gap.id}>
+                        {cue && <span>{cue}</span>}
+                        {matchesFailedGap(gap) ? retryHistory : reload}
+                      </div>
+                    );
+                  };
                   const hasOmittedFinal = allSegments.some(
                     (item: Data) =>
                       item.historyOmitted === true &&
@@ -1348,30 +1406,7 @@ export function Messages({
                                 }
                               />
                             );
-                          if (item.type === "historyPageGap") {
-                            const gapCue =
-                              item.tailGap === true
-                                ? omittedTurnFailures > 0
-                                  ? t("chat.history.turnTailOmittedWithFailures", {
-                                      count: omittedTurnFailures,
-                                    })
-                                  : t("chat.history.turnTailOmitted")
-                                : undefined;
-                            return (
-                              <div key={item.id} className="notice" data-history-page-id={item.id}>
-                                {gapCue && <span>{gapCue}</span>}
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={localThread.displayHistory?.loadingOlder}
-                                  onClick={() => void live.loadOlder?.(item.id)}
-                                >
-                                  {t("chat.history.reloadPage")}
-                                </Button>
-                              </div>
-                            );
-                          }
+                          if (item.type === "historyPageGap") return renderGap(item);
                           if (item.type === "historyDeferred")
                             return (
                               <DeferredHistoryItem
@@ -1499,45 +1534,7 @@ export function Messages({
                               project={project}
                               threadId={thread.id}
                               renderItem={(entry: Data, disclosure) => {
-                                if (entry.type === "historyPageGap") {
-                                  const gapCue =
-                                    entry.tailGap === true
-                                      ? omittedTurnFailures > 0
-                                        ? t("chat.history.turnTailOmittedWithFailures", {
-                                            count: omittedTurnFailures,
-                                          })
-                                        : t("chat.history.turnTailOmitted")
-                                      : undefined;
-                                  return gapCue ? (
-                                    <div
-                                      key={entry.id}
-                                      className="notice"
-                                      data-history-page-id={entry.id}
-                                    >
-                                      <span>{gapCue}</span>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        disabled={localThread.displayHistory?.loadingOlder}
-                                        onClick={() => void live.loadOlder?.(entry.id)}
-                                      >
-                                        {t("chat.history.reloadPage")}
-                                      </Button>
-                                    </div>
-                                  ) : (
-                                    <Button
-                                      key={entry.id}
-                                      data-history-page-id={entry.id}
-                                      variant="ghost"
-                                      size="sm"
-                                      disabled={localThread.displayHistory?.loadingOlder}
-                                      onClick={() => void live.loadOlder?.(entry.id)}
-                                    >
-                                      {t("chat.history.reloadPage")}
-                                    </Button>
-                                  );
-                                }
+                                if (entry.type === "historyPageGap") return renderGap(entry, true);
                                 if (entry.type === "dynamicToolCall") {
                                   // prettier-ignore
                                   const processRecords = recordItems(entry.processRecords ?? [entry]);
