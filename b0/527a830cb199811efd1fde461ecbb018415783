@@ -1,0 +1,92 @@
+docs/guides/runtime.md
+  s_429162caad4a4b::t_9560cdf3f78802 15-16
+  s_429162caad4a4b::t_774c25f161c340 57-58
+core/local-service/src/spec.rs
+  s_429162caad4a4b::t_9560cdf3f78802 8-13,460,580-586,588-593,595-600,602-603,605-608,610-615
+  s_429162caad4a4b::t_71ef2a8da8b479 587,594,601,604,609,616-617
+core/engine/src/generation.rs
+  s_429162caad4a4b::t_4ef8964d0a649f 9-19,21-23,25-27,30,36-39,619-622,2330
+  s_429162caad4a4b::t_b280180560c913 20,24,28-29,31-35,576-583,618,905-908,2311-2329,2331
+core/local-service/src/lib.rs
+  s_429162caad4a4b::t_9560cdf3f78802 17,20
+  s_429162caad4a4b::t_6749457c0317dd 18-19
+scripts/tests/test_launch.py
+  s_429162caad4a4b::t_9560cdf3f78802 180-182,186-191
+  s_429162caad4a4b::t_aeb6dd8eca4a97 192
+clients/gui/renderer/src/settings/CoreCapabilitiesSettings.tsx
+  s_429162caad4a4b::t_3c79a33c8c8a62 5,10-15,17-46,48-50,52-53,55-57,62-71,73-76,79-83,85,87-91,93,95-101,106,268-272,274-277,279
+  s_429162caad4a4b::t_d012cd476081a4 16,47,51,54,58-61,72,77-78,84,86,92,94,107,111-112,152,154,267,273,278,280-285
+docs/api/local-service.md
+  s_429162caad4a4b::t_9560cdf3f78802 38
+docs/guides/runtime.en.md
+  s_429162caad4a4b::t_9560cdf3f78802 15-16
+  s_429162caad4a4b::t_d2e411a36574f8 57-58
+core/service-host/src/launcher.rs
+  s_429162caad4a4b::t_9560cdf3f78802 301-303,305-307,1462-1470,1472-1475,1477-1483
+  s_429162caad4a4b::t_990aa1501bd902 304,1471,1476,1484-1485
+core/engine/src/lib.rs
+  s_429162caad4a4b::t_4ef8964d0a649f 443,866
+  s_429162caad4a4b::t_53edeb0b3d2b71 320-321,389
+clients/gui/renderer/src/conversationPresentation.ts
+  s_429162caad4a4b::t_3c79a33c8c8a62 604,607-618
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_429162caad4a4b::t_3c79a33c8c8a62 214-215
+scripts/launch.py
+  s_429162caad4a4b::t_9560cdf3f78802 16-17,532-534,536
+clients/gui/renderer/src/i18n/messages/remote.ts
+  s_429162caad4a4b::t_3c79a33c8c8a62 1412-1416
+  s_429162caad4a4b::t_d6dc5b0cffa5e7 1411
+clients/gui/renderer/src/conversationPresentation.test.ts
+  s_429162caad4a4b::t_3c79a33c8c8a62 337-346,351-352,354-355,357-358,360-361,363-364
+  s_429162caad4a4b::t_de1bb513ae11d9 347-350,353,356,359,362
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_429162caad4a4b::t_3c79a33c8c8a62 64-65,69-72
+clients/gui/renderer/src/ToolEvent.tsx
+  s_429162caad4a4b::t_3c79a33c8c8a62 591-595
+core/engine/src/desktop/server.rs
+  s_429162caad4a4b::t_4ef8964d0a649f 274-276,278,308
+  s_429162caad4a4b::t_dfcbab84eb0031 277
+docs/api/local-service.en.md
+  s_429162caad4a4b::t_9560cdf3f78802 38
+clients/gui/renderer/src/settings/CoreCapabilitiesSettings.test.ts
+  s_429162caad4a4b::t_2c996d48238e52 1-23
+clients/gui/scripts/verify-i18n.mjs
+  s_429162caad4a4b::t_7b2bce2d9711ac 94
+core/engine/src/plugin_hooks/review_tests.rs
+  s_429162caad4a4b::t_986ed50625378c 217-265
+core/engine/src/plugin_hooks/runner.rs
+  s_429162caad4a4b::t_a8e76b8a25f710 260
+core/engine/src/tests.rs
+  s_429162caad4a4b::t_f2ac7c9cae5f88 4-44
+core/engine/src/tools.rs
+  s_429162caad4a4b::t_8353004fe63630 534-542,1641-1647,1696-1700
+core/engine/src/tools/extensions.rs
+  s_429162caad4a4b::t_58044041525611 1313,1317-1318,1335
+core/engine/src/tools/tests/native_permissions.rs
+  s_429162caad4a4b::t_ec08580a65fd5a 2-3,92,103,135-136,279,316-545
+runtime/supervisor/src/lib.rs
+  s_429162caad4a4b::t_a04a92889d96d4 663-679,852-854,947,949
+runtime/supervisor/tests/lifecycle.rs
+  s_429162caad4a4b::t_dec178a2a0d5a2 824-864
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b0527a830cb199811efd1fde461ecbb018415783",
+  "prompts": {},
+  "sessions": {
+    "s_429162caad4a4b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25083-376a-7111-b5d1-6fd7825cbb10",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3c79a33c8c8a62": 1,
+    "t_4ef8964d0a649f": 1,
+    "t_9560cdf3f78802": 1
+  }
+}
