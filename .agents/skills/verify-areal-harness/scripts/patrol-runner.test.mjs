@@ -88,3 +88,42 @@ test("renderPatrolMarkdown renders summary table, baseline delta, and Oracle bri
   assert.match(md, /\| hunter \| PASS \| 30s \|/);
   assert.match(md, /oracle-brief\.md/);
 });
+
+test("parsePatrolConfig and computePatrolDelta support soak suite and resource deltas", () => {
+  const cfg = parsePatrolConfig({
+    suites: "soak",
+    "soak-mode": "desktop",
+    "soak-cycles": "6",
+    "soak-warmup": "1",
+    "skip-build-check": true,
+  });
+  assert.deepEqual(cfg.suites, ["soak"]);
+  assert.equal(cfg.soakMode, "desktop");
+  assert.ok(cfg.soakArgs.includes("--mode"));
+  assert.ok(cfg.soakArgs.includes("desktop"));
+  assert.ok(cfg.soakArgs.includes("--cycles"));
+  assert.ok(cfg.soakArgs.includes("6"));
+
+  const delta = computePatrolDelta(
+    {
+      runId: "patrol-today",
+      passed: true,
+      totals: { invariantsFailed: 0 },
+      findingSignatures: [],
+      soakMetrics: { peakHeapMb: 64.5, peakRssMb: 140, maxFdCount: 52 },
+    },
+    {
+      runId: "patrol-yesterday",
+      passed: true,
+      totals: { invariantsFailed: 0 },
+      findingSignatures: [],
+      soakMetrics: { peakHeapMb: 60, peakRssMb: 132.5, maxFdCount: 48 },
+    },
+  );
+  assert.equal(delta.regressed, false);
+  assert.deepEqual(delta.soakDelta, {
+    peakHeapMbDelta: 4.5,
+    peakRssMbDelta: 7.5,
+    maxFdDelta: 4,
+  });
+});

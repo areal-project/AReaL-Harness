@@ -32,9 +32,10 @@ const SCRIPTS_DIR = dirname(SCRIPT_PATH);
 const REPO_ROOT = resolve(SCRIPTS_DIR, "../../../..");
 const HUNTER_SCRIPT = join(SCRIPTS_DIR, "live-gui-hunter.mjs");
 const SCENARIOS_SCRIPT = join(SCRIPTS_DIR, "real-model-gui-scenarios.mjs");
+const SOAK_SCRIPT = join(SCRIPTS_DIR, "long-task-soak.mjs");
 const ORACLE_SCRIPT = join(SCRIPTS_DIR, "oracle-verdict.mjs");
 
-const ALLOWED_SUITES = new Set(["hunter", "scenarios"]);
+const ALLOWED_SUITES = new Set(["hunter", "scenarios", "soak"]);
 
 function parseFlags(argv) {
   const flags = {};
@@ -65,7 +66,9 @@ export function parsePatrolConfig(flags) {
     .filter(Boolean);
   const suites = [...new Set(suiteTokens)];
   if (suites.length === 0 || suites.some((s) => !ALLOWED_SUITES.has(s))) {
-    throw new Error(`Invalid --suites '${rawSuites}' (expected comma-separated 'hunter', 'scenarios')`);
+    throw new Error(
+      `Invalid --suites '${rawSuites}' (expected comma-separated 'hunter', 'scenarios', 'soak')`,
+    );
   }
 
   const modelMode =
@@ -100,6 +103,32 @@ export function parsePatrolConfig(flags) {
     scenarioArgs.push("--skip-build-check");
   }
 
+  const soakMode =
+    typeof flags["soak-mode"] === "string" && flags["soak-mode"].trim()
+      ? flags["soak-mode"].trim()
+      : process.platform === "darwin"
+        ? "desktop"
+        : "web";
+  if (!["desktop", "web"].includes(soakMode)) {
+    throw new Error(`Unsupported --soak-mode '${soakMode}' (expected 'desktop' or 'web')`);
+  }
+  const soakArgs = ["--mode", soakMode];
+  for (const [flagKey, targetKey] of [
+    ["soak-cycles", "--cycles"],
+    ["soak-warmup", "--warmup"],
+    ["soak-stream-interval-ms", "--stream-interval-ms"],
+    ["soak-tool-work-ms", "--tool-work-ms"],
+    ["soak-bg-dwell-ms", "--bg-dwell-ms"],
+    ["core-bin", "--core-bin"],
+  ]) {
+    if (flags[flagKey] !== undefined && flags[flagKey] !== true && String(flags[flagKey]).trim()) {
+      soakArgs.push(targetKey, String(flags[flagKey]).trim());
+    }
+  }
+  if (flags["skip-build-check"]) {
+    soakArgs.push("--skip-build-check");
+  }
+
   return {
     runId,
     outDir,
@@ -107,6 +136,8 @@ export function parsePatrolConfig(flags) {
     modelMode,
     scenarios,
     scenarioArgs,
+    soakMode,
+    soakArgs,
     liveApiKeyEnv: flags["live-api-key-env"] ? String(flags["live-api-key-env"]) : null,
     baselinePath: flags.baseline ? resolve(String(flags.baseline)) : null,
     skipBuildCheck: Boolean(flags["skip-build-check"]),
@@ -132,6 +163,20 @@ export function computePatrolDelta(current, baseline) {
   const resolvedFindings = [...prevSigs].filter((sig) => !curSigs.has(sig));
   const prevFailedInvariants = Number(baseline.totals?.invariantsFailed ?? 0);
   const curFailedInvariants = Number(current.totals?.invariantsFailed ?? 0);
+  const soakDelta =
+    current.soakMetrics && baseline.soakMetrics
+      ? {
+          peakHeapMbDelta:
+            Math.round(
+              ((current.soakMetrics.peakHeapMb ?? 0) - (baseline.soakMetrics.peakHeapMb ?? 0)) * 100,
+            ) / 100,
+          peakRssMbDelta:
+            Math.round(
+              ((current.soakMetrics.peakRssMb ?? 0) - (baseline.soakMetrics.peakRssMb ?? 0)) * 100,
+            ) / 100,
+          maxFdDelta: (current.soakMetrics.maxFdCount ?? 0) - (baseline.soakMetrics.maxFdCount ?? 0),
+        }
+      : null;
   const regressed =
     newFindings.length > 0 ||
     curFailedInvariants > prevFailedInvariants ||
@@ -142,6 +187,7 @@ export function computePatrolDelta(current, baseline) {
     newFindings,
     resolvedFindings,
     invariantFailedDelta: curFailedInvariants - prevFailedInvariants,
+    soakDelta,
     regressed,
   };
 }
@@ -178,6 +224,11 @@ export function renderPatrolMarkdown(summary) {
     lines.push(`- **是否出现新回归**：${summary.delta.regressed ? "是" : "否"}`);
     lines.push(`- **新增告警**：${summary.delta.newFindings.length ? summary.delta.newFindings.join("; ") : "无"}`);
     lines.push(`- **已消除告警**：${summary.delta.resolvedFindings.length ? summary.delta.resolvedFindings.join("; ") : "无"}`);
+    if (summary.delta.soakDelta) {
+      lines.push(
+        `- **长任务资源变化**：Renderer 峰值堆 ${summary.delta.soakDelta.peakHeapMbDelta >= 0 ? "+" : ""}${summary.delta.soakDelta.peakHeapMbDelta} MiB，服务峰值 RSS ${summary.delta.soakDelta.peakRssMbDelta >= 0 ? "+" : ""}${summary.delta.soakDelta.peakRssMbDelta} MiB，最大 FD ${summary.delta.soakDelta.maxFdDelta >= 0 ? "+" : ""}${summary.delta.soakDelta.maxFdDelta}`,
+      );
+    }
     lines.push("");
   }
 
@@ -250,6 +301,8 @@ async function main() {
   let totalInvariants = 0;
   let totalInvariantsPassed = 0;
   let totalInvariantsFailed = 0;
+  let soakMetrics = null;
+  let desktopVerified = false;
 
   if (cfg.suites.includes("hunter")) {
     const hunterDir = join(cfg.outDir, "hunter");
@@ -328,6 +381,59 @@ async function main() {
     });
   }
 
+  if (cfg.suites.includes("soak")) {
+    const soakDir = join(cfg.outDir, "soak");
+    await mkdir(soakDir, { recursive: true });
+    const soakArgs = [
+      ...cfg.soakArgs,
+      "--name",
+      `${cfg.runId}-soak`,
+      "--evidence",
+      soakDir,
+    ];
+    if (cfg.strict) soakArgs.push("--strict");
+    console.log(`[patrol] running long-task-soak (${cfg.soakMode}) -> ${soakDir}`);
+    const exec = runNodeScript(SOAK_SCRIPT, soakArgs);
+    const report = await readJsonSafe(join(soakDir, "soak-report.json"));
+    const findings = (report?.findings ?? []).map((f) => ({ suite: "soak", ...f }));
+    allFindings.push(...findings);
+    const cyclesTotal = report?.config?.cycles ?? 0;
+    const cyclesPassed = (report?.cycles ?? []).filter((c) => c.passed).length;
+    const stab = report?.stability?.summary ?? null;
+    if (stab) {
+      soakMetrics = {
+        mode: report?.mode ?? cfg.soakMode,
+        cyclesPassed,
+        cyclesTotal,
+        peakHeapMb: stab.peakHeapMb ?? 0,
+        heapSlopeMbPerCycle: stab.heapSlopeMbPerCycle ?? 0,
+        peakRssMb: stab.peakRssMb ?? 0,
+        maxFdCount: stab.maxFdCount ?? 0,
+        maxActiveSockets: stab.maxActiveSockets ?? 0,
+        maxStrayChildren: stab.maxStrayChildren ?? 0,
+      };
+    }
+    if ((report?.mode ?? cfg.soakMode) === "desktop" && report?.passed) {
+      desktopVerified = true;
+    }
+    const passed = exec.status === 0 && Boolean(report?.passed) && findings.length === 0;
+    suiteResults.push({
+      name: "soak",
+      passed,
+      exitCode: exec.status,
+      durationMs: exec.durationMs,
+      reportPath: join(soakDir, "soak-report.json"),
+      manifestPath: null,
+      oracleBriefPath: null,
+      findingsCount: findings.length,
+      evidencePacksCount: 0,
+      metricSummary: stab
+        ? `${cyclesPassed}/${cyclesTotal} cycles (${cfg.soakMode}), heap=${stab.peakHeapMb}MiB, rss=${stab.peakRssMb}MiB`
+        : `${cyclesPassed}/${cyclesTotal} cycles (${cfg.soakMode})`,
+      errorTail: passed ? null : exec.stderrTail || exec.stdoutTail,
+    });
+  }
+
   const secretValue = cfg.liveApiKeyEnv ? process.env[cfg.liveApiKeyEnv] : null;
   const credentialLeakCheck = await scanDirectoryForSecretLeak(cfg.outDir, secretValue);
   if (credentialLeakCheck.leaked) {
@@ -357,12 +463,13 @@ async function main() {
     modelMode: cfg.modelMode,
     modelId,
     notVerified: [
-      "desktop-shell",
+      ...(desktopVerified ? [] : ["desktop-shell"]),
       "mobile-remote",
       "packaged-app",
       ...(cfg.modelMode === "live" ? [] : ["real-provider"]),
     ],
     suites: suiteResults,
+    soakMetrics,
     totals: {
       suitesTotal: suiteResults.length,
       suitesPassed: suiteResults.filter((s) => s.passed).length,

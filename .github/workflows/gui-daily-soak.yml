@@ -1,0 +1,201 @@
+name: GUI daily long-task soak
+
+on:
+  schedule:
+    # 每日 UTC 18:00（北京时间次日 02:00）自动执行确定性长任务稳定性巡检。
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      cycles:
+        description: Number of steady-state soak cycles after warmup
+        required: false
+        type: string
+        default: '6'
+      platform:
+        description: Target platform lane(s) to run
+        required: false
+        type: choice
+        options: [both, macos, linux]
+        default: both
+      bg_dwell_ms:
+        description: Background residency dwell window in ms (macOS Electron lane)
+        required: false
+        type: string
+        default: '2200'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  NO_PROXY: 127.0.0.1,localhost
+
+concurrency:
+  group: gui-daily-soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos-electron-soak:
+    name: macOS Electron long-task soak (bg residency + disconnect + memory)
+    if: ${{ github.event_name == 'schedule' || inputs.platform == 'both' || inputs.platform == 'macos' }}
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - name: Prepare isolated build temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-daily-soak"
+          echo "TMPDIR=$RUNNER_TEMP/gui-daily-soak" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: host-debug-${{ runner.os }}
+      - name: Identify private Bash cache
+        id: runtime-shell
+        run: |
+          key="$(python3 scripts/prepare-runtime-shell.py --cache-key)"
+          test -n "$key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore verified private Bash build
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/runtime-shell/${{ steps.runtime-shell.outputs.key }}
+          key: runtime-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime-shell.outputs.key }}
+      - name: Locate GUI dependency cache
+        id: tools
+        run: |
+          npm install --global pnpm@11.7.0
+          echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ${{ steps.tools.outputs.store }}
+            ~/Library/Caches/electron
+            ~/Library/Caches/ms-playwright
+          key: gui-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Build Core, Runtime, and GUI desktop inputs
+        run: |
+          if ! command -v cmake; then brew install cmake; fi
+          npm ci --ignore-scripts
+          make gui-install
+          make build
+          make gui-build
+          pnpm --dir clients/gui run build:desktop
+      - name: Run macOS Electron long-task soak patrol
+        timeout-minutes: 30
+        env:
+          SOAK_CYCLES: ${{ inputs.cycles || '6' }}
+          SOAK_BG_DWELL_MS: ${{ inputs.bg_dwell_ms || '2200' }}
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: |
+          out_dir="${GITHUB_WORKSPACE}/target/ci/daily-soak/macos"
+          mkdir -p "$out_dir"
+          node .agents/skills/verify-areal-harness/scripts/patrol-runner.mjs \
+            --suites soak \
+            --soak-mode desktop \
+            --soak-cycles "$SOAK_CYCLES" \
+            --soak-bg-dwell-ms "$SOAK_BG_DWELL_MS" \
+            --core-bin "$AREAL_CORE_BIN" \
+            --name "daily-macos-${GITHUB_RUN_ID}" \
+            --out "$out_dir" \
+            --strict
+      - name: Publish step summary
+        if: always()
+        run: |
+          if [ -f target/ci/daily-soak/macos/soak/soak-report.md ]; then
+            cat target/ci/daily-soak/macos/soak/soak-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: daily-soak-macos-${{ github.run_id }}
+          path: target/ci/daily-soak/macos/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
+
+  linux-web-soak:
+    name: Linux Web+Core long-task soak (disconnect + UNKNOWN + memory)
+    if: ${{ github.event_name == 'schedule' || inputs.platform == 'both' || inputs.platform == 'linux' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Prepare isolated build temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-daily-soak-linux"
+          echo "TMPDIR=$RUNNER_TEMP/gui-daily-soak-linux" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: host-debug-${{ runner.os }}
+      - name: Install pinned pnpm and prepare Linux sandbox + Chromium
+        run: |
+          npm install --global pnpm@11.7.0
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apparmor_parser --replace <<'APPARMOR'
+          abi <abi/4.0>,
+          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          APPARMOR
+          npm ci --ignore-scripts
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+          pnpm --dir clients/gui exec playwright-core install chromium
+      - name: Build Core, Runtime, and GUI web inputs
+        run: |
+          make build
+          make gui-build
+      - name: Run Linux Web+Core long-task soak patrol
+        timeout-minutes: 25
+        env:
+          SOAK_CYCLES: ${{ inputs.cycles || '6' }}
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: |
+          out_dir="${GITHUB_WORKSPACE}/target/ci/daily-soak/linux"
+          mkdir -p "$out_dir"
+          node .agents/skills/verify-areal-harness/scripts/patrol-runner.mjs \
+            --suites soak \
+            --soak-mode web \
+            --soak-cycles "$SOAK_CYCLES" \
+            --core-bin "$AREAL_CORE_BIN" \
+            --name "daily-linux-${GITHUB_RUN_ID}" \
+            --out "$out_dir" \
+            --strict
+      - name: Publish step summary
+        if: always()
+        run: |
+          if [ -f target/ci/daily-soak/linux/soak/soak-report.md ]; then
+            cat target/ci/daily-soak/linux/soak/soak-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: daily-soak-linux-${{ github.run_id }}
+          path: target/ci/daily-soak/linux/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
