@@ -318,7 +318,7 @@ export function buildMinimalRedactedSummary(context: MinimalFeedbackContext = {}
   const surface =
     context.surface && ALLOWED_SURFACE.has(context.surface) ? context.surface : "desktop";
   const digest = extractDiagnosticsDigest(context.diagnosticsJson);
-  const version = safeToken(context.clientVersion) ?? digest?.appVersion ?? "0.1.26";
+  const version = safeToken(context.clientVersion) ?? digest?.appVersion ?? "0.1.27";
   const fallbackPlatform =
     typeof navigator !== "undefined" && typeof navigator.platform === "string"
       ? (safeToken(navigator.platform.replace(/\s+/g, "_")) ?? "unknown")
@@ -439,7 +439,7 @@ function formatUserDescription(raw: string | undefined): string {
 export function buildPrefilledGithubIssueUrl(context: MinimalFeedbackContext = {}): string {
   const digest = extractDiagnosticsDigest(context.diagnosticsJson);
   const summary = buildMinimalRedactedSummary(context);
-  const version = safeToken(context.clientVersion) ?? digest?.appVersion ?? "0.1.26";
+  const version = safeToken(context.clientVersion) ?? digest?.appVersion ?? "0.1.27";
   const osTag = digest?.osArch;
   const envSuffix = osTag ? `(${version}, ${osTag})` : `(${version})`;
 
