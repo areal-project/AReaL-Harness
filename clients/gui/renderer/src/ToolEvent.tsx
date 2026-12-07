@@ -17,9 +17,19 @@ import {
 } from "@areal/ui/compositions";
 import "@areal/ui/conversation.css";
 import { Collapsible } from "@base-ui/react/collapsible";
-import { AgentAvatar, agentName, agentTask, spawnedAgent } from "./AgentIdentity.js";
+import {
+  agentName,
+  agentTask,
+  childThreadStatus,
+  spawnedAgent,
+  type ChildAgentRowStatus,
+} from "./AgentIdentity.js";
 import { ActivityIcon } from "./ActivityIcon.js";
-import { agentSettlements, toolActionText, toolPresentation } from "./conversationPresentation.js";
+import {
+  agentSettlementRecords,
+  toolActionText,
+  toolPresentation,
+} from "./conversationPresentation.js";
 import { CommandDetails } from "./CommandDetails.js";
 import { ToolCallDuration } from "./ToolCallDuration.js";
 import { Button } from "./components/ui/button.js";
@@ -109,6 +119,7 @@ export function ToolEvent({
   onAgent,
   agents,
   agentTaskOf,
+  agentStatusOf,
   turnId,
   readTurnReview,
   action,
@@ -129,6 +140,7 @@ export function ToolEvent({
   onAgent?: (id: string) => void;
   agents?: Data;
   agentTaskOf?: (id: string) => string | undefined;
+  agentStatusOf?: (id: string) => ChildAgentRowStatus | undefined;
   onFile?: (path: string) => void;
   turnId?: string;
   readTurnReview?: (turnId: string, itemId?: string) => Promise<Data>;
@@ -197,8 +209,12 @@ export function ToolEvent({
   const ownedChild =
     child?.id === childId && child?.parentThreadId === threadId ? child : undefined;
   const childTitle = ownedChild?.preview || agentTask(item) || (childId ? agentName(childId) : "");
+  const ownedStatus = childThreadStatus(ownedChild);
+  const settledStatus = childId ? agentStatusOf?.(childId) : undefined;
+  const spawnStatus =
+    ownedStatus === "inProgress" ? "inProgress" : (settledStatus ?? ownedStatus ?? "started");
   // The accepted spawn proves the child started; its finish is a separate event (agentSettlements).
-  const settlements = onAgent ? agentSettlements(item) : [];
+  const settlements = onAgent ? agentSettlementRecords(item) : [];
   const settledTitle = (id: string) => {
     const known = agents?.[id];
     return (
@@ -290,9 +306,11 @@ export function ToolEvent({
             title={childTitle}
             onClick={() => onAgent?.(childId)}
           >
-            <AgentAvatar id={childId} size={14} />
+            <ActivityIcon kind="agent" size={14} className="agent-event-icon" />
             <span className="agent-spawn-title">{childTitle}</span>
-            <span className="agent-spawn-status">{t("chat.agent.started")}</span>
+            <span className="agent-spawn-status" data-agent-status={spawnStatus}>
+              {t("chat.agent.status", { state: spawnStatus })}
+            </span>
           </Button>
           <Button
             variant="ghost-subtle"
@@ -313,7 +331,7 @@ export function ToolEvent({
         </div>
       ) : settlements.length ? (
         <div className="agent-event-list">
-          {settlements.map(({ threadId: id, label }, index) => (
+          {settlements.map(({ threadId: id, status }, index) => (
             <div
               key={id}
               className="agent-spawn-row agent-event-row group"
@@ -328,9 +346,11 @@ export function ToolEvent({
                 title={settledTitle(id)}
                 onClick={() => onAgent?.(id)}
               >
-                <AgentAvatar id={id} size={14} />
+                <ActivityIcon kind="agent" size={14} className="agent-event-icon" />
                 <span className="agent-spawn-title">{settledTitle(id)}</span>
-                <span className="agent-spawn-status">{label}</span>
+                <span className="agent-spawn-status" data-agent-status={status}>
+                  {t("chat.agent.status", { state: status })}
+                </span>
               </Button>
               {index === 0 && (
                 <Button

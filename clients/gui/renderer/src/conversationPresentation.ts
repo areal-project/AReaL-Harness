@@ -626,6 +626,7 @@ export function toolPresentation(item: Data) {
       result.commandStatus === "failed" ||
       (typeof result.exitCode === "number" && result.exitCode !== 0));
   const processRunning =
+    !item.processDeferredSettlement &&
     ["run_command", "verify_command"].includes(name) &&
     (result.commandStatus === "running" || result.state === "running");
   // 等待审批的调用还没开始执行，不能说“正在运行”。
@@ -846,6 +847,18 @@ export function processItems(items: Data[], turnStatus?: string): Data[] {
         );
       if (!duplicate) pages.push(page);
     }
+    const hasSubsequentOmittedHistory = items
+      .slice(index + 1)
+      .some((entry) => entry.historyOmitted === true || entry.type === "historyPageGap");
+    const stillRunning = latest.commandStatus === "running" || latest.state === "running";
+    // 已完成轮次的后续条目若已被历史分页卸载，初始 running 命令可能已在未加载的 read_process 结算，
+    // 不得凭残缺窗口误标为“结果待确认”或“仍在运行”；Core 明确返回的 unknown 仍按真实待确认保留。
+    const processDeferredSettlement =
+      latest.state !== "unknown" &&
+      !!turnStatus &&
+      turnStatus !== "inProgress" &&
+      stillRunning &&
+      hasSubsequentOmittedHistory;
     return {
       ...item,
       processRecords: records,
@@ -861,11 +874,13 @@ export function processItems(items: Data[], turnStatus?: string): Data[] {
           .map((i) => results[i])
           .find((page) => typeof page.outputReadComplete === "boolean")?.outputReadComplete ===
         false,
+      processDeferredSettlement,
       processUnsettled:
         latest.state === "unknown" ||
         (!!turnStatus &&
           turnStatus !== "inProgress" &&
-          (latest.commandStatus === "running" || latest.state === "running")),
+          stillRunning &&
+          !hasSubsequentOmittedHistory),
     };
   });
 }
@@ -950,7 +965,7 @@ export function executionSegments(
     group = undefined;
   };
   for (const item of projected) {
-    if (item.type === "historyPageGap" && item.topologyKnown) {
+    if (item.type === "historyPageGap" && item.topologyKnown && !item.spansTurns) {
       if (group) group.items.push(item);
       else result.push(item);
       continue;
@@ -1029,7 +1044,7 @@ export function progressGroups(
   let boundary = turnId;
   let group: (typeof groups)[number] | undefined;
   segments.forEach((item, index) => {
-    if (item.type === "historyPageGap" && item.topologyKnown) {
+    if (item.type === "historyPageGap" && item.topologyKnown && !item.spansTurns) {
       if (group) group.entries.push({ item, index });
       else groups.push({ id: item.id, progress: false, entries: [{ item, index }] });
       return;
@@ -1283,17 +1298,24 @@ const settledLabels: Record<string, string> = {
   cancelled: "已中断",
 };
 
-/** CONV-PARALLEL-01: a child's finish appears where the parent observed it — a
- * successful agent_wait / agent_wait_any / agent_wait_all whose receipt says the
- * child settled. A timeout or an unsettled snapshot is not a finish. */
-export function agentSettlements(item: Data): { threadId: string; label: string }[] {
+type SettledAgentState = "completed" | "failed" | "interrupted";
+const settledStates: Record<string, SettledAgentState> = {
+  completed: "completed",
+  failed: "failed",
+  interrupted: "interrupted",
+  cancelled: "interrupted",
+};
+
+export function agentSettlementRecords(
+  item: Data,
+): { threadId: string; status: SettledAgentState; label: string }[] {
   if (
     !["agent_wait", "agent_wait_any", "agent_wait_all"].includes(item.tool) ||
     item.status !== "completed" ||
     item.success !== true
   )
     return [];
-  const found: { threadId: string; label: string }[] = [];
+  const found: { threadId: string; status: SettledAgentState; label: string }[] = [];
   for (const part of recordItems(item.contentItems)) {
     if (!["inputText", "text"].includes(part.type)) continue;
     let value: Data;
@@ -1304,19 +1326,42 @@ export function agentSettlements(item: Data): { threadId: string; label: string 
     }
     const reports = Array.isArray(value?.completed) ? value.completed : [value];
     for (const report of reports) {
+      const status = settledStates[report?.status];
       const label = settledLabels[report?.status];
       if (
         typeof report?.threadId === "string" &&
         report.threadId &&
         report.settled === true &&
         report.timedOut !== true &&
+        status &&
         label &&
         !found.some((entry) => entry.threadId === report.threadId)
       )
-        found.push({ threadId: report.threadId, label });
+        found.push({ threadId: report.threadId, status, label });
     }
   }
   return found;
+}
+
+/** CONV-PARALLEL-01: a child's finish appears where the parent observed it — a
+ * successful agent_wait / agent_wait_any / agent_wait_all whose receipt says the
+ * child settled. A timeout or an unsettled snapshot is not a finish. */
+export function agentSettlements(item: Data): { threadId: string; label: string }[] {
+  return agentSettlementRecords(item).map(({ threadId, label }) => ({ threadId, label }));
+}
+
+/** 读取父对话中已观察到的子代理最新结算终态；没有明确回执时不推断完成。 */
+export function agentSettledStatusOf(thread: Data, childId: string): SettledAgentState | undefined {
+  let latest: SettledAgentState | undefined;
+  for (const turn of recordItems(thread?.turns)) {
+    for (const item of recordItems(turn?.items)) {
+      if (item?.type !== "dynamicToolCall") continue;
+      for (const settled of agentSettlementRecords(item)) {
+        if (settled.threadId === childId) latest = settled.status;
+      }
+    }
+  }
+  return latest;
 }
 
 export function commandResourceLabel(tool: Data) {

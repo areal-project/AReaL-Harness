@@ -70,7 +70,7 @@ export async function runConversationDemo(page, scratch, checks) {
   await page.getByRole("button", { name: "关闭图片预览", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await imageToggle.waitFor();
-  // CONV-PARALLEL-01: start and finish are separate events; each row opens the child and carries no extra "view" control.
+  // CONV-PARALLEL-01: start and finish events share neutral icons; settled child reflects authoritative status on both rows.
   const childStarted = timeline
     .locator('[data-agent-event="started"]')
     .getByRole("button", { name: "打开 preview-child 子对话", exact: true });
@@ -79,7 +79,7 @@ export async function runConversationDemo(page, scratch, checks) {
     .getByRole("button", { name: "打开 preview-child 子对话", exact: true });
   assert.ok(
     (await childStarted.innerText()).includes("检查消息投影") &&
-      (await childStarted.innerText()).includes("开始工作"),
+      (await childStarted.innerText()).includes("已完成"),
   );
   assert.ok((await child.innerText()).includes("检查消息投影"));
   assert.ok((await child.innerText()).includes("已完成"));

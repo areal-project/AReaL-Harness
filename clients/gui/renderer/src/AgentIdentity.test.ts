@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { agentTask } from "./AgentIdentity.js";
+import { agentTask, childThreadStatus } from "./AgentIdentity.js";
 
 describe("agentTask", () => {
   it("ignores structured input objects from older agent records", () => {
@@ -23,5 +23,18 @@ describe("agentTask", () => {
         },
       }),
     ).toBe("检查启动问题");
+  });
+});
+
+describe("childThreadStatus", () => {
+  it("reads authoritative last-turn and active/systemError thread statuses without guessing from idle", () => {
+    expect(childThreadStatus({ turns: [{ status: "completed" }] })).toBe("completed");
+    expect(childThreadStatus({ turns: [{ status: "failed" }] })).toBe("failed");
+    expect(childThreadStatus({ turns: [{ status: "inProgress" }] })).toBe("inProgress");
+    expect(childThreadStatus({ turns: [{ status: "interrupted" }] })).toBe("interrupted");
+    expect(childThreadStatus({ status: { type: "active" }, turns: [] })).toBe("inProgress");
+    expect(childThreadStatus({ status: { type: "systemError" }, turns: [] })).toBe("failed");
+    expect(childThreadStatus({ status: { type: "idle" }, turns: [] })).toBeUndefined();
+    expect(childThreadStatus({ status: { type: "notLoaded" }, turns: [] })).toBeUndefined();
   });
 });

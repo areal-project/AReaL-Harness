@@ -136,11 +136,24 @@ export function cacheHistoryPages(
   const target = incoming.at(-1)?.pageId;
   const position = (id: string) => records.findIndex((record) => record.id === id);
   const targetIndex = target ? position(target) : -1;
+  const protectedTurns = new Set<string>();
+  for (const page of pages) {
+    if (page.pageId === target || pinnedPage(owner, page)) {
+      for (const entry of page.data) {
+        if (typeof entry.sourceTurnId === "string" && entry.sourceTurnId)
+          protectedTurns.add(entry.sourceTurnId);
+      }
+    }
+  }
+  const sharesProtectedTurn = (page: HistoryPage) =>
+    page.data.some((entry) => protectedTurns.has(entry.sourceTurnId));
   while (pages.length + stale.length > historyPageLimit) {
+    // 优先驱逐不涉及当前加载/锚定轮次的远端页，避免把用户正在查看的单个回合拦腰切开。
     const victim = pages
       .filter((page) => page.pageId !== target && !pinnedPage(owner, page))
       .sort(
         (a, b) =>
+          Number(sharesProtectedTurn(a)) - Number(sharesProtectedTurn(b)) ||
           Math.abs(position(b.pageId) - targetIndex) - Math.abs(position(a.pageId) - targetIndex),
       )[0];
     if (!victim) return false;

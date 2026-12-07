@@ -52,6 +52,7 @@ import { dataItems, recordItems } from "./data-shapes.js";
 import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
 import { TurnNavigation } from "./TurnNavigation.js";
 import {
+  agentSettledStatusOf,
   executionOutcome,
   executionSegments,
   hasForkPreTurnCompaction,
@@ -1195,6 +1196,22 @@ export function Messages({
                       item.phase === "final_answer" &&
                       item.text?.trim(),
                   );
+                  const turnItems = dataItems(turn.items);
+                  const omittedTurnItems = turnItems.filter(
+                    (item: Data) => item.historyOmitted === true,
+                  );
+                  const omittedTurnFailures = omittedTurnItems.filter(
+                    (item: Data) => item.historyFailed === true,
+                  ).length;
+                  const hasOmittedFinal = allSegments.some(
+                    (item: Data) =>
+                      item.historyOmitted === true &&
+                      item.type === "agentMessage" &&
+                      (item.phase === "final_answer" || item.phase == null),
+                  );
+                  const hasTailHistoryGap = turnItems.some(
+                    (item: Data) => item.type === "historyPageGap" && item.tailGap === true,
+                  );
                   const finalMessage = allSegments.findLast(
                     (item: Data) =>
                       item.type === "agentMessage" &&
@@ -1231,7 +1248,8 @@ export function Messages({
                     splitTurnTrailingNotices(allSegments, turn.status, finalMessage, legacyReply);
                   const trailingNotices: TurnTimelineNotice[] =
                     rawTrailingNotices.filter(isTurnTimelineNotice);
-                  const hasReadingSummary = hasFinal || !!legacyReply;
+                  const hasReadingSummary =
+                    hasFinal || !!legacyReply || (turn.status === "completed" && hasOmittedFinal);
                   // 过渡：到 0.2.0 删；旧快照使用推断的回复来折叠过程。从运行期起保留挂载，
                   // 完成收敛只隐藏内容，不重置工具详情或改变历史顺序。
                   // 非运行终态（如 interrupted）若无 final_answer，则将末尾部分正文留在过程组外，
@@ -1330,9 +1348,18 @@ export function Messages({
                                 }
                               />
                             );
-                          if (item.type === "historyPageGap")
+                          if (item.type === "historyPageGap") {
+                            const gapCue =
+                              item.tailGap === true
+                                ? omittedTurnFailures > 0
+                                  ? t("chat.history.turnTailOmittedWithFailures", {
+                                      count: omittedTurnFailures,
+                                    })
+                                  : t("chat.history.turnTailOmitted")
+                                : undefined;
                             return (
                               <div key={item.id} className="notice" data-history-page-id={item.id}>
+                                {gapCue && <span>{gapCue}</span>}
                                 <Button
                                   type="button"
                                   variant="ghost"
@@ -1344,6 +1371,7 @@ export function Messages({
                                 </Button>
                               </div>
                             );
+                          }
                           if (item.type === "historyDeferred")
                             return (
                               <DeferredHistoryItem
@@ -1471,18 +1499,45 @@ export function Messages({
                               project={project}
                               threadId={thread.id}
                               renderItem={(entry: Data, disclosure) => {
-                                if (entry.type === "historyPageGap")
-                                  return (
+                                if (entry.type === "historyPageGap") {
+                                  const gapCue =
+                                    entry.tailGap === true
+                                      ? omittedTurnFailures > 0
+                                        ? t("chat.history.turnTailOmittedWithFailures", {
+                                            count: omittedTurnFailures,
+                                          })
+                                        : t("chat.history.turnTailOmitted")
+                                      : undefined;
+                                  return gapCue ? (
+                                    <div
+                                      key={entry.id}
+                                      className="notice"
+                                      data-history-page-id={entry.id}
+                                    >
+                                      <span>{gapCue}</span>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        disabled={localThread.displayHistory?.loadingOlder}
+                                        onClick={() => void live.loadOlder?.(entry.id)}
+                                      >
+                                        {t("chat.history.reloadPage")}
+                                      </Button>
+                                    </div>
+                                  ) : (
                                     <Button
                                       key={entry.id}
                                       data-history-page-id={entry.id}
                                       variant="ghost"
                                       size="sm"
+                                      disabled={localThread.displayHistory?.loadingOlder}
                                       onClick={() => void live.loadOlder?.(entry.id)}
                                     >
                                       {t("chat.history.reloadPage")}
                                     </Button>
                                   );
+                                }
                                 if (entry.type === "dynamicToolCall") {
                                   // prettier-ignore
                                   const processRecords = recordItems(entry.processRecords ?? [entry]);
@@ -1524,6 +1579,7 @@ export function Messages({
                                           }
                                           agents={isInherited ? undefined : project.state?.threads}
                                           agentTaskOf={(id) => agentAssignment(thread, id)}
+                                          agentStatusOf={(id) => agentSettledStatusOf(thread, id)}
                                           turnId={turn.id}
                                           action={action}
                                           projectId={project.id}
@@ -1732,7 +1788,11 @@ export function Messages({
                           {forkError?.message /* raw-error-ok: 已呈现 */}
                         </p>
                       )}
-                      {showTurnStatus(turn, hasInterruption, hasReadingSummary) && (
+                      {showTurnStatus(
+                        turn,
+                        hasInterruption,
+                        hasReadingSummary || hasTailHistoryGap,
+                      ) && (
                         <TimelineNotice>
                           {(
                             {

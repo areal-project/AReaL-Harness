@@ -4,12 +4,31 @@ import * as bottts from "@dicebear/bottts";
 import type { Data } from "./services.js";
 import "./AgentResources.css";
 
+export type ChildAgentRowStatus = "inProgress" | "completed" | "failed" | "interrupted";
+
 // 身份来自 Core Thread，不将示例人名或图片 API 引入真实会话。
 export const agentName = (id: string) => `Agent · ${id.slice(0, 8)}`;
 export const agentStatus = (status?: string) =>
   ({ inProgress: "执行中", completed: "已完成", interrupted: "已中断", failed: "失败" })[
     status ?? ""
   ] ?? "状态待确认";
+
+/** 仅读取子对话自身权威状态，不从父回合完成或空闲态猜测子任务已成功。 */
+export function childThreadStatus(ownedChild?: Data): ChildAgentRowStatus | undefined {
+  const lastTurn = ownedChild?.turns?.at(-1)?.status;
+  if (
+    lastTurn === "inProgress" ||
+    lastTurn === "completed" ||
+    lastTurn === "failed" ||
+    lastTurn === "interrupted"
+  )
+    return lastTurn;
+  const threadStatus =
+    typeof ownedChild?.status === "string" ? ownedChild.status : ownedChild?.status?.type;
+  if (threadStatus === "active") return "inProgress";
+  if (threadStatus === "systemError") return "failed";
+  return undefined;
+}
 export function AgentAvatar({ id, size = 18 }: { id: string; size?: number }) {
   const src = useMemo(() => createAvatar(bottts, { seed: id, size: 64 }).toDataUri(), [id]);
   return (

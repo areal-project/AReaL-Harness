@@ -27,14 +27,16 @@ export function withHistoryTopology(localThread: Data): Data[] {
   const inlineGaps: Data[] = [];
   const tailGapsByTurn = new Map<string, Data[]>();
   for (const gap of gaps) {
-    // 缺页尾项归属的旧轮次仍驻留、且 beforeItemId 落在下一轮时，把缺页留在原轮次末尾，避免落到下一轮“继续执行”之前。
-    const targetTurnId =
-      gap.topologyKnown === true && typeof gap.turnId === "string" ? gap.turnId : undefined;
-    if (
-      targetTurnId &&
-      residentTurnIds.has(targetTurnId) &&
-      itemTurn.get(gap.beforeItemId) !== targetTurnId
-    ) {
+    // 缺页归属的旧轮次仍驻留、且 beforeItemId 落在后续轮次时，把缺页留在被截断轮次末尾，
+    // 避免落到下一轮“继续执行”之前或已截断轮次的“已完成”之后；跨多轮缺口优先按最旧缺页首项归属识别。
+    const candidates =
+      gap.topologyKnown === true
+        ? [gap.headTurnId, gap.turnId].filter((id): id is string => typeof id === "string" && !!id)
+        : [];
+    const targetTurnId = candidates.find(
+      (id) => residentTurnIds.has(id) && itemTurn.get(gap.beforeItemId) !== id,
+    );
+    if (targetTurnId) {
       const list = tailGapsByTurn.get(targetTurnId) ?? [];
       list.push(gap);
       tailGapsByTurn.set(targetTurnId, list);
@@ -108,6 +110,7 @@ function mergeTurn(turn: Data, pages: Data[], inlineGaps: Data[], tailGaps: Data
     ...gap,
     type: "historyPageGap",
     topologyKnown: true,
+    tailGap: true,
   }));
   return {
     ...turn,

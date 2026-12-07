@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import { executionSegments, progressGroups } from "./conversationPresentation.js";
 import { precedingTurnIssues, turnContextStamp, withHistoryTopology } from "./conversationTurns.js";
+import { cacheHistoryPages, refreshReadingWindow } from "./host-history-cache.js";
 
 const { historyGaps, pageTopology } = createRequire(import.meta.url)(
   "@areal/workbench/history-projection",
@@ -220,6 +221,281 @@ describe("withHistoryTopology", () => {
     expect(onlyTurn2.items.some((item: { type: string }) => item.type === "historyPageGap")).toBe(
       true,
     );
+  });
+
+  it("anchors a multi-turn gap that slices a resident turn tail onto the sliced turn outside its progress group", () => {
+    const turn10Evicted = pageTopology([
+      {
+        sourceTurnId: "t10",
+        sourceItemId: "t10-u1",
+        sourceTurnStatus: "completed",
+        item: { id: "t10-u1", type: "userMessage", content: [{ type: "text", text: "turn 10" }] },
+      },
+      {
+        sourceTurnId: "t10",
+        sourceItemId: "t10-final",
+        sourceTurnStatus: "completed",
+        item: { id: "t10-final", type: "agentMessage", phase: "final_answer", text: "done 10" },
+      },
+    ]);
+    const turn2TailEvicted = pageTopology([
+      {
+        sourceTurnId: "t2",
+        sourceItemId: "t2-read-proc",
+        sourceTurnStatus: "completed",
+        item: {
+          id: "t2-read-proc",
+          type: "dynamicToolCall",
+          tool: "read_process",
+          status: "completed",
+          success: true,
+          contentItems: [
+            {
+              type: "inputText",
+              text: JSON.stringify({
+                processId: "p-1",
+                state: "exited",
+                commandStatus: "succeeded",
+                exitCode: 0,
+              }),
+            },
+          ],
+        },
+      },
+      {
+        sourceTurnId: "t2",
+        sourceItemId: "t2-fail-evicted",
+        sourceTurnStatus: "completed",
+        item: {
+          id: "t2-fail-evicted",
+          type: "dynamicToolCall",
+          tool: "edit_files",
+          status: "failed",
+          success: false,
+        },
+      },
+      {
+        sourceTurnId: "t2",
+        sourceItemId: "t2-final",
+        sourceTurnStatus: "completed",
+        item: { id: "t2-final", type: "agentMessage", phase: "final_answer", text: "turn 2 reply" },
+      },
+    ]);
+    const turn2HeadResident = pageTopology([
+      {
+        sourceTurnId: "t2",
+        sourceItemId: "t2-u1",
+        sourceTurnStatus: "completed",
+        item: { id: "t2-u1", type: "userMessage", content: [{ type: "text", text: "turn 2" }] },
+      },
+      {
+        sourceTurnId: "t2",
+        sourceItemId: "t2-cmd",
+        sourceTurnStatus: "completed",
+        item: {
+          id: "t2-cmd",
+          type: "dynamicToolCall",
+          tool: "run_command",
+          status: "completed",
+          success: true,
+          contentItems: [
+            {
+              type: "inputText",
+              text: JSON.stringify({
+                processId: "p-1",
+                commandStatus: "running",
+                cleanupConfirmed: false,
+              }),
+            },
+          ],
+        },
+      },
+    ]);
+    const gaps = historyGaps({
+      baselineFirstItemId: "t11-u1",
+      pages: [
+        {
+          pageId: "p-t2-head",
+          data: [
+            {
+              sourceTurnId: "t2",
+              sourceItemId: "t2-u1",
+              item: {
+                id: "t2-u1",
+                type: "userMessage",
+                content: [{ type: "text", text: "turn 2" }],
+              },
+            },
+            {
+              sourceTurnId: "t2",
+              sourceItemId: "t2-cmd",
+              item: {
+                id: "t2-cmd",
+                type: "dynamicToolCall",
+                tool: "run_command",
+                status: "completed",
+                success: true,
+                contentItems: [
+                  {
+                    type: "inputText",
+                    text: JSON.stringify({
+                      processId: "p-1",
+                      commandStatus: "running",
+                      cleanupConfirmed: false,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      pageRecords: [
+        { id: "p-t10", items: turn10Evicted },
+        { id: "p-t2-tail", items: turn2TailEvicted },
+        { id: "p-t2-head", items: turn2HeadResident },
+      ],
+    });
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({
+      id: "p-t2-tail",
+      turnId: "t10",
+      headTurnId: "t2",
+      spansTurns: true,
+    });
+    const [turn2, turn11] = withHistoryTopology({
+      id: "main",
+      turns: [
+        {
+          id: "t2",
+          status: "completed",
+          items: [
+            { id: "t2-u1", type: "userMessage", content: [{ type: "text", text: "turn 2" }] },
+            {
+              id: "t2-cmd",
+              type: "dynamicToolCall",
+              tool: "run_command",
+              status: "completed",
+              success: true,
+              contentItems: [
+                {
+                  type: "inputText",
+                  text: JSON.stringify({
+                    processId: "p-1",
+                    commandStatus: "running",
+                    cleanupConfirmed: false,
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: "t11",
+          status: "completed",
+          items: [
+            { id: "t11-u1", type: "userMessage", content: [{ type: "text", text: "turn 11" }] },
+          ],
+        },
+      ],
+      displayHistory: {
+        pageTopology: [
+          { id: "p-t10", items: turn10Evicted },
+          { id: "p-t2-tail", items: turn2TailEvicted },
+          { id: "p-t2-head", items: turn2HeadResident },
+        ],
+        gaps,
+      },
+    });
+    const t2Gap = turn2.items.find(
+      (item: { type: string; tailGap?: boolean }) => item.type === "historyPageGap",
+    );
+    expect(t2Gap).toMatchObject({ id: "p-t2-tail", tailGap: true, spansTurns: true });
+    expect(turn11.items.some((item: { type: string }) => item.type === "historyPageGap")).toBe(
+      false,
+    );
+    const segments = executionSegments(turn2.items, turn2.status);
+    const groups = progressGroups(segments, turn2.id);
+    // 跨多轮尾部缺口必须位于过程总组之外，避免过程折叠后把加载入口藏起来。
+    const gapGroup = groups.find((group) =>
+      group.entries.some(({ item }) => item.type === "historyPageGap"),
+    );
+    expect(gapGroup?.progress).toBe(false);
+  });
+});
+
+describe("cacheHistoryPages turn-preserving eviction", () => {
+  it("evicts unrelated turns before splitting a pinned turn across pages", () => {
+    const owner = refreshReadingWindow(
+      undefined,
+      {
+        connectionId: "conn",
+        gatewayGeneration: 1,
+        subscriptionId: "sub",
+        serviceGeneration: 1,
+        projectId: "proj",
+        threadId: "main",
+      } as never,
+      {
+        thread: {
+          id: "main",
+          turns: [
+            { id: "t20", status: "completed", items: [{ id: "t20-u1", type: "userMessage" }] },
+          ],
+        },
+        history: { complete: false, nextCursor: "c0" },
+      } as never,
+    );
+    // p0 与 p1 同属轮次 t10，其中 p0 被当前阅读锚点钉住；p2..p15 属于无关轮次 t9..t3。
+    owner.targets.set("view-1", {
+      revision: 1,
+      anchor: { turnId: "t10", itemId: "t10-i0" },
+    });
+    for (let i = 0; i < 16; i++) {
+      const turnId = i <= 1 ? "t10" : `t${11 - i}`;
+      const page = {
+        pageId: `p${i}`,
+        cursor: `c${i}`,
+        snapshotId: "snap-1",
+        nextCursor: `c${i + 1}`,
+        complete: false,
+        data: [
+          {
+            sourceThreadId: "main",
+            sourceTurnId: turnId,
+            sourceTurnStatus: "completed",
+            sourceItemId: `${turnId}-i${i}`,
+            turn: { id: turnId },
+            item: { id: `${turnId}-i${i}`, type: "agentMessage", text: `msg ${i}` },
+          },
+        ],
+      };
+      expect(cacheHistoryPages(owner, [page])).toBe(true);
+    }
+    // 加载第 17 页 p16 时：按纯距离 p1 最远，但 p1 与钉住的 p0 同属 t10，应优先淘汰无关轮次 p2，保持 t10 完整。
+    const page16 = {
+      pageId: "p16",
+      cursor: "c16",
+      snapshotId: "snap-1",
+      nextCursor: null,
+      complete: true,
+      data: [
+        {
+          sourceThreadId: "main",
+          sourceTurnId: "t2",
+          sourceTurnStatus: "completed",
+          sourceItemId: "t2-head",
+          turn: { id: "t2" },
+          item: { id: "t2-head", type: "userMessage", content: [{ type: "text", text: "t2" }] },
+        },
+      ],
+    };
+    expect(cacheHistoryPages(owner, [page16])).toBe(true);
+    const residentIds = owner.pages.map((p) => p.pageId);
+    expect(residentIds).toContain("p0");
+    expect(residentIds).toContain("p1");
+    expect(residentIds).toContain("p16");
+    expect(residentIds).not.toContain("p2");
   });
 });
 

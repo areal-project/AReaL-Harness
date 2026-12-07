@@ -36,8 +36,24 @@
   white-space: nowrap;
   color: var(--color-foreground);
 }
+.agent-event-icon {
+  flex: none;
+  color: var(--color-foreground-subtle);
+}
 .agent-spawn-status {
   flex-shrink: 0;
+}
+.agent-spawn-status[data-agent-status="inProgress"] {
+  color: var(--color-status-running);
+}
+.agent-spawn-status[data-agent-status="completed"] {
+  color: var(--color-status-settled);
+}
+.agent-spawn-status[data-agent-status="failed"] {
+  color: var(--color-status-error);
+}
+.agent-spawn-status[data-agent-status="interrupted"] {
+  color: var(--color-status-attention);
 }
 .agent-spawn-link:hover .agent-spawn-title {
   text-decoration: underline;

@@ -347,4 +347,99 @@ describe("TurnExecution failures", () => {
     expect(markup).not.toContain("已运行");
     expect(markup).toContain("失败 · exit 7");
   });
+
+  it("renders subagent spawn rows with neutral agent icon and authoritative status without guessing from idle", () => {
+    const spawn = (id: string, childId: string, prompt: string) => ({
+      id,
+      type: "dynamicToolCall",
+      tool: "agent_spawn",
+      status: "completed",
+      success: true,
+      arguments: { prompt },
+      contentItems: [{ type: "inputText", text: JSON.stringify({ threadId: childId }) }],
+    });
+    const completedMarkup = renderToStaticMarkup(
+      createElement(ToolEvent, {
+        item: spawn("s1", "child-1", "制作石井道具"),
+        threadId: "parent",
+        onAgent: () => {},
+        agents: {
+          "child-1": {
+            id: "child-1",
+            parentThreadId: "parent",
+            preview: "制作石井道具",
+            turns: [{ status: "completed" }],
+          },
+        },
+      }),
+    );
+    expect(completedMarkup).toContain('data-activity-icon="agent"');
+    expect(completedMarkup).not.toContain("data-agent-avatar");
+    expect(completedMarkup).toContain('data-agent-status="completed"');
+    expect(completedMarkup).toContain("已完成");
+
+    const failedFromWaitMarkup = renderToStaticMarkup(
+      createElement(ToolEvent, {
+        item: spawn("s2", "child-2", "校验布局"),
+        threadId: "parent",
+        onAgent: () => {},
+        agentStatusOf: (id) => (id === "child-2" ? "failed" : undefined),
+      }),
+    );
+    expect(failedFromWaitMarkup).toContain('data-activity-icon="agent"');
+    expect(failedFromWaitMarkup).toContain('data-agent-status="failed"');
+    expect(failedFromWaitMarkup).toContain("失败");
+
+    const idleNoTurnsMarkup = renderToStaticMarkup(
+      createElement(ToolEvent, {
+        item: spawn("s3", "child-3", "检查环境"),
+        threadId: "parent",
+        onAgent: () => {},
+        agents: {
+          "child-3": {
+            id: "child-3",
+            parentThreadId: "parent",
+            status: { type: "idle" },
+            turns: [],
+          },
+        },
+      }),
+    );
+    expect(idleNoTurnsMarkup).toContain('data-agent-status="started"');
+    expect(idleNoTurnsMarkup).toContain("开始工作");
+  });
+
+  it("suppresses false unsettled notice when an async command's follow-up read_process is behind an omitted history tail", () => {
+    const deferredCmd = {
+      id: "cmd-54",
+      type: "dynamicToolCall",
+      tool: "run_command",
+      status: "completed",
+      success: true,
+      processDeferredSettlement: true,
+      processUnsettled: false,
+      arguments: { command: "python3 bin/doctor.py" },
+      contentItems: [
+        {
+          type: "inputText",
+          text: JSON.stringify({
+            processId: "p-1",
+            commandStatus: "running",
+            cleanupConfirmed: false,
+          }),
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      createElement(TurnExecution, {
+        items: [deferredCmd],
+        turn: { id: "turn-2", status: "completed" },
+        project,
+        threadId: "thread",
+        renderItem: (item) => createElement("span", null, `row:${item.id}`),
+      }),
+    );
+    expect(markup).not.toContain("结果待确认");
+    expect(markup).not.toContain("仍在运行");
+  });
 });

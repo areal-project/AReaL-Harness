@@ -133,6 +133,18 @@ const glyphs = {
       },
     ],
   },
+  agent: {
+    viewBox: "0 0 16 16",
+    paths: [
+      { d: "M8 2.4v1.8", ...stroke },
+      {
+        d: "M4.1 4.2h7.8a1.9 1.9 0 0 1 1.9 1.9v4.6a1.9 1.9 0 0 1-1.9 1.9H4.1a1.9 1.9 0 0 1-1.9-1.9V6.1a1.9 1.9 0 0 1 1.9-1.9Z",
+        ...stroke,
+      },
+      { d: "M6.1 8.4a.8.8 0 1 1-1.6 0 .8.8 0 0 1 1.6 0Z", fill: "currentColor" },
+      { d: "M11.5 8.4a.8.8 0 1 1-1.6 0 .8.8 0 0 1 1.6 0Z", fill: "currentColor" },
+    ],
+  },
 } as const;
 export function ActivityIcon({
   kind,

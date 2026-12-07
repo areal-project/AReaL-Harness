@@ -6,7 +6,9 @@ import type { Data } from "./services.js";
 import {
   activityLabel,
   activityRunLabel,
+  agentSettledStatusOf,
   executionOutcome,
+  processItems,
   toolActionText,
   executionSegments,
   hasForkPreTurnCompaction,
@@ -1063,5 +1065,94 @@ describe("normalizeCommandPreview and reasoning fragment filtering", () => {
         { id: "gap", type: "historyPageGap", topologyKnown: true },
       ]),
     ).toBe(false);
+  });
+});
+
+describe("processItems with omitted history tails", () => {
+  const asyncCommand = (stateOrStatus: Record<string, unknown>) => ({
+    id: "cmd-async",
+    type: "dynamicToolCall",
+    tool: "run_command",
+    status: "completed",
+    success: true,
+    arguments: { command: "python3 bin/doctor.py" },
+    contentItems: [
+      { type: "inputText", text: JSON.stringify({ processId: "p-1", ...stateOrStatus }) },
+    ],
+  });
+
+  it("does not fabricate unsettled or running state when follow-up read_process is behind an omitted history tail", () => {
+    const projected = processItems(
+      [
+        asyncCommand({ commandStatus: "running", cleanupConfirmed: false }),
+        { id: "read-proc-evicted", type: "dynamicToolCall", historyOmitted: true },
+      ],
+      "completed",
+    );
+    expect(projected[0].processDeferredSettlement).toBe(true);
+    expect(projected[0].processUnsettled).toBe(false);
+    expect(toolPresentation(projected[0]).state).toBe("completed");
+    expect(toolPresentation(projected[0]).running).toBe(false);
+    expect(executionOutcome(projected, "completed").unfinished).toBe(false);
+  });
+
+  it("still marks genuine Core unknown state as unsettled even when subsequent history is omitted", () => {
+    const projected = processItems(
+      [
+        asyncCommand({ state: "unknown", commandStatus: "running" }),
+        { id: "later-evicted", type: "dynamicToolCall", historyOmitted: true },
+      ],
+      "completed",
+    );
+    expect(projected[0].processUnsettled).toBe(true);
+    expect(toolPresentation(projected[0]).state).toBe("unsettled");
+  });
+
+  it("still marks a running command without follow-up as unsettled when no subsequent history is omitted", () => {
+    const projected = processItems(
+      [asyncCommand({ commandStatus: "running", cleanupConfirmed: false })],
+      "completed",
+    );
+    expect(projected[0].processUnsettled).toBe(true);
+    expect(toolPresentation(projected[0]).state).toBe("unsettled");
+  });
+
+  it("resolves latest settled status for a spawned child from parent wait receipts", () => {
+    const thread = {
+      turns: [
+        {
+          id: "t1",
+          items: [
+            {
+              id: "w1",
+              type: "dynamicToolCall",
+              tool: "agent_wait_any",
+              status: "completed",
+              success: true,
+              contentItems: [
+                {
+                  type: "inputText",
+                  text: JSON.stringify({
+                    completed: [
+                      { threadId: "child-ok", settled: true, timedOut: false, status: "completed" },
+                      { threadId: "child-fail", settled: true, timedOut: false, status: "failed" },
+                      {
+                        threadId: "child-timeout",
+                        settled: false,
+                        timedOut: true,
+                        status: "completed",
+                      },
+                    ],
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    expect(agentSettledStatusOf(thread, "child-ok")).toBe("completed");
+    expect(agentSettledStatusOf(thread, "child-fail")).toBe("failed");
+    expect(agentSettledStatusOf(thread, "child-timeout")).toBeUndefined();
   });
 });

@@ -1093,7 +1093,7 @@
       "title": "摘要与活动行同为一行对话文字高（--text-conversation × --conversation-line），相",
       "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#组成",
       "strength": "default",
-      "textSha256": "eaae34dbed35c044a205a1646dbab28f64c0a18149077e2cf384370084c6212a"
+      "textSha256": "cedbace8b0be036ed7af8661a62c31596be61772bc072d1239f7ffd41b1ad8bb"
     },
     {
       "id": "R-ACTIVITYGROUP-033",
@@ -1870,10 +1870,10 @@
     },
     {
       "id": "CONV-PARALLEL-01",
-      "title": "子代理在父时间线里是两条事件行，不是带状态的卡片",
+      "title": "子代理在父时间线里保留创建与结算事件行，不是重型卡片",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "must",
-      "textSha256": "35c3fb76b640de837b914b0231e38f014d17130e89e8c83782f28a66b8225ad9"
+      "textSha256": "e9d525f069aba0e7e67bea89c255477784db251dd0cf808faaa81658acddea34"
     },
     {
       "id": "CONV-SCENARIO-01",
@@ -2656,10 +2656,10 @@
     },
     {
       "id": "R-ACTIVITYROW-006",
-      "title": "文件和目录行只写末段名称，完整路径和完整命令放在 detailHint 悬停提示里",
+      "title": "文件和目录行只写末段名称，命令行行内展示剥离样板前缀后的核心命令并用等宽字体",
       "owner": "clients/gui/packages/ui/src/conversation/activity-row/activity-row.md#内容",
       "strength": "must",
-      "textSha256": "53630dc6d6f0304d70c8c1485c96eb3cf906fdd8b671de9cf8a3ceb89d1d15a0",
+      "textSha256": "2c6b07ac4697a435dd735a1736a0c28fe966c2277c5dbde1f8770646962496be",
       "check": "clients/gui/scripts/design-system-conversation-system.mjs"
     },
     {

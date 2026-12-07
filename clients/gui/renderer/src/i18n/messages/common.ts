@@ -817,6 +817,14 @@ export const commonMessages = {
     "zh-CN": "加载此处历史消息",
     en: "Load messages in this gap",
   },
+  "chat.history.turnTailOmitted": {
+    "zh-CN": "本轮其余步骤与回复未加载",
+    en: "Remaining steps and reply in this turn are not loaded",
+  },
+  "chat.history.turnTailOmittedWithFailures": {
+    "zh-CN": "本轮另有 {count, number} 个失败步骤及回复未加载",
+    en: "{count, number} more failed {count, plural, one {step} other {steps}} and reply not loaded",
+  },
   "chat.composer.actionMenu": { "zh-CN": "添加上下文", en: "Add context" },
   "chat.composer.commandsGroup": { "zh-CN": "命令", en: "Commands" },
   "chat.composer.appsGroup": { "zh-CN": "应用", en: "Apps" },
@@ -1245,6 +1253,11 @@ export const commonMessages = {
     en: "Inspect the source turn",
   },
   "chat.agent.started": { "zh-CN": "开始工作", en: "started" },
+  "chat.agent.status": {
+    "zh-CN":
+      "{state, select, inProgress {执行中} completed {已完成} failed {失败} interrupted {已中断} other {开始工作}}",
+    en: "{state, select, inProgress {working} completed {completed} failed {failed} interrupted {interrupted} other {started}}",
+  },
   "chat.agent.openConversation": {
     "zh-CN": "打开 {id} 子对话",
     en: "Open subagent conversation {id}",

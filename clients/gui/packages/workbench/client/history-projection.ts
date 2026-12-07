@@ -114,14 +114,29 @@ export function historyGaps(window: {
       .slice(start, index + 1)
       .every((record) => record.items.length > 0);
     const tailItem = topologyKnown ? window.pageRecords[start]?.items.at(-1) : undefined;
+    const headItem = topologyKnown ? window.pageRecords[index]?.items[0] : undefined;
     const turnId =
       typeof tailItem?.turnId === "string" && tailItem.turnId ? tailItem.turnId : undefined;
+    const headTurnId =
+      typeof headItem?.turnId === "string" && headItem.turnId ? headItem.turnId : undefined;
+    const spansTurns =
+      topologyKnown &&
+      !!headTurnId &&
+      window.pageRecords
+        .slice(start, index + 1)
+        .some((record) =>
+          record.items.some(
+            (item) => typeof item.turnId === "string" && item.turnId && item.turnId !== headTurnId,
+          ),
+        );
     gaps.push({
       id: window.pageRecords[index === window.pageRecords.length - 1 ? start : index].id,
       beforeItemId,
       atTop: index === window.pageRecords.length - 1,
       topologyKnown,
       ...(turnId ? { turnId } : {}),
+      ...(headTurnId && headTurnId !== turnId ? { headTurnId } : {}),
+      ...(spansTurns ? { spansTurns: true } : {}),
     });
   }
   return gaps;
