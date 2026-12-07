@@ -37,7 +37,7 @@ it("renders all 14 settings navigation icons with kubai line 1.5px strokes and n
   }
 });
 
-it("renders rail and left sidebar icons with expected sizes and solid-tint active variant", () => {
+it("renders rail and left sidebar icons with expected sizes and active variants", () => {
   const railHtml = renderToStaticMarkup(
     <>
       <RailHomeIcon />
@@ -48,12 +48,20 @@ it("renders rail and left sidebar icons with expected sizes and solid-tint activ
     </>,
   );
   expect(railHtml.match(/width="20"/g)).toHaveLength(5);
-  expect(railHtml.match(/kubai-line/g)).toHaveLength(5);
+  expect(railHtml).toContain("rail-home-icon");
+  expect(railHtml).toContain("rail-home-door-leaf");
+  expect(railHtml.match(/kubai-line/g)).toHaveLength(4);
+  expect(railHtml.match(/stroke-width="1.75"/g)?.length).toBeGreaterThanOrEqual(4);
 
   const outlineHome = renderToStaticMarkup(<RailHomeIcon filled={false} />);
   const filledHome = renderToStaticMarkup(<RailHomeIcon filled />);
   expect(filledHome).not.toBe(outlineHome);
-  expect(filledHome).toContain("var(--kl-fill");
+  expect(filledHome).toContain('data-filled="true"');
+
+  const outlineTasks = renderToStaticMarkup(<RailTasksIcon filled={false} />);
+  const filledTasks = renderToStaticMarkup(<RailTasksIcon filled />);
+  expect(filledTasks).not.toBe(outlineTasks);
+  expect(filledTasks).toContain("var(--kl-fill");
 
   const chromeHtml = renderToStaticMarkup(
     <>

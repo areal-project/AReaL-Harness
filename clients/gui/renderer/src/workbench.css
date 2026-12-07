@@ -231,6 +231,38 @@ pre {
 .application-rail .application-rail-button:is([aria-current="page"], :hover, :focus-visible) {
   color: var(--color-foreground);
 }
+/* 首页饱满小房子：沿用原版轮廓，并在父按钮悬停或键盘聚焦时轻弹并推开圆拱门。 */
+.rail-home-icon .rail-home-shell {
+  transform-box: fill-box;
+  transform-origin: 50% 75%;
+  transition: transform var(--motion-slow) var(--ease-overshoot);
+}
+.rail-home-icon .rail-home-door-leaf {
+  transform-box: fill-box;
+  transform-origin: 0% 50%;
+  transition:
+    transform var(--motion-slow) var(--ease-spring),
+    opacity var(--motion-normal) var(--ease-standard);
+}
+.rail-home-icon .rail-home-door-glow {
+  opacity: 0;
+  transition: opacity var(--motion-normal) var(--ease-standard);
+}
+[data-kubai-trigger]:is(:hover, :focus-visible)
+  .rail-home-icon:not([data-reduced-motion="true"])
+  .rail-home-shell {
+  transform: translateY(-0.6px) scale(1.03);
+}
+[data-kubai-trigger]:is(:hover, :focus-visible)
+  .rail-home-icon:not([data-reduced-motion="true"])
+  .rail-home-door-leaf {
+  transform: scaleX(0.32) skewY(-8deg);
+}
+[data-kubai-trigger]:is(:hover, :focus-visible)
+  .rail-home-icon:not([data-reduced-motion="true"])
+  .rail-home-door-glow {
+  opacity: 0.24;
+}
 .application-rail-footer {
   margin-top: auto;
   display: flex;
