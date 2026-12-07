@@ -396,6 +396,7 @@ export function buildLedgerProjection(
       let pendingModelEntry: TrajectoryEntry | undefined;
       let pendingReasoningChunks: string[] = [];
       let pendingReasoningEntries: TrajectoryEntry[] = [];
+      let pendingEmptyAssistantEntries: TrajectoryEntry[] = [];
       let lastAssistantRecord: LedgerRecord | undefined;
       let turnStepCount = 0;
       let turnToolCallCount = 0;
@@ -421,6 +422,7 @@ export function buildLedgerProjection(
           : undefined;
         const entryIds = [
           `${node.threadId}:${turn.id}:${modelEntry.id}`,
+          ...pendingEmptyAssistantEntries.map((a) => `${node.threadId}:${turn.id}:${a.id}`),
           ...pendingReasoningEntries.map((r) => `${node.threadId}:${turn.id}:${r.id}`),
         ];
         const ms = getDuration(modelEntry, turn, node);
@@ -472,7 +474,7 @@ export function buildLedgerProjection(
           referencedExecutionIds: [],
           entryIds,
           entry: modelEntry,
-          sourceEntries: [modelEntry, ...pendingReasoningEntries],
+          sourceEntries: [modelEntry, ...pendingEmptyAssistantEntries, ...pendingReasoningEntries],
           path: pathBase,
         });
         boundary.resultRecordId = created.id;
@@ -481,6 +483,7 @@ export function buildLedgerProjection(
         pendingModelEntry = undefined;
         pendingReasoningChunks = [];
         pendingReasoningEntries = [];
+        pendingEmptyAssistantEntries = [];
       };
 
       const flushPendingReasoningAsAssistant = () => {
@@ -497,6 +500,7 @@ export function buildLedgerProjection(
           : undefined;
         const entryIds = [
           ...pendingReasoningEntries.map((r) => `${node.threadId}:${turn.id}:${r.id}`),
+          ...pendingEmptyAssistantEntries.map((a) => `${node.threadId}:${turn.id}:${a.id}`),
           ...(modelEntry ? [`${node.threadId}:${turn.id}:${modelEntry.id}`] : []),
         ];
         const created = pushRecord({
@@ -534,7 +538,11 @@ export function buildLedgerProjection(
           referencedExecutionIds: [],
           entryIds,
           entry: primary,
-          sourceEntries: [...(modelEntry ? [modelEntry] : []), ...pendingReasoningEntries],
+          sourceEntries: [
+            ...(modelEntry ? [modelEntry] : []),
+            ...pendingEmptyAssistantEntries,
+            ...pendingReasoningEntries,
+          ],
           path: pathBase,
         });
         if (boundary) boundary.resultRecordId = created.id;
@@ -543,6 +551,7 @@ export function buildLedgerProjection(
         pendingModelEntry = undefined;
         pendingReasoningChunks = [];
         pendingReasoningEntries = [];
+        pendingEmptyAssistantEntries = [];
       };
 
       for (let i = 0; i < entries.length; i++) {
@@ -601,6 +610,7 @@ export function buildLedgerProjection(
 
           // 其他活动（compaction, retryWait, approvalWait, questionWait, modelCapacityWait, subagentWait）
           flushPendingReasoningAsAssistant();
+          if (!pendingModelBoundary) pendingEmptyAssistantEntries = [];
           const actLabel = options.activityLabel(entry);
           const ms = getDuration(entry, turn, node);
           const resolvedStatus =
@@ -671,6 +681,7 @@ export function buildLedgerProjection(
         // 2. System & User messages（保留前导 model activity，使其附着到本轮首条模型输出而非排在输入前）
         if (entry.role === "system" || entry.role === "user") {
           flushPendingReasoningAsAssistant();
+          pendingEmptyAssistantEntries = [];
           lastAssistantRecord = undefined;
           pushRecord({
             id: baseId,
@@ -704,9 +715,31 @@ export function buildLedgerProjection(
           continue;
         }
 
-        // 3. Reasoning (暂存，准备合并进紧随其后的 assistant 消息)
+        // 3. Reasoning (暂存，准备合并进紧随其后的 assistant 消息；若紧跟同轮刚落盘的助手正文则直接并入其思考区)
         if (entry.role === "reasoning") {
           if (entry.text.trim()) {
+            if (
+              !pendingModelBoundary &&
+              pendingEmptyAssistantEntries.length === 0 &&
+              pendingReasoningEntries.length === 0 &&
+              lastAssistantRecord &&
+              lastAssistantRecord.childToolRecordIds.length === 0 &&
+              !lastAssistantRecord.toolCallOnly &&
+              !lastAssistantRecord.isError
+            ) {
+              const entryId = `${node.threadId}:${turn.id}:${entry.id}`;
+              lastAssistantRecord.thinkingText = lastAssistantRecord.thinkingText
+                ? `${lastAssistantRecord.thinkingText}\n\n${entry.text}`
+                : entry.text;
+              lastAssistantRecord.searchText = `${lastAssistantRecord.searchText} ${entry.text.toLocaleLowerCase()}`;
+              lastAssistantRecord.entryIds.push(entryId);
+              recordIdByEntryId.set(entryId, lastAssistantRecord.id);
+              lastAssistantRecord.sourceEntries = [
+                ...(lastAssistantRecord.sourceEntries ?? [lastAssistantRecord.entry]),
+                entry,
+              ];
+              continue;
+            }
             pendingReasoningChunks.push(entry.text);
             pendingReasoningEntries.push(entry);
           }
@@ -715,6 +748,14 @@ export function buildLedgerProjection(
 
         // 4. Assistant message
         if (entry.role === "assistant") {
+          const displayText = compactSingleLine(entry.text, 240);
+          // Core 在发起模型调用前会预创建空文本 agentMessage；
+          // 无正文时仅暂存占位条目，由同轮 reasoning、工具调用或模型活动统一承载，避免渲染出空 “ASSISTANT —” 幽灵行。
+          if (!displayText) {
+            pendingEmptyAssistantEntries.push(entry);
+            lastAssistantRecord = undefined;
+            continue;
+          }
           const boundary = pendingModelBoundary;
           const modelEntry = pendingModelEntry;
           const thinkingText = pendingReasoningChunks.length
@@ -728,6 +769,7 @@ export function buildLedgerProjection(
             : entry.status;
           const entryIds = [
             baseId,
+            ...pendingEmptyAssistantEntries.map((a) => `${node.threadId}:${turn.id}:${a.id}`),
             ...pendingReasoningEntries.map((r) => `${node.threadId}:${turn.id}:${r.id}`),
             ...(modelEntry ? [`${node.threadId}:${turn.id}:${modelEntry.id}`] : []),
           ];
@@ -743,7 +785,7 @@ export function buildLedgerProjection(
             turnStart: false,
             turnEnd: false,
             label: entry.label,
-            displayText: compactSingleLine(entry.text, 240),
+            displayText,
             thinkingText,
             rawText: entry.text,
             searchText:
@@ -766,7 +808,12 @@ export function buildLedgerProjection(
             referencedExecutionIds: [],
             entryIds,
             entry,
-            sourceEntries: [...(modelEntry ? [modelEntry] : []), ...pendingReasoningEntries, entry],
+            sourceEntries: [
+              ...(modelEntry ? [modelEntry] : []),
+              ...pendingEmptyAssistantEntries,
+              ...pendingReasoningEntries,
+              entry,
+            ],
             path: pathBase,
           });
           if (boundary) boundary.resultRecordId = created.id;
@@ -775,6 +822,7 @@ export function buildLedgerProjection(
           pendingModelEntry = undefined;
           pendingReasoningChunks = [];
           pendingReasoningEntries = [];
+          pendingEmptyAssistantEntries = [];
           continue;
         }
 
@@ -846,12 +894,19 @@ export function buildLedgerProjection(
               referencedExecutionIds: [],
               entryIds: [
                 syntheticId,
+                ...pendingEmptyAssistantEntries.map((a) => `${node.threadId}:${turn.id}:${a.id}`),
                 ...pendingReasoningEntries.map((r) => `${node.threadId}:${turn.id}:${r.id}`),
               ],
               entry: syntheticEntry,
               sourceEntries:
-                modelEntry || pendingReasoningEntries.length > 0
-                  ? [...(modelEntry ? [modelEntry] : []), ...pendingReasoningEntries]
+                modelEntry ||
+                pendingEmptyAssistantEntries.length > 0 ||
+                pendingReasoningEntries.length > 0
+                  ? [
+                      ...(modelEntry ? [modelEntry] : []),
+                      ...pendingEmptyAssistantEntries,
+                      ...pendingReasoningEntries,
+                    ]
                   : [syntheticEntry],
               path: pathBase,
             });
@@ -861,6 +916,7 @@ export function buildLedgerProjection(
             pendingModelEntry = undefined;
             pendingReasoningChunks = [];
             pendingReasoningEntries = [];
+            pendingEmptyAssistantEntries = [];
           }
 
           const toolName = stripToolLabelPrefix(entry.label);
@@ -998,6 +1054,7 @@ export function buildLedgerProjection(
 
       flushPendingReasoningAsAssistant();
       flushPendingModelOnly();
+      pendingEmptyAssistantEntries = [];
 
       // 仅当本轮只有一个模型请求且自身未带逐请求用量时，才把整轮用量归属给该请求，避免多请求重复计账。
       if (turnModelBoundaries.length === 1 && !turnModelBoundaries[0].usage && turn.usage) {

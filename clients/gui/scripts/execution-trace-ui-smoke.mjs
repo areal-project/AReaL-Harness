@@ -23,7 +23,8 @@ const now=Date.now();
 const item=(id,text)=>({id,type:'agentMessage',text});
 const tool=(id,callId,tool,args={})=>({id,type:'dynamicToolCall',callId,tool,arguments:args,status:'completed',success:true,contentItems:[{type:'text',text:'summary'}]});
 const turn=(id,status,items,extra={})=>({id,status,items,...extra});
-const rootTurn=turn('recent','completed',[tool('spawn','call-spawn','agent_spawn'),{...tool('raw','call-raw','exec_command'),execution:{resultSnapshot:{uri:'fixture://raw'}}}],{durationMs:42000,trace:{startedAtMs:now-50000,queueDurationMs:1200,activities:[{id:'failure',kind:'model',label:'failed attempt',status:'failed',durationMs:12000,startedAtMs:now-50000,error:'retry error'},{id:'retry',kind:'retryWait',label:'retry',status:'completed',durationMs:1000,startedAtMs:now-38000}]}});
+const rootTurn=turn('recent','completed',[item('empty-shell',''),tool('spawn','call-spawn','agent_spawn'),{...tool('raw','call-raw','exec_command'),execution:{resultSnapshot:{uri:'fixture://raw'}}}],{durationMs:42000,trace:{startedAtMs:now-50000,queueDurationMs:1200,activities:[{id:'failure',kind:'model',label:'failed attempt',status:'failed',durationMs:12000,startedAtMs:now-50000,error:'retry error'},{id:'retry',kind:'retryWait',label:'retry',status:'completed',durationMs:1000,startedAtMs:now-38000}]}});
+const partialFallbackTurn=turn('partial-tail','completed',[{id:'u-tail',type:'userMessage',content:[{type:'text',text:'partial-tail-must-not-flash'}]},item('empty-tail-1',''),{id:'hd-1',type:'historyDeferred',originalType:'dynamicToolCall'},item('empty-tail-2',''),{id:'hd-2',type:'historyDeferred',originalType:'dynamicToolCall'}],{durationMs:60000});
 const old=turn('old','interrupted',[item('old-message','ancient-needle')],{interruption:'userPause',error:{message:'raw message',outcome:{class:'interrupted',source:'core',code:'HARNESS_INTERRUPTED',details:{reason:'stop_requested'}}},trace:{startedAtMs:now-86400000,activities:[{id:'stale',kind:'model',label:'stale model',status:'running',startedAtMs:now-86400000},{id:'cancelled-activity',kind:'model',label:'stopped model',status:'cancelled',startedAtMs:now-86400000}]}});
 const child=turn('child-turn','completed',[tool('nested-spawn','nested-call','agent_spawn')],{durationMs:22000});
 const nested=turn('nested-turn','completed',[item('nested-message','nested evidence')],{durationMs:3000});
@@ -32,9 +33,11 @@ const rec=(turn)=>turn.items.map(item=>({sourceTurnId:turn.id,sourceItemId:item.
 const execution=(executionId,title,turnId,requestId)=>({executionId,title,status:'completed',settled:true,owner:{turnId},requestId});
 const calls=[];
 function response(threadId,turns,executions=[],sources=[]){return {threadId,title:threadId,page:{data:turns.flatMap(rec),nextCursor:null,complete:true},activeTurn:null,sources,executions:{data:executions,nextOffset:null},queue:null,readAtMs:Date.now()};}
-const action=async(name,p)=>{calls.push({name,...p}); if(name==='media') return {bytes:Array.from(new TextEncoder().encode('first line\\nraw unique needle\\nlast line'))}; if(name!=='manage') return {}; if(p.executionId==='child') return response('child-thread',[child],[execution('nested','Nested agent','child-turn','nested-call')]); if(p.executionId==='nested') return response('nested-thread',[nested]); if(p.executionId==='worker') return response('worker-thread',[worker],[],[{threadId:'worker-thread',title:'Worker'}]); if(p.cursor==='older') return response('root',[old]); const value=response('root',[rootTurn],[execution('child','Child agent','recent','call-spawn'),execution('worker','Isolated worker','recent','missing-call')]); value.page.nextCursor='older'; value.page.complete=false; return value;};
-window.traceFixture={calls};
-createRoot(document.getElementById('root')).render(React.createElement(ApplicationIntlProvider,null,React.createElement(TooltipProvider,null,React.createElement(ModelTrajectoryPane,{thread:{id:'root',turns:[]},title:'Trace fixture',projectId:'project',action,refresh:async()=>{},onClose:()=>{}}))));
+let releaseInitial;
+const initialGate=new Promise((resolve)=>{releaseInitial=resolve;});
+const action=async(name,p)=>{calls.push({name,...p}); if(name==='manage'&&!p.cursor&&!p.executionId&&calls.filter((c)=>c.name==='manage'&&!c.cursor&&!c.executionId).length===1) await initialGate; if(name==='media') return {bytes:Array.from(new TextEncoder().encode('first line\\nraw unique needle\\nlast line'))}; if(name!=='manage') return {}; if(p.executionId==='child') return response('child-thread',[child],[execution('nested','Nested agent','child-turn','nested-call')]); if(p.executionId==='nested') return response('nested-thread',[nested]); if(p.executionId==='worker') return response('worker-thread',[worker],[],[{threadId:'worker-thread',title:'Worker'}]); if(p.cursor==='older') return response('root',[old]); const value=response('root',[rootTurn],[execution('child','Child agent','recent','call-spawn'),execution('worker','Isolated worker','recent','missing-call')]); value.page.nextCursor='older'; value.page.complete=false; return value;};
+window.traceFixture={calls,releaseInitial};
+createRoot(document.getElementById('root')).render(React.createElement(ApplicationIntlProvider,null,React.createElement(TooltipProvider,null,React.createElement(ModelTrajectoryPane,{thread:{id:'root',turns:[partialFallbackTurn]},title:'Trace fixture',projectId:'project',action,refresh:async()=>{},onClose:()=>{}}))));
 `;
 const vite = await createServer({
   root: join(gui, "renderer"),
@@ -92,8 +95,20 @@ try {
   const page = await context.newPage();
   page.on("pageerror", (e) => report.errors.push(e.message));
   await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/__trace.html`);
+  await page.getByText("正在读取完整历史与子代理…", { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-trajectory-turn="partial-tail"]').count(), 0);
+  assert.equal(await page.locator('[data-kind="assistant"]').count(), 0);
+  await page.evaluate(() => window.traceFixture.releaseInitial());
   await page.locator('[data-trajectory-turn="recent"]').waitFor();
   await page.locator('[data-trajectory-turn="old"]').waitFor();
+  assert.equal(
+    await page
+      .locator('[data-trajectory-turn="recent"] [data-kind="assistant"] .trajectory-content-text')
+      .filter({ hasText: /^—$/ })
+      .count(),
+    0,
+  );
+  report.checks.push("initial loading avoids flashing partial turns or blank assistant rows");
   const interrupted = page.locator('[data-trajectory-turn="old"]');
   await interrupted.getByText("本轮已停止。", { exact: true }).waitFor();
   await interrupted.getByText("异常 0", { exact: true }).waitFor();

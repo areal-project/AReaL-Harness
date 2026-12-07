@@ -86,6 +86,7 @@ export type TrajectoryTimelineProps = {
   range: TrajectoryTimeRange | null;
   selectedRecordId: string | null;
   searchMatchIds: ReadonlySet<string> | null;
+  loading?: boolean;
   onRangeChange: (range: TrajectoryTimeRange | null) => void;
   onRecordSelect: (recordId: string) => void;
   onRecordFocus: (recordId: string) => void;
@@ -97,6 +98,7 @@ export const TrajectoryTimeline = memo(function TrajectoryTimeline({
   range,
   selectedRecordId,
   searchMatchIds,
+  loading = false,
   onRangeChange,
   onRecordSelect,
   onRecordFocus,
@@ -259,7 +261,9 @@ export const TrajectoryTimeline = memo(function TrajectoryTimeline({
             <span>{t("trace.laneTools")}</span>
           </div>
           <div className="trajectory-timeline-track">
-            <span className="trajectory-timeline-empty">{t("trace.timelineEmpty")}</span>
+            {!loading && (
+              <span className="trajectory-timeline-empty">{t("trace.timelineEmpty")}</span>
+            )}
           </div>
         </div>
       </section>

@@ -117,6 +117,7 @@ export function ModelTrajectoryPane({
     };
   }, [action, projectId, thread.id, revision, t]);
 
+  const initialLoading = !root && busy;
   const fallback = useMemo<TraceNode>(
     () => ({
       threadId: thread.id,
@@ -129,7 +130,20 @@ export function ModelTrajectoryPane({
     }),
     [thread.id, thread.turns, thread.desktop?.queue, title, now],
   );
-  const tree = root ?? fallback;
+  // 首屏完整轨迹尚未返回前不拿对话观察窗口（已折叠工具、裁剪常规模型活动且可能只含尾部轮次）做投影，避免闪现错误行。
+  const loadingTree = useMemo<TraceNode>(
+    () => ({
+      threadId: thread.id,
+      title,
+      turns: [],
+      children: [],
+      errors: [],
+      readAtMs: now,
+    }),
+    [thread.id, title, now],
+  );
+  const tree = root ?? (initialLoading ? loadingTree : fallback);
+  const copyTree = root ?? fallback;
   const livePolling = traceNeedsPolling(tree);
 
   useEffect(() => {
@@ -143,8 +157,11 @@ export function ModelTrajectoryPane({
     [error, root, t],
   );
   const coverage = useMemo(
-    () => [...(root ? traceCoverage(root) : [t("trace.loading")]), ...(error ? [error] : [])],
-    [root, error, t],
+    () => [
+      ...(root ? traceCoverage(root) : busy ? [t("trace.loading")] : []),
+      ...(error ? [error] : []),
+    ],
+    [root, busy, error, t],
   );
 
   const activityLabel = useCallback(
@@ -456,8 +473,8 @@ export function ModelTrajectoryPane({
   }, []);
 
   const allCopy = useCallback(
-    () => copyTrace(tree, title, undefined, readErrors),
-    [tree, title, readErrors],
+    () => copyTrace(copyTree, title, undefined, readErrors),
+    [copyTree, title, readErrors],
   );
 
   const filteredCopy = useCallback(
@@ -493,7 +510,7 @@ export function ModelTrajectoryPane({
   );
 
   const showStatusBar =
-    (busy && !root) || coverage.length > 0 || hasActiveFilter || timelineRange !== null;
+    !initialLoading && (coverage.length > 0 || hasActiveFilter || timelineRange !== null);
 
   return (
     <section
@@ -575,6 +592,7 @@ export function ModelTrajectoryPane({
         range={timelineRange}
         selectedRecordId={selectedRecordId}
         searchMatchIds={filteredIdSet}
+        loading={initialLoading}
         onRangeChange={setTimelineRange}
         onRecordSelect={(recordId) => revealRecord(recordId, true)}
         onRecordFocus={(recordId) => revealRecord(recordId, false)}
@@ -617,7 +635,11 @@ export function ModelTrajectoryPane({
 
       <div className="trajectory-split">
         <div className="trajectory-ledger-scroll trajectory-scroll">
-          {projection.allRecords.length === 0 && !tree.turns.length && !tree.children.length ? (
+          {initialLoading ? (
+            <div className="trajectory-empty" role="status">
+              <EmptyState size="compact" title={t("trace.loading")} />
+            </div>
+          ) : projection.allRecords.length === 0 && !tree.turns.length && !tree.children.length ? (
             <div className="trajectory-empty">
               <EmptyState
                 size="compact"

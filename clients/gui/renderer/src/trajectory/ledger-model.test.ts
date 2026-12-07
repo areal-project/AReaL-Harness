@@ -444,4 +444,204 @@ describe("deriveTimelineModel and filtering", () => {
       expect(rows[1].summary).toBe("1 steps · 1000 tools");
     }
   });
+
+  it("merges empty Core agentMessage shells into tool-call-only or reasoning-backed assistant rows without emitting blank rows", () => {
+    const coreShellNode: TraceNode = {
+      threadId: "root",
+      title: "Core empty agentMessage shells",
+      readAtMs: 20_000,
+      errors: [],
+      children: [],
+      turns: [
+        {
+          id: "t1",
+          status: "completed",
+          trace: {
+            startedAtMs: 1_000,
+            activities: [
+              {
+                id: "m1",
+                kind: "model",
+                label: "gpt-6.1-terra",
+                status: "completed",
+                startedAtMs: 1_100,
+                durationMs: 5_500,
+                afterItemId: "u1",
+              },
+              {
+                id: "m2",
+                kind: "model",
+                label: "gpt-6.1-terra",
+                status: "completed",
+                startedAtMs: 7_000,
+                durationMs: 4_700,
+                afterItemId: "tc1",
+              },
+              {
+                id: "m3",
+                kind: "model",
+                label: "gpt-6.1-terra",
+                status: "completed",
+                startedAtMs: 12_500,
+                durationMs: 3_100,
+                afterItemId: "tc2",
+              },
+            ],
+          },
+          items: [
+            { id: "u1", type: "userMessage", content: [{ type: "text", text: "开始执行" }] },
+            // Core 在流式输出前预创建空 agentMessage，随后仅触发工具调用
+            { id: "a1", type: "agentMessage", text: "", phase: "commentary" },
+            {
+              id: "tc1",
+              type: "dynamicToolCall",
+              callId: "c1",
+              tool: "fs_list",
+              arguments: { path: "." },
+              status: "completed",
+              success: true,
+              contentItems: [{ type: "inputText", text: "ok" }],
+            },
+            // Core 先预创建仅含空白字符的 agentMessage，再追加 reasoning 与工具调用
+            { id: "a2", type: "agentMessage", text: "\n\n", phase: "commentary" },
+            { id: "r2", type: "reasoning", summary: ["先检查构建产物"], content: [] },
+            {
+              id: "tc2",
+              type: "dynamicToolCall",
+              callId: "c2",
+              tool: "read_file",
+              arguments: { path: "README.md" },
+              status: "completed",
+              success: true,
+              contentItems: [{ type: "inputText", text: "doc" }],
+            },
+            // 非空 agentMessage 后紧跟同轮 reasoning，应归并到同一条助手记录而非裂成两条
+            { id: "a3", type: "agentMessage", text: "已经完成检查。", phase: "final_answer" },
+            { id: "r3", type: "reasoning", summary: ["确认所有文件就绪"], content: [] },
+          ],
+        },
+      ],
+    };
+
+    const projection = buildLedgerProjection(coreShellNode, makeOptions());
+    expect(projection.allRecords.map((r) => r.kind)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "assistant",
+      "tool",
+      "assistant",
+    ]);
+
+    const firstAssistant = projection.allRecords[1];
+    expect(firstAssistant.toolCallOnly).toBe(true);
+    expect(firstAssistant.displayText).toBe("(仅工具调用)");
+    expect(firstAssistant.durationMs).toBe(5_500);
+    expect(firstAssistant.requestBoundary?.number).toBe(1);
+    expect(firstAssistant.childToolRecordIds).toEqual(["root:t1:tc1:call"]);
+    expect(projection.recordIdByEntryId.get("root:t1:a1")).toBe(firstAssistant.id);
+
+    const secondAssistant = projection.allRecords[3];
+    expect(secondAssistant.toolCallOnly).toBe(false);
+    expect(secondAssistant.displayText).toBe("先检查构建产物");
+    expect(secondAssistant.thinkingText).toBe("先检查构建产物");
+    expect(secondAssistant.durationMs).toBe(4_700);
+    expect(secondAssistant.requestBoundary?.number).toBe(2);
+    expect(secondAssistant.childToolRecordIds).toEqual(["root:t1:tc2:call"]);
+    expect(projection.recordIdByEntryId.get("root:t1:a2")).toBe(secondAssistant.id);
+    expect(projection.recordIdByEntryId.get("root:t1:r2:summary:0")).toBe(secondAssistant.id);
+
+    const finalAssistant = projection.allRecords[5];
+    expect(finalAssistant.displayText).toBe("已经完成检查。");
+    expect(finalAssistant.thinkingText).toBe("确认所有文件就绪");
+    expect(finalAssistant.durationMs).toBe(3_100);
+    expect(projection.recordIdByEntryId.get("root:t1:r3:summary:0")).toBe(finalAssistant.id);
+  });
+
+  it("drops orphan empty agentMessage shells when tools are deferred or model attempts fail, while preserving running model placeholders", () => {
+    const partialAndRunningNode: TraceNode = {
+      threadId: "root",
+      title: "Deferred tools and retries",
+      readAtMs: 30_000,
+      errors: [],
+      children: [],
+      turns: [
+        {
+          id: "t-partial",
+          status: "completed",
+          trace: {
+            startedAtMs: 1_000,
+            activities: [
+              {
+                id: "m-fail",
+                kind: "model",
+                label: "gpt-6.1-terra",
+                status: "failed",
+                startedAtMs: 5_000,
+                durationMs: 27_000,
+                error: "LLM_RESPONSE_FAILED",
+                afterItemId: "hd-3",
+              },
+              {
+                id: "rw-1",
+                kind: "retryWait",
+                label: "retry",
+                status: "completed",
+                startedAtMs: 32_000,
+                durationMs: 300,
+                retryDelayMs: 250,
+                afterItemId: "hd-3",
+              },
+            ],
+          },
+          items: [
+            { id: "u1", type: "userMessage", content: [{ type: "text", text: "继续修复" }] },
+            { id: "a-empty-1", type: "agentMessage", text: "", phase: "commentary" },
+            { id: "hd-1", type: "historyDeferred", originalType: "dynamicToolCall" },
+            { id: "a-empty-2", type: "agentMessage", text: "", phase: "commentary" },
+            { id: "hd-2", type: "historyDeferred", originalType: "dynamicToolCall" },
+            { id: "a-empty-3", type: "agentMessage", text: "   ", phase: "commentary" },
+            { id: "hd-3", type: "historyDeferred", originalType: "dynamicToolCall" },
+            { id: "a-empty-after-fail", type: "agentMessage", text: "", phase: "commentary" },
+          ],
+        },
+        {
+          id: "t-running",
+          status: "inProgress",
+          trace: {
+            startedAtMs: 28_000,
+            activities: [
+              {
+                id: "m-run",
+                kind: "model",
+                label: "gpt-6.1-terra",
+                status: "running",
+                startedAtMs: 28_500,
+                afterItemId: "u2",
+              },
+            ],
+          },
+          items: [
+            { id: "u2", type: "userMessage", content: [{ type: "text", text: "运行中" }] },
+            { id: "a-run", type: "agentMessage", text: "", phase: "commentary" },
+          ],
+        },
+      ],
+    };
+
+    const projection = buildLedgerProjection(partialAndRunningNode, makeOptions(30_000));
+    const partialRecords = projection.allRecords.filter((r) => r.turn.id === "t-partial");
+    expect(partialRecords.map((r) => [r.kind, r.displayText])).toEqual([
+      ["user", "继续修复"],
+      ["assistant", "LLM_RESPONSE_FAILED"],
+      ["context", "retry · 250ms"],
+    ]);
+
+    const runningRecords = projection.allRecords.filter((r) => r.turn.id === "t-running");
+    expect(runningRecords.map((r) => [r.kind, r.isRunning, r.displayText])).toEqual([
+      ["user", false, "运行中"],
+      ["assistant", true, "模型调用 · gpt-6.1-terra"],
+    ]);
+    expect(projection.recordIdByEntryId.get("root:t-running:a-run")).toBe(runningRecords[1].id);
+  });
 });
