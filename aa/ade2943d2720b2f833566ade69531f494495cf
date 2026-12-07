@@ -1,0 +1,22 @@
+clients/gui/renderer/src/App.tsx
+  h_6273be3493c652 34,191
+clients/gui/renderer/src/lib/scheduleIdle.test.ts
+  h_6273be3493c652 1-81
+clients/gui/renderer/src/lib/scheduleIdle.ts
+  h_6273be3493c652 1-38
+clients/gui/renderer/src/state/useStartupPresentation.test.tsx
+  h_6273be3493c652 1-162
+clients/gui/renderer/src/state/useStartupPresentation.ts
+  h_6273be3493c652 15-19,25,33-34,46-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "aaade2943d2720b2f833566ade69531f494495cf",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
