@@ -976,3 +976,27 @@ async fn empty_native_thread_accepts_browser_from_a_separate_desktop_connection(
     stop.cancel();
     task.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn browser_attach_conflict_reports_typed_rejected_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(ModelFixture), Limits::default()).unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    let (url, stop, task) = server(engine.clone()).await;
+    let mut owner = connected(&url).await;
+    let conflict = call(
+        &mut owner,
+        "areal/thread/tools/attach",
+        attach(&thread.id, "attach-stale-revision", 99),
+    )
+    .await;
+    assert_eq!(conflict["error"]["code"], -32009, "{conflict}");
+    assert_eq!(
+        conflict["error"]["data"]["outcome"]["kind"], "rejected",
+        "{conflict}"
+    );
+    owner.close(None).await.unwrap();
+    engine.shutdown().await;
+    stop.cancel();
+    task.await.unwrap().unwrap();
+}

@@ -1733,6 +1733,32 @@ fn worktree_cancel_uses_control_lane_without_reclassifying_creation() {
 }
 
 #[test]
+fn context_compact_uses_query_lane_without_reclassifying_other_manage_mutations() {
+    assert_eq!(
+        request_lane("manage.command", &json!({"operation":"contextCompact"})),
+        Some(RemoteMethodLane::Query)
+    );
+    assert_eq!(
+        request_lane(
+            "desktop.command",
+            &json!({"command":"manage","request":{"operation":"contextCompact"}})
+        ),
+        Some(RemoteMethodLane::Query)
+    );
+    assert_eq!(
+        request_lane("manage.command", &json!({"operation":"archive"})),
+        Some(RemoteMethodLane::Mutation)
+    );
+    assert_eq!(
+        request_lane(
+            "desktop.command",
+            &json!({"command":"manage","request":{"operation":"archive"}})
+        ),
+        Some(RemoteMethodLane::Mutation)
+    );
+}
+
+#[test]
 fn desktop_command_terminal_and_review_reads_use_query_lane() {
     for (command, op) in [
         ("manage", "processOutput"),
