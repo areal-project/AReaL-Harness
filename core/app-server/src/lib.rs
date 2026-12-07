@@ -1317,7 +1317,7 @@ impl Connection {
                         self.tool_host.clone(),
                     )
                     .await
-                    .map_err(map_error)
+                    .map_err(|error| map_error(atomic_mutation_error(error)))
             }
             "areal/thread/start" => {
                 let p: areal_protocol::desktop::ThreadStart = parse(params)?;

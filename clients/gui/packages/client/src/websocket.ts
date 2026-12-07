@@ -156,7 +156,14 @@ export async function connectWebSocket(
         (method === "project.activate" &&
           typeof context?.projectId === "string" &&
           context.projectId.startsWith("cloud-session:"));
-      const timeoutMs = isCloudWrite ? 150_000 : 30_000;
+      // Host 转发 areal/context/compact 的 Core RPC 超时为 62s，客户端预留 65s 避免过早进入未知状态。
+      const isCompactionWrite =
+        (method === "manage.command" && params.operation === "contextCompact") ||
+        (method === "desktop.command" &&
+          params.command === "manage" &&
+          record(params.request) &&
+          params.request.operation === "contextCompact");
+      const timeoutMs = isCloudWrite ? 150_000 : isCompactionWrite ? 65_000 : 30_000;
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(clientError("TIMEOUT", "Host command timed out"));

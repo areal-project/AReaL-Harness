@@ -1083,6 +1083,10 @@ fn request_lane(method: &str, params: &Value) -> Option<RemoteMethodLane> {
     if method == "worktree.command" && params["operation"] == "worktreeCancel" {
         return Some(RemoteMethodLane::Control);
     }
+    // 手动压缩会等待模型摘要，避免占满单并发 Mutation 队列阻塞同连接发送；线程互斥由 Core 的 state.compacting 保证。
+    if method == "manage.command" && params["operation"] == "contextCompact" {
+        return Some(RemoteMethodLane::Query);
+    }
     // 过渡：到 0.2.0 删。desktop.command 拆分后由各 Schema 方法声明通道。
     if method == "desktop.command" {
         match (
@@ -1090,12 +1094,13 @@ fn request_lane(method: &str, params: &Value) -> Option<RemoteMethodLane> {
             params["request"]["operation"].as_str(),
         ) {
             (Some("reconcile"), _) => return Some(RemoteMethodLane::Control),
-            // 终端长轮询与只读面板查询走 Query 通道，避免占满单并发 Mutation 队列阻塞终端创建和输入。
+            // 终端长轮询、只读面板查询与长耗时手动压缩走 Query 通道，避免占满单并发 Mutation 队列阻塞其它写操作；压缩互斥由 Core 的 state.compacting 保证。
             (
                 Some("manage"),
                 Some(
                     "inspect"
                     | "context"
+                    | "contextCompact"
                     | "mcpForms"
                     | "plan"
                     | "goal"

@@ -24,6 +24,7 @@ import {
 import { Input } from "@areal/ui";
 import { ComposerActionButton, ComposerRequestStack } from "@areal/ui/compositions";
 import { parseMentionMarkdown } from "./mentions/mentionMarkdown.js";
+import { runningCompaction } from "./conversationEvents.js";
 import { stopConversationTurn, releaseSettledStops } from "./conversationStop.js";
 import { ConversationSelectionReferences } from "./ConversationSelectionReferences.js";
 import {
@@ -188,6 +189,10 @@ export function Composer({
   );
   const prefs = useApplicationPreferences();
   const key = `areal-gui:draft:${project.id}:${thread.id}`;
+  const activeKeyRef = useRef(key);
+  activeKeyRef.current = key;
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
   useEffect(() => flushComposerDrafts, [key]);
   useSnapShotDraft(key);
   const snapshotCapture = useSnapShotCapture();
@@ -258,6 +263,17 @@ export function Composer({
   const unknown = storedUnknown ?? configuration.unknownId ?? null;
   // 核对不出结果的那次发送；提示用原编号做键，和全局提示合并成一条。
   const [unresolved, setUnresolved] = useState<string | null>(null);
+  const [unresolvedPending, setUnresolvedPending] = useState(false);
+  const [reconcileNoticeAttempt, setReconcileNoticeAttempt] = useState(0);
+  const [reconciling, setReconciling] = useState(false);
+  const reconcilingRef = useRef(false);
+  const [compactingLocally, setCompactingLocally] = useState(false);
+  const compactingRef = useRef(false);
+  const compactionAttemptRef = useRef(0);
+  const [compactionNotice, setCompactionNotice] = useState<{
+    message: string;
+    attempt: number;
+  } | null>(null);
   const [deliveryNotice, setDeliveryNotice] = useState<Pick<
     PresentedError,
     "message" | "detail"
@@ -282,6 +298,8 @@ export function Composer({
   const [returnNotice, setReturnNotice] = useState<PresentedError | null>(null);
   const [returning, setReturning] = useState(false);
   const running = thread.turns?.find((t: Data) => t.status === "inProgress");
+  const compacting =
+    compactingLocally || (thread.turns ?? []).some((item: Data) => runningCompaction(item));
   useEffect(() => {
     releaseSettledStops(project.id, thread);
   }, [project.id, thread]);
@@ -351,7 +369,8 @@ export function Composer({
     !hibernated &&
     !silentWarming;
   // 配置写入只阻断提交与重复配置，不把权限/发送/继续按钮整排置灰闪烁。
-  const controlsDisabled = editorDisabled || executionBlocked || localExecutionBlocked;
+  const controlsDisabled =
+    editorDisabled || executionBlocked || localExecutionBlocked || compacting;
   const disabled = controlsDisabled || configuring;
   const compatibilityDescription = useId();
   const desktopUnsupported =
@@ -470,6 +489,14 @@ export function Composer({
   };
   useEffect(() => {
     setGoalError("");
+    setCompactingLocally(false);
+    compactingRef.current = false;
+    setCompactionNotice(null);
+    setReconciling(false);
+    reconcilingRef.current = false;
+    setUnresolved(null);
+    setUnresolvedPending(false);
+    setReconcileNoticeAttempt(0);
   }, [key]);
   useEffect(() => {
     // 提交身份统一走持久存储 safeStorage，不受侧聊临时草稿内存存储影响。
@@ -529,6 +556,7 @@ export function Composer({
     setUnknown(null);
     configuration.clear(unknown);
     setUnresolved(null);
+    setUnresolvedPending(false);
     reconcileReviewSubmission(reviewKey, unknown, outcome.accepted !== false);
     const wasGoal = safeReadString(`${key}:pending-goal`) === unknown;
     safeRemoveItem(`${key}:pending-goal`);
@@ -549,16 +577,71 @@ export function Composer({
       changeGoalMode(false);
     } else if (draftUnchanged) clear();
   }, [unknown, pending, project.outcomes]);
-  const reconcileUnknown = async () => {
-    await readAction("reconcile", {
-      projectId: project.id,
-      requestId: unknown ?? undefined,
-    }).catch(() => {});
+  const reconcileUnknown = async (manual = false) => {
+    const requestId = unknown;
+    if (!requestId) return;
+    if (manual) {
+      if (reconcilingRef.current) return;
+      reconcilingRef.current = true;
+      setReconciling(true);
+      setDeliveryNotice(null);
+    }
+    const startedKey = key;
+    try {
+      const result = await readAction("reconcile", {
+        projectId: project.id,
+        requestId,
+      });
+      if (!manual || activeKeyRef.current !== startedKey) return;
+      const returnedOutcomes =
+        result &&
+        typeof result === "object" &&
+        "outcomes" in result &&
+        result.outcomes &&
+        typeof result.outcomes === "object"
+          ? (result.outcomes as Record<string, Data>)
+          : undefined;
+      const mergedOutcomes = { ...project.outcomes, ...returnedOutcomes };
+      const outcome = mergedOutcomes[requestId];
+      let operation: RecoveryOperation | undefined;
+      try {
+        operation =
+          JSON.parse(safeReadString(`${startedKey}:pending-operation`) ?? "null") ?? undefined;
+      } catch {}
+      operation ??= outcome?.operation;
+      const settled = recoveredOutcome(
+        { ...project, outcomes: mergedOutcomes },
+        requestId,
+        thread.id,
+        operation,
+      );
+      if (!settled) {
+        setUnresolvedPending(outcome?.admissionState === "pending");
+        setUnresolved(requestId);
+        setReconcileNoticeAttempt((attempt) => attempt + 1);
+      }
+    } catch (cause) {
+      if (!manual || activeKeyRef.current !== startedKey) return;
+      if (!wasReported(cause)) setDeliveryNotice(presentError(t, cause));
+    } finally {
+      if (manual && activeKeyRef.current === startedKey) {
+        reconcilingRef.current = false;
+        setReconciling(false);
+      }
+    }
   };
-  useAutoReconcile(unknown, project.state?.connected === true, reconcileUnknown, () => {
-    // 自动核对结束只提示；原身份和草稿仍由权威回执结算。
-    setUnresolved(unknown);
-  });
+  useAutoReconcile(
+    unknown,
+    project.state?.connected === true,
+    () => reconcileUnknown(false),
+    () => {
+      // 自动核对结束只提示；原身份和草稿仍由权威回执结算。
+      setUnresolvedPending(
+        unknown ? project.outcomes?.[unknown]?.admissionState === "pending" : false,
+      );
+      setUnresolved(unknown);
+    },
+  );
   useEffect(() => {
     if (thread.goals?.goal && goalMode) changeGoalMode(false);
   }, [thread.goals?.goal?.id]);
@@ -848,6 +931,54 @@ export function Composer({
       markSending(key, false);
     }
   };
+  const runManualCompaction = async () => {
+    if (
+      compactingRef.current ||
+      disabled ||
+      readOnly ||
+      !!running ||
+      compacting ||
+      thread.goals?.goal?.status === "active"
+    )
+      return;
+    const startedKey = key;
+    const previousCompactions = thread.contextCheckpoint?.compactions ?? 0;
+    compactingRef.current = true;
+    setCompactingLocally(true);
+    setCompactionNotice(null);
+    setDeliveryNotice(null);
+    try {
+      const result = await action("manage", {
+        projectId: project.id,
+        threadId: thread.id,
+        operation: "contextCompact",
+      });
+      if (activeKeyRef.current !== startedKey) return;
+      const nextCompactions = result?.checkpoint?.compactions ?? 0;
+      setCompactionNotice({
+        message: t(
+          nextCompactions > previousCompactions
+            ? "chat.compaction.completed"
+            : "chat.compaction.noOp",
+        ),
+        attempt: ++compactionAttemptRef.current,
+      });
+    } catch (cause) {
+      if (activeKeyRef.current !== startedKey) return;
+      const error = cause as Error & { submissionUnknown?: boolean };
+      const compactionActive = (threadRef.current.turns ?? []).some((item: Data) =>
+        runningCompaction(item),
+      );
+      if (!(error.submissionUnknown && compactionActive) && !wasReported(cause)) {
+        setDeliveryNotice(presentError(t, cause));
+      }
+    } finally {
+      if (activeKeyRef.current === startedKey) {
+        compactingRef.current = false;
+        setCompactingLocally(false);
+      }
+    }
+  };
   const catalogActions: ComposerCatalogEntry[] = [
     ...(!readOnly &&
     onSide &&
@@ -905,13 +1036,10 @@ export function Composer({
       description: "压缩当前上下文",
       icon: <ArchiveChatIcon />,
       group: "features",
-      disabled: !!running,
+      disabled:
+        disabled || readOnly || !!running || compacting || thread.goals?.goal?.status === "active",
       run: () => {
-        void action("manage", {
-          projectId: project.id,
-          threadId: thread.id,
-          operation: "contextCompact",
-        }).catch(() => {});
+        void runManualCompaction();
       },
     },
   ];
@@ -1020,6 +1148,15 @@ export function Composer({
           e.currentTarget.value = "";
         }}
       />
+      {compactionNotice && (
+        <FeedbackNotice
+          id={`composer-compaction:${key}:${compactionNotice.attempt}`}
+          transient
+          tone="info"
+          message={compactionNotice.message}
+          onDismiss={() => setCompactionNotice(null)}
+        />
+      )}
       {deliveryNotice && (
         <FeedbackNotice
           transient
@@ -1031,11 +1168,15 @@ export function Composer({
       )}
       {unresolved && (
         <FeedbackNotice
+          key={`${unresolved}:${reconcileNoticeAttempt}`}
           transient
           tone="warning"
           requestId={unresolved}
-          message={t("recovery.sendUnresolved")}
-          onDismiss={() => setUnresolved(null)}
+          message={t(unresolvedPending ? "recovery.sendStillPending" : "recovery.sendUnresolved")}
+          onDismiss={() => {
+            setUnresolved(null);
+            setUnresolvedPending(false);
+          }}
         />
       )}
       {inspection.notice}
@@ -1163,6 +1304,7 @@ export function Composer({
             readOnly ||
             editorDisabled ||
             executionBlocked ||
+            compacting ||
             !!queueEditor.edit ||
             !!running ||
             !config
@@ -1244,11 +1386,13 @@ export function Composer({
           submitDisabledReason={
             desktopUnsupported && !queueEditor.edit && !creatingGoal
               ? t("backend.updateRequired")
-              : invalidAnnotation
-                ? t("chat.composer.annotationEmptyBlocksSend")
-                : annotationEditing
-                  ? t("chat.composer.annotationEditingBlocksSend")
-                  : undefined
+              : compacting
+                ? t("chat.composer.compactingBlocksSend")
+                : invalidAnnotation
+                  ? t("chat.composer.annotationEmptyBlocksSend")
+                  : annotationEditing
+                    ? t("chat.composer.annotationEditingBlocksSend")
+                    : undefined
           }
           submitting={busy && !configuring}
           submitLabel={inspection.submitLabel(!!queueEditor.edit, creatingGoal, canContinue)}
@@ -1471,10 +1615,10 @@ export function Composer({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={!project.state?.connected}
-                  onClick={() => void reconcileUnknown()}
+                  disabled={!project.state?.connected || reconciling}
+                  onClick={() => void reconcileUnknown(true)}
                 >
-                  {t("recovery.checkOriginal")}
+                  {t(reconciling ? "recovery.checkingOriginal" : "recovery.checkOriginal")}
                 </Button>
               )}
               {!readOnly && (

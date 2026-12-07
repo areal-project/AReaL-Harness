@@ -703,6 +703,10 @@ export const commonMessages = {
     "zh-CN": "尚未确认是否已发送，输入和原请求已保留，确认结果后才能继续发送。",
     en: "We couldn't confirm whether this was sent. Your draft and original request are kept until the result is confirmed.",
   },
+  "recovery.sendStillPending": {
+    "zh-CN": "原操作仍在后台处理，确认结果后才能继续发送。",
+    en: "The original request is still running. Wait for confirmation before sending again.",
+  },
   "recovery.operationUnresolved": {
     "zh-CN": "尚未确认操作结果，原请求已保留，确认结果后才能继续操作。",
     en: "We couldn't confirm the result. The original request is kept until the result is confirmed.",
@@ -712,6 +716,7 @@ export const commonMessages = {
     en: "Task creation is unconfirmed.",
   },
   "recovery.checkOriginal": { "zh-CN": "检查操作状态", en: "Check request status" },
+  "recovery.checkingOriginal": { "zh-CN": "正在检查状态…", en: "Checking request status…" },
   "startup.loading": { "zh-CN": "正在启动…", en: "Starting…" },
   "startup.openSettings": { "zh-CN": "打开设置", en: "Open settings" },
   "startup.elapsedHint": {
@@ -788,6 +793,14 @@ export const commonMessages = {
     "zh-CN": "上下文压缩未完成",
     en: "Context compaction did not complete",
   },
+  "chat.compaction.completed": {
+    "zh-CN": "上下文已压缩，原始对话已保留。",
+    en: "Context compacted. The original conversation is preserved.",
+  },
+  "chat.compaction.noOp": {
+    "zh-CN": "当前历史无需进一步压缩。",
+    en: "Current history does not need further compaction.",
+  },
   "chat.history.loadingDetails": { "zh-CN": "正在读取工具详情…", en: "Reading tool details…" },
   "chat.history.detailsFailed": {
     "zh-CN": "暂时无法读取详情，请重试。",
@@ -855,6 +868,10 @@ export const commonMessages = {
   "chat.composer.chooseModelReason": {
     "zh-CN": "先在右下角选择一个模型再发送",
     en: "Choose a model below to send.",
+  },
+  "chat.composer.compactingBlocksSend": {
+    "zh-CN": "正在压缩上下文，完成后即可发送",
+    en: "Compacting context. You can send once it finishes.",
   },
   "chat.composer.placeholder": {
     "zh-CN": "描述要做的事，@ 引用文件，/ 查看命令",

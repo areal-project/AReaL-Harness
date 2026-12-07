@@ -55,6 +55,20 @@ fn core_result(response: Value) -> Result<Value> {
     response.get("result").cloned().context("INVALID_RESPONSE")
 }
 
+fn attach_tools_result(response: Value) -> Result<Value> {
+    if let Some(error) = response.get("error")
+        && error["code"] == -32009
+        && matches!(
+            error["data"]["outcome"]["kind"].as_str(),
+            Some("rejected" | "noMutation")
+        )
+    {
+        // 工具挂载在持久化前被 Core 明确拒绝（如正在压缩或工具集版本漂移），转为 TARGET_CHANGED 让发送侧明确失败而不进入未知态。
+        anyhow::bail!("TARGET_CHANGED");
+    }
+    core_result(response)
+}
+
 fn browser_capability(caps: &Value) -> Result<()> {
     ensure!(
         caps["features"]["browserToolAttachment"] == true
@@ -148,7 +162,7 @@ pub(super) async fn prepare_core(
                     && state["conversation"]["policy"]["kind"] != "sideReadOnlyV1"
                 {
                     let attached = super::workbench_submissions::submit(host,project,&lease,"areal/thread/tools/attach",json!({"requestId":uuid::Uuid::new_v4().to_string(),"threadId":thread,"expectedToolsetRevision":state["toolsetRevision"].as_u64().unwrap_or(0),"bundleId":"areal.browser.v1"}),false,true).await?;
-                    core_result(attached)?;
+                    attach_tools_result(attached)?;
                 }
             }
             Some((lease, identity))
@@ -382,5 +396,58 @@ impl PreparedCreation {
             );
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::attach_tools_result;
+    use crate::server::schedule_connection::RpcFailure;
+    use serde_json::json;
+
+    #[test]
+    fn attach_tools_result_maps_typed_rejected_conflict_to_target_changed() {
+        for kind in ["rejected", "noMutation"] {
+            let error = attach_tools_result(json!({
+                "error": {
+                    "code": -32009,
+                    "message": "conflict",
+                    "data": { "outcome": { "kind": kind } }
+                }
+            }))
+            .unwrap_err();
+            assert_eq!(error.to_string(), "TARGET_CHANGED");
+            assert!(error.downcast_ref::<RpcFailure>().is_none());
+        }
+
+        let untyped_conflict = attach_tools_result(json!({
+            "error": { "code": -32009, "message": "conflict" }
+        }))
+        .unwrap_err();
+        assert_eq!(
+            untyped_conflict
+                .downcast_ref::<RpcFailure>()
+                .expect("untyped -32009 must remain RpcFailure")
+                .0["code"],
+            -32009
+        );
+
+        let storage_error = attach_tools_result(json!({
+            "error": { "code": -32603, "message": "storage failed" }
+        }))
+        .unwrap_err();
+        assert_eq!(
+            storage_error
+                .downcast_ref::<RpcFailure>()
+                .expect("storage error must remain RpcFailure")
+                .0["code"],
+            -32603
+        );
+
+        let ok = attach_tools_result(json!({
+            "result": { "threadId": "t1", "toolsetRevision": 1 }
+        }))
+        .unwrap();
+        assert_eq!(ok["toolsetRevision"], 1);
     }
 }

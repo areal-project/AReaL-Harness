@@ -126,6 +126,11 @@ export function hostCommandOutcome(result: unknown, requestId: string): JsonObje
     throw new Error("Invalid Host admission state");
   const accepted = result.admissionState === "accepted";
   const rejected = result.admissionState === "rejected";
+  const rejectedDetail = rejected && object(result.error) ? result.error : undefined;
+  const rejectedMessage =
+    typeof rejectedDetail?.message === "string" && rejectedDetail.message
+      ? rejectedDetail.message
+      : undefined;
   const threadId =
     typeof result.threadId === "string"
       ? result.threadId
@@ -143,6 +148,7 @@ export function hostCommandOutcome(result: unknown, requestId: string): JsonObje
   return {
     admissionState: result.admissionState,
     ...(accepted || rejected ? { accepted, status: accepted ? "completed" : "failed" } : {}),
+    ...(rejectedMessage ? { message: rejectedMessage } : {}),
     ...(threadId ? { threadId } : {}),
     ...(typeof result.turnId === "string" ? { turnId: result.turnId } : {}),
     ...(method && threadId
