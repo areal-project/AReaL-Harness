@@ -1,0 +1,24 @@
+Cargo.lock
+  h_6273be3493c652 151,181,210,227,272,322,343,374,399,408,431,445,459,479,489,499,517,549,569,592
+Cargo.toml
+  h_6273be3493c652 7
+clients/gui/app/package.json
+  h_6273be3493c652 3
+clients/gui/package.json
+  h_6273be3493c652 3
+clients/gui/packages/remote-client/src/connection.mjs
+  h_6273be3493c652 67
+clients/gui/renderer/src/resilience/feedbackLinks.ts
+  h_6273be3493c652 321,442
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c855b16a6650816c008695db4a009ec568acae6c",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
