@@ -1,0 +1,14 @@
+clients/gui/renderer/src/TurnProgress.test.tsx
+  h_6273be3493c652 49-51,62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e9bac2bf5cc5b1c99468cab9f2db4c53ef9e97c9",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
