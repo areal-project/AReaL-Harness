@@ -817,31 +817,26 @@ export function Composer({
     } catch (e) {
       setPendingMessage(key);
       if (!sideCommand && !creatingGoal && !enqueue && value) api.current?.setText(value);
-      const error = e as Error & {
-        submissionUnknown?: boolean;
-        requestId?: string;
-      };
+      const error = e as RecoveryFailure;
+      const isUnknown = Boolean(error.submissionUnknown);
       // 准备附件可能抛出它自己的 UNKNOWN；只有已派发的操作才有可核对的消息、配置或目标回执。
       const resolvedRequestId = preDispatchPendingId
         ? (error.requestId ?? preDispatchPendingId)
         : undefined;
-      if (!sendStarted || !error.submissionUnknown) cancelTurnStart(turnStart);
+      if (!sendStarted || !isUnknown) cancelTurnStart(turnStart);
       else if (turnStart) turnStart.requestId = resolvedRequestId;
       if (creatingGoal) setGoalError(goalControlError(error));
-      else if (!(error.submissionUnknown && resolvedRequestId)) {
+      else if (!(isUnknown && resolvedRequestId)) {
         if (files.length > 0) {
           setAdmissionAttempt((attempt) => attempt + 1);
           setAdmissionError(admissionText(error));
-        } else if (!error.submissionUnknown) showDeliveryNotice(error);
+        } else if (!isUnknown) showDeliveryNotice(error);
         else setAdmissionError(recoveryMessage(error, "operation", t));
       }
-      if (error.submissionUnknown && resolvedRequestId) {
-        const failure = error as RecoveryFailure;
-        if (failure.outcome && "operation" in failure.outcome)
-          safeWritePreference(
-            `${key}:pending-operation`,
-            JSON.stringify(failure.outcome.operation),
-          );
+      if (isUnknown && resolvedRequestId) {
+        const outcome = error.outcome;
+        if (outcome && "operation" in outcome)
+          safeWritePreference(`${key}:pending-operation`, JSON.stringify(outcome.operation));
         if (configurationRequestId || preDispatchKeyKind === "configure")
           safeWritePreference(`${key}:pending-configure`, resolvedRequestId);
         if (creatingGoal || preDispatchKeyKind === "goal")
@@ -879,9 +874,10 @@ export function Composer({
         expectedConfigRevision: config?.revision,
       });
     } catch (cause) {
-      const error = cause as Error & { submissionUnknown?: boolean; requestId?: string };
-      if (!error.submissionUnknown) showDeliveryNotice(error);
-      if (error.submissionUnknown && error.requestId) {
+      const error = cause as RecoveryFailure;
+      const isUnknown = Boolean(error.submissionUnknown);
+      if (!isUnknown) showDeliveryNotice(error);
+      if (isUnknown && error.requestId) {
         writeSubmissionIdentity(`${key}:pending`, error.requestId);
         safeWritePreference(`${key}:pending-continue`, error.requestId);
         setUnknown(error.requestId);
@@ -912,12 +908,12 @@ export function Composer({
         ...values,
       });
     } catch (cause) {
-      const failure = cause as Error & { submissionUnknown?: boolean; requestId?: string };
+      const failure = cause as RecoveryFailure;
       if (failure.submissionUnknown) {
         const originalId = failure.requestId ?? requestId;
         writeSubmissionIdentity(`${key}:pending`, originalId);
         safeWritePreference(`${key}:pending-configure`, originalId);
-        const outcome = (failure as RecoveryFailure).outcome;
+        const outcome = failure.outcome;
         if (outcome && "operation" in outcome)
           safeWritePreference(`${key}:pending-operation`, JSON.stringify(outcome.operation));
         // 先持久化再原地转为 UNKNOWN，确保切走再切回的重挂载实例立即收到未确认屏障。
@@ -965,7 +961,7 @@ export function Composer({
       });
     } catch (cause) {
       if (activeKeyRef.current !== startedKey) return;
-      const error = cause as Error & { submissionUnknown?: boolean };
+      const error = cause as RecoveryFailure;
       const compactionActive = (threadRef.current.turns ?? []).some((item: Data) =>
         runningCompaction(item),
       );
