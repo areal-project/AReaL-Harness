@@ -21,6 +21,7 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { useTransientValue } from "../lib/useTransientFlag.js";
 import { BotErrorCallout } from "./BotErrorCallout.js";
 import { BotServiceIcon, type BotServiceIconKind } from "./BotServiceIcon.js";
 import {
@@ -89,7 +90,7 @@ export function BotOAuthConnectorCard({
   const [editingToken, setEditingToken] = useState(false);
   const [tokenInput, setTokenInput] = useState("");
   const [disconnectOpen, setDisconnectOpen] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { value: copiedKey, trigger: markCopied } = useTransientValue<string>(1500);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localNotice, setLocalNotice] = useState<{
     tone: "info" | "warning";
@@ -161,10 +162,7 @@ export function BotOAuthConnectorCard({
 
   const copyText = (key: string, value?: string) => {
     if (!value) return;
-    void navigator.clipboard?.writeText(value).then(() => {
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
-    });
+    void navigator.clipboard?.writeText(value).then(() => markCopied(key));
   };
 
   const openHttpsLink = async (rawUrl: string) => {

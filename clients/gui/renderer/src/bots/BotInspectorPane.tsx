@@ -31,6 +31,7 @@ import { Switch } from "../components/ui/switch.js";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import { useI18n, type Translate } from "../i18n/IntlProvider.js";
+import { useTransientValue } from "../lib/useTransientFlag.js";
 import { BotColorSwatch, BotMascot } from "./BotMascot.js";
 import {
   AVATAR_COLORS,
@@ -136,7 +137,7 @@ export function BotInspectorPane({
   const [pendingDeleteMemory, setPendingDeleteMemory] = useState<BotMemoryItem | null>(null);
 
   const [previewArtifact, setPreviewArtifact] = useState<BotArtifact | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { value: copiedKey, trigger: markCopied } = useTransientValue<string>(1500);
   const [dtBusy, setDtBusy] = useState(false);
   const [busyWatchId, setBusyWatchId] = useState<string | null>(null);
   const [watchFeedbackById, setWatchFeedbackById] = useState<
@@ -201,10 +202,7 @@ export function BotInspectorPane({
   };
 
   const copyContent = (key: string, text: string) => {
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
-    });
+    void navigator.clipboard?.writeText(text).then(() => markCopied(key));
   };
 
   return (

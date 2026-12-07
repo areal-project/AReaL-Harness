@@ -1,6 +1,7 @@
 import { definePlugin } from "@oxlint/plugins";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
 import noRawResizeObserver from "./rules/no-raw-resize-observer.ts";
+import noRawTimer from "./rules/no-raw-timer.ts";
 import noRawDisclosure from "./rules/no-raw-disclosure.ts";
 import noNativeTitle from "./rules/no-native-title.ts";
 import noRendererDesktopBridge from "./rules/no-renderer-desktop-bridge.ts";
@@ -19,6 +20,7 @@ export default definePlugin({
     "no-unchecked-array-method": noUncheckedArrayMethod,
     "require-suppression-reason": requireSuppressionReason,
     "no-raw-resize-observer": noRawResizeObserver,
+    "no-raw-timer": noRawTimer,
     "no-raw-disclosure": noRawDisclosure,
     "no-native-title": noNativeTitle,
     "no-transition-all": noTransitionAll,

@@ -11,6 +11,7 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { Input } from "../components/ui/input.js";
 import { useI18n, type Translate } from "../i18n/IntlProvider.js";
+import { useTransientValue } from "../lib/useTransientFlag.js";
 import { BotErrorCallout } from "./BotErrorCallout.js";
 import { BotOAuthConnectorCard } from "./BotOAuthConnectorCard.js";
 import { BotServiceIcon, normalizeConnectorIcon } from "./BotServiceIcon.js";
@@ -46,7 +47,7 @@ export function BotServicesView({
   const { t, locale } = useI18n();
   const [category, setCategory] = useState<"apps" | "builtin">("apps");
   const [refreshingAll, setRefreshingAll] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { value: copiedId, trigger: markCopied } = useTransientValue<string>(1500);
 
   const [showAddDevice, setShowAddDevice] = useState(false);
   const [pairCode, setPairCode] = useState("");
@@ -97,10 +98,7 @@ export function BotServicesView({
   };
 
   const copyText = (key: string, value: string) => {
-    void navigator.clipboard?.writeText(value).then(() => {
-      setCopiedId(key);
-      window.setTimeout(() => setCopiedId((cur) => (cur === key ? null : cur)), 1500);
-    });
+    void navigator.clipboard?.writeText(value).then(() => markCopied(key));
   };
 
   const handleLookupPairCode = async () => {

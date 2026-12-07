@@ -31,7 +31,7 @@ import { useRecoveryNotices } from "./state/useRecoveryNotices.js";
 import { useSessionNavigation } from "./state/useSessionNavigation.js";
 import { useSideConversations } from "./state/useSideConversations.js";
 import { preloadMessageResponse } from "./components/ai-elements/message.js";
-import { scheduleIdleTask } from "./lib/scheduleIdle.js";
+import { useIdleTask } from "./lib/scheduleIdle.js";
 import { useStartupPresentation } from "./state/useStartupPresentation.js";
 import { useStartupRecovery } from "./state/useStartupRecovery.js";
 import { useWorkbenchAppearance } from "./state/useWorkbenchAppearance.js";
@@ -188,8 +188,8 @@ function AppContent({ services }: { services: PlatformServices }) {
     { themeReady, startupReady, restorationFailed, projectFailureReady },
     restoration,
     restorationOwner,
-    { onInitialReleased: () => scheduleIdleTask(() => void preloadMessageResponse()) },
   );
+  useIdleTask(() => void preloadMessageResponse(), { enabled: initialReleased });
   const preview = useWorkspacePreview(services, session, workspacePanels, setError);
   const { previewOwner, browserWorkspace, rememberPanelTrigger, openBrowser, onLink } = preview;
   useEffect(preview.subscribeReveals, [services]);

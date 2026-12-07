@@ -553,3 +553,65 @@ describe("no-functional-error-boundary", () => {
     expect(result.status, result.output).toBe(0);
   });
 });
+
+describe("no-raw-timer", () => {
+  test.each([
+    "setTimeout(() => {}, 100)",
+    "window.setTimeout(() => {}, 100)",
+    'globalThis["setInterval"](() => {}, 1000)',
+    "self.requestIdleCallback(() => {})",
+    'window["requestIdleCallback"](() => {})',
+  ])("rejects raw timer call: %s", (source) => {
+    const result = lint("no-raw-timer", source, "fixture.tsx");
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("areal(no-raw-timer)");
+    expect(result.output).toContain("scheduleIdleTask");
+  });
+
+  test.each([
+    "scheduleIdleTask(() => {})",
+    "usePolling(async () => {}, { intervalMs: 2000 })",
+    "useTransientFlag(1500)",
+    "clock.setTimeout(() => {}, 100)",
+    "clearTimeout(timer)",
+  ])("accepts managed primitive or non-global method: %s", (source) => {
+    const result = lint("no-raw-timer", source, "fixture.tsx");
+    expect(result.status, result.output).toBe(0);
+  });
+
+  test("project vite.config.mts blocks raw timers in new renderer files while allowing primitives", () => {
+    const project = join(scratch, "raw-timer-config");
+    mkdirSync(join(project, "renderer/src/lib"), { recursive: true });
+    writeFileSync(
+      join(project, "package.json"),
+      '{"name":"raw-timer-fixture","private":true,"type":"module"}',
+    );
+    copyFileSync(join(root, "vite.config.mts"), join(project, "vite.config.mts"));
+    symlinkSync(join(root, "node_modules"), join(project, "node_modules"));
+    symlinkSync(join(root, "oxlint-plugin-areal"), join(project, "oxlint-plugin-areal"));
+
+    writeFileSync(
+      join(project, "renderer/src/NewFeature.tsx"),
+      "window.setTimeout(() => {}, 150);\n",
+    );
+    writeFileSync(
+      join(project, "renderer/src/lib/scheduleIdle.ts"),
+      "export const t = () => setTimeout(() => {}, 150);\n",
+    );
+
+    const rejected = spawnSync(
+      process.execPath,
+      [join(root, "node_modules/vite-plus/bin/vp"), "check", "renderer/src/NewFeature.tsx"],
+      { cwd: project, encoding: "utf8" },
+    );
+    expect(rejected.status, rejected.stdout + rejected.stderr).not.toBe(0);
+    expect(rejected.stdout + rejected.stderr).toContain("areal(no-raw-timer)");
+
+    const allowed = spawnSync(
+      process.execPath,
+      [join(root, "node_modules/vite-plus/bin/vp"), "check", "renderer/src/lib/scheduleIdle.ts"],
+      { cwd: project, encoding: "utf8" },
+    );
+    expect(allowed.status, allowed.stdout + allowed.stderr).toBe(0);
+  });
+});

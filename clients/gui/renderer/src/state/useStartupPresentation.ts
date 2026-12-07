@@ -12,17 +12,11 @@ type PresentationGate = {
   projectFailureReady: boolean;
 };
 
-type StartupPresentationOptions = {
-  /** 首屏释放后执行的一次性后置任务（如空闲期预热），可返回清理函数。 */
-  onInitialReleased?: () => (() => void) | void;
-};
-
 export function useStartupPresentation(
   services: PlatformServices,
   gate: PresentationGate,
   restoration: (RecoveryOwner & { pending: boolean; error: string }) | undefined,
   restorationOwner: RecoveryOwner,
-  options?: StartupPresentationOptions,
 ) {
   const { themeReady, startupReady, restorationFailed, projectFailureReady } = gate;
   const [shellReady, setShellReady] = useState(false);
@@ -30,8 +24,6 @@ export function useStartupPresentation(
     "pending",
   );
   const initialReleased = initialPresentation === "ready";
-  const onInitialReleasedRef = useRef(options?.onInitialReleased);
-  onInitialReleasedRef.current = options?.onInitialReleased;
   const authBlocked = useContext(BrowserApprovalPending);
   const [startupDelayed, setStartupDelayed] = useState(false);
   useEffect(() => {
@@ -43,10 +35,6 @@ export function useStartupPresentation(
         return next;
       });
   }, [startupReady, restorationFailed, projectFailureReady]);
-  useEffect(() => {
-    if (!initialReleased) return;
-    return onInitialReleasedRef.current?.() ?? undefined;
-  }, [initialReleased]);
   useEffect(() => {
     setStartupDelayed(false);
     if (initialReleased || authBlocked) return;
