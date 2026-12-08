@@ -10,6 +10,7 @@ use std::{
 
 #[cfg(test)]
 thread_local! {
+    pub(super) static RECORD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FAIL_WRITE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
@@ -61,6 +62,8 @@ pub(super) struct Statistics {
     pub evicted: u64,
     pub dropped_memory: u64,
     pub dropped_oversize: u64,
+    #[serde(default)]
+    pub enqueue_errors: u64,
     pub last_error: Option<String>,
     pub last_success_at: Option<u64>,
     pub not_before: u64,
@@ -129,6 +132,10 @@ pub(super) fn read<T: serde::de::DeserializeOwned>(
     name: &str,
     limit: u64,
 ) -> Result<T> {
+    #[cfg(test)]
+    if name.starts_with("record-") {
+        RECORD_READS.set(RECORD_READS.get() + 1);
+    }
     use std::io::Read;
     let file = OpenOptions::new()
         .read(true)
@@ -223,10 +230,10 @@ pub(super) fn records(root: &Path, _max_bytes: u64) -> Result<Vec<Record>> {
     Ok(result)
 }
 pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
-    anyhow::ensure!(
-        uuid::Uuid::parse_str(&record.id).is_ok(),
-        "invalid record id"
-    );
+    queue_index::changed(root, &record.id)?;
+    write_record(root, record)
+}
+fn write_record(root: &Path, record: &Record) -> Result<()> {
     atomic(
         root,
         &format!("record-{}.json", record.id),
@@ -258,14 +265,17 @@ pub(super) fn payload(root: &Path, record: &Record, limit: usize) -> Result<Vec<
 }
 pub(super) fn remove_payload(root: &Path, record: &mut Record) -> Result<()> {
     if record.payload_present {
-        match fs::remove_file(root.join(format!("payload-{}.pb", record.id))) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
+        remove_payload_file(root, &record.id)?;
     }
     record.payload_present = false;
     Ok(())
+}
+pub(super) fn remove_payload_file(root: &Path, id: &str) -> Result<()> {
+    match fs::remove_file(root.join(format!("payload-{id}.pb"))) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
 }
 pub(super) fn enqueue(
     config: &TrajectoryConfig,
@@ -389,27 +399,31 @@ pub(super) fn enqueue(
         save_stats(root, &totals)?;
         return Ok(());
     }
-    prune(&current, size, true, &mut totals)?;
+    queue_index::with(root, |index| index.prune(&current, size, true, &mut totals))?;
+    // 先登记失效，再发布正文和元数据。写入中途退出时，存活的 worker 能识别孤儿正文。
+    queue_index::changed(root, &record.id)?;
     atomic(root, &format!("payload-{}.pb", record.id), bytes)?;
-    save(root, &record)?;
+    if let Err(error) = write_record(root, &record) {
+        if !root
+            .join(format!("record-{}.json", record.id))
+            .try_exists()?
+        {
+            remove_payload_file(root, &record.id)?;
+        }
+        return Err(error);
+    }
     save_stats(root, &totals)?;
     Ok(())
 }
 
 // 容量包括 payload、记录元数据和固定控制空间；按采集时间 FIFO 淘汰。
 // 已发出的请求最多持有一个额外的有界 payload；被淘汰记录不会重新写回。
-pub(super) fn prune(
-    config: &TrajectoryConfig,
-    incoming: u64,
-    new_record: bool,
-    totals: &mut Statistics,
-) -> Result<()> {
+pub(super) fn reconcile(config: &TrajectoryConfig, totals: &mut Statistics) -> Result<()> {
     let root = &config.spool_dir;
-    let mut entries = records(root, config.max_disk_bytes)?;
-    let previous_uploaded = totals.uploaded;
+    let entries = records(root, config.max_disk_bytes)?;
+    let previous = totals.uploaded;
     recover_statistics(&entries, totals);
-    if totals.uploaded != previous_uploaded {
-        // 先恢复统计再回收完成记录，否则第二次磁盘故障可能丢失唯一计数凭证。
+    if previous != totals.uploaded {
         save_stats(root, totals)?;
     }
     let names: std::collections::HashSet<_> = entries
@@ -452,56 +466,8 @@ pub(super) fn prune(
         }
     }
 
-    let mut used: u64 = entries
-        .iter()
-        .map(|r| {
-            serde_json::to_vec(r).map_or(0, |b| b.len() as u64)
-                + if r.payload_present { r.bytes as u64 } else { 0 }
-        })
-        .sum();
-    for entry in &mut entries {
-        if used.saturating_add(incoming).saturating_add(65536) <= config.max_disk_bytes {
-            break;
-        }
-        if !entry.payload_present {
-            continue;
-        }
-        let old = serde_json::to_vec(entry)?.len() as u64 + entry.bytes as u64;
-        remove_payload(root, entry)?;
-        entry.status = "evicted".into();
-        entry.next_attempt_at = None;
-        entry.error = Some("fifo_disk_limit".into());
-        totals.evicted += 1;
-        totals.last_error = Some("fifo_disk_limit".into());
-        save(root, entry)?;
-        used = used
-            .saturating_sub(old)
-            .saturating_add(serde_json::to_vec(entry)?.len() as u64);
-    }
-    let mut count = entries.len() + usize::from(new_record);
-    for entry in &entries {
-        if count <= config.max_records
-            && used.saturating_add(incoming).saturating_add(65536) <= config.max_disk_bytes
-        {
-            break;
-        }
-        if entry.payload_present {
-            totals.evicted += 1;
-            totals.last_error = Some("fifo_record_limit".into());
-        }
-        used = used.saturating_sub(
-            serde_json::to_vec(entry)?.len() as u64
-                + if entry.payload_present {
-                    entry.bytes as u64
-                } else {
-                    0
-                },
-        );
-        remove_payload(root, &mut entry.clone())?;
-        fs::remove_file(root.join(format!("record-{}.json", entry.id)))?;
-        count = count.saturating_sub(1);
-    }
-    Ok(())
+    queue_index::rebuild(root, entries)?;
+    queue_index::with(root, |index| index.prune(config, 0, false, totals))
 }
 
 pub(super) fn installation(root: &Path) -> Result<String> {

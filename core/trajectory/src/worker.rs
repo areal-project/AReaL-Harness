@@ -242,54 +242,48 @@ pub(super) fn pick(config: &TrajectoryConfig) -> Result<Option<Record>> {
     if totals.not_before > now() {
         return Ok(None);
     }
-    let before = totals.clone();
-    queue::prune(config, 0, false, &mut totals)?;
-    if before != totals {
-        queue::save_stats(root, &totals)?;
-    }
-    let records = queue::records(root, config.max_disk_bytes)?;
-    let settled: std::collections::HashSet<_> = records
-        .iter()
-        .filter(|r| r.terminal)
-        .map(|r| r.turn_id.clone())
-        .collect();
-    for mut record in records {
-        if !record.payload_present || !matches!(record.status.as_str(), "pending" | "uploading") {
-            continue;
+    queue_index::with(root, |index| {
+        let before = totals.clone();
+        index.prune(config, 0, false, &mut totals)?;
+        if before != totals {
+            queue::save_stats(root, &totals)?;
         }
-        if !record.turn_id.is_empty()
-            && !settled.contains(&record.turn_id)
-            && let Some(producer) = &record.producer
-            && producer.starts_with(".producer-")
-            && producer.ends_with(".lock")
-            && !producer.contains('/')
-            && matches!(queue::lock(root, producer, false), Ok(None))
-            && now().saturating_sub(record.created_at) < 300_000
-        {
-            continue;
-        }
-        if record.destination != destination(config) {
-            record.status = "failed".into();
-            record.error = Some("destination_changed".into());
+        for (candidate, settled) in index.candidates() {
+            let mut record = candidate.clone();
+            if !record.turn_id.is_empty()
+                && !settled
+                && let Some(producer) = &record.producer
+                && producer.starts_with(".producer-")
+                && producer.ends_with(".lock")
+                && !producer.contains('/')
+                && matches!(queue::lock(root, producer, false), Ok(None))
+                && now().saturating_sub(record.created_at) < 300_000
+            {
+                continue;
+            }
+            if record.destination != destination(config) {
+                record.status = "failed".into();
+                record.error = Some("destination_changed".into());
+                queue::save(root, &record)?;
+                continue;
+            }
+            if record.next_attempt_at.is_some_and(|t| t > now()) {
+                continue;
+            }
+            if record.attempts > config.max_retries {
+                record.status = "failed".into();
+                record.error = Some("retry_exhausted".into());
+                queue::save(root, &record)?;
+                continue;
+            }
+            // 单worker锁保证 uploading 为上次崩溃遗留或当前唯一请求；先记attempt避免重启重置预算。
+            record.status = "uploading".into();
+            record.attempts += 1;
             queue::save(root, &record)?;
-            continue;
+            return Ok(Some(record));
         }
-        if record.next_attempt_at.is_some_and(|t| t > now()) {
-            continue;
-        }
-        if record.attempts > config.max_retries {
-            record.status = "failed".into();
-            record.error = Some("retry_exhausted".into());
-            queue::save(root, &record)?;
-            continue;
-        }
-        // 单worker锁保证 uploading 为上次崩溃遗留或当前唯一请求；先记attempt避免重启重置预算。
-        record.status = "uploading".into();
-        record.attempts += 1;
-        queue::save(root, &record)?;
-        return Ok(Some(record));
-    }
-    Ok(None)
+        Ok(None)
+    })
 }
 
 pub(super) fn settle(config: &TrajectoryConfig, record: &Record, outcome: Outcome) -> Result<()> {
@@ -327,6 +321,7 @@ pub(super) fn settle(config: &TrajectoryConfig, record: &Record, outcome: Outcom
                 totals.last_error = None;
                 totals.consecutive_failures = 0;
             }
+            return queue::save_stats(root, &totals);
         }
         Outcome::Failed(error) => {
             current.status = "failed".into();
@@ -373,7 +368,9 @@ pub async fn run_worker(root: PathBuf) -> Result<()> {
         let mut stats = queue::stats(&root);
         let previous = stats.clone();
         // 单次启动恢复 ACK，避免上一进程写统计失败后继续使用过时的长退避。
-        queue::recover_statistics(&queue::records(&root, 0)?, &mut stats);
+        let control: TrajectoryConfig = queue::read(&root, "control.json", 16384)?;
+        anyhow::ensure!(control.spool_dir == root, "spool_configuration_conflict");
+        queue::reconcile(&control, &mut stats)?;
         if stats != previous {
             queue::save_stats(&root, &stats)?;
         }
@@ -412,9 +409,7 @@ pub async fn run_worker(root: PathBuf) -> Result<()> {
         } else if idle.elapsed() > Duration::from_secs(60) {
             // 有退避中的积压就继续存活；空闲或全部失败时退出，下一次入队会重新唤醒。
             let _spawn = queue::lock(&root, ".spawn.lock", true)?;
-            let pending = queue::records(&root, config.max_disk_bytes)?
-                .iter()
-                .any(|r| matches!(r.status.as_str(), "pending" | "uploading"));
+            let pending = queue_index::has_pending(&root)?;
             if !pending {
                 drop(worker.take());
                 return Ok(());

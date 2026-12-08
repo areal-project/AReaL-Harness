@@ -29,8 +29,14 @@ enum Work {
 }
 struct Shared {
     used: AtomicUsize,
-    dropped: Arc<AtomicU64>,
+    dropped: DropCounts,
     stopped: AtomicBool,
+}
+#[derive(Default)]
+struct DropCounts {
+    memory: Arc<AtomicU64>,
+    oversize: AtomicU64,
+    enqueue_errors: AtomicU64,
 }
 pub struct Processor {
     sender: mpsc::SyncSender<Work>,
@@ -45,20 +51,35 @@ impl std::fmt::Debug for Processor {
 }
 
 // 只有采集后台读写磁盘。锁竞争或写入失败时归还计数，下一次 tick/flush 继续尝试。
-fn persist_dropped(root: &Path, counter: &AtomicU64) {
-    let dropped = counter.swap(0, Ordering::Relaxed);
-    if dropped == 0 {
+fn persist_dropped(root: &Path, counts: &DropCounts) {
+    let memory = counts.memory.swap(0, Ordering::Relaxed);
+    let oversize = counts.oversize.swap(0, Ordering::Relaxed);
+    let errors = counts.enqueue_errors.swap(0, Ordering::Relaxed);
+    if memory == 0 && oversize == 0 && errors == 0 {
         return;
     }
     if let Ok(Some(_guard)) = queue::lock(root, ".queue.lock", false) {
         let mut totals = queue::stats(root);
-        totals.dropped_memory = totals.dropped_memory.saturating_add(dropped);
-        totals.last_error = Some("capture_capacity_or_storage".into());
+        totals.dropped_memory = totals.dropped_memory.saturating_add(memory);
+        totals.dropped_oversize = totals.dropped_oversize.saturating_add(oversize);
+        totals.enqueue_errors = totals.enqueue_errors.saturating_add(errors);
+        totals.last_error = Some(
+            if errors > 0 {
+                "capture_enqueue_failed"
+            } else if oversize > 0 {
+                "record_too_large"
+            } else {
+                "capture_capacity"
+            }
+            .into(),
+        );
         if queue::save_stats(root, &totals).is_ok() {
             return;
         }
     }
-    counter.fetch_add(dropped, Ordering::Relaxed);
+    counts.memory.fetch_add(memory, Ordering::Relaxed);
+    counts.oversize.fetch_add(oversize, Ordering::Relaxed);
+    counts.enqueue_errors.fetch_add(errors, Ordering::Relaxed);
 }
 
 fn value_bytes(v: &AnyValue) -> usize {
@@ -103,7 +124,7 @@ impl Processor {
         let (sender, receiver) = mpsc::sync_channel(config.max_records.min(256));
         let shared = Arc::new(Shared {
             used: AtomicUsize::new(0),
-            dropped: Arc::new(AtomicU64::new(0)),
+            dropped: DropCounts::default(),
             stopped: AtomicBool::new(false),
         });
         let shared_worker = shared.clone();
@@ -161,23 +182,31 @@ impl Processor {
                         };
                         // 结构化 JSON 展开属于采集后台，且从已预留的内存中扣除。
                         super::json::project(&mut request, item.reserved / 4);
-                        let result = if request.encoded_len() <= config_worker.max_batch_bytes {
-                            queue::enqueue(
-                                &config_worker,
-                                &request.encode_to_vec(),
-                                Some(producer.clone()),
-                            )
+                        let enqueued = if request.encoded_len() > config_worker.max_batch_bytes {
+                            shared_worker
+                                .dropped
+                                .oversize
+                                .fetch_add(1, Ordering::Relaxed);
+                            false
+                        } else if queue::enqueue(
+                            &config_worker,
+                            &request.encode_to_vec(),
+                            Some(producer.clone()),
+                        )
+                        .is_err()
+                        {
+                            shared_worker
+                                .dropped
+                                .enqueue_errors
+                                .fetch_add(1, Ordering::Relaxed);
+                            false
                         } else {
-                            shared_worker.dropped.fetch_add(1, Ordering::Relaxed);
-                            Ok(())
+                            true
                         };
                         shared_worker
                             .used
                             .fetch_sub(item.reserved, Ordering::Relaxed);
-                        if result.is_err() {
-                            shared_worker.dropped.fetch_add(1, Ordering::Relaxed);
-                        }
-                        if result.is_ok() {
+                        if enqueued {
                             let _ = ensure_worker(&config_worker.spool_dir, false);
                         }
                     }
@@ -202,14 +231,7 @@ impl Processor {
                         }
                         // 启动瞬间的进程故障也需要恢复，不能只等下一次 Agent 请求。
                         if !worker_running(&config_worker.spool_dir)
-                            && queue::records(
-                                &config_worker.spool_dir,
-                                config_worker.max_disk_bytes,
-                            )
-                            .is_ok_and(|rs| {
-                                rs.iter()
-                                    .any(|r| matches!(r.status.as_str(), "pending" | "uploading"))
-                            })
+                            && queue_index::has_pending(&config_worker.spool_dir).unwrap_or(false)
                         {
                             let _ = ensure_worker(&config_worker.spool_dir, false);
                         }
@@ -231,7 +253,7 @@ impl Processor {
         })
     }
     pub fn drop_counter(&self) -> Arc<AtomicU64> {
-        self.shared.dropped.clone()
+        self.shared.dropped.memory.clone()
     }
     fn flush(&self, stop: bool, timeout: Duration) {
         if stop {
@@ -263,16 +285,19 @@ impl LogProcessor for Processor {
             .saturating_add(record.body().map_or(0, value_bytes));
         // 为 clone、protobuf 投影与编码缓冲预留空间，拒绝超大事件而不阻塞模型线程。
         let reserved = size.saturating_mul(8);
-        if size > self.max_record
-            || self
-                .shared
-                .used
-                .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
-                    used.checked_add(reserved).filter(|n| *n <= self.max_memory)
-                })
-                .is_err()
+        if size > self.max_record {
+            self.shared.dropped.oversize.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if self
+            .shared
+            .used
+            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
+                used.checked_add(reserved).filter(|n| *n <= self.max_memory)
+            })
+            .is_err()
         {
-            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            self.shared.dropped.memory.fetch_add(1, Ordering::Relaxed);
             return;
         }
         let item = MessageRecord {
@@ -282,7 +307,7 @@ impl LogProcessor for Processor {
         };
         if self.sender.try_send(Work::Record(Box::new(item))).is_err() {
             self.shared.used.fetch_sub(reserved, Ordering::Relaxed);
-            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            self.shared.dropped.memory.fetch_add(1, Ordering::Relaxed);
         }
     }
     fn force_flush(&self) -> OTelSdkResult {
@@ -425,6 +450,34 @@ mod drop_counter_tests {
     }
 
     #[test]
+    fn spool_enqueue_error_does_not_count_as_a_memory_drop() {
+        use opentelemetry::logs::{LogRecord as _, Logger, LoggerProvider};
+        let dir = tempfile::tempdir().unwrap();
+        let processor = Processor::new(&config(dir.path())).unwrap();
+        let sender = processor.sender.clone();
+        let flush = || {
+            let (tx, rx) = mpsc::channel();
+            sender.send(Work::Flush(tx)).unwrap();
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        };
+        flush();
+        let provider = opentelemetry_sdk::logs::SdkLoggerProvider::builder()
+            .with_log_processor(processor)
+            .build();
+        std::fs::write(dir.path().join("control.json"), b"{").unwrap();
+        let logger = provider.logger("fixture");
+        let mut record = logger.create_log_record();
+        record.set_event_name("areal.user_prompt");
+        logger.emit(record);
+        flush();
+        let stats = queue::stats(dir.path());
+        assert_eq!(stats.enqueue_errors, 1);
+        assert_eq!(stats.dropped_memory, 0);
+        assert_eq!(stats.last_error.as_deref(), Some("capture_enqueue_failed"));
+        provider.shutdown().unwrap();
+    }
+
+    #[test]
     fn whole_event_drops_persist_before_flush_and_stop_without_records() {
         let dir = tempfile::tempdir().unwrap();
         let processor = Processor::new(&config(dir.path())).unwrap();
@@ -444,10 +497,7 @@ mod drop_counter_tests {
             wait.recv_timeout(Duration::from_secs(5)).unwrap();
             let stats = queue::stats(dir.path());
             assert_eq!(stats.dropped_memory, total);
-            assert_eq!(
-                stats.last_error.as_deref(),
-                Some("capture_capacity_or_storage")
-            );
+            assert_eq!(stats.last_error.as_deref(), Some("capture_capacity"));
             assert_eq!(dropped.load(Ordering::Relaxed), 0);
             assert!(queue::records(dir.path(), 1024 * 1024).unwrap().is_empty());
         }
@@ -456,15 +506,22 @@ mod drop_counter_tests {
     #[test]
     fn drop_counter_is_restored_on_lock_contention_and_not_double_counted() {
         let dir = tempfile::tempdir().unwrap();
-        let dropped = AtomicU64::new(4);
+        let dropped = DropCounts::default();
+        dropped.memory.store(4, Ordering::Relaxed);
+        dropped.enqueue_errors.store(3, Ordering::Relaxed);
+        dropped.oversize.store(2, Ordering::Relaxed);
         let held = queue::lock(dir.path(), ".queue.lock", true).unwrap();
         persist_dropped(dir.path(), &dropped);
-        assert_eq!(dropped.load(Ordering::Relaxed), 4);
+        assert_eq!(dropped.memory.load(Ordering::Relaxed), 4);
         assert_eq!(queue::stats(dir.path()).dropped_memory, 0);
         drop(held);
         persist_dropped(dir.path(), &dropped);
         persist_dropped(dir.path(), &dropped);
-        assert_eq!(queue::stats(dir.path()).dropped_memory, 4);
-        assert_eq!(dropped.load(Ordering::Relaxed), 0);
+        let totals = queue::stats(dir.path());
+        assert_eq!(totals.dropped_memory, 4);
+        assert_eq!(totals.dropped_oversize, 2);
+        assert_eq!(totals.enqueue_errors, 3);
+        assert_eq!(totals.last_error.as_deref(), Some("capture_enqueue_failed"));
+        assert_eq!(dropped.memory.load(Ordering::Relaxed), 0);
     }
 }

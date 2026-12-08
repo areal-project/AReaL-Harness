@@ -4,6 +4,7 @@ mod health;
 mod json;
 mod processor;
 mod queue;
+mod queue_index;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -174,7 +175,7 @@ fn configure_inner(
         }
         queue::atomic(root, "control.json", &serde_json::to_vec(config)?)?;
         queue::bind_destination(&mut totals, &destination(config));
-        queue::prune(config, 0, false, &mut totals)?;
+        queue::reconcile(config, &mut totals)?;
         queue::save_stats(root, &totals)?;
     }
     if config.enabled && endpoint(config).is_ok() {

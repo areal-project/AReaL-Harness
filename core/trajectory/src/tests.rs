@@ -1154,3 +1154,72 @@ async fn remote_retry_deadline_and_invalid_ack_preserve_durable_payload() {
         payload
     );
 }
+
+#[test]
+fn hot_pick_and_enqueue_among_1999_uploaded_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut config = config(root);
+    config.max_records = 2000;
+    config.max_disk_bytes = 16 * 1024 * 1024;
+    configure(&config).unwrap();
+    let body = event("pending", true, 0);
+    queue::enqueue(&config, &body, None).unwrap();
+    let pending = queue::records(root, 0).unwrap().pop().unwrap();
+    let mut archived = pending.clone();
+    archived.status = "uploaded".into();
+    archived.payload_present = false;
+    archived.created_at -= 1;
+    for _ in 0..1999 {
+        archived.id = uuid::Uuid::new_v4().to_string();
+        std::fs::write(
+            root.join(format!("record-{}.json", archived.id)),
+            serde_json::to_vec(&archived).unwrap(),
+        )
+        .unwrap();
+    }
+    configure(&config).unwrap();
+    queue::RECORD_READS.set(0);
+    let start = std::time::Instant::now();
+    assert_eq!(worker::pick(&config).unwrap().unwrap().id, pending.id);
+    let pick = start.elapsed();
+    let pick_reads = queue::RECORD_READS.replace(0);
+    let start = std::time::Instant::now();
+    queue::enqueue(&config, &body, None).unwrap();
+    let enqueue = start.elapsed();
+    let enqueue_reads = queue::RECORD_READS.get();
+    eprintln!(
+        "1999 uploaded: pick={pick:?} reads={pick_reads}, enqueue+prune={enqueue:?} reads={enqueue_reads}"
+    );
+    assert!(pick_reads < 5 && enqueue_reads < 5);
+    assert_eq!(queue::records(root, 0).unwrap().len(), 2000);
+}
+
+#[test]
+fn hot_worker_observes_other_producers_and_rebuilds_after_log_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path());
+    configure(&config).unwrap();
+    assert!(worker::pick(&config).unwrap().is_none());
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| queue::enqueue(&config, &event("first", true, 0), None).unwrap())
+            .join()
+            .unwrap()
+    });
+    let first = worker::pick(&config).unwrap().unwrap();
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                worker::settle(&config, &first, worker::Outcome::Success).unwrap();
+                configure(&config).unwrap();
+                queue::enqueue(&config, &event("second", true, 0), None).unwrap();
+            })
+            .join()
+            .unwrap()
+    });
+    reset_delay(&config);
+    let second = worker::pick(&config).unwrap().unwrap();
+    assert_eq!(second.turn_id, "second");
+    assert_eq!(queue::stats(dir.path()).uploaded, 1);
+}
