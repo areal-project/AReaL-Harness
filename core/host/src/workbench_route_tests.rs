@@ -4623,3 +4623,51 @@ async fn cloud_session_attention_read_and_respond_use_interaction_read_through_w
         })
         .await;
 }
+
+#[tokio::test]
+async fn steady_shell_ticks_skip_catalog_reads_and_notice_config_edits() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let (host, mut input, source) = resumable_host(&root);
+    let path = root.join("settings.toml");
+    input.options["config"] = json!(path);
+    std::fs::write(&path, "schema_version=1\n").unwrap();
+    host.gateway
+        .workbench
+        .set_test_source_and_options(&source, input.options);
+    let slot = json!({"kind":"providerCredential","sourceId":source,"reference":"AREAL_CREDENTIAL_fixture"});
+    let path_slot = host.home.join("host/vault-slots").join(format!(
+        "{}.json",
+        storage::digest(
+            &serde_json::to_vec(
+                &serde_json::from_value::<crate::vault::Slot>(slot.clone()).unwrap()
+            )
+            .unwrap()
+        )
+    ));
+    storage::private_dir(path_slot.parent().unwrap()).unwrap();
+    let mut slot_state = json!({"slot":slot,"revision":1,"entryId":"fixture","receipt":null});
+    storage::write(&path_slot, &slot_state).unwrap();
+    let before = host.read_models.shell(&host).await.unwrap();
+    assert!(before.navigation[0].provider_revision.is_some());
+    host.migration.record_scans.set(0);
+    super::super::workbench_utility::CATALOG_READS.set(0);
+    for _ in 0..4 {
+        host.read_models.shell(&host).await.unwrap();
+    }
+    assert_eq!(host.migration.record_scans.get(), 0);
+    assert_eq!(super::super::workbench_utility::CATALOG_READS.get(), 0);
+    slot_state["revision"] = json!(2);
+    storage::write(&path_slot, &slot_state).unwrap();
+    let rotated = host.read_models.shell(&host).await.unwrap();
+    assert_ne!(
+        before.navigation[0].provider_revision,
+        rotated.navigation[0].provider_revision
+    );
+    std::fs::write(&path, "schema_version=1\n[model]\nname='changed'\n").unwrap();
+    let after = host.read_models.shell(&host).await.unwrap();
+    assert_ne!(
+        rotated.navigation[0].provider_revision,
+        after.navigation[0].provider_revision
+    );
+}

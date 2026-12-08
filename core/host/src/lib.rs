@@ -13,6 +13,7 @@ mod gateway;
 mod history_snapshot;
 mod journal;
 pub use history_snapshot::{HistorySnapshot, read_history_snapshot};
+mod file_inputs;
 mod launch;
 mod local_relay;
 mod migration;

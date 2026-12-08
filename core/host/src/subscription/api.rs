@@ -18,12 +18,26 @@ impl SourceSubscription {
     pub(crate) fn account_epoch(&self) -> u64 {
         self.state.borrow().epoch
     }
+    pub(crate) fn provider_inputs(&self) -> Value {
+        let runtime = self.state.borrow();
+        json!([
+            runtime.epoch,
+            self.catalog_revision.get(),
+            runtime.catalog.expires,
+            runtime.catalog.refresh_failure.is_some(),
+            runtime.failure.is_some(),
+            runtime.flight.is_some(),
+            self.bound_port()
+        ])
+    }
     /// 同步读取快照仅供单测使用；生产路径统一走 `snapshot_async` 避免阻塞事件循环。
     #[cfg(test)]
     pub(crate) fn snapshot(&self) -> network::Result<Value> {
         self.snapshot_accounts(self.accounts()?)
     }
     pub(crate) async fn snapshot_async(&self) -> network::Result<Value> {
+        #[cfg(test)]
+        self.snapshot_reads.set(self.snapshot_reads.get() + 1);
         let epoch = self.account_epoch();
         let accounts =
             SourceAccounts::read_async(&self.migration.vault, &self.source, &self.migration)

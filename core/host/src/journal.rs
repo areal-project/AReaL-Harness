@@ -451,6 +451,10 @@ impl Journal {
         }
     }
 
+    pub(crate) fn native_revision(&self, project: &str) -> Result<u64> {
+        self.ensure_empty(project)?;
+        self.with_record(project, |record| record.revision)
+    }
     pub(crate) fn native_snapshot(&self, project_id: &str) -> Result<(u64, Value)> {
         self.ensure_empty(project_id)?;
         self.with_record(project_id, |record| {

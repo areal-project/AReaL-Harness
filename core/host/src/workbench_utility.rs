@@ -44,7 +44,12 @@ pub(super) async fn execute(host: &Host, source: &str, params: Value) -> Result<
     execute_with_options(host, source, params, options).await
 }
 
+#[cfg(test)]
+thread_local! { pub(super) static CATALOG_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 pub(super) fn models_catalog(host: &Host, source: &str, options: &Value) -> Result<Value> {
+    #[cfg(test)]
+    CATALOG_READS.set(CATALOG_READS.get() + 1);
     let mut inputs = inputs(options)?;
     for (name, value) in host.gateway.workbench.environment_credentials(source) {
         inputs.env.insert(name.into(), value.into());

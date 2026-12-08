@@ -802,6 +802,9 @@ impl Vault {
         }
         Ok(receipt)
     }
+    pub(crate) fn slot_stamp(&self, slot: &Slot) -> Result<Option<crate::file_inputs::Stamp>> {
+        Ok(crate::file_inputs::stamp(&self.state_path(slot)?)?)
+    }
     fn state_path(&self, slot: &Slot) -> Result<PathBuf> {
         Ok(self.home.join("host/vault-slots").join(format!(
             "{}.json",

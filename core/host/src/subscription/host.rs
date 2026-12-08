@@ -18,9 +18,21 @@ pub(crate) enum SubscriptionCatalog {
     StorageUnavailable(anyhow::Error),
 }
 
+struct ProjectSources {
+    revision: u64,
+    registrations: Vec<crate::ProjectRegistration>,
+    projects: BTreeMap<String, Vec<String>>,
+}
+struct Reconciled {
+    source: std::rc::Weak<SourceSubscription>,
+    account: Option<crate::file_inputs::Stamp>,
+    inputs: Value,
+}
 #[derive(Default)]
 pub(super) struct Subscriptions {
     pub(super) sources: RefCell<BTreeMap<String, Rc<SourceSubscription>>>,
+    projects: RefCell<Option<ProjectSources>>,
+    reconciled: RefCell<BTreeMap<String, Reconciled>>,
     unavailable: RefCell<BTreeMap<String, UnavailableSubscription>>,
     applied: RefCell<BTreeMap<String, Value>>,
     handoff_gate: Mutex<()>,
@@ -639,17 +651,36 @@ impl Host {
         Ok(true)
     }
     fn subscription_projects(&self, source: &str) -> Result<Vec<String>> {
-        self.slots
+        let revision = self.migration.source_revision();
+        let registrations: Vec<_> = self
+            .slots
             .borrow()
-            .iter()
-            .filter_map(
-                |(id, slot)| match self.migration.credential_source(&slot.registration) {
-                    Ok(Some(value)) if value == source => Some(Ok(id.clone())),
-                    Ok(_) => None,
-                    Err(error) => Some(Err(error)),
-                },
-            )
-            .collect()
+            .values()
+            .map(|s| s.registration.clone())
+            .collect();
+        if let Some(last) = &*self.subscriptions.projects.borrow()
+            && last.revision == revision
+            && last.registrations == registrations
+        {
+            return Ok(last.projects.get(source).cloned().unwrap_or_default());
+        }
+        let mut projects = BTreeMap::<_, Vec<_>>::new();
+        for registration in &registrations {
+            if let Some(owner) = self.migration.credential_source(registration)? {
+                projects
+                    .entry(owner)
+                    .or_default()
+                    .push(registration.project_id.clone());
+            }
+        }
+        let selected = projects.get(source).cloned().unwrap_or_default();
+        self.subscriptions.reconciled.borrow_mut().clear();
+        *self.subscriptions.projects.borrow_mut() = Some(ProjectSources {
+            revision,
+            registrations,
+            projects,
+        });
+        Ok(selected)
     }
     async fn subscription_transport_proof(
         &self,
@@ -1155,6 +1186,45 @@ impl Host {
         // 先检查项目连接身份并在无锁状态下异步读取快照，避免每 250ms 在事件循环上同步阻塞钥匙串。
         let initial_identity = self.schedules.connections.shared_identity(self, project)?;
         let epoch = source.account_epoch();
+        let account =
+            self.migration
+                .vault
+                .slot_stamp(&crate::vault::Slot::SubscriptionAccount {
+                    source_id: source.source_id().into(),
+                    provider_id: "openai".into(),
+                })?;
+        let inputs = json!([
+            initial_identity,
+            self.slots
+                .borrow()
+                .get(project)
+                .map(|slot| &slot.registration),
+            self.migration.source_revision(),
+            source.provider_inputs(),
+            self.schedules
+                .connections
+                .model_catalog_revision(self, project)?,
+            self.journal.native_revision(project)?
+        ]);
+        let proof = Reconciled {
+            source: Rc::downgrade(source),
+            account,
+            inputs,
+        };
+        if self
+            .subscriptions
+            .reconciled
+            .borrow()
+            .get(project)
+            .is_some_and(|last| {
+                last.source.ptr_eq(&proof.source)
+                    && last.account == proof.account
+                    && last.inputs == proof.inputs
+            })
+        {
+            return Ok(());
+        }
+        self.subscriptions.reconciled.borrow_mut().remove(project);
         let snapshot = source.snapshot_async().await?;
         if !matches!(snapshot["state"].as_str(), Some("ready" | "signed_out"))
             || !snapshot["modelError"].is_null()
@@ -1211,6 +1281,10 @@ impl Host {
             || models.is_empty()
         {
             let Some(existing) = existing else {
+                self.subscriptions
+                    .reconciled
+                    .borrow_mut()
+                    .insert(project.into(), proof);
                 return Ok(());
             };
             (
@@ -1246,6 +1320,10 @@ impl Host {
                 .transpose()?;
             let identical = current.as_ref() == Some(&desired);
             if identical {
+                self.subscriptions
+                    .reconciled
+                    .borrow_mut()
+                    .insert(project.into(), proof);
                 self.subscriptions.applied.borrow_mut().insert(project.into(),json!({"accountEpoch":epoch,"serviceId":service,"generation":generation,"connectionId":connection,"providerRevision":revision}));
                 return Ok(());
             }
@@ -1775,6 +1853,45 @@ mod chatgpt_tests {
         assert_eq!(retired["state"], "completed");
         host.migration = Rc::new(migration);
         (Rc::new(host), source_id)
+    }
+
+    #[test]
+    fn steady_subscription_projects_skip_import_reads_and_follow_profile_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (host, source) = host_with_imported_source(&base);
+        let profile = base.join("profile");
+        host.slots
+            .borrow_mut()
+            .get_mut("project")
+            .unwrap()
+            .registration
+            .source = crate::ProjectSource::Gui {
+            profile: profile.clone(),
+            legacy_project_id: "alias".into(),
+        };
+        assert_eq!(host.subscription_projects(&source).unwrap(), ["project"]);
+        host.migration.record_scans.set(0);
+        for _ in 0..4 {
+            assert_eq!(host.subscription_projects(&source).unwrap(), ["project"]);
+        }
+        assert_eq!(host.migration.record_scans.get(), 0);
+        host.slots
+            .borrow_mut()
+            .get_mut("project")
+            .unwrap()
+            .registration
+            .source = crate::ProjectSource::Cli;
+        assert!(host.subscription_projects(&source).unwrap().is_empty());
+        let record = std::fs::read_dir(host.home.join("host/imports"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join("record.json");
+        std::fs::write(record, b"{").unwrap();
+        assert!(host.subscription_projects(&source).is_err());
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -170,9 +170,10 @@ pub(super) struct ConversationReader {
     observation: Option<CoreObservation>,
     persisted: Option<Arc<PersistedRead>>,
     barrier: u64,
+    pending_delta: Option<(tokio::time::Instant, CoreEvent)>,
     snapshot: Value,
     history_media: std::cell::RefCell<Vec<MediaReference>>,
-    media_cache: Option<MediaCache>,
+    media_cache: std::collections::VecDeque<MediaCache>,
     /// 经 hello 能力协商 `conversationTextAppendV1` 后启用，仅对纯文本后缀追加发 `textAppend`。
     text_append: bool,
 }
@@ -510,7 +511,8 @@ impl ConversationReader {
             barrier,
             snapshot,
             history_media: Default::default(),
-            media_cache: None,
+            media_cache: Default::default(),
+            pending_delta: None,
             text_append: false,
         };
         let mut result = reader.keys();
@@ -678,7 +680,8 @@ impl ConversationReader {
             barrier: 0,
             snapshot: baseline_value,
             history_media: Default::default(),
-            media_cache: None,
+            media_cache: Default::default(),
+            pending_delta: None,
             text_append: false,
         };
         ensure!(reader.current(host), "RESYNC_REQUIRED");
@@ -868,7 +871,8 @@ impl ConversationReader {
             barrier: 0,
             snapshot: baseline,
             history_media: Default::default(),
-            media_cache: None,
+            media_cache: Default::default(),
+            pending_delta: None,
             text_append: false,
         };
         ensure!(reader.current(host), "RESYNC_REQUIRED");
@@ -938,11 +942,47 @@ impl ConversationReader {
         let Some(observation) = self.observation.as_mut() else {
             return std::future::pending().await;
         };
-        match observation.events.recv().await {
-            Ok(event) => Ok(Some(event)),
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => Ok(None),
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                anyhow::bail!("RESYNC_REQUIRED")
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            // select 可被别的订阅、命令或心跳取消，已消费的 delta 与原截止时间须留在 reader 中。
+            let received = if let Some((deadline, _)) = &self.pending_delta {
+                tokio::select! {
+                    biased;
+                    _ = tokio::time::sleep_until(*deadline) => return Ok(self.pending_delta.take().map(|(_,event)|event)),
+                    event = observation.events.recv() => event,
+                }
+            } else {
+                observation.events.recv().await
+            };
+            match received {
+                Ok(event)
+                    if event.sequence > self.barrier
+                        && event.value["method"] == "item/agentMessage/delta"
+                        && event.value["params"]["threadId"].as_str()
+                            == Some(&self.identity.thread_id) =>
+                {
+                    let deadline = self
+                        .pending_delta
+                        .as_ref()
+                        .map(|(at, _)| *at)
+                        .unwrap_or_else(|| {
+                            tokio::time::Instant::now() + std::time::Duration::from_millis(40)
+                        });
+                    self.pending_delta = Some((deadline, event));
+                }
+                Ok(event) => {
+                    if event.sequence > self.barrier
+                        && event_thread(&event) == Some(&self.identity.thread_id)
+                    {
+                        self.pending_delta = None;
+                    }
+                    return Ok(Some(event));
+                }
+                Err(RecvError::Lagged(_)) => {
+                    self.pending_delta = None;
+                    return Ok(None);
+                }
+                Err(RecvError::Closed) => anyhow::bail!("RESYNC_REQUIRED"),
             }
         }
     }
@@ -956,12 +996,7 @@ impl ConversationReader {
             if event.sequence <= self.barrier {
                 return Ok(None);
             }
-            let params = &event.value["params"];
-            let thread = params
-                .get("threadId")
-                .or_else(|| params["interaction"].get("threadId"))
-                .or_else(|| params["thread"].get("id"));
-            if thread.and_then(Value::as_str) != Some(self.identity.thread_id.as_str()) {
+            if event_thread(&event) != Some(&self.identity.thread_id) {
                 return Ok(None);
             }
         }
@@ -971,6 +1006,7 @@ impl ConversationReader {
             .context("RESYNC_REQUIRED")?
             .snapshot(host)
             .await?;
+        ensure!(barrier >= self.barrier, "RESYNC_REQUIRED");
         check_size(&snapshot)?;
         let patch = difference_with_mode(&self.snapshot, &snapshot, self.text_append)?;
         self.snapshot = snapshot;
@@ -1053,49 +1089,29 @@ impl ConversationReader {
         );
         ensure!(self.current(host), "RESYNC_REQUIRED");
         let requested = MediaReference::requested(&params)?;
-        let reference = if let Some(cache) = &self.media_cache
-            && cache.reference.matches(&params)
+        if let Some(index) = self
+            .media_cache
+            .iter()
+            .position(|cache| cache.reference.matches(&params))
         {
-            cache.reference.clone()
-        } else if let Some(persisted) = &self.persisted {
-            let persisted = persisted.clone();
-            let thread = self.identity.thread_id.clone();
-            let snapshot_refs = conversation_media::snapshot_references(&self.snapshot);
-            let history_refs = self.history_media.borrow().clone();
-            if let Some(found) = snapshot_refs
-                .into_iter()
-                .chain(history_refs.into_iter())
-                .find(|reference| reference.matches(&params))
-            {
-                found
-            } else {
-                let persisted_capacity = host.read_models.persisted_capacity();
-                tokio::task::spawn_blocking(move || match &persisted.source {
-                    PersistedSource::Full(snapshot) => snapshot
-                        .thread()
-                        .turns
-                        .iter()
-                        .flat_map(|turn| {
-                            turn.items.iter().flat_map(|item| {
-                                conversation_media::item_references(
-                                    &thread,
-                                    &turn.id,
-                                    &serde_json::to_value(item).unwrap(),
-                                )
-                            })
-                        })
-                        .find(|reference| reference.matches(&params))
-                        .context("RESOURCE_UNAVAILABLE"),
-                    PersistedSource::Baseline { baseline, full, .. } => {
-                        // 重开持久化基线 reader 后，若客户端保留的旧页直接请求媒体引用，
-                        // 复用与 history() 相同的源版本复核与 persisted_capacity 配额按需加载全文。
-                        let snapshot = persisted.materialize_full_for_baseline(
-                            baseline,
-                            full,
-                            persisted_capacity,
-                            &thread,
-                        )?;
-                        snapshot
+            let hit = self.media_cache.remove(index).unwrap();
+            self.media_cache.push_front(hit);
+        } else {
+            let reference = if let Some(persisted) = &self.persisted {
+                let persisted = persisted.clone();
+                let thread = self.identity.thread_id.clone();
+                let snapshot_refs = conversation_media::snapshot_references(&self.snapshot);
+                let history_refs = self.history_media.borrow().clone();
+                if let Some(found) = snapshot_refs
+                    .into_iter()
+                    .chain(history_refs.into_iter())
+                    .find(|reference| reference.matches(&params))
+                {
+                    found
+                } else {
+                    let persisted_capacity = host.read_models.persisted_capacity();
+                    tokio::task::spawn_blocking(move || match &persisted.source {
+                        PersistedSource::Full(snapshot) => snapshot
                             .thread()
                             .turns
                             .iter()
@@ -1109,24 +1125,42 @@ impl ConversationReader {
                                 })
                             })
                             .find(|reference| reference.matches(&params))
-                            .context("RESOURCE_UNAVAILABLE")
-                    }
-                })
-                .await??
-            }
-        } else {
-            conversation_media::snapshot_references(&self.snapshot)
-                .into_iter()
-                .chain(self.history_media.borrow().iter().cloned())
-                .find(|reference| reference.matches(&params))
-                .unwrap_or(requested)
-        };
-        if self
-            .media_cache
-            .as_ref()
-            .is_none_or(|cache| cache.reference != reference)
-        {
-            self.media_cache = None;
+                            .context("RESOURCE_UNAVAILABLE"),
+                        PersistedSource::Baseline { baseline, full, .. } => {
+                            // 重开持久化基线 reader 后，若客户端保留的旧页直接请求媒体引用，
+                            // 复用与 history() 相同的源版本复核与 persisted_capacity 配额按需加载全文。
+                            let snapshot = persisted.materialize_full_for_baseline(
+                                baseline,
+                                full,
+                                persisted_capacity,
+                                &thread,
+                            )?;
+                            snapshot
+                                .thread()
+                                .turns
+                                .iter()
+                                .flat_map(|turn| {
+                                    turn.items.iter().flat_map(|item| {
+                                        conversation_media::item_references(
+                                            &thread,
+                                            &turn.id,
+                                            &serde_json::to_value(item).unwrap(),
+                                        )
+                                    })
+                                })
+                                .find(|reference| reference.matches(&params))
+                                .context("RESOURCE_UNAVAILABLE")
+                        }
+                    })
+                    .await??
+                }
+            } else {
+                conversation_media::snapshot_references(&self.snapshot)
+                    .into_iter()
+                    .chain(self.history_media.borrow().iter().cloned())
+                    .find(|reference| reference.matches(&params))
+                    .unwrap_or(requested)
+            };
             let cache = if let Some(persisted) = &self.persisted {
                 let persisted = persisted.clone();
                 let uri = reference.uri.clone();
@@ -1158,10 +1192,16 @@ impl ConversationReader {
                 .await
             };
             ensure!(self.current(host), "RESYNC_REQUIRED");
-            self.media_cache = Some(cache?);
+            self.media_cache.push_front(cache?);
+            while self.media_cache.len() > 8
+                || self.media_cache.iter().map(MediaCache::len).sum::<usize>()
+                    > 2 * conversation_media::MAX_BYTES
+            {
+                self.media_cache.pop_back();
+            }
         }
         ensure!(self.current(host), "RESYNC_REQUIRED");
-        let chunk = self.media_cache.as_ref().unwrap().chunk(offset, length)?;
+        let chunk = self.media_cache.front().unwrap().chunk(offset, length)?;
         let mut result = self.keys();
         result
             .as_object_mut()
@@ -1197,6 +1237,15 @@ impl ConversationReader {
         result["error"] = json!({"code":code,"message":"观察连接已变化；请重新打开会话"});
         result
     }
+}
+
+fn event_thread(event: &CoreEvent) -> Option<&str> {
+    let params = &event.value["params"];
+    params
+        .get("threadId")
+        .or_else(|| params["interaction"].get("threadId"))
+        .or_else(|| params["thread"].get("id"))
+        .and_then(Value::as_str)
 }
 
 fn check_size(value: &Value) -> Result<()> {
@@ -1318,7 +1367,7 @@ mod tests {
     use super::*;
 
     #[tokio::test(flavor = "current_thread")]
-    async fn conversation_media_binds_subscription_and_reuses_one_authorized_download() {
+    async fn conversation_media_binds_subscription_and_reuses_alternating_downloads() {
         use base64::{Engine, engine::general_purpose::STANDARD};
         use futures_util::{SinkExt, StreamExt};
         use sha2::{Digest, Sha256};
@@ -1347,7 +1396,12 @@ mod tests {
             }
             let bytes = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aKsAAAAASUVORK5CYII=").unwrap();
             let uri = format!("areal://blob/{:x}", Sha256::digest(&bytes));
-            let observed = json!({"thread":{"id":"selected","turns":[{"id":"turn","items":[{"id":"image","type":"agentMedia","media":{"uri":uri,"mimeType":"image/png","sizeBytes":bytes.len()}}]}]}});
+            let other_bytes = b"%PDF-1.7 fixture";
+            let other_uri = format!("areal://blob/{:x}", Sha256::digest(other_bytes));
+            let observed = json!({"thread":{"id":"selected","turns":[{"id":"turn","items":[
+                {"id":"image","type":"agentMedia","media":{"uri":uri,"mimeType":"image/png","sizeBytes":bytes.len()}},
+                {"id":"second","type":"agentMedia","media":{"uri":other_uri,"mimeType":"application/pdf","sizeBytes":other_bytes.len()}}
+            ]}]}});
             let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
             let expected_bytes = bytes.clone();
             let server = tokio::task::spawn_local(async move {
@@ -1365,20 +1419,22 @@ mod tests {
                         break;
                     }
                 }
-                let (mut http, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                while !request.ends_with(b"\r\n\r\n") {
-                    let mut byte = [0];
-                    http.read_exact(&mut byte).await.unwrap();
-                    request.push(byte[0]);
-                    assert!(request.len() < 8192);
+                for body in [bytes.as_slice(), other_bytes.as_slice()] {
+                    let (mut http, _) = listener.accept().await.unwrap();
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        let mut byte = [0];
+                        http.read_exact(&mut byte).await.unwrap();
+                        request.push(byte[0]);
+                        assert!(request.len() < 8192);
+                    }
+                    let request = String::from_utf8(request).unwrap();
+                    assert!(request.lines().next().unwrap().ends_with("?threadId=selected HTTP/1.1"));
+                    assert!(request.to_ascii_lowercase().contains("authorization: bearer private-owner\r\n"));
+                    http.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await.unwrap();
+                    http.write_all(body).await.unwrap();
+                    drop(http);
                 }
-                let request = String::from_utf8(request).unwrap();
-                assert!(request.lines().next().unwrap().ends_with("?threadId=selected HTTP/1.1"));
-                assert!(request.to_ascii_lowercase().contains("authorization: bearer private-owner\r\n"));
-                http.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", bytes.len()).as_bytes()).await.unwrap();
-                http.write_all(&bytes).await.unwrap();
-                drop(http);
                 tokio::select! {
                     _ = stop_rx => {},
                     _ = listener.accept() => panic!("a cached image chunk must not download the blob again"),
@@ -1397,6 +1453,10 @@ mod tests {
             wrong["uri"] = json!("file:///private/secret");
             assert_eq!(reader.media(&host, &wrong).await.unwrap_err().to_string(), "RESOURCE_UNAVAILABLE");
             let first = reader.media(&host, &params).await.unwrap();
+            let mut other = params.clone();
+            other["itemId"] = json!("second");
+            other["uri"] = json!(other_uri);
+            reader.media(&host, &other).await.unwrap();
             let mut next = params.clone();
             next["offset"] = first["nextOffset"].clone();
             next["length"] = json!(65536);

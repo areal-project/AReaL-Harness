@@ -13,6 +13,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Providers {
     checked: RefCell<Option<Checked>>,
+    revision: RefCell<Option<CatalogRevision>>,
     checking: Cell<bool>,
     pending_recheck: RefCell<Option<String>>,
     writing: tokio::sync::Mutex<()>,
@@ -21,6 +22,12 @@ impl Providers {
     pub(super) fn updating(&self) -> bool {
         self.writing.try_lock().is_err()
     }
+}
+struct CatalogRevision {
+    inputs: Value,
+    proof: Option<Instant>,
+    files: crate::file_inputs::FileInputs,
+    revision: String,
 }
 struct Checked {
     stamp: Value,
@@ -401,6 +408,49 @@ impl Providers {
     }
     pub(super) fn revision(&self, host: &Host, source: &str) -> Result<String> {
         let options = host.gateway.workbench.utility_options(source)?;
+        let projects: Vec<_> = host
+            .slots
+            .borrow()
+            .values()
+            .map(|slot| {
+                let id = &slot.registration.project_id;
+                json!([
+                    slot.registration,
+                    slot.state,
+                    host.project_uses_shared_config(&slot.registration),
+                    host.schedules
+                        .connections
+                        .model_catalog_revision(host, id)
+                        .ok()
+                ])
+            })
+            .collect();
+        let inputs = json!([
+            source,
+            options,
+            host.migration.source_revision(),
+            projects,
+            storage::digest(&serde_json::to_vec(
+                &host.gateway.workbench.environment_credentials(source)
+            )?)
+        ]);
+        let proof = self.checked.borrow().as_ref().map(|checked| checked.at);
+        if let Some(last) = &*self.revision.borrow()
+            && last.inputs == inputs
+            && last.proof == proof
+            && last.files.current()
+        {
+            return Ok(last.revision.clone());
+        }
+        let mut files = crate::file_inputs::FileInputs::default();
+        let config = areal_config::models::config_path(&workbench_utility::inputs(&options)?)?;
+        files.watch(config)?;
+        files.watch(super::library_store::source_home(host, source)?.join("projects.json"))?;
+        let slots = host.home.join("host/vault-slots");
+        files.watch(slots.clone())?;
+        for path in storage::json_records(&slots, false)? {
+            files.watch(path)?;
+        }
         let catalog = workbench_utility::models_catalog(host, source, &options)?;
         let targets = targets(host, source)?;
         let stamp = stamp(host, source, &catalog)?;
@@ -408,7 +458,14 @@ impl Providers {
         let project_executions = project_execution_stamps(host, &targets);
         let checked = self.checked.borrow();
         let current = checked.as_ref().filter(|checked| checked.stamp == stamp);
-        projection_revision(&stamp, &execution, &project_executions, current)
+        let revision = projection_revision(&stamp, &execution, &project_executions, current)?;
+        *self.revision.borrow_mut() = Some(CatalogRevision {
+            inputs,
+            proof,
+            files,
+            revision: revision.clone(),
+        });
+        Ok(revision)
     }
     pub(super) fn recheck(self: &Rc<Self>, host: &Rc<Host>, source: &str) -> Result<Value> {
         if self.checking.get() {

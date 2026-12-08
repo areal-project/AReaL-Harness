@@ -447,6 +447,10 @@ pub fn read_resolved(
     )
 }
 
+pub fn config_path(inputs: &ConfigInputs) -> Result<PathBuf> {
+    Ok(resolve::location(inputs)?.selected)
+}
+
 pub fn read(
     inputs: &ConfigInputs,
     stored_credential_envs: &[String],

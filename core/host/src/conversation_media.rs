@@ -191,6 +191,9 @@ pub(super) struct MediaCache {
     raster: Option<Value>,
 }
 impl MediaCache {
+    pub(super) fn len(&self) -> usize {
+        self.bytes.len()
+    }
     pub fn chunk(&self, offset: usize, length: usize) -> Result<Value> {
         ensure!(
             offset < self.bytes.len() || (offset == 0 && self.bytes.is_empty()),
@@ -239,13 +242,19 @@ fn core_blob_url(service: &Service, path: &str, thread_id: &str) -> Result<(url:
     Ok((url, token))
 }
 
-fn core_client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .no_proxy()
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
-        .build()?)
+async fn core_client() -> Result<&'static reqwest::Client> {
+    // 每个 Host 进程复用传输池；令牌和目标地址仍由每次操作的当前服务身份提供。
+    static CLIENT: tokio::sync::OnceCell<reqwest::Client> = tokio::sync::OnceCell::const_new();
+    Ok(CLIENT
+        .get_or_try_init(|| async {
+            reqwest::Client::builder()
+                .no_proxy()
+                .retry(reqwest::retry::never())
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+        .await?)
 }
 
 /// 桌面附件上传：Core 按内容寻址去重，同一份字节重发只会得到同一个 URI。
@@ -326,6 +335,7 @@ async fn upload_to(url: url::Url, token: String, mime: &str, bytes: Vec<u8>) -> 
     let expected = format!("areal://blob/{:x}", Sha256::digest(&bytes));
     let size = bytes.len() as u64;
     let response = core_client()
+        .await
         .map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))?
         .post(url)
         .bearer_auth(token)
@@ -388,7 +398,12 @@ pub(super) async fn fetch(
         &format!("/areal/blobs/{}", digest(&reference.uri)?),
         thread_id,
     )?;
-    let response = core_client()?.get(url).bearer_auth(token).send().await;
+    let response = core_client()
+        .await?
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await;
     guard()?;
     let mut response = response.map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))?;
     ensure!(response.status().is_success(), "RESOURCE_UNAVAILABLE");
@@ -708,7 +723,12 @@ async fn read_blob_from(
     uri: &str,
     guard: impl Fn() -> Result<()>,
 ) -> Result<(Vec<u8>, String)> {
-    let mut response = core_client()?.get(url).bearer_auth(token).send().await?;
+    let mut response = core_client()
+        .await?
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await?;
     ensure!(response.status().is_success(), "RESOURCE_UNAVAILABLE");
     ensure!(
         response
@@ -1150,5 +1170,19 @@ mod tests {
         assert!(item_references("selected", "turn", &forged).is_empty());
         assert!(digest("areal://blob/../../auth.json").is_err());
         assert!(digest(&format!("areal://blob/{}", "A".repeat(64))).is_err());
+    }
+    #[tokio::test]
+    async fn media_requests_share_one_host_transport() {
+        let (first, second) = tokio::join!(core_client(), core_client());
+        let first = first.unwrap();
+        assert!(std::ptr::eq(first, second.unwrap()));
+        let mut samples = [Duration::ZERO; 101];
+        for sample in &mut samples {
+            let at = std::time::Instant::now();
+            assert!(std::ptr::eq(first, core_client().await.unwrap()));
+            *sample = at.elapsed();
+        }
+        samples.sort();
+        eprintln!("warm media client lookup median: {:?}", samples[50]);
     }
 }

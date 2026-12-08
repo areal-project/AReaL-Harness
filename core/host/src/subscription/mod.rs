@@ -99,6 +99,9 @@ pub(crate) struct SourceSubscription {
     network: RefCell<Network>,
     oauth: RefCell<Rc<oauth::OAuth>>,
     state: RefCell<Runtime>,
+    catalog_revision: std::cell::Cell<u64>,
+    #[cfg(test)]
+    pub(crate) snapshot_reads: std::cell::Cell<usize>,
     lifetime: CancellationToken,
     tasks: RefCell<Vec<JoinHandle<()>>>,
     pub(crate) command_gate: tokio::sync::Mutex<()>,
@@ -132,6 +135,9 @@ impl SourceSubscription {
             source,
             oauth: RefCell::new(Rc::new(oauth::OAuth::new(network.clone()))),
             network: RefCell::new(network),
+            catalog_revision: Default::default(),
+            #[cfg(test)]
+            snapshot_reads: Default::default(),
             state: RefCell::new(Runtime {
                 epoch: 0,
                 epoch_cancel: CancellationToken::new(),

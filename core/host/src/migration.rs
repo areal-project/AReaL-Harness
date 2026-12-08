@@ -212,7 +212,20 @@ pub(crate) struct SchedulingImport {
     pub suppressed: Result<BTreeSet<String>>,
 }
 
+#[derive(Default)]
+struct SourceViews {
+    files: Option<crate::file_inputs::FileInputs>,
+    revision: u64,
+    pending: Option<Vec<(ProjectRegistration, String)>>,
+    navigation: Option<(
+        Vec<ProjectRegistration>,
+        Vec<crate::shell::NavigationSource>,
+    )>,
+}
 pub(crate) struct Migration {
+    views: RefCell<SourceViews>,
+    #[cfg(test)]
+    pub(crate) record_scans: std::cell::Cell<usize>,
     home: PathBuf,
     guards: RefCell<BTreeMap<PathBuf, SourceGuard>>,
     pub vault: vault::Vault,
@@ -234,6 +247,9 @@ impl Migration {
         }
         let migration = Self {
             home: home.to_owned(),
+            views: RefCell::default(),
+            #[cfg(test)]
+            record_scans: Default::default(),
             guards: RefCell::new(BTreeMap::new()),
             vault: vault::Vault::new(home),
         };
@@ -245,6 +261,9 @@ impl Migration {
         File::open(home)?.sync_all()?;
         Ok(Self {
             home: home.to_owned(),
+            views: RefCell::default(),
+            #[cfg(test)]
+            record_scans: Default::default(),
             guards: RefCell::new(BTreeMap::new()),
             vault: vault::Vault::new(home),
         })
@@ -261,6 +280,8 @@ impl Migration {
         storage::write(&self.directory(&r.request_id)?.join("record.json"), r)
     }
     fn records(&self) -> Result<Vec<Record>> {
+        #[cfg(test)]
+        self.record_scans.set(self.record_scans.get() + 1);
         let mut records = Vec::new();
         for entry in std::fs::read_dir(self.home.join("host/imports"))? {
             let entry = entry?;
@@ -394,7 +415,47 @@ impl Migration {
         }
         Ok(output)
     }
+    pub(crate) fn source_revision(&self) -> u64 {
+        let mut views = self.views.borrow_mut();
+        if views.files.as_ref().is_some_and(|files| files.current()) {
+            return views.revision;
+        }
+        // 旁路印记不能阻断权威读取，比如无关导入的项目发布目录暂时不可读。
+        views.revision += 1;
+        views.files = self.source_files().ok();
+        views.pending = None;
+        views.navigation = None;
+        views.revision
+    }
+    fn source_files(&self) -> Result<crate::file_inputs::FileInputs> {
+        let mut files = crate::file_inputs::FileInputs::default();
+        let imports = self.home.join("host/imports");
+        files.watch(imports.clone())?;
+        for entry in std::fs::read_dir(imports)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let path = entry.path();
+            for name in [
+                "record.json",
+                "committed.json",
+                "source-published.json",
+                "projects",
+            ] {
+                files.watch(path.join(name))?;
+            }
+            for project in storage::json_records(&path.join("projects"), false)? {
+                files.watch(project)?;
+            }
+        }
+        Ok(files)
+    }
     pub(crate) fn pending_projects(&self) -> Result<Vec<(ProjectRegistration, String)>> {
+        self.source_revision();
+        if let Some(pending) = &self.views.borrow().pending {
+            return Ok(pending.clone());
+        }
         let mut projects = Vec::new();
         for record in self.records()? {
             if !self.source_ready(&record)? {
@@ -406,6 +467,7 @@ impl Migration {
                 }
             }
         }
+        self.views.borrow_mut().pending = Some(projects.clone());
         Ok(projects)
     }
     fn profile_source(&self, profile: &Path) -> Result<Record> {
@@ -1970,6 +2032,12 @@ impl Migration {
         current: &[ProjectRegistration],
     ) -> Result<Vec<crate::shell::NavigationSource>> {
         use crate::shell::{NavigationBinding, NavigationSource};
+        self.source_revision();
+        if let Some((registrations, sources)) = &self.views.borrow().navigation
+            && registrations == current
+        {
+            return Ok(sources.clone());
+        }
         let mut sources = Vec::new();
         let mut profiles = BTreeSet::new();
         let mut homes = BTreeSet::new();
@@ -2040,6 +2108,7 @@ impl Migration {
             });
         }
         sources.sort_by(|a, b| a.source_id.cmp(&b.source_id));
+        self.views.borrow_mut().navigation = Some((current.to_vec(), sources.clone()));
         Ok(sources)
     }
     pub fn power_sources(&self) -> Result<BTreeMap<String, PathBuf>> {

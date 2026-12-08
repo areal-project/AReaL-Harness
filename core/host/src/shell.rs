@@ -15,6 +15,7 @@ use std::{
 const MAX_LIBRARY_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 65_536;
 
+#[derive(Clone)]
 pub(crate) struct NavigationSource {
     pub source_id: String,
     pub core_home: PathBuf,

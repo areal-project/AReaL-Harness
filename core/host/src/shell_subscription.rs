@@ -109,6 +109,7 @@ impl ReadModels {
             .collect();
         let sources = host.migration.navigation_sources(&registrations)?;
         let mut source_stamps = Vec::new();
+        let mut provider_revisions = BTreeMap::new();
         for source in &sources {
             let library = source_stamp(&source.core_home.join("library.json"), false)
                 .unwrap_or_else(|_| {
@@ -143,13 +144,18 @@ impl ReadModels {
                     );
                     json!("error")
                 });
+            let providers = host
+                .gateway
+                .workbench
+                .provider_revision(host, &source.source_id);
             source_stamps.push(json!({
                 "sourceId":source.source_id,"home":source.core_home,"bindings":source.bindings,
-                "providers":host.gateway.workbench.provider_revision(host, &source.source_id),
+                "providers":providers,
                 "library":library,
                 "projects":projects,
                 "worktrees":worktrees
             }));
+            provider_revisions.insert(&source.source_id, providers);
         }
         let mut revisions = BTreeMap::new();
         for project in &status.projects {
@@ -189,10 +195,7 @@ impl ReadModels {
         }
         let mut view = shell::snapshot_resilient(&status.projects, &sources)?;
         for source in &mut view.navigation {
-            source.provider_revision = host
-                .gateway
-                .workbench
-                .provider_revision(host, &source.source_id);
+            source.provider_revision = provider_revisions.remove(&source.source_id).flatten();
         }
         self.online.borrow_mut().retain(|id, _| {
             status
@@ -207,11 +210,8 @@ impl ReadModels {
                     .connections
                     .task_revision(host, &project.project_id)
                     .ok();
-                project.model_catalog_revision = host
-                    .schedules
-                    .connections
-                    .model_catalog_revision(host, &project.project_id)
-                    .ok();
+                project.model_catalog_revision =
+                    model_revisions.get(&project.project_id).cloned().flatten();
             }
             let cached = self.online.borrow().get(&project.project_id).cloned();
             if let Some(online) = cached {

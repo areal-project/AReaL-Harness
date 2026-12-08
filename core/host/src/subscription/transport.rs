@@ -167,6 +167,7 @@ impl SourceSubscription {
         self.check_epoch(epoch)?;
         let models = catalog.models.clone();
         self.state.borrow_mut().catalog = catalog;
+        self.catalog_revision.set(self.catalog_revision.get() + 1);
         Ok(models)
     }
 }

@@ -4043,3 +4043,28 @@ async fn interaction_page_validates_target_bounds_single_page_keys_and_remote_at
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn stable_account_skips_provider_list_until_reconnect_or_account_write() {
+    tokio::task::LocalSet::new().run_until(async {
+        let mut f = Fixture::new().await;
+        let source = crate::subscription::SourceSubscription::load_async(f.host.migration.clone(), f.source.clone(), crate::subscription::network::Network::new(Default::default()).unwrap()).await.unwrap();
+        f.host.subscriptions.sources.borrow_mut().insert(f.source.clone(),source.clone());
+        let host = f.host.clone();
+        let id = f.source.clone();
+        for round in 0..6 {
+            if round == 4 { f.reconnect().await; }
+            if round == 5 {
+                let (revision, _) = host.migration.vault.subscription_account(&id, &host.migration).unwrap();
+                host.migration.vault.replace_subscription_account(&id, &uuid::Uuid::new_v4().to_string(),revision,Value::Null,&host.migration).unwrap();
+            }
+            let mut reconcile = Box::pin(host.ensure_subscription_for_project(&id,"project"));
+            if matches!(round,0|4|5) {
+                let call = tokio::select! { value = &mut reconcile => panic!("absent provider verification: {value:?}"), call = f.call("areal/provider/list") => call };
+                call.reply(json!({"data":[]}));
+            }
+            tokio::select! { value = reconcile => value.unwrap(), call = f.calls.recv() => panic!("unexpected RPC: {:?}",call.map(|c|c.request["method"].clone())) }
+        }
+        assert_eq!(source.snapshot_reads.get(),3);
+    }).await;
+}

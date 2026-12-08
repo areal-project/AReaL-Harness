@@ -1612,3 +1612,74 @@ async fn cloud_observe_negotiates_bounded_mode_when_remote_lacks_conversation_ob
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn conversation_burst_coalesces_real_observes_and_flushes_boundaries() {
+    use futures_util::FutureExt;
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let service = service(&host, format!("ws://{}/", listener.local_addr().unwrap()));
+        let length = Rc::new(Cell::new(0));
+        let calls = Rc::new(Cell::new(0));
+        let (core_length, core_calls) = (length.clone(), calls.clone());
+        let core = tokio::task::spawn_local(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            loop {
+                let call = receive(&mut socket).await;
+                let result = match call["method"].as_str().unwrap() {
+                    "initialize" => json!({}),
+                    "areal/capabilities" => json!({"features":{"conversationObservation":true}}),
+                    "areal/thread/observe" => {
+                        core_calls.set(core_calls.get()+1);
+                        json!({"thread":{"id":"thread","turns":[{"id":"turn","items":[{"id":"answer","type":"agentMessage","text":"x".repeat(core_length.get())}]}]}})
+                    }
+                    method => panic!("unexpected {method}"),
+                };
+                send(&mut socket,json!({"id":call["id"],"result":result})).await;
+            }
+        });
+        let session = connect(host.clone(),"project",service).await.unwrap();
+        session.ready.set(true);
+        host.schedules.connections.sessions.borrow_mut().insert("project".into(),session.clone());
+        let (mut reader, _) = super::super::conversation_read::ConversationReader::open(&host,"project","first","thread").await.unwrap();
+        reader.set_text_append(true);
+        let mut actual = String::new();
+        for method in ["turn/completed", "areal/interaction/requested"] {
+            // 仅在纯内存聚合与边界唤醒阶段暂停时钟，避免真实回环 WebSocket 等待期间被 Tokio 自动推进超时。
+            tokio::time::pause();
+            for _ in 0..100 {
+                length.set(length.get()+1);
+                publish_event(&host,&session,json!({"method":"item/agentMessage/delta","params":{"threadId":"thread","delta":"x"}}));
+                assert!(
+                    reader.next_event().now_or_never().is_none(),
+                    "pure deltas within the coalescing window must not wake immediately"
+                );
+            }
+            publish_event(&host,&session,json!({"method":method,"params":{"threadId":"thread"}}));
+            let event = reader.next_event().now_or_never().expect("boundary must wake immediately").unwrap();
+            assert_eq!(event.as_ref().unwrap().sequence, session.event_sequence.get());
+            tokio::time::resume();
+            let acknowledged = event.clone();
+            if let Some(update) = reader.event(&host,event).await.unwrap() {
+                actual.push_str(update["patch"]["turns"][0]["items"][0]["textAppend"].as_str().unwrap());
+            }
+            let before = calls.get();
+            assert!(reader.event(&host,acknowledged).await.unwrap().is_none());
+            assert_eq!(calls.get(),before, "the snapshot barrier must cover the last event");
+        }
+        assert_eq!(actual, "x".repeat(200));
+        eprintln!("200 deltas + 2 boundaries: {} observe RPCs after open", calls.get()-1);
+        assert!(calls.get() <= 6);
+        tokio::time::pause();
+        publish_event(&host,&session,json!({"method":"item/agentMessage/delta","params":{"threadId":"thread","delta":"tail"}}));
+        assert!(reader.next_event().now_or_never().is_none());
+        tokio::time::advance(Duration::from_millis(41)).await;
+        assert_eq!(reader.next_event().now_or_never().unwrap().unwrap().unwrap().sequence,session.event_sequence.get());
+        tokio::time::resume();
+        session.close();
+        core.abort();
+    }).await;
+}
