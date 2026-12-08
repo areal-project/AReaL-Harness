@@ -72,7 +72,7 @@
     "owner": "renderer/src"
   },
   "workbenchCssLines": {
-    "value": 5945,
+    "value": 5603,
     "direction": "down",
     "owner": "renderer/src/workbench.css"
   },

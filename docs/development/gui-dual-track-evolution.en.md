@@ -41,7 +41,8 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
 
 - **Rendering hotspot & Stage 1 fix**: Although `clients/gui/renderer/src/Messages.tsx` already wraps turns in `MemoTurn`, `turnContextStamp` in `conversationTurns.ts` previously serialized volatile streaming thread metadata (`updatedAt`, `preview`, `activity`, `desktop.promptPrediction`), invalidating every historical `MemoTurn` on every streaming token. Stage 1 strips those volatile fields with regression tests; subsequent work targets viewport virtualization and `Streamdown` block-level isolation.
 - **Product subtraction slice (Bots / Trajectory decoupling)**: Removed eager startup `preloadBotsWorkspace()` in `App.tsx` (now loaded strictly on demand) and added lazy standalone surface routing (`?surface=bots`, `?surface=trajectory&projectId=...&threadId=...`) via `StandaloneSurface` with zero default-boot overhead.
-- **Stylesheet freeze gate**: Added a **blocking `workbenchCssLines` metric** to `clients/gui/scripts/gui-health.mjs` and `clients/gui/health-baseline.json` (baseline `5945`, direction `down`, excluded from advisory `scaleMetrics`) so `renderer/src/workbench.css` is strictly delete-only, verified by `gui-health.test.mjs`.
+- **Stylesheet freeze & dead-CSS pruning**: Established the **blocking `workbenchCssLines` ratchet** in `clients/gui/scripts/gui-health.mjs` and `clients/gui/health-baseline.json` (initial baseline `5945`, direction `down`, excluded from advisory `scaleMetrics`). In Stage 2, pruned 55 verified zero-reference CSS blocks, shrinking `workbench.css` from **`5,945` to `5,603` lines (-342 lines / -5.8%)** and ratcheting the blocking baseline down to `5603`.
+- **Offscreen turn virtualization & `design-system` isolation**: Added Chromium-native `[content-visibility:auto] [contain-intrinsic-size:auto_240px]` for settled historical turns via `turnVisibility.ts` + `Messages.tsx` (skipping offscreen layout/paint while preserving Cmd+F and scroll anchoring), and added `renderer-design-system-isolation` to `schemas/architecture-manifest.json` so dev-only `renderer/src/design-system/` previews cannot leak into production renderer bundles.
 
 ---
 
@@ -102,7 +103,11 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
      - Proven automatically: added pure-Rust `ShellState` (`shell.snapshot` / `shell.delta`, stale generation rejection, sequence-gap detection) and atomic zero-clone `apply_conversation_patch_in_place` fast path, cutting 1,500-turn streaming p95 from **3,882 µs down to 3 µs (~1,294x faster)** while maintaining zero OS/I/O dependencies ready for mobile NSH client adoption.
   3. **Browser Mode B Vote (`@areal/browser-automation` `ModeBBrowserControlPlane` 4/4 passing)**:
      - Proven automatically: decoupled tool control (leases, `prepare`/`execute`, `pageGeneration` + `controlEpoch` fencing, document grants) from presentation/takeover, passing all 4 hard scenario tests (post-approval user preemption, focus loss during drag, stale callback after page generation change, and immediate document grant revocation on close).
-     - Electron core track also shipped referentially stable `MessageResponse` props (`linkSafety`, `useCallback(urlTransform)`, `useMemo(normalizeMessageSingleDollarMath)`) and `streamingFrameCoalescer` (3/3 unit tests).
+     - Electron core track also shipped:
+       - Settled historical turn offscreen virtualization (`turnVisibility.ts` + `Messages.tsx` `content-visibility: auto`, preserving Cmd+F & scroll anchoring with zero line growth in `Messages.tsx`);
+       - Pruned 55 dead blocks from `workbench.css` (`5,945 -> 5,603` lines, **-342 lines**) and lowered the blocking `workbenchCssLines` baseline to `5603`;
+       - Added `renderer-design-system-isolation` to `schemas/architecture-manifest.json` blocking production imports from `design-system/`;
+       - Referentially stable `MessageResponse` props (`linkSafety`, `useCallback(urlTransform)`, `useMemo(normalizeMessageSingleDollarMath)`) and `streamingFrameCoalescer` (3/3 unit tests).
 
 ---
 

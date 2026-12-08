@@ -36,7 +36,10 @@ def check(root=ROOT, manifest=None):
             for path in root.glob(pattern):
                 if not path.is_file():
                     continue
-                if str(path.relative_to(root)) in rule.get("excludedPaths", []):
+                rel_path = str(path.relative_to(root))
+                if rel_path in rule.get("excludedPaths", []) or any(
+                    rel_path.startswith(prefix) for prefix in rule.get("excludedPrefixes", [])
+                ):
                     continue
                 for line_number, line in enumerate(
                     path.read_text(errors="replace").splitlines(), 1

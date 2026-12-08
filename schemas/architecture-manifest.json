@@ -78,6 +78,15 @@
         "node:"
       ],
       "reason": "NSH feature packages stay physically isolated from shell wiring, transports, and legacy Electron modules."
+    },
+    {
+      "id": "renderer-design-system-isolation",
+      "owner": "clients/gui/renderer",
+      "appliesTo": ["clients/gui/renderer/src/**/*.ts", "clients/gui/renderer/src/**/*.tsx"],
+      "excludedPaths": [],
+      "excludedPrefixes": ["clients/gui/renderer/src/design-system/"],
+      "forbiddenImportSubstrings": ["design-system/"],
+      "reason": "Internal design-system preview stays dev-only and must never be imported by production Electron/Web renderer modules."
     }
   ]
 }

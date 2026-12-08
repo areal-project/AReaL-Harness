@@ -41,7 +41,8 @@
 
 - **渲染热点定位与 Stage 1 修复**：`clients/gui/renderer/src/Messages.tsx` 虽已使用 `MemoTurn` 包裹各 Turn，但此前 `conversationTurns.ts` 的 `turnContextStamp` 将整条 `localThread` 头部（含每次流式分片均递增的 `updatedAt`、`preview`、`activity` 及 `desktop.promptPrediction`）序列化进缓存键，导致每个流式 token 都击穿所有历史 Turn 的 `MemoTurn`。Stage 1 已剥离上述非渲染易变字段并补充回归单测；后续阶段继续推进视口虚拟化与 `Streamdown` 块级隔离。
 - **产品减法首步（Bots / Trajectory 解耦）**：已移除 `App.tsx` 启动时的 eager `preloadBotsWorkspace()`（仅在用户打开 Bots 时按需加载），并新增独立子界面路由 `StandaloneSurface`（`?surface=bots`、`?surface=trajectory&projectId=...&threadId=...`，默认启动路径懒加载零开销），为后续把低频管理/审计面彻底独立为外部网页入口铺平道路。
-- **样式冻结门禁**：已在 `clients/gui/scripts/gui-health.mjs` 与 `clients/gui/health-baseline.json` 新增**阻断级指标 `workbenchCssLines`**（基线 `5945`，方向 `down`，不纳入 advisory `scaleMetrics`），强制 `renderer/src/workbench.css` 只删不增，并配套 `gui-health.test.mjs` 单测防回归。
+- **样式冻结与首轮实删**：已在 `clients/gui/scripts/gui-health.mjs` 与 `clients/gui/health-baseline.json` 建立**阻断级指标 `workbenchCssLines`**（初始基线 `5945`，方向 `down`，不纳入 advisory `scaleMetrics`）；Stage 2 实删 55 组零引用遗留 CSS 块，将 `workbench.css` 从 **`5,945` 行压降至 `5,603` 行（-342 行 / -5.8%）**并同步下调阻断基线至 `5603`，严防回弹。
+- **超长会话离屏跳过与 `design-system` 隔离**：在 `Messages.tsx` + `turnVisibility.ts` 中为已完结的历史 Turn 启用 Chromium 原生 `[content-visibility:auto] [contain-intrinsic-size:auto_240px]`（跳过离屏布局/绘制同时保留 Cmd+F 与滚动锚点）；在 `schemas/architecture-manifest.json` 新增 `renderer-design-system-isolation` 阻断规则，确保内部预览站 `renderer/src/design-system/` 永不渗入生产渲染包。
 
 ---
 
@@ -102,7 +103,11 @@
      - 自动化已证明：新增纯 Rust `ShellState`（`shell.snapshot` / `shell.delta`、旧代际拒绝、跳号检测）与零克隆原地 `apply_conversation_patch_in_place` 快路径；1,500 Turn 会话单步流式合并 p95 从 **3,882 µs 降至 3 µs（~1,294x 加速）**；零 OS/I/O 依赖，具备直接回接独立移动 NSH 客户端条件。
   3. **浏览器形态 B 票（`@areal/browser-automation` `ModeBBrowserControlPlane` 4/4 全绿）**：
      - 自动化已证明：新增控制面状态机，将工具控制权（租约、`prepare`/`execute`、`pageGeneration` + `controlEpoch` 围栏、文档授权）与呈现/人工接管层解耦，并通过四条硬场景单测（批准后用户抢占、拖动中失焦自动释放、页面换代旧回调拒绝、关闭后文档授权立即撤销）。
-     - Electron 核心体验线同步完成 `MessageResponse` 引用稳定性优化（固定 `linkSafety` / `useCallback(urlTransform)` / `useMemo(normalizeMessageSingleDollarMath)`）及 `streamingFrameCoalescer` 帧合批原语（3/3 单测）。
+     - Electron 核心体验线同步完成：
+       - 历史 Turn 离屏跳过渲染（`turnVisibility.ts` + `Messages.tsx` `content-visibility: auto`，保留 Cmd+F 与滚动锚点，`Messages.tsx` 保持零行数增长）；
+       - `workbench.css` 实删 55 组死规则（`5,945 -> 5,603` 行，**-342 行**）并下调 `workbenchCssLines` 阻断基线至 `5603`；
+       - `schemas/architecture-manifest.json` 新增 `renderer-design-system-isolation` 阻断生产代码导入 `design-system/` 内部预览站；
+       - `MessageResponse` 引用稳定性优化（固定 `linkSafety` / `useCallback(urlTransform)` / `useMemo(normalizeMessageSingleDollarMath)`）及 `streamingFrameCoalescer` 帧合批原语（3/3 单测）。
 
 ---
 

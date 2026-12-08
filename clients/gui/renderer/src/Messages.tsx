@@ -104,8 +104,8 @@ import { toast } from "./components/ui/toast.js";
 import { Popover, PopoverContent } from "./components/ui/popover.js";
 import { MessageResponse } from "./components/ai-elements/message.js";
 import type { DiagramSelection } from "./components/ai-elements/diagram-reader.js";
-
 import { mediaOwner, SentAttachment } from "./MessageAttachment.js";
+import { settledTurnClassName } from "./turnVisibility.js";
 import {
   WorkspaceFileCard,
   WorkspaceImage,
@@ -1422,10 +1422,10 @@ export function Messages({
                   );
                   return (
                     <section
-                      key={JSON.stringify([owner, turn.id])}
                       data-turn-id={turn.id}
                       data-turn-status={turn.status}
                       data-latest-turn={turn.id === latestTurnId}
+                      className={settledTurnClassName(turn, latestTurnId, !!pendingInput)}
                     >
                       {stopAccepted && (
                         <TimelineNotice role="status">
