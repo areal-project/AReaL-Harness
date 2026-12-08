@@ -27,7 +27,7 @@ import { TurnHookStats } from "../TurnHookStats.js";
 import { TurnActivity } from "../TurnExecution.js";
 import { Fragment, memo, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
-import { settledTurnClassName } from "../turnVisibility.js";
+import { settledTurnClassName, settledTurnStyle } from "../turnVisibility.js";
 import { ScheduledTaskCards } from "../ScheduledTasks.js";
 import { TurnFileSummary } from "../TurnFileSummary.js";
 import type { Data } from "../services.js";
@@ -130,6 +130,8 @@ export function renderTranscriptTurn(
     turnIndex,
     totalTurns,
     anchorTurnIndex,
+    forceEager,
+    measuredHeight,
   }: TurnLocation,
 ) {
   const {
@@ -322,16 +324,19 @@ export function renderTranscriptTurn(
     </TimelineNotice>
   );
   const chunkStamp = `${context.owner}|${turn.id}|${dark ? 1 : 0}|${context.editable ?? ""}|${context.creationAnchor ?? ""}|${view.inlineContinueRetryId ?? ""}|${view.finalMessage?.id ?? ""}|${view.initialUser?.id ?? ""}|${localThread.worktreeEvents?.length ?? 0}|${localThread.worktree?.directory ?? ""}:${localThread.worktree?.branch ?? ""}|${turn.continuedFromTurnId ?? ""}|${turn.goal?.origin ?? ""}|${turn.goal?.goalId ?? ""}`;
+  const settledClassName = settledTurnClassName(turn, latestTurnId, !!pendingInput, {
+    turnIndex,
+    totalTurns,
+    anchorTurnIndex,
+    forceEager,
+  });
   return (
     <section
       data-turn-id={turn.id}
       data-turn-status={turn.status}
       data-latest-turn={turn.id === latestTurnId}
-      className={settledTurnClassName(turn, latestTurnId, !!pendingInput, {
-        turnIndex,
-        totalTurns,
-        anchorTurnIndex,
-      })}
+      className={settledClassName}
+      style={settledTurnStyle(settledClassName, measuredHeight)}
     >
       {stopAccepted && (
         <TimelineNotice role="status">

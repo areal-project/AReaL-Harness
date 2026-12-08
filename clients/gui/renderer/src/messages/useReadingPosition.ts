@@ -96,6 +96,12 @@ export function useReadingPosition(
   const releaseResponseSpace = () => {
     reservation.current = undefined;
     if (responseSpace.current) responseSpace.current.style.height = "0px";
+    if (readingViewport.current && container.current) {
+      readingViewport.current = {
+        ...readingViewport.current,
+        scrollHeight: container.current.scrollHeight,
+      };
+    }
   };
   const clearDisclosure = () => {
     if (reading.current.kind !== "holding" || !reading.current.disclosure) return;
@@ -164,6 +170,15 @@ export function useReadingPosition(
       )
     )
       return;
+    // holding 态下若分页插入、驱逐或懒加载正文改变了 scrollHeight 且 layout() 尚未对账，
+    // 保留变动前的锚点，避免同帧 scroll 事件用错位 DOM 覆盖原锚点导致漏补偿跳动。
+    if (
+      viewport &&
+      reading.current.kind === "holding" &&
+      !!reading.current.anchor &&
+      Math.abs(element.scrollHeight - viewport.scrollHeight) > 0.5
+    )
+      return;
     const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
     // Scrollbar, keyboard and turn navigation can leave the tail without a
     // wheel event. Release only on departure, not on layout-driven growth.
@@ -172,13 +187,15 @@ export function useReadingPosition(
     if (departed) releaseResponseSpace();
     // Releasing space can clamp this same navigation frame to the new tail.
     // Preserve its departure intent instead of immediately resuming following.
+    // 从 holding 向下滚动时仅在真正贴底（remaining <= 2）才恢复 following，避免距底 120px 时触发吸底瞬移；
+    // 120px 阈值仅用于保持已在 following 态的迟滞与“回到底部”按钮显隐。
+    const remainingAfterRelease = element.scrollHeight - element.scrollTop - element.clientHeight;
     const following =
       !(reading.current.kind === "holding" && reading.current.disclosure) &&
       !departed &&
       ((reading.current.kind === "following" && reading.current.target?.kind === "turnStart") ||
-        (element.scrollHeight - element.scrollTop - element.clientHeight < 120 &&
-          (reading.current.kind === "following" ||
-            (!!previous && element.scrollTop > previous.top + 1))));
+        (reading.current.kind === "following" && remainingAfterRelease < 120) ||
+        (remainingAfterRelease <= 2 && !!previous && element.scrollTop > previous.top + 1));
     if (following && reading.current.kind !== "following")
       reading.current = changeReadingIntent(reading.current, { kind: "following" });
     if (!following && reading.current.kind === "following")

@@ -3,6 +3,7 @@ import {
   isSettledHistoricalTurn,
   SETTLED_HISTORICAL_TURN_CLASS,
   settledTurnClassName,
+  settledTurnStyle,
 } from "./turnVisibility.ts";
 
 describe("turnVisibility offscreen rendering optimization", () => {
@@ -65,5 +66,22 @@ describe("turnVisibility offscreen rendering optimization", () => {
         anchorTurnIndex: 20,
       }),
     ).toBe(SETTLED_HISTORICAL_TURN_CLASS);
+  });
+
+  test("keeps newly loaded paginated turns eager and preserves measured height when virtualized", () => {
+    expect(
+      settledTurnClassName({ id: "turn-0", status: "completed" }, "turn-49", false, {
+        turnIndex: 0,
+        totalTurns: 50,
+        forceEager: true,
+      }),
+    ).toBeUndefined();
+
+    expect(settledTurnStyle(SETTLED_HISTORICAL_TURN_CLASS, 1096.4)).toEqual({
+      containIntrinsicBlockSize: "auto 1096px",
+    });
+    expect(settledTurnStyle(undefined, 1096)).toBeUndefined();
+    expect(settledTurnStyle(SETTLED_HISTORICAL_TURN_CLASS, 0)).toBeUndefined();
+    expect(settledTurnStyle(SETTLED_HISTORICAL_TURN_CLASS, undefined)).toBeUndefined();
   });
 });

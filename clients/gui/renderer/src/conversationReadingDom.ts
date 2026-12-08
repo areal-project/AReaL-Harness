@@ -125,14 +125,18 @@ export function restoreReadingAnchor(element: HTMLElement, anchor: ReadingAnchor
   const item = [...(turn?.querySelectorAll<HTMLElement>("[data-side-item-id]") ?? [])].find(
     (item) => item.dataset.sideItemId === anchor.itemId,
   );
-  if (item?.querySelector("[data-reading-pending]")) return "pending";
+  // 仅当锚点指向具体 Markdown 段落（blockIndex !== null）时等待惰性 Markdown 拆段完成；
+  // 若锚点指向消息容器本身（blockIndex === null），容器位置已可确定，必须立刻补偿前置插页或高度变化。
+  if (anchor.blockIndex !== null && item?.querySelector("[data-reading-pending]")) return "pending";
   const block =
     item && (anchor.blockIndex === null ? item : readingBlocks(item)[anchor.blockIndex]);
   if (!block) return false;
   const box = block.getBoundingClientRect();
   if (box.height <= 0 || element.clientHeight <= 0) return false;
   const offset = Math.max(1 - box.height, anchor.offset);
-  element.scrollTop += box.top - element.getBoundingClientRect().top - offset;
+  const delta = box.top - element.getBoundingClientRect().top - offset;
+  // 忽略 <=0.5px 的亚像素误差，避免无实际位移时反复写 scrollTop 打断触控板惯性滚动或造成 ±1px 取整抖动。
+  if (Math.abs(delta) > 0.5) element.scrollTop += delta;
   return (
     Math.abs(block.getBoundingClientRect().top - element.getBoundingClientRect().top - offset) <= 1
   );

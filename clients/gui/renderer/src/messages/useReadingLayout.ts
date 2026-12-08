@@ -23,6 +23,7 @@ export function useReadingLayout(
   localThread: Data,
   history: ReturnType<typeof useConversationHistory>,
   position: ReadingPosition,
+  onLayout?: () => void,
 ) {
   const {
     container,
@@ -43,6 +44,8 @@ export function useReadingLayout(
   } = position;
   const layoutReading = useRef<() => void>(() => {});
   const layoutAfterCommit = useRef<() => void>(() => {});
+  const onLayoutRef = useRef(onLayout);
+  onLayoutRef.current = onLayout;
   const latestTurnId = thread.turns?.at(-1)?.id;
   const latestUserId = thread.turns
     ?.at(-1)
@@ -224,6 +227,7 @@ export function useReadingLayout(
       );
       // 布局对账只负责维持既有阅读锚点，避免 content-visibility:auto 未展开前的占位高度反过来覆盖已恢复的锚点。
       rememberReading({ preserveAnchor: true });
+      onLayoutRef.current?.();
       contentChanges.takeRecords();
       reconciledState = reading.current;
     };
@@ -231,7 +235,31 @@ export function useReadingLayout(
     layoutReading.current = layout;
     layoutAfterCommit.current = () => {
       // 当前提交的 DOM 变动尚未送达观察器，绘制前同步取出。
-      if (reconciledState !== reading.current || contentChanges.takeRecords().length) layout();
+      const hasDomChanges = contentChanges.takeRecords().length > 0;
+      const state = reading.current;
+      const prevViewport = readingViewport.current;
+      const viewportStable =
+        !!prevViewport &&
+        !reservation.current &&
+        element.clientWidth === prevViewport.width &&
+        element.clientHeight === prevViewport.height &&
+        element.scrollHeight === prevViewport.scrollHeight;
+      // 仅由用户滚动更新了 holding 锚点、且 DOM 与视口尺寸均未变化时，跳过重复 restoreReadingAnchor，
+      // 避免无关重渲染（如“回到底部”按钮显隐）在触控板惯性滚动中抢写 scrollTop。
+      if (
+        !hasDomChanges &&
+        viewportStable &&
+        state.kind === "holding" &&
+        !state.disclosure &&
+        reconciledState?.kind === "holding" &&
+        !reconciledState.disclosure &&
+        reconciledState.owner === state.owner &&
+        reconciledState.generation === state.generation
+      ) {
+        reconciledState = state;
+        return;
+      }
+      if (reconciledState !== state || hasDomChanges) layout();
     };
     const hasPendingReading = () =>
       reading.current.kind === "restoring" ||
@@ -261,7 +289,10 @@ export function useReadingLayout(
         if (element.scrollTop <= 0 && hasPendingReading()) {
           readHere();
         } else if (reading.current.kind !== "holding") {
-          reading.current = changeReadingIntent(reading.current, { kind: "holding" });
+          reading.current = changeReadingIntent(reading.current, {
+            kind: "holding",
+            anchor: readingDom.readingAnchor(element),
+          });
         }
         return;
       }
@@ -289,8 +320,11 @@ export function useReadingLayout(
       }
       cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
       if (reading.current.kind !== "holding") {
-        // 滚轮先于浏览器修改 scrollTop 触发：此处只切换为 holding，不提前锁死旧锚点，由随后的 onScroll 记录真实位置。
-        reading.current = changeReadingIntent(reading.current, { kind: "holding" });
+        // 首次向上滚动离开 following 时立刻锁定当前可见锚点，避免首笔分页或懒加载落地早于首帧 onScroll 时漏补偿。
+        reading.current = changeReadingIntent(reading.current, {
+          kind: "holding",
+          anchor: readingDom.readingAnchor(element),
+        });
       }
       if (reservation.current) {
         const top = element.scrollTop;

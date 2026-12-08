@@ -1,5 +1,10 @@
 import { expect, test } from "vite-plus/test";
-import { firstTurnBelow, lastTurnAbove, readingAnchor } from "./conversationReadingDom.js";
+import {
+  firstTurnBelow,
+  lastTurnAbove,
+  readingAnchor,
+  restoreReadingAnchor,
+} from "./conversationReadingDom.js";
 
 const turns = (...ranges: [number, number][]) =>
   ranges.map(
@@ -54,4 +59,70 @@ test("readingAnchor anchors to the item container instead of a pending markdown 
     blockIndex: null,
     offset: -640,
   });
+});
+
+test("restoreReadingAnchor compensates container anchors while markdown is pending and skips subpixel writes", () => {
+  let scrollTop = 400;
+  let writes = 0;
+  const pendingMarkdown = {};
+  const item = {
+    dataset: { sideItemId: "answer-1" },
+    querySelector: (selector: string) =>
+      selector === "[data-reading-pending]" ? pendingMarkdown : null,
+    getBoundingClientRect: () => ({
+      top: 1500 - scrollTop,
+      bottom: 2200 - scrollTop,
+      height: 700,
+    }),
+  };
+  const turn = {
+    dataset: { turnId: "t1" },
+    querySelectorAll: () => [item],
+  };
+  const container = {
+    clientHeight: 800,
+    get scrollTop() {
+      return scrollTop;
+    },
+    set scrollTop(value: number) {
+      writes++;
+      scrollTop = value;
+    },
+    getBoundingClientRect: () => ({ top: 0, bottom: 800, height: 800 }),
+    querySelectorAll: () => [turn],
+  } as unknown as HTMLElement;
+
+  // blockIndex !== null 仍需等待惰性 Markdown 拆段。
+  expect(
+    restoreReadingAnchor(container, {
+      turnId: "t1",
+      itemId: "answer-1",
+      blockIndex: 2,
+      offset: 100,
+    }),
+  ).toBe("pending");
+  expect(writes).toBe(0);
+
+  // blockIndex === null 指向消息容器本身，即使 Markdown 仍在加载也必须立刻补偿前置插页位移。
+  expect(
+    restoreReadingAnchor(container, {
+      turnId: "t1",
+      itemId: "answer-1",
+      blockIndex: null,
+      offset: 100,
+    }),
+  ).toBe(true);
+  expect(scrollTop).toBe(1400);
+  expect(writes).toBe(1);
+
+  // 误差在 0.5px 内不再触发无意义 scrollTop 写入。
+  expect(
+    restoreReadingAnchor(container, {
+      turnId: "t1",
+      itemId: "answer-1",
+      blockIndex: null,
+      offset: 100.3,
+    }),
+  ).toBe(true);
+  expect(writes).toBe(1);
 });

@@ -25,7 +25,7 @@ import {
   useLiveFunctions,
   withHistoryTopology,
 } from "./conversationTurns.js";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { TimelineBottomButton } from "./TimelineBottomButton.js";
 import { Button } from "./components/ui/button.js";
 import { Popover, PopoverContent } from "./components/ui/popover.js";
@@ -212,7 +212,58 @@ export function Messages({
     history,
     position,
   );
-  useReadingLayout(owner, embedded, reserveResponseSpace, thread, localThread, history, position);
+  const visibilityOwner = useRef<string | undefined>(undefined);
+  const restoreAnchorTurnId = useRef<string | undefined>(undefined);
+  const measuredTurnHeights = useRef(new Map<string, number>());
+  const measuredTurnWidth = useRef<number | undefined>(undefined);
+  const previousTurnIds = useRef(new Set<string>());
+  const recentLoadedTurnIds = useRef<string[]>([]);
+  if (visibilityOwner.current !== owner) {
+    visibilityOwner.current = owner;
+    // 锚点邻域仅固定于本次进入/恢复会话时的初始锚点，不随滚动实时追逐，避免反复剥离/重挂
+    // content-visibility:auto 擦除 Chromium 记忆高度导致离屏轮次批量坍缩回 240px。
+    const rememberedView = readingViews.get(owner);
+    restoreAnchorTurnId.current =
+      rememberedView?.following === false ? rememberedView.anchor?.turnId : undefined;
+    measuredTurnHeights.current.clear();
+    measuredTurnWidth.current = undefined;
+    previousTurnIds.current.clear();
+    recentLoadedTurnIds.current = [];
+  }
+  const measureEagerTurnHeights = () => {
+    const element = container.current;
+    if (embedded || !element) return;
+    const width = element.clientWidth;
+    if (
+      width > 0 &&
+      measuredTurnWidth.current !== undefined &&
+      measuredTurnWidth.current !== width
+    ) {
+      measuredTurnHeights.current.clear();
+    }
+    if (width > 0) measuredTurnWidth.current = width;
+    for (const section of element.querySelectorAll<HTMLElement>(
+      ":scope > .message-column > section[data-turn-id]",
+    )) {
+      const turnId = section.dataset.turnId;
+      if (!turnId || section.classList.contains("[content-visibility:auto]")) continue;
+      const height = Math.round(section.getBoundingClientRect().height);
+      if (height > 0) measuredTurnHeights.current.set(turnId, height);
+    }
+  };
+  useReadingLayout(
+    owner,
+    embedded,
+    reserveResponseSpace,
+    thread,
+    localThread,
+    history,
+    position,
+    measureEagerTurnHeights,
+  );
+  useLayoutEffect(() => {
+    measureEagerTurnHeights();
+  });
   const live = useLiveFunctions({
     loadOlder,
     reloadGap,
@@ -404,9 +455,27 @@ export function Messages({
           )}
           {(() => {
             const turns = dataItems(thread.turns);
-            const rememberedView = readingViews.get(owner);
-            const anchorTurnId =
-              rememberedView?.following === false ? rememberedView.anchor?.turnId : undefined;
+            if (turns.length > 0) {
+              if (previousTurnIds.current.size === 0) {
+                for (const item of turns) previousTurnIds.current.add(item.id);
+              } else {
+                const added: string[] = [];
+                for (const item of turns) {
+                  if (!previousTurnIds.current.has(item.id)) added.push(item.id);
+                }
+                previousTurnIds.current = new Set(turns.map((item: Data) => item.id));
+                // 仅对分页补读/缺口回读的小批量新增轮次（<=12）临时同步排版，避免新插入页先按 240px 占位再二次展开。
+                if (added.length > 0 && added.length <= 12) {
+                  const next = recentLoadedTurnIds.current.filter((id) => !added.includes(id));
+                  next.push(...added);
+                  recentLoadedTurnIds.current = next.slice(-TAIL_EAGER_TURNS);
+                }
+              }
+            } else {
+              previousTurnIds.current.clear();
+            }
+            const recentLoadedSet = new Set(recentLoadedTurnIds.current);
+            const anchorTurnId = restoreAnchorTurnId.current;
             const anchorTurnIndex = anchorTurnId
               ? turns.findIndex((item: Data) => item.id === anchorTurnId)
               : -1;
@@ -427,15 +496,20 @@ export function Messages({
               const currentIssue = prefixIssue[turnIndex];
               const inspectTurn =
                 earlierIssue || (turn.status === "inProgress" ? "" : currentIssue);
+              const forceEager = recentLoadedSet.has(turn.id);
               const eagerVisibility =
+                forceEager ||
                 turnIndex >= turns.length - TAIL_EAGER_TURNS ||
                 (anchorTurnIndex >= 0 &&
                   Math.abs(turnIndex - anchorTurnIndex) <= ANCHOR_EAGER_RADIUS);
+              const measuredHeight = eagerVisibility
+                ? undefined
+                : measuredTurnHeights.current.get(turn.id);
               return (
                 <MemoTurn
                   key={JSON.stringify([owner, turn.id])}
                   turn={turn}
-                  stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, forkError?.turnId === turn.id && forkError?.message])}`} // raw-error-ok: 渲染缓存键
+                  stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message])}`} // raw-error-ok: 渲染缓存键
                   render={() =>
                     renderTranscriptTurn(turnContext, {
                       turn,
@@ -446,6 +520,8 @@ export function Messages({
                       turnIndex,
                       totalTurns: turns.length,
                       anchorTurnIndex,
+                      forceEager,
+                      measuredHeight,
                     })
                   }
                 />

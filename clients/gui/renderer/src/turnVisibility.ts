@@ -19,6 +19,8 @@ export type TurnVisibilityWindow = {
   turnIndex?: number;
   totalTurns?: number;
   anchorTurnIndex?: number;
+  /** 分页补读或缺口回读刚插入的邻近轮次：首帧同步排版，避免 240px 占位再二次展开。 */
+  forceEager?: boolean;
 };
 
 export function isSettledHistoricalTurn(params: {
@@ -29,8 +31,10 @@ export function isSettledHistoricalTurn(params: {
   turnIndex?: number;
   totalTurns?: number;
   anchorTurnIndex?: number;
+  forceEager?: boolean;
 }): boolean {
   if (
+    params.forceEager ||
     params.turnId === params.latestTurnId ||
     params.status === "inProgress" ||
     params.pendingInput
@@ -69,7 +73,27 @@ export function settledTurnClassName(
     turnIndex: window?.turnIndex,
     totalTurns: window?.totalTurns,
     anchorTurnIndex: window?.anchorTurnIndex,
+    forceEager: window?.forceEager,
   })
     ? SETTLED_HISTORICAL_TURN_CLASS
     : undefined;
+}
+
+/**
+ * 轮次由同步排版转入离屏虚拟化或驱逐后重载时，把最近实测高度写入 `contain-intrinsic-block-size: auto <h>px`，
+ * 避免 Chromium 缺少记忆尺寸而瞬间坍缩回 240px 默认占位导致高度跳变。
+ */
+export function settledTurnStyle(
+  settledClassName: string | undefined,
+  measuredHeight: number | undefined,
+): { containIntrinsicBlockSize: string } | undefined {
+  if (
+    !settledClassName ||
+    typeof measuredHeight !== "number" ||
+    !Number.isFinite(measuredHeight) ||
+    measuredHeight <= 0
+  ) {
+    return undefined;
+  }
+  return { containIntrinsicBlockSize: `auto ${Math.round(measuredHeight)}px` };
 }

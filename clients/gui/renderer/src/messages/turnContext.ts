@@ -60,4 +60,6 @@ export type TurnLocation = {
   turnIndex?: number;
   totalTurns?: number;
   anchorTurnIndex?: number;
+  forceEager?: boolean;
+  measuredHeight?: number;
 };

@@ -200,3 +200,218 @@ test("opening a multi-turn session does not suffer post-paint content-visibility
     `near-tail historical turn painted at collapsed intrinsic placeholder height: ${JSON.stringify(heights)}`,
   );
 });
+
+test("slow downward scroll across the 120px bottom threshold does not snap scrollTop to the tail", async (t) => {
+  const fixture = await createReadingFixture();
+  t.after(() => fixture.close());
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.AREAL_GUI_TEST_BROWSER
+      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
+      : { channel: "chrome" }),
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  await page.goto(fixture.url);
+  await page.getByText("Live output.", { exact: true }).waitFor();
+  const messages = page.locator(".messages");
+  await page.waitForFunction(() => {
+    const reader = document.querySelector(".messages");
+    return (
+      reader.scrollTop > 0 && reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
+    );
+  });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+
+  await page.mouse.move(550, 400);
+  // 向上离开尾部约 300px，进入 holding 态。
+  for (let i = 0; i < 12; i++) {
+    await page.mouse.wheel(0, -25);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(150);
+
+  // 拦截向下慢滑跨过 120px 阈值期间的所有程序化 scrollTop 写入。
+  await messages.evaluate((reader) => {
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    window.__bottomSnapWrites = [];
+    Object.defineProperty(reader, "scrollTop", {
+      configurable: true,
+      get: () => desc.get.call(reader),
+      set: (value) => {
+        const before = desc.get.call(reader);
+        const remBefore = reader.scrollHeight - before - reader.clientHeight;
+        desc.set.call(reader, value);
+        const after = desc.get.call(reader);
+        if (Math.abs(after - before) > 1) {
+          window.__bottomSnapWrites.push({
+            before: Math.round(before),
+            after: Math.round(after),
+            delta: Math.round(after - before),
+            remBefore: Math.round(remBefore),
+          });
+        }
+      },
+    });
+  });
+
+  for (let i = 0; i < 22; i++) {
+    await page.mouse.wheel(0, 18);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(150);
+  const writes = await messages.evaluate((reader) => {
+    delete reader.scrollTop;
+    return window.__bottomSnapWrites;
+  });
+  assert.deepEqual(
+    writes,
+    [],
+    `unexpected programmatic scrollTop snap while scrolling down across 120px threshold: ${JSON.stringify(writes)}`,
+  );
+  // 真正滚到底部后，自动恢复 latest 跟随。
+  await page.waitForFunction(
+    () =>
+      JSON.parse(sessionStorage.getItem("areal-gui:reading-views:v1"))?.views[0].position.kind ===
+      "latest",
+  );
+});
+
+test("continuous up/down scroll across paginated history and eviction keeps visual continuity without 240px collapse", async (t) => {
+  const fixture = await createReadingFixture({ pageCount: 25 });
+  t.after(() => fixture.close());
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.AREAL_GUI_TEST_BROWSER
+      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
+      : { channel: "chrome" }),
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  await page.goto(fixture.url);
+  await page.getByText("Live output.", { exact: true }).waitFor();
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+  });
+
+  await page.evaluate(() => {
+    const el = document.querySelector(".messages");
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    window.__scrollAudit = { jumps: [], collapses: [], progDelta: 0 };
+    Object.defineProperty(el, "scrollTop", {
+      configurable: true,
+      get: () => desc.get.call(el),
+      set: (value) => {
+        const before = desc.get.call(el);
+        desc.set.call(el, value);
+        const after = desc.get.call(el);
+        window.__scrollAudit.progDelta += after - before;
+      },
+    });
+    const pickCenter = () => {
+      const box = el.getBoundingClientRect();
+      const mid = box.top + box.height * 0.5;
+      let best = null;
+      let bestDist = Infinity;
+      for (const node of el.querySelectorAll("[data-side-item-id]")) {
+        const r = node.getBoundingClientRect();
+        if (r.height <= 0 || r.bottom <= box.top + 8 || r.top >= box.bottom - 8) continue;
+        const dist = Math.abs((r.top + r.bottom) / 2 - mid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = node;
+        }
+      }
+      return best;
+    };
+    let tracked = pickCenter();
+    let prevTop = tracked
+      ? tracked.getBoundingClientRect().top - el.getBoundingClientRect().top
+      : null;
+    let prevScrollTop = el.scrollTop;
+    let prevHeights = new Map(
+      [...el.querySelectorAll("section[data-turn-id]")].map((s) => [
+        s.dataset.turnId,
+        Math.round(s.getBoundingClientRect().height),
+      ]),
+    );
+    let active = true;
+    window.__stopScrollAudit = () => {
+      active = false;
+      delete el.scrollTop;
+      return window.__scrollAudit;
+    };
+    const tick = () => {
+      if (!active) return;
+      const box = el.getBoundingClientRect();
+      const curScrollTop = el.scrollTop;
+      const dScrollTop = curScrollTop - prevScrollTop;
+      const progDelta = window.__scrollAudit.progDelta;
+      window.__scrollAudit.progDelta = 0;
+
+      if (tracked && tracked.isConnected) {
+        const r = tracked.getBoundingClientRect();
+        if (r.height > 0 && prevTop !== null) {
+          const actualVisDy = r.top - box.top - prevTop;
+          const docShift = actualVisDy + dScrollTop;
+          const netVisJump = docShift - progDelta;
+          if (Math.abs(netVisJump) > 4) {
+            window.__scrollAudit.jumps.push({
+              id: tracked.dataset.sideItemId,
+              netVisJump: Math.round(netVisJump),
+              docShift: Math.round(docShift),
+              progDelta: Math.round(progDelta),
+            });
+          }
+        }
+      }
+
+      const nextHeights = new Map();
+      for (const s of el.querySelectorAll("section[data-turn-id]")) {
+        const id = s.dataset.turnId;
+        const h = Math.round(s.getBoundingClientRect().height);
+        nextHeights.set(id, h);
+        const old = prevHeights.get(id);
+        if (old !== undefined && old > 500 && h <= 260) {
+          window.__scrollAudit.collapses.push({ id, from: old, to: h });
+        }
+      }
+      prevHeights = nextHeights;
+      tracked = pickCenter();
+      prevTop = tracked ? tracked.getBoundingClientRect().top - box.top : null;
+      prevScrollTop = curScrollTop;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+
+  const box = await page.locator(".messages").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // 连续上滑跨越分页与 16 页驱逐窗口，再连续下滑回到底部。
+  for (let i = 0; i < 85; i++) {
+    await page.mouse.wheel(0, -260);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(200);
+  for (let i = 0; i < 100; i++) {
+    await page.mouse.wheel(0, 260);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(200);
+
+  const audit = await page.evaluate(() => window.__stopScrollAudit());
+  assert.deepEqual(
+    audit.collapses,
+    [],
+    `measured turns collapsed back to 240px placeholder during scroll: ${JSON.stringify(audit.collapses)}`,
+  );
+  assert.deepEqual(
+    audit.jumps,
+    [],
+    `unexpected visible jumps during paginated up/down scroll: ${JSON.stringify(audit.jumps)}`,
+  );
+});
