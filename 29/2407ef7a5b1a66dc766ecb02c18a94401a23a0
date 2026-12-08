@@ -1,0 +1,80 @@
+clients/gui/renderer/src/task-center/ChannelQuestionForm.tsx
+  s_956f24f634169e::t_55c77ed5f13123 2-13,16-50,52-119,121-161,163-275
+  s_956f24f634169e::t_d4ac912f134d75 51,120,162
+  s_956f24f634169e::t_487072434d8c6e 1,14-15
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_956f24f634169e::t_55c77ed5f13123 2-4,9,11-30,32-44,46-76,79-335
+  s_956f24f634169e::t_d4ac912f134d75 31,45
+  s_956f24f634169e::t_941bb71b68aea4 77-78
+  s_956f24f634169e::t_d78ccfbaacb315 1,5-8,10
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_956f24f634169e::t_55c77ed5f13123 1-10,14-271
+  s_956f24f634169e::t_4b707785453d20 11-13
+clients/gui/renderer/src/task-center/RunParticipants.tsx
+  s_956f24f634169e::t_55c77ed5f13123 2,6-12,14-19,21-155
+  s_956f24f634169e::t_d4ac912f134d75 13,20
+  s_956f24f634169e::t_6c5d904cde29ba 1,3-5
+clients/gui/renderer/src/task-center/useRunHistory.ts
+  s_956f24f634169e::t_d4ac912f134d75 20,138
+  s_956f24f634169e::t_55c77ed5f13123 2,4-19,21-137,139-228
+  s_956f24f634169e::t_ba86eb70e49092 1,3
+clients/gui/renderer/src/TaskCenter.tsx
+  s_956f24f634169e::t_941bb71b68aea4 87-90,411,418-421
+  s_956f24f634169e::t_55c77ed5f13123 1,3-4,9-11,13-23,26,28,44-57,61-76,78-81,94,97,99-102,104,108,110,140,160-161,374-376,378-383,387,395-397,413-417,422-441,443-447,449-451
+  s_956f24f634169e::t_d4ac912f134d75 5-6,32,83,86,109,319,372,394,402-409
+  s_956f24f634169e::t_019b4788435fb8 2,7,93,103,162-164,371,373,384-386,399-401,410
+clients/gui/renderer/src/task-center/catalogProjection.test.ts
+  s_956f24f634169e::t_941bb71b68aea4 1-74
+clients/gui/renderer/src/task-center/taskPresentation.test.ts
+  s_956f24f634169e::t_941bb71b68aea4 1-34
+clients/gui/renderer/src/task-center/useScheduleCreation.ts
+  s_956f24f634169e::t_d4ac912f134d75 13-173,185-256
+  s_956f24f634169e::t_941bb71b68aea4 174-184
+  s_956f24f634169e::t_e9c68aa4eae76f 1-12,257-269
+clients/gui/renderer/src/task-center/taskPresentation.ts
+  s_956f24f634169e::t_d4ac912f134d75 35
+  s_956f24f634169e::t_55c77ed5f13123 4-11,13-19,21-34,36-60
+  s_956f24f634169e::t_de7f2d733e933e 1-3,12,20
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_956f24f634169e::t_55c77ed5f13123 2-239
+  s_956f24f634169e::t_95b270d6f42162 1
+clients/gui/renderer/src/task-center/useNotificationFocus.ts
+  s_956f24f634169e::t_55c77ed5f13123 1,4-60
+  s_956f24f634169e::t_f447eff6b9b868 2-3
+clients/gui/renderer/src/task-center/useTaskDetails.ts
+  s_956f24f634169e::t_d4ac912f134d75 124,170
+  s_956f24f634169e::t_55c77ed5f13123 2,4-6,8-11,13-24,26-36,38-123,125-127,129-169,171-182,187-190,194-267,269-280,283-284
+  s_956f24f634169e::t_4ec9f959a1729a 1,3,7,12,25,37,128,183-186,191-193,268,281-282
+clients/gui/renderer/src/task-center/ScheduleCreationView.tsx
+  s_956f24f634169e::t_55c77ed5f13123 1-2,4,6-16,19-141
+  s_956f24f634169e::t_79a3454d12c14c 3,5,17-18
+clients/gui/renderer/src/task-center/types.ts
+  s_956f24f634169e::t_55c77ed5f13123 5-11,13-23,25,27-32
+  s_956f24f634169e::t_d4ac912f134d75 12,24,26
+  s_956f24f634169e::t_2a8e8118605dc1 1-4
+clients/gui/renderer/src/task-center/catalogProjection.ts
+  s_956f24f634169e::t_55c77ed5f13123 2-5,7-25,27-115
+  s_956f24f634169e::t_d4ac912f134d75 6,26
+  s_956f24f634169e::t_bc3deaca266691 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "292407ef7a5b1a66dc766ecb02c18a94401a23a0",
+  "prompts": {},
+  "sessions": {
+    "s_956f24f634169e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25408-d21a-77b1-b8c8-b77f7e48e5bf",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_55c77ed5f13123": 1,
+    "t_941bb71b68aea4": 1,
+    "t_d4ac912f134d75": 1
+  }
+}

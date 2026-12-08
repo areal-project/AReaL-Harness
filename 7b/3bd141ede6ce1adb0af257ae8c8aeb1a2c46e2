@@ -1,0 +1,84 @@
+clients/gui/packages/client/src/index.ts
+  h_6273be3493c652 39
+clients/gui/packages/client/src/read-state.ts
+  h_6273be3493c652 320-336,338-340,344,347-354,359-405,429-431,434-435,439,452-454
+clients/gui/packages/client/src/websocket.ts
+  h_6273be3493c652 50-58,314
+clients/gui/packages/ui/src/components/code-viewer/code-viewer.tsx
+  h_6273be3493c652 9,458,756-765,786-832,835
+clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.tsx
+  h_6273be3493c652 10,98,463-465,470-473,483-484,493,495-496,499,504-507,509,524-525,527,539-572,645-664,687,1089-1094,1096-1114,1116-1129,1132
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.test.tsx
+  h_6273be3493c652 3,67-81
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.tsx
+  h_6273be3493c652 1-10,34,60-81,83-99,179,187,193
+clients/gui/packages/ui/src/lib/conversation-content.ts
+  h_6273be3493c652 15-22,24-31,35-138,141-148,150-163,168-172,175-183,187-200,203-204,207-211,213-217,226-230
+clients/gui/packages/ui/src/lib/math-text.ts
+  h_6273be3493c652 97-98,103,105-106,114-115,124-125,132-133,144-145,148-149,153-155,158,164-167,171-174,185-188,196,199-204,211-225,227-229,235,243-250,257-280,283-285
+clients/gui/packages/workbench/client/history-projection.ts
+  h_6273be3493c652 54-56,74
+clients/gui/renderer/src/ReasoningGroup.tsx
+  h_6273be3493c652 2,8-12,14-52,54-105,107-113
+clients/gui/renderer/src/SentUserMessage.tsx
+  h_6273be3493c652 1,58-97,99-204,206-207,209-226
+clients/gui/renderer/src/TurnExecution.test.tsx
+  h_6273be3493c652 47
+clients/gui/renderer/src/TurnExecution.tsx
+  h_6273be3493c652 3,151-159,165-218,220-226,228-241,243-279,281-284,286-336
+clients/gui/renderer/src/TurnFileSummary.tsx
+  h_6273be3493c652 5,74-188,190,192-209,212-269,271-272,274-277,279,283-297
+clients/gui/renderer/src/components/ai-elements/message-code-block.tsx
+  h_6273be3493c652 48,81
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  h_6273be3493c652 57,614-617,627,638-644,654-655
+clients/gui/renderer/src/components/ai-elements/streaming-markdown-blocks.test.ts
+  h_6273be3493c652 1-72
+clients/gui/renderer/src/components/ai-elements/streaming-markdown-blocks.ts
+  h_6273be3493c652 1-91
+clients/gui/renderer/src/conversationPresentation.test.ts
+  h_6273be3493c652 1451-1499
+clients/gui/renderer/src/conversationPresentation.ts
+  h_6273be3493c652 390-392,395-423,426-429,433-436,694-710,712-745,968-998,1005-1017,1023-1025,1027,1031-1035,1040,1044,1046-1050,1052,1055-1067,1069-1078,1080,1090,1092,1095-1114,1118-1121,1127-1144,1163-1198,1292-1305
+clients/gui/renderer/src/conversationTurns.test.ts
+  h_6273be3493c652 826-867
+clients/gui/renderer/src/conversationTurns.ts
+  h_6273be3493c652 14-33,40,70-73,75,77-79,82,176-217,224,231,239-247
+clients/gui/renderer/src/desktop-session-cache.ts
+  h_6273be3493c652 40-78,80
+clients/gui/renderer/src/host-services-coalescing.test.ts
+  h_6273be3493c652 2-3,191-242
+clients/gui/renderer/src/host-services.ts
+  h_6273be3493c652 29,127-133,264-298,300-338,341,383-392,397,404,409-533,954-955,1770-1773
+clients/gui/renderer/src/host-snapshot.ts
+  h_6273be3493c652 181-190,263-431,437-523,525-526,531-532,534-535,581-582,587-594,755-784,786-789,791-804,806-811,839,945-946,1013-1017,1020-1072,1090
+clients/gui/renderer/src/lib/streamingFrameCoalescer.ts
+  h_6273be3493c652 1,57-58,135-140,145,147-149,154,158-178,184
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  h_6273be3493c652 13-14,28,38-121,204-246,315,335-376,421
+clients/gui/renderer/src/messages/renderTurnItem.tsx
+  h_6273be3493c652 28-29,137,164
+clients/gui/renderer/src/messages/turnContext.ts
+  h_6273be3493c652 27
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 169-173,184-189,303-319
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  h_6273be3493c652 36,39,44-66,69-70,72,74
+clients/gui/renderer/src/messages/useReplyContent.tsx
+  h_6273be3493c652 6-15,31-133,158-192,201,203-205,210-211,214,218,223-224,227,231-233,238,241-243,245,247,254,257-260,262-264,266,268-284
+clients/gui/renderer/src/pendingMessage.ts
+  h_6273be3493c652 19,23,26-28
+clients/gui/renderer/src/state/conversationCatalog.ts
+  h_6273be3493c652 2,19-30,49-55,57-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7b3bd141ede6ce1adb0af257ae8c8aeb1a2c46e2",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

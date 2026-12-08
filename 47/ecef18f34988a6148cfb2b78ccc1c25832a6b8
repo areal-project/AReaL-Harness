@@ -1,0 +1,36 @@
+clients/gui/renderer/src/host-services.ts
+  s_79548cabb2f62b::t_23a072b112ac37 98,492-502,504,513,519-523,527-540
+  s_79548cabb2f62b::t_476709b76ceade 239,242-243,526
+  s_79548cabb2f62b::t_783ceff38caf7a 18,80-84,94-97,99-100,186,192-198,201-233,431-433,436-437,441,474,476,503,505,509-512,514,544-549,589-590,634-638,727
+clients/gui/renderer/src/host-snapshot.ts
+  s_79548cabb2f62b::t_c80738e62923ca 63
+clients/gui/renderer/src/host-history-cache.ts
+  s_79548cabb2f62b::t_c80738e62923ca 17,20-22,26-28,39-50,56-57,65,71,76-78,86,89,96-97,99-101,104-106,111,114,122-134,152-156,242,311-316,322-331,345,357-367,396
+  s_79548cabb2f62b::t_783ceff38caf7a 2-9,18-19,23-25,29-38,51-55,58-64,66-70,72-75,79-85,87-88,90-95,98,102-103,135-148,150-151,165,168,268-269,272,296-297,303-305,317,368,387-391,394-395
+  s_79548cabb2f62b::t_476709b76ceade 243-248,255-259,318-321
+  s_79548cabb2f62b::t_23a072b112ac37 149,249-254,260-265,270-271,273-283,285,289-293
+  s_79548cabb2f62b::t_e6d77674c6acb2 294-295
+  s_79548cabb2f62b::t_742825d2157d19 306-310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "47ecef18f34988a6148cfb2b78ccc1c25832a6b8",
+  "prompts": {},
+  "sessions": {
+    "s_79548cabb2f62b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25488-bc15-74e1-a7ff-1e1650c53f8e",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_23a072b112ac37": 1,
+    "t_476709b76ceade": 1,
+    "t_783ceff38caf7a": 1,
+    "t_c80738e62923ca": 1
+  }
+}

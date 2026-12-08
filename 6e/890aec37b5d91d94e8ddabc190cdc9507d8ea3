@@ -1,0 +1,24 @@
+clients/gui/renderer/src/composer/ComposerEditor.tsx
+  s_ac2da671140178::t_76c7e2723c006f 140,144-148
+clients/gui/renderer/src/ComposerCompactionAndReconcile.test.tsx
+  s_ac2da671140178::t_76c7e2723c006f 266,298
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6e890aec37b5d91d94e8ddabc190cdc9507d8ea3",
+  "prompts": {},
+  "sessions": {
+    "s_ac2da671140178": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25499-b63f-7531-bce7-2ab473a22e8a",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_76c7e2723c006f": 1
+  }
+}

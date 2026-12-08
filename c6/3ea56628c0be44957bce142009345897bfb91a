@@ -1,0 +1,70 @@
+clients/client-core/src/lib.rs
+  h_6273be3493c652 716-776
+clients/client-core/src/patch.rs
+  h_6273be3493c652 173-205
+clients/gui/packages/client/src/noise.ts
+  h_6273be3493c652 7-14
+clients/gui/packages/client/src/read-state.ts
+  h_6273be3493c652 340-353
+clients/gui/packages/client/src/websocket.ts
+  h_6273be3493c652 244,246-252
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  h_6273be3493c652 2,70,319,443
+clients/gui/renderer/src/App.tsx
+  h_6273be3493c652 62
+clients/gui/renderer/src/StandaloneSurface.test.ts
+  h_6273be3493c652 1-48
+clients/gui/renderer/src/StandaloneSurface.tsx
+  h_6273be3493c652 1-159
+clients/gui/renderer/src/conversationTurns.test.ts
+  h_6273be3493c652 674-714
+clients/gui/renderer/src/conversationTurns.ts
+  h_6273be3493c652 154-167,173-181
+clients/gui/renderer/src/host-read-patch.test.ts
+  h_6273be3493c652 1-119
+clients/gui/renderer/src/main.tsx
+  h_6273be3493c652 9,11,31-35,137-156
+clients/gui/renderer/src/standaloneSurfaceRoute.ts
+  h_6273be3493c652 1-39
+clients/nsh/App.test.tsx
+  h_6273be3493c652 3-4,9,11,14,16-17,93-178
+clients/nsh/app-shell/AppShell.tsx
+  h_6273be3493c652 1,4-5,13-19,21,24-30,32-37,39-72
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  h_6273be3493c652 145-174
+clients/nsh/features/chat/ChatFeature.tsx
+  h_6273be3493c652 4,22,24,32-34,41,48-54,60,67,69-73,89-91,95,98
+clients/nsh/features/chat/composerState.ts
+  h_6273be3493c652 1-97
+clients/nsh/transports/localHostTransport.ts
+  h_6273be3493c652 47-51
+core/host/src/conversation_read.rs
+  h_6273be3493c652 176-177,514,682,872,928-931,975,1221-1243,1245-1252,1299-1308,1440-1447,1568-1569,1580-1585,1587-1599,1602-1619,1624-1627,1629,1633-1637,1641-1644
+core/host/src/gateway/interaction_tests.rs
+  h_6273be3493c652 346
+core/host/src/gateway/observer.rs
+  h_6273be3493c652 410,413,463,465,516,518
+core/host/src/gateway/session.rs
+  h_6273be3493c652 266,557,993-995,1048
+core/host/src/loopback.rs
+  h_6273be3493c652 579-583,660-663,753,759,972-973
+core/protocol/generated/host_protocol.rs
+  h_6273be3493c652 2,660-673,9482-9483,14752-14753
+docs/development/gui-dual-track-evolution.en.md
+  h_6273be3493c652 32-38,42-43,92-96
+docs/development/gui-dual-track-evolution.md
+  h_6273be3493c652 32-38,42-43,92-96
+schemas/areal-host-protocol-v1.json
+  h_6273be3493c652 12153-12154,13672-13673,14775-14777,14781
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c63ea56628c0be44957bce142009345897bfb91a",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

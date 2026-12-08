@@ -1,0 +1,16 @@
+docs/development/gui-dual-track-evolution.en.md
+  h_6273be3493c652 100,107
+docs/development/gui-dual-track-evolution.md
+  h_6273be3493c652 100,107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2554eccc665050893e5de3022a8d03d462c713d8",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

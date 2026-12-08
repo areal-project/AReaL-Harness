@@ -1,0 +1,68 @@
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_bb8cb8c43dc81c::t_1cea6eca97e761 1,10-13,20-36,101-107,109-114,116,148,150,156,158,209,211,213,217-219,221-222,224,226-227,286,288,311-314,316,340,349-350,356,369,378
+  s_bb8cb8c43dc81c::t_e6251175438991 2-9,14-19,37-100,108,115,117-147,149,151-155,157,159-208,210,212,214-216,220,223,225,228-285,287,289-310,315,317-339,341-348,351-355,357-368,370-377
+clients/gui/renderer/src/messages/turnPresentation.test.ts
+  s_bb8cb8c43dc81c::t_236dde35735d06 1-61
+clients/gui/renderer/src/messages/useOlderHistory.ts
+  s_bb8cb8c43dc81c::t_139f3b15f59f22 4
+  s_bb8cb8c43dc81c::t_1cea6eca97e761 1-2,5-7,16-131,133-134,145,151,204,212-213
+  s_bb8cb8c43dc81c::t_e6251175438991 8-15,135-144,146-150,152-203,205-211
+  s_bb8cb8c43dc81c::t_6a9d25df33cb73 3
+  s_bb8cb8c43dc81c::t_728e7240519392 132
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_bb8cb8c43dc81c::t_e6251175438991 3-8,18-41,303-307
+  s_bb8cb8c43dc81c::t_139f3b15f59f22 14
+  s_bb8cb8c43dc81c::t_1cea6eca97e761 1-2,9-10,12-13,15-17,42-302,308-343
+  s_bb8cb8c43dc81c::t_3387e5e4b20a94 11
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  s_bb8cb8c43dc81c::t_1cea6eca97e761 1,15-16,22-165,173,195-196
+  s_bb8cb8c43dc81c::t_e6251175438991 2-13,17-19,21,176-194
+  s_bb8cb8c43dc81c::t_cdb08fb9628b0c 20
+  s_bb8cb8c43dc81c::t_25b921a8df5d6d 14
+  s_bb8cb8c43dc81c::t_2e1e5572544901 166-168,170-172
+  s_bb8cb8c43dc81c::t_1bb5bc82a3c436 174-175
+clients/gui/renderer/src/messages/renderTurnItem.tsx
+  s_bb8cb8c43dc81c::t_1cea6eca97e761 1-19,85-86,128,154,157,183,218,222
+  s_bb8cb8c43dc81c::t_e6251175438991 20-84,87-127,129-153,155-156,158-182,184-217,219-221
+clients/gui/renderer/src/Messages.tsx
+  s_bb8cb8c43dc81c::t_cdb08fb9628b0c 135
+  s_bb8cb8c43dc81c::t_e6251175438991 136-158,207,210-212,282-305,307-312,425-433
+  s_bb8cb8c43dc81c::t_1cea6eca97e761 2,4-5,8,15,18,28,32,34-40,214,281,306,313-314,339
+clients/gui/renderer/src/messages/useReplyContent.tsx
+  s_bb8cb8c43dc81c::t_e6251175438991 11-162
+  s_bb8cb8c43dc81c::t_139f3b15f59f22 6
+  s_bb8cb8c43dc81c::t_ba4143c6adf567 3-5
+  s_bb8cb8c43dc81c::t_bc9d6600e6ce8f 7-10
+  s_bb8cb8c43dc81c::t_c62d334bf3cf38 163
+clients/gui/renderer/src/messages/turnPresentation.ts
+  s_bb8cb8c43dc81c::t_e6251175438991 1-5,7-16,19-135
+  s_bb8cb8c43dc81c::t_1cea6eca97e761 6,17-18,136
+clients/gui/renderer/src/messages/turnContext.ts
+  s_bb8cb8c43dc81c::t_139f3b15f59f22 2
+  s_bb8cb8c43dc81c::t_e6251175438991 8-18,22-27,41
+  s_bb8cb8c43dc81c::t_1cea6eca97e761 3-7,19-21,28-40,42-59
+  s_bb8cb8c43dc81c::t_5fa6b7f46fba53 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4df0929b599180c9a488e63b64016d146ad1dc65",
+  "prompts": {},
+  "sessions": {
+    "s_bb8cb8c43dc81c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2542e-568e-7dc1-8d4b-4c0d37f1e66e",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_139f3b15f59f22": 1,
+    "t_1cea6eca97e761": 1,
+    "t_236dde35735d06": 1,
+    "t_cdb08fb9628b0c": 1,
+    "t_e6251175438991": 1
+  }
+}

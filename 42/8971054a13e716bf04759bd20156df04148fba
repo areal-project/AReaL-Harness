@@ -1,0 +1,78 @@
+Cargo.lock
+  h_6273be3493c652 208-217
+Cargo.toml
+  h_6273be3493c652 2,57
+clients/client-core/Cargo.toml
+  h_6273be3493c652 1-16
+clients/client-core/src/lib.rs
+  h_6273be3493c652 1-716
+clients/client-core/src/patch.rs
+  h_6273be3493c652 1-274
+clients/client-core/src/recovery.rs
+  h_6273be3493c652 1-213
+clients/gui/health-baseline.json
+  h_6273be3493c652 74-78
+clients/gui/scripts/gui-health.mjs
+  h_6273be3493c652 128,277-282,617-624
+clients/gui/scripts/gui-health.test.mjs
+  h_6273be3493c652 620-647
+clients/nsh/.gitignore
+  h_6273be3493c652 1-2
+clients/nsh/App.test.tsx
+  h_6273be3493c652 1-86
+clients/nsh/App.tsx
+  h_6273be3493c652 1-22
+clients/nsh/README.md
+  h_6273be3493c652 1-21
+clients/nsh/app-shell/AppShell.tsx
+  h_6273be3493c652 1-29
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  h_6273be3493c652 1-1514
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  h_6273be3493c652 1-13
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  h_6273be3493c652 1-145
+clients/nsh/features/chat/ChatFeature.tsx
+  h_6273be3493c652 1-93
+clients/nsh/features/chat/types.ts
+  h_6273be3493c652 1-67
+clients/nsh/features/chat/workflows.ts
+  h_6273be3493c652 1-165
+clients/nsh/nsh.json
+  h_6273be3493c652 1-11
+clients/nsh/nsh.lock
+  h_6273be3493c652 1-11
+clients/nsh/rust-toolchain.toml
+  h_6273be3493c652 1-4
+clients/nsh/transports/localHostTransport.ts
+  h_6273be3493c652 1-188
+clients/nsh/tsconfig.json
+  h_6273be3493c652 1-4
+clients/nsh/ui-kit/SurfacePrimitives.tsx
+  h_6273be3493c652 1-35
+clients/nsh/ui-kit/tokens.ts
+  h_6273be3493c652 1-23
+core/host/src/conversation_read.rs
+  h_6273be3493c652 1485-1555
+docs/development/gui-dual-track-evolution.en.md
+  h_6273be3493c652 1-89
+docs/development/gui-dual-track-evolution.md
+  h_6273be3493c652 1-89
+schemas/architecture-manifest.json
+  h_6273be3493c652 51-80
+scripts/pre-review.py
+  h_6273be3493c652 91-96
+scripts/tests/test_pre_review.py
+  h_6273be3493c652 76-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "428971054a13e716bf04759bd20156df04148fba",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

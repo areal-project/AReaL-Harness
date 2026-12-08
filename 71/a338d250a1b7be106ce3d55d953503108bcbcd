@@ -1,0 +1,21 @@
+clients/gui/renderer/src/messages/renderTranscriptTurn.test.tsx
+  s_d108d5d9cf1e45::t_a7ddece05cf1b8 1-154
+clients/gui/scripts/bounded-history-ui-smoke.mjs
+  s_d108d5d9cf1e45::t_ad3209ea4cff5e 198,200-202,212-214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "71a338d250a1b7be106ce3d55d953503108bcbcd",
+  "prompts": {},
+  "sessions": {
+    "s_d108d5d9cf1e45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2545e-646d-7700-bc7d-3569277bfc1a",
+        "model": "areal_3d_self_improve"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+clients/gui/scripts/start.mjs
+  s_bb8cb8c43dc81c::t_5884061a7d6e67 2,6,10-18
+clients/nsh/features/chat/ChatFeature.tsx
+  s_bb8cb8c43dc81c::t_5bdbe11d8576a1 175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "912d901a8299012cc7b8e2064c0b2e05aee29e98",
+  "prompts": {},
+  "sessions": {
+    "s_bb8cb8c43dc81c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2542e-568e-7dc1-8d4b-4c0d37f1e66e",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

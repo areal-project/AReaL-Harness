@@ -1,0 +1,69 @@
+clients/client-core/src/remote.rs
+  s_cc2e8558b7d0a0::t_7b16138986b699 2-5,24-26,28-30,40-44,48-57,63-69,84-91,116-118,120-126,133-135,137-139,142-148,151-156,160-163,165-172,175-182,186-189,200-209,249-255,258-260,264-265,269-273,277-279,285-291,302-308,310,314-321,335,337-339
+  s_cc2e8558b7d0a0::t_d89b5616a97de4 1,6-23,27,31-39,45-47,58-62,76-83,92-115,119,127-132,136,140-141,149-150,157-159,164,173-174,183-185,190-199,210-221,256-257,261,266-268,274-276,280-284,311-313,322-334,336
+  s_cc2e8558b7d0a0::t_33906511fe8a80 70-73,75,222-248,262-263,292-301,309
+  s_cc2e8558b7d0a0::t_68a94ae43074d5 74
+clients/gui/packages/client/src/read-state.ts
+  s_cc2e8558b7d0a0::t_95153fba0438ac 221,263
+clients/client-core/src/remote/tests.rs
+  s_cc2e8558b7d0a0::t_7b16138986b699 1-140,142-153,163-169,174-228
+  s_cc2e8558b7d0a0::t_33906511fe8a80 141,154-162,170-173
+clients/gui/renderer/src/client-state-contract-vectors.test.ts
+  s_cc2e8558b7d0a0::t_7b16138986b699 8-157
+  s_cc2e8558b7d0a0::t_9e23a99f3a80b4 1-7,158
+clients/client-core/src/lib.rs
+  s_cc2e8558b7d0a0::t_7b16138986b699 83-86,113-117,233,285-288
+  s_cc2e8558b7d0a0::t_95153fba0438ac 3,149,226-228,235,237,280-283,289-292,295,329-331,342-343,345-348,352-354
+  s_cc2e8558b7d0a0::t_33906511fe8a80 184-191,210,245-249,251,284
+  s_cc2e8558b7d0a0::t_eb07806c4e77a8 150,183,192,371
+clients/gui/packages/client/src/watched-sessions.ts
+  s_cc2e8558b7d0a0::t_7b16138986b699 146
+  s_cc2e8558b7d0a0::t_b9e6889c112044 142
+clients/client-core/src/patch.rs
+  s_cc2e8558b7d0a0::t_33906511fe8a80 468-486,488,490-492
+  s_cc2e8558b7d0a0::t_95153fba0438ac 418-421
+clients/gui/packages/client/src/index.ts
+  s_cc2e8558b7d0a0::t_7b16138986b699 1434
+  s_cc2e8558b7d0a0::t_64b0ce078e5ecf 1455
+clients/client-core/tests/client_state_contract_vectors.rs
+  s_cc2e8558b7d0a0::t_7b16138986b699 1-180,182
+  s_cc2e8558b7d0a0::t_1db6aa55aebba2 181
+clients/client-core/src/recovery.rs
+  s_cc2e8558b7d0a0::t_7b16138986b699 1-5,134,163-224,228-234,242,248,250,252,254-271,273,275-462
+schemas/client-state-contract-vectors.json
+  s_cc2e8558b7d0a0::t_8281f99c8eb94a 1-1168
+clients/client-core/src/shell.rs
+  s_cc2e8558b7d0a0::t_95153fba0438ac 62,79,85-97,108,113
+  s_cc2e8558b7d0a0::t_4ccff87d7f1acb 120-122
+docs/development/client-core-mobile-alignment.en.md
+  s_cc2e8558b7d0a0::t_861aacfbc56a8b 5,19,21,23-30
+docs/development/client-core-mobile-alignment.md
+  s_cc2e8558b7d0a0::t_b87fdb1b059d36 5,19,21,23-30
+docs/development/guardrails.en.md
+  s_cc2e8558b7d0a0::t_5fe9431bcf245e 24
+docs/development/guardrails.md
+  s_cc2e8558b7d0a0::t_856b4164201984 24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "442cc2cc5496a2859fd40a0bf02a4223a528b6e1",
+  "prompts": {},
+  "sessions": {
+    "s_cc2e8558b7d0a0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2546b-af20-7593-94e3-9b7f16c115fd",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_33906511fe8a80": 1,
+    "t_7b16138986b699": 1,
+    "t_8281f99c8eb94a": 1,
+    "t_95153fba0438ac": 1,
+    "t_d89b5616a97de4": 1
+  }
+}

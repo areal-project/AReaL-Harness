@@ -1,0 +1,34 @@
+clients/gui/packages/ui/src/conversation/decision-card/decision-card.css
+  h_6273be3493c652 1-10,13,22
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  h_6273be3493c652 243,610
+clients/gui/renderer/src/App.tsx
+  h_6273be3493c652 674
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  h_6273be3493c652 349
+clients/gui/renderer/src/ConversationDraftEmptyState.tsx
+  h_6273be3493c652 18-19
+clients/gui/renderer/src/TaskCenter.css
+  h_6273be3493c652 24-25
+clients/gui/renderer/src/TimelineBottomButton.tsx
+  h_6273be3493c652 7
+clients/gui/renderer/src/TurnNavigation.tsx
+  h_6273be3493c652 224,235-239,305-306,324
+clients/gui/renderer/src/prompt-editor/ComposerSurface.css
+  h_6273be3493c652 183-201
+clients/gui/renderer/src/settings/ModelSettings.css
+  h_6273be3493c652 321-327
+clients/gui/renderer/src/settings/PluginCenter.css
+  h_6273be3493c652 12,19-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e039bd3a6619ac629a616391964b1eb972f3b4a5",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,46 @@
+clients/client-core/src/lib.rs
+  h_6273be3493c652 3,6-7,12-14,147,161,253,255-256,261,783-971
+clients/client-core/src/patch.rs
+  h_6273be3493c652 265-389
+clients/client-core/src/shell.rs
+  h_6273be3493c652 1-190
+clients/gui/packages/browser-automation/src/index.ts
+  h_6273be3493c652 100-110
+clients/gui/packages/browser-automation/src/modeBControl.ts
+  h_6273be3493c652 1-256
+clients/gui/renderer/src/browserModeBControl.test.ts
+  h_6273be3493c652 1-86
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  h_6273be3493c652 59-60,605-613,626-627,629
+clients/gui/renderer/src/lib/streamingFrameCoalescer.test.ts
+  h_6273be3493c652 1-83
+clients/gui/renderer/src/lib/streamingFrameCoalescer.ts
+  h_6273be3493c652 1-88
+clients/nsh/App.test.tsx
+  h_6273be3493c652 179-304
+clients/nsh/README.md
+  h_6273be3493c652 3,15,21-22
+clients/nsh/app-shell/AppShell.tsx
+  h_6273be3493c652 1,14-19,27-35,37,40-65,67-68,85,93-104,111
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  h_6273be3493c652 124,126,128,150-169,213-214,216,226,228,269,271,273,278,280,283,366-374,447-455,715,717,733,746,748,753,821-831,1086,1088,1113-1122
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  h_6273be3493c652 12
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  h_6273be3493c652 6-7,147-189
+docs/development/gui-dual-track-evolution.en.md
+  h_6273be3493c652 84,97-120
+docs/development/gui-dual-track-evolution.md
+  h_6273be3493c652 84,97-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7647b13dcdb588cba51bb0a996812188b474fefc",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

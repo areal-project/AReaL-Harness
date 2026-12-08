@@ -1,0 +1,40 @@
+clients/client-core/src/lib.rs
+  h_6273be3493c652 972-1014
+clients/client-core/src/patch.rs
+  h_6273be3493c652 287,293-314,318-332,362-375,417-446,449
+clients/gui/packages/browser-automation/src/index.ts
+  h_6273be3493c652 105
+clients/gui/packages/browser-automation/src/modeBControl.ts
+  h_6273be3493c652 44,48-52,219,223,227-254,258
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  h_6273be3493c652 5-9,29,163,165,168,173,175,180-185,192-199,201,212,229
+clients/gui/renderer/src/StandaloneSurface.tsx
+  h_6273be3493c652 30-31,49-52,54-63,84,86,88-97
+clients/gui/renderer/src/browserModeBControl.test.ts
+  h_6273be3493c652 44-63
+clients/gui/renderer/src/lib/streamingFrameCoalescer.test.ts
+  h_6273be3493c652 2-8,89-148
+clients/gui/renderer/src/lib/streamingFrameCoalescer.ts
+  h_6273be3493c652 4-41,48-61,87
+clients/nsh/App.test.tsx
+  h_6273be3493c652 3,305-377
+clients/nsh/app-shell/AppShell.tsx
+  h_6273be3493c652 2-3,5,36-94,96,100,111,120,134-140,173,175,183,194,196-207
+clients/nsh/features/chat/ChatFeature.tsx
+  h_6273be3493c652 1-2,6-11,20,28-34,41-55,79-82,88,90-95,102,109-112,141-153,159-174
+clients/nsh/features/chat/types.ts
+  h_6273be3493c652 88-102
+clients/nsh/features/chat/workflows.ts
+  h_6273be3493c652 2-8,52,54-55,66,72-102,127-128,132,145,147-161,195,212,217,227,238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e37f8d1f3d30a8ba14c891e2b70271d96ac3f5de",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

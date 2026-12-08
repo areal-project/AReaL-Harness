@@ -1,0 +1,28 @@
+clients/gui/health-baseline.json
+  h_6273be3493c652 75
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 108,1428
+clients/gui/renderer/src/turnVisibility.test.ts
+  h_6273be3493c652 1-35
+clients/gui/renderer/src/turnVisibility.ts
+  h_6273be3493c652 1-34
+docs/development/gui-dual-track-evolution.en.md
+  h_6273be3493c652 44-45,106-110
+docs/development/gui-dual-track-evolution.md
+  h_6273be3493c652 44-45,106-110
+schemas/architecture-manifest.json
+  h_6273be3493c652 81-89
+scripts/check-architecture.py
+  h_6273be3493c652 39-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a8043c08a59bf0267524e29d4eaa6daaaf05a38a",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
