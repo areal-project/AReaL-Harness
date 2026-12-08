@@ -1,0 +1,24 @@
+clients/cli/src/local.rs
+  h_247f0d3940ae9c 164
+core/engine/src/instructions-compact.md
+  h_247f0d3940ae9c 11
+core/engine/src/instructions.md
+  h_247f0d3940ae9c 24
+core/engine/src/model.rs
+  h_247f0d3940ae9c 254-270,321,336,3013-3070
+core/engine/src/tools.rs
+  h_247f0d3940ae9c 620
+core/engine/tests/fixtures/model-input-budget.json
+  h_247f0d3940ae9c 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4c974e21b754218674a410aef5442b4a215ba6ea",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

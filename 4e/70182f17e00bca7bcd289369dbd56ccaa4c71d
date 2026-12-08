@@ -1,0 +1,83 @@
+docs/guides/tools.en.md
+  s_e8ff5ed929800d::t_88ec726d9bc90a 71
+runtime/sdk-typescript/src/types.ts
+  s_e8ff5ed929800d::t_ca8389975f69ff 52
+core/engine/src/plugin_hooks/runner.rs
+  s_e8ff5ed929800d::t_553f4cc60212e0 385
+core/engine/tests/http_model.rs
+  s_e8ff5ed929800d::t_177045d5abb67d 1386-1388,1408-1409
+core/engine/src/desktop/processes.rs
+  s_e8ff5ed929800d::t_f882f18c2e7f9b 248
+core/engine/src/generation.rs
+  s_dfa214738b8d9f::t_28d7a1fed68f61 377,1049-1057,1264-1265,1280-1285,1847-1864
+core/engine/src/tools/navigation.rs
+  s_e8ff5ed929800d::t_e7eb772ae6ea0c 68
+runtime/supervisor/src/filesystem.rs
+  s_e8ff5ed929800d::t_3f8c963e04bc10 88
+core/engine/tests/fixtures/model-input-budget.json
+  s_e8ff5ed929800d::t_d613fce5abc1ec 5
+runtime/supervisor/src/lib.rs
+  s_e8ff5ed929800d::t_427fe94a11bb12 721,724-728,750-754,777
+core/engine/src/tools/extensions.rs
+  s_e8ff5ed929800d::t_4bcc7db248f11f 1332
+runtime/supervisor/src/backend.rs
+  s_e8ff5ed929800d::t_010dc5254b3f52 33
+core/engine/src/model/context_windows.rs
+  s_dfa214738b8d9f::t_11ed7a469d4272 3-6,41-44,71-72
+core/engine/src/context.rs
+  s_dfa214738b8d9f::t_73c256206d5723 127,140-141,147-163,1719,1819,1825,1944,1946-1950,1956-1958
+runtime/supervisor/tests/lifecycle.rs
+  s_e8ff5ed929800d::t_d703ff005d211a 1414
+core/engine/src/tools/plugin_execution.rs
+  s_e8ff5ed929800d::t_766740b54b8ae5 229
+core/engine/src/model.rs
+  s_dfa214738b8d9f::t_aa85dd86697444 187-188,359-368,371-372,392,564,739-744,755-758,1764-1776,1781-1815,1848-1863,2848-2995
+runtime/protocol/src/lib.rs
+  s_e8ff5ed929800d::t_efd252e62a80a4 199,214-215
+core/engine/src/instructions.md
+  s_e8ff5ed929800d::t_52784dd7d677cd 24
+docs/guides/configuration.md
+  s_e8ff5ed929800d::t_6ef160d165b8c5 212-213
+core/engine/src/instructions-compact.md
+  s_e8ff5ed929800d::t_463a4975eb5759 11
+docs/guides/tools.md
+  s_e8ff5ed929800d::t_fc2982e3feb262 74
+runtime/daemon/src/components/tests.rs
+  s_e8ff5ed929800d::t_d7f9156c9fd1ca 95
+runtime/daemon/tests/transport.rs
+  s_e8ff5ed929800d::t_8ea5385ff75886 257
+docs/guides/configuration.en.md
+  s_e8ff5ed929800d::t_f6aeed3291cd01 212-213
+docs/api/runtime.md
+  s_e8ff5ed929800d::t_ddc44c7dc0c5fa 77
+docs/api/runtime.en.md
+  s_e8ff5ed929800d::t_d9b5970f507ef1 77
+runtime/exec-native/src/tests/linux_reaping.rs
+  s_e8ff5ed929800d::t_34affbe59ab487 14-15,257-286,495-496
+core/engine/src/tools/tests.rs
+  s_dfa214738b8d9f::t_d361e9f323856d 707
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4e70182f17e00bca7bcd289369dbd56ccaa4c71d",
+  "prompts": {},
+  "sessions": {
+    "s_dfa214738b8d9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fa9-cbda-7010-9c19-816586a00627",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    },
+    "s_e8ff5ed929800d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22bda-0e8f-76c2-994c-ead8a98f022a",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

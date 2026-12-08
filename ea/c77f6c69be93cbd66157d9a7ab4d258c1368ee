@@ -1,0 +1,14 @@
+core/engine/src/generation.rs
+  h_247f0d3940ae9c 1964
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "eac77f6c69be93cbd66157d9a7ab4d258c1368ee",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

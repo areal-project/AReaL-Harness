@@ -1,0 +1,32 @@
+docs/benchmarks/reports/README.en.md
+  s_094070f162779c::t_50516c8b4a7342 9
+docs/benchmarks/reports/native-tool-menu-cost.md
+  s_094070f162779c::t_50516c8b4a7342 33-34
+  s_094070f162779c::t_f91908cb3d10f5 1-32
+docs/benchmarks/reports/native-tool-menu-cost.en.md
+  s_094070f162779c::t_50516c8b4a7342 1-34
+docs/benchmarks/reports/README.md
+  s_094070f162779c::t_50516c8b4a7342 9
+docs/benchmarks/reports/native-tool-menu-cost-evidence.json
+  s_094070f162779c::t_c906f8ead7201b 1-1234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9cb34f72c4839ca0c4eddb0d7adfa0482ceeaac9",
+  "prompts": {},
+  "sessions": {
+    "s_094070f162779c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24a38-9b4f-74c2-b03c-00ff18205c87",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_50516c8b4a7342": 1,
+    "t_f91908cb3d10f5": 1
+  }
+}
