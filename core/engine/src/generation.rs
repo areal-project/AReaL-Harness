@@ -1017,7 +1017,11 @@ impl Engine {
                     .generation
                     .clone();
                 let mut response_deadline = watchdog::ResponseDeadline::new(
-                    self.limits.model_request_timeout,
+                    crate::effective_model_request_timeout(
+                        &self.limits,
+                        model.as_ref(),
+                        model::RequestPurpose::Solve,
+                    ),
                     self.limits.stream_idle_timeout,
                 );
                 let trace_context = crate::execution_trace::RequestTrace {

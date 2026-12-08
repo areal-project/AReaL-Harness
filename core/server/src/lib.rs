@@ -35,6 +35,10 @@ fn engine_limits(config: &ResolvedCoreConfig) -> Limits {
         max_children_per_turn: config.max_children_per_turn,
         max_agent_depth: config.max_agent_depth,
         model_request_timeout: std::time::Duration::from_secs(config.model_request_timeout_seconds),
+        model_request_timeout_explicit: config
+            .sources
+            .get("limits.model_request_timeout_seconds")
+            .is_some_and(|source| *source != areal_config::ConfigSource::Default),
         stream_idle_timeout: std::time::Duration::from_secs(config.stream_idle_timeout_seconds),
         max_history_bytes: config.max_history_bytes,
         max_output_bytes: config.max_output_bytes,

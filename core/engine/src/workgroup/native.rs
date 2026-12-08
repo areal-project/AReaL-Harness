@@ -256,6 +256,12 @@ impl Model for SharedModel {
     fn uses_unset_summary_reasoning_fallback(&self) -> bool {
         self.inner.uses_unset_summary_reasoning_fallback()
     }
+    fn minimum_silent_reasoning_timeout(
+        &self,
+        purpose: crate::model::RequestPurpose,
+    ) -> Option<std::time::Duration> {
+        self.inner.minimum_silent_reasoning_timeout(purpose)
+    }
     fn capabilities(&self) -> crate::model::ModelCapabilities {
         self.inner.capabilities()
     }
@@ -570,6 +576,12 @@ impl Model for ProgressModel {
     }
     fn uses_unset_summary_reasoning_fallback(&self) -> bool {
         self.inner.uses_unset_summary_reasoning_fallback()
+    }
+    fn minimum_silent_reasoning_timeout(
+        &self,
+        purpose: crate::model::RequestPurpose,
+    ) -> Option<std::time::Duration> {
+        self.inner.minimum_silent_reasoning_timeout(purpose)
     }
     fn goal_id(&self) -> Option<&str> {
         self.inner.goal_id()

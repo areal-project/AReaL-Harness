@@ -582,6 +582,12 @@ impl Model for MeteredModel {
     fn uses_unset_summary_reasoning_fallback(&self) -> bool {
         self.inner.uses_unset_summary_reasoning_fallback()
     }
+    fn minimum_silent_reasoning_timeout(
+        &self,
+        purpose: crate::model::RequestPurpose,
+    ) -> Option<std::time::Duration> {
+        self.inner.minimum_silent_reasoning_timeout(purpose)
+    }
     fn capabilities(&self) -> ModelCapabilities {
         self.inner.capabilities()
     }

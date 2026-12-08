@@ -87,6 +87,8 @@ pub struct Limits {
     pub max_media_output_bytes: usize,
     pub mailbox_capacity: usize,
     pub model_request_timeout: Duration,
+    /// 调用方或配置文件显式指定了 `model_request_timeout` 时为 true；保持默认 300s 时允许高档位静默推理自动抬升下限。
+    pub model_request_timeout_explicit: bool,
     pub stream_idle_timeout: Duration,
     pub max_tool_calls: usize,
     /// 单次响应的保护与整轮累计预算独立；累计预算为零表示不限制。
@@ -126,6 +128,20 @@ pub struct Limits {
     pub network_retry_mode: areal_config::NetworkRetryMode,
 }
 
+pub fn effective_model_request_timeout(
+    limits: &Limits,
+    model: &dyn model::Model,
+    purpose: model::RequestPurpose,
+) -> Duration {
+    if !limits.model_request_timeout_explicit
+        && limits.model_request_timeout == Duration::from_secs(300)
+        && let Some(floor) = model.minimum_silent_reasoning_timeout(purpose)
+    {
+        return limits.model_request_timeout.max(floor);
+    }
+    limits.model_request_timeout
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -161,6 +177,7 @@ impl Default for Limits {
             max_media_output_bytes: 0,
             mailbox_capacity: 32,
             model_request_timeout: Duration::from_secs(300),
+            model_request_timeout_explicit: false,
             stream_idle_timeout: Duration::from_secs(30),
             max_tool_calls: 0,
             max_response_tool_calls: 128,

@@ -1239,6 +1239,10 @@ pub trait Model: Send + Sync {
     fn uses_unset_summary_reasoning_fallback(&self) -> bool {
         false
     }
+    /// 高档位静默推理（high/xhigh/max）在服务端生成万级加密思考 token 时，首帧实质输出等待下限。
+    fn minimum_silent_reasoning_timeout(&self, _purpose: RequestPurpose) -> Option<Duration> {
+        None
+    }
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream>;
     async fn chat(
         &self,
@@ -1757,6 +1761,33 @@ impl Model for HttpModel {
     fn uses_unset_summary_reasoning_fallback(&self) -> bool {
         self.options.summary_reasoning_effort.is_none()
             && (self.options.reasoning_summary.is_some() || self.options.reasoning_effort.is_some())
+    }
+    fn minimum_silent_reasoning_timeout(&self, purpose: RequestPurpose) -> Option<Duration> {
+        let effort = match purpose {
+            RequestPurpose::Solve | RequestPurpose::PermissionReview => {
+                self.options.reasoning_effort.as_deref()
+            }
+            RequestPurpose::Summary => {
+                self.options
+                    .summary_reasoning_effort
+                    .as_deref()
+                    .or_else(|| {
+                        (!self.uses_unset_summary_reasoning_fallback())
+                            .then_some(self.options.reasoning_effort.as_deref())
+                            .flatten()
+                    })
+            }
+            RequestPurpose::PromptPrediction => self
+                .options
+                .summary_reasoning_effort
+                .as_deref()
+                .or(self.options.reasoning_effort.as_deref()),
+        };
+        match effort {
+            Some("xhigh" | "max") => Some(Duration::from_secs(1200)),
+            Some("high") => Some(Duration::from_secs(900)),
+            _ => None,
+        }
     }
     async fn chat_limited(
         &self,
