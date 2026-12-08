@@ -30,6 +30,10 @@ Preview 保持唯一 Page、WebContentsView、debugger、控制 epoch 和输入�
 
 ## 验证
 
+`ModeBSidecar.launch({ url })` 启动独立的 Chromium 原型，使用临时浏览器上下文。默认打开可见窗口，优先使用 Playwright 安装的 Chromium，其次使用系统 Chrome，也可传入 `executablePath`。调用方用 `captureFrame()` 拉取 JPEG 或 PNG 视口画面，将窗口失焦事件转发给 `onWindowFocusLost()`，并在 `finally` 中等待 `closePage()`。主框架导航使旧计划和文档授权失效。
+
+从包目录运行 `npm run build` 和 `npm run acceptance:mode-b`。该验收用本地 HTTP 页面在 headless Chromium 中测试接管、拖拽、导航和关闭，并用 `ps` 核对本次浏览器进程退出。设置 `CHROMIUM_EXECUTABLE_PATH` 可指定验收用的浏览器。
+
 从 GUI 根运行 `node packages/browser-automation/scripts/build.mjs`。包内 `npm run check` 检查 TypeScript。`npm run acceptance` 启动使用临时 profile 和本地 HTTP fixture 的真实 Electron 验收。`acceptance/SCENARIOS.md` 记录实现前失败场景，`capture-prototype.cjs` 可重复验证隐藏页面 compositor 行为。包内验收不证明 Core 模型调用、安装包、真实供应商或操作系统物理输入通过。
 
 `npm run acceptance:profile` 使用三个独立 Electron 进程验证合成 Cookie/localStorage/IndexedDB 共享、重启持久性、另一 userData 隔离、下载路由、产品端点保护、cache/all 清理和可信合成导入器。它不读取个人 Chrome profile 或凭据。

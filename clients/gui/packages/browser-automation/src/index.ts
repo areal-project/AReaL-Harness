@@ -108,6 +108,7 @@ export {
   type ModeBRejectionCode,
   type ModeBSnapshot,
 } from "./modeBControl.js";
+export { ModeBSidecar, type ModeBSidecarAction } from "./modeBSidecar.js";
 
 export function describeBrowserCommands() {
   return {

@@ -30,6 +30,10 @@ This package does not provide CLI headless, extension or external CDP backends, 
 
 ## Verification
 
+`ModeBSidecar.launch({ url })` starts the standalone Chromium prototype in a temporary browser context. It opens a visible window by default and looks for Playwright Chromium, then system Chrome. Pass `executablePath` to select a binary. The caller requests JPEG or PNG viewport frames with `captureFrame()`, forwards window focus loss to `onWindowFocusLost()`, and awaits `closePage()` in `finally`. Main-frame navigation invalidates pending approvals and document grants.
+
+From the package directory, run `npm run build` followed by `npm run acceptance:mode-b`. The acceptance test exercises takeover, drag, navigation and closure against local HTTP pages in headless Chromium and uses `ps` to verify browser process exit. Set `CHROMIUM_EXECUTABLE_PATH` to select the test browser.
+
 From the GUI root, run `node packages/browser-automation/scripts/build.mjs`. In this package, `npm run check` checks TypeScript and `npm run acceptance` launches real Electron with a temporary profile and local HTTP fixtures. `acceptance/SCENARIOS.md` records the failure scenarios written before implementation. `capture-prototype.cjs` reproduces hidden-page compositor behavior. Package acceptance does not establish Core model calls, installed packages, real providers or physical OS input.
 
 `npm run acceptance:profile` uses three independent Electron processes to verify shared synthetic Cookie/localStorage/IndexedDB, restart persistence, isolation from another userData, download routing, product endpoint protection, cache/all clearing and a trusted synthetic importer. It never reads a personal Chrome profile or credentials.

@@ -32,7 +32,8 @@
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
     "acceptance": "node acceptance/run.mjs",
-    "acceptance:profile": "node acceptance/shared-profile-run.mjs"
+    "acceptance:profile": "node acceptance/shared-profile-run.mjs",
+    "acceptance:mode-b": "node acceptance/mode-b-sidecar.test.cjs"
   },
   "dependencies": {
     "playwright-core": "1.59.1",

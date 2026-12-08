@@ -115,7 +115,7 @@ export class ModeBBrowserControlPlane {
         reason: "Human takeover currently owns browser control",
       };
     }
-    if (options?.requiresGrantId && !this.grants.has(options.requiresGrantId)) {
+    if (options?.requiresGrantId !== undefined && !this.grants.has(options.requiresGrantId)) {
       return {
         ok: false,
         code: "grant_revoked",
@@ -126,7 +126,9 @@ export class ModeBBrowserControlPlane {
       planId: `modeb-plan-${++this.planSeq}`,
       operation,
       identity: this.identity(),
-      ...(options?.requiresGrantId ? { requiresGrantId: options.requiresGrantId } : {}),
+      ...(options?.requiresGrantId !== undefined
+        ? { requiresGrantId: options.requiresGrantId }
+        : {}),
     };
     this.plans.set(plan.planId, plan);
     return { ok: true, plan };
@@ -177,7 +179,7 @@ export class ModeBBrowserControlPlane {
         reason: `Callback controlEpoch ${callbackIdentity.controlEpoch} does not match current ${this.controlEpoch}`,
       };
     }
-    if (requiresGrantId && !this.grants.has(requiresGrantId)) {
+    if (requiresGrantId !== undefined && !this.grants.has(requiresGrantId)) {
       return {
         ok: false,
         code: "grant_revoked",
@@ -233,6 +235,7 @@ export class ModeBBrowserControlPlane {
     if (this.owner === "closed") return this.identity();
     this.pageGeneration += 1;
     this.controlEpoch += 1;
+    this.grants.clear();
     if (this.drag.active) {
       this.drag = { active: false, lastReleaseReason: "page_closed" };
     }
