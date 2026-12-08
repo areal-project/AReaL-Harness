@@ -95,19 +95,17 @@
   - 轨 2：修复 `turnContextStamp` 流式高频击穿历史 `MemoTurn` 缓存问题；
   - 轨 3：移除 Bots 启动预加载，落地 `?surface=bots` / `?surface=trajectory` 独立子界面路由；
   - 轨 4：`clients/nsh/` 接入 `conversationTextAppendV1`、只读本机 Host 描述符探测、分栏布局状态与多行 Composer IME 组合态守卫（headless `nsh test` 4/4 通过，含 200 步 64 KiB `textAppend` 实测；真机 120Hz 滚动帧率与系统中文 IME 实窗验收留待 Stage 2 硬件门禁）。
-- **W6（Stage 2 三票验证基座已就绪 + 实机拍板清单）**：
-  1. **NSH 桌面票（已升级 `nsh 0.8.1 / 98b97b1`）**：
-     - 自动化已证明：在 `nsh 0.8.1` headless runner 中 6/6 用例全绿；`SessionBridge` 接入 Shell 多项目增量同步与分栏切换；**1,500 Turn 会话安装 + 200 步 64 KiB `textAppend` 流式追加经 QuickJS↔Rust 桥接总耗时 14 ms**（远低于 200 ms `clickToPaint` 预算）。
-     - 实机窗口待人工拍板（见下方 macOS 真机验收清单）：在 macOS 真机窗口对比 120Hz 流式滚动/分屏拖拽帧率、系统中文输入法手打（零误发/零丢字）与内存峰值，若明显胜过优化后的 Electron 则放行 NSH macOS Canary，否则继续以优化后的 Electron 为主力。
-  2. **Rust 共享内核票（`clients/client-core` 10/10 全绿）**：
-     - 自动化已证明：新增纯 Rust `ShellState`（`shell.snapshot` / `shell.delta`、旧代际拒绝、跳号检测）与零克隆原地 `apply_conversation_patch_in_place` 快路径；1,500 Turn 会话单步流式合并 p95 从 **3,882 µs 降至 3 µs（~1,294x 加速）**；零 OS/I/O 依赖，具备直接回接独立移动 NSH 客户端条件。
-  3. **浏览器形态 B 票（`@areal/browser-automation` `ModeBBrowserControlPlane` 4/4 全绿）**：
-     - 自动化已证明：新增控制面状态机，将工具控制权（租约、`prepare`/`execute`、`pageGeneration` + `controlEpoch` 围栏、文档授权）与呈现/人工接管层解耦，并通过四条硬场景单测（批准后用户抢占、拖动中失焦自动释放、页面换代旧回调拒绝、关闭后文档授权立即撤销）。
-     - Electron 核心体验线同步完成：
-       - 历史 Turn 离屏跳过渲染（`turnVisibility.ts` + `Messages.tsx` `content-visibility: auto`，保留 Cmd+F 与滚动锚点，`Messages.tsx` 保持零行数增长）；
-       - `workbench.css` 实删 55 组死规则（`5,945 -> 5,603` 行，**-342 行**）并下调 `workbenchCssLines` 阻断基线至 `5603`；
-       - `schemas/architecture-manifest.json` 新增 `renderer-design-system-isolation` 阻断生产代码导入 `design-system/` 内部预览站；
-       - `MessageResponse` 引用稳定性优化（固定 `linkSafety` / `useCallback(urlTransform)` / `useMemo(normalizeMessageSingleDollarMath)`）及 `streamingFrameCoalescer` 帧合批原语（3/3 单测）。
+- **W6（Stage 2 五包并行收口完毕 + 实机拍板清单）**：
+  1. **NSH 桌面票（已升级 `nsh 0.8.1 / 98b97b1` 并打通真实隔离 Host 端到端）**：
+     - 自动化已证明：在 `nsh 0.8.1` headless runner 中 6/6 用例全绿（含 **1,500 Turn 安装 + 200 步 64 KiB `textAppend` 总耗时 14 ms**）；`clients/nsh/verification/local-host-e2e.mjs` 已以普通 WebSocket 客户端连入**真实隔离 Host + Core**，完成 `conversationTextAppendV1` 协商、`shell.subscribe`/`shell.updated`、`session.open`、`textAppend` 流式合入、丢弃真实 `session.send` 响应后重连用 `command.read` 按原命令 UUID 查回执且模型仅收到 1 次提交（零调用 `frontend.subscribe`）。
+     - 实机窗口待人工拍板（见下方 macOS 真机验收清单）：在 macOS 真机窗口对比 120Hz 流式滚动/分屏拖拽帧率、系统中文输入法手打（零误发/零丢字）与内存峰值，与下方优化后 Electron 实测成绩单对账后拍板。
+  2. **Rust 共享内核票（`clients/client-core` 10/10 全绿 + 架构门禁升级 + 移动端对照清单）**：
+     - 自动化已证明：纯 Rust `ShellState` 与零克隆原地 `apply_conversation_patch_in_place` 使 1,500 Turn 单步流式合并 p95 从 **3,882 µs 降至 3 µs（~1,294x 加速）**；`scripts/check-architecture.py` 已升级支持 TS/JS 多行 import/重导出/字面量 `import()`/`require()` 与离线 `cargo metadata` crate 依赖图（8 条规则全绿，含 `areal-client-core` 四项直接依赖白名单与 `std::net`/`fs`/`process` 禁令及 4 组反例单测）；逐文件移动端回接对照清单见 [移动端回接对照清单](client-core-mobile-alignment.md)。
+  3. **浏览器形态 B 票（`@areal/browser-automation` 真 Chromium Sidecar 原型 4/4 E2E 全绿）**：
+     - 自动化已证明：`modeBSidecar.ts` + `modeBControl.ts` 拉起真实 headless Chromium，跑通 1280×720 PNG/JPEG 视口预览帧捕获与 4 条硬场景 E2E（批准后用户抢占拦截、拖动中失焦触发真 `pointerup` 释放、真实跨页导航换代拦截、关闭立即吊销文档授权且 6/6 受控 Chromium PID 全部退出）。
+  4. **Electron 核心体验定型成绩单（全量单测 1,286/1,286 + 真实 Electron 44.9.3 窗口实测）**：
+     - 架构与渲染优化：`streamingFrameCoalescer` 已接进 React 实际订阅的 `services.onState` 路径（同帧 25 笔流式补丁收敛为 1 次通知，终态/失效/切会话立即结算）；历史 Turn 启用离屏跳过（`turnVisibility.ts` + `Messages.tsx` `content-visibility: auto`）；`workbench.css` 实删 55 组死规则（`5,945 -> 5,603` 行，**-342 行**）并锁降阻断基线；`PluginCenter.tsx` 巨石从 **2,752 行拆解至 387 行**（17 个子模块，最大 368 行，10 个界面状态前后截图与无障碍树逐字节一致）；新增 `renderer-design-system-isolation` 阻断规则。
+     - 真实可见 Electron 44.9.3 窗口 + 真实 Host + 真实 Core 成绩单（隔离环境复测）：1,500 轮（12.3 MB 源历史）冷读 P50 **67.3 ms** / P95 **71.4 ms** / Max **71.7 ms**，缓存命中 P50 **48.4 ms** / P95 **52.8 ms**；64 KiB 200 步流式总 WS 帧 **214.7 KB**（重放解析总耗时 0.105 ms），渲染进程工作集 **401–508 MiB** / 已用 JS 堆 **33–59 MiB**。
 
 ---
 

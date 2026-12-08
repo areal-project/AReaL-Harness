@@ -40,7 +40,7 @@ import {
   readHistoryFragmentPage,
   readHistoryEntry,
   readInheritedHistoryPage,
-} from "@areal/workbench/desktop-contract/conversation-history";
+} from "./desktop-services.js";
 import { pageTopology } from "@areal/workbench/history-projection";
 import {
   isCatalogResponse,

@@ -82,6 +82,13 @@ export {
   sideAnchor,
   sideSelection,
 } from "@areal/workbench/desktop-contract/conversation";
+export {
+  readObservationResult,
+  readHistoryPage,
+  readHistoryFragmentPage,
+  readHistoryEntry,
+  readInheritedHistoryPage,
+} from "@areal/workbench/desktop-contract/conversation-history";
 export type { SidebarItem } from "@areal/workbench/desktop-contract/library-media";
 export { readLibraryRequest } from "@areal/workbench/desktop-contract/library-media";
 export {
