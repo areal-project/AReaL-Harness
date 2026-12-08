@@ -99,7 +99,11 @@ function rollLivePage(
   if (pack) owner.pageRecords[0] = record;
   else owner.pageRecords.unshift(record);
   const pages = [...owner.pages.filter((old) => old.pageId !== page.pageId), page];
-  if (fitPages(owner, pages, owner.stalePages.length, owner.pageRecords, page.pageId))
+  if (
+    fitPages(owner, pages, owner.stalePages.length, owner.pageRecords, page.pageId, {
+      preferPinned: true,
+    })
+  )
     owner.pages = pages;
   owner.pageRecords = trimTopology(owner, owner.pageRecords, owner.pages, page.pageId);
 }
@@ -139,6 +143,7 @@ export function refreshReadingWindow(
           cursor: history.nextCursor,
           snapshotId: history.snapshotId,
           afterItemId: advance.slid.at(-1)?.sourceItemId,
+          disjoint: true,
           items: [],
         });
     } else if (!cached.pages.length && !cached.pageRecords.length && !cached.stalePages.length) {
@@ -278,6 +283,7 @@ export function cacheHistoryPages(
         cursor: page.nextCursor,
         snapshotId: page.snapshotId,
         afterItemId,
+        ...(previous?.disjoint ? { disjoint: true } : {}),
         items: [],
       });
     }
@@ -328,9 +334,20 @@ function fitPages(
   staleCount: number,
   records: PageRecord[],
   target?: string,
+  { preferPinned = false } = {},
 ) {
   const position = (id: string) => records.findIndex((record) => record.id === id);
   const targetIndex = target ? position(target) : -1;
+  const pinnedPositions = preferPinned
+    ? pages.filter((page) => pinnedPage(owner, page)).map((page) => position(page.pageId))
+    : [];
+  const distanceFromFocus = (id: string) => {
+    const pos = position(id);
+    if (pinnedPositions.length) {
+      return Math.min(...pinnedPositions.map((anchorPos) => Math.abs(pos - anchorPos)));
+    }
+    return Math.abs(pos - targetIndex);
+  };
   const protectedTurns = new Set<string>();
   for (const page of pages) {
     if (page.pageId === target || pinnedPage(owner, page)) {
@@ -343,13 +360,13 @@ function fitPages(
   const sharesProtectedTurn = (page: HistoryPage) =>
     page.data.some((entry) => protectedTurns.has(entry.sourceTurnId));
   while (pages.length + staleCount > historyPageLimit) {
-    // 优先驱逐不涉及当前加载/锚定轮次的远端页，避免把用户正在查看的单个回合拦腰切开。
+    // 优先驱逐不涉及当前加载/锚定轮次的远端页；后台滚动落页且读者锚定在旧页时，优先远离读者锚点驱逐，避免在视口正下方掏洞。
     const victim = pages
       .filter((page) => page.pageId !== target && !pinnedPage(owner, page))
       .sort(
         (a, b) =>
           Number(sharesProtectedTurn(a)) - Number(sharesProtectedTurn(b)) ||
-          Math.abs(position(b.pageId) - targetIndex) - Math.abs(position(a.pageId) - targetIndex),
+          distanceFromFocus(b.pageId) - distanceFromFocus(a.pageId),
       )[0];
     if (!victim) return false;
     pages.splice(pages.indexOf(victim), 1);

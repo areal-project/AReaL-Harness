@@ -626,6 +626,14 @@ button.composer-project:hover > svg,
   align-items: center;
   min-height: var(--spacing-control-sm);
 }
+/* 内部缺页静默观察哨兵：零净视觉占位，滚动接近时自动补读，不展示手动加载按钮。 */
+.history-gap-sentinel {
+  width: 1px;
+  height: 1px;
+  margin-top: -1px;
+  opacity: 0;
+  pointer-events: none;
+}
 .message-column > section {
   display: flex;
   flex-direction: column;

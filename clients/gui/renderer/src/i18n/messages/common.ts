@@ -826,10 +826,6 @@ export const commonMessages = {
     en: "{kind, select, userMessage {This message} dynamicToolCall {This tool record} other {This historical content}} is large ({size, number} MiB). Load the full content when needed.",
   },
   "chat.sent.appContent": { "zh-CN": "应用内容", en: "App content" },
-  "chat.history.reloadPage": {
-    "zh-CN": "加载此处历史消息",
-    en: "Load messages in this gap",
-  },
   "chat.history.turnTailOmitted": {
     "zh-CN": "本轮其余步骤与回复未加载",
     en: "Remaining steps and reply in this turn are not loaded",

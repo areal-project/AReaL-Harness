@@ -27,6 +27,8 @@ export function withHistoryTopology(localThread: Data): Data[] {
   const inlineGaps: Data[] = [];
   const tailGapsByTurn = new Map<string, Data[]>();
   for (const gap of gaps) {
+    // 顶边缺页（atTop）已由 displayHistory.complete=false 与顶部上滑自动翻页接管，不在正文里插入缺口项。
+    if (gap.atTop === true) continue;
     // 缺页归属的旧轮次仍驻留、且 beforeItemId 落在后续轮次时，把缺页留在被截断轮次末尾，
     // 避免落到下一轮“继续执行”之前或已截断轮次的“已完成”之后；跨多轮缺口优先按最旧缺页首项归属识别。
     const candidates =

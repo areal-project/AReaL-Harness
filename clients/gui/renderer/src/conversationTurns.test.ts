@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import { executionSegments, progressGroups } from "./conversationPresentation.js";
 import { precedingTurnIssues, turnContextStamp, withHistoryTopology } from "./conversationTurns.js";
-import { cacheHistoryPages, refreshReadingWindow } from "./host-history-cache.js";
+import { cacheHistoryPages, refreshReadingWindow, retainTarget } from "./host-history-cache.js";
 
 const { historyGaps, pageTopology } = createRequire(import.meta.url)(
   "@areal/workbench/history-projection",
@@ -653,6 +653,117 @@ describe("cacheHistoryPages turn-preserving eviction", () => {
     expect(cacheHistoryPages(owner, scanned, "c0", scanned)).toBe(true);
     expect(owner.nextCursor).toBeUndefined();
     expect(owner.complete).toBe(true);
+  });
+
+  it("omits top-edge atTop gaps from turn items because upward scroll owns top pagination", () => {
+    const [turn1] = withHistoryTopology({
+      id: "main",
+      turns: [
+        {
+          id: "t1",
+          status: "inProgress",
+          items: [
+            { id: "step-8", type: "dynamicToolCall", tool: "run_command", status: "completed" },
+          ],
+        },
+      ],
+      displayHistory: {
+        pageTopology: [],
+        gaps: [{ id: "p-oldest", beforeItemId: "step-8", atTop: true, topologyKnown: false }],
+      },
+    });
+    expect(turn1.items.some((item: { type: string }) => item.type === "historyPageGap")).toBe(
+      false,
+    );
+  });
+
+  it("keeps an internal unknown-topology gap inside a single turn TurnProgress without splitting it", () => {
+    const items = [
+      { id: "u1", type: "userMessage", content: [{ type: "text", text: "build" }] },
+      { id: "t1", type: "dynamicToolCall", tool: "edit_files", status: "completed", success: true },
+      { id: "gap-1", type: "historyPageGap", atTop: false, topologyKnown: false, disjoint: true },
+      {
+        id: "t2",
+        type: "dynamicToolCall",
+        tool: "run_command",
+        status: "completed",
+        success: true,
+      },
+    ];
+    const segments = executionSegments(items, "inProgress");
+    const groups = progressGroups(segments, "turn-1");
+    expect(groups.filter((group) => group.progress)).toHaveLength(1);
+    expect(
+      groups.find((group) => group.progress)?.entries.some(({ item }) => item.id === "gap-1"),
+    ).toBe(true);
+  });
+
+  it("protects pages adjacent to a pinned older anchor during live roll eviction and marks disjoint gaps", () => {
+    const baseSession = {
+      connectionId: "conn",
+      gatewayGeneration: 1,
+      subscriptionId: "sub",
+      serviceGeneration: 1,
+      projectId: "proj",
+      threadId: "main",
+    } as never;
+    const pad = "x".repeat(55 * 1024);
+    const makeItem = (id: string) => ({
+      id,
+      type: "dynamicToolCall",
+      tool: "run_command",
+      status: "completed",
+      success: true,
+      contentItems: [{ type: "text", text: pad }],
+    });
+    let owner = refreshReadingWindow(undefined, baseSession, {
+      thread: {
+        id: "main",
+        turns: [{ id: "t1", status: "inProgress", items: [makeItem("s0"), makeItem("s1")] }],
+      },
+      history: { snapshotId: "snap-0", nextCursor: null, complete: true },
+    } as never);
+    // Roll s0 into page 1, then pin s0 (user scrolled up to read early steps of a long turn).
+    owner = refreshReadingWindow(owner, baseSession, {
+      thread: {
+        id: "main",
+        turns: [{ id: "t1", status: "inProgress", items: [makeItem("s1"), makeItem("s2")] }],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "snap-1:p1", complete: false },
+    } as never);
+    retainTarget(owner, "viewport", 1, { turnId: "t1", itemId: "s0" });
+    for (let i = 3; i <= 20; i++) {
+      owner = refreshReadingWindow(owner, baseSession, {
+        thread: {
+          id: "main",
+          turns: [
+            {
+              id: "t1",
+              status: "inProgress",
+              items: [makeItem(`s${i - 1}`), makeItem(`s${i}`)],
+            },
+          ],
+        },
+        history: { snapshotId: `snap-${i}`, nextCursor: `snap-${i}:p1`, complete: false },
+      } as never);
+    }
+    const residentItemIds = new Set(
+      owner.pages.flatMap((page) => page.data.map((entry) => entry.sourceItemId)),
+    );
+    // 用户锚定的 s0 与紧邻其下方的 s1 必须保持连续驻留，不被滚出驱逐在眼皮底下掏洞。
+    expect(residentItemIds.has("s0")).toBe(true);
+    expect(residentItemIds.has("s1")).toBe(true);
+
+    // 实时无重叠跳跃（disjoint）产生的缺口应显式标记 disjoint: true 供阅读层自动静默补齐。
+    owner = refreshReadingWindow(owner, baseSession, {
+      thread: {
+        id: "main",
+        turns: [{ id: "t1", status: "inProgress", items: [makeItem("s99")] }],
+      },
+      history: { snapshotId: "snap-jump", nextCursor: "snap-jump:p1", complete: false },
+    } as never);
+    const gaps = historyGaps(owner);
+    expect(gaps.some((gap: { disjoint?: boolean }) => gap.disjoint === true)).toBe(true);
   });
 });
 

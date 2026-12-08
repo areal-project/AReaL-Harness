@@ -100,6 +100,7 @@ export type PageRecord = {
   cursor: string;
   snapshotId?: string;
   afterItemId?: string;
+  disjoint?: boolean;
   items: ReturnType<typeof pageTopology>;
 };
 

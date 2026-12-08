@@ -94,7 +94,7 @@ export function mergeHistory(
 }
 export function historyGaps(window: {
   pages: { pageId: string; data: HistoryEntry[] }[];
-  pageRecords: { id: string; items: { turnId?: string }[] }[];
+  pageRecords: { id: string; disjoint?: boolean; items: { turnId?: string }[] }[];
   baselineFirstItemId?: string;
 }) {
   const cached = new Map(window.pages.map((page) => [page.pageId, page]));
@@ -110,9 +110,9 @@ export function historyGaps(window: {
     const start = index;
     while (index + 1 < window.pageRecords.length && !cached.has(window.pageRecords[index + 1].id))
       index++;
-    const topologyKnown = window.pageRecords
-      .slice(start, index + 1)
-      .every((record) => record.items.length > 0);
+    const span = window.pageRecords.slice(start, index + 1);
+    const topologyKnown = span.every((record) => record.items.length > 0);
+    const disjoint = span.some((record) => record.disjoint === true);
     const tailItem = topologyKnown ? window.pageRecords[start]?.items.at(-1) : undefined;
     const headItem = topologyKnown ? window.pageRecords[index]?.items[0] : undefined;
     const turnId =
@@ -122,13 +122,11 @@ export function historyGaps(window: {
     const spansTurns =
       topologyKnown &&
       !!headTurnId &&
-      window.pageRecords
-        .slice(start, index + 1)
-        .some((record) =>
-          record.items.some(
-            (item) => typeof item.turnId === "string" && item.turnId && item.turnId !== headTurnId,
-          ),
-        );
+      span.some((record) =>
+        record.items.some(
+          (item) => typeof item.turnId === "string" && item.turnId && item.turnId !== headTurnId,
+        ),
+      );
     const atTop = index === window.pageRecords.length - 1;
     const oldestId = window.pageRecords[index].id;
     const newestId = window.pageRecords[start].id;
@@ -138,6 +136,7 @@ export function historyGaps(window: {
       beforeItemId,
       atTop,
       topologyKnown,
+      ...(disjoint ? { disjoint: true } : {}),
       ...(turnId ? { turnId } : {}),
       ...(headTurnId && headTurnId !== turnId ? { headTurnId } : {}),
       ...(spansTurns ? { spansTurns: true } : {}),

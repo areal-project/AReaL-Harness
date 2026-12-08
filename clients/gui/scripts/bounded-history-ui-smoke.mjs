@@ -195,8 +195,11 @@ try {
   assert.ok((await pages.count()) <= 16);
   const gap = page.locator("[data-history-page-id]").first();
   await gap.waitFor();
+  assert.equal(await gap.getByRole("button").count(), 0);
   const beforeGap = fixture.snapshot().calls;
-  await gap.getByRole("button").click();
+  await gap.scrollIntoViewIfNeeded();
+  await messages.focus();
+  await page.keyboard.press("PageDown");
   await pending(beforeGap + 1);
   await page.waitForFunction(() => {
     const data = document.querySelector("[data-fixture-history]")?.dataset.fixtureHistory;
@@ -206,7 +209,9 @@ try {
   assert.ok((await pages.count()) <= 16);
   assert.equal(await anchor.count(), 1);
   await page.screenshot({ path: join(evidence, "paging-gap.png"), animations: "disabled" });
-  report.checks.push("resident pages stay bounded and clicking a gap reloads one page");
+  report.checks.push(
+    "resident pages stay bounded and scrolling near a silent gap sentinel reloads one page without a manual button",
+  );
 
   const turns = Array.from({ length: 30 }, (_, index) =>
     completed(`ordinary-${index}`, [

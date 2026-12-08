@@ -134,35 +134,38 @@ export function renderTranscriptTurn(
     omittedTurnFailures,
     hasTailHistoryGap,
   } = view;
-  const renderGap = (gap: Data, compact = false) => {
-    const cue =
-      gap.tailGap === true
-        ? omittedTurnFailures > 0
-          ? t("chat.history.turnTailOmittedWithFailures", {
-              count: omittedTurnFailures,
-            })
-          : t("chat.history.turnTailOmitted")
-        : undefined;
-    const inlineButton = compact && !cue && !matchesFailedGap(gap);
-    const reload = (
-      <Button
-        key={gap.id}
-        type="button"
-        data-history-page-id={inlineButton ? gap.id : undefined}
-        variant="ghost"
-        size="sm"
-        disabled={localThread.displayHistory?.loadingOlder}
-        onClick={(event) => live.reloadGap?.(gap, event.currentTarget)}
-      >
-        {t("chat.history.reloadPage")}
-      </Button>
-    );
-    if (inlineButton) return reload;
+  const renderGap = (gap: Data) => {
+    if (matchesFailedGap(gap)) {
+      const cue =
+        gap.tailGap === true
+          ? omittedTurnFailures > 0
+            ? t("chat.history.turnTailOmittedWithFailures", {
+                count: omittedTurnFailures,
+              })
+            : t("chat.history.turnTailOmitted")
+          : undefined;
+      return (
+        <div
+          key={gap.id}
+          className="notice"
+          data-history-page-id={gap.id}
+          data-history-newest-page-id={gap.newestPageId || undefined}
+        >
+          {cue && <span>{cue}</span>}
+          {retryHistory}
+        </div>
+      );
+    }
+    // 正常阅读不渲染手动“加载此处历史消息”按钮，仅留不可见观察哨兵由 useOlderHistory 静默补读。
     return (
-      <div key={gap.id} className="notice" data-history-page-id={gap.id}>
-        {cue && <span>{cue}</span>}
-        {matchesFailedGap(gap) ? retryHistory : reload}
-      </div>
+      <div
+        key={gap.id}
+        className="history-gap-sentinel"
+        aria-hidden="true"
+        data-history-page-id={gap.id}
+        data-history-newest-page-id={gap.newestPageId || undefined}
+        data-history-gap-disjoint={gap.disjoint === true ? "true" : undefined}
+      />
     );
   };
   const stopHeading = (

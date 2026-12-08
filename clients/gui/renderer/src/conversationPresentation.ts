@@ -1270,7 +1270,8 @@ export function progressGroups(
   let boundary = turnId;
   let group: (typeof groups)[number] | undefined;
   segments.forEach((item, index) => {
-    if (item.type === "historyPageGap" && item.topologyKnown && !item.spansTurns) {
+    // 单个回合内部的缺页哨兵（非跨多轮、非轮次尾部截断）留在已开启的过程总组内，避免拓扑被裁空时把运行中回合劈出多余的“本轮过程”。
+    if (item.type === "historyPageGap" && !item.spansTurns && !item.tailGap) {
       if (group) group.entries.push({ item, index });
       else groups.push({ id: item.id, progress: false, entries: [{ item, index }] });
       return;
