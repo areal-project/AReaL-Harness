@@ -1,11 +1,16 @@
 pub mod patch;
 pub mod recovery;
+pub mod shell;
 
 pub use patch::{
-    ChangedItem, PatchError, PatchOutcome, apply_conversation_patch, prepend_history_turns,
+    ChangedItem, PatchError, PatchOutcome, apply_conversation_patch,
+    apply_conversation_patch_in_place, prepend_history_turns,
 };
 pub use recovery::{
     ReceiptOutcome, RecoveryEffect, SubmissionLedger, SubmissionRecord, SubmissionState,
+};
+pub use shell::{
+    KeyedDelta, ShellDelta, ShellError, ShellState, ShellSubscriptionIdentity, ShellView,
 };
 
 use serde::{Deserialize, Serialize};
@@ -139,6 +144,7 @@ pub struct SessionClientCore {
     pub freshness: SessionFreshness,
     pub session: Option<ActiveSession>,
     pub submissions: SubmissionLedger,
+    pub shell: ShellState,
 }
 
 impl SessionClientCore {
@@ -152,6 +158,7 @@ impl SessionClientCore {
             freshness: SessionFreshness::Idle,
             session: None,
             submissions: ledger.restore_after_restart(),
+            shell: ShellState::new(),
         }
     }
 
@@ -243,16 +250,15 @@ impl SessionClientCore {
             }];
         }
 
-        // 4. 连续补丁合并：只对外发出实际变化的 Item 坐标。
+        // 4. 连续补丁合并：只对外发出实际变化的 Item 坐标，纯 textAppend 走零克隆原地快路径。
         let patch = maybe_patch.expect("updated event carries patch");
-        match apply_conversation_patch(&active.snapshot, &patch) {
-            Ok(outcome) => {
+        match apply_conversation_patch_in_place(&mut active.snapshot, &patch) {
+            Ok(changed_items) => {
                 active.identity.sequence = incoming_id.sequence;
-                active.snapshot = outcome.snapshot;
                 vec![ClientEffect::ItemsChanged {
                     thread_id: active.identity.thread_id.clone(),
                     sequence: active.identity.sequence,
-                    items: outcome.changed_items,
+                    items: changed_items,
                 }]
             }
             Err(err) => {
@@ -773,5 +779,194 @@ mod tests {
             }]
         );
         assert!(matches!(core.freshness, SessionFreshness::Stale { .. }));
+    }
+
+    #[test]
+    fn scenario_9_shell_snapshot_delta_and_stale_generation_guard() {
+        let mut core = SessionClientCore::new();
+        let id = |seq: u64, gw: &str| ShellSubscriptionIdentity {
+            connection_id: "conn-shell".into(),
+            gateway_generation: gw.into(),
+            subscription_id: "sub-shell".into(),
+            sequence: seq,
+        };
+
+        core.shell
+            .install_snapshot(
+                id(1, "gw-1"),
+                ShellView {
+                    projects: vec![
+                        json!({"projectId": "proj-a", "name": "Alpha", "summaries": {"items": [{"id": "t-1"}]}}),
+                        json!({"projectId": "proj-b", "name": "Beta", "summaries": {"items": []}}),
+                    ],
+                    navigation: vec![json!({"sourceId": "src-1", "sidebarRevision": 1})],
+                },
+            )
+            .unwrap();
+
+        // 合法 seq=2 增量：更新 proj-a、删除 proj-b、新增 proj-c。
+        let applied = core
+            .shell
+            .apply_delta(
+                id(2, "gw-1"),
+                ShellDelta {
+                    projects: KeyedDelta {
+                        upsert: vec![
+                            json!({"projectId": "proj-a", "name": "Alpha Updated", "summaries": {"items": [{"id": "t-1"}, {"id": "t-2"}]}}),
+                            json!({"projectId": "proj-c", "name": "Gamma", "summaries": {"items": []}}),
+                        ],
+                        remove: vec!["proj-b".into()],
+                    },
+                    navigation: KeyedDelta {
+                        upsert: vec![json!({"sourceId": "src-1", "sidebarRevision": 2})],
+                        remove: vec![],
+                    },
+                },
+            )
+            .unwrap();
+        assert!(applied);
+        let view = core.shell.view.as_ref().unwrap();
+        let project_ids: Vec<&str> = view
+            .projects
+            .iter()
+            .map(|p| p["projectId"].as_str().unwrap())
+            .collect();
+        assert_eq!(project_ids, vec!["proj-a", "proj-c"]);
+        assert_eq!(view.projects[0]["name"], "Alpha Updated");
+
+        // 重复 seq=2 幂等忽略。
+        let dup = core
+            .shell
+            .apply_delta(
+                id(2, "gw-1"),
+                ShellDelta {
+                    projects: KeyedDelta {
+                        upsert: vec![],
+                        remove: vec!["proj-a".into()],
+                    },
+                    navigation: KeyedDelta {
+                        upsert: vec![],
+                        remove: vec![],
+                    },
+                },
+            )
+            .unwrap();
+        assert!(!dup);
+        assert_eq!(core.shell.view.as_ref().unwrap().projects.len(), 2);
+
+        // 旧代际 gatewayGeneration 迟到增量必须被拒，不能覆盖当前状态。
+        let stale = core.shell.apply_delta(
+            id(3, "gw-old"),
+            ShellDelta {
+                projects: KeyedDelta {
+                    upsert: vec![],
+                    remove: vec!["proj-a".into()],
+                },
+                navigation: KeyedDelta {
+                    upsert: vec![],
+                    remove: vec![],
+                },
+            },
+        );
+        assert_eq!(stale, Err(ShellError::StaleStream));
+
+        // 跳号 seq=5 显式返回 SequenceGap。
+        let gap = core.shell.apply_delta(
+            id(5, "gw-1"),
+            ShellDelta {
+                projects: KeyedDelta {
+                    upsert: vec![],
+                    remove: vec![],
+                },
+                navigation: KeyedDelta {
+                    upsert: vec![],
+                    remove: vec![],
+                },
+            },
+        );
+        assert_eq!(
+            gap,
+            Err(ShellError::SequenceGap {
+                expected: 3,
+                actual: 5
+            })
+        );
+    }
+
+    #[test]
+    fn scenario_10_large_1500_turn_history_and_text_append_budget() {
+        let mut turns = Vec::with_capacity(1500);
+        for i in 0..1500usize {
+            turns.push(json!({
+                "id": format!("turn-{i}"),
+                "status": if i == 1499 { "inProgress" } else { "completed" },
+                "items": [{
+                    "id": format!("item-{i}"),
+                    "type": "agentMessage",
+                    "text": format!("Historical turn {i} summary content.")
+                }]
+            }));
+        }
+        let snapshot = json!({
+            "thread": { "id": "thread-1500", "updatedAt": 1, "turns": turns },
+            "history": { "view": "own", "complete": true }
+        });
+
+        let mut core = SessionClientCore::new();
+        let install_start = std::time::Instant::now();
+        core.install_session(
+            SubscriptionIdentity {
+                connection_id: "conn-bench".into(),
+                gateway_generation: "gw-1".into(),
+                subscription_id: "sub-bench".into(),
+                project_id: "proj-bench".into(),
+                service_generation: "svc-1".into(),
+                thread_id: "thread-1500".into(),
+                sequence: 1,
+            },
+            SessionAccess::Live,
+            snapshot,
+        );
+        let install_us = install_start.elapsed().as_micros();
+
+        let mut step_us = Vec::with_capacity(200);
+        let chunk = "x".repeat(320);
+        for step in 1..=200u64 {
+            let t0 = std::time::Instant::now();
+            let effects = core.apply_event(SessionEvent::Updated {
+                identity: SubscriptionIdentity {
+                    connection_id: "conn-bench".into(),
+                    gateway_generation: "gw-1".into(),
+                    subscription_id: "sub-bench".into(),
+                    project_id: "proj-bench".into(),
+                    service_generation: "svc-1".into(),
+                    thread_id: "thread-1500".into(),
+                    sequence: step + 1,
+                },
+                view: "conversation".into(),
+                patch: json!({
+                    "turns": [{
+                        "id": "turn-1499",
+                        "items": [{ "id": "item-1499", "textAppend": chunk }]
+                    }]
+                }),
+            });
+            step_us.push(t0.elapsed().as_micros());
+            assert_eq!(effects.len(), 1);
+        }
+
+        step_us.sort_unstable();
+        let p95_us = step_us[(step_us.len() * 95) / 100];
+        let final_text = core.session.as_ref().unwrap().snapshot["thread"]["turns"][1499]["items"]
+            [0]["text"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            final_text.len(),
+            "Historical turn 1499 summary content.".len() + 320 * 200
+        );
+        eprintln!(
+            "stage2_client_core_1500_turns install_us={install_us} steps=200 p95_apply_us={p95_us}"
+        );
     }
 }

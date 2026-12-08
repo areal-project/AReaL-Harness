@@ -97,6 +97,17 @@ export {
   startBrowserScreenshotTransparentWindowBootstrap,
   TRANSPARENT_WINDOW_PRESENTATION_GRACE_MS,
 } from "./upstream/browser/browserTransparentWindowBootstrap.js";
+export {
+  ModeBBrowserControlPlane,
+  type BrowserControlOwner,
+  type BrowserPresentationMode,
+  type ModeBDecision,
+  type ModeBDragState,
+  type ModeBPageIdentity,
+  type ModeBPreparedPlan,
+  type ModeBRejectionCode,
+  type ModeBSnapshot,
+} from "./modeBControl.js";
 
 export function describeBrowserCommands() {
   return {

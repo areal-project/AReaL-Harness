@@ -262,6 +262,131 @@ pub fn apply_conversation_patch(
     })
 }
 
+/// 高频流式原地合并快路径：当补丁仅对现有 Turn/Item 追加 `textAppend` 且不改写头部或排序时，
+/// 先做全量校验再原地 `String::push_str`，避免 1,500+ Turn 会话每次流式分片整表克隆；
+/// 任何结构变更或非纯追加补丁自动回退到全量 `apply_conversation_patch`。
+pub fn apply_conversation_patch_in_place(
+    snapshot: &mut Value,
+    patch: &Value,
+) -> Result<Vec<ChangedItem>, PatchError> {
+    if let Some(changed) = try_apply_text_append_in_place(snapshot, patch)? {
+        return Ok(changed);
+    }
+    let outcome = apply_conversation_patch(snapshot, patch)?;
+    *snapshot = outcome.snapshot;
+    Ok(outcome.changed_items)
+}
+
+fn try_apply_text_append_in_place(
+    snapshot: &mut Value,
+    patch: &Value,
+) -> Result<Option<Vec<ChangedItem>>, PatchError> {
+    let Some(patch_obj) = as_object(patch) else {
+        return Ok(None);
+    };
+    if patch_obj.get("head").is_some() || patch_obj.get("order").is_some() {
+        return Ok(None);
+    }
+    let Some(patch_turns) = patch_obj.get("turns").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let Some(turns) = snapshot
+        .as_object_mut()
+        .and_then(|root| root.get_mut("thread"))
+        .and_then(Value::as_object_mut)
+        .and_then(|thread| thread.get_mut("turns"))
+        .and_then(Value::as_array_mut)
+    else {
+        return Ok(None);
+    };
+
+    // 阶段 1：只读定位并全量校验，确保非法补丁在写入前原子中止。
+    let mut ops: Vec<(usize, usize, String, String, String)> = Vec::new();
+    for turn_patch in patch_turns {
+        let Some(turn_patch_obj) = as_object(turn_patch) else {
+            return Ok(None);
+        };
+        if turn_patch_obj.get("head").is_some() || turn_patch_obj.get("order").is_some() {
+            return Ok(None);
+        }
+        let Some(turn_id) = turn_patch_obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(None);
+        };
+        let Some(patch_items) = turn_patch_obj.get("items").and_then(Value::as_array) else {
+            return Ok(None);
+        };
+        // 反向查找：流式更新几乎总是命中最后一个活跃 Turn，均摊 O(1)。
+        let Some(turn_idx) = turns
+            .iter()
+            .rposition(|t| t.get("id").and_then(Value::as_str) == Some(turn_id))
+        else {
+            return Ok(None);
+        };
+        let Some(items) = turns[turn_idx].get("items").and_then(Value::as_array) else {
+            return Ok(None);
+        };
+
+        for item_patch in patch_items {
+            let Some(item_patch_obj) = as_object(item_patch) else {
+                return Ok(None);
+            };
+            if item_patch_obj.get("value").is_some() {
+                return Ok(None);
+            }
+            let Some(item_id) = item_patch_obj
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            else {
+                return Ok(None);
+            };
+            let Some(suffix) = item_patch_obj.get("textAppend").and_then(Value::as_str) else {
+                return Ok(None);
+            };
+            let Some(item_idx) = items
+                .iter()
+                .rposition(|it| it.get("id").and_then(Value::as_str) == Some(item_id))
+            else {
+                return Ok(None);
+            };
+            if items[item_idx]
+                .get("text")
+                .and_then(Value::as_str)
+                .is_none()
+            {
+                return Ok(None);
+            }
+            ops.push((
+                turn_idx,
+                item_idx,
+                turn_id.to_owned(),
+                item_id.to_owned(),
+                suffix.to_owned(),
+            ));
+        }
+    }
+
+    // 阶段 2：零克隆原地追加。
+    let mut changed_items = Vec::with_capacity(ops.len());
+    for (turn_idx, item_idx, turn_id, item_id, suffix) in ops {
+        if let Some(Value::String(text)) = turns[turn_idx]
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .and_then(|items| items.get_mut(item_idx))
+            .and_then(Value::as_object_mut)
+            .and_then(|item| item.get_mut("text"))
+        {
+            text.push_str(&suffix);
+        }
+        changed_items.push(ChangedItem { turn_id, item_id });
+    }
+    Ok(Some(changed_items))
+}
+
 /// 将更早的历史分页前置合并到当前快照中，按 `turn.id` 去重，保证零丢重。
 pub fn prepend_history_turns(snapshot: &Value, older_turns: &[Value]) -> Result<Value, PatchError> {
     let mut root = as_object(snapshot)

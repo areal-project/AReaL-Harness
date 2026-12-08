@@ -81,7 +81,7 @@
 ### 3.4 NSH 实验目录与 Host 接入红线
 
 - `clients/nsh/` 作为普通 Host WebSocket 协议客户端接入，**禁止调用 `frontend.subscribe` 或伪造 Electron 原生前端 `source`**（避免触发 `core/host/src/workbench_frontend.rs` 的 `COMMAND_CONFLICT` 冲突），生命周期管道与原生工具继续由原 Electron 独占。
-- 工具链隔离：主仓 `rust-toolchain.toml` 锁定 `rustc 1.94.0`，而 `nsh 0.7.1`（`rev: f78eace`）依赖 `rustc >= 1.97`；已通过 `clients/nsh/rust-toolchain.toml`（`channel = "stable"`）与独立 `[workspace]` 隔离，不影响主仓构建。
+- 工具链隔离：主仓 `rust-toolchain.toml` 锁定 `rustc 1.94.0`，而 `nsh 0.8.1`（`98b97b1`）依赖 `rustc >= 1.97`；已通过 `clients/nsh/rust-toolchain.toml`（`channel = "stable"`）与独立 `[workspace]` 隔离，不影响主仓构建。
 - 已在 `schemas/architecture-manifest.json` 注册 `nsh-ui-kit-isolation` 与 `nsh-feature-isolation` 两条规则，阻断 `ui-kit` / `features/*` 反向依赖壳层、传输层、Electron 或 `core/host`。
 
 ---
@@ -94,7 +94,27 @@
   - 轨 2：修复 `turnContextStamp` 流式高频击穿历史 `MemoTurn` 缓存问题；
   - 轨 3：移除 Bots 启动预加载，落地 `?surface=bots` / `?surface=trajectory` 独立子界面路由；
   - 轨 4：`clients/nsh/` 接入 `conversationTextAppendV1`、只读本机 Host 描述符探测、分栏布局状态与多行 Composer IME 组合态守卫（headless `nsh test` 4/4 通过，含 200 步 64 KiB `textAppend` 实测；真机 120Hz 滚动帧率与系统中文 IME 实窗验收留待 Stage 2 硬件门禁）。
-- **W6（Stage 2 三票正式拍板）**：
-  1. **NSH 桌面票**：在 macOS 真机上，120Hz 流式/缩放、中文 IME（零误发/零丢字）、1,500 Turn 历史读取（`clickToPaint ≤ 200 ms`）与内存峰值**明显胜过优化后的 Electron** → 放行 NSH macOS Canary；否则继续以优化后的 Electron 为桌面主力，零主干污染。
-  2. **Rust 共享内核票**：`clients/client-core` 覆盖全部核心会话/恢复路径且 native/WASM（若启用）一致性 100% 达标 → 启动独立移动 NSH 客户端回接共用。
-  3. **浏览器形态 B 票**：独立 Chrome Sidecar + 右栏实时预览/接管原型通过 4 条硬场景验收 → 启动正式切换，不与聊天 PoC 捆绑。
+- **W6（Stage 2 三票验证基座已就绪 + 实机拍板清单）**：
+  1. **NSH 桌面票（已升级 `nsh 0.8.1 / 98b97b1`）**：
+     - 自动化已证明：在 `nsh 0.8.1` headless runner 中 6/6 用例全绿；`SessionBridge` 接入 Shell 多项目增量同步与分栏切换；**1,500 Turn 会话安装 + 200 步 64 KiB `textAppend` 流式追加经 QuickJS↔Rust 桥接总耗时 14 ms**（远低于 200 ms `clickToPaint` 预算）。
+     - 实机窗口待人工拍板（见下方 macOS 真机验收清单）：在 macOS 真机窗口对比 120Hz 流式滚动/分屏拖拽帧率、系统中文输入法手打（零误发/零丢字）与内存峰值，若明显胜过优化后的 Electron 则放行 NSH macOS Canary，否则继续以优化后的 Electron 为主力。
+  2. **Rust 共享内核票（`clients/client-core` 10/10 全绿）**：
+     - 自动化已证明：新增纯 Rust `ShellState`（`shell.snapshot` / `shell.delta`、旧代际拒绝、跳号检测）与零克隆原地 `apply_conversation_patch_in_place` 快路径；1,500 Turn 会话单步流式合并 p95 从 **3,882 µs 降至 3 µs（~1,294x 加速）**；零 OS/I/O 依赖，具备直接回接独立移动 NSH 客户端条件。
+  3. **浏览器形态 B 票（`@areal/browser-automation` `ModeBBrowserControlPlane` 4/4 全绿）**：
+     - 自动化已证明：新增控制面状态机，将工具控制权（租约、`prepare`/`execute`、`pageGeneration` + `controlEpoch` 围栏、文档授权）与呈现/人工接管层解耦，并通过四条硬场景单测（批准后用户抢占、拖动中失焦自动释放、页面换代旧回调拒绝、关闭后文档授权立即撤销）。
+     - Electron 核心体验线同步完成 `MessageResponse` 引用稳定性优化（固定 `linkSafety` / `useCallback(urlTransform)` / `useMemo(normalizeMessageSingleDollarMath)`）及 `streamingFrameCoalescer` 帧合批原语（3/3 单测）。
+
+---
+
+## 5. Stage 2 macOS 真机窗口验收清单（W6 最终拍板用）
+
+自动化测试已证明 Host 协议增量、纯 Rust 1,500 Turn 原地合并、浏览器形态 B 四场景控制面状态机与 `nsh 0.8.1` headless 行为；以下 3 项需在 macOS 真实图形会话中人工观察并记录对比数据后拍板：
+
+1. **NSH 0.8.1 实窗与中文输入法手测**：
+   - 命令：`cd clients/nsh && nsh dev .`
+   - 预期：原生 macOS 窗口拉起，左侧栏拖动/按钮缩放在 `[180px, 420px]` 平滑无撕裂，切系统拼音输入法组合态按 Enter 不误发、按 Esc 仅取消候选词、提交后正文不丢字。
+2. **优化后 Electron 独立子界面与流式渲染手测**：
+   - 命令：在隔离用户目录启动 `clients/gui`，打开 `?surface=bots` 与 `?surface=trajectory&projectId=<id>&threadId=<id>`，并在 1,000+ Turn 会话中触发长回答流式输出。
+   - 预期：默认启动不再加载 Bots 代码包；独立子界面可正常打开并返回主工作台；长回答流式输出时历史 Turn 不抖动、滚动跟手。
+3. **浏览器形态 B 独立 Chrome 接管实窗对比（后续接入 Sidecar 后）**：
+   - 预期：批准点击后立刻切入人工接管窗口不触发迟到点击；拖拽途中 `Cmd+Tab` 失焦后指针不卡死；关闭标签后原文件授权不可复用。

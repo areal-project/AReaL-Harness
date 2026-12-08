@@ -56,6 +56,8 @@ import {
 import { STREAMDOWN_CONTROLS } from "./streamdown-controls.js";
 import { parsePluginStableId } from "../../mentions/mentionMarkdown.js";
 import { messageResponseSettled } from "../../conversationReadingDom.js";
+const LINK_SAFETY_DISABLED = { enabled: false } as const;
+const AREAL_BLOB_URL_RE = /^areal:\/\/blob\/[A-Za-z0-9_-]+$/;
 // Markdown file resources and agent replies often contain bare relative links and
 // images; make their URL kind explicit before Streamdown's URL hardening, which
 // otherwise renders them as "[blocked]". Resource readers and replies opt in.
@@ -600,6 +602,15 @@ export const MessageResponse = memo(function MessageResponse({
   useLayoutEffect(() => {
     rootRef.current?.dispatchEvent(new Event(messageResponseSettled, { bubbles: true }));
   }, []);
+  const hasImageRenderer = Boolean(onRenderImage);
+  const urlTransform = useCallback(
+    (url: string, key: string, node: Parameters<typeof defaultUrlTransform>[2]) =>
+      hasImageRenderer && key === "src" && AREAL_BLOB_URL_RE.test(url)
+        ? url
+        : defaultUrlTransform(url, key, node),
+    [hasImageRenderer],
+  );
+  const normalizedMarkdown = useMemo(() => normalizeMessageSingleDollarMath(children), [children]);
   return (
     <>
       <div ref={rootRef} className={className}>
@@ -612,14 +623,10 @@ export const MessageResponse = memo(function MessageResponse({
           rehypePlugins={rehypePlugins}
           plugins={plugins}
           controls={STREAMDOWN_CONTROLS}
-          linkSafety={{ enabled: false }}
-          urlTransform={(url, key, node) =>
-            onRenderImage && key === "src" && /^areal:\/\/blob\/[A-Za-z0-9_-]+$/.test(url)
-              ? url
-              : defaultUrlTransform(url, key, node)
-          }
+          linkSafety={LINK_SAFETY_DISABLED}
+          urlTransform={urlTransform}
         >
-          {normalizeMessageSingleDollarMath(children)}
+          {normalizedMarkdown}
         </MarkdownSurface>
       </div>
       <Dialog

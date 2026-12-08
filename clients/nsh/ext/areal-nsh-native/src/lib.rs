@@ -3,7 +3,8 @@
 
 use areal_client_core::{
     HistoryPageResponse, ReceiptOutcome, SessionAccess, SessionClientCore, SessionEvent,
-    SessionFreshness, SubmissionLedger, SubscriptionIdentity,
+    SessionFreshness, ShellDelta, ShellSubscriptionIdentity, ShellView, SubmissionLedger,
+    SubscriptionIdentity,
 };
 use nsh_core::prelude::*;
 
@@ -141,6 +142,49 @@ impl SessionBridge {
     #[getter]
     pub fn pending_unknown_count(&self) -> u32 {
         self.core.submissions.pending_unknown_ids().len() as u32
+    }
+
+    /// 安装 `shell.subscribe` 权威快照（多项目与导航列表）。
+    pub fn install_shell_snapshot(
+        &mut self,
+        identity_json: String,
+        view_json: String,
+    ) -> Result<(), String> {
+        let identity: ShellSubscriptionIdentity = serde_json::from_str(&identity_json)
+            .map_err(|e| format!("invalid shell identity: {e}"))?;
+        let view: ShellView =
+            serde_json::from_str(&view_json).map_err(|e| format!("invalid shell view: {e}"))?;
+        self.core
+            .shell
+            .install_snapshot(identity, view)
+            .map_err(|e| e.to_string())
+    }
+
+    /// 合入 `shell.updated` 增量，严格校验连接/代际/序号连续性。
+    pub fn apply_shell_delta(
+        &mut self,
+        identity_json: String,
+        delta_json: String,
+    ) -> Result<bool, String> {
+        let identity: ShellSubscriptionIdentity = serde_json::from_str(&identity_json)
+            .map_err(|e| format!("invalid shell identity: {e}"))?;
+        let delta: ShellDelta =
+            serde_json::from_str(&delta_json).map_err(|e| format!("invalid shell delta: {e}"))?;
+        self.core
+            .shell
+            .apply_delta(identity, delta)
+            .map_err(|e| e.to_string())
+    }
+
+    /// 导出当前壳层项目列表 JSON，供侧栏渲染多项目/线程摘要。
+    #[getter]
+    pub fn shell_projects_json(&self) -> String {
+        self.core
+            .shell
+            .view
+            .as_ref()
+            .and_then(|view| serde_json::to_string(&view.projects).ok())
+            .unwrap_or_else(|| "[]".to_owned())
     }
 
     /// 只读探测本机 Host 描述符（有界 <= 64 KiB）：仅返回非敏感公开连接元数据，

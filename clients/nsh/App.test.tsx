@@ -176,3 +176,129 @@ test("guards multi-line composer Enter/Esc priority during IME composition and p
   }
   expect(missingError).toContain("host descriptor unavailable");
 });
+
+test("projects shell snapshot and delta via Rust SessionBridge with stale generation protection", () => {
+  const bridge = new SessionBridge();
+  bridge.installShellSnapshot(
+    JSON.stringify({
+      connectionId: "conn-1",
+      gatewayGeneration: "gw-1",
+      subscriptionId: "sub-shell",
+      sequence: 1,
+    }),
+    JSON.stringify({
+      projects: [
+        { projectId: "proj-1", name: "Main", summaries: { items: [{ id: "t-1" }] } },
+        { projectId: "proj-2", name: "Archive", summaries: { items: [] } },
+      ],
+      navigation: [{ sourceId: "src-1", sidebarRevision: 1 }],
+    }),
+  );
+
+  const applied = bridge.applyShellDelta(
+    JSON.stringify({
+      connectionId: "conn-1",
+      gatewayGeneration: "gw-1",
+      subscriptionId: "sub-shell",
+      sequence: 2,
+    }),
+    JSON.stringify({
+      projects: {
+        upsert: [{ projectId: "proj-3", name: "New Project", summaries: { items: [] } }],
+        remove: ["proj-2"],
+      },
+      navigation: { upsert: [], remove: [] },
+    }),
+  );
+  expect(applied).toBe(true);
+  const projects = JSON.parse(bridge.shellProjectsJson) as Array<{ projectId: string }>;
+  expect(projects.map((p) => p.projectId)).toEqual(["proj-1", "proj-3"]);
+
+  let staleErr = "";
+  try {
+    bridge.applyShellDelta(
+      JSON.stringify({
+        connectionId: "conn-1",
+        gatewayGeneration: "gw-stale",
+        subscriptionId: "sub-shell",
+        sequence: 3,
+      }),
+      JSON.stringify({
+        projects: { upsert: [], remove: ["proj-1"] },
+        navigation: { upsert: [], remove: [] },
+      }),
+    );
+  } catch (error) {
+    staleErr = String(error);
+  }
+  expect(staleErr).toContain("stale or foreign shell stream identity");
+});
+
+test("handles 1,500-turn thread install and 200 textAppend deltas via nsh 0.8.1 Rust bridge within budget", () => {
+  const bridge = new SessionBridge();
+  const turns = Array.from({ length: 1500 }, (_, i) => ({
+    id: `turn-${i}`,
+    status: i === 1499 ? "inProgress" : "completed",
+    items: [
+      {
+        id: `item-${i}`,
+        type: "agentMessage",
+        text: `Turn ${i} summary payload.`,
+      },
+    ],
+  }));
+
+  const installStart = Date.now();
+  bridge.installSession(
+    JSON.stringify({
+      connectionId: "conn-1500",
+      gatewayGeneration: "gw-1",
+      subscriptionId: "sub-1500",
+      projectId: "proj-bench",
+      serviceGeneration: "svc-1",
+      threadId: "thread-1500",
+      sequence: 1,
+    }),
+    JSON.stringify({ kind: "live" }),
+    JSON.stringify({
+      thread: { id: "thread-1500", updatedAt: 1, turns },
+      history: { view: "own", complete: true },
+    }),
+  );
+  const installMs = Date.now() - installStart;
+
+  const chunk = "a".repeat(320);
+  const streamStart = Date.now();
+  for (let step = 1; step <= 200; step += 1) {
+    bridge.applyEvent(
+      JSON.stringify({
+        event: "session.updated",
+        identity: {
+          connectionId: "conn-1500",
+          gatewayGeneration: "gw-1",
+          subscriptionId: "sub-1500",
+          projectId: "proj-bench",
+          serviceGeneration: "svc-1",
+          threadId: "thread-1500",
+          sequence: step + 1,
+        },
+        view: "conversation",
+        patch: {
+          turns: [{ id: "turn-1499", items: [{ id: "item-1499", textAppend: chunk }] }],
+        },
+      }),
+    );
+  }
+  const streamMs = Date.now() - streamStart;
+
+  const finalSnapshot = JSON.parse(bridge.snapshotJson) as {
+    thread: { turns: Array<{ items: Array<{ text: string }> }> };
+  };
+  expect(finalSnapshot.thread.turns.length).toBe(1500);
+  expect(finalSnapshot.thread.turns[1499].items[0].text.length).toBe(
+    "Turn 1499 summary payload.".length + 320 * 200,
+  );
+  // 1,500 Turn 安装与 200 步 64 KiB 原地流式增量均远低于 200 ms 预算（无 O(N) 整表克隆退化）。
+  expect(installMs).toBeLessThan(200);
+  expect(streamMs).toBeLessThan(200);
+});

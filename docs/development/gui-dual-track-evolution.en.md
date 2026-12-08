@@ -81,7 +81,7 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
 ### 3.4 NSH Experimental Workspace & Host Integration Guardrails
 
 - `clients/nsh/` connects strictly as an **ordinary Host WebSocket protocol client** and must never call `frontend.subscribe` or spoof the Electron native frontend `source` (preventing `COMMAND_CONFLICT` in `core/host/src/workbench_frontend.rs`); Electron retains the Host lifecycle pipe and native tools.
-- Toolchain isolation: the root `rust-toolchain.toml` pins `rustc 1.94.0`, while `nsh 0.7.1` (`rev: f78eace`) requires `rustc >= 1.97`; `clients/nsh/rust-toolchain.toml` (`channel = "stable"`) and an isolated `[workspace]` keep the experimental crate decoupled from the main build.
+- Toolchain isolation: the root `rust-toolchain.toml` pins `rustc 1.94.0`, while `nsh 0.8.1` (`98b97b1`) requires `rustc >= 1.97`; `clients/nsh/rust-toolchain.toml` (`channel = "stable"`) and an isolated `[workspace]` keep the experimental crate decoupled from the main build.
 - Added `nsh-ui-kit-isolation` and `nsh-feature-isolation` rules in `schemas/architecture-manifest.json` to block reverse imports into shell wiring, transports, Electron, or `core/host`.
 
 ---
@@ -94,7 +94,27 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
   - Track 2: Eliminated streaming `MemoTurn` cache invalidation in `turnContextStamp`;
   - Track 3: Removed eager Bots startup preloading and added lazy standalone surface routing (`?surface=bots` / `?surface=trajectory`);
   - Track 4: Upgraded `clients/nsh/` with `conversationTextAppendV1`, read-only local Host descriptor probing, split-pane layout state, and multi-line Composer IME composition guards (4/4 headless `nsh test` passing including 200-step 64 KiB `textAppend` streaming; live-window 120Hz scroll and OS Chinese IME verification remain gated for Stage 2 hardware acceptance).
-- **W6 (Stage 2 three independent decision votes)**:
-  1. **NSH Desktop Vote**: On real macOS hardware, 120Hz streaming/resize, native Chinese IME (zero accidental send / dropped chars), 1,500-turn history load (`clickToPaint ≤ 200 ms`), and memory peak **meaningfully outperform the upgraded Electron build** → promote NSH to macOS Canary; otherwise stay on upgraded Electron with zero main-branch churn.
-  2. **Rust Client Core Vote**: `clients/client-core` covers core observe/submit/recover paths with 100% parity → adopt in the NSH mobile client.
-  3. **Browser Mode B Vote**: Independent Chrome Sidecar + live preview/takeover passes the 4 hard browser scenarios → proceed independently of chat PoC.
+- **W6 (Stage 2 three-vote verification base ready + Mac hardware checklist)**:
+  1. **NSH Desktop Vote (upgraded to `nsh 0.8.1 / 98b97b1`)**:
+     - Proven automatically: 6/6 tests passing on `nsh 0.8.1` headless runner; `SessionBridge` wired to Shell multi-project delta sync and sidebar switching; **1,500-turn install + 200-step 64 KiB `textAppend` streaming across QuickJS↔Rust completes in 14 ms total** (well within the 200 ms `clickToPaint` budget).
+     - Remaining for real macOS hardware sign-off (see Section 5): live-window 120Hz streaming/resize frame pacing, OS Chinese IME typing (zero accidental send / dropped chars), and memory peak comparison against upgraded Electron.
+  2. **Rust Client Core Vote (`clients/client-core` 10/10 passing)**:
+     - Proven automatically: added pure-Rust `ShellState` (`shell.snapshot` / `shell.delta`, stale generation rejection, sequence-gap detection) and atomic zero-clone `apply_conversation_patch_in_place` fast path, cutting 1,500-turn streaming p95 from **3,882 µs down to 3 µs (~1,294x faster)** while maintaining zero OS/I/O dependencies ready for mobile NSH client adoption.
+  3. **Browser Mode B Vote (`@areal/browser-automation` `ModeBBrowserControlPlane` 4/4 passing)**:
+     - Proven automatically: decoupled tool control (leases, `prepare`/`execute`, `pageGeneration` + `controlEpoch` fencing, document grants) from presentation/takeover, passing all 4 hard scenario tests (post-approval user preemption, focus loss during drag, stale callback after page generation change, and immediate document grant revocation on close).
+     - Electron core track also shipped referentially stable `MessageResponse` props (`linkSafety`, `useCallback(urlTransform)`, `useMemo(normalizeMessageSingleDollarMath)`) and `streamingFrameCoalescer` (3/3 unit tests).
+
+---
+
+## 5. Stage 2 macOS Real-Hardware Acceptance Checklist (W6 Final Decision)
+
+Automated tests prove Host delta compression, zero-clone 1,500-turn Rust patch application, Browser Mode B's 4-scenario control plane, and `nsh 0.8.1` headless behavior. Run these 3 live-window checks on real macOS hardware to finalize the W6 votes:
+
+1. **NSH 0.8.1 Live Window & OS Chinese IME Check**:
+   - Command: `cd clients/nsh && nsh dev .`
+   - Expected: native macOS window opens cleanly, sidebar resizing stays smooth inside `[180px, 420px]`, macOS Pinyin IME Enter during composition never sends prematurely, Esc cancels only composition, and committed CJK text drops zero characters.
+2. **Upgraded Electron Standalone Surfaces & Long-Thread Streaming Check**:
+   - Command: launch `clients/gui` in an isolated user-data directory, open `?surface=bots` and `?surface=trajectory&projectId=<id>&threadId=<id>`, and stream a long response in a 1,000+ turn thread.
+   - Expected: default startup does not load the Bots bundle; standalone surfaces render and exit cleanly; historical turns do not stutter during streaming.
+3. **Browser Mode B Live Chrome Takeover Check (once wired to sidecar runtime)**:
+   - Expected: human takeover after approval blocks late agent clicks; `Cmd+Tab` focus loss during drag releases pointer state cleanly; closing the tab revokes file/document grants immediately.
