@@ -7,7 +7,7 @@ import type {
   ReactNode,
   WheelEvent as ReactWheelEvent,
 } from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeftFromLine,
   ArrowRightToLine,
@@ -95,7 +95,7 @@ export type MarkdownTableProps = ComponentProps<"table"> &
     onNotify?: (message: string, tone: "success" | "error") => void;
   };
 
-export function MarkdownTable({
+export const MarkdownTable = memo(function MarkdownTable({
   className,
   children,
   node: _node,
@@ -460,14 +460,17 @@ export function MarkdownTable({
     let rafId: number | null = null;
     let rectWatchRafId: number | null = null;
     let rectWatchUntil = 0;
-    let latestRootRect = readMarkdownTableObservedRect(root);
-    let latestFrameRect = readMarkdownTableObservedRect(frame);
+    let stableFrames = 0;
+    let latestRootRect: ReturnType<typeof readMarkdownTableObservedRect> | null = null;
+    let latestFrameRect: ReturnType<typeof readMarkdownTableObservedRect> | null = null;
     const scheduleMeasure = () => {
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
         rafId = null;
-        latestRootRect = readMarkdownTableObservedRect(root);
-        latestFrameRect = readMarkdownTableObservedRect(frame);
+        if (latestRootRect !== null) {
+          latestRootRect = readMarkdownTableObservedRect(root);
+          latestFrameRect = readMarkdownTableObservedRect(frame);
+        }
         measureViewportMaxWidth();
         latestMeasureEdgeShadowStateRef.current();
       });
@@ -477,6 +480,8 @@ export function MarkdownTable({
       const nextRootRect = readMarkdownTableObservedRect(root);
       const nextFrameRect = readMarkdownTableObservedRect(frame);
       const rectChanged =
+        !latestRootRect ||
+        !latestFrameRect ||
         !isMarkdownTableObservedRectEqual(latestRootRect, nextRootRect) ||
         !isMarkdownTableObservedRectEqual(latestFrameRect, nextFrameRect);
 
@@ -485,15 +490,23 @@ export function MarkdownTable({
         // ResizeObserver 不一定会触发；轮询 rect 签名能让左右借位和滚动槽宽跟随布局动画更新。
         latestRootRect = nextRootRect;
         latestFrameRect = nextFrameRect;
+        stableFrames = 0;
         scheduleMeasure();
+      } else {
+        stableFrames += 1;
       }
 
-      if (performance.now() < rectWatchUntil) {
+      if (stableFrames < 4 && performance.now() < rectWatchUntil) {
         rectWatchRafId = requestAnimationFrame(watchRectChanges);
       }
     };
     const scheduleMeasureAndWatchRect = () => {
+      if (latestRootRect === null) {
+        latestRootRect = readMarkdownTableObservedRect(root);
+        latestFrameRect = readMarkdownTableObservedRect(frame);
+      }
       scheduleMeasure();
+      stableFrames = 0;
       rectWatchUntil = performance.now() + 800;
       if (rectWatchRafId === null) {
         rectWatchRafId = requestAnimationFrame(watchRectChanges);
@@ -508,8 +521,10 @@ export function MarkdownTable({
       attributes: true,
     });
 
+    // 初次挂载同步测量一次即可；仅在布局根 style/resize 真正变动时才启动短时动画帧追踪，
+    // 避免长对话数十张表格同时挂载空转 rAF。
     measureViewportMaxWidth();
-    scheduleMeasureAndWatchRect();
+    latestMeasureEdgeShadowStateRef.current();
 
     if (typeof ResizeObserver === "undefined") {
       window.addEventListener("resize", scheduleMeasureAndWatchRect);
@@ -521,10 +536,40 @@ export function MarkdownTable({
       };
     }
 
-    const stopObserving = observeResize(
-      [root, frame, viewport, table],
-      scheduleMeasureAndWatchRect,
-    );
+    let lastRootWidth = root.clientWidth;
+    let lastFrameWidth = frame.clientWidth;
+    let lastViewportWidth = viewport?.clientWidth ?? 0;
+    let lastTableWidth = table?.offsetWidth ?? 0;
+    // 流式输出只会拉高对话列（root.height 变化），与表格横向槽宽无关；
+    // 仅布局根宽度变化时启动短时 rect 动画追踪；表格/视口自身流式长宽变化只需单帧测量，不启 800ms rAF 轮询。
+    const onRootResize = () => {
+      const nextRootWidth = root.clientWidth;
+      if (nextRootWidth === lastRootWidth) return;
+      lastRootWidth = nextRootWidth;
+      scheduleMeasureAndWatchRect();
+    };
+    const onTableResize = () => {
+      const nextFrameWidth = frame.clientWidth;
+      const nextViewportWidth = viewport?.clientWidth ?? 0;
+      const nextTableWidth = table?.offsetWidth ?? 0;
+      if (
+        nextFrameWidth === lastFrameWidth &&
+        nextViewportWidth === lastViewportWidth &&
+        nextTableWidth === lastTableWidth
+      ) {
+        return;
+      }
+      lastFrameWidth = nextFrameWidth;
+      lastViewportWidth = nextViewportWidth;
+      lastTableWidth = nextTableWidth;
+      scheduleMeasure();
+    };
+    const stopObservingRoot = observeResize(root, onRootResize);
+    const stopObservingTable = observeResize([frame, viewport, table], onTableResize);
+    const stopObserving = () => {
+      stopObservingRoot();
+      stopObservingTable();
+    };
     window.addEventListener("resize", scheduleMeasureAndWatchRect);
 
     return () => {
@@ -597,7 +642,26 @@ export function MarkdownTable({
       };
     }
 
-    const stopObserving = observeResize([viewport, table], debouncedUpdate);
+    let lastScrollViewportWidth = viewport.clientWidth;
+    let lastScrollViewportScrollWidth = viewport.scrollWidth;
+    let lastScrollTableWidth = table.offsetWidth;
+    const onScrollTargetResize = () => {
+      const nextViewportWidth = viewport.clientWidth;
+      const nextScrollWidth = viewport.scrollWidth;
+      const nextTableWidth = table.offsetWidth;
+      if (
+        nextViewportWidth === lastScrollViewportWidth &&
+        nextScrollWidth === lastScrollViewportScrollWidth &&
+        nextTableWidth === lastScrollTableWidth
+      ) {
+        return;
+      }
+      lastScrollViewportWidth = nextViewportWidth;
+      lastScrollViewportScrollWidth = nextScrollWidth;
+      lastScrollTableWidth = nextTableWidth;
+      debouncedUpdate();
+    };
+    const stopObserving = observeResize([viewport, table], onScrollTargetResize);
     window.addEventListener("resize", debouncedUpdate);
 
     return () => {
@@ -620,7 +684,7 @@ export function MarkdownTable({
     const table = tableRef.current;
     const wrapper = virtualScrollbarWrapperRef.current;
     const root = resolveMarkdownTableRoot(frame, rootRef.current);
-    if (!frame || !table || !wrapper || !virtualScrollbarSticky) {
+    if (!frame || !table || !wrapper || !virtualScrollbarSticky || !virtualScrollbarVisible) {
       if (wrapper) wrapper.style.transform = "";
       return;
     }
@@ -1022,48 +1086,50 @@ export function MarkdownTable({
           </div>
         </div>
       </div>
-      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-        <DialogContent
-          finalFocus={previewButtonRef}
-          closeLabel={labels.closeDialog}
-          className="flex max-h-[calc(100dvh-2rem)] w-max max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-hidden rounded-2xl p-4"
-        >
-          <DialogHeader className="pr-8">
-            <DialogTitle>{previewTitle}</DialogTitle>
-            <DialogDescription>{previewDescription}</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-wrap gap-1">
-            <Button variant="ghost" size="sm" onClick={() => void handleCopyMarkdown()}>
-              <CopyIcon />
-              {copyLabel}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={handleDownloadCsv}>
-              <DownloadIcon />
-              {downloadLabel}
-            </Button>
-          </div>
-          <div
-            tabIndex={0}
-            role="region"
-            aria-label={labels.previewTitle}
-            className="min-h-0 overflow-auto overscroll-contain rounded-xl border border-border bg-background"
+      {previewOpen ? (
+        <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+          <DialogContent
+            finalFocus={previewButtonRef}
+            closeLabel={labels.closeDialog}
+            className="flex max-h-[calc(100dvh-2rem)] w-max max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-hidden rounded-2xl p-4"
           >
-            <table
-              className={cn(
-                "w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-background",
-                className,
-              )}
-              {...props}
-              data-streamdown="table-preview"
+            <DialogHeader className="pr-8">
+              <DialogTitle>{previewTitle}</DialogTitle>
+              <DialogDescription>{previewDescription}</DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-wrap gap-1">
+              <Button variant="ghost" size="sm" onClick={() => void handleCopyMarkdown()}>
+                <CopyIcon />
+                {copyLabel}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={handleDownloadCsv}>
+                <DownloadIcon />
+                {downloadLabel}
+              </Button>
+            </div>
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label={labels.previewTitle}
+              className="min-h-0 overflow-auto overscroll-contain rounded-xl border border-border bg-background"
             >
-              {children}
-            </table>
-          </div>
-        </DialogContent>
-      </Dialog>
+              <table
+                className={cn(
+                  "w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-background",
+                  className,
+                )}
+                {...props}
+                data-streamdown="table-preview"
+              >
+                {children}
+              </table>
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </div>
   );
-}
+});
 
 function MarkdownTableEdgeShadow({
   side,

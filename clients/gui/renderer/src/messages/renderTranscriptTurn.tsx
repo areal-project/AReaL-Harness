@@ -10,7 +10,8 @@ import {
 import { projectConversationContent, conversationContentToText } from "../conversationContent.js";
 import { TurnUsage } from "../TurnUsage.js";
 import { UnknownToolInspection } from "../UnknownToolInspection.js";
-import { showTurnStatus } from "../toolInspection.js";
+import { hasUnknownToolOutcome, showTurnStatus } from "../toolInspection.js";
+import { turnIdentity } from "../conversationTurns.js";
 import {
   executionOutcome,
   hasVisibleProgressEntries,
@@ -24,7 +25,7 @@ import { MessageActions } from "../MessageActions.js";
 import { UserFeedback } from "../UserFeedback.js";
 import { TurnHookStats } from "../TurnHookStats.js";
 import { TurnActivity } from "../TurnExecution.js";
-import { Fragment } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
 import { settledTurnClassName } from "../turnVisibility.js";
 import { ScheduledTaskCards } from "../ScheduledTasks.js";
@@ -33,6 +34,90 @@ import type { Data } from "../services.js";
 import { renderTurnItem } from "./renderTurnItem.js";
 import type { TurnContext, TurnLocation } from "./turnContext.js";
 import { turnPresentation } from "./turnPresentation.js";
+
+const PROGRESS_CHUNK_SIZE = 8;
+
+type GroupEntry = { item: Data };
+
+function sameEntryItem(a: Data, b: Data): boolean {
+  if (a === b) return true;
+  if (a.type === "executionGroup" && b.type === "executionGroup" && a.id === b.id) {
+    const ai = a.items as Data[] | undefined;
+    const bi = b.items as Data[] | undefined;
+    if (ai === bi) return true;
+    if (!ai || !bi || ai.length !== bi.length) return false;
+    for (let i = 0; i < ai.length; i += 1) {
+      if (ai[i] !== bi[i]) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function sameChunkEntries(a: GroupEntry[], b: GroupEntry[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!sameEntryItem(a[i].item, b[i].item)) return false;
+  }
+  return true;
+}
+
+type ProgressEntryChunkProps = {
+  entries: GroupEntry[];
+  progress: boolean;
+  context: TurnContext;
+  turn: Data;
+  isInherited: boolean;
+  view: ReturnType<typeof turnPresentation>;
+  renderGap: (gap: Data, compact?: boolean) => ReactNode;
+  lastInteractiveItemId?: string;
+  executionStamp: string;
+  chunkStamp: string;
+};
+
+/**
+ * 将长轮次条目按固定 8 项分块隔离：流式追加只落入最后一个块，前面所有已落定块
+ * 在 React 调和阶段 O(1) 跳过 renderTurnItem 与 JSX 构造，且条目索引与块号终身不变，零卸载重建。
+ */
+const ProgressEntryChunk = memo(
+  function ProgressEntryChunk({
+    entries,
+    progress,
+    context,
+    turn,
+    isInherited,
+    view,
+    renderGap,
+    lastInteractiveItemId,
+    executionStamp,
+  }: ProgressEntryChunkProps) {
+    return (
+      <>
+        {entries.map(({ item }) =>
+          renderTurnItem(
+            item,
+            progress,
+            context,
+            turn,
+            isInherited,
+            view,
+            renderGap,
+            lastInteractiveItemId,
+            executionStamp,
+          ),
+        )}
+      </>
+    );
+  },
+  (prev, next) =>
+    prev.progress === next.progress &&
+    prev.isInherited === next.isInherited &&
+    prev.lastInteractiveItemId === next.lastInteractiveItemId &&
+    prev.executionStamp === next.executionStamp &&
+    prev.chunkStamp === next.chunkStamp &&
+    sameChunkEntries(prev.entries, next.entries),
+);
 
 export function renderTranscriptTurn(
   context: TurnContext,
@@ -116,6 +201,49 @@ export function renderTranscriptTurn(
   );
   const canContinueHere = !isInherited && turn.id === continuableTurnId;
   const view = turnPresentation(project, thread, turn, turnStartIncomplete, canContinueHere);
+  let lastInteractiveItemId: string | undefined;
+  if (turn.status === "inProgress" && Array.isArray(turn.items)) {
+    for (let i = turn.items.length - 1; i >= 0; i -= 1) {
+      const candidate = turn.items[i];
+      if (
+        candidate &&
+        (candidate.type === "agentMessage" ||
+          candidate.type === "dynamicToolCall" ||
+          candidate.type === "userMessage" ||
+          candidate.type === "agentMedia")
+      ) {
+        lastInteractiveItemId = candidate.id;
+        break;
+      }
+    }
+  }
+  const otherThreadsStamp = (() => {
+    const threads = project.state?.threads as Record<string, Data> | undefined;
+    if (!threads) return "";
+    let out = "";
+    for (const key in threads) {
+      const value = threads[key];
+      if (value && value.id !== thread.id) out += `${key}:${turnIdentity(value)},`;
+    }
+    return out;
+  })();
+  const pendingInteraction = project.state?.interactions?.[thread.id]?.data?.some(
+    (entry: Data) => entry.status === "pending",
+  )
+    ? 1
+    : 0;
+  const executionConnected =
+    project.state?.threads?.[thread.id]?.executionConnected ?? !!project.state?.connected;
+  const loadingItems = context.localThread.displayHistory?.loadingItems as
+    | Record<string, unknown>
+    | undefined;
+  let loadingItemsStamp = "";
+  if (loadingItems) {
+    for (const key in loadingItems) {
+      if (loadingItems[key]) loadingItemsStamp += `${key},`;
+    }
+  }
+  const executionStamp = `${turn.status ?? ""}|${turn.interruption ?? ""}|${turn.modelRetry?.retry ?? ""}|${turn.modelRetry?.delayMs ?? ""}|${executionConnected ? 1 : 0}|${pendingInteraction}|${readOnly ? 1 : 0}|${isInherited ? 1 : 0}|${context.localThread.displayHistory?.viewGeneration ?? ""}|${loadingItemsStamp}|${turnIdentity(context.history.failure)}|${view.approval.elapsed.awaiting ? 1 : 0}|${otherThreadsStamp}|${turnIdentity(t)}`;
   const {
     groups,
     firstProgress,
@@ -184,6 +312,7 @@ export function renderTranscriptTurn(
       )}
     </TimelineNotice>
   );
+  const chunkStamp = `${context.owner}|${turn.id}|${dark ? 1 : 0}|${context.editable ?? ""}|${context.creationAnchor ?? ""}|${view.inlineContinueRetryId ?? ""}|${view.finalMessage?.id ?? ""}|${view.initialUser?.id ?? ""}|${localThread.worktreeEvents?.length ?? 0}|${localThread.worktree?.directory ?? ""}:${localThread.worktree?.branch ?? ""}|${turn.continuedFromTurnId ?? ""}|${turn.goal?.origin ?? ""}|${turn.goal?.goalId ?? ""}`;
   return (
     <section
       data-turn-id={turn.id}
@@ -203,9 +332,48 @@ export function renderTranscriptTurn(
           group.entries.flatMap(({ item }) => item.items ?? []),
           turn.status,
         );
-        const contents = group.entries.map(({ item }) =>
-          renderTurnItem(item, group.progress, context, turn, isInherited, view, renderGap),
-        );
+        const contents =
+          group.entries.length > PROGRESS_CHUNK_SIZE
+            ? Array.from(
+                { length: Math.ceil(group.entries.length / PROGRESS_CHUNK_SIZE) },
+                (_, chunkIndex) => {
+                  const start = chunkIndex * PROGRESS_CHUNK_SIZE;
+                  const slice = group.entries.slice(start, start + PROGRESS_CHUNK_SIZE);
+                  const chunkLastInteractiveId =
+                    lastInteractiveItemId &&
+                    slice.some(({ item }) => item.id === lastInteractiveItemId)
+                      ? lastInteractiveItemId
+                      : undefined;
+                  return (
+                    <ProgressEntryChunk
+                      key={`chunk:${chunkIndex}`}
+                      entries={slice}
+                      progress={group.progress}
+                      context={context}
+                      turn={turn}
+                      isInherited={isInherited}
+                      view={view}
+                      renderGap={renderGap}
+                      lastInteractiveItemId={chunkLastInteractiveId}
+                      executionStamp={executionStamp}
+                      chunkStamp={chunkStamp}
+                    />
+                  );
+                },
+              )
+            : group.entries.map(({ item }) =>
+                renderTurnItem(
+                  item,
+                  group.progress,
+                  context,
+                  turn,
+                  isInherited,
+                  view,
+                  renderGap,
+                  lastInteractiveItemId,
+                  executionStamp,
+                ),
+              );
         return (
           <Fragment key={group.id}>
             {group.progress ? (
@@ -250,7 +418,7 @@ export function renderTranscriptTurn(
       })}
       {!isInherited &&
         (turn.items ?? [])
-          .filter((item: Data) => item.type === "dynamicToolCall")
+          .filter((item: Data) => item.type === "dynamicToolCall" && hasUnknownToolOutcome(item))
           .map((item: Data) => (
             <UnknownToolInspection
               key={`${project.id}:${thread.id}:${item.id}`}

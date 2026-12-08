@@ -1,6 +1,6 @@
 import { retryProgress, runningCompaction } from "./conversationEvents.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import { ActivityGroup, ThinkingStatus } from "@areal/ui/compositions";
 import "@areal/ui/conversation.css";
 import { spawnedAgent } from "./AgentIdentity.js";
@@ -148,158 +148,189 @@ export function TurnActivity({
   );
 }
 
+function sameItemRefs(a: Data[], b: Data[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /**
  * Core work items are disclosed in order between visible conversation messages.
  * 两段文字之间的工具合成一组（CONV-ACTIVITY-01）：一项时直接显示该项，多项时折叠为
  * "已修改 2 个文件，已探索"等过去式短语串，图标取第一个短语；思考组与子代理行各自成段。
  */
-export function TurnExecution({
-  items,
-  turn,
-  project,
-  threadId,
-  renderItem,
-  readingKey,
-}: {
-  items: Data[];
-  turn: Data;
-  project: Data;
-  threadId: string;
-  renderItem: (item: Data, disclosure: { animate: boolean }) => ReactNode;
-  readingKey?: string;
-}) {
-  const { t } = useI18n();
-  const { unfinished } = executionOutcome(items);
-  // 失败的步骤留在原位，由所在活动行写明结果（CONV-ACTIVITY-01），过程标题不另作提示。
-  const visibleItems = dataItems(items).filter((item) => !item.historyOmitted);
-  const tools = visibleItems.filter((item) => item.type === "dynamicToolCall");
-  const unconfirmed = tools.some((item) => toolPresentation(item).state === "unsettled");
-  const rows = timelineItems(items);
-  const canAnimate = canAnimateTurn(project, threadId, turn);
-  if (!rows.length) return null;
-  const status =
-    turn.interruption === "userPause" ? null : unconfirmed ? (
-      <p role="status">{t("chat.activity.status", { state: "unsettled" })}</p>
-    ) : unfinished && turn.status !== "inProgress" ? (
-      <p role="status">{t("chat.activity.stillRunning")}</p>
-    ) : turn.status === "failed" ? (
-      <p role="status">{t("common.turn.failed")}</p>
-    ) : null;
-  const rawRuns = activityRuns(
-    rows,
-    (item) => !!spawnedAgent(item) || agentSettlements(item).length > 0,
-  )
-    .map((run) => ({
-      ...run,
-      items: run.items.flatMap((item) => {
-        if (item.type === "reasoningGroup") {
-          const resident = dataItems(item.items).filter((entry: Data) => !entry.historyOmitted);
-          if (!resident.length) return [];
-          // 已停止或失败回合末尾残留的极短思考碎片（如单个 "The"）不单独撑出一行。
-          if (turn.status !== "inProgress" && isTruncatedReasoningFragment(resident)) return [];
-          return [{ ...item, items: resident }];
-        }
-        return item.historyOmitted ? [] : [item];
-      }),
-    }))
-    .filter((run) => run.items.length);
-  if (!rawRuns.length) return null;
+export const TurnExecution = memo(
+  function TurnExecution({
+    items,
+    turn,
+    project,
+    threadId,
+    renderItem,
+    readingKey,
+  }: {
+    items: Data[];
+    turn: Data;
+    project: Data;
+    threadId: string;
+    renderItem: (item: Data, disclosure: { animate: boolean }) => ReactNode;
+    readingKey?: string;
+    /** 供 memo 跳过已落定执行组的上下文戳；省略时回退按全 props 比较。 */
+    renderStamp?: string;
+  }) {
+    const { t } = useI18n();
+    const { unfinished } = executionOutcome(items);
+    // 失败的步骤留在原位，由所在活动行写明结果（CONV-ACTIVITY-01），过程标题不另作提示。
+    const visibleItems = dataItems(items).filter((item) => !item.historyOmitted);
+    const tools = visibleItems.filter((item) => item.type === "dynamicToolCall");
+    const unconfirmed = tools.some((item) => toolPresentation(item).state === "unsettled");
+    const rows = timelineItems(items);
+    const canAnimate = canAnimateTurn(project, threadId, turn);
+    if (!rows.length) return null;
+    const status =
+      turn.interruption === "userPause" ? null : unconfirmed ? (
+        <p role="status">{t("chat.activity.status", { state: "unsettled" })}</p>
+      ) : unfinished && turn.status !== "inProgress" ? (
+        <p role="status">{t("chat.activity.stillRunning")}</p>
+      ) : turn.status === "failed" ? (
+        <p role="status">{t("common.turn.failed")}</p>
+      ) : null;
+    const rawRuns = activityRuns(
+      rows,
+      (item) => !!spawnedAgent(item) || agentSettlements(item).length > 0,
+    )
+      .map((run) => ({
+        ...run,
+        items: run.items.flatMap((item) => {
+          if (item.type === "reasoningGroup") {
+            const resident = dataItems(item.items).filter((entry: Data) => !entry.historyOmitted);
+            if (!resident.length) return [];
+            // 已停止或失败回合末尾残留的极短思考碎片（如单个 "The"）不单独撑出一行。
+            if (turn.status !== "inProgress" && isTruncatedReasoningFragment(resident)) return [];
+            return [{ ...item, items: resident }];
+          }
+          return item.historyOmitted ? [] : [item];
+        }),
+      }))
+      .filter((run) => run.items.length);
+    if (!rawRuns.length) return null;
 
-  const isGroupedToolRun = (run: { key: string | null; items: Data[] }) =>
-    run.key !== null && run.items.filter((item) => item.type === "dynamicToolCall").length > 1;
-  const isStandaloneAbsorbableReasoning = (run: { key: string | null; items: Data[] }) =>
-    run.key === null &&
-    run.items.length === 1 &&
-    run.items[0].type === "reasoningGroup" &&
-    !dataItems(run.items[0].items).some((entry: Data) => entry.type === "historyPageGap");
+    const isGroupedToolRun = (run: { key: string | null; items: Data[] }) =>
+      run.key !== null && run.items.filter((item) => item.type === "dynamicToolCall").length > 1;
+    const isStandaloneAbsorbableReasoning = (run: { key: string | null; items: Data[] }) =>
+      run.key === null &&
+      run.items.length === 1 &&
+      run.items[0].type === "reasoningGroup" &&
+      !dataItems(run.items[0].items).some((entry: Data) => entry.type === "historyPageGap");
 
-  // 紧跟在分组工具前的单段前置思考并入该活动组底部的次级推理抽屉，避免工具段前反复刷出“思考过程”。
-  const runs: { id: string; key: string | null; items: Data[]; leadingReasoning: Data[] }[] = [];
-  for (let i = 0; i < rawRuns.length; i += 1) {
-    const current = rawRuns[i];
-    const next = rawRuns[i + 1];
-    if (next && isStandaloneAbsorbableReasoning(current) && isGroupedToolRun(next)) {
-      runs.push({
-        ...next,
-        leadingReasoning: dataItems(current.items[0].items),
-      });
-      i += 1;
-      continue;
+    // 紧跟在分组工具前的单段前置思考并入该活动组底部的次级推理抽屉，避免工具段前反复刷出“思考过程”。
+    const runs: { id: string; key: string | null; items: Data[]; leadingReasoning: Data[] }[] = [];
+    for (let i = 0; i < rawRuns.length; i += 1) {
+      const current = rawRuns[i];
+      const next = rawRuns[i + 1];
+      if (next && isStandaloneAbsorbableReasoning(current) && isGroupedToolRun(next)) {
+        runs.push({
+          ...next,
+          leadingReasoning: dataItems(current.items[0].items),
+        });
+        i += 1;
+        continue;
+      }
+      runs.push({ ...current, leadingReasoning: [] });
     }
-    runs.push({ ...current, leadingReasoning: [] });
-  }
-  const row = (item: Data) => (
-    <div key={item.id} className="execution-row">
-      {item.type === "reasoningGroup" ? (
-        <ReasoningGroup
-          items={item.items}
-          readingKey={readingKey && JSON.stringify([readingKey, item.id])}
-          renderGap={(gap) => renderItem(gap, { animate: canAnimate })}
-        />
-      ) : (
-        renderItem(item, { animate: canAnimate })
-      )}
-    </div>
-  );
-  return (
-    <div className="turn-execution" data-testid="turn-execution">
-      {runs.map((run, index) => {
-        const last = index === runs.length - 1;
-        const activities = {
-          ...run,
-          items: run.items.filter((item) => item.type !== "historyPageGap"),
-        };
-        const grouped = isGroupedToolRun(run);
-        const icon = activityStageIcon(grouped ? activityRunStages(activities)[0] : null);
-        const heading =
-          run.key !== null
-            ? activityRunHeading(activities, t)
-            : {
-                label:
-                  run.items[0].type === "reasoningGroup"
-                    ? t("common.turn.reasoning")
-                    : t("common.turn.activity"),
-              };
-        // 展开后的活动组只放同质工具行；组内与前置的思考合并为底部一个次级推理抽屉，保留全部原记录。
-        const visibleRows = grouped
-          ? run.items.filter((item) => item.type !== "reasoningGroup")
-          : run.items;
-        const consolidatedReasoning = grouped
-          ? [
-              ...run.leadingReasoning,
-              ...run.items.flatMap((item) =>
-                item.type === "reasoningGroup" ? dataItems(item.items) : [],
-              ),
-            ]
-          : [];
-        const children = [
-          ...visibleRows.map(row),
-          ...(consolidatedReasoning.length > 0
+    const row = (item: Data) => (
+      <div key={item.id} className="execution-row">
+        {item.type === "reasoningGroup" ? (
+          <ReasoningGroup
+            items={item.items}
+            readingKey={readingKey && JSON.stringify([readingKey, item.id])}
+            renderGap={(gap) => renderItem(gap, { animate: canAnimate })}
+          />
+        ) : (
+          renderItem(item, { animate: canAnimate })
+        )}
+      </div>
+    );
+    return (
+      <div className="turn-execution" data-testid="turn-execution">
+        {runs.map((run, index) => {
+          const last = index === runs.length - 1;
+          const activities = {
+            ...run,
+            items: run.items.filter((item) => item.type !== "historyPageGap"),
+          };
+          const grouped = isGroupedToolRun(run);
+          const icon = activityStageIcon(grouped ? activityRunStages(activities)[0] : null);
+          const heading =
+            run.key !== null
+              ? activityRunHeading(activities, t)
+              : {
+                  label:
+                    run.items[0].type === "reasoningGroup"
+                      ? t("common.turn.reasoning")
+                      : t("common.turn.activity"),
+                };
+          // 展开后的活动组只放同质工具行；组内与前置的思考合并为底部一个次级推理抽屉，保留全部原记录。
+          const visibleRows = grouped
+            ? run.items.filter((item) => item.type !== "reasoningGroup")
+            : run.items;
+          const consolidatedReasoning = grouped
             ? [
-                <div key={`${run.id}:reasoning`} className="execution-row">
-                  <ReasoningGroup
-                    items={consolidatedReasoning}
-                    secondary
-                    readingKey={readingKey && JSON.stringify([readingKey, run.id, "reasoning"])}
-                    renderGap={(gap) => renderItem(gap, { animate: canAnimate })}
-                  />
-                </div>,
+                ...run.leadingReasoning,
+                ...run.items.flatMap((item) =>
+                  item.type === "reasoningGroup" ? dataItems(item.items) : [],
+                ),
               ]
-            : []),
-        ];
-        return (
-          <ReadingActivityGroup
-            key={run.id}
-            readingKey={readingKey && JSON.stringify([readingKey, run.id, "activity"])}
-            presentation={grouped ? "collapsible" : "inline"}
-            label={heading.label}
-            icon={grouped ? <ActivityIcon kind={icon} /> : undefined}
-            status={last ? status : undefined}
-          >
-            {children}
-          </ReadingActivityGroup>
-        );
-      })}
-    </div>
-  );
-}
+            : [];
+          const children = [
+            ...visibleRows.map(row),
+            ...(consolidatedReasoning.length > 0
+              ? [
+                  <div key={`${run.id}:reasoning`} className="execution-row">
+                    <ReasoningGroup
+                      items={consolidatedReasoning}
+                      secondary
+                      readingKey={readingKey && JSON.stringify([readingKey, run.id, "reasoning"])}
+                      renderGap={(gap) => renderItem(gap, { animate: canAnimate })}
+                    />
+                  </div>,
+                ]
+              : []),
+          ];
+          return (
+            <ReadingActivityGroup
+              key={run.id}
+              readingKey={readingKey && JSON.stringify([readingKey, run.id, "activity"])}
+              presentation={grouped ? "collapsible" : "inline"}
+              label={heading.label}
+              icon={grouped ? <ActivityIcon kind={icon} /> : undefined}
+              status={last ? status : undefined}
+            >
+              {children}
+            </ReadingActivityGroup>
+          );
+        })}
+      </div>
+    );
+  },
+  (prev, next) => {
+    if (prev.renderStamp === undefined || next.renderStamp === undefined) {
+      return (
+        prev.readingKey === next.readingKey &&
+        prev.threadId === next.threadId &&
+        prev.turn === next.turn &&
+        prev.project === next.project &&
+        prev.renderItem === next.renderItem &&
+        sameItemRefs(prev.items, next.items)
+      );
+    }
+    return (
+      prev.readingKey === next.readingKey &&
+      prev.threadId === next.threadId &&
+      prev.renderStamp === next.renderStamp &&
+      sameItemRefs(prev.items, next.items)
+    );
+  },
+);

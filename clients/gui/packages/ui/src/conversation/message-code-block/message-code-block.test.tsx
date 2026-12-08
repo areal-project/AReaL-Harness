@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
+import { CodeViewer } from "../../components/code-viewer/code-viewer.js";
 import { MessageCodeBlock } from "./message-code-block.js";
 
 describe("MessageCodeBlock contract (R-MESSAGECODEBLOCK-002)", () => {
@@ -62,5 +63,20 @@ describe("MessageCodeBlock contract (R-MESSAGECODEBLOCK-002)", () => {
       />,
     );
     expect(emptyStyle?.minHeight).toBeUndefined();
+  });
+
+  it("uses lightweight plain <pre><code> fast path in CodeViewer while syntax highlighting and line numbers are disabled", () => {
+    const markup = renderToStaticMarkup(
+      <CodeViewer
+        code={"const x = 1;\nconsole.log(x);"}
+        language="ts"
+        showLineNumbers={false}
+        enableSyntaxHighlighting={false}
+        transparentBackground
+      />,
+    );
+    expect(markup).toContain("<pre");
+    expect(markup).toContain("<code>const x = 1;\nconsole.log(x);</code>");
+    expect(markup).not.toContain("diffs-container");
   });
 });

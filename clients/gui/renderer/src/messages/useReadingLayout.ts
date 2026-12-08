@@ -166,8 +166,11 @@ export function useReadingLayout(
           readingDom.responseTrackHeight(element, reserved) - contentHeight,
         );
         space.contentHeight = contentHeight;
-        spacer.style.height = `${space.height}px`;
-      } else spacer.style.height = "0px";
+        const nextHeight = `${space.height}px`;
+        if (spacer.style.height !== nextHeight) spacer.style.height = nextHeight;
+      } else if (spacer.style.height !== "0px") {
+        spacer.style.height = "0px";
+      }
       const state = reading.current;
       const disclosure = state.kind === "holding" ? state.disclosure : undefined;
       if (disclosure && element.contains(disclosure.control)) {
@@ -178,7 +181,12 @@ export function useReadingLayout(
       } else if (state.kind === "following") {
         const placed = readingDom.positionTurnStart(element, state.target?.turnId, latestTurnId);
         if (placed === "tail") reading.current = changeReadingIntent(state, { kind: "following" });
-        if (placed !== "placed") element.scrollTop = element.scrollHeight;
+        if (
+          placed !== "placed" &&
+          element.scrollHeight - element.scrollTop - element.clientHeight > 0.5
+        ) {
+          element.scrollTop = element.scrollHeight;
+        }
       } else if (state.kind === "holding" && state.anchor)
         readingDom.restoreReadingAnchor(element, state.anchor);
       else if (state.kind === "restoring" && state.phase === "ready") {
@@ -292,7 +300,23 @@ export function useReadingLayout(
     // File summaries, disclosures and Markdown/media resize independently of
     // Core snapshots. Reuse this reading owner; no new store or execution loop.
     // Resize notifications run before paint; a new frame exposes the old tail.
-    const stopObserving = observeResize(column ? [element, column] : element, layout);
+    // 若提交后对账已同步对齐当前尺寸与滚动高度且无新内容变动，跳过同帧重复 layout，避免 ResizeObserver 抖动。
+    const onResize = () => {
+      const prev = readingViewport.current;
+      if (
+        prev &&
+        reconciledState === reading.current &&
+        !reservation.current &&
+        element.clientWidth === prev.width &&
+        element.clientHeight === prev.height &&
+        element.scrollHeight === prev.scrollHeight &&
+        contentChanges.takeRecords().length === 0
+      ) {
+        return;
+      }
+      layout();
+    };
+    const stopObserving = observeResize(column ? [element, column] : element, onResize);
     return () => {
       effectActive = false;
       layoutReading.current = () => {};

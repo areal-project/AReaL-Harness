@@ -24,6 +24,7 @@ type TurnCallbacks = Pick<
     turn: Data,
     deferActions?: boolean,
     collapsible?: boolean,
+    lastInteractiveItemId?: string,
   ) => ReactNode;
 };
 export type TurnContext = Pick<MessagesProps, "project" | "action" | "dark"> & {

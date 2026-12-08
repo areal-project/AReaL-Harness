@@ -36,6 +36,7 @@ export { readHostBootstrap, type HostBootstrap } from "./bootstrap.js";
 export type * from "./read-state.js";
 export {
   applyShellDelta,
+  isTextAppendContinuation,
   readShell,
   sessionReadKey,
   sessionDisplayKey,

@@ -47,6 +47,15 @@ const ERROR_TEXT: Record<string, string> = {
 const clientError = (clientCode: "DISCONNECTED" | "TIMEOUT", message: string) =>
   Object.assign(new Error(message), { clientCode });
 
+const MAX_HOST_FRAME_BYTES = 2 * 1024 * 1024;
+const hostFrameEncoder = new TextEncoder();
+
+function exceedsHostFrameLimit(data: string): boolean {
+  // 每个 UTF-16 码元最多编为 3 字节 UTF-8；短帧免分配编码缓冲区。
+  if (data.length * 3 <= MAX_HOST_FRAME_BYTES) return false;
+  return hostFrameEncoder.encode(data).length > MAX_HOST_FRAME_BYTES;
+}
+
 type Pending = {
   method: string;
   resolve(value: unknown): void;
@@ -302,10 +311,7 @@ export async function connectWebSocket(
     socket.onmessage = (event) => {
       if (!current()) return;
       try {
-        if (
-          typeof event.data !== "string" ||
-          new TextEncoder().encode(event.data).length > 2 * 1024 * 1024
-        )
+        if (typeof event.data !== "string" || exceedsHostFrameLimit(event.data))
           throw new Error("Invalid Host frame");
         const message: unknown = JSON.parse(event.data);
         if (!record(message) || message.version !== 1) throw new Error("Invalid Host envelope");

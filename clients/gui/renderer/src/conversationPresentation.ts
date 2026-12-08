@@ -387,30 +387,53 @@ function missingFileProbe(item: Data, turnStatus?: string): boolean {
   }
 }
 
+const REASONING_PREVIEW_MAX_SCAN = 320;
+const REASONING_PREVIEW_MAX_CHARS = 240;
+
 /** 从思考项提取单行可读预览：优先使用公开摘要，缺失时回退到首条非空思考正文。 */
 export function reasoningPreview(items: Data[]): string | undefined {
-  const cleanLine = (text: string) =>
-    text
-      .split(/\r?\n/)
-      .map((line) =>
-        line
-          .trim()
-          .replace(/^([#>*+-]|\d+\.)\s+/, "")
-          .replace(/\*\*(.+?)\*\*/g, "$1")
-          .replace(/`([^`]+)`/g, "$1")
-          .replace(/\s+/g, " ")
-          .trim(),
-      )
-      .find(Boolean);
+  const cleanFirstLine = (text: string): string | undefined => {
+    let cursor = 0;
+    const len = text.length;
+    while (cursor < len) {
+      const nl = text.indexOf("\n", cursor);
+      const lineEnd = nl === -1 ? len : nl;
+      // 单行省略预览只需前数百字符；避免无换行长推理每帧整段做正则清洗和写入隐藏裁剪 DOM。
+      const cappedEnd = Math.min(lineEnd, cursor + REASONING_PREVIEW_MAX_SCAN);
+      const rawLine =
+        cappedEnd > cursor && text.charCodeAt(cappedEnd - 1) === 13
+          ? text.slice(cursor, cappedEnd - 1)
+          : text.slice(cursor, cappedEnd);
+      const cleaned = rawLine
+        .trim()
+        .replace(/^([#>*+-]|\d+\.)\s+/, "")
+        .replace(/\*\*(.+?)\*\*/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (cleaned) {
+        return cleaned.length > REASONING_PREVIEW_MAX_CHARS
+          ? cleaned.slice(0, REASONING_PREVIEW_MAX_CHARS)
+          : cleaned;
+      }
+      if (nl === -1) break;
+      cursor = nl + 1;
+    }
+    return undefined;
+  };
   for (const item of items) {
     if (item.type !== "reasoning") continue;
-    const summaryLine = stringItems(item.summary).map(cleanLine).find(Boolean);
-    if (summaryLine) return summaryLine;
+    for (const part of stringItems(item.summary)) {
+      const line = cleanFirstLine(part);
+      if (line) return line;
+    }
   }
   for (const item of items) {
     if (item.type !== "reasoning") continue;
-    const contentLine = stringItems(item.content).map(cleanLine).find(Boolean);
-    if (contentLine) return contentLine;
+    for (const part of stringItems(item.content)) {
+      const line = cleanFirstLine(part);
+      if (line) return line;
+    }
   }
   return undefined;
 }
@@ -668,7 +691,58 @@ export function activityLabel(project: Data, threadId: string, turn: Data) {
     return last.status === "inProgress" ? runningToolLabel(last) : "等待模型继续…";
   return last?.text?.trim() ? "正在生成回复…" : "等待模型响应…";
 }
+const toolPresentationCache = new WeakMap<
+  Data,
+  {
+    tool: unknown;
+    status: unknown;
+    success: unknown;
+    awaitingApproval: unknown;
+    processResult: unknown;
+    processUnsettled: unknown;
+    processDeferredSettlement: unknown;
+    execution: unknown;
+    contentItems: unknown;
+    arguments: unknown;
+    value: ReturnType<typeof computeToolPresentation>;
+  }
+>();
+
 export function toolPresentation(item: Data) {
+  const cached = toolPresentationCache.get(item);
+  if (
+    cached &&
+    cached.tool === item.tool &&
+    cached.status === item.status &&
+    cached.success === item.success &&
+    cached.awaitingApproval === item.awaitingApproval &&
+    cached.processResult === item.processResult &&
+    cached.processUnsettled === item.processUnsettled &&
+    cached.processDeferredSettlement === item.processDeferredSettlement &&
+    cached.execution === item.execution &&
+    cached.contentItems === item.contentItems &&
+    cached.arguments === item.arguments
+  ) {
+    return cached.value;
+  }
+  const value = computeToolPresentation(item);
+  toolPresentationCache.set(item, {
+    tool: item.tool,
+    status: item.status,
+    success: item.success,
+    awaitingApproval: item.awaitingApproval,
+    processResult: item.processResult,
+    processUnsettled: item.processUnsettled,
+    processDeferredSettlement: item.processDeferredSettlement,
+    execution: item.execution,
+    contentItems: item.contentItems,
+    arguments: item.arguments,
+    value,
+  });
+  return value;
+}
+
+function computeToolPresentation(item: Data) {
   const args = item.arguments ?? {};
   const name = item.tool ?? "工具";
   const kind: ToolKind = Object.hasOwn(toolKinds, name) ? toolKinds[name] : "tool";
@@ -891,44 +965,135 @@ export interface InlineThinkingSplit {
 const OPEN_THINK_TAG = "<think>";
 const CLOSE_THINK_TAG = "</think>";
 
+function skipLeadingAsciiWhitespace(text: string, from: number): number {
+  let i = from;
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 10 || code === 13 || code === 9 || code === 12 || code === 11) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function trimSliceBounds(text: string, start: number, end: number): string {
+  let s = start;
+  let e = end;
+  while (s < e) {
+    const c = text.charCodeAt(s);
+    if (c === 32 || c === 10 || c === 13 || c === 9 || c === 12 || c === 11) s += 1;
+    else if (c > 127) return text.slice(s, e).trim();
+    else break;
+  }
+  while (e > s) {
+    const c = text.charCodeAt(e - 1);
+    if (c === 32 || c === 10 || c === 13 || c === 9 || c === 12 || c === 11) e -= 1;
+    else if (c > 127) return text.slice(s, e).trim();
+    else break;
+  }
+  return s < e ? text.slice(s, e) : "";
+}
+
 /**
  * 识别模型输出开头的显式 `<think>...</think>` 思考块（边界与 Core `history_thinking.rs` 一致）：
  * 仅剥离消息开头连续的 `<think>` 块，正文中段出现的字面 `<think>` 原样保留；
  * 不修改 Core 持久记录，保持 RL / 多轮回放的字节保真。
  */
 export function splitInlineThinking(text: string, streaming = false): InlineThinkingSplit | null {
-  let rest = text.trimStart();
-  if (!rest) return null;
-  if (!rest.startsWith(OPEN_THINK_TAG)) {
-    if (streaming && OPEN_THINK_TAG.startsWith(rest)) {
+  let cursor = skipLeadingAsciiWhitespace(text, 0);
+  if (cursor < text.length && text.charCodeAt(cursor) > 127) {
+    // 罕见非 ASCII 前导空白回退标准 trimStart，普通正文与流式热路径零分配。
+    const trimmed = text.trimStart();
+    cursor = text.length - trimmed.length;
+  }
+  if (cursor >= text.length) return null;
+  if (!text.startsWith(OPEN_THINK_TAG, cursor)) {
+    if (
+      streaming &&
+      text.length - cursor < OPEN_THINK_TAG.length &&
+      OPEN_THINK_TAG.startsWith(text.slice(cursor))
+    ) {
       return { thinking: [], visible: "" };
     }
     return null;
   }
   const thinking: string[] = [];
-  while (rest.startsWith(OPEN_THINK_TAG)) {
-    const body = rest.slice(OPEN_THINK_TAG.length);
-    const closeIndex = body.indexOf(CLOSE_THINK_TAG);
+  while (text.startsWith(OPEN_THINK_TAG, cursor)) {
+    const bodyStart = cursor + OPEN_THINK_TAG.length;
+    const closeIndex = text.indexOf(CLOSE_THINK_TAG, bodyStart);
     if (closeIndex < 0) {
-      let openThought = body;
+      let openEnd = text.length;
       if (streaming) {
         // 流式末尾若刚吐出半截 `</think>`（如 `</thi`），暂不暴露给实时思考预览。
         for (let len = CLOSE_THINK_TAG.length - 1; len >= 1; len -= 1) {
-          if (openThought.endsWith(CLOSE_THINK_TAG.slice(0, len))) {
-            openThought = openThought.slice(0, -len);
+          if (
+            openEnd - bodyStart >= len &&
+            text.startsWith(CLOSE_THINK_TAG.slice(0, len), openEnd - len)
+          ) {
+            openEnd -= len;
             break;
           }
         }
       }
-      const trimmedThought = openThought.trim();
+      const trimmedThought = trimSliceBounds(text, bodyStart, openEnd);
       if (trimmedThought) thinking.push(trimmedThought);
       return { thinking, visible: "" };
     }
-    const trimmedThought = body.slice(0, closeIndex).trim();
+    const trimmedThought = trimSliceBounds(text, bodyStart, closeIndex);
     if (trimmedThought) thinking.push(trimmedThought);
-    rest = body.slice(closeIndex + CLOSE_THINK_TAG.length).trimStart();
+    cursor = skipLeadingAsciiWhitespace(text, closeIndex + CLOSE_THINK_TAG.length);
+    if (cursor < text.length && text.charCodeAt(cursor) > 127) {
+      const rest = text.slice(cursor).trimStart();
+      cursor = text.length - rest.length;
+    }
   }
-  return { thinking, visible: rest };
+  return { thinking, visible: cursor < text.length ? text.slice(cursor) : "" };
+}
+
+const inlineThinkingProjectionCache = new WeakMap<
+  Data,
+  { text: string; streaming: boolean; out: Data[] }
+>();
+
+function projectSingleInlineThinkingItem(item: Data, isTailStreaming: boolean): Data[] {
+  if (
+    item?.type !== "agentMessage" ||
+    item.historyOmitted ||
+    typeof item.text !== "string" ||
+    !item.text
+  ) {
+    return [item];
+  }
+  const cached = inlineThinkingProjectionCache.get(item);
+  if (cached && cached.text === item.text && cached.streaming === isTailStreaming) {
+    return cached.out;
+  }
+  const split = splitInlineThinking(item.text, isTailStreaming);
+  let out: Data[];
+  if (!split) {
+    out = [item];
+  } else {
+    out = [];
+    if (split.thinking.length > 0) {
+      out.push({
+        id: `${item.id}:think`,
+        type: "reasoning",
+        summary: [],
+        content: split.thinking,
+        sourceItemId: item.id,
+        createdAt: item.createdAt,
+      });
+    }
+    if (split.visible.length > 0) {
+      out.push({ ...item, text: split.visible });
+    } else if (split.thinking.length === 0) {
+      out.push({ ...item, text: "" });
+    }
+  }
+  inlineThinkingProjectionCache.set(item, { text: item.text, streaming: isTailStreaming, out });
+  return out;
 }
 
 function projectInlineThinkingItems(items: Data[], turnStatus?: string): Data[] {
@@ -944,44 +1109,38 @@ function projectInlineThinkingItems(items: Data[], turnStatus?: string): Data[] 
   }
   const projected: Data[] = [];
   for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    if (
-      item?.type !== "agentMessage" ||
-      item.historyOmitted ||
-      typeof item.text !== "string" ||
-      !item.text
-    ) {
-      projected.push(item);
-      continue;
-    }
-    const split = splitInlineThinking(item.text, streaming && i === lastAgentIndex);
-    if (!split) {
-      projected.push(item);
-      continue;
-    }
-    if (split.thinking.length > 0) {
-      projected.push({
-        id: `${item.id}:think`,
-        type: "reasoning",
-        summary: [],
-        content: split.thinking,
-        sourceItemId: item.id,
-        createdAt: item.createdAt,
-      });
-    }
-    if (split.visible.length > 0) {
-      projected.push({ ...item, text: split.visible });
-    } else if (split.thinking.length === 0) {
-      projected.push({ ...item, text: "" });
-    }
+    const out = projectSingleInlineThinkingItem(items[i], streaming && i === lastAgentIndex);
+    for (let j = 0; j < out.length; j += 1) projected.push(out[j]);
   }
   return projected;
 }
+
+const isProcessTool = (item: Data | undefined) =>
+  item?.type === "dynamicToolCall" &&
+  ["run_command", "verify_command", "read_process", "terminate_process"].includes(item.tool);
 
 const processItemsCache = new WeakMap<
   Data[],
   Map<string, { len: number; tail: unknown; tailText: unknown; result: Data[] }>
 >();
+
+// 按首项引用保留上一帧的完整前缀投影，尾项流式文本追加时免去对数百个前置条目的全量重算与对象重建。
+const processItemsTailPrefixCache = new WeakMap<
+  Data,
+  {
+    statusKey: string;
+    items: Data[];
+    prefixProjected: Data[];
+    lastAgentIndex: number;
+  }
+>();
+
+function samePrefixItems(a: Data[], b: Data[], prefixLen: number): boolean {
+  for (let i = 0; i < prefixLen; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 /** One-to-one projection of a single turn. Only an unambiguous earlier Core
  * process start can own observations. Preserve raw members and explicit stop /
@@ -1000,6 +1159,42 @@ export function processItems(items: Data[], turnStatus?: string): Data[] {
     cached.tailText === tailText
   ) {
     return cached.result;
+  }
+  if (
+    items.length > 1 &&
+    items[0] &&
+    !isProcessTool(tail) &&
+    tail?.historyOmitted !== true &&
+    tail?.type !== "historyPageGap"
+  ) {
+    const prev = processItemsTailPrefixCache.get(items[0]);
+    const prefixLen = items.length - 1;
+    if (
+      prev &&
+      prev.statusKey === statusKey &&
+      prev.items.length === items.length &&
+      !isProcessTool(prev.items[prefixLen]) &&
+      prev.items[prefixLen]?.historyOmitted !== true &&
+      prev.items[prefixLen]?.type !== "historyPageGap" &&
+      prev.lastAgentIndex === prefixLen &&
+      tail?.type === "agentMessage" &&
+      samePrefixItems(prev.items, items, prefixLen)
+    ) {
+      const tailOut = projectSingleInlineThinkingItem(tail, statusKey === "inProgress");
+      const projected = prev.prefixProjected.concat(tailOut);
+      processItemsTailPrefixCache.set(items[0], {
+        statusKey,
+        items,
+        prefixProjected: prev.prefixProjected,
+        lastAgentIndex: prefixLen,
+      });
+      if (!byStatus) {
+        byStatus = new Map();
+        processItemsCache.set(items, byStatus);
+      }
+      byStatus.set(statusKey, { len: items.length, tail, tailText, result: projected });
+      return projected;
+    }
   }
   const results = items.map(commandResult);
   const starts = new Map<string, number[]>();
@@ -1094,6 +1289,20 @@ export function processItems(items: Data[], turnStatus?: string): Data[] {
     };
   });
   const projected = projectInlineThinkingItems(processed, turnStatus);
+  if (items.length > 1 && items[0] && tail?.type === "agentMessage" && !tail.historyOmitted) {
+    const tailIndex = processed.length - 1;
+    const tailOut = projectSingleInlineThinkingItem(
+      processed[tailIndex],
+      statusKey === "inProgress",
+    );
+    const prefixProjected = projected.slice(0, projected.length - tailOut.length);
+    processItemsTailPrefixCache.set(items[0], {
+      statusKey,
+      items,
+      prefixProjected,
+      lastAgentIndex: tailIndex,
+    });
+  }
   if (!byStatus) {
     byStatus = new Map();
     processItemsCache.set(items, byStatus);

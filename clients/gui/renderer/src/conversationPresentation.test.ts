@@ -1448,4 +1448,53 @@ describe("inline <think> projection", () => {
     expect(third).not.toBe(first);
     expect(third.at(-1)?.text).toBe("done");
   });
+
+  it("preserves settled prefix object references in processItems when only the tail agentMessage streams", () => {
+    const settledCommentary = {
+      id: "m-0",
+      type: "agentMessage",
+      phase: "commentary",
+      text: "<think>initial plan</think>\nStep 0 done.",
+    };
+    const settledTool = {
+      id: "cmd-1",
+      type: "dynamicToolCall",
+      tool: "run_command",
+      status: "completed",
+      success: true,
+      arguments: { command: "echo ok" },
+      contentItems: [{ type: "inputText", text: JSON.stringify({ exitCode: 0, state: "exited" }) }],
+    };
+    const frame1 = processItems(
+      [
+        settledCommentary,
+        settledTool,
+        { id: "m-stream", type: "agentMessage", phase: "commentary", text: "Hello" },
+      ],
+      "inProgress",
+    );
+    const frame2 = processItems(
+      [
+        settledCommentary,
+        settledTool,
+        { id: "m-stream", type: "agentMessage", phase: "commentary", text: "Hello world" },
+      ],
+      "inProgress",
+    );
+    expect(frame2.length).toBe(frame1.length);
+    for (let i = 0; i < frame1.length - 1; i += 1) {
+      expect(frame2[i]).toBe(frame1[i]);
+    }
+    expect(frame2.at(-1)?.text).toBe("Hello world");
+  });
+
+  it("caps single-line reasoningPreview length for very long unwrapped thoughts", () => {
+    const hugeLine = "Analyzing layout constraints and rendering throughput. ".repeat(100);
+    const preview = reasoningPreview([
+      { id: "r-huge", type: "reasoning", summary: [], content: [hugeLine] },
+    ]);
+    expect(preview).toBeDefined();
+    expect(preview!.length).toBeLessThanOrEqual(240);
+    expect(preview!.startsWith("Analyzing layout constraints")).toBe(true);
+  });
 });

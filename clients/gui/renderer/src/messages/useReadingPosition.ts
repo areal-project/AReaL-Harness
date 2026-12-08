@@ -33,29 +33,45 @@ export function useReadingPosition(
   const [overflowBelow, setOverflowBelow] = useState(false);
   const rememberReading = () => {
     const element = container.current;
+    const currentOwner = activeOwner.current;
     if (
       !element ||
-      !activeOwner.current ||
+      !currentOwner ||
       reading.current.kind === "restoring" ||
       reading.current.kind === "blocked"
     )
       return;
-    const pendingTurnStart = readingViews.get(activeOwner.current)?.pendingTurnStart;
-    readingViews.delete(activeOwner.current);
-    readingViews.set(activeOwner.current, {
+    const isFollowing = reading.current.kind === "following";
+    const atTail = element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+    const existing = readingViews.get(currentOwner);
+    const generation = historyCurrent.current.generation;
+    // 流式跟随尾部期间每帧都会触发 layout() -> rememberReading()：若状态仍为跟随且无预留区变化，
+    // 直接原地更新 scrollTop，跳过 Map 重插、JSON 序列化和重复排队写 sessionStorage。
+    if (
+      isFollowing &&
+      existing &&
+      existing.following &&
+      existing.anchor === undefined &&
+      existing.atTail === atTail &&
+      !reservation.current &&
+      !existing.responseSpace &&
+      `${generation}\0\0` === retainedReading.current
+    ) {
+      existing.top = element.scrollTop;
+      return;
+    }
+    const pendingTurnStart = existing?.pendingTurnStart;
+    const anchor = isFollowing ? undefined : readingDom.readingAnchor(element);
+    readingViews.delete(currentOwner);
+    readingViews.set(currentOwner, {
       pendingTurnStart,
       top: element.scrollTop,
-      following: reading.current.kind === "following",
-      atTail: element.scrollHeight - element.scrollTop - element.clientHeight <= 1,
+      following: isFollowing,
+      atTail,
       responseSpace: reservation.current && { ...reservation.current },
-      anchor: reading.current.kind === "following" ? undefined : readingDom.readingAnchor(element),
+      anchor,
     });
-    const anchor = readingViews.get(activeOwner.current)?.anchor;
-    const identity = JSON.stringify([
-      historyCurrent.current.generation,
-      anchor?.turnId,
-      anchor?.itemId,
-    ]);
+    const identity = `${generation}\0${anchor?.turnId ?? ""}\0${anchor?.itemId ?? ""}`;
     if (identity !== retainedReading.current) {
       retainedReading.current = identity;
       reading.current = changeReadingIntent(

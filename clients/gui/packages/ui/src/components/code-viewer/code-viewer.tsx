@@ -6,7 +6,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   Ref,
 } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Trash2Icon } from "lucide-react";
 import {
   RegisteredCustomLanguages,
@@ -455,7 +455,7 @@ export function CodeCommentAnnotation({
   );
 }
 
-export function CodeViewer({
+export const CodeViewer = memo(function CodeViewer({
   code,
   enableSyntaxHighlighting = true,
   language,
@@ -753,6 +753,16 @@ export function CodeViewer({
     [scrollContainerRef],
   );
 
+  const usePlainStreamingView =
+    !enableSyntaxHighlighting &&
+    !showLineNumbers &&
+    !canCreateComment &&
+    comments.length === 0 &&
+    !topComment &&
+    !topCommentNotice &&
+    !focusedRange &&
+    (!markedLines || markedLines.length === 0);
+
   return (
     <div
       ref={assignCodeViewerScrollContainerRef}
@@ -773,36 +783,53 @@ export function CodeViewer({
           showRange={topCommentShowRange}
         />
       ) : null}
-      <File
-        key={file.cacheKey}
-        file={file}
-        options={options}
-        lineAnnotations={lineAnnotations}
-        selectedLines={selectedLines}
-        className="min-h-full w-full bg-background"
-        style={viewerStyle}
-        renderAnnotation={(annotation) =>
-          annotation.metadata.kind === "draft" ? (
-            <CommentDraft
-              range={annotation.metadata.range}
-              labels={labels}
-              value={draftText}
-              onValueChange={setDraftText}
-              onSubmit={handleSubmitDraft}
-              onCancel={() => {
-                setActiveDraftRange(null);
-                setDraftText("");
-              }}
-            />
-          ) : (
-            <CodeCommentAnnotation
-              comment={annotation.metadata.comment}
-              labels={labels}
-              onDelete={onDeleteCodeComment}
-            />
-          )
-        }
-      />
+      {usePlainStreamingView ? (
+        // 流式未闭合或关闭语法高亮的纯只读代码块免挂 @pierre/diffs Shadow DOM 与样式表，避免逐帧卸载重建引发 RSS 暴涨。
+        <pre
+          className={cn(
+            "m-0 min-h-full w-full font-mono text-foreground",
+            transparentBackground ? "bg-transparent" : "bg-background",
+            wrapLongLines ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+          )}
+          style={{
+            fontSize: `${fontSizePx}px`,
+            lineHeight: "var(--diffs-line-height, 1.5)",
+          }}
+        >
+          <code>{code}</code>
+        </pre>
+      ) : (
+        <File
+          key={theme ?? "auto"}
+          file={file}
+          options={options}
+          lineAnnotations={lineAnnotations}
+          selectedLines={selectedLines}
+          className="min-h-full w-full bg-background"
+          style={viewerStyle}
+          renderAnnotation={(annotation) =>
+            annotation.metadata.kind === "draft" ? (
+              <CommentDraft
+                range={annotation.metadata.range}
+                labels={labels}
+                value={draftText}
+                onValueChange={setDraftText}
+                onSubmit={handleSubmitDraft}
+                onCancel={() => {
+                  setActiveDraftRange(null);
+                  setDraftText("");
+                }}
+              />
+            ) : (
+              <CodeCommentAnnotation
+                comment={annotation.metadata.comment}
+                labels={labels}
+                onDelete={onDeleteCodeComment}
+              />
+            )
+          }
+        />
+      )}
     </div>
   );
-}
+});

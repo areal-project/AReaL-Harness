@@ -37,12 +37,47 @@ function cacheKey(origin: string, hostId: string, projectId: string, threadId: s
   return JSON.stringify([origin, hostId, projectId, threadId]);
 }
 
-function estimateBytes(value: unknown): number {
-  try {
-    return JSON.stringify(value).length * 2;
-  } catch {
-    return MAX_ENTRY_BYTES + 1;
+/**
+ * 有界估算对象序列化占用的 UTF-16 字节数，超过上限立即早退，
+ * 避免长会话流式落盘检查时通过 JSON.stringify 分配数 MB 临时大串。
+ */
+function estimateBytes(value: unknown, limit = MAX_ENTRY_BYTES): number {
+  let bytes = 0;
+  const seen = new Set<object>();
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === null || current === undefined) {
+      bytes += 8;
+    } else if (typeof current === "string") {
+      bytes += (current.length + 2) * 2;
+    } else if (typeof current === "number" || typeof current === "boolean") {
+      bytes += 16;
+    } else if (typeof current === "object") {
+      if (seen.has(current)) return limit + 1;
+      seen.add(current);
+      if (Array.isArray(current)) {
+        bytes += 4 + current.length * 2;
+        if (bytes > limit) return bytes;
+        for (let i = current.length - 1; i >= 0; i -= 1) {
+          stack.push(current[i]);
+        }
+      } else {
+        bytes += 4;
+        const record = current as Record<string, unknown>;
+        for (const key in record) {
+          if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+          const entry = record[key];
+          if (entry === undefined) continue;
+          bytes += (key.length + 4) * 2;
+          if (bytes > limit) return bytes;
+          stack.push(entry);
+        }
+      }
+    }
+    if (bytes > limit) return bytes;
   }
+  return bytes;
 }
 
 function isCloudProjectId(projectId: string): boolean {

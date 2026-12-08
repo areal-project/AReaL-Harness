@@ -1,4 +1,6 @@
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { isTextAppendContinuation } from "@areal/client";
+import { applyConversationPatch } from "../../packages/client/src/read-state.js";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
 import type { Snapshot } from "./services.js";
 
@@ -185,4 +187,56 @@ test("a turn error arriving with more text bypasses the queued frame", async () 
     items: [{ text: "x!" }],
   });
   expect(s.frames.size).toBe(0);
+});
+
+test("snapshot() flushes a pending coalesced streaming frame with accumulated text", async () => {
+  const s = await openStreamingSession();
+  for (let i = 0; i < 10; i++) s.chunk();
+  expect(s.seen).toHaveLength(0);
+  const current = await s.services.snapshot();
+  const latestTurn = current.projects[0]?.state.threads.thread?.turns.at(-1);
+  expect(latestTurn?.items[0].text).toBe("x".repeat(10));
+});
+
+test("applyConversationPatch textAppend fast path preserves unchanged turns/items and marks continuation", () => {
+  const settledTurn = {
+    id: "turn-0",
+    status: "completed" as const,
+    items: [{ id: "u-0", type: "userMessage", content: [{ type: "text", text: "hi" }] }],
+  };
+  const settledItem = { id: "m-0", type: "agentMessage", phase: "commentary", text: "done" };
+  const initial = {
+    thread: {
+      id: "thread-1",
+      turns: [
+        settledTurn,
+        {
+          id: "turn-1",
+          status: "inProgress" as const,
+          items: [settledItem, { id: "m-1", type: "agentMessage", text: "hel" }],
+        },
+      ],
+    },
+  };
+  const next = applyConversationPatch(initial, {
+    turns: [{ id: "turn-1", items: [{ id: "m-1", textAppend: "lo" }] }],
+  }) as { thread: { turns: { items: { text?: string }[] }[] } };
+  expect(
+    isTextAppendContinuation(initial.thread.turns[1].items[1], next.thread.turns[1].items[1]),
+  ).toBe(true);
+  expect(next.thread.turns[0]).toBe(settledTurn);
+  expect(next.thread.turns[1].items[0]).toBe(settledItem);
+  expect(next.thread.turns[1].items[1].text).toBe("hello");
+
+  const replaced = applyConversationPatch(next, {
+    turns: [
+      {
+        id: "turn-1",
+        items: [{ id: "m-1", value: { id: "m-1", type: "agentMessage", text: "replaced" } }],
+      },
+    ],
+  }) as { thread: { turns: { items: { text?: string }[] }[] } };
+  expect(
+    isTextAppendContinuation(next.thread.turns[1].items[1], replaced.thread.turns[1].items[1]),
+  ).toBe(false);
 });

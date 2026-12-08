@@ -3,7 +3,16 @@ import { projectConversationContent } from "../conversationContent.js";
 import { ConversationContentView } from "../ConversationContentView.js";
 import { errorText } from "../errors/errorCopy.js";
 import { CollapsibleText } from "../CollapsibleText.js";
-import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { toast } from "../components/ui/toast.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import type { DiagramSelection } from "../components/ai-elements/diagram-reader.js";
@@ -18,6 +27,109 @@ import {
 import type { Data } from "../services.js";
 import type { Messages } from "../Messages.js";
 import type { Translate } from "../i18n/IntlProvider.js";
+
+type AgentMessageViewProps = {
+  entry: Data;
+  turnId: string;
+  turnCompleted: boolean;
+  turnInProgress: boolean;
+  streaming: boolean;
+  deferActions: boolean;
+  collapsible: boolean;
+  owner: string;
+  dark: boolean;
+  mediaGeneration?: string;
+  onLink: (url: string) => void;
+  openReplyFile: (path: string, line?: number) => void;
+  renderImage: (uri: string, name: string, mediaSource?: MediaOwner) => ReactNode;
+  renderFileCard: (path: string, label: string) => ReactNode;
+  onExpandDiagram: (selection: DiagramSelection) => void;
+  onReadHere: () => void;
+};
+
+/**
+ * 隔离单条助手消息的 Markdown 投影与渲染：活跃轮次内仅尾条流式消息在增量帧上重渲染，
+ * 同一轮次中已落定的数十条前置 commentary 消息直接命中 memo 跳过重算。
+ */
+const AgentMessageView = memo(function AgentMessageView({
+  entry,
+  turnId,
+  turnCompleted,
+  turnInProgress,
+  streaming,
+  deferActions,
+  collapsible,
+  owner,
+  dark,
+  mediaGeneration,
+  onLink,
+  openReplyFile,
+  renderImage,
+  renderFileCard,
+  onExpandDiagram,
+  onReadHere,
+}: AgentMessageViewProps) {
+  const blocks = useMemo(
+    () => projectConversationContent(entry.text, turnCompleted, turnInProgress),
+    [entry.text, turnCompleted, turnInProgress],
+  );
+  const ownerMedia = useMemo(
+    () => mediaOwner(entry, turnId, mediaGeneration),
+    [entry, turnId, mediaGeneration],
+  );
+  const handleRenderImage = useCallback(
+    (uri: string, name: string) => renderImage(uri, name, ownerMedia),
+    [renderImage, ownerMedia],
+  );
+  const renderMarkdownBlock = useCallback(
+    (text: string, offset: number) => (
+      <MessageResponse
+        diagramScope={JSON.stringify([owner, turnId, entry.id, offset])}
+        onExpandDiagram={onExpandDiagram}
+        className="conversation-markdown"
+        preserveLineBreaks
+        streaming={streaming}
+        theme={dark ? "dark" : "light"}
+        onOpenExternalUrl={onLink}
+        onOpenFileLink={openReplyFile}
+        onRenderImage={handleRenderImage}
+        onRenderFileCard={renderFileCard}
+        fileLinks
+        webPreviews
+      >
+        {text}
+      </MessageResponse>
+    ),
+    [
+      owner,
+      turnId,
+      entry.id,
+      onExpandDiagram,
+      streaming,
+      dark,
+      onLink,
+      openReplyFile,
+      handleRenderImage,
+      renderFileCard,
+    ],
+  );
+  const content = <ConversationContentView blocks={blocks} markdown={renderMarkdownBlock} />;
+  return (
+    <div
+      className={`assistant-message${deferActions ? " assistant-message-final" : ""}`}
+      data-message-phase={entry.phase ?? "legacy"}
+      data-side-item-id={entry.id}
+    >
+      {collapsible && !streaming ? (
+        <CollapsibleText key={`${owner}:${entry.id}`} onExpandedChange={onReadHere}>
+          {content}
+        </CollapsibleText>
+      ) : (
+        content
+      )}
+    </div>
+  );
+});
 
 export function useReplyContent({
   project,
@@ -43,6 +155,41 @@ export function useReplyContent({
   // 历史投影可能重挂消息，阅读器由对话按消息身份持有。
   const [diagram, setDiagram] = useState<(DiagramSelection & { owner: string }) | null>(null);
   useEffect(() => setDiagram(null), [owner]);
+  const readHereRef = useRef(readHere);
+  readHereRef.current = readHere;
+  const stableReadHere = useCallback(() => readHereRef.current(), []);
+  const onLinkRef = useRef(onLink);
+  onLinkRef.current = onLink;
+  const stableOnLink = useCallback((url: string) => onLinkRef.current(url), []);
+  const actionRef = useRef(action);
+  actionRef.current = action;
+  const stableAction = useCallback<ComponentProps<typeof Messages>["action"]>(
+    (name, params) => actionRef.current(name, params),
+    [],
+  );
+  const fileOpenRef = useRef(fileOpen);
+  fileOpenRef.current = fileOpen;
+  const hasFileOpen = Boolean(fileOpen);
+  const stableFileOpen = useCallback<NonNullable<ComponentProps<typeof Messages>["fileOpen"]>>(
+    (request) => {
+      const handler = fileOpenRef.current;
+      if (!handler) return Promise.resolve({});
+      return handler(request);
+    },
+    [],
+  );
+  const onFileRef = useRef(onFile);
+  onFileRef.current = onFile;
+  const stableOnFile = useCallback(
+    (path: string, line?: number) => onFileRef.current(path, line),
+    [],
+  );
+  const tRef = useRef(t);
+  tRef.current = t;
+  const expandDiagram = useCallback(
+    (selection: DiagramSelection) => setDiagram({ ...selection, owner }),
+    [owner],
+  );
   const renderImage = useCallback(
     (uri: string, name: string, mediaSource?: MediaOwner) =>
       /^areal:\/\/blob\/[A-Za-z0-9_-]+$/.test(uri) ? (
@@ -51,112 +198,90 @@ export function useReplyContent({
           part={{ type: "image", uri, name: name || "回复图片" }}
           projectId={project.id}
           threadId={thread.id}
-          action={action}
+          action={stableAction}
         />
-      ) : fileOpen && isWorkspaceImagePath(uri) ? (
-        <WorkspaceImage path={uri} alt={name} projectId={project.id} fileOpen={fileOpen} />
-      ) : fileOpen && workspaceFileCardType(uri) ? (
+      ) : hasFileOpen && isWorkspaceImagePath(uri) ? (
+        <WorkspaceImage path={uri} alt={name} projectId={project.id} fileOpen={stableFileOpen} />
+      ) : hasFileOpen && workspaceFileCardType(uri) ? (
         <WorkspaceFileCard
           path={uri}
           label={name}
           projectId={project.id}
-          fileOpen={fileOpen}
-          onOpen={onFile}
+          fileOpen={stableFileOpen}
+          onOpen={stableOnFile}
         />
       ) : null,
-    [project.id, thread.id, action, fileOpen, onFile],
+    [project.id, thread.id, hasFileOpen, stableAction, stableFileOpen, stableOnFile],
   );
   const renderFileCard = useCallback(
     (path: string, label: string) =>
-      fileOpen && workspaceFileCardType(path) ? (
+      hasFileOpen && workspaceFileCardType(path) ? (
         <WorkspaceFileCard
           path={path}
           label={label}
           projectId={project.id}
-          fileOpen={fileOpen}
-          onOpen={onFile}
+          fileOpen={stableFileOpen}
+          onOpen={stableOnFile}
         />
       ) : null,
-    [project.id, fileOpen, onFile],
+    [project.id, hasFileOpen, stableFileOpen, stableOnFile],
   );
   const openReplyFile = useCallback(
     (path: string, line?: number) => {
-      if (fileOpen && /\.html?$/i.test(path)) {
-        void fileOpen({
+      const currentFileOpen = fileOpenRef.current;
+      if (currentFileOpen && /\.html?$/i.test(path)) {
+        void currentFileOpen({
           operation: "openHtml",
           projectId: project.id,
           threadId: thread.id,
           path,
-        }).catch((error: unknown) => toast(errorText(t, error), "error"));
+        }).catch((error: unknown) => toast(errorText(tRef.current, error), "error"));
         return;
       }
-      if (fileOpen && opensOutside(path))
-        void fileOpen({ operation: "open", projectId: project.id, path }).catch(() =>
-          onFile(path, line),
+      if (currentFileOpen && opensOutside(path))
+        void currentFileOpen({ operation: "open", projectId: project.id, path }).catch(() =>
+          onFileRef.current(path, line),
         );
-      else onFile(path, line);
+      else onFileRef.current(path, line);
     },
-    [fileOpen, onFile, project.id, thread.id],
+    [project.id, thread.id],
   );
   const renderAgentMessage = (
     entry: Data,
     turn: Data,
     deferActions = false,
     collapsible = false,
+    lastInteractiveItemId?: string,
   ) => {
     if (!entry.text?.trim()) return null;
-    const blocks = projectConversationContent(
-      entry.text,
-      turn.status === "completed",
-      turn.status === "inProgress",
-    );
-    const streaming =
-      turn.status === "inProgress" &&
-      (entry.phase !== "commentary" ||
-        entry.id ===
-          turn.items?.findLast((item: Data) =>
+    const lastId =
+      lastInteractiveItemId !== undefined
+        ? lastInteractiveItemId
+        : turn.items?.findLast((item: Data) =>
             ["agentMessage", "dynamicToolCall", "userMessage", "agentMedia"].includes(item.type),
-          )?.id);
-    const content = (
-      <ConversationContentView
-        blocks={blocks}
-        markdown={(text, offset) => (
-          <MessageResponse
-            diagramScope={JSON.stringify([owner, turn.id, entry.id, offset])}
-            onExpandDiagram={(selection) => setDiagram({ ...selection, owner })}
-            className="conversation-markdown"
-            preserveLineBreaks
-            streaming={streaming}
-            theme={dark ? "dark" : "light"}
-            onOpenExternalUrl={onLink}
-            onOpenFileLink={openReplyFile}
-            onRenderImage={(uri, name) =>
-              renderImage(uri, name, mediaOwner(entry, turn.id, mediaGeneration))
-            }
-            onRenderFileCard={renderFileCard}
-            fileLinks
-            webPreviews
-          >
-            {text}
-          </MessageResponse>
-        )}
-      />
-    );
+          )?.id;
+    const streaming =
+      turn.status === "inProgress" && (entry.phase !== "commentary" || entry.id === lastId);
     return (
-      <div
-        className={`assistant-message${deferActions ? " assistant-message-final" : ""}`}
-        data-message-phase={entry.phase ?? "legacy"}
-        data-side-item-id={entry.id}
+      <AgentMessageView
         key={entry.id}
-      >
-        {collapsible && !streaming ? (
-          <CollapsibleText key={`${owner}:${entry.id}`} onExpandedChange={() => readHere()}>
-            {content}
-          </CollapsibleText>
-        ) : (
-          content
-        )}
-      </div>
+        entry={entry}
+        turnId={turn.id}
+        turnCompleted={turn.status === "completed"}
+        turnInProgress={turn.status === "inProgress"}
+        streaming={streaming}
+        deferActions={deferActions}
+        collapsible={collapsible}
+        owner={owner}
+        dark={dark}
+        mediaGeneration={mediaGeneration}
+        onLink={stableOnLink}
+        openReplyFile={openReplyFile}
+        renderImage={renderImage}
+        renderFileCard={renderFileCard}
+        onExpandDiagram={expandDiagram}
+        onReadHere={stableReadHere}
+      />
     );
   };
   return { diagram, setDiagram, renderAgentMessage };

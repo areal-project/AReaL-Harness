@@ -11,12 +11,33 @@ export function precedingTurnIssues(issues: readonly string[]) {
 }
 
 const merged = new WeakMap<Data, { topology: string; turn: Data }>();
+const cachedJsonId = new WeakMap<object, number>();
+// 有界内容驻留表：把重复出现的大对象 JSON 映射为短整型 ID，既保留按内容比较语义，又避免每帧拼接数十 KB 戳串。
+const internedContentIds = new Map<string, number>();
+let nextContentId = 0;
+function stableJsonId(value: unknown): string {
+  if (!value || typeof value !== "object") return JSON.stringify(value);
+  let id = cachedJsonId.get(value);
+  if (id === undefined) {
+    const serialized = JSON.stringify(value);
+    id = internedContentIds.get(serialized);
+    if (id === undefined) {
+      if (internedContentIds.size >= 512) internedContentIds.clear();
+      id = ++nextContentId;
+      internedContentIds.set(serialized, id);
+    }
+    cachedJsonId.set(value, id);
+  }
+  return `#${id}`;
+}
+const stableJson = stableJsonId;
 
 /** 把分页拓扑里的省略项与缺页提示并入本地轮次；投影保留未变轮次的引用，按轮次缓存后旧轮次不重算。 */
 export function withHistoryTopology(localThread: Data): Data[] {
   const pages: Data[] = localThread.displayHistory?.pageTopology ?? [];
   const gaps: Data[] = localThread.displayHistory?.gaps ?? [];
   const turns: Data[] = localThread.turns ?? [];
+  if (pages.length === 0 && gaps.length === 0) return turns;
   const residentTurnIds = new Set(turns.map((turn) => turn.id));
   const itemTurn = new Map<string, string>();
   for (const turn of turns) {
@@ -46,14 +67,19 @@ export function withHistoryTopology(localThread: Data): Data[] {
       inlineGaps.push(gap);
     }
   }
+  if (pages.length === 0 && inlineGaps.length === 0 && tailGapsByTurn.size === 0) return turns;
+  const baselineFirstItemId = localThread.displayHistory?.baselineFirstItemId;
+  // 同一渲染帧内所有轮次共用 pages / inlineGaps / baselineFirstItemId 的缓存签名，避免每轮重复序列化 64KB 拓扑。
+  const sharedTopologyPrefix = `${stableJson(pages)}\0${inlineGaps.length ? JSON.stringify(inlineGaps) : "[]"}\0${baselineFirstItemId ?? ""}`;
   return turns.map((turn: Data) => {
-    const tailGaps = tailGapsByTurn.get(turn.id) ?? [];
+    const tailGaps = tailGapsByTurn.get(turn.id);
     // 线程头随每个增量重建，拓扑按内容比较。
-    const baselineFirstItemId = localThread.displayHistory?.baselineFirstItemId;
-    const topology = JSON.stringify([pages, inlineGaps, tailGaps, baselineFirstItemId]);
+    const topology = tailGaps?.length
+      ? `${sharedTopologyPrefix}\0${JSON.stringify(tailGaps)}`
+      : sharedTopologyPrefix;
     const cached = merged.get(turn);
     if (cached?.topology === topology) return cached.turn;
-    const result = mergeTurn(turn, pages, inlineGaps, tailGaps, baselineFirstItemId);
+    const result = mergeTurn(turn, pages, inlineGaps, tailGaps ?? [], baselineFirstItemId);
     merged.set(turn, { topology, turn: result });
     return result;
   });
@@ -147,19 +173,62 @@ function identity(value: unknown) {
   return id;
 }
 
+const stableDisplayHistoryCache = new WeakMap<object, string>();
+function displayHistorySignature(displayHistory: Data | undefined): string {
+  if (!displayHistory || typeof displayHistory !== "object") return "";
+  let cached = stableDisplayHistoryCache.get(displayHistory);
+  if (cached !== undefined) return cached;
+  // 剔除每个流式 delta 递增的 revision，且对引用稳定的大数组（pageTopology/gaps/restoringItems）走引用缓存签名。
+  const { revision: _revision, pageTopology, gaps, restoringItems, ...rest } = displayHistory;
+  cached = `${JSON.stringify(rest)}\0${stableJson(pageTopology)}\0${stableJson(gaps)}\0${stableJson(restoringItems)}`;
+  stableDisplayHistoryCache.set(displayHistory, cached);
+  return cached;
+}
+
+const projectHeadSignatureCache = new WeakMap<object, string>();
+function projectHeadSignature(project: Data): string {
+  let cached = projectHeadSignatureCache.get(project);
+  if (cached !== undefined) return cached;
+  // 剔除大体积且轮次渲染不消费的目录数组（summaries/models/profiles）或按稳定对象引用缓存，避免每帧序列化数十 KB JSON。
+  const {
+    state: _state,
+    summaries: _summaries,
+    models,
+    profiles,
+    configurations,
+    outcomes,
+    ...rest
+  } = project;
+  cached = `${JSON.stringify(rest)}\0${stableJson(models)}\0${stableJson(profiles)}\0${stableJson(configurations)}\0${stableJson(outcomes)}`;
+  projectHeadSignatureCache.set(project, cached);
+  return cached;
+}
+
+const stateHeadSignatureCache = new WeakMap<object, string>();
+function stateHeadSignature(state: Data | undefined): string {
+  if (!state || typeof state !== "object") return "";
+  let cached = stateHeadSignatureCache.get(state);
+  if (cached !== undefined) return cached;
+  const { threads: _threads, tasks, queues, interactions, ...rest } = state;
+  cached = `${JSON.stringify(rest)}\0${stableJson(tasks)}\0${stableJson(queues)}\0${stableJson(interactions)}`;
+  stateHeadSignatureCache.set(state, cached);
+  return cached;
+}
+
 /**
  * 旧轮次重渲染的条件：轮次本身或它读取的会话上下文变了。项目头、线程头按内容比较
  * （投影每个增量都会重建它们）；其他线程按引用比较，当前线程的轮次由各轮自己比较。
  */
 export { identity as turnIdentity };
 export function turnContextStamp(project: Data, localThread: Data, extra: unknown[], live: object) {
-  // 剔除流式输出期间每帧递增且旧轮次渲染不读取的易变元数据（updatedAt/preview/activity/promptPrediction），
+  // 剔除流式输出期间每帧递增且旧轮次渲染不读取的易变元数据（updatedAt/preview/activity/promptPrediction/displayHistory.revision），
   // 防止单条回复流式生成时使全部历史轮次的 MemoTurn 缓存失效。
   const {
     turns: _turns,
     updatedAt: _updatedAt,
     preview: _preview,
     activity: _activity,
+    displayHistory,
     desktop,
     ...threadHead
   } = localThread;
@@ -167,20 +236,15 @@ export function turnContextStamp(project: Data, localThread: Data, extra: unknow
     desktop && typeof desktop === "object"
       ? (({ promptPrediction: _promptPrediction, ...rest }) => rest)(desktop)
       : desktop;
-  const { state, ...projectHead } = project;
-  const { threads, ...stateHead } = state ?? {};
-  const others = Object.values((threads ?? {}) as Record<string, Data>)
-    .filter((thread) => thread.id !== localThread.id)
-    .map(identity);
-  return JSON.stringify([
-    projectHead,
-    stateHead,
-    threadHead,
-    stableDesktop,
-    others,
-    extra,
-    Object.keys(live),
-  ]);
+  const threads = (project.state?.threads ?? {}) as Record<string, Data>;
+  const others: Array<string | number> = [];
+  for (const key in threads) {
+    const thread = threads[key];
+    if (thread && thread.id !== localThread.id) others.push(identity(thread));
+  }
+  return `${projectHeadSignature(project)}\x1e${stateHeadSignature(project.state)}\x1e${JSON.stringify(
+    [threadHead, stableDesktop, others, extra, Object.keys(live)],
+  )}\x1e${displayHistorySignature(displayHistory)}`;
 }
 
 /** 函数在跳过渲染的旧轮次里仍调用最新版本；只在有无变化时改变引用。 */

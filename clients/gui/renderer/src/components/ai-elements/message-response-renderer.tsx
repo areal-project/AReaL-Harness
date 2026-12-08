@@ -54,6 +54,7 @@ import {
   MarkdownTableRow,
 } from "./markdown-table.js";
 import { STREAMDOWN_CONTROLS } from "./streamdown-controls.js";
+import { createIncrementalMarkdownBlockParser } from "./streaming-markdown-blocks.js";
 import { parsePluginStableId } from "../../mentions/mentionMarkdown.js";
 import { messageResponseSettled } from "../../conversationReadingDom.js";
 const LINK_SAFETY_DISABLED = { enabled: false } as const;
@@ -610,6 +611,10 @@ export const MessageResponse = memo(function MessageResponse({
         : defaultUrlTransform(url, key, node),
     [hasImageRenderer],
   );
+  const parseMarkdownIntoBlocksFn = useMemo(
+    () => (streaming ? createIncrementalMarkdownBlockParser() : undefined),
+    [streaming],
+  );
   const normalizedMarkdown = useMemo(() => normalizeMessageSingleDollarMath(children), [children]);
   return (
     <>
@@ -619,6 +624,7 @@ export const MessageResponse = memo(function MessageResponse({
           theme={theme}
           components={components}
           parseIncompleteMarkdown={streaming}
+          parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocksFn}
           remarkPlugins={remarkPlugins}
           rehypePlugins={rehypePlugins}
           plugins={plugins}
@@ -629,13 +635,13 @@ export const MessageResponse = memo(function MessageResponse({
           {normalizedMarkdown}
         </MarkdownSurface>
       </div>
-      <Dialog
-        open={diagram !== null}
-        onOpenChange={(open) => {
-          if (!open) setDiagram(null);
-        }}
-      >
-        {diagram && (
+      {diagram !== null && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDiagram(null);
+          }}
+        >
           <DiagramReader
             code={diagram.code}
             theme={theme}
@@ -645,8 +651,8 @@ export const MessageResponse = memo(function MessageResponse({
                 : (diagramTriggers()[diagram.index] ?? false)
             }
           />
-        )}
-      </Dialog>
+        </Dialog>
+      )}
     </>
   );
 });

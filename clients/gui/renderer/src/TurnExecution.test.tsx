@@ -44,7 +44,7 @@ const render = (items: Data[]) =>
   );
 
 const groups = (items: Data[]) => {
-  const element = TurnExecution({
+  const element = TurnExecution.type({
     items,
     turn: { id: "turn", status: "completed" },
     project,

@@ -25,6 +25,8 @@ export function renderTurnItem(
   isInherited: boolean,
   view: ReturnType<typeof turnPresentation>,
   renderGap: (gap: Data, compact?: boolean) => ReactNode,
+  lastInteractiveItemId?: string,
+  executionStamp?: string,
 ) {
   const {
     localThread,
@@ -132,6 +134,7 @@ export function renderTurnItem(
       turn,
       item.id === finalMessage?.id,
       progress && item.phase === "commentary",
+      lastInteractiveItemId,
     );
   if (item.type === "agentMedia")
     return (
@@ -158,6 +161,7 @@ export function renderTurnItem(
     <TurnExecution
       key={item.id}
       readingKey={JSON.stringify([project.id, thread.id, turn.id, item.id])}
+      renderStamp={executionStamp}
       items={item.items}
       turn={turn}
       project={project}

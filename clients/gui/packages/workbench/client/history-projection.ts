@@ -51,6 +51,9 @@ export function mergeHistory(
     sourceTurnStatus?: string;
   })[],
 ) {
+  if (entries.length === 0) {
+    return Array.isArray(thread.turns) ? thread : { ...thread, turns: [] };
+  }
   const turns = new Map<string, HistoryTurn>();
   for (const entry of entries) {
     const turn: HistoryTurn = turns.get(entry.sourceTurnId) ?? {
@@ -68,7 +71,7 @@ export function mergeHistory(
   const merged = (thread.turns ?? []).map((current) => {
     const older = turns.get(current.id);
     const currentItems = current.items ?? [];
-    if (!older) return { ...current, items: currentItems };
+    if (!older) return Array.isArray(current.items) ? current : { ...current, items: currentItems };
     const currentPositions = new Map(currentItems.map((item, index) => [item.id, index]));
     const items: CoreItem[] = [];
     let position = 0;

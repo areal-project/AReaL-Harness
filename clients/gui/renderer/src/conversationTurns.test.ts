@@ -823,4 +823,46 @@ describe("turnContextStamp", () => {
     );
     expect(archived).not.toBe(initial);
   });
+
+  it("ignores displayHistory.revision and project.summaries while staying compact", () => {
+    const summaries = Array.from({ length: 150 }, (_, index) => ({
+      id: `thread-${index}`,
+      name: `Conversation ${index} with a fairly long title`,
+      preview: `Preview text ${index}`.repeat(6),
+    }));
+    const project = (extraSummaries = summaries) => ({
+      id: "p",
+      summaries: extraSummaries,
+      state: { connected: true, threads: { main: { id: "main" } } },
+    });
+    const live = { onFile: () => {} };
+    const first = turnContextStamp(
+      project(),
+      thread([], {
+        displayHistory: { pageTopology: page(), gaps: [], revision: 1, viewGeneration: "vg-1" },
+      }),
+      [],
+      live,
+    );
+    const second = turnContextStamp(
+      project([...summaries, { id: "thread-new", name: "New", preview: "x" }]),
+      thread([], {
+        displayHistory: { pageTopology: page(), gaps: [], revision: 42, viewGeneration: "vg-1" },
+      }),
+      [],
+      live,
+    );
+    expect(second).toBe(first);
+    // 印章不再内联序列化整棵 summaries/topology JSON，长度应保持在数百字节内。
+    expect(first.length).toBeLessThan(256);
+    const generationChanged = turnContextStamp(
+      project(),
+      thread([], {
+        displayHistory: { pageTopology: page(), gaps: [], revision: 42, viewGeneration: "vg-2" },
+      }),
+      [],
+      live,
+    );
+    expect(generationChanged).not.toBe(first);
+  });
 });

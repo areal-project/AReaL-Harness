@@ -2,7 +2,7 @@ import { recordItems } from "./data-shapes.js";
 import { TitleTooltip } from "@areal/ui";
 import { errorText } from "./errors/errorCopy.js";
 import { FileChanges } from "./interfaceIcons.js";
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import type { Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -71,204 +71,227 @@ export function verifiedWrittenFiles(items: Data[]): Map<string, { path: string;
   );
 }
 
-export function TurnFileSummary({
-  nativeActions = true,
-  turn,
-  readTurnReview,
-  onFile,
-  onReview,
-}: {
-  nativeActions?: boolean;
-  turn: Data;
-  readTurnReview: (turnId: string) => Promise<Data>;
-  onFile: (path: string) => void;
-  onReview: (turnId: string) => void;
-}) {
-  const { t } = useI18n();
-  const files = verifiedWrittenFiles(turn.items ?? []);
-  const identity = JSON.stringify([turn.id, turn.status, [...files.values()]]);
-  const [expanded, setExpanded] = useState(false);
-  const filesId = useId();
-  useEffect(() => setExpanded(false), [turn.id]);
-  const [review, setReview] = useState<ReviewState>();
-  useEffect(() => {
-    if (!nativeActions || turn.status !== "completed" || !files.size) return;
-    let active = true;
-    setReview({ kind: "loading", identity });
-    void readTurnReview(turn.id)
-      .then((result) => {
-        if (result.turnId !== turn.id || !Array.isArray(result.files))
-          throw Error("本轮文件比较结果不完整");
-        const totals = new Map<string, { additions: number; deletions: number }>();
-        for (const file of result.files) {
-          if (
-            typeof file.path !== "string" ||
-            !Number.isSafeInteger(file.additions) ||
-            file.additions < 0 ||
-            !Number.isSafeInteger(file.deletions) ||
-            file.deletions < 0
-          )
-            throw Error("本轮文件行数无法验证");
-          totals.set(file.path, { additions: file.additions, deletions: file.deletions });
-        }
-        if (active)
-          setReview({
-            kind: "ready",
-            identity,
-            totals,
-            unavailable: new Map(
-              (result.unavailableFiles ?? []).map((file: { path: string; reason: string }) => [
-                file.path,
-                file.reason,
-              ]),
-            ),
-          });
-      })
-      .catch((cause) => {
-        if (active)
-          setReview({
-            kind: "unavailable",
-            identity,
-            error: errorText(t, cause),
-          });
-      });
-    return () => {
-      active = false;
-    };
-  }, [identity, nativeActions, readTurnReview]);
-  if (turn.status !== "completed" || !files.size) return null;
-  const current: ReviewState =
-    review?.identity === identity ? review : { kind: "loading", identity };
-  const entries = [...files.values()];
-  const counts = current.kind === "ready" ? current.totals : undefined;
-  const unavailable = current.kind === "ready" ? current.unavailable : undefined;
-  const partial = entries.some((file) => unavailable?.has(file.path));
-  const totals =
-    counts &&
-    entries.some((file) => !unavailable?.has(file.path)) &&
-    entries.reduce(
-      (sum, file) => {
-        const count = counts.get(file.path);
-        return {
-          additions: sum.additions + (count?.additions ?? 0),
-          deletions: sum.deletions + (count?.deletions ?? 0),
-        };
-      },
-      { additions: 0, deletions: 0 },
-    );
-  return (
-    <div className="turn-file-summary" data-testid="turn-file-summary">
-      <div className="turn-file-summary-header">
-        <span className="turn-file-summary-badge" aria-hidden="true">
-          <FileChanges />
-        </span>
-        <div className="turn-file-summary-heading">
-          <strong>{files.size} 个文件已更改</strong>
-          {totals && (
-            <span
-              className="turn-file-summary-totals"
-              aria-label={
-                partial
-                  ? t("chat.files.partialTotals", totals)
-                  : `合计新增 ${totals.additions} 行，删除 ${totals.deletions} 行`
-              }
-            >
-              <span className="added">+{totals.additions}</span>
-              <span className="deleted">-{totals.deletions}</span>
-            </span>
-          )}
-          {partial && (
-            <span className="turn-file-summary-meta" role="status">
-              {t(totals ? "chat.files.partial" : "chat.files.unavailable")}
-            </span>
-          )}
-          {nativeActions && current.kind !== "ready" && (
-            <TitleTooltip title={current.kind === "unavailable" ? current.error : undefined}>
-              <span className="turn-file-summary-meta" role="status">
-                {current.kind === "loading" ? "统计中" : "行数不可用"}
+const EMPTY_FILES = new Map<string, { path: string; size: number }>();
+
+export const TurnFileSummary = memo(
+  function TurnFileSummary({
+    nativeActions = true,
+    turn,
+    readTurnReview,
+    onFile,
+    onReview,
+  }: {
+    nativeActions?: boolean;
+    turn: Data;
+    readTurnReview: (turnId: string) => Promise<Data>;
+    onFile: (path: string) => void;
+    onReview: (turnId: string) => void;
+  }) {
+    const { t } = useI18n();
+    // 进行中轮次绝不渲染文件汇总，跳过对全轮写工具回执的 JSON.parse 与 JSON.stringify。
+    const files =
+      turn.status === "completed" ? verifiedWrittenFiles(turn.items ?? []) : EMPTY_FILES;
+    const identity =
+      turn.status === "completed" && files.size > 0
+        ? JSON.stringify([turn.id, turn.status, [...files.values()]])
+        : "";
+    const [expanded, setExpanded] = useState(false);
+    const filesId = useId();
+    useEffect(() => setExpanded(false), [turn.id]);
+    const [review, setReview] = useState<ReviewState>();
+    useEffect(() => {
+      if (!nativeActions || turn.status !== "completed" || !files.size) return;
+      let active = true;
+      setReview({ kind: "loading", identity });
+      void readTurnReview(turn.id)
+        .then((result) => {
+          if (result.turnId !== turn.id || !Array.isArray(result.files))
+            throw Error("本轮文件比较结果不完整");
+          const totals = new Map<string, { additions: number; deletions: number }>();
+          for (const file of result.files) {
+            if (
+              typeof file.path !== "string" ||
+              !Number.isSafeInteger(file.additions) ||
+              file.additions < 0 ||
+              !Number.isSafeInteger(file.deletions) ||
+              file.deletions < 0
+            )
+              throw Error("本轮文件行数无法验证");
+            totals.set(file.path, { additions: file.additions, deletions: file.deletions });
+          }
+          if (active)
+            setReview({
+              kind: "ready",
+              identity,
+              totals,
+              unavailable: new Map(
+                (result.unavailableFiles ?? []).map((file: { path: string; reason: string }) => [
+                  file.path,
+                  file.reason,
+                ]),
+              ),
+            });
+        })
+        .catch((cause) => {
+          if (active)
+            setReview({
+              kind: "unavailable",
+              identity,
+              error: errorText(t, cause),
+            });
+        });
+      return () => {
+        active = false;
+      };
+    }, [identity, nativeActions, readTurnReview]);
+    if (turn.status !== "completed" || !files.size) return null;
+    const current: ReviewState =
+      review?.identity === identity ? review : { kind: "loading", identity };
+    const entries = [...files.values()];
+    const counts = current.kind === "ready" ? current.totals : undefined;
+    const unavailable = current.kind === "ready" ? current.unavailable : undefined;
+    const partial = entries.some((file) => unavailable?.has(file.path));
+    const totals =
+      counts &&
+      entries.some((file) => !unavailable?.has(file.path)) &&
+      entries.reduce(
+        (sum, file) => {
+          const count = counts.get(file.path);
+          return {
+            additions: sum.additions + (count?.additions ?? 0),
+            deletions: sum.deletions + (count?.deletions ?? 0),
+          };
+        },
+        { additions: 0, deletions: 0 },
+      );
+    return (
+      <div className="turn-file-summary" data-testid="turn-file-summary">
+        <div className="turn-file-summary-header">
+          <span className="turn-file-summary-badge" aria-hidden="true">
+            <FileChanges />
+          </span>
+          <div className="turn-file-summary-heading">
+            <strong>{files.size} 个文件已更改</strong>
+            {totals && (
+              <span
+                className="turn-file-summary-totals"
+                aria-label={
+                  partial
+                    ? t("chat.files.partialTotals", totals)
+                    : `合计新增 ${totals.additions} 行，删除 ${totals.deletions} 行`
+                }
+              >
+                <span className="added">+{totals.additions}</span>
+                <span className="deleted">-{totals.deletions}</span>
               </span>
-            </TitleTooltip>
+            )}
+            {partial && (
+              <span className="turn-file-summary-meta" role="status">
+                {t(totals ? "chat.files.partial" : "chat.files.unavailable")}
+              </span>
+            )}
+            {nativeActions && current.kind !== "ready" && (
+              <TitleTooltip title={current.kind === "unavailable" ? current.error : undefined}>
+                <span className="turn-file-summary-meta" role="status">
+                  {current.kind === "loading" ? "统计中" : "行数不可用"}
+                </span>
+              </TitleTooltip>
+            )}
+          </div>
+          {nativeActions && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto shrink-0"
+              onClick={() => onReview(turn.id)}
+            >
+              查看变更
+            </Button>
           )}
         </div>
-        {nativeActions && (
+        <div
+          id={filesId}
+          className="turn-file-summary-files"
+          role="region"
+          aria-label="本轮文件"
+          data-expanded={expanded}
+        >
+          {(expanded ? entries : entries.slice(0, 5)).map((file) => {
+            // A verified comparison omits unchanged paths. Only that successful
+            // result permits zero; pending or rejected reads never do.
+            const totals =
+              counts && !unavailable?.has(file.path)
+                ? (counts.get(file.path) ?? { additions: 0, deletions: 0 })
+                : undefined;
+            const nameStart = file.path.lastIndexOf("/") + 1;
+            return !nativeActions ? (
+              <span key={file.path} className="turn-file-summary-title">
+                {file.path}
+              </span>
+            ) : (
+              <Button
+                key={file.path}
+                variant="ghost"
+                aria-label={`打开 ${file.path}`}
+                onClick={() => onFile(file.path)}
+                title={file.path}
+              >
+                <span className="turn-file-summary-title">
+                  <span className="turn-file-summary-directory">
+                    {file.path.slice(0, nameStart)}
+                  </span>
+                  <span className="turn-file-summary-filename">{file.path.slice(nameStart)}</span>
+                </span>
+                {totals ? (
+                  <span
+                    className="turn-file-summary-stats"
+                    aria-label={`新增 ${totals.additions} 行，删除 ${totals.deletions} 行`}
+                  >
+                    <span className="added">+{totals.additions}</span>
+                    <span className="deleted">-{totals.deletions}</span>
+                  </span>
+                ) : (
+                  <TitleTooltip
+                    title={
+                      unavailable?.get(file.path) ??
+                      (current.kind === "unavailable" ? current.error : undefined)
+                    }
+                  >
+                    <span className="turn-file-summary-meta">
+                      {current.kind === "loading" ? "统计中" : t("chat.files.unavailable")}
+                    </span>
+                  </TitleTooltip>
+                )}
+              </Button>
+            );
+          })}
+        </div>
+        {entries.length > 5 && (
           <Button
+            type="button"
+            variant="ghost-subtle"
             size="sm"
-            variant="outline"
-            className="ml-auto shrink-0"
-            onClick={() => onReview(turn.id)}
+            className="self-start mx-[var(--spacing-inline)] mb-[calc(var(--spacing-inline)/2)]"
+            aria-expanded={expanded}
+            aria-controls={filesId}
+            onClick={() => setExpanded((value) => !value)}
           >
-            查看变更
+            {expanded ? "收起文件" : `展开剩余 ${entries.length - 5} 个文件`}
           </Button>
         )}
       </div>
-      <div
-        id={filesId}
-        className="turn-file-summary-files"
-        role="region"
-        aria-label="本轮文件"
-        data-expanded={expanded}
-      >
-        {(expanded ? entries : entries.slice(0, 5)).map((file) => {
-          // A verified comparison omits unchanged paths. Only that successful
-          // result permits zero; pending or rejected reads never do.
-          const totals =
-            counts && !unavailable?.has(file.path)
-              ? (counts.get(file.path) ?? { additions: 0, deletions: 0 })
-              : undefined;
-          const nameStart = file.path.lastIndexOf("/") + 1;
-          return !nativeActions ? (
-            <span key={file.path} className="turn-file-summary-title">
-              {file.path}
-            </span>
-          ) : (
-            <Button
-              key={file.path}
-              variant="ghost"
-              aria-label={`打开 ${file.path}`}
-              onClick={() => onFile(file.path)}
-              title={file.path}
-            >
-              <span className="turn-file-summary-title">
-                <span className="turn-file-summary-directory">{file.path.slice(0, nameStart)}</span>
-                <span className="turn-file-summary-filename">{file.path.slice(nameStart)}</span>
-              </span>
-              {totals ? (
-                <span
-                  className="turn-file-summary-stats"
-                  aria-label={`新增 ${totals.additions} 行，删除 ${totals.deletions} 行`}
-                >
-                  <span className="added">+{totals.additions}</span>
-                  <span className="deleted">-{totals.deletions}</span>
-                </span>
-              ) : (
-                <TitleTooltip
-                  title={
-                    unavailable?.get(file.path) ??
-                    (current.kind === "unavailable" ? current.error : undefined)
-                  }
-                >
-                  <span className="turn-file-summary-meta">
-                    {current.kind === "loading" ? "统计中" : t("chat.files.unavailable")}
-                  </span>
-                </TitleTooltip>
-              )}
-            </Button>
-          );
-        })}
-      </div>
-      {entries.length > 5 && (
-        <Button
-          type="button"
-          variant="ghost-subtle"
-          size="sm"
-          className="self-start mx-[var(--spacing-inline)] mb-[calc(var(--spacing-inline)/2)]"
-          aria-expanded={expanded}
-          aria-controls={filesId}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? "收起文件" : `展开剩余 ${entries.length - 5} 个文件`}
-        </Button>
-      )}
-    </div>
-  );
-}
+    );
+  },
+  (prev, next) => {
+    if (prev.turn.status !== "completed" && next.turn.status !== "completed") {
+      return prev.turn.id === next.turn.id && prev.nativeActions === next.nativeActions;
+    }
+    return (
+      prev.nativeActions === next.nativeActions &&
+      prev.turn === next.turn &&
+      prev.readTurnReview === next.readTurnReview &&
+      prev.onFile === next.onFile &&
+      prev.onReview === next.onReview
+    );
+  },
+);

@@ -178,10 +178,16 @@ function taskThreads(task: unknown) {
     .filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 export function windowIdentity(observation: Observation) {
-  return JSON.stringify([
-    observation.history,
-    observation.thread.turns.flatMap((turn) => turn.items)[0]?.id,
-  ]);
+  let firstItemId = "";
+  for (const turn of observation.thread.turns) {
+    if (turn.items.length > 0) {
+      firstItemId = turn.items[0].id;
+      break;
+    }
+  }
+  const history = observation.history;
+  if (!history) return `\0${firstItemId}`;
+  return `${history.snapshotId}\0${history.nextCursor ?? "\x01"}\0${history.complete ? "1" : "0"}\0${firstItemId}`;
 }
 type ExecutionView = {
   executionProjectId: string;
@@ -254,58 +260,279 @@ export function shellSnapshot(value: Snapshot): ShellSnapshot {
   };
 }
 
+const EMPTY_GAPS: ReturnType<typeof historyGaps> = [];
+const EMPTY_PAGE_TOPOLOGY: Array<{ id: string; items: PageRecord["items"] }> = [];
+const EMPTY_RESTORING_ITEMS: string[] = [];
+
+type ReadingWindowStaticCache = {
+  pages: ReadingWindow["pages"];
+  stalePages: ReadingWindow["stalePages"];
+  pageRecords: ReadingWindow["pageRecords"];
+  itemsSnapshot: Map<string, ReadingWindow["items"] extends Map<string, infer V> ? V : never>;
+  gaps: ReturnType<typeof historyGaps>;
+  hasTopGap: boolean;
+  pageTopology: Array<{ id: string; items: PageRecord["items"] }>;
+  restoringItems: string[];
+  entries: HistoryEntry[];
+  sources: Map<string, HistoryEntry>;
+  // 历史页合并后且无 live 重叠的纯旧轮次可跨流式帧复用同一引用，避免旧轮次触发 MemoTurn 失效。
+  olderOnlyTurns: Map<string, Observation["thread"]["turns"][number]>;
+  olderEntriesByTurnId: Map<string, HistoryEntry[]>;
+  // 同一活跃轮次与滚出历史页重叠时，缓存已附带 historySource 的历史前缀，避免流式帧反复重克隆滚出页条目。
+  liveOverlapCache: Map<
+    string,
+    {
+      liveItems: Observation["thread"]["turns"][number]["items"];
+      firstLiveId: string | undefined;
+      olderPrefix: Observation["thread"]["turns"][number]["items"];
+      overlappingLiveIds: Set<string>;
+      result: Observation["thread"]["turns"][number];
+    }
+  >;
+  mergedLiveTurns: WeakMap<object, Observation["thread"]["turns"][number]>;
+};
+
+const readingWindowCache = new WeakMap<ReadingWindow, ReadingWindowStaticCache>();
+
+function sameItemsMap(a: ReadingWindow["items"], b: ReadingWindow["items"]): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) return false;
+  }
+  return true;
+}
+
+function getReadingWindowStaticCache(readingWindow: ReadingWindow): ReadingWindowStaticCache {
+  const existing = readingWindowCache.get(readingWindow);
+  if (
+    existing &&
+    existing.pages === readingWindow.pages &&
+    existing.stalePages === readingWindow.stalePages &&
+    existing.pageRecords === readingWindow.pageRecords &&
+    sameItemsMap(existing.itemsSnapshot, readingWindow.items)
+  ) {
+    return existing;
+  }
+  const hasPages = readingWindow.pages.length > 0 || readingWindow.stalePages.length > 0;
+  const hasRecords = readingWindow.pageRecords.length > 0;
+  let entries: HistoryEntry[] = [];
+  let sources = new Map<string, HistoryEntry>();
+  if (hasPages) {
+    const order = new Map(readingWindow.pageRecords.map((record, index) => [record.id, index]));
+    const pages = [...readingWindow.pages].sort(
+      (a, b) => (order.get(b.pageId) ?? -1) - (order.get(a.pageId) ?? -1),
+    );
+    entries = [...readingWindow.stalePages, ...pages].flatMap((page) => page.data);
+    sources = new Map(entries.map((entry) => [entry.sourceItemId, entry]));
+  }
+  const gaps = hasRecords ? historyGaps(readingWindow) : EMPTY_GAPS;
+  const pageTopology = hasRecords
+    ? readingWindow.pageRecords
+        .filter((record) => record.items.length)
+        .map(({ id, items }) => ({ id, items }))
+    : EMPTY_PAGE_TOPOLOGY;
+  const restoringItems = readingWindow.stalePages.length
+    ? readingWindow.stalePages.flatMap((page) => page.data.map((entry) => entry.sourceItemId))
+    : EMPTY_RESTORING_ITEMS;
+
+  // 预构建纯历史轮次（已附带 historySource 与已展开的 deferred 项），跨流式帧复用引用。
+  const olderOnlyTurns = new Map<string, Observation["thread"]["turns"][number]>();
+  const olderEntriesByTurnId = new Map<string, HistoryEntry[]>();
+  if (entries.length > 0) {
+    for (const entry of entries) {
+      let list = olderEntriesByTurnId.get(entry.sourceTurnId);
+      if (!list) {
+        list = [];
+        olderEntriesByTurnId.set(entry.sourceTurnId, list);
+      }
+      list.push(entry);
+    }
+    const stubThread = { id: readingWindow.observation.thread.id, turns: [] };
+    const mergedOlder = mergeHistory(stubThread, entries);
+    for (const turn of mergedOlder.turns ?? []) {
+      olderOnlyTurns.set(turn.id, {
+        ...turn,
+        items: (turn.items ?? []).map((item) => {
+          const source = sources.get(item.id);
+          const expanded = readingWindow.items.get(item.id);
+          const value =
+            item.type === "historyDeferred" &&
+            expanded &&
+            (expanded.version === item.version || expanded.supersededVersion === item.version)
+              ? expanded.entry.item
+              : item;
+          return source
+            ? {
+                ...value,
+                historySource: {
+                  threadId: source.sourceThreadId,
+                  turnId: source.sourceTurnId,
+                  itemId: source.sourceItemId,
+                },
+              }
+            : value;
+        }),
+      });
+    }
+  }
+
+  const next: ReadingWindowStaticCache = {
+    pages: readingWindow.pages,
+    stalePages: readingWindow.stalePages,
+    pageRecords: readingWindow.pageRecords,
+    itemsSnapshot: new Map(readingWindow.items),
+    gaps,
+    hasTopGap: gaps.some((gap) => gap.atTop),
+    pageTopology,
+    restoringItems,
+    entries,
+    sources,
+    olderOnlyTurns,
+    olderEntriesByTurnId,
+    liveOverlapCache: new Map(),
+    mergedLiveTurns: new WeakMap(),
+  };
+  readingWindowCache.set(readingWindow, next);
+  return next;
+}
+
+function projectTurnItemsWithHistory(
+  turn: Observation["thread"]["turns"][number],
+  sources: Map<string, HistoryEntry>,
+  expandedItems: ReadingWindow["items"],
+) {
+  if (sources.size === 0 && expandedItems.size === 0) return turn;
+  let changed = false;
+  const items = turn.items.map((item) => {
+    const source = sources.get(item.id);
+    const expanded = expandedItems.get(item.id);
+    const value =
+      item.type === "historyDeferred" &&
+      expanded &&
+      (expanded.version === item.version || expanded.supersededVersion === item.version)
+        ? expanded.entry.item
+        : item;
+    if (source) {
+      changed = true;
+      return {
+        ...value,
+        historySource: {
+          threadId: source.sourceThreadId,
+          turnId: source.sourceTurnId,
+          itemId: source.sourceItemId,
+        },
+      };
+    }
+    if (value !== item) changed = true;
+    return value;
+  });
+  return changed ? { ...turn, items } : turn;
+}
+
 export function projectReadingWindow(
   thread: Observation["thread"],
   readingWindow: ReadingWindow,
   freshness: string | undefined,
 ) {
-  const pages = [...readingWindow.pages].sort(
-    (a, b) =>
-      readingWindow.pageRecords.findIndex((record) => record.id === b.pageId) -
-      readingWindow.pageRecords.findIndex((record) => record.id === a.pageId),
-  );
-  const gaps = historyGaps(readingWindow);
-  const entries = [...readingWindow.stalePages, ...pages].flatMap((page) => page.data);
-  const sources = new Map(entries.map((entry) => [entry.sourceItemId, entry]));
-  const merged = mergeHistory(thread, entries);
+  const staticCache = getReadingWindowStaticCache(readingWindow);
+  const {
+    entries,
+    sources,
+    olderOnlyTurns,
+    olderEntriesByTurnId,
+    liveOverlapCache,
+    mergedLiveTurns,
+  } = staticCache;
+
+  let turns: Observation["thread"]["turns"];
+  if (entries.length === 0 && readingWindow.items.size === 0) {
+    // 无历史页且无延迟展开项时直接复用 thread.turns，零对象克隆。
+    turns = thread.turns;
+  } else if (entries.length === 0) {
+    turns = thread.turns.map((turn) => {
+      const cachedTurn = mergedLiveTurns.get(turn);
+      if (cachedTurn) return cachedTurn;
+      const projected = projectTurnItemsWithHistory(turn, sources, readingWindow.items);
+      mergedLiveTurns.set(turn, projected);
+      return projected;
+    });
+  } else {
+    const shown = new Set(thread.turns.map((turn) => turn.id));
+    const prefixTurns: Observation["thread"]["turns"] = [];
+    for (const [id, olderTurn] of olderOnlyTurns) {
+      if (!shown.has(id)) prefixTurns.push(olderTurn);
+    }
+    const liveTurns = thread.turns.map((turn) => {
+      const cachedTurn = mergedLiveTurns.get(turn);
+      if (cachedTurn) return cachedTurn;
+      let projected: Observation["thread"]["turns"][number];
+      const olderTurn = olderOnlyTurns.get(turn.id);
+      if (!olderTurn) {
+        projected = projectTurnItemsWithHistory(turn, sources, readingWindow.items);
+      } else {
+        // 活跃长轮次流式尾部追加快路径：若仅 live 尾项变更且与滚出页无重叠，直接复用历史前缀对象引用，避免重跑 mergeHistory。
+        const prevOverlap = liveOverlapCache.get(turn.id);
+        const currentItems = turn.items;
+        const tailIdx = currentItems.length - 1;
+        if (
+          prevOverlap &&
+          prevOverlap.overlappingLiveIds.size === 0 &&
+          prevOverlap.liveItems.length === currentItems.length &&
+          tailIdx >= 0 &&
+          prevOverlap.liveItems[0] === currentItems[0] &&
+          prevOverlap.result.trace === turn.trace &&
+          readingWindow.items.size === 0 &&
+          !sources.has(currentItems[tailIdx].id) &&
+          prevOverlap.liveItems.every((item, idx) => idx === tailIdx || item === currentItems[idx])
+        ) {
+          const nextItems = prevOverlap.result.items.slice();
+          nextItems[nextItems.length - 1] = currentItems[tailIdx];
+          projected = { ...olderTurn, ...turn, trace: prevOverlap.result.trace, items: nextItems };
+          prevOverlap.liveItems = currentItems;
+          prevOverlap.result = projected;
+        } else {
+          const turnEntries = olderEntriesByTurnId.get(turn.id) ?? [];
+          const mergedSingle = mergeHistory({ id: thread.id, turns: [turn] }, turnEntries)
+            .turns?.[0];
+          const normalizedTurn = mergedSingle
+            ? { ...mergedSingle, items: mergedSingle.items ?? [] }
+            : { ...turn, items: currentItems };
+          projected = projectTurnItemsWithHistory(normalizedTurn, sources, readingWindow.items);
+          const overlappingLiveIds = new Set<string>();
+          for (const item of currentItems) {
+            if (sources.has(item.id)) overlappingLiveIds.add(item.id);
+          }
+          if (overlappingLiveIds.size === 0 && readingWindow.items.size === 0) {
+            liveOverlapCache.set(turn.id, {
+              liveItems: currentItems,
+              firstLiveId: currentItems[0]?.id,
+              olderPrefix: olderTurn.items,
+              overlappingLiveIds,
+              result: projected,
+            });
+          } else {
+            liveOverlapCache.delete(turn.id);
+          }
+        }
+      }
+      mergedLiveTurns.set(turn, projected);
+      return projected;
+    });
+    turns = prefixTurns.length > 0 ? [...prefixTurns, ...liveTurns] : liveTurns;
+  }
+
   return {
-    ...merged,
-    turns: merged.turns.map((turn) => ({
-      ...turn,
-      items: turn.items.map((item) => {
-        const source = sources.get(item.id);
-        const expanded = readingWindow.items.get(item.id);
-        const value =
-          item.type === "historyDeferred" &&
-          expanded &&
-          (expanded.version === item.version || expanded.supersededVersion === item.version)
-            ? expanded.entry.item
-            : item;
-        return source
-          ? {
-              ...value,
-              historySource: {
-                threadId: source.sourceThreadId,
-                turnId: source.sourceTurnId,
-                itemId: source.sourceItemId,
-              },
-            }
-          : value;
-      }),
-    })),
+    ...thread,
+    turns,
     displayHistory: {
       supported: readingWindow.observation.history !== undefined,
       viewGeneration: readingWindow.viewGeneration,
       revision: readingWindow.session.sequence,
-      complete: readingWindow.complete && !gaps.some((gap) => gap.atTop),
-      gaps,
+      complete: readingWindow.complete && !staticCache.hasTopGap,
+      gaps: staticCache.gaps,
       omitted: readingWindow.pageRecords.length > readingWindow.pages.length,
-      pageTopology: readingWindow.pageRecords
-        .filter((record) => record.items.length)
-        .map(({ id, items }) => ({ id, items })),
-      restoringItems: readingWindow.stalePages.flatMap((page) =>
-        page.data.map((entry) => entry.sourceItemId),
-      ),
+      pageTopology: staticCache.pageTopology,
+      restoringItems: staticCache.restoringItems,
       baselineFirstItemId: readingWindow.baselineFirstItemId,
       freshness,
       loadingOlder: !!readingWindow.olderRead,
@@ -351,10 +578,20 @@ export function createHostSnapshotProjector(
       outcomes?: Record<string, JsonObject>;
       tasks?: Record<string, unknown>;
       watched: Observation["thread"][];
+      execution: ExecutionView & { executionSchedulingSuppressed: boolean };
+      projectedTasks?: Record<string, unknown>;
       value: ReadProject;
     }
   >();
   const logicalViews = new Map<string, { owners: ReadProject[]; value: ReadProject }>();
+  let cachedLibrary:
+    | {
+        navigation: ReturnType<typeof Object> | undefined;
+        shellSettings: Record<string, unknown> | undefined;
+        unloadedKey: string;
+        value: NonNullable<Snapshot["library"]>;
+      }
+    | undefined;
   function projectSnapshot(
     shell: ShellRead | undefined,
     fresh: boolean,
@@ -515,36 +752,63 @@ export function createHostSnapshotProjector(
       if (thread && isStaleHistory) thread = { ...thread, staleHistory: true };
       if (thread && session && readingWindow)
         thread = projectReadingWindow(thread, readingWindow, sessionFreshness);
-      const executionCore = {
-        connectionGeneration: project.serviceGeneration ?? "",
-        instanceId: project.serviceGeneration ?? "",
-        serviceGeneration: project.serviceGeneration ?? null,
-      };
-      const cloud = project.summaries.items.find((summary) => summary.cloud)?.cloud;
-      const execution = {
-        ...(cloud ? { cloud } : {}),
-        executionProjectId: id,
-        executionRoot: project.workspace,
-        executionCore,
-        executionConnected:
-          fresh && project.state === "ready" && (!desktop || localExecutionReady === true),
-        ...(desktop ? { executionLocalReady: localExecutionReady } : {}),
-        executionHostState: fresh ? project.state : undefined,
-        executionSchedulingSuppressed: project.scheduleActivationSuppressed === true,
-        executionError: null,
-        ...(project.worktree ? { worktree: project.worktree } : {}),
-      };
+      const sameProjectMeta =
+        cached &&
+        cached.source === project &&
+        cached.fresh === fresh &&
+        cached.localExecutionReady === localExecutionReady &&
+        cached.value.id === id;
+      const execution = sameProjectMeta
+        ? cached.execution
+        : (() => {
+            const executionCore = {
+              connectionGeneration: project.serviceGeneration ?? "",
+              instanceId: project.serviceGeneration ?? "",
+              serviceGeneration: project.serviceGeneration ?? null,
+            };
+            const cloud = project.summaries.items.find((summary) => summary.cloud)?.cloud;
+            return {
+              ...(cloud ? { cloud } : {}),
+              executionProjectId: id,
+              executionRoot: project.workspace,
+              executionCore,
+              executionConnected:
+                fresh && project.state === "ready" && (!desktop || localExecutionReady === true),
+              ...(desktop ? { executionLocalReady: localExecutionReady } : {}),
+              executionHostState: fresh ? project.state : undefined,
+              executionSchedulingSuppressed: project.scheduleActivationSuppressed === true,
+              executionError: null as null,
+              ...(project.worktree ? { worktree: project.worktree } : {}),
+            };
+          })();
+      const executionCore = execution.executionCore;
       const logicalId = canonical(project.logicalProjectId ?? project.projectId);
-      const summaries = project.summaries.items.map((summary) => {
+      const summaries = sameProjectMeta
+        ? cached.value.summaries
+        : project.summaries.items.map((summary) => ({ ...summary, ...execution }));
+      for (const summary of summaries)
         threadTargets.set(`${logicalId}:${summary.id}`, project.projectId);
-        return { ...summary, ...execution };
-      });
+      const projectedTasks =
+        sameProjectMeta && cached.tasks === projectTasks
+          ? cached.projectedTasks
+          : projectTasks
+            ? Object.fromEntries(
+                Object.entries(projectTasks).map(([taskId, task]) => [
+                  taskId,
+                  Object.assign({}, task, {
+                    executionConnected: execution.executionConnected,
+                    executionCore,
+                  }),
+                ]),
+              )
+            : undefined;
       const threadDesktop = thread?.desktop;
-      const taskThreadIds = new Set(
-        Object.values(projectTasks ?? {}).flatMap((task) => taskThreads(task)),
-      );
-      for (const threadId of taskThreadIds)
-        threadTargets.set(`${logicalId}:${threadId}`, project.projectId);
+      if (projectTasks) {
+        for (const task of Object.values(projectTasks)) {
+          for (const threadId of taskThreads(task))
+            threadTargets.set(`${logicalId}:${threadId}`, project.projectId);
+        }
+      }
       const auxiliaryThreads = sideThreads
         .filter((side) => side.id !== thread?.id)
         .map((side) => [side.id, side] as const);
@@ -572,19 +836,7 @@ export function createHostSnapshotProjector(
           instanceId: project.serviceGeneration ?? "",
         },
         state: {
-          ...(projectTasks
-            ? {
-                tasks: Object.fromEntries(
-                  Object.entries(projectTasks).map(([id, task]) => [
-                    id,
-                    Object.assign({}, task, {
-                      executionConnected: execution.executionConnected,
-                      executionCore,
-                    }),
-                  ]),
-                ),
-              }
-            : {}),
+          ...(projectedTasks ? { tasks: projectedTasks } : {}),
           connected:
             fresh && project.state === "ready" && (!desktop || localExecutionReady === true),
           hostState: fresh ? project.state : undefined,
@@ -690,6 +942,8 @@ export function createHostSnapshotProjector(
         outcomes,
         tasks: projectTasks,
         watched: sideThreads,
+        execution,
+        projectedTasks,
         value,
       });
       return value;
@@ -756,34 +1010,66 @@ export function createHostSnapshotProjector(
       });
     const logicalIds = new Set(projects.map((project) => project.id));
     for (const key of logicalViews.keys()) if (!logicalIds.has(key)) logicalViews.delete(key);
-    const navigationProjects = { ...navigation?.projects };
-    const projectedNavigation: Record<
-      string,
-      import("@areal/client").NavigationMetadata & {
-        navigationSummaries?: (typeof rows)[number]["summaries"];
-      }
-    > = navigationProjects;
-    for (const project of projects)
-      if (!project.summariesLoaded)
-        projectedNavigation[project.id] = {
-          ...projectedNavigation[project.id],
-          navigationSummaries: project.summaries,
-        };
-    const navigationSettings: Record<string, unknown> = { ...navigation?.settings };
-    for (const key of [
-      "sidebarSort",
-      "sidebarSortChats",
-      "sidebarSortProjects",
-      "sidebarSortPinned",
-      "showPinned",
-      "showCompleted",
-    ] as const) {
-      delete navigationSettings[key];
-      const value = navigation?.preferences[key];
-      if (value !== undefined) navigationSettings[key] = value;
-    }
     const { settings: shellSettings, connectionStage, ...shellState } = shellExtras ?? {};
-    Object.assign(navigationSettings, shellSettings);
+    let unloadedKey = "";
+    for (const project of projects) {
+      if (!project.summariesLoaded) {
+        unloadedKey += `${project.id}:${project.summaries.length}\0`;
+      }
+    }
+    let libraryValue: NonNullable<Snapshot["library"]>;
+    if (
+      cachedLibrary &&
+      cachedLibrary.navigation === navigation &&
+      cachedLibrary.shellSettings === shellSettings &&
+      cachedLibrary.unloadedKey === unloadedKey &&
+      unloadedKey === ""
+    ) {
+      libraryValue = cachedLibrary.value;
+    } else {
+      const navigationProjects = { ...navigation?.projects };
+      const projectedNavigation: Record<
+        string,
+        import("@areal/client").NavigationMetadata & {
+          navigationSummaries?: (typeof rows)[number]["summaries"];
+        }
+      > = navigationProjects;
+      for (const project of projects)
+        if (!project.summariesLoaded)
+          projectedNavigation[project.id] = {
+            ...projectedNavigation[project.id],
+            navigationSummaries: project.summaries,
+          };
+      const navigationSettings: Record<string, unknown> = { ...navigation?.settings };
+      for (const key of [
+        "sidebarSort",
+        "sidebarSortChats",
+        "sidebarSortProjects",
+        "sidebarSortPinned",
+        "showPinned",
+        "showCompleted",
+      ] as const) {
+        delete navigationSettings[key];
+        const value = navigation?.preferences[key];
+        if (value !== undefined) navigationSettings[key] = value;
+      }
+      Object.assign(navigationSettings, shellSettings);
+      libraryValue = {
+        projects: projectedNavigation,
+        threads: navigation?.threads ?? {},
+        projectOrder: navigation?.projectOrder ?? [],
+        sections: navigation?.sections ?? [],
+        sidebarThreadOrder: navigation?.sidebarThreadOrder ?? [],
+        sidebarRevision: navigation?.sidebarRevision ?? 0,
+        settings: navigationSettings,
+      };
+      cachedLibrary = {
+        navigation,
+        shellSettings,
+        unloadedKey,
+        value: libraryValue,
+      };
+    }
     return {
       sourceId,
       snapshot: {
@@ -801,15 +1087,7 @@ export function createHostSnapshotProjector(
                 ...(connectionStage ? { stage: connectionStage } : {}),
               },
         desktopCapabilities: { currentCommands: desktop !== undefined },
-        library: {
-          projects: projectedNavigation,
-          threads: navigation?.threads ?? {},
-          projectOrder: navigation?.projectOrder ?? [],
-          sections: navigation?.sections ?? [],
-          sidebarThreadOrder: navigation?.sidebarThreadOrder ?? [],
-          sidebarRevision: navigation?.sidebarRevision ?? 0,
-          settings: navigationSettings,
-        },
+        library: libraryValue,
       },
     };
   }

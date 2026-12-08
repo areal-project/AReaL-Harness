@@ -317,17 +317,92 @@ function ordered(values: JsonObject[], order: unknown): JsonObject[] {
     return value;
   });
 }
+// 记录已通过唯一性与结构校验的节点数组，供单条目流式增量热路径跳过全表重建。
+const validatedNodeArrays = new WeakSet<readonly JsonObject[]>();
+// 记录由 textAppend 生成的新条目与其直接前驱条目，使流式续传判断为 O(1) 而非 O(N) startsWith。
+const textAppendPredecessors = new WeakMap<object, object>();
+
+export function isTextAppendContinuation(previous: unknown, next: unknown): boolean {
+  if (!previous || !next || typeof previous !== "object" || typeof next !== "object") return false;
+  let cursor: object | undefined = next;
+  // 防御性步数上限，覆盖单帧内多条合批或连续增量回溯。
+  for (let steps = 0; steps < 64 && cursor; steps += 1) {
+    const parent = textAppendPredecessors.get(cursor);
+    if (parent === previous) return true;
+    cursor = parent;
+  }
+  return false;
+}
+
 function nodes(value: unknown): JsonObject[] {
-  if (!Array.isArray(value) || !value.every((v) => record(v) && typeof v.id === "string"))
+  if (!Array.isArray(value)) throw new Error("Invalid conversation entries");
+  if (validatedNodeArrays.has(value)) return value as JsonObject[];
+  if (!value.every((v) => record(v) && typeof v.id === "string"))
     throw new Error("Invalid conversation entries");
   if (new Set(value.map((node) => node.id)).size !== value.length)
     throw new Error("Duplicate conversation identity");
+  validatedNodeArrays.add(value);
   return value;
 }
+
+function findNodeIndex(list: readonly JsonObject[], id: string): number {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i].id === id) return i;
+  }
+  return -1;
+}
+
 export function applyConversationPatch(snapshot: JsonObject, patch: unknown): JsonObject {
   if (!record(snapshot.thread) || !record(patch) || !Array.isArray(patch.turns))
     throw new Error("Invalid conversation patch");
   const oldTurns = nodes(snapshot.thread.turns);
+  // 流式高频热路径：单轮单条目就地增量更新，不重建全轮次/全条目 Map 与 Set。
+  if (patch.head === undefined && patch.order === undefined && patch.turns.length === 1) {
+    const turnPatch = patch.turns[0];
+    if (
+      record(turnPatch) &&
+      typeof turnPatch.id === "string" &&
+      turnPatch.head === undefined &&
+      turnPatch.order === undefined &&
+      Array.isArray(turnPatch.items) &&
+      turnPatch.items.length === 1
+    ) {
+      const turnIndex = findNodeIndex(oldTurns, turnPatch.id);
+      if (turnIndex >= 0) {
+        const oldTurn = oldTurns[turnIndex];
+        const oldItems = nodes(oldTurn.items ?? []);
+        const itemPatch = turnPatch.items[0];
+        if (!record(itemPatch) || typeof itemPatch.id !== "string")
+          throw new Error("Invalid item patch");
+        const hasValue = itemPatch.value !== undefined;
+        const hasTextAppend = itemPatch.textAppend !== undefined;
+        if (hasValue === hasTextAppend) throw new Error("Invalid item patch");
+        const itemIndex = findNodeIndex(oldItems, itemPatch.id);
+        if (itemIndex >= 0) {
+          let nextItem: JsonObject;
+          if (hasValue) {
+            if (!record(itemPatch.value) || itemPatch.value.id !== itemPatch.id)
+              throw new Error("Invalid item patch");
+            nextItem = itemPatch.value;
+          } else {
+            if (typeof itemPatch.textAppend !== "string") throw new Error("Invalid item patch");
+            const previous = oldItems[itemIndex];
+            if (typeof previous.text !== "string")
+              throw new Error("Missing item for textAppend patch");
+            nextItem = { ...previous, text: `${previous.text}${itemPatch.textAppend}` };
+            if (itemPatch.textAppend.length > 0) textAppendPredecessors.set(nextItem, previous);
+          }
+          const nextItems = oldItems.slice();
+          nextItems[itemIndex] = nextItem;
+          validatedNodeArrays.add(nextItems);
+          const nextTurns = oldTurns.slice();
+          nextTurns[turnIndex] = { ...oldTurn, id: turnPatch.id, items: nextItems };
+          validatedNodeArrays.add(nextTurns);
+          return { ...snapshot, thread: { ...snapshot.thread, turns: nextTurns } };
+        }
+      }
+    }
+  }
   const turns = new Map(oldTurns.map((v) => [v.id, v]));
   for (const turn of patch.turns) {
     if (!record(turn) || typeof turn.id !== "string" || !Array.isArray(turn.items))
@@ -351,13 +426,17 @@ export function applyConversationPatch(snapshot: JsonObject, patch: unknown): Js
         const previous = items.get(item.id);
         if (!previous || typeof previous.text !== "string")
           throw new Error("Missing item for textAppend patch");
-        items.set(item.id, { ...previous, text: `${previous.text}${item.textAppend}` });
+        const nextItem = { ...previous, text: `${previous.text}${item.textAppend}` };
+        if (item.textAppend.length > 0) textAppendPredecessors.set(nextItem, previous);
+        items.set(item.id, nextItem);
       }
     }
+    const nextItems = ordered([...items.values()], turn.order);
+    validatedNodeArrays.add(nextItems);
     const next = {
       ...(record(turn.head) ? turn.head : old),
       id: turn.id,
-      items: ordered([...items.values()], turn.order),
+      items: nextItems,
     };
     turns.set(turn.id, next);
   }
@@ -370,7 +449,9 @@ export function applyConversationPatch(snapshot: JsonObject, patch: unknown): Js
     throw new Error("Invalid conversation head");
   const head = record(patch.head) ? patch.head : snapshot;
   const threadHead = record(head.thread) ? head.thread : snapshot.thread;
-  return { ...head, thread: { ...threadHead, turns: ordered([...turns.values()], patch.order) } };
+  const nextTurns = ordered([...turns.values()], patch.order);
+  validatedNodeArrays.add(nextTurns);
+  return { ...head, thread: { ...threadHead, turns: nextTurns } };
 }
 
 export type MediaSource = Pick<

@@ -1,4 +1,4 @@
-import type { SessionRead } from "@areal/client";
+import { isTextAppendContinuation, type SessionRead } from "@areal/client";
 import type { Observation } from "../host-services.js";
 
 function samePrefixEntries(
@@ -54,7 +54,8 @@ export function isStreamingContinuation(
   const oldItem = oldTurn.items.at(-1);
   const item = turn.items.at(-1);
   const isStrictAgentAppend =
-    item?.type === "agentMessage" && isStrictTextExtension(oldItem?.text, item.text);
+    item?.type === "agentMessage" &&
+    (isTextAppendContinuation(oldItem, item) || isStrictTextExtension(oldItem?.text, item.text));
   const isStrictReasoningAppend =
     item?.type === "reasoning" &&
     (isStrictTextExtension(oldItem?.content, item.content) ||
@@ -131,21 +132,48 @@ export type StreamingFrameCoalescer<T> = {
 export function createStreamingFrameCoalescer<T>(
   commit: (latest: T) => void,
   scheduler: FrameScheduler = defaultScheduler,
+  {
+    minIntervalMs = scheduler === defaultScheduler &&
+    typeof globalThis.requestAnimationFrame === "function"
+      ? 32
+      : 0,
+  } = {},
 ): StreamingFrameCoalescer<T> {
   let scheduledHandle: number | null = null;
   let hasValue = false;
   let latestValue: T | undefined;
+  let lastCommitAt = -Infinity;
+
+  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+  const runCommit = () => {
+    if (!hasValue) return;
+    const next = latestValue as T;
+    hasValue = false;
+    latestValue = undefined;
+    lastCommitAt = now();
+    commit(next);
+  };
+
+  const scheduleTick = () => {
+    scheduledHandle = scheduler.schedule(() => {
+      scheduledHandle = null;
+      if (!hasValue) return;
+      if (minIntervalMs > 0 && now() - lastCommitAt < minIntervalMs) {
+        // 高刷屏（60–120Hz）下将流式合批收敛到 ~30fps，避免连续多帧重绘；终态仍经 flush() 立即送达。
+        scheduleTick();
+        return;
+      }
+      runCommit();
+    });
+  };
 
   const flush = () => {
     if (scheduledHandle !== null) {
       scheduler.cancel(scheduledHandle);
       scheduledHandle = null;
     }
-    if (!hasValue) return;
-    const next = latestValue as T;
-    hasValue = false;
-    latestValue = undefined;
-    commit(next);
+    runCommit();
   };
 
   return {
@@ -153,14 +181,7 @@ export function createStreamingFrameCoalescer<T>(
       latestValue = value;
       hasValue = true;
       if (scheduledHandle !== null) return;
-      scheduledHandle = scheduler.schedule(() => {
-        scheduledHandle = null;
-        if (!hasValue) return;
-        const next = latestValue as T;
-        hasValue = false;
-        latestValue = undefined;
-        commit(next);
-      });
+      scheduleTick();
     },
     flush,
     cancel() {

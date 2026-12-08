@@ -16,10 +16,15 @@ export type PendingMessage = {
 };
 const messages = new Map<string, PendingMessage>();
 const listeners = new Set<() => void>();
+let pendingVersion = 0;
 export function setPendingMessage(key: string, message?: PendingMessage) {
   if (message) messages.set(key, message);
   else messages.delete(key);
+  pendingVersion += 1;
   listeners.forEach((listener) => listener());
+}
+export function pendingMessageVersion() {
+  return pendingVersion;
 }
 type Turns = readonly { items?: readonly { id: string; type: string; originalType?: string }[] }[];
 // 历史页里体积大的用户消息以 historyDeferred 占位，originalType 保留原类型。

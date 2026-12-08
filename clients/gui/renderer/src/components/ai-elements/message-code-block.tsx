@@ -45,7 +45,7 @@ export const DiagramPreview = memo(function DiagramPreview({
     </Streamdown>
   );
 });
-export function MessageCodeBlock({
+export const MessageCodeBlock = memo(function MessageCodeBlock({
   theme = "light",
   readerScope,
   onExpandDiagram,
@@ -78,4 +78,4 @@ export function MessageCodeBlock({
       preview={diagramReady ? <DiagramPreview code={props.code} theme={theme} /> : undefined}
     />
   );
-}
+});

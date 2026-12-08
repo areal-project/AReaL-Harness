@@ -26,6 +26,7 @@ import {
 } from "./host-history-cache.js";
 import {
   HostClient,
+  isTextAppendContinuation,
   sessionLoadTiming,
   sessionDisplayKey,
   SESSION_READ_CACHE_MS,
@@ -123,7 +124,13 @@ export function createHostReadServices(
   function notify(value: Snapshot) {
     for (const listener of listeners) listener(value);
   }
-  const frame = createStreamingFrameCoalescer(notify);
+  const frame = createStreamingFrameCoalescer<() => void>((commit) => commit());
+  let auxRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastShell: ReturnType<HostClient["readsSnapshot"]>["shell"] extends infer S
+    ? S extends { value: infer V }
+      ? V | undefined
+      : undefined
+    : undefined;
   let shellExtras: ShellSnapshot | undefined;
   const {
     watchedThreads,
@@ -254,64 +261,84 @@ export function createHostReadServices(
     publish();
     return true;
   }
-  function publish(fromHostRead = false) {
-    let streaming = false;
-    const reads = client.readsSnapshot();
-    const shellState = reads.shell;
-    const shell = "value" in shellState ? shellState.value : shellState.previous;
-    const currentSession = "value" in reads.session ? reads.session.value : reads.session.previous;
-    let degradedSession: { projectId: string; threadId: string; summary: string } | undefined;
-    if (currentSession && currentSession !== session) {
-      let nextObservation: Observation | undefined;
-      try {
-        nextObservation = readObservationResult(currentSession.snapshot);
-      } catch (cause) {
-        // 单会话快照校验失败仅隔离该会话视图，绝不把全局 connection 覆盖为 unavailable。
-        recordRendererError({
-          source: "session-observation",
-          scope: "hostServices.readObservationResult",
-          cause,
-          errorCode: "SESSION_OBSERVATION_INVALID",
-        });
-        degradedSession = {
-          projectId: currentSession.projectId,
-          threadId: currentSession.threadId,
-          summary: "当前会话数据校验异常，已隔离显示；你可以切换到其他健康会话或导出诊断。",
-        };
-        readingWindow = undefined;
-        observation = undefined;
-        session = undefined;
-      }
-      if (nextObservation) {
-        streaming =
-          fromHostRead &&
-          reads.session.state === "fresh" &&
-          isStreamingContinuation(session, currentSession, observation, nextObservation);
-        const connection = client.snapshot();
-        if (connection.connection === "ready") {
-          pruneWindows();
-          const key = sessionDisplayKey(connection.identity.hostId, currentSession);
-          const cached = windows.get(key);
-          if (readingWindow && readingWindow !== cached)
-            readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
-          readingWindow = refreshReadingWindow(cached, currentSession, nextObservation);
-          windows.delete(key);
-          windows.set(key, readingWindow);
-          pruneWindows();
-        }
-        observation = nextObservation;
-        session = currentSession;
-      }
-    } else if (!currentSession && readingWindow) {
-      readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
-      readingWindow = undefined;
-      session = undefined;
-      observation = undefined;
-      pruneWindows();
+  /**
+   * 纯文本后缀追加的 O(1) 快速校验：前驱快照已通过完整 readObservationResult 校验，
+   * 若仅尾轮尾项经 applyConversationPatch.textAppend 增长且其余引用全部不变，则跳过全量结构递归校验。
+   */
+  function tryFastTailAppendObservation(
+    previous: Observation | undefined,
+    raw: unknown,
+  ): Observation | undefined {
+    if (!previous || !raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const candidate = raw as Record<string, unknown>;
+    if (candidate.history !== previous.history) return undefined;
+    const nextThread = candidate.thread;
+    const prevThread = previous.thread;
+    if (!nextThread || typeof nextThread !== "object" || Array.isArray(nextThread))
+      return undefined;
+    const threadRecord = nextThread as Record<string, unknown>;
+    if (
+      threadRecord.id !== prevThread.id ||
+      threadRecord.desktop !== prevThread.desktop ||
+      threadRecord.conversation !== prevThread.conversation ||
+      threadRecord.error !== prevThread.error ||
+      threadRecord.activity !== prevThread.activity
+    )
+      return undefined;
+    const nextTurns = threadRecord.turns;
+    const prevTurns = prevThread.turns;
+    if (
+      !Array.isArray(nextTurns) ||
+      nextTurns.length === 0 ||
+      nextTurns.length !== prevTurns.length
+    )
+      return undefined;
+    const lastTurnIdx = prevTurns.length - 1;
+    for (let i = 0; i < lastTurnIdx; i += 1) {
+      if (nextTurns[i] !== prevTurns[i]) return undefined;
     }
+    const prevTurn = prevTurns[lastTurnIdx];
+    const nextTurn = nextTurns[lastTurnIdx] as Record<string, unknown> | undefined;
+    if (
+      !nextTurn ||
+      nextTurn.id !== prevTurn.id ||
+      nextTurn.status !== "inProgress" ||
+      prevTurn.status !== "inProgress" ||
+      nextTurn.error !== prevTurn.error ||
+      nextTurn.modelRetry !== prevTurn.modelRetry ||
+      !Array.isArray(nextTurn.items) ||
+      nextTurn.items.length === 0 ||
+      nextTurn.items.length !== prevTurn.items.length
+    )
+      return undefined;
+    const lastItemIdx = prevTurn.items.length - 1;
+    for (let i = 0; i < lastItemIdx; i += 1) {
+      if (nextTurn.items[i] !== prevTurn.items[i]) return undefined;
+    }
+    const prevItem = prevTurn.items[lastItemIdx];
+    const nextItem = nextTurn.items[lastItemIdx] as Record<string, unknown> | undefined;
+    if (
+      !nextItem ||
+      nextItem.id !== prevItem.id ||
+      nextItem.type !== "agentMessage" ||
+      prevItem.type !== "agentMessage" ||
+      nextItem.phase !== prevItem.phase ||
+      nextItem.error !== prevItem.error ||
+      !isTextAppendContinuation(prevItem, nextItem)
+    )
+      return undefined;
+    return candidate as Observation;
+  }
+
+  function materializeSnapshot(
+    shell: typeof lastShell,
+    shellFresh: boolean,
+    currentSession: SessionRead | undefined,
+    degradedSession: { projectId: string; threadId: string; summary: string } | undefined,
+  ) {
     const projection = projectSnapshot(
       shell,
-      shellState.state === "fresh",
+      shellFresh,
       degradedSession ? undefined : currentSession,
       observation,
       {
@@ -353,28 +380,156 @@ export function createHostReadServices(
     if (desktop === undefined && client.snapshot().connection === "ready") {
       lastReadyCapabilities = hostPlatformCapabilities(client, desktop, librarySourceId);
     }
-    if (streaming) frame.push(snapshot);
-    else {
-      frame.cancel();
-      notify(snapshot);
-    }
-    // 延后目录、任务和环境巡检等次级刷新，让主线程和 Host 连接先完成首屏与会话恢复。
-    setTimeout(() => {
+  }
+
+  function scheduleAuxRefresh() {
+    if (auxRefreshTimer !== undefined) return;
+    // 延后目录、任务和环境巡检等次级刷新，让主线程和 Host 连接先完成首屏与会话恢复；高频更新合并为单次宏任务。
+    auxRefreshTimer = setTimeout(() => {
+      auxRefreshTimer = undefined;
+      const latestReads = client.readsSnapshot();
+      const latestShell =
+        "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
       if (client.writable("project.models")) {
         markRendererStartup("aux_refresh_start");
         refreshModelCatalogs(
           client,
-          shell?.snapshot.projects ?? [],
+          latestShell?.snapshot.projects ?? [],
           catalogs,
           publish,
           snapshot.providerRevision,
         );
       }
       if (librarySourceId && client.writable("tasks.read"))
-        refreshTaskDirectory(client, shell?.snapshot.projects ?? [], ids, taskState, publish);
+        refreshTaskDirectory(client, latestShell?.snapshot.projects ?? [], ids, taskState, publish);
       if (librarySourceId && client.writable("desktop.command"))
         refreshInspections(client, snapshot.projects as ReadProject[], inspections, publish);
     }, 0);
+  }
+
+  function publish(fromHostRead = false) {
+    let streaming = false;
+    const reads = client.readsSnapshot();
+    const shellState = reads.shell;
+    const shell = "value" in shellState ? shellState.value : shellState.previous;
+    const shellChanged = shell !== lastShell;
+    lastShell = shell;
+    const currentSession = "value" in reads.session ? reads.session.value : reads.session.previous;
+    let degradedSession: { projectId: string; threadId: string; summary: string } | undefined;
+    if (currentSession && currentSession !== session) {
+      const fastTailObs =
+        fromHostRead && !shellChanged && reads.session.state === "fresh"
+          ? tryFastTailAppendObservation(observation, currentSession.snapshot)
+          : undefined;
+      if (
+        fastTailObs &&
+        session &&
+        session.subscriptionId === currentSession.subscriptionId &&
+        session.connectionId === currentSession.connectionId &&
+        session.gatewayGeneration === currentSession.gatewayGeneration &&
+        session.serviceGeneration === currentSession.serviceGeneration &&
+        session.projectId === currentSession.projectId &&
+        session.threadId === currentSession.threadId &&
+        currentSession.sequence === session.sequence + 1 &&
+        !fastTailObs.error &&
+        !fastTailObs.thread.error &&
+        fastTailObs.thread.activity !== "failed"
+      ) {
+        if (readingWindow) {
+          readingWindow.session = currentSession;
+          readingWindow.observation = fastTailObs;
+          readingWindow.expires = undefined;
+        }
+        observation = fastTailObs;
+        session = currentSession;
+        // 流式增量仅更新内存态，把整窗投影与订阅者通知一并合批到下一渲染帧。
+        frame.push(() => {
+          const latestReads = client.readsSnapshot();
+          const latestShell =
+            "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
+          const latestSession =
+            "value" in latestReads.session
+              ? latestReads.session.value
+              : latestReads.session.previous;
+          materializeSnapshot(
+            latestShell,
+            latestReads.shell.state === "fresh",
+            latestSession,
+            undefined,
+          );
+          notify(snapshot);
+        });
+        return;
+      }
+      let nextObservation: Observation | undefined;
+      try {
+        nextObservation = readObservationResult(currentSession.snapshot);
+      } catch (cause) {
+        // 单会话快照校验失败仅隔离该会话视图，绝不把全局 connection 覆盖为 unavailable。
+        recordRendererError({
+          source: "session-observation",
+          scope: "hostServices.readObservationResult",
+          cause,
+          errorCode: "SESSION_OBSERVATION_INVALID",
+        });
+        degradedSession = {
+          projectId: currentSession.projectId,
+          threadId: currentSession.threadId,
+          summary: "当前会话数据校验异常，已隔离显示；你可以切换到其他健康会话或导出诊断。",
+        };
+        readingWindow = undefined;
+        observation = undefined;
+        session = undefined;
+      }
+      if (nextObservation) {
+        streaming =
+          fromHostRead &&
+          !shellChanged &&
+          reads.session.state === "fresh" &&
+          isStreamingContinuation(session, currentSession, observation, nextObservation);
+        const connection = client.snapshot();
+        if (connection.connection === "ready") {
+          pruneWindows();
+          const key = sessionDisplayKey(connection.identity.hostId, currentSession);
+          const cached = windows.get(key);
+          if (readingWindow && readingWindow !== cached)
+            readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
+          readingWindow = refreshReadingWindow(cached, currentSession, nextObservation);
+          windows.delete(key);
+          windows.set(key, readingWindow);
+          pruneWindows();
+        }
+        observation = nextObservation;
+        session = currentSession;
+      }
+    } else if (!currentSession && readingWindow) {
+      readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
+      readingWindow = undefined;
+      session = undefined;
+      observation = undefined;
+      pruneWindows();
+    }
+    if (streaming) {
+      frame.push(() => {
+        const latestReads = client.readsSnapshot();
+        const latestShell =
+          "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
+        const latestSession =
+          "value" in latestReads.session ? latestReads.session.value : latestReads.session.previous;
+        materializeSnapshot(
+          latestShell,
+          latestReads.shell.state === "fresh",
+          latestSession,
+          undefined,
+        );
+        notify(snapshot);
+      });
+      return;
+    }
+    frame.cancel();
+    materializeSnapshot(shell, shellState.state === "fresh", currentSession, degradedSession);
+    notify(snapshot);
+    scheduleAuxRefresh();
   }
   async function history(
     options: Parameters<PlatformReadServices["history"]>[0],
@@ -796,6 +951,8 @@ export function createHostReadServices(
   const dispose = () => {
     frame.cancel();
     clearTimeout(cacheTimer);
+    clearTimeout(auxRefreshTimer);
+    auxRefreshTimer = undefined;
     windows.clear();
     hostBots.dispose();
     client.close();
@@ -1610,7 +1767,10 @@ export function createHostReadServices(
       },
     },
     bots: hostBots.bots,
-    snapshot: async () => snapshot,
+    snapshot: async () => {
+      if (frame.hasPending()) frame.flush();
+      return snapshot;
+    },
     onState(listener) {
       listeners.add(listener);
       return () => {
