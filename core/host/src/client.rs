@@ -99,6 +99,15 @@ impl Client {
                 command.env(name, value);
             }
         }
+        for (name, value) in std::env::vars_os() {
+            if let Some(key) = name.to_str()
+                && (areal_config::PROXY_ENV_VARS.contains(&key)
+                    || areal_config::TLS_ENV_VARS.contains(&key)
+                    || areal_runtime_host_tools::is_toolchain_discovery_variable(key))
+            {
+                command.env(key, value);
+            }
+        }
         command
             .args(["host", "run"])
             .stdin(Stdio::null())

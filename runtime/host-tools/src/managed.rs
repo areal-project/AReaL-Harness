@@ -30,6 +30,11 @@ const DIRECTORY_VARIABLES: &[&str] = &[
 ];
 const VERSION_VARIABLES: &[&str] = &["RUSTUP_TOOLCHAIN", "PYENV_VERSION", "RBENV_VERSION"];
 
+/// 供 Host / 启动器判断是否属于安全工具链发现提示变量（不包含 HOME，因为 HOME 由宿主显式绑定）。
+pub fn is_toolchain_discovery_variable(name: &str) -> bool {
+    name != "HOME" && (DIRECTORY_VARIABLES.contains(&name) || VERSION_VARIABLES.contains(&name))
+}
+
 /// 只传递发现所需的路径/版本提示到 Runtime，绝不直接注入受限任务。
 pub fn deployment_environment() -> BTreeMap<String, OsString> {
     let mut values = BTreeMap::new();

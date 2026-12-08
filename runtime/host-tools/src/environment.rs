@@ -32,6 +32,13 @@ pub fn command_environment(path: &OsStr) -> CommandEnvironment {
     environment
 }
 
+fn is_system_fallback(path: &Path) -> bool {
+    matches!(
+        path.to_str(),
+        Some("/usr/bin" | "/bin" | "/usr/sbin" | "/sbin")
+    )
+}
+
 fn project_environment(
     path: &OsStr,
     defaults: &[&Path],
@@ -40,8 +47,40 @@ fn project_environment(
     let startup: Vec<_> = std::env::split_paths(path)
         .filter(|p| p.is_absolute())
         .collect();
+    let system_only_startup = startup.iter().all(|p| is_system_fallback(p));
     let managed = crate::managed::discover(&startup, env);
+    let mut default_bins = Vec::new();
+    for prefix in defaults {
+        if prefix.canonicalize().ok().as_deref() != Some(*prefix) {
+            continue;
+        }
+        for name in ["bin", "sbin"] {
+            let entry = prefix.join(name);
+            if entry
+                .canonicalize()
+                .is_ok_and(|p| p.starts_with(prefix) && p.is_dir())
+                && !default_bins.contains(&entry)
+            {
+                default_bins.push(entry);
+            }
+        }
+    }
     let mut candidates = Vec::new();
+    let mut unrestricted = Vec::new();
+    if system_only_startup {
+        // Finder/Dock 启动的 GUI 仅携带系统默认 PATH；与登录 shell (/etc/paths.d) 一致，
+        // 让用户版本管理器与标准安装前缀优先于 /usr/bin 系统开发工具 shim。
+        candidates.extend(managed.bins.iter().cloned());
+        unrestricted.extend(managed.bins.iter().cloned());
+        for entry in &default_bins {
+            if !candidates.contains(entry) {
+                candidates.push(entry.clone());
+            }
+            if !unrestricted.contains(entry) {
+                unrestricted.push(entry.clone());
+            }
+        }
+    }
     for entry in &startup {
         match managed.replacements.get(entry).or_else(|| {
             entry
@@ -54,21 +93,13 @@ fn project_environment(
             None => candidates.push(entry.clone()),
         }
     }
-    // 只补充未激活的默认工具；已有显式路径顺序保持不变。
-    candidates.extend(managed.bins.iter().cloned());
-    let mut unrestricted: Vec<_> = startup.clone();
-    unrestricted.extend(managed.bins.iter().cloned());
-    for prefix in defaults {
-        if prefix.canonicalize().ok().as_deref() != Some(*prefix) {
-            continue;
-        }
-        for name in ["bin", "sbin"] {
-            let entry = prefix.join(name);
-            if entry
-                .canonicalize()
-                .is_ok_and(|p| p.starts_with(prefix) && p.is_dir())
-                && !candidates.contains(&entry)
-            {
+    unrestricted.extend(startup.iter().cloned());
+    if !system_only_startup {
+        // 只补充未激活的默认工具；已有显式路径顺序保持不变。
+        candidates.extend(managed.bins.iter().cloned());
+        unrestricted.extend(managed.bins.iter().cloned());
+        for entry in default_bins {
+            if !candidates.contains(&entry) {
                 candidates.push(entry);
             }
         }
@@ -197,14 +228,23 @@ mod tests {
     #[test]
     fn desktop_launch_finds_installed_toolchains_without_shell_startup_files() {
         let value = command_environment(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"));
+        let entries: Vec<_> = std::env::split_paths(&value.path).collect();
+        let usr_bin_idx = entries
+            .iter()
+            .position(|p| p == Path::new("/usr/bin"))
+            .expect("/usr/bin must remain in PATH");
         for prefix in ["/opt/homebrew", "/usr/local"] {
             let bin = Path::new(prefix).join("bin");
             if bin.is_dir()
                 && Path::new(prefix).canonicalize().ok().as_deref() == Some(Path::new(prefix))
             {
+                let bin_idx = entries
+                    .iter()
+                    .position(|p| p == &bin)
+                    .unwrap_or_else(|| panic!("{} missing {bin:?}", value.path));
                 assert!(
-                    std::env::split_paths(&value.path).any(|p| p == bin),
-                    "{} missing {bin:?}",
+                    bin_idx < usr_bin_idx,
+                    "Finder/Dock launch must place {bin:?} ahead of /usr/bin: {}",
                     value.path
                 );
                 assert!(

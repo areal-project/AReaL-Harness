@@ -158,6 +158,7 @@ pub(crate) fn allowed_environment(name: &str) -> bool {
     areal_config::is_config_environment_name(name)
         || areal_config::PROXY_ENV_VARS.contains(&name)
         || areal_config::TLS_ENV_VARS.contains(&name)
+        || areal_runtime_host_tools::is_toolchain_discovery_variable(name)
         || matches!(
             name,
             "SSH_AUTH_SOCK"
@@ -511,6 +512,7 @@ pub(crate) fn inputs_identity(inputs: &LaunchInputs) -> Result<serde_json::Value
         "NODE_EXTRA_CA_CERTS",
         "REQUESTS_CA_BUNDLE",
         "CURL_CA_BUNDLE",
+        "GIT_SSL_CAINFO",
     ] {
         if let Some(path) = inputs.environment.get(name) {
             value["environment"][name] = serde_json::json!(storage::digest(&std::fs::read(path)?));

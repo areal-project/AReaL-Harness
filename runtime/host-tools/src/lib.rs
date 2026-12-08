@@ -2,7 +2,7 @@
 mod environment;
 mod managed;
 pub use environment::{CommandEnvironment, command_environment};
-pub use managed::deployment_environment;
+pub use managed::{deployment_environment, is_toolchain_discovery_variable};
 use std::{
     io,
     path::{Path, PathBuf},

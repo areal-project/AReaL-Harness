@@ -77,6 +77,9 @@ const BASE: &str = r#"
   (literal "/Library/Developer/CommandLineTools")
   (literal "/Library/Developer/CommandLineTools/Library")
   (literal "/Library/Developer/CommandLineTools/Library/Frameworks"))
+(allow file-read-data file-test-existence
+  (literal "/Library/Developer/CommandLineTools")
+  (regex #"^/Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer$"))
 (allow process-exec file-read* file-map-executable
   (regex #"^/(Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer|Library/Developer/CommandLineTools)/Library/Frameworks/Python3[.]framework(/|$)"))
 (allow file-read-metadata
@@ -94,7 +97,7 @@ const BASE: &str = r#"
   (regex #"^/Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer/Platforms/MacOSX[.]platform/Developer/SDKs(/|$)")
   (regex #"^/Library/Developer/CommandLineTools/SDKs(/|$)"))
 (allow file-read*
-  (regex #"^/private/(etc/(passwd|group|localtime)|var/select/sh)$")
+  (regex #"^/private/(etc/(passwd|group|localtime)|var/select/(sh|developer_dir))$")
   (regex #"^/private/var/db/timezone(/|$)")
   (literal "/dev/null") (literal "/dev/zero")
   (literal "/dev/random") (literal "/dev/urandom"))

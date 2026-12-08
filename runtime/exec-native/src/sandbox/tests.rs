@@ -275,6 +275,27 @@ fn system_git_config_metadata_does_not_grant_contents_or_neighbor_access() {
 }
 
 #[test]
+fn usr_bin_git_shim_resolves_developer_directory_inside_shell() {
+    if !Path::new("/usr/bin/git").is_file() || areal_runtime_host_tools::system_git().is_err() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let mut execution = fixture.shell("/usr/bin/git --version", &[]);
+    execution
+        .env
+        .insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+    execution
+        .env
+        .insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
+    let output = run(&prepared(&execution), &execution);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("git version"),
+        "{output:?}"
+    );
+}
+
+#[test]
 fn compiler_policy_denies_toolchain_writes_and_sdk_neighbor_reads() {
     let fixture = Fixture::new();
     let developer = fixture.root.join("Xcode_26.0.1.app/Contents/Developer");

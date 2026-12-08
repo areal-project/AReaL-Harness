@@ -182,13 +182,32 @@ fn normalized_gateway_label(token: &str) -> Option<&'static str> {
     if let Ok(code) = token.parse::<u64>() {
         return numeric_status_label(code);
     }
-    let compact: String = token
+    let lower = token.to_ascii_lowercase();
+    for prefix in [
+        "upstream_http_",
+        "upstream_status_",
+        "http_status_",
+        "http_",
+        "status_",
+    ] {
+        if let Some(rest) = lower.strip_prefix(prefix)
+            && let Ok(code) = rest.parse::<u64>()
+        {
+            return numeric_status_label(code);
+        }
+    }
+    let compact: String = lower
         .bytes()
         .filter(|b| !matches!(b, b'_' | b'-' | b'.'))
-        .map(|b| b.to_ascii_lowercase() as char)
+        .map(|b| b as char)
         .collect();
     match compact.as_str() {
-        "badrequesterror" | "badrequest" => Some("bad_request"),
+        "badrequesterror"
+        | "badrequest"
+        | "upstreambadrequest"
+        | "requestdecodefailed"
+        | "requestconvertfailed"
+        | "protocolincompatible" => Some("bad_request"),
         "invalidrequesterror" => Some("invalid_request_error"),
         "invalidrequest" => Some("invalid_request"),
         "invalidargumenterror" | "invalidargument" => Some("invalid_argument"),
@@ -197,25 +216,38 @@ fn normalized_gateway_label(token: &str) -> Option<&'static str> {
             Some("request_too_large")
         }
         "maxtokenserror" | "maxoutputtokenserror" => Some("max_output_tokens"),
-        "authenticationerror" | "unauthenticatederror" => Some("authentication_error"),
+        "authenticationerror" | "unauthenticatederror" | "upstreamauthfailed" => {
+            Some("authentication_error")
+        }
         "unauthorizederror" => Some("unauthorized"),
         "permissiondeniederror" | "permissionerror" | "forbiddenerror" | "accessdeniederror" => {
             Some("permission_denied")
         }
-        "notfounderror" | "modelnotfounderror" => Some("not_found_error"),
-        "ratelimiterror" | "ratelimitexceedederror" => Some("rate_limit_error"),
+        "notfounderror" | "modelnotfounderror" | "upstreammodelnotfound" | "unknownroute" => {
+            Some("not_found_error")
+        }
+        "ratelimiterror" | "ratelimitexceedederror" | "upstreamratelimited" => {
+            Some("rate_limit_error")
+        }
         "toomanyrequestserror" => Some("too_many_requests"),
         "internalservererror" | "internalerror" | "servererror" | "apierror" => {
             Some("server_error")
         }
         "badgatewayerror" => Some("bad_gateway"),
         "serviceunavailableerror" => Some("service_unavailable"),
-        "overloadederror" | "serverisoverloaded" => Some("overloaded"),
+        "overloadederror" | "serverisoverloaded" | "upstreamoverloaded" | "gatewayoverloaded" => {
+            Some("overloaded")
+        }
         "gatewaytimeouterror" | "apitimeouterror" | "timeouterror" | "readtimeouterror" => {
             Some("gateway_timeout")
         }
         "upstreamtimeout" => Some("upstream_timeout"),
-        "apiconnectionerror" | "upstreamunavailable" => Some("upstream_unavailable"),
+        "apiconnectionerror"
+        | "upstreamunavailable"
+        | "upstreamstreamfailed"
+        | "upstreamunhealthy"
+        | "routenotready"
+        | "upstreamerror" => Some("upstream_unavailable"),
         _ => None,
     }
 }
@@ -342,9 +374,10 @@ impl StreamError {
             match &obj[field] {
                 Value::String(s) => Some(s.as_str()),
                 Value::Number(n) if field == "code" => n.as_u64().and_then(numeric_status_label),
-                Value::Null if field == "code" => {
-                    obj["status_code"].as_u64().and_then(numeric_status_label)
-                }
+                Value::Null if field == "code" => obj["status_code"]
+                    .as_u64()
+                    .or_else(|| obj["upstream_status"].as_u64())
+                    .and_then(numeric_status_label),
                 _ => None,
             }
         }
@@ -404,6 +437,7 @@ impl StreamError {
             observe(
                 envelope["status_code"]
                     .as_u64()
+                    .or_else(|| envelope["upstream_status"].as_u64())
                     .and_then(numeric_status_label),
                 false,
             );
@@ -427,6 +461,7 @@ impl StreamError {
                     observe(
                         nested["status_code"]
                             .as_u64()
+                            .or_else(|| nested["upstream_status"].as_u64())
                             .and_then(numeric_status_label),
                         false,
                     );
@@ -2963,26 +2998,31 @@ mod reasoning_parameter_tests {
             );
         }
 
-        // 2. 兼容网关暂态错误（整数 500/502/503/504/429 及驼峰 InternalServerError / RateLimitError）可被 watchdog 识别为可重试网络错误
+        // 2. 兼容网关暂态错误（整数 500/502/503/504/429、upstream_http_* 子码及驼峰 InternalServerError / RateLimitError / UpstreamStreamFailed）可被 watchdog 识别为可重试网络错误
         for payload in [
             json!({"error": {"message": "upstream overloaded", "type": "InternalServerError", "code": 500}}),
             json!({"error": {"message": "backend down", "code": 503}}),
             json!({"error": {"message": "gateway timeout", "type": "GatewayTimeoutError", "code": 504}}),
             json!({"error": {"message": "rate limit", "type": "RateLimitError", "code": 429}}),
+            json!({"error": {"message": "rate limit", "type": "rate_limit_error", "code": "upstream_http_429", "retryable": true, "upstream_status": 429}}),
+            json!({"error": {"message": "upstream stream cut", "code": "UpstreamStreamFailed", "upstream_status": 502}}),
+            json!({"error": {"message": "upstream 503", "upstream_status": 503}}),
         ] {
             let detail = StreamError::from_value(&payload, "error");
             let err = anyhow::Error::new(detail);
             assert!(is_network_error(&err), "must be retryable: {payload}");
         }
 
-        // 3. 反例保护：无结构化 400/BadRequest 标签的裸自由文本，或非上下文超限前缀的普通 BadRequestError，绝不误判为窗口溢出
+        // 3. 反例保护：无结构化 400/BadRequest 标签的裸自由文本、非上下文超限前缀的普通 BadRequestError、upstream_http_400 或未知子码绝不误判或盲目重试
         for payload in [
             json!({"error": {"message": "This model's maximum context length is 262144 secret"}}),
             json!({"error": {"message": "Invalid JSON in tool arguments: This model's maximum context length is 262144", "type": "BadRequestError", "code": 400}}),
+            json!({"error": {"message": "bad payload", "type": "invalid_request_error", "code": "upstream_http_400", "upstream_status": 400}}),
+            json!({"error": {"message": "unknown rejection", "type": "rate_limit_error", "code": "provider_new_rejection"}}),
         ] {
             let detail = StreamError::from_value(&payload, "error");
             let err = anyhow::Error::new(detail);
-            assert!(!is_network_error(&err));
+            assert!(!is_network_error(&err), "must not retry: {payload}");
             assert_eq!(terminal_outcome(&err).unwrap().code, "LLM_RESPONSE_FAILED");
         }
     }

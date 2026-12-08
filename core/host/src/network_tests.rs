@@ -331,15 +331,28 @@ async fn no_proxy_mode_clears_inherited_proxy_before_launching_a_model() {
 #[tokio::test]
 async fn prepared_network_environment_is_stable_when_applied_at_activation() {
     let directory = tempfile::tempdir().unwrap();
+    let ca_pem = authority(directory.path());
+    let ca_file = directory.path().join("custom-ca.pem");
+    std::fs::write(&ca_file, &ca_pem).unwrap();
     for proxy in ["direct", "http://configured.invalid:8080"] {
         let inherited = BTreeMap::from([
             ("HTTP_PROXY".into(), "http://inherited.invalid:80".into()),
             ("http_proxy".into(), "http://inherited.invalid:80".into()),
+            (
+                "NODE_EXTRA_CA_CERTS".into(),
+                ca_file.to_string_lossy().into_owned(),
+            ),
         ]);
         let input = desktop(&serde_json::json!({"httpProxy":proxy}), &inherited)
             .await
             .unwrap();
-        let prepared = launch_environment(input.clone(), directory.path()).unwrap();
+        let launch_dir = directory.path().join("launch");
+        let prepared = launch_environment(input.clone(), &launch_dir).unwrap();
+        let refreshed = launch_environment(input.clone(), &launch_dir).unwrap();
+        assert_eq!(
+            prepared, refreshed,
+            "repeated launch_environment calls with supplemental CA must produce identical digests"
+        );
         let mut activated = prepared.clone();
         apply_model_proxy(input, &mut activated);
         assert_eq!(

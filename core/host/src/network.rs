@@ -411,6 +411,9 @@ pub(crate) fn launch_environment(
                 "-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----"
             ));
         }
+        // rustls_native_certs 按随机哈希集迭代返回系统根证书；必须排序去重以保持跨刷新快照摘要稳定。
+        roots.sort();
+        roots.dedup();
         roots.extend(input.extra_ca_pem);
         let combined = roots.join("\n");
         storage::private_dir(directory)?;
