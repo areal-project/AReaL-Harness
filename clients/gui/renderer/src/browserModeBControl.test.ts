@@ -41,6 +41,26 @@ describe("ModeBBrowserControlPlane four hard acceptance scenarios", () => {
 
     // 再次触发失焦幂等返回 false。
     expect(ctrl.onWindowFocusLost()).toBe(false);
+
+    // 迟到的旧拖拽手势（epoch 1）不得干扰用户接管并交还后的新拖拽手势（epoch 3）。
+    const dragA = ctrl.beginDrag("ptr-a", { x: 10, y: 10 });
+    expect(dragA.ok).toBe(true);
+    if (!dragA.ok) return;
+    ctrl.userTakeover();
+    ctrl.returnControlToAgent();
+    const dragB = ctrl.beginDrag("ptr-b", { x: 20, y: 20 });
+    expect(dragB.ok).toBe(true);
+    if (!dragB.ok) return;
+
+    const staleEnd = ctrl.endDrag({ pointerId: "ptr-a", identity: dragA.identity });
+    expect(staleEnd.ok).toBe(false);
+    if (!staleEnd.ok) expect(staleEnd.code).toBe("control_epoch_stale");
+    expect(ctrl.snapshot().drag.active).toBe(true);
+    expect(ctrl.snapshot().drag.pointerId).toBe("ptr-b");
+
+    const validEnd = ctrl.endDrag({ pointerId: "ptr-b", identity: dragB.identity });
+    expect(validEnd.ok).toBe(true);
+    expect(ctrl.snapshot().drag.active).toBe(false);
   });
 
   test("scenario 3: stale callback after page generation change is rejected", () => {

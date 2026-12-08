@@ -41,7 +41,13 @@ export type ModeBDragState = {
   active: boolean;
   pointerId?: string;
   origin?: { x: number; y: number };
+  identity?: ModeBPageIdentity;
   lastReleaseReason?: "completed" | "focus_lost" | "user_preempted" | "page_closed";
+};
+
+export type ModeBDragGesture = {
+  pointerId: string;
+  identity: ModeBPageIdentity;
 };
 
 export type ModeBSnapshot = {
@@ -210,18 +216,46 @@ export class ModeBBrowserControlPlane {
     return this.identity();
   }
 
-  /** 场景 2：开始拖拽与窗口失焦保护（失焦立即释放拖拽锁，不遗留卡死指针状态）。 */
+  /** 场景 2：开始拖拽与窗口失焦保护（绑定起手时的 pageGeneration + controlEpoch，防旧拖拽迟到回调释放新手势）。 */
   beginDrag(pointerId: string, origin: { x: number; y: number }): ModeBDecision {
     const check = this.validateCallback(this.identity());
     if (!check.ok) return check;
-    this.drag = { active: true, pointerId, origin };
+    this.drag = { active: true, pointerId, origin, identity: check.identity };
     return check;
   }
 
-  endDrag(): void {
+  /** 校验迟到的移动/结束拖拽回调是否仍属于当前活动手势，防止旧 epoch 的结束回调释放新拖拽。 */
+  validateDrag(gesture?: ModeBDragGesture): ModeBDecision {
+    if (!this.drag.active) {
+      return { ok: false, code: "control_epoch_stale", reason: "No active drag gesture" };
+    }
+    const targetIdentity = gesture?.identity ?? this.drag.identity ?? this.identity();
+    const check = this.validateCallback(targetIdentity);
+    if (!check.ok) return check;
+    if (
+      gesture &&
+      (this.drag.pointerId !== gesture.pointerId ||
+        this.drag.identity?.controlEpoch !== gesture.identity.controlEpoch ||
+        this.drag.identity?.pageGeneration !== gesture.identity.pageGeneration)
+    ) {
+      return {
+        ok: false,
+        code: "control_epoch_stale",
+        reason: "Stale drag gesture cannot act on a newer drag",
+      };
+    }
+    return check;
+  }
+
+  endDrag(gesture?: ModeBDragGesture): ModeBDecision {
+    if (gesture) {
+      const check = this.validateDrag(gesture);
+      if (!check.ok) return check;
+    }
     if (this.drag.active) {
       this.drag = { active: false, lastReleaseReason: "completed" };
     }
+    return { ok: true, identity: this.identity() };
   }
 
   onWindowFocusLost(): boolean {

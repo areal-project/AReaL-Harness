@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { SessionBridge } from "areal-nsh-native";
-import { clampSidebarWidth } from "./app-shell/AppShell";
+import { clampSidebarWidth, createThreadPersistenceStore } from "./app-shell/AppShell";
 import { ComposerController } from "./features/chat/composerState";
 import type { ReadingSnapshot } from "./features/chat/types";
 import { ExistingThreadWorkflow } from "./features/chat/workflows";
@@ -301,4 +301,77 @@ test("handles 1,500-turn thread install and 200 textAppend deltas via nsh 0.8.1 
   // 1,500 Turn 安装与 200 步 64 KiB 原地流式增量均远低于 200 ms 预算（无 O(N) 整表克隆退化）。
   expect(installMs).toBeLessThan(200);
   expect(streamMs).toBeLessThan(200);
+});
+
+test("persists UNKNOWN ledger across thread switch/recreate and auto-resubscribes on sequence gap", async () => {
+  const store = createThreadPersistenceStore("test-recovery");
+  const adapter = createDeterministicTestAdapter({ dropFirstSend: true });
+
+  // 1. 第一个 workflow 发送丢响应 -> 进入 UNKNOWN 并持久化账本。
+  const wf1 = new ExistingThreadWorkflow(adapter, "proj-rec", "thread-rec", undefined, store);
+  let latest: ReadingSnapshot = wf1.readSnapshot();
+  latest = await wf1.open((next) => {
+    latest = next;
+  });
+  await wf1.submit(
+    "req-persist-1",
+    "must not resend",
+    () => {},
+    (next) => {
+      latest = next;
+    },
+  );
+  expect(adapter.sendCount()).toBe(1);
+  expect(latest.pendingUnknownCount).toBe(1);
+  wf1.dispose();
+
+  // 2. 模拟切到其他线程再切回（或重启后新建全新 SessionBridge）：必须恢复原 UNKNOWN 并阻止重复发送。
+  const wf2 = new ExistingThreadWorkflow(adapter, "proj-rec", "thread-rec", undefined, store);
+  latest = await wf2.open((next) => {
+    latest = next;
+  });
+  expect(latest.pendingUnknownCount).toBe(1);
+
+  await wf2.submit(
+    "req-new-duplicate",
+    "blocked while unknown",
+    () => {},
+    (next) => {
+      latest = next;
+    },
+  );
+  expect(adapter.sendCount()).toBe(1);
+
+  // 按原 UUID 核查回执结算后，UNKNOWN 清零且模型仍仅收到 1 次提交。
+  let draftCleared = false;
+  await wf2.reconcileUnknown(
+    () => {
+      draftCleared = true;
+    },
+    (next) => {
+      latest = next;
+    },
+  );
+  expect(latest.pendingUnknownCount).toBe(0);
+  expect(draftCleared).toBe(true);
+  expect(adapter.sendCount()).toBe(1);
+
+  // 3. 收到跳号事件 -> Rust 发出 ResubscribeSession -> workflow 自动重订恢复 fresh。
+  adapter.emitEvent({
+    event: "session.updated",
+    identity: {
+      connectionId: "conn-stage0",
+      gatewayGeneration: "gw-1",
+      subscriptionId: "sub-stage0",
+      projectId: "proj-rec",
+      serviceGeneration: "svc-1",
+      threadId: "thread-rec",
+      sequence: 99,
+    },
+    view: "conversation",
+    patch: { turns: [] },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(wf2.readSnapshot().freshness).toBe("fresh");
+  wf2.dispose();
 });

@@ -1,5 +1,11 @@
 import { SessionBridge } from "areal-nsh-native";
-import type { ChatHostAdapter, OpenSessionResult, ReadingSnapshot, TimelineTurn } from "./types";
+import type {
+  ChatHostAdapter,
+  OpenSessionResult,
+  ReadingSnapshot,
+  ThreadPersistenceStore,
+  TimelineTurn,
+} from "./types";
 
 type RecoveryEffect =
   | {
@@ -43,7 +49,10 @@ export class ExistingThreadWorkflow {
   private readonly adapter: ChatHostAdapter;
   private readonly projectId: string;
   private readonly threadId: string;
+  private readonly store?: ThreadPersistenceStore;
   private draftRevision = 1;
+  private ledgerHydrated = false;
+  private resubscribing = false;
   private opened?: OpenSessionResult;
   private disposed = false;
   private stopObservingDisconnect?: () => void;
@@ -54,11 +63,43 @@ export class ExistingThreadWorkflow {
     projectId: string,
     threadId: string,
     bridge?: SessionBridge,
+    store?: ThreadPersistenceStore,
   ) {
     this.adapter = adapter;
     this.projectId = projectId;
     this.threadId = threadId;
     this.bridge = bridge ?? new SessionBridge();
+    this.store = store;
+  }
+
+  setDraftRevision(revision: number): void {
+    this.draftRevision = Math.max(1, Math.floor(revision));
+  }
+
+  currentDraftRevision(): number {
+    return this.draftRevision;
+  }
+
+  private async hydrateLedger(): Promise<void> {
+    if (this.ledgerHydrated || !this.store) return;
+    this.ledgerHydrated = true;
+    try {
+      const saved = await this.store.loadLedger(this.projectId, this.threadId);
+      if (saved) {
+        this.bridge.restoreLedgerJson(saved);
+      }
+    } catch {
+      // 存储不可用或损坏时保守忽略，不中断会话打开。
+    }
+  }
+
+  private async persistLedger(): Promise<void> {
+    if (!this.store) return;
+    try {
+      await this.store.saveLedger(this.projectId, this.threadId, this.bridge.exportLedgerJson());
+    } catch {
+      // 持久化失败不改变内存中的权威状态机。
+    }
   }
 
   noteDraftEdited(): number {
@@ -83,9 +124,12 @@ export class ExistingThreadWorkflow {
   }
 
   async open(onChange: (snapshot: ReadingSnapshot) => void): Promise<ReadingSnapshot> {
+    await this.hydrateLedger();
+    if (this.disposed) return this.readSnapshot();
     this.stopObservingDisconnect?.();
     this.stopObservingDisconnect = this.adapter.onDisconnect?.(() => {
       this.bridge.onTransportLost("Host disconnected");
+      void this.persistLedger();
       onChange(this.readSnapshot());
     });
     const opened = await this.adapter.openThread(this.projectId, this.threadId);
@@ -98,8 +142,23 @@ export class ExistingThreadWorkflow {
     );
     this.unsubscribe?.();
     this.unsubscribe = this.adapter.onSessionEvent((eventJson) => {
-      this.bridge.applyEvent(eventJson);
+      const effectsJson = this.bridge.applyEvent(eventJson);
       onChange(this.readSnapshot());
+      try {
+        const effects = JSON.parse(effectsJson) as ClientEffect[];
+        if (
+          effects.some((item) => item.kind === "resubscribeSession") &&
+          !this.disposed &&
+          !this.resubscribing
+        ) {
+          this.resubscribing = true;
+          void this.open(onChange).finally(() => {
+            this.resubscribing = false;
+          });
+        }
+      } catch {
+        // 忽略无法解析的副作用 JSON。
+      }
     });
     const next = this.readSnapshot();
     onChange(next);
@@ -133,6 +192,7 @@ export class ExistingThreadWorkflow {
     if (!acceptedInLedger) {
       return;
     }
+    await this.persistLedger();
     try {
       const result = await this.adapter.sendTurn({
         requestId,
@@ -149,10 +209,12 @@ export class ExistingThreadWorkflow {
         JSON.stringify(result),
         this.draftRevision,
       );
+      await this.persistLedger();
       this.applyClearDraftEffects(effectsJson, onClearDraft);
     } catch (error) {
       const reason = error instanceof Error ? error.message : "transport_lost";
       this.bridge.onTransportLost(reason);
+      await this.persistLedger();
     }
     onChange(this.readSnapshot());
   }
@@ -162,6 +224,7 @@ export class ExistingThreadWorkflow {
     onClearDraft: () => void,
     onChange: (snapshot: ReadingSnapshot) => void,
   ): Promise<void> {
+    await this.hydrateLedger();
     const effects = JSON.parse(this.bridge.onConnected()) as ClientEffect[];
     for (const item of effects) {
       if (item.kind === "recovery" && item.effect.kind === "checkCommandReceipt") {
@@ -172,6 +235,7 @@ export class ExistingThreadWorkflow {
           JSON.stringify(receipt),
           this.draftRevision,
         );
+        await this.persistLedger();
         this.applyClearDraftEffects(settleJson, onClearDraft);
       }
     }

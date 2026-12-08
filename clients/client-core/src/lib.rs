@@ -969,4 +969,47 @@ mod tests {
             "stage2_client_core_1500_turns install_us={install_us} steps=200 p95_apply_us={p95_us}"
         );
     }
+
+    #[test]
+    fn scenario_11_in_place_patch_matches_full_validation_and_updates_head_in_place() {
+        // 1. 携带 head.thread.updatedAt 的纯 textAppend 走原地更新且同步更新 updatedAt。
+        let mut core = SessionClientCore::new();
+        core.install_session(base_identity(1), SessionAccess::Live, base_snapshot());
+        let effects = core.apply_event(SessionEvent::Updated {
+            identity: base_identity(2),
+            view: "conversation".into(),
+            patch: json!({
+                "head": { "thread": { "id": "thread-1", "updatedAt": 99 } },
+                "turns": [{
+                    "id": "turn-1",
+                    "items": [{ "id": "item-ans", "textAppend": " +head" }]
+                }]
+            }),
+        });
+        assert_eq!(effects.len(), 1);
+        let snap = &core.session.as_ref().unwrap().snapshot;
+        assert_eq!(snap["thread"]["updatedAt"], 99);
+        assert_eq!(
+            snap["thread"]["turns"][1]["items"][0]["text"],
+            "hello +head"
+        );
+
+        // 2. 若基线快照含重复 Turn ID，原地合并与完整合并必须一致返回 DuplicateId，不能静默修改末尾项。
+        let mut dup_snapshot = json!({
+            "thread": {
+                "id": "thread-dup",
+                "turns": [
+                    { "id": "turn-1", "items": [{ "id": "item-1", "text": "first" }] },
+                    { "id": "turn-1", "items": [{ "id": "item-1", "text": "second" }] }
+                ]
+            }
+        });
+        let err = apply_conversation_patch_in_place(
+            &mut dup_snapshot,
+            &json!({
+                "turns": [{ "id": "turn-1", "items": [{ "id": "item-1", "textAppend": "x" }] }]
+            }),
+        );
+        assert_eq!(err, Err(PatchError::DuplicateId("turn-1".into())));
+    }
 }

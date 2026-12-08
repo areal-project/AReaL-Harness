@@ -102,6 +102,7 @@ export {
   type BrowserControlOwner,
   type BrowserPresentationMode,
   type ModeBDecision,
+  type ModeBDragGesture,
   type ModeBDragState,
   type ModeBPageIdentity,
   type ModeBPreparedPlan,

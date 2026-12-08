@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Browser, Page } from "playwright-core";
 import { logger } from "./logger.js";
-import { ModeBBrowserControlPlane, type ModeBDecision } from "./modeBControl.js";
+import {
+  ModeBBrowserControlPlane,
+  type ModeBDecision,
+  type ModeBDragGesture,
+} from "./modeBControl.js";
 import { isAllowedBrowserUrl } from "./upstream/browser/browserCommandState.js";
 
 type ViewportPoint = { x: number; y: number };
@@ -22,6 +26,7 @@ export class ModeBSidecar {
   >();
   private closing?: Promise<{ revokedGrants: string[] }>;
   private dragToken?: symbol;
+  private dragGesture?: ModeBDragGesture;
   private mouseDown = false;
 
   private constructor(
@@ -155,32 +160,45 @@ export class ModeBSidecar {
     const check = this.control.beginDrag(pointerId, { ...origin });
     if (!check.ok) return check;
     const token = Symbol();
+    const gesture: ModeBDragGesture = { pointerId, identity: check.identity };
     this.dragToken = token;
+    this.dragGesture = gesture;
     try {
       await this.page.mouse.move(origin.x, origin.y);
-      const current = this.control.validateCallback(check.identity);
+      const current = this.control.validateDrag(gesture);
       if (!current.ok) return current;
       if (this.dragToken !== token) throw new Error("Drag was released before pointer down");
       this.mouseDown = true;
       await this.page.mouse.down();
-      return check;
+      return { ...check, gesture };
     } catch (error) {
-      if (this.dragToken === token) await this.endDrag();
+      if (this.dragToken === token) await this.endDrag(gesture);
       throw error;
     }
   }
 
-  async moveDrag(point: ViewportPoint) {
-    const check = this.control.validateCallback(this.control.identity());
+  async moveDrag(point: ViewportPoint, gesture?: ModeBDragGesture) {
+    const active = gesture ?? this.dragGesture;
+    if (!active) {
+      return { ok: false, code: "control_epoch_stale", reason: "No active drag gesture" } as const;
+    }
+    const check = this.control.validateDrag(active);
     if (!check.ok) return check;
     if (!this.mouseDown) throw new Error("No active pointer down");
     await this.page.mouse.move(point.x, point.y);
     return check;
   }
 
-  async endDrag() {
-    this.control.endDrag();
+  async endDrag(gesture?: ModeBDragGesture): Promise<ModeBDecision> {
+    if (gesture) {
+      const check = this.control.endDrag(gesture);
+      if (!check.ok) return check;
+      await this.releaseMouse();
+      return check;
+    }
+    const result = this.control.endDrag();
     await this.releaseMouse();
+    return result;
   }
 
   async onWindowFocusLost() {
@@ -191,6 +209,7 @@ export class ModeBSidecar {
 
   private async releaseMouse() {
     this.dragToken = undefined;
+    this.dragGesture = undefined;
     if (!this.mouseDown) return;
     this.mouseDown = false;
     try {
@@ -207,6 +226,7 @@ export class ModeBSidecar {
       const receipt = this.control.closePage();
       this.actions.clear();
       this.dragToken = undefined;
+      this.dragGesture = undefined;
       this.mouseDown = false;
       this.closing = this.browser.close().then(() => receipt);
     }

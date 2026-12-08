@@ -284,21 +284,51 @@ fn try_apply_text_append_in_place(
     let Some(patch_obj) = as_object(patch) else {
         return Ok(None);
     };
-    if patch_obj.get("head").is_some() || patch_obj.get("order").is_some() {
+    if patch_obj.get("order").is_some() {
         return Ok(None);
     }
     let Some(patch_turns) = patch_obj.get("turns").and_then(Value::as_array) else {
         return Ok(None);
     };
-    let Some(turns) = snapshot
-        .as_object_mut()
-        .and_then(|root| root.get_mut("thread"))
-        .and_then(Value::as_object_mut)
-        .and_then(|thread| thread.get_mut("turns"))
-        .and_then(Value::as_array_mut)
-    else {
+    let Some(root_obj) = snapshot.as_object() else {
         return Ok(None);
     };
+    let Some(thread_obj) = root_obj.get("thread").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let Some(thread_id) = thread_obj.get("id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    // 兼容 Host 流式补丁携带 `head`（例如每次递增 `updatedAt`）：只允许 `head.thread.id` 一致时原地更新。
+    if let Some(head) = patch_obj.get("head") {
+        let Some(head_obj) = as_object(head) else {
+            return Ok(None);
+        };
+        let Some(head_thread) = head_obj.get("thread").and_then(as_object) else {
+            return Ok(None);
+        };
+        if head_thread.get("id").and_then(Value::as_str) != Some(thread_id) {
+            return Ok(None);
+        }
+    }
+    let Some(turns) = thread_obj.get("turns").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+
+    // 与完整合并路径保持一致：若基线含重复 Turn ID，则退回完整合并显式报错。
+    let mut seen_turn_ids = HashSet::with_capacity(turns.len());
+    for turn in turns {
+        let Some(id) = turn
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(None);
+        };
+        if !seen_turn_ids.insert(id) {
+            return Ok(None);
+        }
+    }
 
     // 阶段 1：只读定位并全量校验，确保非法补丁在写入前原子中止。
     let mut ops: Vec<(usize, usize, String, String, String)> = Vec::new();
@@ -329,6 +359,20 @@ fn try_apply_text_append_in_place(
         let Some(items) = turns[turn_idx].get("items").and_then(Value::as_array) else {
             return Ok(None);
         };
+        // 目标 Turn 内 Item ID 也必须唯一，防止与完整合并语义不一致。
+        let mut seen_item_ids = HashSet::with_capacity(items.len());
+        for item in items {
+            let Some(id) = item
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            else {
+                return Ok(None);
+            };
+            if !seen_item_ids.insert(id) {
+                return Ok(None);
+            }
+        }
 
         for item_patch in patch_items {
             let Some(item_patch_obj) = as_object(item_patch) else {
@@ -370,10 +414,39 @@ fn try_apply_text_append_in_place(
         }
     }
 
-    // 阶段 2：零克隆原地追加。
+    // 阶段 2：原地更新头部元信息（若有）并零克隆原地追加。
+    if let Some(head_obj) = patch_obj.get("head").and_then(as_object)
+        && let Some(root_mut) = snapshot.as_object_mut()
+    {
+        for (k, v) in head_obj {
+            if k != "thread" {
+                root_mut.insert(k.clone(), v.clone());
+            }
+        }
+        if let Some(head_thread) = head_obj.get("thread").and_then(as_object)
+            && let Some(thread_mut) = root_mut.get_mut("thread").and_then(Value::as_object_mut)
+        {
+            for (k, v) in head_thread {
+                if k != "turns" {
+                    thread_mut.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+
+    let Some(turns_mut) = snapshot
+        .as_object_mut()
+        .and_then(|root| root.get_mut("thread"))
+        .and_then(Value::as_object_mut)
+        .and_then(|thread| thread.get_mut("turns"))
+        .and_then(Value::as_array_mut)
+    else {
+        return Ok(None);
+    };
+
     let mut changed_items = Vec::with_capacity(ops.len());
     for (turn_idx, item_idx, turn_id, item_id, suffix) in ops {
-        if let Some(Value::String(text)) = turns[turn_idx]
+        if let Some(Value::String(text)) = turns_mut[turn_idx]
             .get_mut("items")
             .and_then(Value::as_array_mut)
             .and_then(|items| items.get_mut(item_idx))

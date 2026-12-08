@@ -1,17 +1,64 @@
 import type { SessionRead } from "@areal/client";
 import type { Observation } from "../host-services.js";
 
-// 只延后同一订阅中正在输出的正文；新轮次、错误和状态更新都立即送达。
+function samePrefixEntries(
+  previous: ReadonlyArray<{ id?: unknown; status?: unknown; error?: unknown }>,
+  next: ReadonlyArray<{ id?: unknown; status?: unknown; error?: unknown }>,
+): boolean {
+  if (previous.length !== next.length) return false;
+  for (let i = 0; i < previous.length - 1; i += 1) {
+    const a = previous[i];
+    const b = next[i];
+    if (a === b) continue;
+    if (!a || !b || a.id !== b.id || a.status !== b.status || a.error !== b.error) return false;
+  }
+  return true;
+}
+
+function isStrictTextExtension(previous: unknown, next: unknown): boolean {
+  if (typeof previous === "string" && typeof next === "string") {
+    return next.length > previous.length && next.startsWith(previous);
+  }
+  if (Array.isArray(previous) && Array.isArray(next)) {
+    if (next.length < previous.length || next.length === 0) return false;
+    for (let i = 0; i < previous.length - 1; i += 1) {
+      if (previous[i] !== next[i]) return false;
+    }
+    if (previous.length === 0) return next.length > 0;
+    const prevTail = previous[previous.length - 1];
+    const nextAtPrevTail = next[previous.length - 1];
+    if (next.length > previous.length) return prevTail === nextAtPrevTail;
+    return (
+      typeof prevTail === "string" &&
+      typeof nextAtPrevTail === "string" &&
+      nextAtPrevTail.length > prevTail.length &&
+      nextAtPrevTail.startsWith(prevTail)
+    );
+  }
+  return false;
+}
+
+// 只延后同一订阅中尾部纯增量流式输出；同批内任一前置 Turn/Item 变更、整段替换、错误或终态均立即送达。
 export function isStreamingContinuation(
   previous: SessionRead | undefined,
   next: SessionRead,
   before: Observation | undefined,
   after: Observation,
 ) {
-  const oldTurn = before?.thread.turns.at(-1);
-  const turn = after.thread.turns.at(-1);
-  const oldItem = oldTurn?.items.at(-1);
-  const item = turn?.items.at(-1);
+  const oldTurns = before?.thread.turns;
+  const nextTurns = after.thread.turns;
+  if (!oldTurns || !samePrefixEntries(oldTurns, nextTurns)) return false;
+  const oldTurn = oldTurns.at(-1);
+  const turn = nextTurns.at(-1);
+  if (!oldTurn || !turn || !samePrefixEntries(oldTurn.items, turn.items)) return false;
+  const oldItem = oldTurn.items.at(-1);
+  const item = turn.items.at(-1);
+  const isStrictAgentAppend =
+    item?.type === "agentMessage" && isStrictTextExtension(oldItem?.text, item.text);
+  const isStrictReasoningAppend =
+    item?.type === "reasoning" &&
+    (isStrictTextExtension(oldItem?.content, item.content) ||
+      isStrictTextExtension(oldItem?.summary, item.summary));
   return (
     previous?.subscriptionId === next.subscriptionId &&
     previous.connectionId === next.connectionId &&
@@ -20,8 +67,6 @@ export function isStreamingContinuation(
     previous.projectId === next.projectId &&
     previous.threadId === next.threadId &&
     next.sequence === previous.sequence + 1 &&
-    !!turn &&
-    !!oldTurn &&
     turn.id === oldTurn.id &&
     turn.status === "inProgress" &&
     oldTurn.status === turn.status &&
@@ -39,11 +84,7 @@ export function isStreamingContinuation(
     item.type === oldItem.type &&
     item.phase === oldItem.phase &&
     !item.error &&
-    ((item.type === "agentMessage" &&
-      typeof item.text === "string" &&
-      item.text !== oldItem.text) ||
-      (item.type === "reasoning" &&
-        (item.content !== oldItem.content || item.summary !== oldItem.summary)))
+    (isStrictAgentAppend || isStrictReasoningAppend)
   );
 }
 

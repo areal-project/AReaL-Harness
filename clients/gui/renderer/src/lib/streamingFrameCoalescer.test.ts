@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
-import { createStreamingFrameCoalescer, type FrameScheduler } from "./streamingFrameCoalescer.ts";
+import type { SessionRead } from "@areal/client";
+import type { Observation } from "../host-services.js";
+import {
+  createStreamingFrameCoalescer,
+  isStreamingContinuation,
+  type FrameScheduler,
+} from "./streamingFrameCoalescer.ts";
 
 function createFakeScheduler() {
   let nextId = 1;
@@ -79,5 +85,65 @@ describe("createStreamingFrameCoalescer", () => {
     expect(fake.pendingCount()).toBe(0);
     fake.runNextFrame();
     expect(committed).toEqual([]);
+  });
+
+  test("isStreamingContinuation rejects earlier item failure and non-append text replacement", () => {
+    const baseSession = (sequence: number): SessionRead =>
+      ({
+        subscriptionId: "sub-1",
+        connectionId: "conn-1",
+        gatewayGeneration: "gw-1",
+        serviceGeneration: "svc-1",
+        projectId: "proj-1",
+        threadId: "thread-1",
+        sequence,
+      }) as SessionRead;
+    const makeObs = (toolStatus: string, tailText: string): Observation =>
+      ({
+        thread: {
+          turns: [
+            {
+              id: "turn-1",
+              status: "inProgress",
+              items: [
+                { id: "tool-1", type: "dynamicToolCall", status: toolStatus },
+                { id: "msg-1", type: "agentMessage", phase: "answer", text: tailText },
+              ],
+            },
+          ],
+          desktop: {
+            queue: { revision: 1 },
+            interactionRevision: 1,
+            configuration: { revision: 1 },
+          },
+        },
+      }) as unknown as Observation;
+
+    expect(
+      isStreamingContinuation(
+        baseSession(1),
+        baseSession(2),
+        makeObs("running", "hello"),
+        makeObs("running", "hello world"),
+      ),
+    ).toBe(true);
+
+    expect(
+      isStreamingContinuation(
+        baseSession(1),
+        baseSession(2),
+        makeObs("running", "hello"),
+        makeObs("failed", "hello world"),
+      ),
+    ).toBe(false);
+
+    expect(
+      isStreamingContinuation(
+        baseSession(1),
+        baseSession(2),
+        makeObs("running", "draft A"),
+        makeObs("running", "revised B"),
+      ),
+    ).toBe(false);
   });
 });

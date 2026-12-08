@@ -27,6 +27,8 @@ function StandaloneTrajectorySurface({
 }) {
   const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [openAttempt, setOpenAttempt] = useState(0);
+  const [openFailed, setOpenFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -44,12 +46,22 @@ function StandaloneTrajectorySurface({
 
   const action = useCallback<Action>((name, params) => call(services, name, params), [services]);
 
-  useEffect(() => {
-    if (!projectId || !threadId) return;
-    void action("open", { projectId, threadId }).catch(() => {});
-  }, [action, projectId, threadId]);
-
   const project = snapshot?.projects.find((item) => item.id === projectId);
+  const projectReady = Boolean(project);
+
+  // 冷启动时等待项目列表到达后再触发 open，避免因 shell 尚未就绪导致永久停留在加载态。
+  useEffect(() => {
+    if (!projectId || !threadId || !projectReady) return;
+    let active = true;
+    setOpenFailed(false);
+    void action("open", { projectId, threadId }).catch(() => {
+      if (active) setOpenFailed(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [action, projectId, threadId, projectReady, openAttempt]);
+
   const thread = (project?.state?.threads?.[threadId] ?? undefined) as Data | undefined;
   const title =
     (typeof thread?.title === "string" && thread.title) ||
@@ -69,10 +81,20 @@ function StandaloneTrajectorySurface({
 
   if (!thread) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-6">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 p-6">
         <p role="status" className="text-ui-base text-foreground-subtle">
-          {t("common.loading")}
+          {openFailed ? t("common.tasks.select") : t("common.loading")}
         </p>
+        <div className="flex items-center gap-2">
+          {openFailed && (
+            <Button onClick={() => setOpenAttempt((value) => value + 1)}>
+              {t("recovery.retryView")}
+            </Button>
+          )}
+          <Button variant="ghost" onClick={onExit}>
+            {t("common.close")}
+          </Button>
+        </div>
       </div>
     );
   }

@@ -85,3 +85,18 @@ export type ShellHostAdapter = ChatHostAdapter & {
   subscribeShell(listener: (frame: ShellFrame) => void): Promise<void>;
   close(): void;
 };
+
+/** 跨 Thread 切换与客户端重启持久化的提交账本与草稿存储契约（具体存储后端由 app-shell 注入）。 */
+export type ThreadPersistenceStore = {
+  loadLedger(projectId: string, threadId: string): Promise<string | null> | string | null;
+  saveLedger(projectId: string, threadId: string, ledgerJson: string): Promise<void> | void;
+  loadDraft(
+    projectId: string,
+    threadId: string,
+  ): Promise<{ text: string; revision: number } | null> | { text: string; revision: number } | null;
+  saveDraft(
+    projectId: string,
+    threadId: string,
+    draft: { text: string; revision: number },
+  ): Promise<void> | void;
+};
