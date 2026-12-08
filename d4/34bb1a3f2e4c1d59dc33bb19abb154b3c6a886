@@ -1,0 +1,42 @@
+docs/development/client-core-mobile-alignment.md
+  s_fcd660d82183ba::t_53cd4823e33fbd 1-41
+schemas/architecture-manifest.json
+  s_fcd660d82183ba::t_726fa13aae906e 7,23,31,40,51-58,62,77,92
+scripts/tests/test_check_architecture.py
+  s_fcd660d82183ba::t_0cc98c187075e9 1-28,72-75,79,98,102-107,113-116,128,130-131,134-136,141-142
+  s_fcd660d82183ba::t_53cd4823e33fbd 29-71,76-78,99-101,108-112,117-127,129,132-133,137-140,143-150
+  s_fcd660d82183ba::t_7fc2568c401c78 80-97
+scripts/check-architecture.py
+  s_fcd660d82183ba::t_7fc2568c401c78 37-39,76-87,125,184
+  s_fcd660d82183ba::t_fbb54c4cbdfa57 5,8,31-32,35-36,40-75,88-93,97,112,114-115,123,126-129,131-133,136-138,141,146-149,157-163,165,168-169,171,181-182,189-192,200-203,205-208,220-226,231-232,238
+  s_fcd660d82183ba::t_b6544ed6b3b51a 34,94-96,98-111,113,116-122,124,130,134-135,139-140,142-145,198-199,204,209,214
+  s_fcd660d82183ba::t_53cd4823e33fbd 33,150-156,172-173,176-180,193-197,210-213,215-218
+  s_fcd660d82183ba::t_0ee95b86e5d86f 219
+docs/development/client-core-mobile-alignment.en.md
+  s_fcd660d82183ba::t_cacb05f0a38d11 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d434bb1a3f2e4c1d59dc33bb19abb154b3c6a886",
+  "prompts": {},
+  "sessions": {
+    "s_fcd660d82183ba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a253c9-d2a4-71c1-8bb1-0337aab74585",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0cc98c187075e9": 1,
+    "t_53cd4823e33fbd": 1,
+    "t_726fa13aae906e": 1,
+    "t_7fc2568c401c78": 1,
+    "t_b6544ed6b3b51a": 1,
+    "t_cacb05f0a38d11": 1,
+    "t_fbb54c4cbdfa57": 1
+  }
+}
