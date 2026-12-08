@@ -129,3 +129,93 @@ test("strips truncated relative paths and angle-bracket links cut before ')' whi
     "Compare [v1](old) and [v2](new)",
   );
 });
+
+test("keeps original summary preview when opening a paginated session whose loaded tail turn is a short follow-up", () => {
+  const paginatedProject = {
+    id: "p",
+    summaries: [
+      {
+        id: "long-session",
+        preview: "请作为全自动制作工程师，在当前隔离工作区内完整制作一本《猴子捞月》3D 立体绘本",
+      },
+      {
+        id: "deferred-first",
+        preview: "首轮长任务原始标题",
+      },
+      {
+        id: "complete-session",
+        preview: "已截断的首轮消息…",
+      },
+    ],
+    summariesLoaded: true,
+    state: {
+      connected: true,
+      threads: {
+        "long-session": {
+          id: "long-session",
+          displayHistory: { supported: true, complete: false },
+          turns: [
+            {
+              id: "tail-turn",
+              items: [
+                { id: "u-tail", type: "userMessage", content: [{ type: "text", text: "继续" }] },
+              ],
+            },
+          ],
+        },
+        "deferred-first": {
+          id: "deferred-first",
+          displayHistory: { supported: true, complete: true },
+          turns: [
+            {
+              id: "t1",
+              items: [{ id: "u1", type: "historyDeferred", originalType: "userMessage" }],
+            },
+            {
+              id: "t2",
+              items: [{ id: "u2", type: "userMessage", content: [{ type: "text", text: "继续" }] }],
+            },
+          ],
+        },
+        "complete-session": {
+          id: "complete-session",
+          displayHistory: { supported: true, complete: true },
+          turns: [
+            {
+              id: "t1",
+              items: [
+                {
+                  id: "u1",
+                  type: "userMessage",
+                  content: [{ type: "text", text: "完整首轮消息正文" }],
+                },
+              ],
+            },
+            {
+              id: "t2",
+              items: [{ id: "u2", type: "userMessage", content: [{ type: "text", text: "继续" }] }],
+            },
+          ],
+        },
+      },
+      interactions: {},
+    },
+  };
+  const catalog = conversationCatalog(
+    [paginatedProject],
+    {},
+    {
+      projectId: "p",
+      threadId: "long-session",
+    },
+  );
+  expect(catalog.find((row) => row.summary.id === "long-session")?.title).toBe(
+    "请作为全自动制作工程师，在当前隔离工作区内完整制作一本《猴子捞月》3D 立体绘本",
+  );
+  expect(catalog.find((row) => row.summary.id === "deferred-first")?.title).toBe(
+    "首轮长任务原始标题",
+  );
+  expect(catalog.find((row) => row.summary.id === "complete-session")?.title).toBe(
+    "完整首轮消息正文",
+  );
+});

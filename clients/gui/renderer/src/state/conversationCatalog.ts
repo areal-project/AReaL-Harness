@@ -1,4 +1,5 @@
 import { browserAnnotationTitle } from "../browserAnnotations.js";
+import { dataItems } from "../data-shapes.js";
 import { getPendingMessage, pendingMessageVersion } from "../pendingMessage.js";
 import { conversationUserState } from "./userStates.js";
 import { imageAnnotationTitle } from "../imageAnnotations.js";
@@ -27,25 +28,43 @@ type ProjectCatalogCacheEntry = {
 const projectCatalogCache = new WeakMap<Data, ProjectCatalogCacheEntry>();
 
 function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | undefined) {
-  const title = (summary: Data) =>
-    library.threads?.[`${owner.id}:${summary.id}`]?.title ||
-    owner.state?.threads[summary.id]?.name ||
-    summary.name ||
-    readableThreadTitle(
-      imageAnnotationTitle(
-        browserAnnotationTitle(
-          owner.state?.threads[summary.id]?.turns
-            ?.flatMap((t: Data) => t.items ?? [])
-            .find((i: Data) => i.type === "userMessage")
-            ?.content?.find((p: Data) => p.type === "text")?.text ||
-            summary.preview ||
-            // 新建会话首条消息发出但尚未投影前复用待发正文，避免侧栏先闪“新对话”再跳变标题。
-            getPendingMessage(`areal-gui:draft:${owner.id}:${summary.id}`)?.text ||
-            "新对话",
+  const title = (summary: Data) => {
+    const live = owner.state?.threads[summary.id];
+    // 分页历史尚未加载到首轮（displayHistory.complete === false）时，live.turns 只包含尾页轮次（如“继续”），
+    // 不能用尾页消息覆盖 Core/Host 摘要里记录的真实首轮 preview；若首条用户消息已被省略或延后，同样回退摘要。
+    const firstUser =
+      live?.displayHistory?.complete !== false
+        ? dataItems(live?.turns)
+            .flatMap((t: Data) => dataItems(t.items))
+            .find(
+              (i: Data) =>
+                i.type === "userMessage" ||
+                (i.type === "historyDeferred" && i.originalType === "userMessage"),
+            )
+        : undefined;
+    const firstTurnText =
+      firstUser?.type === "userMessage" && !firstUser.historyOmitted
+        ? dataItems(firstUser.content).find((p: Data) => p.type === "text")?.text
+        : undefined;
+    return (
+      library.threads?.[`${owner.id}:${summary.id}`]?.title ||
+      live?.name ||
+      summary.name ||
+      readableThreadTitle(
+        imageAnnotationTitle(
+          browserAnnotationTitle(
+            firstTurnText ||
+              summary.preview ||
+              live?.preview ||
+              // 新建会话首条消息发出但尚未投影前复用待发正文，避免侧栏先闪“新对话”再跳变标题。
+              getPendingMessage(`areal-gui:draft:${owner.id}:${summary.id}`)?.text ||
+              "新对话",
+          ),
         ),
-      ),
-    ) ||
-    "新对话";
+      ) ||
+      "新对话"
+    );
+  };
   const scheduledThreads = new Set(
     (Object.values(owner.state?.tasks ?? {}) as Data[])
       .filter((task) => task.mode === "scheduled")
