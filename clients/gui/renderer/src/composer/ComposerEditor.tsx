@@ -1,0 +1,191 @@
+import type { useComposerWorkspaceFiles } from "../lib/workspaceFileComposer.js";
+import { ContextMeter } from "../ContextMeter.js";
+import { ConversationComposer } from "../ConversationComposer.js";
+import { composerPaste } from "../ComposerAttachments.js";
+import type { ComposerContext, ComposerActions } from "./types.js";
+import type { ComposerSession } from "./useComposerSession.js";
+import type { ComposerRecovery } from "./useComposerRecovery.js";
+import type { useComposerCatalog } from "./useComposerCatalog.js";
+import { composerLeadingActions, composerSubmitControl } from "./ComposerToolbar.js";
+import { ComposerDraftContent } from "./ComposerDraftContent.js";
+import { composerPromptHistory } from "./promptHistory.js";
+
+export function renderComposerEditor({
+  context,
+  session,
+  commands,
+  recovery,
+  menuAnchor,
+  catalogs,
+  workspaceFiles,
+}: {
+  context: ComposerContext;
+  session: ComposerSession;
+  commands: ComposerActions;
+  recovery: ComposerRecovery;
+  menuAnchor: HTMLDivElement | null;
+  workspaceFiles: ReturnType<typeof useComposerWorkspaceFiles>;
+  catalogs: ReturnType<typeof useComposerCatalog>;
+}) {
+  const {
+    project,
+    thread,
+    readAction,
+    surfaceLayout = "default",
+    surfacePlacement,
+    inputTestId = "chat-input",
+    submitTestId = "chat-send-button",
+    executionBlocked,
+  } = context;
+  const { draft, queueEditor, config, editorDisabled, running, t, prefs, canContinue } = session;
+  const { api, input, creatingGoal } = draft;
+  const { submit, continueExecution, configure } = commands;
+  return (
+    <ConversationComposer
+      nextPrompt={session.predictionVisible ? session.nextPrompt : undefined}
+      surfaceLayout={!queueEditor.edit && session.hasRequests ? "decision" : surfaceLayout}
+      surfacePlacement={surfacePlacement}
+      project={project}
+      contextControl={
+        !session.readOnly && (
+          <ContextMeter
+            key={`${project.id}:${thread.id}`}
+            project={project}
+            thread={thread}
+            action={readAction}
+            anchor={menuAnchor}
+          />
+        )
+      }
+      modelConfig={config}
+      modelDisabled={
+        session.readOnly ||
+        editorDisabled ||
+        executionBlocked ||
+        session.compacting ||
+        !!queueEditor.edit ||
+        !!running ||
+        !config
+      }
+      modelPending={session.configuring}
+      onConfigureModel={configure}
+      triggerPanelContainer={menuAnchor}
+      className={
+        !queueEditor.edit && session.hasRequests ? "interaction-composer-compact" : undefined
+      }
+      shellClassName="@container/composer"
+      workspacePath={project.root}
+      referenceScope={
+        queueEditor.edit ? `${queueEditor.edit.id}:${queueEditor.edit.phase}` : "draft"
+      }
+      enableWorkspaceFileDrop={!!project.root && !editorDisabled}
+      enableExternalFileDrop={!editorDisabled}
+      validateWorkspaceFile={workspaceFiles?.validate}
+      resolveWorkspaceDirectory={workspaceFiles?.directory}
+      onFileDrop={draft.addFiles}
+      onWorkspaceReferencePendingChange={draft.setWorkspaceReferencePending}
+      taskId={thread.id}
+      initialValue={session.outgoing ? "" : draft.text}
+      inputApiRef={api}
+      inputTestId={inputTestId}
+      submitTestId={submitTestId}
+      hasDraftContent={
+        !session.outgoing &&
+        (!!draft.files.length ||
+          !!draft.comments.length ||
+          !!session.skills.selected.length ||
+          !!draft.references.length ||
+          !!queueEditor.edit?.attachments.length)
+      }
+      placeholder={
+        session.archived
+          ? t("chat.composer.archivedPlaceholder")
+          : creatingGoal
+            ? t("chat.composer.goalPlaceholder")
+            : session.planActive
+              ? t("chat.composer.planPlaceholder")
+              : session.hasRequests
+                ? t(
+                    running && prefs.followUp === "steer"
+                      ? "chat.composer.runningSteerPlaceholder"
+                      : "chat.composer.approvalPlaceholder",
+                  )
+                : running
+                  ? t(
+                      prefs.followUp === "steer"
+                        ? "chat.composer.runningSteerPlaceholder"
+                        : "chat.composer.runningPlaceholder",
+                    )
+                  : t("chat.composer.placeholder")
+      }
+      disabled={session.draftDisabled}
+      submitPending={session.configuring}
+      submitDisabled={
+        draft.workspaceReferencePending ||
+        session.controlsDisabled ||
+        session.sendingMessage ||
+        session.awaitingProjection ||
+        (session.desktopUnsupported && !queueEditor.edit && !creatingGoal) ||
+        (session.readOnly && creatingGoal) ||
+        (session.taskManagement && !!running) ||
+        draft.annotationEditing ||
+        draft.invalidAnnotation ||
+        (queueEditor.edit
+          ? queueEditor.saveDisabled ||
+            (!input.text.trim() && !input.files.length && !queueEditor.edit.attachments.length)
+          : creatingGoal
+            ? !input.text.trim() || !!running
+            : !canContinue && session.emptyDraft)
+      }
+      submitDisabledReason={
+        session.desktopUnsupported && !queueEditor.edit && !creatingGoal
+          ? t("backend.updateRequired")
+          : session.compacting
+            ? t("chat.composer.compactingBlocksSend")
+            : draft.invalidAnnotation
+              ? t("chat.composer.annotationEmptyBlocksSend")
+              : draft.annotationEditing
+                ? t("chat.composer.annotationEditingBlocksSend")
+                : undefined
+      }
+      submitting={session.busy && !session.configuring}
+      submitLabel={session.inspection.submitLabel(!!queueEditor.edit, creatingGoal, canContinue)}
+      enterSubmits={prefs.sendShortcut === "enter"}
+      enableMentionPanel={false}
+      workspaceFiles={workspaceFiles}
+      {...catalogs}
+      onChange={(value) => {
+        if (!session.outgoing) draft.onTextChange(value);
+      }}
+      allowSubmitWhenEmpty={canContinue || !!draft.references.length}
+      onSubmit={(value) => {
+        if (canContinue) void continueExecution();
+        else void submit(value);
+        return false;
+      }}
+      onModifiedSubmit={
+        prefs.sendShortcut === "enter"
+          ? (value) => {
+              if (canContinue) void continueExecution();
+              else void submit(value, !!running);
+              return false;
+            }
+          : undefined
+      }
+      onPaste={(event) => !editorDisabled && composerPaste(event, draft.addFiles)}
+      topContent={<ComposerDraftContent context={context} session={session} />}
+      promptHistory={composerPromptHistory(thread.turns ?? [])}
+      leadingActions={composerLeadingActions({ project, session, recovery, configure })}
+      onCancel={
+        queueEditor.edit
+          ? () => {
+              if (!executionBlocked) void queueEditor.cancel();
+            }
+          : running
+            ? session.stop
+            : undefined
+      }
+      submitControl={composerSubmitControl(context, session, submit, continueExecution)}
+    />
+  );
+}

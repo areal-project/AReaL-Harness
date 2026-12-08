@@ -1,0 +1,323 @@
+import { useReadOnly, useConversationSubmitReadOnly } from "../PlatformReadContext.js";
+import { uploadComposerFiles } from "../ComposerUploads.js";
+import { pendingMessageProjected, usePendingMessage } from "../pendingMessage.js";
+import { parseMentionMarkdown } from "../mentions/mentionMarkdown.js";
+import { runningCompaction } from "../conversationEvents.js";
+import { stopConversationTurn, releaseSettledStops } from "../conversationStop.js";
+import { safeReadString } from "../resilience/safeStorage.js";
+import { composerPending } from "../composerPending.js";
+import { useI18n } from "../i18n/IntlProvider.js";
+import { presentError, type PresentedError } from "../errors/errorCopy.js";
+import { wasReported } from "../errors/reported.js";
+import { useToolInspection } from "../UnknownToolInspection.js";
+import { useComposerPrediction } from "../useComposerPrediction.js";
+import { isOrdinaryConversation, interruptedConversationTurn } from "../ordinaryConversation.js";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useApplicationPreferences } from "../settings/applicationPreferences.js";
+import { canExecutePlan, permissionMode, planModeOptions } from "../permissions.js";
+import { useComposerQueueEdit } from "../useComposerQueueEdit.js";
+import { useComposerConfiguration } from "../useComposerConfiguration.js";
+import { useComposerPlugins } from "../ComposerPlugins.js";
+import { useComposerSkills } from "../ComposerSkills.js";
+import type { Data } from "../services.js";
+import { isProjectHibernated } from "../state/userStates.js";
+import { useSilentHibernatePrewarm } from "../state/useSilentHibernatePrewarm.js";
+import { recoveryMessage, type RecoveryFailure } from "../recoveryPresentation.js";
+import { attachmentDrafts, sending } from "../composerDraftAttachments.js";
+import type { ComposerContext } from "./types.js";
+import { useComposerDraft, useComposerDraftRestoration } from "./useComposerDraft.js";
+import { markSending, subscribeSending } from "./sending.js";
+
+export function useComposerSession({
+  project,
+  thread,
+  action,
+  readAction,
+  executionBlocked,
+}: ComposerContext) {
+  const readOnly = useReadOnly();
+  const conversationSubmitReadOnly = useConversationSubmitReadOnly();
+  const { t } = useI18n();
+  const prefs = useApplicationPreferences();
+  const key = `areal-gui:draft:${project.id}:${thread.id}`;
+  const activeKeyRef = useRef(key);
+  activeKeyRef.current = key;
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
+  const busy = useSyncExternalStore(subscribeSending, () => sending.has(key));
+  const configuration = useComposerConfiguration(project, thread.id, busy);
+  const { configuring, pending } = composerPending(
+    project.pending,
+    thread.id,
+    configuration.requestId ?? null,
+  );
+  const pendingMessage = usePendingMessage(key);
+  // 不依赖对话列表是否挂载：投影出现新用户消息即解锁，否则会一直禁止发送。
+  const awaitingProjection =
+    pendingMessage?.accepted === true && !pendingMessageProjected(thread.turns, pendingMessage);
+  const outgoing = busy ? pendingMessage : undefined;
+  // 常规消息发送只阻断提交防重入，不把编辑区、权限与模型按钮整块置灰，避免每次发送短暂闪烁。
+  const sendingMessage = busy && !configuring;
+  const draft = useComposerDraft(key, project, thread, sendingMessage, outgoing, t);
+  const { api, input } = draft;
+  const [storedUnknown, setUnknown] = useState<string | null>(() =>
+    safeReadString(`${key}:pending`),
+  );
+  const unknown = storedUnknown ?? configuration.unknownId ?? null;
+  const [compactingLocally, setCompactingLocally] = useState(false);
+  const compactingRef = useRef(false);
+  const compactionAttemptRef = useRef(0);
+  const [compactionNotice, setCompactionNotice] = useState<{
+    message: string;
+    attempt: number;
+  } | null>(null);
+  const [deliveryNotice, setDeliveryNotice] = useState<Pick<
+    PresentedError,
+    "message" | "detail"
+  > | null>(null);
+  // 已有专门说明的失败（待确认、需要设置等）用 recoveryMessage，原始文字只进详情。
+  const showDeliveryNotice = (cause: unknown) => {
+    if (wasReported(cause)) return;
+    setDeliveryNotice({
+      message: recoveryMessage(cause as RecoveryFailure, "operation", t),
+      detail: presentError(t, cause).detail,
+    });
+  };
+  const inspection = useToolInspection(project, thread, action, () => api.current?.focus());
+  const running = thread.turns?.find((t: Data) => t.status === "inProgress");
+  const compacting =
+    compactingLocally || (thread.turns ?? []).some((item: Data) => runningCompaction(item));
+  useEffect(() => {
+    releaseSettledStops(project.id, thread);
+  }, [project.id, thread]);
+  const archived = thread.desktop?.archived;
+  const questions = (project.state?.interactions?.[thread.id]?.data ?? []).filter(
+    (item: Data) => item.status === "pending" && item.kind !== "approval" && !archived,
+  );
+  const approvals = (project.state?.interactions?.[thread.id]?.data ?? []).filter(
+    (item: Data) => item.status === "pending" && item.kind === "approval" && !archived,
+  );
+  const [requestIndex, setRequestIndex] = useState(0);
+  const pendingRequests = [
+    ...approvals.map((item: Data) => ({ kind: "approval" as const, item })),
+    ...questions.map((item: Data) => ({ kind: "question" as const, item })),
+  ];
+  const safeRequestIndex =
+    pendingRequests.length > 0 ? Math.min(requestIndex, pendingRequests.length - 1) : 0;
+  const activePendingRequest = pendingRequests[safeRequestIndex];
+  const hadQuestion = useRef(false);
+  useEffect(() => {
+    if (hadQuestion.current && !questions.length) api.current?.focus();
+    hadQuestion.current = questions.length > 0;
+  }, [questions.length]);
+  const hibernated = isProjectHibernated(project);
+  const silentWarming = useSilentHibernatePrewarm({
+    project,
+    threadId: thread.id,
+    text: draft.text,
+    action: readAction,
+    enabled: !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud,
+  });
+  const connectionUnavailable =
+    (!project.state?.connected &&
+      !hibernated &&
+      !silentWarming &&
+      !("persistedHistory" in thread && thread.persistedHistory === true)) ||
+    !!project.observationErrors?.[thread.id];
+  const baseDisabled = archived || !!draft.reviewDraft.error;
+  const queueEditor = useComposerQueueEdit({
+    project,
+    threadId: thread.id,
+    draftKey: key,
+    action,
+    readAction,
+    api,
+    draftFiles: attachmentDrafts,
+    setText: draft.setText,
+    setFiles: draft.setFiles,
+    setGoalMode: draft.setGoalMode,
+    annotationBlocked: draft.annotationEditing || draft.invalidAnnotation,
+    inFlight: busy,
+    configuring,
+    setInFlight: (active) => markSending(key, active),
+    uploadFiles: (selected) =>
+      uploadComposerFiles(action, project.id, thread.id, selected, undefined, draft.uploadOwner),
+  });
+  // 配置写入仍占用提交锁，但不把草稿编辑和模型浮层切成消息发送态。
+  const draftDisabled = baseDisabled || (queueEditor.busy && !configuring) || queueEditor.locked;
+  const editorDisabled = draftDisabled || connectionUnavailable || pending || !!unknown;
+  const localExecutionBlocked =
+    (thread.executionLocalReady ?? project.localExecutionReady) === false &&
+    !hibernated &&
+    !silentWarming;
+  // 配置写入只阻断提交与重复配置，不把权限/发送/继续按钮整排置灰闪烁。
+  const controlsDisabled =
+    editorDisabled || executionBlocked || localExecutionBlocked || compacting;
+  const disabled = controlsDisabled || configuring;
+  const compatibilityDescription = useId();
+  const desktopUnsupported =
+    conversationSubmitReadOnly ||
+    (!readOnly && project.desktopCapabilities?.currentCommands === false);
+  const stop = () => {
+    if (executionBlocked) return;
+    if (running)
+      void stopConversationTurn(action, project, thread).catch((cause: unknown) => {
+        if (!wasReported(cause)) setDeliveryNotice(presentError(t, cause));
+      });
+  };
+  const saveQueueEdit = async () => {
+    if (disabled || draft.workspaceReferencePending || sending.has(key)) return;
+    await queueEditor.save();
+  };
+  const config = project.configurations?.[thread.id];
+  const skills = useComposerSkills({
+    project,
+    threadId: thread.id,
+    draftKey: key,
+    action: readAction,
+    disabled: editorDisabled,
+  });
+  const pluginContext = {
+    kind: "mainThread" as const,
+    projectId: project.id,
+    threadId: thread.id,
+    coreInstanceId: project.core?.instanceId,
+    connectionGeneration: project.core?.connectionGeneration,
+    configurationRevision: config?.revision,
+  };
+  const plugins = useComposerPlugins({
+    project,
+    context: pluginContext,
+    draftKey: key,
+    text: input.text,
+    action: readAction,
+  });
+  const taskManagement =
+    config?.options?.appendInstructions?.startsWith("AREAL_TASK_DRAFT_V1\n") === true;
+  const ordinary = isOrdinaryConversation(thread, config);
+  const sideContextCount =
+    draft.comments.length +
+    skills.selected.length +
+    draft.references.length +
+    parseMentionMarkdown(input.text).filter(
+      (part) => part.type !== "text" && part.type !== "command",
+    ).length;
+  const interrupted =
+    ordinary && project.core?.features?.ordinaryTurnSubmit === true
+      ? interruptedConversationTurn(thread)
+      : undefined;
+  const emptyDraft =
+    !input.text.trim() &&
+    !input.files.length &&
+    !draft.comments.length &&
+    !skills.selected.length &&
+    !draft.references.length;
+  const nextPrompt = useComposerPrediction({
+    project,
+    thread,
+    action,
+    enabled: prefs.nextPromptSuggestions,
+    eligible:
+      (ordinary || thread.conversation?.policy?.kind === "sideExecutableV2") &&
+      !controlsDisabled &&
+      !running &&
+      !questions.length &&
+      !approvals.length &&
+      !draft.creatingGoal &&
+      !queueEditor.edit,
+  });
+  const predictionVisible =
+    !input.files.length &&
+    !draft.comments.length &&
+    !skills.selected.length &&
+    !draft.references.length &&
+    !draft.annotationEditing;
+  const canContinue =
+    !readOnly && !!interrupted && emptyDraft && !draft.creatingGoal && !queueEditor.edit;
+  const planActive = permissionMode(config ?? {}) === "plan";
+  const executionPermission = planActive
+    ? permissionMode({
+        ...config,
+        readOnly: false,
+        options: planModeOptions(false, config?.options),
+      })
+    : permissionMode(config ?? {});
+  const planReady = canExecutePlan(config ?? {}, thread, project.state?.queues?.[thread.id]);
+  const clear = () =>
+    draft.clear(() => {
+      skills.clear();
+      plugins.clear();
+    });
+  useEffect(() => {
+    draft.setGoalError("");
+    setCompactingLocally(false);
+    compactingRef.current = false;
+    setCompactionNotice(null);
+  }, [key]);
+  useEffect(() => {
+    // 提交身份统一走持久存储 safeStorage，不受侧聊临时草稿内存存储影响。
+    setUnknown(safeReadString(`${key}:pending`));
+  }, [key, sendingMessage]);
+  useComposerDraftRestoration(key, sendingMessage, draft);
+  return {
+    draft,
+    key,
+    t,
+    readOnly,
+    prefs,
+    activeKeyRef,
+    threadRef,
+    busy,
+    configuration,
+    configuring,
+    pending,
+    awaitingProjection,
+    outgoing,
+    sendingMessage,
+    unknown,
+    setUnknown,
+    setCompactingLocally,
+    compactingRef,
+    compactionAttemptRef,
+    compactionNotice,
+    setCompactionNotice,
+    deliveryNotice,
+    setDeliveryNotice,
+    showDeliveryNotice,
+    inspection,
+    running,
+    compacting,
+    archived,
+    hasRequests: Boolean(questions.length || approvals.length),
+    pendingRequests,
+    safeRequestIndex,
+    setRequestIndex,
+    activePendingRequest,
+    queueEditor,
+    draftDisabled,
+    editorDisabled,
+    controlsDisabled,
+    disabled,
+    compatibilityDescription,
+    desktopUnsupported,
+    stop,
+    saveQueueEdit,
+    config,
+    skills,
+    plugins,
+    pluginContext,
+    taskManagement,
+    ordinary,
+    sideContextCount,
+    interrupted,
+    emptyDraft,
+    nextPrompt,
+    predictionVisible,
+    canContinue,
+    planActive,
+    executionPermission,
+    planReady,
+    clear,
+  };
+}
+export type ComposerSession = ReturnType<typeof useComposerSession>;

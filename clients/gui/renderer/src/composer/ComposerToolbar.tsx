@@ -1,0 +1,208 @@
+import { ComposerActionButton } from "@areal/ui/compositions";
+import { setApplicationPreferences } from "../settings/applicationPreferences.js";
+import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
+import { permissionOptions, planModeOptions } from "../permissions.js";
+import { ComposerGoalMode, ComposerPlanMode } from "../ComposerPlanMode.js";
+import { ControlHintTooltip } from "../ControlHintTooltip.js";
+import { Button } from "../components/ui/button.js";
+import { SendMessageIcon, StopIcon, ContinueExecutionIcon } from "../interfaceIcons.js";
+import type { Data } from "../services.js";
+import { sending } from "../composerDraftAttachments.js";
+import type { ComposerContext, ComposerActions } from "./types.js";
+import type { ComposerSession } from "./useComposerSession.js";
+import type { ComposerRecovery } from "./useComposerRecovery.js";
+
+export function composerLeadingActions({
+  session,
+  recovery,
+  configure,
+  project,
+}: {
+  session: ComposerSession;
+  recovery: ComposerRecovery;
+  configure: (values: Data) => Promise<void>;
+  project: Data;
+}) {
+  const { key, config, queueEditor, running, t, draft } = session;
+  const { reconciling, reconcileUnknown } = recovery;
+  return (
+    <>
+      {session.unknown && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={!project.state?.connected || reconciling}
+          onClick={() => void reconcileUnknown(true)}
+        >
+          {t(reconciling ? "recovery.checkingOriginal" : "recovery.checkOriginal")}
+        </Button>
+      )}
+      {!session.readOnly && (
+        <ComposerPermissionMenu
+          value={session.executionPermission}
+          configuration={config}
+          permissionsSupported={project.core?.features?.permissionPresets === true}
+          fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
+          disabled={session.controlsDisabled || !!queueEditor.edit || !!running || !config}
+          pending={session.configuring}
+          lockedReadOnly={session.taskManagement || session.executionPermission === "readOnly"}
+          onClose={() => draft.api.current?.focus()}
+          onChange={(mode) => {
+            if (
+              session.readOnly ||
+              queueEditor.edit ||
+              session.disabled ||
+              running ||
+              sending.has(key) ||
+              !config
+            )
+              return;
+            setApplicationPreferences({ defaultPermissionPreset: mode });
+            void configure({
+              options: planModeOptions(
+                session.planActive,
+                permissionOptions(mode, config?.options),
+              ),
+            });
+          }}
+        />
+      )}
+      {session.planActive && (
+        <ComposerPlanMode
+          disabled={
+            session.readOnly ||
+            session.controlsDisabled ||
+            !!queueEditor.edit ||
+            !!running ||
+            config?.profile?.readOnly === true
+          }
+          pending={session.configuring}
+          onExit={() => {
+            void configure({
+              options: planModeOptions(false, config?.options),
+            });
+          }}
+        />
+      )}
+      {draft.creatingGoal && (
+        <ComposerGoalMode
+          disabled={session.controlsDisabled || !!queueEditor.edit}
+          onExit={() => draft.changeGoalMode(false)}
+        />
+      )}
+    </>
+  );
+}
+export function composerSubmitControl(
+  context: ComposerContext,
+  session: ComposerSession,
+  submit: ComposerActions["submit"],
+  continueExecution: ComposerActions["continueExecution"],
+) {
+  const { executionBlocked, submitTestId = "chat-send-button" } = context;
+  const { queueEditor, ordinary, running, desktopUnsupported, t, draft } = session;
+  return queueEditor.edit ? (
+    <Button
+      type="button"
+      size="icon"
+      aria-label="保存排队消息"
+      data-testid={submitTestId}
+      disabled={
+        draft.workspaceReferencePending ||
+        session.controlsDisabled ||
+        queueEditor.saveDisabled ||
+        (!draft.input.text.trim() &&
+          !draft.input.files.length &&
+          !queueEditor.edit.attachments.length)
+      }
+      aria-disabled={session.configuring || undefined}
+      onClick={() => void session.saveQueueEdit()}
+    >
+      <SendMessageIcon className="size-5" />
+    </Button>
+  ) : running && session.emptyDraft ? (
+    <ControlHintTooltip title={ordinary ? "暂停执行" : "停止"} shortcut="Esc">
+      <ComposerActionButton
+        type="button"
+        variant="secondary"
+        size="icon"
+        mode="stop"
+        emphasis={session.activePendingRequest ? "secondary" : "primary"}
+        aria-label={ordinary ? "暂停执行" : "停止"}
+        disabled={executionBlocked}
+        onClick={() => {
+          session.stop();
+          draft.api.current?.focus();
+        }}
+      >
+        <StopIcon className="size-4" />
+      </ComposerActionButton>
+    </ControlHintTooltip>
+  ) : running ? (
+    <div className="flex items-center gap-[calc(var(--spacing-inline)/2)]">
+      <ControlHintTooltip title={ordinary ? "暂停执行" : "停止"} shortcut="Esc">
+        <ComposerActionButton
+          type="button"
+          variant="secondary"
+          size="icon"
+          mode="stop"
+          emphasis="secondary"
+          aria-label={ordinary ? "暂停执行" : "停止"}
+          disabled={executionBlocked}
+          onClick={() => {
+            session.stop();
+            draft.api.current?.focus();
+          }}
+        >
+          <StopIcon className="size-4" />
+        </ComposerActionButton>
+      </ControlHintTooltip>
+      <ControlHintTooltip
+        title={desktopUnsupported ? t("backend.updateRequired") : "发送"}
+        shortcut={session.prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}
+      >
+        <ComposerActionButton
+          type="button"
+          size="icon"
+          aria-label="发送"
+          data-testid={submitTestId}
+          aria-describedby={desktopUnsupported ? session.compatibilityDescription : undefined}
+          disabled={
+            session.controlsDisabled ||
+            session.sendingMessage ||
+            session.awaitingProjection ||
+            desktopUnsupported ||
+            session.taskManagement ||
+            (session.readOnly && draft.creatingGoal) ||
+            session.emptyDraft
+          }
+          aria-disabled={session.configuring || undefined}
+          onClick={(event) =>
+            void submit(
+              draft.api.current?.getMarkdown() ?? draft.text,
+              event.metaKey || event.ctrlKey,
+            )
+          }
+        >
+          <SendMessageIcon className="size-5" />
+        </ComposerActionButton>
+      </ControlHintTooltip>
+    </div>
+  ) : session.canContinue ? (
+    <ControlHintTooltip title={desktopUnsupported ? t("backend.updateRequired") : "继续执行"}>
+      <ComposerActionButton
+        type="button"
+        size="icon"
+        aria-label="继续执行"
+        data-testid="chat-continue-button"
+        aria-describedby={desktopUnsupported ? session.compatibilityDescription : undefined}
+        disabled={session.controlsDisabled || desktopUnsupported}
+        aria-disabled={session.configuring || undefined}
+        onClick={() => void continueExecution()}
+      >
+        <ContinueExecutionIcon className="size-5" />
+      </ComposerActionButton>
+    </ControlHintTooltip>
+  ) : undefined;
+}
