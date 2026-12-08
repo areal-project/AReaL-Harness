@@ -57,4 +57,7 @@ export type TurnLocation = {
   forkPreTurnCompaction: boolean;
   inspectTurn: string;
   turnStartIncomplete: boolean;
+  turnIndex?: number;
+  totalTurns?: number;
+  anchorTurnIndex?: number;
 };

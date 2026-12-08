@@ -4366,6 +4366,8 @@ button[aria-label="停止"] {
 .turn-file-summary-heading {
   display: flex;
   flex-direction: column;
+  justify-content: center;
+  min-height: calc(var(--spacing-inline) * 5 + var(--spacing-inline) / 4);
   gap: calc(var(--spacing-inline) / 2);
   min-width: 0;
 }
@@ -4385,9 +4387,11 @@ button[aria-label="停止"] {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.turn-file-summary-files > button {
+.turn-file-summary-files > button,
+.turn-file-summary-files > .turn-file-summary-title {
   display: flex;
   flex: 0 0 auto;
+  align-items: center;
   justify-content: flex-start;
   width: 100%;
   min-height: var(--spacing-control-lg);

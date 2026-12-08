@@ -124,3 +124,79 @@ test("scrolling down past the bottom stays pinned to the tail and never jumps ba
     `expected tail after scrolling down past bottom, got ${tailAfterReturn}px`,
   );
 });
+
+test("opening a multi-turn session does not suffer post-paint content-visibility jump on near-tail turns", async (t) => {
+  const fixture = await createReadingFixture();
+  t.after(() => fixture.close());
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.AREAL_GUI_TEST_BROWSER
+      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
+      : { channel: "chrome" }),
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  await page.addInitScript(() => {
+    window.__turnShifts = [];
+    window.__scrollHeights = [];
+    try {
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          for (const source of entry.sources ?? []) {
+            const node = source.node;
+            if (node instanceof Element && node.closest(".messages")) {
+              const dy = Math.abs((source.currentRect?.y ?? 0) - (source.previousRect?.y ?? 0));
+              if (dy > 1) {
+                window.__turnShifts.push({
+                  dy: Math.round(dy),
+                  value: Number(entry.value.toFixed(4)),
+                  tag: node.tagName.toLowerCase(),
+                  turnId: node.getAttribute("data-turn-id") ?? null,
+                });
+              }
+            }
+          }
+        }
+      }).observe({ type: "layout-shift", buffered: true });
+    } catch {}
+    const sample = () => {
+      const reader = document.querySelector(".messages");
+      const base = reader?.querySelector('section[data-turn-id="old-base"]');
+      if (reader && base) {
+        const h = Math.round(base.getBoundingClientRect().height);
+        const prev = window.__scrollHeights.at(-1);
+        if (
+          !prev ||
+          prev.baseHeight !== h ||
+          prev.scrollHeight !== Math.round(reader.scrollHeight)
+        ) {
+          window.__scrollHeights.push({
+            baseHeight: h,
+            scrollHeight: Math.round(reader.scrollHeight),
+            scrollTop: Math.round(reader.scrollTop),
+          });
+        }
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await page.goto(fixture.url);
+  await page.getByText("Live output.", { exact: true }).waitFor();
+  await page.waitForTimeout(400);
+  const { shifts, heights } = await page.evaluate(() => ({
+    shifts: window.__turnShifts,
+    heights: window.__scrollHeights,
+  }));
+  // 首帧挂载紧邻尾部的历史 Turn 时，不得先以 240px 占位再在次帧展开跳动。
+  assert.deepEqual(
+    shifts,
+    [],
+    `unexpected post-paint layout shift inside .messages: ${JSON.stringify({ shifts, heights })}`,
+  );
+  assert.ok(heights.length > 0, "expected to observe near-tail historical turn height");
+  assert.ok(
+    heights[0].baseHeight > 400,
+    `near-tail historical turn painted at collapsed intrinsic placeholder height: ${JSON.stringify(heights)}`,
+  );
+});

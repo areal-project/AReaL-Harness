@@ -121,7 +121,16 @@ const ProgressEntryChunk = memo(
 
 export function renderTranscriptTurn(
   context: TurnContext,
-  { turn, isInherited, forkPreTurnCompaction, inspectTurn, turnStartIncomplete }: TurnLocation,
+  {
+    turn,
+    isInherited,
+    forkPreTurnCompaction,
+    inspectTurn,
+    turnStartIncomplete,
+    turnIndex,
+    totalTurns,
+    anchorTurnIndex,
+  }: TurnLocation,
 ) {
   const {
     t,
@@ -318,7 +327,11 @@ export function renderTranscriptTurn(
       data-turn-id={turn.id}
       data-turn-status={turn.status}
       data-latest-turn={turn.id === latestTurnId}
-      className={settledTurnClassName(turn, latestTurnId, !!pendingInput)}
+      className={settledTurnClassName(turn, latestTurnId, !!pendingInput, {
+        turnIndex,
+        totalTurns,
+        anchorTurnIndex,
+      })}
     >
       {stopAccepted && (
         <TimelineNotice role="status">

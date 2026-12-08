@@ -5,7 +5,7 @@ import { ModelChanges } from "./ConversationTimeline.js";
 import { changeReadingIntent } from "./conversationReading.js";
 import { DelayedVisible } from "@areal/ui";
 import { PendingMessageView } from "./UserMessageBody.js";
-import { hydrateReadingViews } from "./readingViews.js";
+import { hydrateReadingViews, readingViews } from "./readingViews.js";
 import { pendingMessageProjected, setPendingMessage, usePendingMessage } from "./pendingMessage.js";
 import type { ConversationSelectionReference } from "./conversationSelectionReference.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -35,6 +35,7 @@ import { useReadingPosition } from "./messages/useReadingPosition.js";
 import { useReadingLayout } from "./messages/useReadingLayout.js";
 import { useOlderHistory } from "./messages/useOlderHistory.js";
 import { renderTranscriptTurn } from "./messages/renderTranscriptTurn.js";
+import { ANCHOR_EAGER_RADIUS, TAIL_EAGER_TURNS } from "./turnVisibility.js";
 import type { TurnContext } from "./messages/turnContext.js";
 import { useReplyContent } from "./messages/useReplyContent.js";
 
@@ -401,39 +402,56 @@ export function Messages({
               {t("chat.archived.readonlyNotice")}
             </p>
           )}
-          {(thread.turns ?? []).map((turn: Data, turnIndex: number) => {
-            const isInherited = inheritedIds.has(turn.id);
-            const forkPreTurnCompaction =
-              isInherited &&
-              turnIndex === inherited.turns.length - 1 &&
-              hasForkPreTurnCompaction(localThread);
-            const firstLocalTurnId = Array.isArray(localThread.turns)
-              ? localThread.turns[0]?.id
-              : undefined;
-            const turnStartIncomplete =
-              !isInherited &&
-              localThread.displayHistory?.complete === false &&
-              turn.id === firstLocalTurnId;
-            const earlierIssue = earlierIssues[turnIndex];
-            const currentIssue = prefixIssue[turnIndex];
-            const inspectTurn = earlierIssue || (turn.status === "inProgress" ? "" : currentIssue);
-            return (
-              <MemoTurn
-                key={JSON.stringify([owner, turn.id])}
-                turn={turn}
-                stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, forkError?.turnId === turn.id && forkError?.message])}`} // raw-error-ok: 渲染缓存键
-                render={() =>
-                  renderTranscriptTurn(turnContext, {
-                    turn,
-                    inspectTurn,
-                    isInherited,
-                    forkPreTurnCompaction,
-                    turnStartIncomplete,
-                  })
-                }
-              />
-            );
-          })}
+          {(() => {
+            const turns = dataItems(thread.turns);
+            const rememberedView = readingViews.get(owner);
+            const anchorTurnId =
+              rememberedView?.following === false ? rememberedView.anchor?.turnId : undefined;
+            const anchorTurnIndex = anchorTurnId
+              ? turns.findIndex((item: Data) => item.id === anchorTurnId)
+              : -1;
+            return turns.map((turn: Data, turnIndex: number) => {
+              const isInherited = inheritedIds.has(turn.id);
+              const forkPreTurnCompaction =
+                isInherited &&
+                turnIndex === inherited.turns.length - 1 &&
+                hasForkPreTurnCompaction(localThread);
+              const firstLocalTurnId = Array.isArray(localThread.turns)
+                ? localThread.turns[0]?.id
+                : undefined;
+              const turnStartIncomplete =
+                !isInherited &&
+                localThread.displayHistory?.complete === false &&
+                turn.id === firstLocalTurnId;
+              const earlierIssue = earlierIssues[turnIndex];
+              const currentIssue = prefixIssue[turnIndex];
+              const inspectTurn =
+                earlierIssue || (turn.status === "inProgress" ? "" : currentIssue);
+              const eagerVisibility =
+                turnIndex >= turns.length - TAIL_EAGER_TURNS ||
+                (anchorTurnIndex >= 0 &&
+                  Math.abs(turnIndex - anchorTurnIndex) <= ANCHOR_EAGER_RADIUS);
+              return (
+                <MemoTurn
+                  key={JSON.stringify([owner, turn.id])}
+                  turn={turn}
+                  stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, forkError?.turnId === turn.id && forkError?.message])}`} // raw-error-ok: 渲染缓存键
+                  render={() =>
+                    renderTranscriptTurn(turnContext, {
+                      turn,
+                      inspectTurn,
+                      isInherited,
+                      forkPreTurnCompaction,
+                      turnStartIncomplete,
+                      turnIndex,
+                      totalTurns: turns.length,
+                      anchorTurnIndex,
+                    })
+                  }
+                />
+              );
+            });
+          })()}
           {outgoingVisible && (
             <PendingMessageView
               message={outgoing}

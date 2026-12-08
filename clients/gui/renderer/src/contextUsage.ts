@@ -19,19 +19,38 @@ export const contextLabels: Record<ContextPartKind, string> = {
   toolResults: "工具返回内容",
   other: "其他",
 };
+const CONTEXT_USAGE_CACHE_LIMIT = 64;
+// 按完整 scopeKey 缓存已确认的上下文读数：切走会话再切回时（Composer/ContextMeter 重挂）
+// 首帧直接复用同代际同配置读数，避免圆环先闪回 0 再重绘；同时后台仍静默校验更新。
+const contextUsageCache = new Map<string, ContextUsageResponse>();
+
+function readCachedContextUsage(scopeKey: string): ContextUsageResponse | null {
+  const cached = contextUsageCache.get(scopeKey);
+  if (!cached) return null;
+  contextUsageCache.delete(scopeKey);
+  contextUsageCache.set(scopeKey, cached);
+  return cached;
+}
+
+function writeCachedContextUsage(scopeKey: string, value: ContextUsageResponse) {
+  contextUsageCache.delete(scopeKey);
+  contextUsageCache.set(scopeKey, value);
+  if (contextUsageCache.size > CONTEXT_USAGE_CACHE_LIMIT) {
+    const oldest = contextUsageCache.keys().next().value;
+    if (oldest !== undefined) contextUsageCache.delete(oldest);
+  }
+}
+
+export function resetContextUsageCache() {
+  contextUsageCache.clear();
+}
+
 export function useContextUsage(
   project: Data,
   thread: Data | undefined,
   action: Action,
   enabled = true,
 ) {
-  const [result, setResult] = useState<ContextUsageResponse | null>(null),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const acceptedScope = useRef<string | null>(null);
-  const scopeGeneration = useRef(0),
-    inFlight = useRef<{ generation: number; scope: string } | null>(null),
-    pendingRefresh = useRef(false);
   const last = thread?.turns?.at(-1),
     config = project.configurations?.[thread?.id ?? ""] ?? thread?.desktop?.configuration;
   const active = last?.status === "inProgress";
@@ -63,6 +82,14 @@ export function useContextUsage(
     config?.resolvedParameters,
     modelCapacity,
   ]);
+  const initialCached = readCachedContextUsage(scopeKey);
+  const [result, setResult] = useState<ContextUsageResponse | null>(initialCached),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  const acceptedScope = useRef<string | null>(initialCached ? scopeKey : null);
+  const scopeGeneration = useRef(0),
+    inFlight = useRef<{ generation: number; scope: string } | null>(null),
+    pendingRefresh = useRef(false);
   const refreshKey = JSON.stringify([
     thread?.updatedAt,
     last?.id,
@@ -136,7 +163,9 @@ export function useContextUsage(
           previous?.contextUsage.kind === "ready" &&
           value.contextUsage.kind === "unavailable" &&
           value.contextUsage.reason === "awaitingRequest";
-        return keepReady ? { ...value, contextUsage: previous.contextUsage } : value;
+        const next = keepReady ? { ...value, contextUsage: previous.contextUsage } : value;
+        writeCachedContextUsage(requestedScope, next);
+        return next;
       });
     } catch (cause) {
       if (generation === scopeGeneration.current && requestedScope === latest.current.scopeKey)
@@ -160,9 +189,10 @@ export function useContextUsage(
     scopeGeneration.current++;
     inFlight.current = null;
     pendingRefresh.current = false;
-    acceptedScope.current = null;
+    const cached = readCachedContextUsage(scopeKey);
+    acceptedScope.current = cached ? scopeKey : null;
     setBusy(false);
-    setResult(null);
+    setResult(cached);
     setError("");
     return () => {
       scopeGeneration.current++;

@@ -89,7 +89,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-import { useContextUsage } from "./contextUsage.js";
+import { resetContextUsageCache, useContextUsage } from "./contextUsage.js";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -294,6 +294,7 @@ function mountHook(initial: { project: Data; thread?: Data; action: Action; enab
 describe("useContextUsage stability during active turns", () => {
   beforeEach(() => {
     hookRuntime.reset();
+    resetContextUsageCache();
     vi.useFakeTimers();
     vi.stubGlobal("window", {
       setInterval: globalThis.setInterval.bind(globalThis),
@@ -560,6 +561,47 @@ describe("useContextUsage stability during active turns", () => {
     expect(harness.current().result?.contextUsage).toMatchObject({
       kind: "ready",
       estimate: { tokens: 32_000 },
+    });
+  });
+
+  it("reuses exact-scope reading across remount when switching back to a visited session", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const project = makeProject({ id: "proj-cache", revision: 7, modelId: "qwen38" });
+    const thread = makeThread({ id: "t-cache", status: "completed" });
+    const first = mountHook({ project, thread, action });
+    queue[0].resolve(
+      makeReadyResponse(65_550, { threadId: "t-cache", revision: 7, model: "qwen38" }),
+    );
+    await flushMicrotasks();
+    expect(first.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 65_550 },
+    });
+
+    // 模拟切走会话再切回：Composer / ContextMeter 按 key 卸载重挂。
+    hookRuntime.reset();
+    const second = mountHook({ project, thread, action });
+    // 首帧必须立即可用缓存读数（圆环不先闪回 0 再重绘），同时后台仍发起一次静默校验。
+    expect(second.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 65_550 },
+    });
+    expect(second.current().busy).toBe(false);
+    expect(queue).toHaveLength(2);
+
+    queue[1].resolve(
+      makeReadyResponse(70_000, { threadId: "t-cache", revision: 7, model: "qwen38" }),
+    );
+    await flushMicrotasks();
+    expect(second.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 70_000 },
     });
   });
 });
