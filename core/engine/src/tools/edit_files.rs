@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 
 const MAX_FILES: usize = 16;
 
-pub(super) fn definition() -> areal_protocol::ToolDefinition {
-    let definitions = definitions_with_policy(&ToolPolicy::default());
+pub(super) const ENTRY_GUIDANCE: &str = r#"For an edit use {"files":[{"path":"...","patches":[{"oldText":"...","newText":"..."}]}]}. For a new file use {"files":[{"path":"...","text":"..."}]}."#;
+
+pub(super) fn definition(definitions: &[Value]) -> areal_protocol::ToolDefinition {
     let schemas: Vec<_> = ["fs_create", "fs_apply_patches"]
         .iter()
         .map(|name| {
@@ -187,6 +188,35 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_file_entry_shows_index_and_nested_examples() {
+        let registry = Registry::new(true, &ToolExtensions::default()).unwrap();
+        let entry = registry.get("edit_files").unwrap();
+        let edit = json!({"files":[{"path":"...","patches":[{"oldText":"...","newText":"..."}]}]});
+        let create = json!({"files":[{"path":"...","text":"..."}]});
+        for valid in [&edit, &create] {
+            entry.validate_input(valid).unwrap();
+        }
+        for invalid in [json!({"oldText":"a","newText":""}), json!({"path":"b"})] {
+            let args = json!({"files":[create["files"][0],invalid]});
+            let error = entry.validate_input(&args).unwrap_err().to_string();
+            assert!(error.contains("/files/1"));
+            for example in [
+                r#"{"files":[{"path":"...","patches":[{"oldText":"...","newText":"..."}]}]}"#,
+                r#"{"files":[{"path":"...","text":"..."}]}"#,
+            ] {
+                assert!(error.contains(example), "{error}");
+            }
+            assert!(
+                receipt(&[], "batch", &args)["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|f| f["status"] == "NOT_RUN")
+            );
+        }
+    }
 
     #[test]
     fn recovery_retains_partial_effects_and_never_replays_missing_children() {

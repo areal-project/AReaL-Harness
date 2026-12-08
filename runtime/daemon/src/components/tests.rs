@@ -52,6 +52,7 @@ impl Backend for Executor {
                 exit_code: Some(137),
                 signal: None,
                 sandbox_denied: false,
+                background_descendants_signalled: false,
             })
             .await
             .unwrap();

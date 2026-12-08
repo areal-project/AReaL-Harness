@@ -251,22 +251,13 @@ impl Invocation<'_> {
                 .turns
                 .last()
                 .and_then(|turn| turn.configuration.as_ref());
-            let preset = config.and_then(|c| c.options.permission_preset);
-            let explicit = preset.is_some();
-            let restricted_preset = matches!(
-                preset,
-                Some(
-                    areal_protocol::desktop::PermissionPreset::Ask
-                        | areal_protocol::desktop::PermissionPreset::AutoReview
-                )
-            );
             (
-                explicit,
-                restricted_preset
-                    && !self.cell.research
-                    && !state.thread.is_read_only_side()
-                    && state.thread.parent_thread_id.is_none()
-                    && !config.is_some_and(|c| c.read_only),
+                config.is_some_and(|c| c.options.permission_preset.is_some()),
+                crate::permissions::can_request_permissions(
+                    config,
+                    &state.thread,
+                    self.cell.research,
+                ),
             )
         };
         let browser_plan = if self.call.name == "browser_v1"
@@ -768,12 +759,21 @@ impl Invocation<'_> {
                         .engine
                         .navigation_scope(self.cell, &self.call.id, self.execution_scope())
                         .await?;
+                    // 额度紧时沿用小页，先保留调用回执、JSON 转义和最终交接所需的空间。
+                    let spare = self.remaining_output.saturating_sub(
+                        MIN_TOOL_OUTPUT_BUDGET
+                            + HANDOFF_OUTPUT_RESERVE
+                            + 2 * self.call.arguments.len(),
+                    );
+                    let output_limit = result_limit(&call.name).min(MAX_RESULT + spare / 2);
                     return navigation::invoke(
                         runtime,
                         &navigation_scope,
                         self.operation,
                         &call.name,
                         &effective,
+                        can_request,
+                        output_limit,
                     )
                     .await;
                 }

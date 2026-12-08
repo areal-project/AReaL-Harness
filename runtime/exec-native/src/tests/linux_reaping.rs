@@ -25,7 +25,7 @@ async fn reaper_does_not_pass_unrelated_inherited_descriptors_to_payload() {
     drop(command);
     tokio::time::timeout(Duration::from_secs(3), async {
         reaper.started(&mut child).await.unwrap();
-        assert!(reaper.finish(&mut child).await.unwrap().success());
+        assert!(reaper.finish(&mut child).await.unwrap().0.success());
     })
     .await
     .unwrap();
@@ -481,4 +481,19 @@ async fn dropping_reaper_owner_closes_lifetime_and_reaps_descendants() {
         .unwrap();
     assert!(status.success(), "{status}");
     fixture.assert_reaped();
+}
+
+#[tokio::test]
+async fn linux_reaper_reports_signals_after_leader_exit() {
+    for (script, expected) in [("true", false), ("sleep 20 >/dev/null 2>&1 &", true)] {
+        let argv = vec!["/bin/sh".into(), "-c".into(), script.into()];
+        let (mut command, mut reaper) = crate::linux_reaper::prepare(&argv, false, None).unwrap();
+        let mut child = command.spawn().unwrap();
+        reaper.spawned();
+        drop(command);
+        reaper.started(&mut child).await.unwrap();
+        let (status, signalled) = reaper.finish(&mut child).await.unwrap();
+        assert!(status.success());
+        assert_eq!(signalled, expected, "{script}");
+    }
 }

@@ -6,9 +6,14 @@ pub(super) async fn invoke(
     operation: &str,
     name: &str,
     args: &Value,
+    can_request: bool,
+    output_limit: usize,
 ) -> rt::Result<(bool, Value)> {
     let mut request = args.clone();
     request["operation"] = json!(name);
+    if name == "read_file" {
+        request["pageBytes"] = json!(output_limit - 2 * 1024);
+    }
     request["roots"] = json!({"repo":runtime.workspace,"scratch":runtime.command_scratch,"host":if runtime.client.info().capabilities["fullAccess"] == true { Some("/") } else { None }});
     let argv = if name == "search_files" {
         let capability = &runtime.client.info().capabilities["builtinTools"]["searchFiles"];
@@ -101,7 +106,7 @@ pub(super) async fn invoke(
                 let chunk = STANDARD.decode(chunk.data_base64).map_err(|_| {
                     rt::Error::new(rt::ErrorCode::Unavailable, "invalid navigation output")
                 })?;
-                if bytes.len() + chunk.len() > MAX_RESULT {
+                if bytes.len() + chunk.len() > output_limit {
                     lost = true;
                 } else {
                     bytes.extend(chunk);
@@ -123,7 +128,9 @@ pub(super) async fn invoke(
     let mut value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| rt::Error::new(rt::ErrorCode::InvalidArgument, "invalid navigation result"))?;
     add_search_guidance(name, &mut value);
-    add_navigation_guidance(name, args, &mut value);
+    if can_request {
+        add_navigation_guidance(name, args, &mut value);
+    }
     Ok(if value.get("error").is_some() {
         (false, value)
     } else {

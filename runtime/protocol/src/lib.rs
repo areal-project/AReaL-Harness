@@ -277,6 +277,9 @@ pub struct ProcessInfo {
     /// 执行结果 UNKNOWN 与资源清理确认分开；旧 Runtime 缺失此字段时保守视为未确认。
     #[serde(default)]
     pub cleanup_confirmed: bool,
+    /// leader 退出后成功向残留进程组或已确认身份的后代发送清理信号。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_descendants_signalled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<String>,
 }

@@ -121,29 +121,34 @@ impl Descendants {
         Ok(())
     }
 
-    fn signal(&self) -> io::Result<()> {
+    fn signal(&self) -> io::Result<bool> {
+        let mut delivered = false;
         for (&pid, identity) in &self.known {
             if let Some(info) = inspect(pid)?
                 && info.unique_id == *identity
-                && unsafe { libc::kill(pid, libc::SIGKILL) } < 0
             {
+                if unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+                    delivered = true;
+                    continue;
+                }
                 let error = io::Error::last_os_error();
                 if error.raw_os_error() != Some(libc::ESRCH) {
                     return Err(error);
                 }
             }
         }
-        Ok(())
+        Ok(delivered)
     }
 
-    pub async fn finish(&mut self) -> io::Result<()> {
+    pub async fn finish(&mut self) -> io::Result<bool> {
+        let mut delivered = false;
         tokio::time::timeout(Duration::from_secs(1), async {
             loop {
                 self.observe()?;
                 if self.known.is_empty() {
-                    return Ok(());
+                    return Ok(delivered);
                 }
-                self.signal()?;
+                delivered |= self.signal()?;
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })

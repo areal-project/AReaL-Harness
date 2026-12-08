@@ -63,6 +63,7 @@ export interface ProcessInfo extends ProcessRef {
   stopReason: string | null;
   cleanupError: string | null;
   cleanupConfirmed?: boolean;
+  backgroundDescendantsSignalled?: boolean;
   failureReason?: string;
 }
 export interface ProcessInput {

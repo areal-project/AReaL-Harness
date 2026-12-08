@@ -9,6 +9,19 @@ pub(crate) use scopes::{additional_schema, read_permission_tool};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(crate) fn can_request_permissions(
+    config: Option<&areal_protocol::desktop::EffectiveConfig>,
+    thread: &Thread,
+    research: bool,
+) -> bool {
+    use areal_protocol::desktop::PermissionPreset::{Ask, AutoReview};
+    config.is_some_and(|c| {
+        !c.read_only && matches!(c.options.permission_preset, Some(Ask | AutoReview))
+    }) && !thread.is_read_only_side()
+        && thread.parent_thread_id.is_none()
+        && !research
+}
+
 // 基础网络策略与实际 scope 请求共用；继承仍受 Runtime 上限和单次授权约束。
 pub(crate) fn base_network_policy(
     configuration: Option<&areal_protocol::desktop::EffectiveConfig>,

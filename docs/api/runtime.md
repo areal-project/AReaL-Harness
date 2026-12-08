@@ -137,6 +137,8 @@ gap 表示旧前缀淘汰；truncated 表示预算/故障丢失；closed 表示�
 
 revoke 先关闭后代准入再请求取消；waitClosed 只能在 revoke 后调用。terminate 的 accepted 不等于清理；process.wait 确认退出和输出关闭。进程结果与资源清理独立：`ProcessInfo.cleanupConfirmed` 仅表示当前平台受管资源已确认清理，`failureReason` 保留原始执行错误。旧 Runtime 缺少这些字段时，客户端不得推断已清理。
 
+`ProcessInfo.backgroundDescendantsSignalled` 为 true 表示命令主进程退出后，Runtime 成功向残留进程组或已跟踪的后代发送了清理信号。该字段记录信号发送事实，实际终止数量未知。
+
 握手的 `failureIsolationV1=true` 声明分级故障语义。后端已确认进程及平台跟踪资源退出，但输出读取或交付失败时，仅撤销该执行所属 Scope、释放其资源占额，保留进程 UNKNOWN 与原操作收据；其他 Scope 继续接受工作。不确定是否启动、清理未确认、无错误回执 EOF 或事件顺序违规时，封闭根 Scope 并收尾整个后端。只有后端 shutdown 的可信成功回执才能释放这些 UNKNOWN 的资源占额；根准入保持关闭，结果仍未知，不能重放。
 
 `runtime.status` 增加 `admissionOpen` 和可空的 `recovery`。故障包含 `state=restartRequired|inspectionRequired`、`reason`、`cleanupConfirmed`、可空的 `cleanupFailure`、最多 16 条未确认 `processes` 与总数 `unconfirmedProcesses`。原始故障与后端清理失败/超时分别保留，关闭等待受部署清理期限约束。前者允许可信宿主在资源及持久状态结算后更换 Runtime epoch，后者需人工核查；都不恢复旧句柄。Rust `backend::Event::Failed {error,cleanup_confirmed}` 替代单值失败事件，嵌入宿主须更新穷尽匹配，并仅在清理事实已知时传 true；`ProcessInfo` 的 Rust 结构体初始化需补充新字段。RPC 为增量字段扩展，TypeScript 对旧字段缺省保持兼容。

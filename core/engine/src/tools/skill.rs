@@ -69,12 +69,16 @@ pub(super) fn prepare_complete_skill_result(value: &Value) -> anyhow::Result<Pre
     })
 }
 
-pub(super) fn serialize_result(complete: bool, value: &Value) -> anyhow::Result<String> {
+pub(super) fn serialize_result(
+    complete: bool,
+    value: &Value,
+    limit: usize,
+) -> anyhow::Result<String> {
     let result = serde_json::to_string(value)?;
     Ok(if complete {
         result
     } else {
-        super::bounded_result(result)
+        super::bounded_result(result, limit)
     })
 }
 

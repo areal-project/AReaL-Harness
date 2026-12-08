@@ -32,7 +32,7 @@ class NavigationTest(unittest.TestCase):
             self.assertEqual(result["sha256"], hashlib.sha256(content.encode()).hexdigest())
             request["offset"] = 3
             self.assertTrue(navigation.read_file(request)["eof"])
-            path.write_text("x" * 20000)
+            path.write_text("x" * (navigation.LIMIT + 1))
             request["offset"] = 1
             result = navigation.read_file(request)
             self.assertFalse(result["lines"][0]["complete"])
@@ -72,3 +72,25 @@ class NavigationTest(unittest.TestCase):
             path.write_text("changed")
             with self.assertRaisesRegex(ValueError, "file changed"):
                 navigation.read_file({"roots": {"repo": temp}, **first["nextRead"]})
+
+    def test_default_pages_reassemble_mixed_utf8_files(self):
+        line = ('中文 abc "x"\\' * 7 + "\r\n").encode()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "mixed.txt"
+            for size, max_pages in [(55000, 3), (83000, 4)]:
+                count, tail = divmod(size, len(line))
+                content = line * count + b"x" * tail
+                path.write_bytes(content)
+                request = {"roots": {"repo": temp}, "path": "workspace://repo/mixed.txt"}
+                delivered = []
+                for page in range(1, max_pages + 1):
+                    result = navigation.read_file(request)
+                    self.assertEqual(result["sha256"], hashlib.sha256(content).hexdigest())
+                    self.assertEqual(result["totalLines"], count + bool(tail))
+                    self.assertEqual(result["truncated"], not result["eof"])
+                    delivered.extend(row["text"] for row in result["lines"])
+                    if result["eof"]:
+                        break
+                    request["offset"] = result["nextLine"]
+                self.assertTrue(result["eof"], f"{size} bytes exceeded {page} pages")
+                self.assertEqual("".join(delivered).encode(), content)

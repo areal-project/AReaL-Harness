@@ -650,18 +650,19 @@ struct Group {
 }
 #[cfg(not(target_os = "linux"))]
 impl Group {
-    fn kill(&mut self) -> io::Result<()> {
+    fn kill(&mut self) -> io::Result<bool> {
         if self.signalled {
-            return Ok(());
+            return Ok(false);
         }
-        if unsafe { libc::kill(-self.pid, libc::SIGKILL) } < 0 {
+        let delivered = unsafe { libc::kill(-self.pid, libc::SIGKILL) } == 0;
+        if !delivered {
             let error = io::Error::last_os_error();
             if error.raw_os_error() != Some(libc::ESRCH) {
                 return Err(error);
             }
         }
         self.signalled = true;
-        Ok(())
+        Ok(delivered)
     }
 }
 #[cfg(not(target_os = "linux"))]
@@ -740,7 +741,7 @@ async fn monitor(
         });
     }
     #[cfg(target_os = "linux")]
-    let status: ExitStatus = {
+    let (status, background_descendants_signalled): (ExitStatus, bool) = {
         let result = tokio::select! {
             result = reaper.finish(&mut child) => Some(result),
             _ = process.stop.cancelled() => None,
@@ -763,7 +764,7 @@ async fn monitor(
         }
     };
     #[cfg(not(target_os = "linux"))]
-    let status: ExitStatus = {
+    let (status, background_descendants_signalled): (ExitStatus, bool) = {
         let status = loop {
             #[cfg(target_os = "macos")]
             descendants
@@ -779,7 +780,7 @@ async fn monitor(
         let status = match status {
             Some(status) => status,
             None => match group.kill() {
-                Ok(()) => child.wait().await,
+                Ok(_) => child.wait().await,
                 // macOS can reject a signal to an already-exiting group. Accept
                 // this only if wait confirms that our leader has actually exited;
                 // output EOF is still required below before reporting Closed.
@@ -803,20 +804,24 @@ async fn monitor(
         // Close descendants' inherited pipes before reporting completion. A reaped
         // leader plus stream EOF is the managed-process guarantee, not a claim of
         // complete descendant-tree cleanup.
-        if let Err(error) = group.kill() {
-            if exited_group_error(&error) {
+        let group_signalled = match group.kill() {
+            Ok(delivered) => delivered,
+            Err(error) if exited_group_error(&error) => {
                 group.signalled = true;
-            } else {
+                false
+            }
+            Err(error) => {
                 return Err(cleanup_error(&format!("group cleanup failed: {error}")).into());
             }
-        }
-        status
+        };
+        #[cfg(target_os = "macos")]
+        let group_signalled = descendants
+            .finish()
+            .await
+            .map_err(|error| cleanup_error(&error.to_string()))?
+            || group_signalled;
+        (status, group_signalled)
     };
-    #[cfg(target_os = "macos")]
-    descendants
-        .finish()
-        .await
-        .map_err(|error| cleanup_error(&error.to_string()))?;
     process.stop.cancel();
     process.input.lock().await.take();
     tokio::time::timeout(IO_TIMEOUT, async {
@@ -831,6 +836,7 @@ async fn monitor(
     send(
         &tx,
         Event::Exited {
+            background_descendants_signalled,
             exit_code: status.code(),
             signal: status.signal(),
             sandbox_denied: false,

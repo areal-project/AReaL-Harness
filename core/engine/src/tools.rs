@@ -8,6 +8,15 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 pub(crate) const MAX_RESULT: usize = 16 * 1024;
+
+fn result_limit(name: &str) -> usize {
+    // read_file 的 46 KiB 页另留路径、版本、原文引用和传输包装空间。
+    if name == "read_file" {
+        48 * 1024
+    } else {
+        MAX_RESULT
+    }
+}
 // 原始进程页、二进制表示和原生验证回执各自有界；额外按最终 JSON 长度限制程序机器结果。
 const MAX_PROGRAM_PROCESS_PAGE: usize = rt::MAX_FILE_CHUNK + 2 * MAX_RESULT;
 pub(super) const MIN_TOOL_OUTPUT_BUDGET: usize = MAX_RESULT * 2 + 4096;
@@ -626,7 +635,7 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         tool(
             "run_command",
             &format!(
-                "Run command text with bash -o pipefail -c, or pass argv for a direct executable. Supply exactly one of command/argv; argv does not interpret shell operators. Collects output until completion or the wait budget, up to yieldMs (default {}, or {} for PTY). If only waiting/collection follows, use collect(await tools.run_command(...)) inside tool_program. Early yield outside collect is for independent work or interactive judgment. Inspect commandStatus and outputReadComplete. Non-PTY stdin is closed by default (legacy configurations may keep it open); stdinOpen explicitly selects open/closed. Use stdinOpen=true only when intending to write input, then write_process(close=true) to send EOF. Shell redirection still works. A running silent process is not proof it needs input; inspect its command and input contract before waiting or terminating. Turn completion reclaims commands.",
+                "Run command text with bash -o pipefail -c, or pass argv for a direct executable. Supply exactly one of command/argv; argv does not interpret shell operators. Collects output until completion or the wait budget, up to yieldMs (default {}, or {} for PTY). If only waiting/collection follows, use collect(await tools.run_command(...)) inside tool_program. Early yield outside collect is for independent work or interactive judgment. Inspect commandStatus and outputReadComplete. Non-PTY stdin is closed by default (legacy configurations may keep it open); stdinOpen explicitly selects open/closed. Use stdinOpen=true only when intending to write input, then write_process(close=true) to send EOF. Shell redirection still works. A running silent process is not proof it needs input; inspect its command and input contract before waiting or terminating. Shell-backgrounded processes (& or nohup) are reclaimed when the shell exits. For long-running work, start the executable directly with yieldMs, then poll its processId with read_process in this Turn. Turn completion reclaims commands.",
                 policy.command_wait_ms, policy.pty_wait_ms
             ),
             json!({"command":{"type":"string","minLength":1},"argv":{"type":"array","items":{"type":"string"},"minItems":1},"cwd":path,"timeoutMs":{"type":"integer","minimum":1},"yieldMs":{"type":"integer","minimum":0},"tty":{"type":"boolean","default":false},"stdinOpen":{"type":"boolean","default":false}}),
@@ -660,20 +669,10 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         if crate::permissions::read_permission_tool(name) {
             f["parameters"]["properties"]["permissionRequest"] =
                 crate::permissions::additional_schema(name);
-            if let Some(description) = f["description"].as_str() {
-                f["description"] = json!(format!(
-                    "{description} For files outside the current scope, request only the needed readRoots through permissionRequest with a concrete justification. Approval applies to this read operation; it grants no write or network access."
-                ));
-            }
         }
         if f["name"] == "run_command" {
             f["parameters"]["properties"]["permissionRequest"] =
                 crate::permissions::additional_schema("run_command");
-            if let Some(description) = f["description"].as_str() {
-                f["description"] = json!(format!(
-                    "{description} With an explicit permission preset, permissionRequest asks for only the additional readRoots, writeRoots or network needed by this operation, with a justification. It never retries a previously failed command automatically."
-                ));
-            }
             // Core 的执行契约分别排除另一种入口；注册表单独投影模型可接受的描述。
             let branches: Vec<_> = [("command", "argv"), ("argv", "command")]
                 .into_iter()
@@ -1741,10 +1740,10 @@ impl Engine {
             if encoded.len() <= MAX_PROGRAM_PROCESS_PAGE {
                 encoded
             } else {
-                bounded_result(encoded)
+                bounded_result(encoded, MAX_RESULT)
             }
         } else {
-            skill::serialize_result(complete_skill, &prepared.value)?
+            skill::serialize_result(complete_skill, &prepared.value, result_limit(&call.name))?
         };
         let pending_skill = skill::pend(complete_skill, parent_call_id.is_none(), &call, &result);
         let projection_ms = projection_started.elapsed().as_secs_f64() * 1000.0;
@@ -1857,8 +1856,8 @@ impl Engine {
     }
 }
 
-fn bounded_result(result: String) -> String {
-    if result.len() <= MAX_RESULT {
+fn bounded_result(result: String, limit: usize) -> String {
+    if result.len() <= limit {
         return result;
     }
     let render = |half| {
@@ -1875,10 +1874,10 @@ fn bounded_result(result: String) -> String {
     };
     // 原 JSON 放进字符串后会再次转义，按最终序列化长度决定保留量。
     let mut low = 0;
-    let mut high = MAX_RESULT / 2;
+    let mut high = limit / 2;
     while low < high {
         let half = low + (high - low).div_ceil(2);
-        if render(half).len() <= MAX_RESULT {
+        if render(half).len() <= limit {
             low = half;
         } else {
             high = half - 1;
@@ -2372,6 +2371,12 @@ async fn process_output(
         "evidenceStatus":if gap || truncated { "incomplete" } else if closed { "collected" } else { "partial" },
         "outputIntegrity":if gap || truncated { "incomplete" } else { "retained" },
         "nextAction":if !closed { "Process or collection remains unfinished. Continue the same process within the remaining budget when necessary; omit after to resume." } else { "Retained output has been read to its end. Evaluate the actual checks; exit zero alone does not prove correctness." }});
+    if info.background_descendants_signalled {
+        result["backgroundDescendantsSignalled"] = json!(true);
+        result["warning"] = json!(
+            "Runtime sent a cleanup signal to background descendants after the command leader exited. Inspect partial outputs before restarting. For long-running work, start the executable directly with yieldMs and poll its processId with read_process within this Turn."
+        );
+    }
     if let Some(error) = info.cleanup_error {
         result["cleanupError"] = json!(error);
     }

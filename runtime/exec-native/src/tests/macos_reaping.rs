@@ -207,3 +207,39 @@ async fn detached_cleanup_does_not_signal_parallel_execution() {
     collect(&mut second_rx, &backend).await;
     second.assert_stopped().await;
 }
+
+#[tokio::test]
+async fn background_signal_receipt_distinguishes_normal_shell_exit() {
+    let backend = NativeBackend::launch_with_profile(SandboxProfile::FullAccess)
+        .await
+        .unwrap();
+    for (command, expected) in [
+        ("true", false),
+        ("sleep 20 >/dev/null 2>&1 &", true),
+        ("nohup sleep 20 >/dev/null 2>&1 &", true),
+    ] {
+        let fixture = Fixture::new();
+        let mut exec = execution(&fixture.root(), command);
+        exec.scope_access = ScopeAccess::Unrestricted;
+        let mut rx = backend.start(exec).await.unwrap();
+        let signalled = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = rx.recv().await {
+                if let Event::Exited {
+                    exit_code,
+                    background_descendants_signalled,
+                    ..
+                } = event
+                {
+                    assert_eq!(exit_code, Some(0));
+                    return background_descendants_signalled;
+                }
+            }
+            panic!("missing exit receipt");
+        })
+        .await
+        .unwrap();
+        assert_eq!(signalled, expected, "{command}");
+        assert!(matches!(rx.recv().await, Some(Event::Closed)));
+    }
+    backend.shutdown().await.unwrap();
+}

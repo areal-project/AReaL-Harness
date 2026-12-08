@@ -890,6 +890,7 @@ impl Supervisor {
                     stop_reason: None,
                     cleanup_error: None,
                     cleanup_confirmed: false,
+                    background_descendants_signalled: false,
                     failure_reason: None,
                 },
                 ancestors,
@@ -1076,10 +1077,11 @@ impl Supervisor {
                         }
                         return;
                     }
-                    Some(Event::Exited { exit_code, signal, sandbox_denied }) if !exited => {
+                    Some(Event::Exited { exit_code, signal, sandbox_denied, background_descendants_signalled }) if !exited => {
                         exited = true;
                         let mut state = self.registry.lock().unwrap();
                         let process = state.processes.get_mut(&process_id).unwrap();
+                        process.info.background_descendants_signalled = background_descendants_signalled;
                         process.info.exit_code = exit_code; process.info.signal = signal.map(|n| n.to_string()); process.info.sandbox_denied = sandbox_denied;
                     }
                     Some(Event::Closed) if exited => { self.finished(&process_id); return; }

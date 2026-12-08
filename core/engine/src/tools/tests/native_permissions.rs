@@ -204,6 +204,15 @@ async fn external_read_requires_a_fresh_grant_for_each_page_and_search() {
     .unwrap();
     engine.respond(response).await.unwrap();
     let done = engine.wait(&thread.id).await.unwrap();
+    assert!(
+        done.turns
+            .last()
+            .unwrap()
+            .instruction_snapshot
+            .as_deref()
+            .unwrap()
+            .contains("run_command.permissionRequest")
+    );
     assert_eq!(receipt(&done, "first", true)["lines"][0]["text"], "first\n");
     assert_eq!(
         receipt(&done, "second", true)["lines"][0]["text"],
@@ -287,6 +296,16 @@ async fn restricted_reads_and_side_search_preserve_the_read_only_boundary() {
         .await
         .unwrap();
     let done = engine.wait(&thread.id).await.unwrap();
+    assert!(
+        !done
+            .turns
+            .last()
+            .unwrap()
+            .instruction_snapshot
+            .as_deref()
+            .unwrap()
+            .contains("permissionRequest")
+    );
     let output = receipt(&done, "command", false);
     assert_eq!(output["exitCode"], 1, "{output}");
     assert_eq!(output["stdout"], "Permission denied\n");
@@ -539,6 +558,85 @@ async fn cumulative_output_in_a_narrow_scope_does_not_request_project_rotation()
         "{denied}"
     );
     assert!(denied.get("runtimeRecoveryNote").is_none());
+    engine.shutdown().await;
+    client.shutdown().await.unwrap();
+    assert!(child.wait().await.unwrap().success());
+}
+
+#[tokio::test]
+async fn full_access_turn_delivers_large_reads_and_background_cleanup_receipts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let long_line = "中文".repeat(3600);
+    std::fs::write(repo.join("large.txt"), &long_line).unwrap();
+    let (mut child, client) = runtime_process(&repo, &root, &[]).await;
+    let model = Arc::new(Fixture::default());
+    let engine = Engine::open_with_runtime(
+        &root.join("state"),
+        model.clone(),
+        Limits {
+            max_output_bytes: 84 * 1024,
+            ..Limits::default()
+        },
+        RuntimeConfig {
+            client: client.clone(),
+            workspace: repo.clone(),
+            command_scratch: None,
+            command_scope: None,
+            writable: true,
+        },
+    )
+    .unwrap();
+    let thread = engine
+        .create_configured(
+            "owner".into(),
+            serde_json::from_value(
+                json!({"requestId":"full","cwd":repo,"options":{"permissionPreset":"fullAccess"}}),
+            )
+            .unwrap(),
+            Arc::new(InheritedLeaseHost { calls: 0.into() }),
+        )
+        .await
+        .unwrap();
+    model.call("page", "read_file", json!({"path":"large.txt"}));
+    model.call("plain", "run_command", json!({"command":"true"}));
+    model.call(
+        "background",
+        "run_command",
+        json!({"command":"nohup sleep 15 </dev/null >/dev/null 2>&1 &"}),
+    );
+    engine
+        .start(
+            &thread.id,
+            vec![Input::text(
+                "Read the file and inspect the command receipts",
+            )],
+        )
+        .await
+        .unwrap();
+    let done = engine.wait(&thread.id).await.unwrap();
+    let instructions = done
+        .turns
+        .last()
+        .unwrap()
+        .instruction_snapshot
+        .as_deref()
+        .unwrap();
+    assert!(!instructions.contains("permissionRequest"));
+    let page = receipt(&done, "page", true);
+    assert_eq!(page["lines"][0]["text"].as_str(), Some(long_line.as_str()));
+    assert_eq!(page["eof"], true);
+    assert!(receipt(&done, "plain", true).get("warning").is_none());
+    let background = receipt(&done, "background", true);
+    assert_eq!(background["backgroundDescendantsSignalled"], true);
+    assert!(
+        background["warning"]
+            .as_str()
+            .unwrap()
+            .contains("read_process")
+    );
     engine.shutdown().await;
     client.shutdown().await.unwrap();
     assert!(child.wait().await.unwrap().success());

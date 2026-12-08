@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import sys
 
-LIMIT = 14000
+LIMIT = 46 * 1024
 
 
 def project_path(request):
@@ -47,7 +47,7 @@ def read_file(request):
             "read_file accepts UTF-8 text only; use fs_read for binary bytes or "
             "image_read for PNG/JPEG/WebP images"
         ) from error
-    offset, limit = request.get("offset", 1), request.get("limit", 120)
+    offset, limit = request.get("offset", 1), request.get("limit", 400)
     column = request.get("column", 1)
     digest = hashlib.sha256(data).hexdigest()
     if request.get("expectedSha256") not in (None, digest):
@@ -70,6 +70,8 @@ def read_file(request):
         "eof": offset > len(lines),
         "truncated": offset <= len(lines),
     }
+    page_bytes = min(request.get("pageBytes", LIMIT), LIMIT)
+    rows_bytes = 0
     for index in range(offset - 1, min(len(lines), offset - 1 + limit)):
         start = column - 1 if index == offset - 1 else 0
         content = lines[index][start:]
@@ -80,7 +82,12 @@ def read_file(request):
         result["nextLine"] = index + 2
         result["eof"] = result["nextLine"] > len(lines)
         result["truncated"] = not result["eof"]
-        if len(json.dumps(result, ensure_ascii=False).encode()) > LIMIT:
+        # 按实际序列化字节计入行和分隔符，避免每新增一行都重新编码整页。
+        rows_bytes += len(json.dumps(line, ensure_ascii=False).encode()) + (
+            2 if len(result["lines"]) > 1 else 0
+        )
+        header_bytes = len(json.dumps({**result, "lines": []}, ensure_ascii=False).encode())
+        if header_bytes + rows_bytes > page_bytes:
             result["lines"].pop()
             result["nextLine"] = index + 1
             if result["lines"]:
@@ -100,7 +107,7 @@ def read_file(request):
                 middle = (low + high + 1) // 2
                 line["text"] = content[:middle]
                 result["nextColumn"] = result["nextRead"]["column"] = start + middle + 1
-                if len(json.dumps(result, ensure_ascii=False).encode()) <= LIMIT:
+                if len(json.dumps(result, ensure_ascii=False).encode()) <= page_bytes:
                     low = middle
                 else:
                     high = middle - 1

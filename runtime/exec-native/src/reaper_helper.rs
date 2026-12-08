@@ -95,6 +95,7 @@ fn setup(filter: i32) -> io::Result<()> {
 
 fn supervise(leader: i32, control: i32, receipt: &mut Receipt) -> i32 {
     let mut leader_status = None;
+    let mut background_descendants_signalled = false;
     let mut failure = None;
     let mut deadline = None;
     loop {
@@ -114,7 +115,12 @@ fn supervise(leader: i32, control: i32, receipt: &mut Receipt) -> i32 {
                             return 1;
                         }
                         if let Some(status) = leader_status {
-                            receipt.finish(&format!("OK {status}"));
+                            let kind = if background_descendants_signalled {
+                                "OK_SIGNALLED"
+                            } else {
+                                "OK"
+                            };
+                            receipt.finish(&format!("{kind} {status}"));
                             return 0;
                         }
                         receipt.finish("ERROR execution ended without a leader status");
@@ -166,6 +172,8 @@ fn supervise(leader: i32, control: i32, receipt: &mut Receipt) -> i32 {
                 if error.raw_os_error() != Some(libc::ESRCH) {
                     failure.get_or_insert_with(|| format!("cannot stop owned child: {error}"));
                 }
+            } else if leader_status.is_some() {
+                background_descendants_signalled = true;
             }
         }
         if Instant::now() >= until {

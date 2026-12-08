@@ -154,7 +154,7 @@ fn removed_single_patch_tool_is_not_registered_or_dispatched() {
     assert!(registry.get("fs_apply_patches").is_ok());
     assert!(
         registry
-            .definitions()
+            .definitions(true)
             .iter()
             .all(|tool| tool["function"]["name"] != "fs_apply_patch")
     );
@@ -263,7 +263,7 @@ fn every_builtin_enforces_required_fields_and_rejects_unknown_arguments() {
     });
     let registry = Registry::new(true, &ToolExtensions::default()).unwrap();
     let definitions: Vec<_> = registry
-        .definitions()
+        .definitions(true)
         .into_iter()
         .filter(|d| {
             examples
@@ -320,10 +320,10 @@ fn model_output_budget_accounts_for_json_escaping() {
 
 #[test]
 fn bounded_journal_preserves_both_ends_with_exact_escaped_budget() {
-    assert_eq!(bounded_result("small".into()), "small");
+    assert_eq!(bounded_result("small".into(), MAX_RESULT), "small");
     for unit in ["plain", "\"\\\n\0", "中文😀"] {
         let raw = json!({"output": unit.repeat(MAX_RESULT)}).to_string();
-        let bounded = bounded_result(raw.clone());
+        let bounded = bounded_result(raw.clone(), MAX_RESULT);
         assert!(bounded.len() <= MAX_RESULT);
         let view: Value = serde_json::from_str(&bounded).unwrap();
         let head = view["prefix"].as_str().unwrap();
@@ -1206,7 +1206,7 @@ fn configured_defaults_and_call_overrides_share_the_published_schema() {
     }
     assert!(
         registry
-            .definitions()
+            .definitions(true)
             .iter()
             .find(|v| v["function"]["name"] == "run_command")
             .unwrap()["function"]["description"]
@@ -1564,6 +1564,10 @@ async fn default_wait_coalesces_early_output_and_resume_preserves_the_cursor() {
         )
         .await
         .unwrap();
+        for result in [&first, &last] {
+            assert!(result.get("backgroundDescendantsSignalled").is_none());
+            assert!(result.get("warning").is_none());
+        }
         assert_eq!(last["returnReason"], "completed");
         assert_eq!(last["stdout"], if initial_wait == 0 { "ready" } else { "" });
         assert_eq!(started.elapsed(), Duration::from_millis(5000));
@@ -2361,7 +2365,7 @@ async fn assert_child_creation_gate(exclusive: bool) {
         }
         if bindings.registry.get("agent_spawn").is_err() {
             let extra = Registry::default().with_agents(true, true).unwrap();
-            for definition in extra.definitions() {
+            for definition in extra.definitions(true) {
                 let name = definition["function"]["name"].as_str().unwrap();
                 if bindings.registry.get(name).is_err() {
                     bindings
@@ -2621,6 +2625,8 @@ async fn read_helpers_work_without_write_or_network_permissions() {
                 &client.operation_id(),
                 tool,
                 &args,
+                false,
+                result_limit(tool),
             )
             .await?;
             anyhow::ensure!(success, "{tool}: {value}");
@@ -2887,3 +2893,126 @@ async fn full_post_hook_journal_does_not_overwrite_a_confirmed_effect() {
 
 #[cfg(all(unix, feature = "native-tests"))]
 mod native_permissions;
+
+#[tokio::test]
+async fn permission_request_matches_turn_in_native_and_program_catalogs() {
+    use areal_protocol::desktop::{EffectiveConfig, PermissionPreset::*};
+    let dir = tempfile::tempdir().unwrap();
+    let client = process_fixture(0, None, None, false).await;
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let engine = Engine::open_with_runtime(
+        &dir.path().join("state"),
+        Arc::new(PendingExecutionGuard),
+        Limits::default(),
+        RuntimeConfig {
+            client: client.clone(),
+            workspace: repo.clone(),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        },
+    )
+    .unwrap();
+    let mut thread = engine.create(repo.to_string_lossy().into()).await.unwrap();
+    let cell = engine.cell(&thread.id).await.unwrap();
+    let menu = ToolMenu {
+        compact: false,
+        program_only: true,
+        direct: vec![],
+        custom_direct: false,
+    };
+    for (preset, read_only, side, expected) in [
+        (Some(FullAccess), false, false, false),
+        (Some(Ask), false, false, true),
+        (Some(AutoReview), false, false, true),
+        (None, false, false, false),
+        (Some(Ask), true, false, false),
+        (Some(Ask), false, true, false),
+    ] {
+        let mut config = EffectiveConfig::default();
+        config.options.permission_preset = preset;
+        config.read_only = read_only;
+        thread.conversation = side.then(|| {
+            serde_json::from_value(json!({
+                "kind":"side", "version":1,
+                "origin":{"sourceThreadId":"t","sourceTurnId":"u","boundary":"turn","snapshotId":"s"},
+                "referenceSnapshot":{"snapshotId":"s","turnCount":0,"itemCount":0,"logicalBytes":0},
+                "policy":{"kind":"sideReadOnlyV1","workspaceAccess":"readOnly"}
+            })).unwrap()
+        });
+        let definitions = engine
+            .authorized_tools(&cell, &config, false, &thread)
+            .await;
+        for name in [
+            "read_file",
+            "fs_read",
+            "fs_list",
+            "fs_stat",
+            "search_files",
+            "image_read",
+            "run_command",
+        ] {
+            let f = &definitions
+                .iter()
+                .find(|d| d["function"]["name"] == name)
+                .unwrap()["function"];
+            assert_eq!(
+                f["parameters"]["properties"]
+                    .get("permissionRequest")
+                    .is_some(),
+                expected,
+                "{name} {preset:?}"
+            );
+            assert_eq!(
+                f["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("permissionRequest"),
+                expected
+            );
+        }
+        let program = engine
+            .project_program_tools(&cell, definitions, &menu)
+            .await;
+        let description = program
+            .iter()
+            .find(|d| d["function"]["name"] == "tool_program")
+            .unwrap()["function"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(description.contains("### tools.read_file"));
+        assert_eq!(description.contains("permissionRequest"), expected);
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_command_reports_only_evidenced_background_cleanup() {
+    for signalled in [false, true] {
+        let client = process_fixture_exit(
+            0,
+            None,
+            None,
+            false,
+            String::new(),
+            Some(json!({"backgroundDescendantsSignalled":signalled})),
+            false,
+        )
+        .await;
+        let (ok, result) = command(&client, None, false).await;
+        assert!(ok);
+        assert_eq!(
+            result.get("backgroundDescendantsSignalled") == Some(&json!(true)),
+            signalled
+        );
+        assert_eq!(
+            result
+                .get("warning")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("yieldMs") && s.contains("read_process")),
+            signalled
+        );
+        client.shutdown().await.unwrap();
+    }
+}

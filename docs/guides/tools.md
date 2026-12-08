@@ -8,7 +8,7 @@ Core 注册表将名称、JSON Schema 与内置/命令/客户端/MCP/插件后�
 
 模型请求同时带有实际 workspacePath、workspaceUri、commandCwd、scratchPath 和已探测的 restrictedScopes。`workspace://repo` 映射到实际工作区根，不是状态目录下的 repo 子目录；临时 scratch 不是交付目录。生成文件应从用户要求的最终位置重新打开，业务计算应使用独立预期或小样本核对；schema、退出码和内部加总一致各自只证明对应的局部约束。Scope 创建前的明确 UNSUPPORTED/权限拒绝作为未派发的工具失败返回，UNKNOWN 仍停止执行。
 
-`read_file`、`search_files`、`image_read`、`fs_read`、`fs_list` 和 `fs_stat` 支持可选 `permissionRequest:{readRoots,justification}`。配置显式权限预设后，可为当前读取操作申请工作区外的具体读取根；只读请求不接受 `writeRoots` 或 `network`。审批通过后仍受部署和父权限上限约束，只作用于当前操作，不改变会话 base Scope，不自动重试失败调用。目录链接本身不授予权限。图片可直接从获批的原目录读取，经 Core 媒体投影进入视觉模型，无需先复制到临时目录。
+`read_file`、`search_files`、`image_read`、`fs_read`、`fs_list` 和 `fs_stat` 支持可选 `permissionRequest:{readRoots,justification}`。可写主线程 Turn 使用 Ask 或 AutoReview 时，Core 展示此字段，供当前读取操作申请工作区外的具体读取根；只读请求不接受 `writeRoots` 或 `network`。审批通过后仍受部署和父权限上限约束，只作用于当前操作，不改变会话 base Scope，不自动重试失败调用。目录链接本身不授予权限。图片可直接从获批的原目录读取，经 Core 媒体投影进入视觉模型，无需先复制到临时目录。
 
 运行上下文的 `temporaryDirectory` 是当前 Agent 的实际私有路径，`temporaryDirectoryUri` 是相同目录的规范 URI；`task_state` 也提供 `scratchUri`。使用返回的完整路径；`workspace://scratch/文件名` 不代表当前 Agent 的私有目录。
 
@@ -16,7 +16,7 @@ Core 注册表将名称、JSON Schema 与内置/命令/客户端/MCP/插件后�
 
 | 工具 | 关键参数与边界 |
 |---|---|
-| `read_file` | `path,offset?=1,limit?=120,column?=1,expectedSha256?`；UTF-8 行或精确长行片段、nextLine/nextRead、完整摘要与 fileVersion；最多 1000 行、约 14 KiB |
+| `read_file` | `path,offset?=1,limit?=400,column?=1,expectedSha256?`；UTF-8 行或精确长行片段、nextLine/nextRead、完整摘要与 fileVersion；最多 1000 行、序列化页最多 46 KiB，Turn 剩余输出额度较小时缩小分页 |
 | `search_files` | `pattern,path?=".",glob?,context?=2,limit?=50`；rg 正则，context ≤10、limit ≤100；遵循 gitignore，不跟随符号链接 |
 | `image_read` | `path,maxDimension?=2048,maxViewBytes?=1048576,crop?,frameIndex?/timeMs?`；PNG/JPEG/WebP/GIF，最多 8 MiB/32 MP；仅缩小，返回真实 Core Blob 图像 |
 | `fs_read/list/stat` | 相对路径或 workspace URI；read offset 默认 0、maxBytes 默认/上限 8192，返回完整摘要与版本；list 默认 limit=100、最多 256 |
@@ -32,9 +32,11 @@ Core 注册表将名称、JSON Schema 与内置/命令/客户端/MCP/插件后�
 | `read_tool_result` | `resultId,after?=null,maxBytes?=8192`；读取本 Thread 历史调用的原始 JSON，按 nextCursor 续页，不执行原工具 |
 | `task_state` | `{pendingAfter?}`；返回已观察文件/进程/子任务、workspacePath/workspaceUri/commandCwd/scratchPath 与 summaryThroughItemId；超大路径明确省略，不进行实时探测 |
 
+shell 退出时，Runtime 回收通过 `&` 或 `nohup` 启动的后台子进程。Runtime 确认已发送清理信号时，`run_command` 和 `read_process` 返回 `backgroundDescendantsSignalled:true` 及提示。长任务可直接启动并设置 `yieldMs`，在当前 Turn 内用 `read_process` 轮询返回的 `processId`。
+
 文件最大 8 MiB，单次写/patch 64 KiB，另受每个调用参数 64 KiB 预算限制。显式 fileVersion 和 expectedSha256 互斥；SHA 为 null 表示仅新建。成功编辑返回新版本与规范路径，shell/外部编辑不自动刷新观察，CAS 冲突后需重新读取。非 UTF-8 二进制内容使用 fs_read；PNG/JPEG/WebP 图像使用 image_read。read 通过 Python、search 通过内置 Rust 搜索助手执行，最长 15 秒。Runtime 支持受限 Scope 时，原生导航复用当前 Turn 中继承原读取边界、无写权限且禁止网络的子 Scope，不占用后台命令的工作区写队列；取消、输出及进程额度仍归原父 Scope。未提供受限 Scope 能力的部署保留原执行方式，并记录 navigationInherited；创建受限 Scope 后的失败不会回退到更宽权限。文件版本观察与 CAS 不变；Linux 从可信宿主 PATH 查找并解析可执行 Python 3，macOS 使用受支持的系统 Python；没有解释器时仅 read_file 不可用，启动服务不受影响。受限 Scope 仍要求解释器位于 Runtime 允许的系统路径中，不自动扩大沙箱权限。搜索库编译进 Runtime 文件助手，使用 Runtime 提供的助手绝对路径，不读取宿主 rg 配置或工作区外 ignore。
 
-完整响应中的调用依次执行；每响应默认 128 次资源保护与显式 Turn 剩余预算取较小值。两种协议均有 4 MiB 工具缓冲；编号非法或超限时，该响应的所有调用都不执行。文本结果页仍最多 16 KiB。`remainingToolCalls` 在无累计预算时为 null，否则为整数，压缩不重置计数；有限剩余额度 ≤32 时提示收尾。`max_output_bytes` 默认无限，显式有限预算不足以执行下一工具时保留已确认结果并要求未完成交接。独立的 `max_response_bytes` 默认限制单响应 4 MiB，包含推理/provider context/媒体。已知参数与工具失败返回模型处理，UNKNOWN 停止执行。
+完整响应中的调用依次执行；每响应默认 128 次资源保护与显式 Turn 剩余预算取较小值。两种协议均有 4 MiB 工具缓冲；编号非法或超限时，该响应的所有调用都不执行。通用文本结果页最多 16 KiB，`read_file` 含元数据的结果页最多 48 KiB。`remainingToolCalls` 在无累计预算时为 null，否则为整数，压缩不重置计数；有限剩余额度 ≤32 时提示收尾。`max_output_bytes` 默认无限，显式有限预算不足以执行下一工具时保留已确认结果并要求未完成交接。独立的 `max_response_bytes` 默认限制单响应 4 MiB，包含推理/provider context/媒体。已知参数与工具失败返回模型处理，UNKNOWN 停止执行。
 
 `image_read` 将显式裁剪、缩放与 GIF 采样请求交给 Runtime 文件助手，在已授权的读取边界内一次读取有界原图、预处理后再传输视图。原图不经过 Core，也不需要安装 Pillow 等依赖。`maxViewBytes` 可设为 4096–1048576，默认每幅 1 MiB，必要时等比缩小并报告实际尺寸。sourceBytes、sourceSha256、源/输出尺寸、runtimeOutputBytes 与派生 Blob 一起返回；实际派生响应（含 JSON/base64）继续消耗进程和祖先输出额度，预处理继续受进程时限、源大小、解码工作及内存边界约束。额度不足明确失败，不自动改请求重试或安装依赖；压缩原图很小时，派生 PNG 的传输计费可能更大，不承诺每张图都省字节。要求同版 Runtime 的 runtimeImageViewsV1 能力，旧 Runtime 返回 UNSUPPORTED，不回退到传输原图。
 

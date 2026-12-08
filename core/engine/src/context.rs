@@ -712,7 +712,7 @@ impl Engine {
             }
             .to_owned(),
         );
-        let (configuration, base_network_policy) = {
+        let (configuration, base_network_policy, can_request) = {
             let state = cell.state.lock().await;
             let configuration = state
                 .thread
@@ -731,7 +731,12 @@ impl Engine {
                 policy_configuration,
                 state.thread.is_read_only_side(),
             );
-            (configuration, network)
+            let can_request = crate::permissions::can_request_permissions(
+                configuration.as_ref(),
+                &state.thread,
+                cell.research,
+            );
+            (configuration, network, can_request)
         };
         let task_read_only = configuration.as_ref().is_some_and(|c| c.read_only);
         let chat_permissions = configuration.as_ref().and_then(|c| c.permissions.clone());
@@ -785,8 +790,11 @@ impl Engine {
             "Runtime reports the deployment ceiling; chatPermissions, taskReadOnly and baseNetworkPolicy restrict this task. Network denial includes local listeners and connections; current shared source visibility is not a network grant. Tool approvals use the product dialog; do not ask the user to repeat approval in chat.".to_owned()
         };
         instructions.push(Kind::Other, "运行上下文", &format!("\nExecution settings supplied by Core: {}. {settings_policy}\n", json!({"deploymentPermissionMode":self.permission_config().mode,"permissionPreset":permission_preset,"chatPermissions":chat_permissions,"runtime":self.sandbox(),"taskReadOnly":task_read_only || cell.research,"baseNetworkPolicy":base_network_policy,"temporaryDirectory":self.command_scratch(cell),"temporaryDirectoryUri":self.command_scratch(cell).map(|_| self.scratch_uri(cell))})));
+        if can_request {
+            instructions.push(Kind::Other, "运行上下文", "\nWhen a read_file, search_files, image_read, fs_read, fs_stat or fs_list operation needs access outside its current scope, request only the required readRoots through that tool's permissionRequest with a concrete justification. run_command.permissionRequest additionally supports writeRoots and network. Both file tools and run_command start confined to the workspace and the task temporary directory with network disabled, even when runtime reports dangerFullAccess as the deployment ceiling. An approved permissionRequest applies only to that single call (operation scope) and never persists to subsequent calls. Requested readRoots and writeRoots must be existing directories (request an existing parent directory when creating or checking a new child path). A request does not grant access.\n");
+        }
         if permission_preset.is_some() {
-            instructions.push(Kind::Other, "运行上下文", "\nWhen a read_file, search_files, image_read, fs_read, fs_stat or fs_list operation needs access outside its current scope, request only the required readRoots through that tool's permissionRequest with a concrete justification. run_command.permissionRequest additionally supports writeRoots and network. Unless permissionPreset is fullAccess, both file tools and run_command start confined to the workspace and the task temporary directory with network disabled, even when runtime reports dangerFullAccess as the deployment ceiling. An approved permissionRequest applies only to that single call (operation scope) and never persists to subsequent calls. Requested readRoots and writeRoots must be existing directories (request an existing parent directory when creating or checking a new child path). A request does not grant access. Path errors vary by OS; the message or sandboxDenied=false alone cannot identify the cause. For files needed by later calls use the supplied temporaryDirectory or temporaryDirectoryUri (in the shell: $TMPDIR). Do not assume /tmp is shared across calls; workspace://scratch is not the private task directory. Do not retry a partially executed command automatically after a permission failure. Reviewer denial requires a materially safer alternative or user resolution, not a workaround.\n");
+            instructions.push(Kind::Other, "运行上下文", "\nPath errors vary by OS; the message or sandboxDenied=false alone cannot identify the cause. For files needed by later calls use the supplied temporaryDirectory or temporaryDirectoryUri (in the shell: $TMPDIR). Do not assume /tmp is shared across calls; workspace://scratch is not the private task directory. Do not retry a partially executed command automatically after a permission failure. Reviewer denial requires a materially safer alternative or user resolution, not a workaround.\n");
         }
         if cell.research {
             instructions.push(Kind::Other, "运行上下文", &format!("\nYou are a bounded research worker. Your deliverable is an answer to the assigned subquestion, not a complete solution of the original issue. The repository is read-only. Write reproductions, logs and test output only under {} (also TMPDIR). Do not edit source or tests, install dependencies, delegate further, or leave background work. Inspect the assigned question and run focused checks when useful. Once you have enough evidence, report it instead of expanding into additional investigations or broad test suites. If a check needs repository writes, report that limitation or run a focused reproduction in your scratch. Return concise evidence within 2500 UTF-8 bytes with file paths/lines, observed commands/results, uncertainties and a recommended change. Reserve enough of your request budget to write this report; incomplete evidence with explicit limitations is useful. Parent performs integration and final verification; your conclusions are advisory.", self.command_scratch(cell).context("research scratch missing")?.display()));

@@ -59,6 +59,7 @@ impl Executor {
                 exit_code: Some(0),
                 signal: None,
                 sandbox_denied: false,
+                background_descendants_signalled: false,
             })
             .await;
         let _ = sender.send(Event::Closed).await;
@@ -117,6 +118,7 @@ impl Backend for Executor {
                     exit_code: Some(137),
                     signal: None,
                     sandbox_denied: false,
+                    background_descendants_signalled: false,
                 })
                 .await;
             let _ = sender.send(Event::Closed).await;
@@ -2118,6 +2120,7 @@ async fn exit_allows_output_drain_but_duplicate_exit_facts_fence_the_runtime() {
                 exit_code: Some(0),
                 signal: None,
                 sandbox_denied: false,
+                background_descendants_signalled: true,
             })
             .await
             .unwrap();
@@ -2127,6 +2130,7 @@ async fn exit_allows_output_drain_but_duplicate_exit_facts_fence_the_runtime() {
                     exit_code: Some(1),
                     signal: None,
                     sandbox_denied: false,
+                    background_descendants_signalled: false,
                 }
             } else {
                 Event::Output(OutputStream::Stdout, b"drained".to_vec())
@@ -2151,7 +2155,9 @@ async fn exit_allows_output_drain_but_duplicate_exit_facts_fence_the_runtime() {
             );
             bounded(runtime.shutdown()).await.unwrap();
         } else {
-            assert_eq!(done.unwrap().exit_code, Some(0));
+            let done = done.unwrap();
+            assert_eq!(done.exit_code, Some(0));
+            assert!(done.background_descendants_signalled);
             let page = runtime
                 .output(ReadOutput {
                     process_id: process.process_id,

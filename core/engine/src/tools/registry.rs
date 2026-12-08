@@ -226,9 +226,21 @@ impl RegisteredTool {
         {
             return result;
         }
-        self.input
-            .validate(arguments)
-            .map_err(|e| anyhow::anyhow!("invalid tool arguments at {}: {}", e.instance_path, e))
+        self.input.validate(arguments).map_err(|e| {
+            let path = e.instance_path.to_string();
+            if matches!(self.backend, Backend::Core)
+                && self.definition.name == "edit_files"
+                && path
+                    .strip_prefix("/files/")
+                    .is_some_and(|index| index.parse::<usize>().is_ok())
+            {
+                return anyhow::anyhow!(
+                    "invalid tool arguments at {path}: {}",
+                    super::edit_files::ENTRY_GUIDANCE
+                );
+            }
+            anyhow::anyhow!("invalid tool arguments at {path}: {e}")
+        })
     }
     pub fn validate_output(&self, result: &Value) -> anyhow::Result<()> {
         if let Some(output) = &self.output {
@@ -418,11 +430,12 @@ impl Registry {
             output_schema: None,
         }, Backend::Core)?;
         if runtime {
-            registry.insert(super::edit_files::definition(), Backend::Core)?;
+            let definitions = super::definitions_with_policy(&extensions.policy);
+            registry.insert(super::edit_files::definition(&definitions), Backend::Core)?;
             if extensions.policy.programmatic_tools {
                 registry.insert(super::program::definition(), Backend::Core)?;
             }
-            for definition in super::definitions_with_policy(&extensions.policy) {
+            for definition in definitions {
                 let f = &definition["function"];
                 registry.insert(
                     ToolDefinition {
@@ -571,7 +584,7 @@ impl Registry {
             .cloned()
             .with_context(|| format!("unknown tool: {name}"))
     }
-    pub fn definitions(&self) -> Vec<Value> {
+    pub fn definitions(&self, can_request: bool) -> Vec<Value> {
         self.order
             .iter()
             .map(|name| &self.tools[name])
@@ -581,7 +594,22 @@ impl Registry {
                     // 部分端点拒绝顶层 oneOf；仅简化模型投影，执行校验仍使用原始契约。
                     parameters.as_object_mut().unwrap().remove("oneOf");
                 }
-                json!({"type":"function","function":{"name":tool.definition.name,"description":tool.definition.description,"parameters":parameters}})
+                let mut description = tool.definition.description.clone();
+                if matches!(tool.backend, Backend::Builtin)
+                    && let Some(fields) = parameters["properties"].as_object_mut()
+                    && fields.contains_key("permissionRequest")
+                {
+                    if can_request {
+                        description.push_str(if tool.definition.name == "run_command" {
+                            " Request only the additional readRoots, writeRoots or network needed for this operation through permissionRequest with a concrete justification."
+                        } else {
+                            " For this read operation only, request the required readRoots through permissionRequest with a concrete justification."
+                        });
+                    } else {
+                        fields.remove("permissionRequest");
+                    }
+                }
+                json!({"type":"function","function":{"name":tool.definition.name,"description":description,"parameters":parameters}})
             })
             .collect()
     }
@@ -708,7 +736,7 @@ mod tests {
             .unwrap()
             .research_only();
         let names: Vec<_> = registry
-            .definitions()
+            .definitions(true)
             .into_iter()
             .map(|d| d["function"]["name"].as_str().unwrap().to_owned())
             .collect();
@@ -724,7 +752,7 @@ mod tests {
             assert_eq!(registry.tools.contains_key("verify_command"), available);
             assert_eq!(
                 registry
-                    .definitions()
+                    .definitions(true)
                     .iter()
                     .any(|d| d["function"]["name"] == "verify_command"),
                 available
@@ -743,7 +771,7 @@ mod tests {
             })
             .unwrap();
         let command = registry.get("run_command").unwrap();
-        let definitions = registry.definitions();
+        let definitions = registry.definitions(true);
         let advertised = &definitions
             .iter()
             .find(|d| d["function"]["name"] == "run_command")
@@ -784,7 +812,7 @@ mod tests {
             .insert(command.definition.clone(), Backend::Client)
             .unwrap();
         assert_eq!(
-            external.definitions()[0]["function"]["parameters"],
+            external.definitions(true)[0]["function"]["parameters"],
             command.definition.input_schema
         );
     }
@@ -867,7 +895,10 @@ mod tests {
         let registry = Registry::default()
             .with_dynamic(&[definition(schema.clone())])
             .unwrap();
-        assert_eq!(registry.definitions()[0]["function"]["parameters"], schema);
+        assert_eq!(
+            registry.definitions(true)[0]["function"]["parameters"],
+            schema
+        );
         let tool = registry.get("lookup").unwrap();
         for args in [json!({"value":1}), json!({"value":"abc"})] {
             tool.validate_input(&args).unwrap();

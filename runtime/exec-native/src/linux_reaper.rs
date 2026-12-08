@@ -29,7 +29,7 @@ pub struct Reaper {
     buffer: Vec<u8>,
     startup: Option<String>,
     startup_deadline: Option<Instant>,
-    parsed: Option<Result<ExitStatus, String>>,
+    parsed: Option<Result<(ExitStatus, bool), String>>,
     deadline: Option<Instant>,
 }
 
@@ -259,18 +259,18 @@ impl Reaper {
         ))
     }
 
-    async fn read_receipt(&mut self) -> Result<ExitStatus, String> {
+    async fn read_receipt(&mut self) -> Result<(ExitStatus, bool), String> {
         if let Some(result) = &self.parsed {
             return result.clone();
         }
         let line = self.read_line().await?;
-        let result = if let Some(status) = line.strip_prefix("OK ") {
+        let result = if let Some((kind @ ("OK" | "OK_SIGNALLED"), status)) = line.split_once(' ') {
             status
                 .parse::<i32>()
                 .map_err(|_| "execution reaper returned invalid exit status".to_owned())
                 .and_then(|status| {
                     if libc::WIFEXITED(status) || libc::WIFSIGNALED(status) {
-                        Ok(ExitStatus::from_raw(status))
+                        Ok((ExitStatus::from_raw(status), kind == "OK_SIGNALLED"))
                     } else {
                         Err("execution reaper returned unfinished exit status".to_owned())
                     }
@@ -284,7 +284,7 @@ impl Reaper {
         result
     }
 
-    pub async fn finish(&mut self, child: &mut Child) -> Result<ExitStatus, String> {
+    pub async fn finish(&mut self, child: &mut Child) -> Result<(ExitStatus, bool), String> {
         // buffer/parsed 留在对象内；select 取消本 future 后重入不会丢失半条回执。
         let leader = if let Some(deadline) = self.deadline {
             timeout_at(deadline, self.read_receipt())

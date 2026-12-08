@@ -45,6 +45,7 @@ pub enum Event {
         exit_code: Option<i32>,
         signal: Option<i32>,
         sandbox_denied: bool,
+        background_descendants_signalled: bool,
     },
     Closed,
 }

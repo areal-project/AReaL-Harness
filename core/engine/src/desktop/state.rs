@@ -1261,7 +1261,9 @@ impl Engine {
         let schedules_available =
             desktop_enabled && self.schedule_tools_available(cell, config, thread).await;
         let bindings = cell.bindings.read().await;
-        let mut definitions = bindings.registry.definitions();
+        let can_request =
+            crate::permissions::can_request_permissions(Some(config), thread, cell.research);
+        let mut definitions = bindings.registry.definitions(can_request);
         let core_names: Vec<_> = crate::desktop::definitions()
             .into_iter()
             .map(|d| d.name)

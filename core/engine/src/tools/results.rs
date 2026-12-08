@@ -251,10 +251,11 @@ impl Engine {
                             && policy.repeat_lines
                             && repeat_lines(data).is_some())))
         });
+        let limit = result_limit(name);
         let projection_snapshot = observation_key.is_some()
             || selected_view_needs_snapshot
             || raw.get("mcpResult").is_some()
-            || bytes.len() > MAX_RESULT
+            || bytes.len() > limit
             || baseline != *raw
             || candidate.is_some();
         let needs_snapshot = projection_snapshot
@@ -310,7 +311,7 @@ impl Engine {
         }
         // 观察候选需要留存原文，但未变且未超限的结果无需增加模型侧回取包装。
         // 候选随后与实际发送的基线比较，不能靠先扩大基线满足净节省门槛。
-        if (value != *raw || bytes.len() > MAX_RESULT || raw.get("mcpResult").is_some())
+        if (value != *raw || bytes.len() > limit || raw.get("mcpResult").is_some())
             && !program
             && !verification_only
             && let Some(reference) = &reference
@@ -521,7 +522,7 @@ impl Engine {
                 reason = "boundedDisplayWithRawEvidence";
             }
         }
-        if value.to_string().len() > MAX_RESULT && !program && !machine_process {
+        if value.to_string().len() > limit && !program && !machine_process {
             // 先装入可信回取引用，再分配头尾预算；不能让通用截断删掉回取入口。
             let full = value.to_string();
             value = bounded_snapshot(&full, reference.clone());
@@ -1867,6 +1868,22 @@ mod tests {
                 assert!(prepared.snapshot.is_some());
             }
         }
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn large_read_page_preserves_continuation_in_model_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Arc::new(NoModel), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let raw = json!({"lines":[{"number":1,"column":1,"complete":false,"text":"中".repeat(9000)}],"sha256":"a".repeat(64),"nextRead":{"offset":1,"column":9001},"eof":false});
+        let prepared = engine
+            .prepare_tool_result(&cell, "page", "read_file", &raw, None)
+            .await
+            .unwrap();
+        assert_eq!(prepared.value["lines"], raw["lines"]);
+        assert_eq!(prepared.value["nextRead"], raw["nextRead"]);
         engine.shutdown().await;
     }
 
