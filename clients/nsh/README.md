@@ -2,6 +2,13 @@
 
 本目录是 Stage 0–2 演进的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.8.1 / `98b97b1`），物理隔离于 `clients/gui/` 且不进入主干默认发布 CI 阻断。
 
+## 本机非显性约束
+
+- **独立工具链**：本目录的 `rust-toolchain.toml` 固定为 `channel = "stable"`（因 `nsh 0.8.1` 需 `rustc >= 1.97`），不影响主仓 `1.94.0` 锁定。
+- **依赖源与版本对齐**：`ext/areal-nsh-native/Cargo.toml` 的 `nsh-core`/`nsh-base` 必须与 `nsh` CLI 同源同版本，混用 crates.io 与 git rev 会产生双份 `nsh-core` 冲突。
+- **macOS 窗口权限**：`nsh.json` 必须开启 `capabilities.application: true` 与 `capabilities.windows: true`，否则实窗启动直接报权限缺失。
+- **首次构建 `SIGKILL` 与输出过滤**：macOS arm64 首次覆写 `nsh-app-*` 辅助二进制时偶发 `SIGKILL`，复跑即可；在非交互终端请走 `bash scripts/smoke.sh` 剥离进度条刷屏。
+
 ## 分层边界
 
 - `app-shell/`：唯一组合根，装配传输适配与 Feature 入口。
@@ -15,9 +22,9 @@
 > 注：本目录含独立 `rust-toolchain.toml`（`channel = "stable"`，因 `nsh 0.8.1` 依赖 `rustc >= 1.97`），不影响主仓 `1.94.0` 锁定。
 
 ```bash
+# 一键校验 nsh.json 权限并静默过滤进度条执行 nsh check / nsh test
+bash clients/nsh/scripts/smoke.sh --require-nsh
 cd clients/nsh
-nsh check .
-nsh test .
 # 真机 macOS 实窗交互与 1,500 轮 / 64 KiB 流式对比压测（离线压测台）
 nsh dev .
 # 一键拉起隔离 Host + 流式模拟模型并用真实票据连接 NSH 实窗（不碰 ~/.areal，退出自动清理）

@@ -12,7 +12,7 @@
    - 退出与交接：`test:host-quit`、`test:host-handoff`、`test:remote-gui-quit`
    - 浏览器预览：`test:browser-contracts`、`test:browser-attach`、`test:browser-loading` 等 `test:browser-*`
    - 后台与 Host：`test:web-journeys`（见 [core.md](core.md)）
-4. 真实 Electron：`make gui-smoke` 在隔离目录验证 Electron、Core 和本地模型。手动看用 `make build && make gui`，先设隔离数据目录。
+4. 真实 Electron：`make gui-smoke` 在隔离目录验证 Electron、Core 和本地模型。手动看先跑 `make build && pnpm --dir clients/gui run build`（`build:desktop` 只构建内部包，不构建 `renderer/dist`），设隔离数据目录后再跑 `make gui`。
 5. 候选安装包：`make gui-package`（只在 Mac）。
 
 ## 只在 Mac 安装包上验

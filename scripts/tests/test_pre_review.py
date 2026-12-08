@@ -87,6 +87,7 @@ class PreReviewRoutingTests(unittest.TestCase):
         clippy = next(step for step in steps if step["id"] == "rust-clippy")
         self.assertIn("areal-client-core", clippy["cmd"])
         self.assertNotIn("areal-nsh-native", clippy["cmd"])
+        self.assertIn("nsh-smoke", [step["id"] for step in steps])
 
 
 if __name__ == "__main__":

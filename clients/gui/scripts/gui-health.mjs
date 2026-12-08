@@ -622,6 +622,24 @@ async function main() {
         direction: "down",
         reason: "frozen workbench.css grew against base",
       });
+    const workbenchCssRel = relative(
+      gitRoot,
+      resolve(root, "renderer/src/workbench.css"),
+    ).replaceAll("\\", "/");
+    const workbenchCssDiff = execFileSyncResult(
+      ["diff", "--numstat", base, "--", workbenchCssRel],
+      gitRoot,
+    );
+    const workbenchCssAdded = workbenchCssDiff ? Number(workbenchCssDiff.split("\t")[0] || 0) : 0;
+    if (Number.isFinite(workbenchCssAdded) && workbenchCssAdded > 0)
+      failures.push({
+        metric: "workbenchCssLines",
+        current: report.metrics.workbenchCssLines.value,
+        baseline: measuredBase.metrics.workbenchCssLines.value,
+        added: workbenchCssAdded,
+        direction: "down",
+        reason: "frozen workbench.css added lines against base",
+      });
     for (const name of ["mainSourceLines", "mainBusinessLines"]) {
       const measured = measuredBase.metrics[name].value;
       if (!before[name] && baseline[name]?.value !== report.metrics[name].value)

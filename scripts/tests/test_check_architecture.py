@@ -69,6 +69,24 @@ class ArchitectureTests(unittest.TestCase):
                 "client-core-purity",
                 1,
             ),
+            (
+                "clients/client-core/src/alias_use.rs",
+                'use std as s;\nfn read_file() { let _ = s::fs::read("x"); }',
+                "client-core-purity",
+                2,
+            ),
+            (
+                "clients/client-core/src/alias_extern.rs",
+                'extern crate std as os_std;\nfn run() { let _ = os_std::process::Command::new("sh"); }',
+                "client-core-purity",
+                2,
+            ),
+            (
+                "clients/client-core/src/alias_self.rs",
+                'use std::{self as root_std};\nfn read_env() { let _ = root_std::env::var("X"); }',
+                "client-core-purity",
+                2,
+            ),
         ]
         for path, source, _, _ in cases:
             self.write(path, source)

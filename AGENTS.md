@@ -38,26 +38,6 @@
 - 契约或用法与文档同步，按适用范围更新 [架构](docs/design/architecture.md)、[API](docs/api/)、[指南](docs/guides/)、[开发文档](docs/development/) 或 [功能](docs/features.md)。架构图遵循[图表规范](docs/design/STYLE_GUIDE.md)。
 - 沿用局部格式。新注释用中文，解释代码无法表达的约束。类型优先推断，避免 `any`。
 
-## 规则与强制检查对照表
+## 门禁维护
 
-维护规则时，凡重复出错且当前无自动拦截的条目，应优先在架构、类型、lint 或测试层补齐门禁，再更新下表。
-
-| 规则 | 强制检查（本地与 CI 统一命令） |
-| --- | --- |
-| 公开仓卫生（无内部术语、本机路径、高置信密钥） | `make check-public-hygiene`（`pre-commit` / CI） |
-| 层级依赖边界与 Renderer 禁止直连桌面桥接 | `scripts/check-architecture.py`、`vp check` `areal/no-renderer-desktop-bridge`（`pre-commit` / `pre-push` / CI） |
-| Host 协议 schema、生成物与桌面契约同步 | `make host-protocol-fast` / `make host-protocol-static`（`pre-commit` / CI） |
-| Rust 异步状态机不超过 64 KiB（防 Linux 2 MiB debug 栈溢出） | `Cargo.toml` + `clippy.toml` `clippy::large_futures`（`make lint` / `pre-push` / CI `rust-lint`） |
-| Rust 禁止跨 `.await` 持有 `std` 锁或 `RefCell` 借用 | `Cargo.toml` `clippy::await_holding_lock` / `await_holding_refcell_ref`（`make lint` / `pre-push` / CI `rust-lint`） |
-| `core/host` 异步路径禁止新增同步 Vault/Subscription 读取 | `scripts/tests/test_sync_vault_in_async.py`（`make script-test` / CI） |
-| Rust 测试故障注入 hook 必须按路径或 ID 分键 | `scripts/tests/test_rust_test_hooks.py`（`make script-test` / CI） |
-| React Hooks 不可放在早返回或条件分支后 | `clients/gui/vite.config.mts` `react/rules-of-hooks`（`vp check` / `pre-commit` / CI `gui-check`） |
-| 禁止改写 `@areal/ui` 外观、原生 `title`、`transition-all`、裸 `ResizeObserver`、静默吞 IDB 事务中止、函数式 `*ErrorBoundary` 空壳、无原因禁用 lint | `clients/gui/vite.config.mts` `areal/no-restyle`、`areal/no-functional-error-boundary` 等规则（`vp check` / `pre-commit` / CI `gui-check`） |
-| 验收脚本禁止 monkey-patch 传输原型与 `async` `waitForFunction` | `clients/gui/vite.config.mts` `areal/no-smoke-transport-patch`、`areal/no-async-wait-for-function`（`vp check` / `pre-commit` / CI `gui-check`） |
-| Host 错误码必须登记用户文案，原始错误仅经 `errorCopy.ts` 进详情（例外须写 `raw-error-ok: <原因>`） | `clients/gui/scripts/ui-honesty-lint.mjs` + `ui-honesty-lint.test.mjs`（`ci-gui-health` / CI） |
-| 界面文案长度预算、双语词条覆盖与 `.mjs`/`.cjs` 测试边界 | `copy-budget.mjs`、`verify-i18n.mjs`、`check-test-module-boundary.mts`（`ci-gui-health` / `verify:ci` / CI） |
-| `legacy`/`compat` 过渡代码标注删除版本且不超期；脚本/文档/workflow 引用一致 | `make check-transitional`、`make check-refs`、`scripts/check-docs.py`、`make workflow-lint`（`pre-push` / CI） |
-| Host UUID 跨语言解析一致（Rust `uuid` 与 GUI 共享契约向量） | `schemas/host-uuid-contract-vectors.json` + `core/host/tests/uuid_contract_vectors.rs` + `clients/gui/renderer/src/host-uuid.test.ts` |
-| Host↔Desktop 生命周期回执结算与私有文件有界非阻塞读取一致 | `schemas/host-lifecycle-contract-vectors.json` + `core/host/tests/lifecycle_contract_vectors.rs` + `clients/gui/scripts/desktop-owner.test.cjs` |
-| 发审前按改动面一键快检（卫生、格式、clippy、GUI 静态/文案/诚实度与文档） | `make pre-review`（`scripts/pre-review.py`） |
-| 准入回执/UNKNOWN 结算、代际归属校验、仅清理归属 PID、隔离数据目录 | 行为测试 + 审查判断（[REVIEW.md](REVIEW.md)） |
+维护或新增规则时，优先在架构、类型、lint 或测试层补齐自动拦截，并同步更新[规则与强制检查对照表](docs/development/guardrails.md)；发审前运行 `make pre-review`。

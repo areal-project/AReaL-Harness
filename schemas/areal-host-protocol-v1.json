@@ -14764,23 +14764,42 @@
       ]
     },
     "ConversationItemPatch": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "$ref": "#/$defs/NativeCoreObject"
+            }
+          },
+          "required": [
+            "id",
+            "value"
+          ],
+          "additionalProperties": false
         },
-        "value": {
-          "$ref": "#/$defs/NativeCoreObject"
-        },
-        "textAppend": {
-          "type": "string"
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "textAppend": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "textAppend"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "id"
-      ],
-      "additionalProperties": false
+      ]
     },
     "ConversationTurnPatch": {
       "type": "object",

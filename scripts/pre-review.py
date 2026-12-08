@@ -117,6 +117,7 @@ def build_steps(
 
     rust_files = [p for p in changed if p.endswith(".rs") or p.endswith("Cargo.toml")]
     gui_files = [p for p in changed if p.startswith("clients/gui/")]
+    nsh_files = [p for p in changed if p.startswith("clients/nsh/")]
     py_files = [
         p
         for p in changed
@@ -175,6 +176,9 @@ def build_steps(
         steps.append(
             {"id": "gui-ui-honesty", "cmd": ["node", "clients/gui/scripts/ui-honesty-lint.mjs"]}
         )
+
+    if nsh_files and (root / "clients/nsh/scripts/smoke.sh").is_file():
+        steps.append({"id": "nsh-smoke", "cmd": ["bash", "clients/nsh/scripts/smoke.sh"]})
 
     if py_files:
         steps.append(

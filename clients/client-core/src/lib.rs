@@ -101,6 +101,7 @@ pub struct HistoryPageResponse {
 }
 
 /// 状态机向平台传输层/UI 发布的声明式副作用，禁止状态机直接做任何 I/O。
+#[must_use = "declarative client effects must be dispatched by the caller"]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ClientEffect {
@@ -191,6 +192,7 @@ impl SessionClientCore {
     }
 
     /// 处理 Host 推送事件，严格校验连接/代际/订阅/项目/序号连续性。
+    #[must_use = "client effects (including ResubscribeSession) must be dispatched"]
     pub fn apply_event(&mut self, event: SessionEvent) -> Vec<ClientEffect> {
         let SessionFreshness::Fresh = self.freshness else {
             return Vec::new();
@@ -280,6 +282,7 @@ impl SessionClientCore {
     }
 
     /// 校验并合入历史分页响应：要求订阅/线程/`snapshotId` 一致且游标单调前进。
+    #[must_use = "history prepend effects must be handled by the caller"]
     pub fn apply_history_page(
         &mut self,
         page: HistoryPageResponse,
@@ -353,6 +356,7 @@ impl SessionClientCore {
             .begin(request_id, project_id, thread_id, draft_revision)
     }
 
+    #[must_use = "transport loss effects must be observed by the caller"]
     pub fn on_transport_lost(&mut self, reason: impl Into<String>) -> Vec<ClientEffect> {
         let reason = reason.into();
         let _ = self.submissions.mark_transport_lost(reason.clone());
@@ -368,6 +372,7 @@ impl SessionClientCore {
         Vec::new()
     }
 
+    #[must_use = "reconcile effects must be dispatched to check UNKNOWN receipts"]
     pub fn on_connected(&self) -> Vec<ClientEffect> {
         self.submissions
             .reconcile_effects()
@@ -376,6 +381,7 @@ impl SessionClientCore {
             .collect()
     }
 
+    #[must_use = "receipt settlement effects must be dispatched by the caller"]
     pub fn settle_submission_receipt(
         &mut self,
         request_id: &str,

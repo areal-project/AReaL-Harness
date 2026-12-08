@@ -308,6 +308,10 @@ const legacyMethods = schema.$defs.RemoteReady.properties.methods.items.enum;
 for (const name of legacyMethods) assert(!/upload|shell\./.test(name));
 assert(schema['x-current'].remote.methods['shell.subscribe']);
 assert.deepEqual(schema.$defs.ProposalHelloParams.properties.grants.items.enum, ['observe','submit','approve','manage']);
+validate('#/$defs/ConversationItemPatch', {id:'item-1', value:{id:'item-1', type:'message'}});
+validate('#/$defs/ConversationItemPatch', {id:'item-1', textAppend:'delta'});
+validate('#/$defs/ConversationItemPatch', {id:'item-1'}, false);
+validate('#/$defs/ConversationItemPatch', {id:'item-1', value:{id:'item-1'}, textAppend:'delta'}, false);
 """
         subprocess.run(["node", "-e", script], cwd=ROOT, check=True)
 

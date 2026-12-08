@@ -53,8 +53,8 @@
       "owner": "clients/client-core",
       "appliesTo": ["clients/client-core/**/*.rs"],
       "allowedRustCrateDeps": ["areal-protocol", "serde", "serde_json", "thiserror"],
-      "forbiddenImportSubstrings": ["std::net", "std::fs", "std::process"],
-      "reason": "Shared client state has no direct transport, filesystem or process dependencies."
+      "forbiddenImportSubstrings": ["std::net", "std::fs", "std::process", "std::env"],
+      "reason": "Shared client state has no direct transport, filesystem, process or environment dependencies."
     },
     {
       "id": "nsh-ui-kit-isolation",

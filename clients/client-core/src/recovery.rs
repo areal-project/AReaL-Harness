@@ -51,6 +51,7 @@ pub enum ReceiptOutcome {
 }
 
 /// 账本状态变更后向外发出的纯声明式副作用。
+#[must_use = "recovery effects must be executed by the caller"]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RecoveryEffect {
@@ -123,6 +124,7 @@ impl SubmissionLedger {
     }
 
     /// 重启恢复：将上次进程残留的 `InFlight` 也收敛为 `Unknown`，避免未决操作被重放。
+    #[must_use = "restored submission ledger must be retained"]
     pub fn restore_after_restart(mut self) -> Self {
         for record in self.records.values_mut() {
             if matches!(record.state, SubmissionState::InFlight) {
@@ -135,6 +137,7 @@ impl SubmissionLedger {
     }
 
     /// 连接就绪后为全部未结算的 `Unknown` 记录生成只读回执核查请求。
+    #[must_use = "receipt check effects must be dispatched by the caller"]
     pub fn reconcile_effects(&self) -> Vec<RecoveryEffect> {
         self.records
             .values()
@@ -148,6 +151,7 @@ impl SubmissionLedger {
     }
 
     /// 使用 Host/Core 的权威回执结算原请求。
+    #[must_use = "settlement effects (including ClearDraftIfRevisionMatches) must be handled"]
     pub fn settle(
         &mut self,
         request_id: &str,

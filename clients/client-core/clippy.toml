@@ -1,0 +1,27 @@
+# 沿用根配置（Clippy 按最近配置文件加载，不与根 clippy.toml 合并）
+future-size-threshold = 65536
+
+# 编译器级阻断纯状态机 crate 访问 OS/文件系统/网络/进程/环境变量（防 `use std as s` 等别名绕过）。
+disallowed-types = [
+  { path = "std::fs::File", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::OpenOptions", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::net::TcpStream", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::net::TcpListener", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::net::UdpSocket", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::process::Command", reason = "areal-client-core must remain pure and OS/IO-free" },
+]
+
+disallowed-methods = [
+  { path = "std::env::var", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::env::var_os", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::env::vars", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::env::current_dir", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::read", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::read_to_string", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::write", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::metadata", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::create_dir", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::create_dir_all", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::remove_file", reason = "areal-client-core must remain pure and OS/IO-free" },
+  { path = "std::fs::remove_dir_all", reason = "areal-client-core must remain pure and OS/IO-free" },
+]

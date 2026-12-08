@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# 校验实验性 NSH 桌面清单（macOS 窗口与本地 Host 权限），并在本机安装 nsh CLI 时静默过滤进度条执行 check/test。
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NSH_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+MANIFEST_ONLY=0
+REQUIRE_NSH=0
+for arg in "$@"; do
+  case "$arg" in
+    --manifest-only) MANIFEST_ONLY=1 ;;
+    --require-nsh) REQUIRE_NSH=1 ;;
+    -h|--help)
+      echo "Usage: bash clients/nsh/scripts/smoke.sh [--manifest-only] [--require-nsh]"
+      exit 0
+      ;;
+    *)
+      echo "[nsh-smoke] unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+python3 - "$NSH_DIR/nsh.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest_path = Path(sys.argv[1])
+data = json.loads(manifest_path.read_text(encoding="utf-8"))
+caps = data.get("capabilities")
+if not isinstance(caps, dict):
+    raise SystemExit("[nsh-smoke] nsh.json missing capabilities object")
+if caps.get("application") is not True:
+    raise SystemExit("[nsh-smoke] nsh.json must enable capabilities.application=true")
+if caps.get("windows") is not True:
+    raise SystemExit("[nsh-smoke] nsh.json must enable capabilities.windows=true for macOS desktop window launch")
+hosts = (caps.get("network") or {}).get("hosts") or []
+if "127.0.0.1" not in hosts:
+    raise SystemExit("[nsh-smoke] nsh.json capabilities.network.hosts must include 127.0.0.1")
+env_allow = (caps.get("process") or {}).get("env") or []
+if "AREAL_NSH_TICKET_FILE" not in env_allow:
+    raise SystemExit("[nsh-smoke] nsh.json capabilities.process.env must include AREAL_NSH_TICKET_FILE")
+print("[nsh-smoke] manifest capabilities OK")
+PY
+
+if [ "$MANIFEST_ONLY" -eq 1 ]; then
+  exit 0
+fi
+
+if ! command -v nsh >/dev/null 2>&1; then
+  if [ "$REQUIRE_NSH" -eq 1 ]; then
+    echo "[nsh-smoke] ERROR: nsh CLI not found on PATH (--require-nsh set)" >&2
+    exit 1
+  fi
+  echo "[nsh-smoke] nsh CLI not installed; manifest check passed, skipping nsh check/test"
+  exit 0
+fi
+
+run_nsh_clean() {
+  local subcmd="$1"
+  local log_file
+  log_file="$(mktemp "${TMPDIR:-/tmp}/areal-nsh-smoke.XXXXXX")"
+  trap 'rm -f "$log_file"' RETURN
+  set +e
+  (cd "$NSH_DIR" && CI=1 NO_COLOR=1 TERM=dumb nsh "$subcmd" . >"$log_file" 2>&1)
+  local status=$?
+  set -e
+  # 剥离 TTY 进度条回车覆盖帧，避免刷屏截断真实编译或单测报错。
+  python3 - "$log_file" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+ansi = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+spinner = re.compile(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+(?:checking|building|testing)\b")
+for line in raw.splitlines():
+    cleaned = ansi.sub("", line.split("\r")[-1]).rstrip()
+    if not cleaned or spinner.match(cleaned):
+        continue
+    print(cleaned)
+PY
+  return "$status"
+}
+
+echo "[nsh-smoke] running nsh check ."
+run_nsh_clean check
+echo "[nsh-smoke] running nsh test ."
+run_nsh_clean test
+echo "[nsh-smoke] passed"

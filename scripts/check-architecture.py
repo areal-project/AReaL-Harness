@@ -127,7 +127,6 @@ def js_imports(source):
 
 RUST_USE = re.compile(r"\b(?:use\s+|extern\s+crate\s+)([\w\s:{},*]+);")
 RUST_NONCODE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|\br(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"')
-STD_PATH = re.compile(r"\bstd\s*::\s*(?:(\w+)|\{([^;]+)\})")
 
 
 def rust_imports(source, patterns):
@@ -138,9 +137,28 @@ def rust_imports(source, patterns):
     for match in RUST_USE.finditer(code):
         if any(p in match[1] for p in patterns if not p.startswith("std::")):
             yield code.count("\n", 0, match.start()) + 1, match[1]
-    # std 模块不会出现在 cargo metadata，另外检查限定路径与分组 use。
+    # std 模块不会出现在 cargo metadata，另外检查限定路径、分组 use 与 std 别名链。
     if std_modules:
-        for match in STD_PATH.finditer(code):
+        std_roots = {"std"}
+        while True:
+            root_alt = "|".join(re.escape(name) for name in sorted(std_roots))
+            alias_re = re.compile(
+                rf"\b(?:use\s+(?:::)?(?:{root_alt})\s+as\s+(\w+)"
+                rf"|extern\s+crate\s+(?:{root_alt})\s+as\s+(\w+)"
+                rf"|(?:{root_alt})\s*::\s*\{{[^;]*\bself\s+as\s+(\w+))"
+            )
+            discovered = {
+                group
+                for m in alias_re.finditer(code)
+                for group in m.groups()
+                if group and group not in std_roots
+            }
+            if not discovered:
+                break
+            std_roots.update(discovered)
+        root_alt = "|".join(re.escape(name) for name in sorted(std_roots))
+        std_path = re.compile(rf"\b(?:{root_alt})\s*::\s*(?:(\w+)|{{([^;]+)}})")
+        for match in std_path.finditer(code):
             modules = [match[1]] if match[1] else re.findall(r"\b\w+", match[2])
             for module in sorted(std_modules.intersection(modules)):
                 yield code.count("\n", 0, match.start()) + 1, f"std::{module}"

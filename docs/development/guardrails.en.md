@@ -1,0 +1,26 @@
+[中文](guardrails.md) | **English**
+
+# Rules and Automated Guardrails Matrix
+
+When maintaining engineering rules, turn any recurring failure without deterministic enforcement into an architecture, type, lint, or test gate first, then record it below. See [AGENTS.md](../../AGENTS.md) for general workflow pointers and [REVIEW.md](../../REVIEW.md) for judgement-based review checks.
+
+| Rule | Automated Check (Unified Local & CI Command) |
+| --- | --- |
+| Public repository hygiene (no internal terms, local paths, or high-confidence secrets) | `make check-public-hygiene` (`pre-commit` / CI) |
+| Layer boundaries, pure OS/IO-free `areal-client-core` (including `std` alias chains and Clippy bans), and no direct desktop bridge in Renderer | `scripts/check-architecture.py`, `clients/client-core/clippy.toml`, `vp check` `areal/no-renderer-desktop-bridge` (`pre-commit` / `pre-push` / CI) |
+| Host protocol schema (including mutually exclusive `ConversationItemPatch` `oneOf`), generated bindings, and desktop contract sync | `make host-protocol-fast` / `make host-protocol-static` (`pre-commit` / CI) |
+| Rust async state machine size <= 64 KiB (prevents Linux 2 MiB debug stack overflow) | `Cargo.toml` + `clippy.toml` `clippy::large_futures` (`make lint` / `pre-push` / CI `rust-lint`) |
+| No `std` locks or `RefCell` borrows held across `.await` in Rust | `Cargo.toml` `clippy::await_holding_lock` / `await_holding_refcell_ref` (`make lint` / `pre-push` / CI `rust-lint`) |
+| No new synchronous Vault/Subscription reads on `core/host` async paths | `scripts/tests/test_sync_vault_in_async.py` (`make script-test` / CI) |
+| Rust fault-injection test hooks keyed by path or ID | `scripts/tests/test_rust_test_hooks.py` (`make script-test` / CI) |
+| React Hooks never placed after early returns or conditional branches | `clients/gui/vite.config.mts` `react/rules-of-hooks` (`vp check` / `pre-commit` / CI `gui-check`) |
+| No restyling `@areal/ui`, native `title`, `transition-all`, bare `ResizeObserver`, silent IDB aborts, functional `*ErrorBoundary` shells, or unjustified lint disables | `clients/gui/vite.config.mts` `areal/no-restyle`, `areal/no-functional-error-boundary`, etc. (`vp check` / `pre-commit` / CI `gui-check`) |
+| Smoke/acceptance scripts must not monkey-patch transport prototypes or use `async` `waitForFunction` | `clients/gui/vite.config.mts` `areal/no-smoke-transport-patch`, `areal/no-async-wait-for-function` (`vp check` / `pre-commit` / CI `gui-check`) |
+| Frozen `renderer/src/workbench.css` strict delete-only ratchet (both line count and zero added diff lines) | `clients/gui/scripts/gui-health.mjs` + `clients/gui/scripts/gui-health.test.mjs` (`ci-gui-health` / CI) |
+| Host error codes mapped to user copy; raw errors routed to details via `errorCopy.ts` (exceptions require `raw-error-ok: <reason>`) | `clients/gui/scripts/ui-honesty-lint.mjs` + `clients/gui/scripts/ui-honesty-lint.test.mjs` (`ci-gui-health` / CI) |
+| UI copy length budgets, bilingual i18n coverage, and `.mjs`/`.cjs` test module boundaries | `clients/gui/scripts/copy-budget.mjs`, `clients/gui/scripts/verify-i18n.mjs`, `clients/gui/scripts/check-test-module-boundary.mts` (`ci-gui-health` / `verify:ci` / CI) |
+| Transitional `legacy`/`compat` markers carry non-expired removal versions; script/doc/workflow references stay aligned | `make check-transitional`, `make check-refs`, `scripts/check-docs.py`, `make workflow-lint` (`pre-push` / CI) |
+| Cross-language Host UUID parsing parity (Rust `uuid` and GUI shared contract vectors) | `schemas/host-uuid-contract-vectors.json` + `core/host/tests/uuid_contract_vectors.rs` + `clients/gui/renderer/src/host-uuid.test.ts` |
+| Host↔Desktop lifecycle receipt settlement and bounded non-blocking private file reads | `schemas/host-lifecycle-contract-vectors.json` + `core/host/tests/lifecycle_contract_vectors.rs` + `clients/gui/scripts/desktop-owner.test.cjs` |
+| Pre-review diff-scoped fast check (hygiene, formatting, clippy, GUI static/copy/honesty, NSH manifest/smoke, and docs) | `make pre-review` (`scripts/pre-review.py`, `clients/nsh/scripts/smoke.sh`) |
+| Admission receipts/`UNKNOWN` settlement, cross-instance ledger recovery, gesture start-token binding, owned-PID cleanup, isolated data dirs | Behavioral tests + review judgement ([REVIEW.md](../../REVIEW.md)) |

@@ -637,6 +637,15 @@ test("workbenchCssLines enforces a blocking delete-only ratchet on renderer/src/
   assert.equal(grewAgainstBase.status, 1, grewAgainstBase.stderr);
   assert.match(grewAgainstBase.stderr, /frozen workbench\.css grew against base/);
 
+  // 删一行再增一行（总行数不变）也必须阻断，确保冻结文件严格只删不增。
+  await f.put(
+    "renderer/src/workbench.css",
+    ".legacy { color: red; }\n.replacement { display: grid; }\n",
+  );
+  const replaced = f.run("--check", "--base=HEAD");
+  assert.equal(replaced.status, 1, replaced.stderr);
+  assert.match(replaced.stderr, /frozen workbench\.css added lines against base/);
+
   // 缩减行数与彻底移除均可通过。
   await f.put("renderer/src/workbench.css", ".legacy { color: red; }\n");
   assert.equal(f.run("--check", "--base=HEAD").status, 0);
