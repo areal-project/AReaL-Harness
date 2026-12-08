@@ -1,0 +1,30 @@
+clients/nsh/App.test.tsx
+  h_6273be3493c652 393-403
+clients/nsh/README.md
+  h_6273be3493c652 21,23-24
+clients/nsh/app-shell/AppShell.tsx
+  h_6273be3493c652 2-14,17,19-20,49-53,114-115,122,126,128-136,154,164-181,183-193,203,206-217,222-225,228,231-235,237-245,249-266,280,282,290-292,299-301,303-307,309-393
+clients/nsh/features/chat/ChatFeature.tsx
+  h_6273be3493c652 1-2,4-9,24,27,30-53,71-96,114,116-274,297-326,328,358,364-389,391-397,403,406-413,416,418,420-456,459-521,523-532,534-536,538-572,576
+clients/nsh/features/chat/benchmarkFixtures.ts
+  h_6273be3493c652 1-96
+clients/nsh/features/chat/workflows.ts
+  h_6273be3493c652 57,139,257-322
+clients/nsh/scripts/dev-with-isolated-host.mjs
+  h_6273be3493c652 1-316
+clients/nsh/ui-kit/SurfacePrimitives.tsx
+  h_6273be3493c652 1-3,5-21,30-32,35-42,47-110,114-119,122-147
+clients/nsh/ui-kit/tokens.ts
+  h_6273be3493c652 19-20,23,26-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "36adc6f0b2a4710bb695f8b6c81286e1a99695a5",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
