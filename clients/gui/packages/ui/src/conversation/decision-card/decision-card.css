@@ -1,6 +1,16 @@
+@keyframes areal-decision-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--spacing-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 .decision-card {
   container: decision-card / inline-size;
-  margin-bottom: var(--spacing-inline);
+  margin-bottom: var(--spacing-field);
   padding: var(--spacing-field);
   border: var(--border-width-default) solid var(--color-border-hairline);
   border-radius: var(--radius-dialog);
@@ -9,6 +19,7 @@
   color: var(--color-foreground);
   font-size: var(--text-ui-base);
   line-height: var(--line-height-ui);
+  animation: areal-decision-enter var(--motion-normal) var(--ease-enter);
 }
 .decision-card-header {
   display: flex;

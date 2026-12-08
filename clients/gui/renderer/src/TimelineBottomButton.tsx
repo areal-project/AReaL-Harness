@@ -4,7 +4,7 @@ import { Button } from "./components/ui/button.js";
 /** Explicit local reading navigation, shared independently of Core execution. */
 export function TimelineBottomButton({ onClick }: { onClick: () => void }) {
   return (
-    <div className="inline-flex transition-opacity delay-150 duration-0 starting:opacity-0">
+    <div className="inline-flex transition-[opacity,transform] duration-(--motion-normal) ease-(--ease-enter) starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
       <Button
         type="button"
         variant="floating"

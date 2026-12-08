@@ -9,16 +9,16 @@
   color: var(--color-foreground);
   background: var(--color-background);
 }
-/* Same rhythm as the settings navigation: title, group labels, navigation rows. */
+/* Same rhythm as the home & task sidebars: full-height transparent surface with hairline divider. */
 .plugin-center-sidebar {
   width: 210px;
   min-width: 180px;
   display: flex;
   flex-direction: column;
   gap: calc(var(--spacing-inline) / 4);
-  padding: var(--spacing-field) var(--spacing-inline) var(--spacing-inline);
-  border-right: var(--border-width-default) solid var(--color-border);
-  background: var(--color-navigation-background);
+  padding: var(--shell-bar-height) var(--spacing-inline) var(--spacing-inline);
+  border-right: var(--border-width-default) solid var(--color-border-hairline);
+  background: transparent;
 }
 .plugin-center-sidebar-title {
   padding: 0 var(--spacing-inline) calc(var(--spacing-inline) * 3 / 2);

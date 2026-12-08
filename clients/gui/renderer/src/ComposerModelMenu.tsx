@@ -346,6 +346,7 @@ export function ComposerModelMenu({
           <span className="composer-model-name min-w-0 flex-1 truncate font-medium text-foreground">
             {label}
           </span>
+          <ChevronDown size={13} className="shrink-0 text-foreground-subtle" aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent
           aria-label={t("chat.composer.chooseModel")}

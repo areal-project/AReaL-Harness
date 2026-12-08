@@ -21,7 +21,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--color-sidebar);
+  /* 与主会话侧栏统一使用透明底 + 细分割线，避免深色模式下顶栏下方切出断层灰块。 */
+  background: transparent;
   border-right: var(--border-width-default) solid var(--color-border-hairline);
   padding: 0 var(--spacing-inline) var(--spacing-inline);
 }

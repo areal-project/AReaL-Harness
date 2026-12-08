@@ -221,6 +221,7 @@ export function TurnNavigation({
   );
 
   const [hasRailRoom, setHasRailRoom] = useState(true);
+  const [hasScrollableHistory, setHasScrollableHistory] = useState(false);
   useEffect(() => {
     const element = container.current;
     if (!element) return;
@@ -230,6 +231,11 @@ export function TurnNavigation({
       if (element.clientWidth > 0) {
         const enoughRoom = element.clientWidth >= 720;
         setHasRailRoom((prev) => (prev === enoughRoom ? prev : enoughRoom));
+      }
+      if (element.clientHeight > 0) {
+        const scrollable =
+          latest.current.ids.length >= 4 || element.scrollHeight > element.clientHeight + 48;
+        setHasScrollableHistory((prev) => (prev === scrollable ? prev : scrollable));
       }
       const top = element.getBoundingClientRect().top + 72;
       const sections = turnSections(element);
@@ -296,8 +302,8 @@ export function TurnNavigation({
     };
   }, [preview?.turnId, preview?.source, container]);
 
-  // 仅在 2 轮及以上对话且阅读列左侧有足够留白时显示轮次导航条，避免单轮或窄屏/分屏时压到正文左边缘。
-  if (turns.length < 2 || !hasRailRoom) return null;
+  // 仅在出现可滚动历史（或 4 轮及以上）且阅读列左侧有足够留白时显示轮次导航条，避免短对话在画布左缘留出零星细线。
+  if (turns.length < 2 || !hasRailRoom || !hasScrollableHistory) return null;
   const prompt = (turn: Data) =>
     goalContinuationLabel(turn) ??
     ((turn.items ?? []).find((item: Data) => item.type === "userMessage")?.content ?? [])
@@ -315,7 +321,7 @@ export function TurnNavigation({
   return (
     <>
       <nav
-        className="turn-navigation"
+        className="turn-navigation start-1"
         aria-label="对话轮次"
         ref={rail}
         onPointerEnter={() => {

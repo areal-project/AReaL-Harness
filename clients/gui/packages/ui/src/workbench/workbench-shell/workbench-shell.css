@@ -240,6 +240,7 @@
   content: "";
   position: absolute;
   inset: 0 var(--spacing-inline) 0 calc(var(--spacing-inline) * 7 / 8);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 .sidebar-resize:hover::after,
 .sidebar-resize:focus-visible::after {
@@ -606,9 +607,7 @@
 
 .navigation-task-row {
   min-height: var(--navigation-row-height);
-  padding: calc((var(--navigation-row-height) - var(--line-height-ui-sm)) / 2)
-    calc((var(--navigation-row-height) - var(--line-height-ui-sm)) / 2)
-    calc((var(--navigation-row-height) - var(--line-height-ui-sm)) / 2) var(--spacing-inline);
+  padding: calc((var(--navigation-row-height) - var(--line-height-ui-sm)) / 2) var(--spacing-inline);
   border-radius: var(--radius-navigation);
   font-size: var(--text-ui-caption);
   font-weight: var(--ui-font-weight);

@@ -15,7 +15,8 @@ export function ConversationDraftEmptyState({
       <p>
         {projectName ? (
           <>
-            {t("chat.draft.promptPrefix")} <span className="draft-task-project">{projectName}</span>{" "}
+            {t("chat.draft.promptPrefix")}{" "}
+            <span className="draft-task-project decoration-foreground-subtle">{projectName}</span>{" "}
             {t("chat.draft.promptSuffix")}
           </>
         ) : (

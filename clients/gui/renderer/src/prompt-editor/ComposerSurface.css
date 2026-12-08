@@ -180,3 +180,22 @@
 .composer-effort-menu .composer-effort-center[data-fast-toggle="true"] {
   padding-inline: calc(var(--spacing-inline) * 7 / 2);
 }
+
+/* 排队消息顶帽：与新建草稿项目条共用半内嵌视觉语法，弱化边界并平滑入场。 */
+@keyframes composer-queue-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--spacing-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.composer-queue {
+  margin-inline: calc(var(--composer-inset) + var(--spacing-inline) / 2);
+  background: var(--color-composer-action-bar);
+  border-color: var(--color-border-hairline);
+  corner-shape: superellipse(1.5);
+  animation: composer-queue-enter var(--motion-normal) var(--ease-enter);
+}

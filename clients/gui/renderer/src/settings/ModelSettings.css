@@ -318,7 +318,13 @@
     overflow-y: auto;
     padding-inline: var(--spacing-1);
     margin-inline: calc(var(--spacing-1) * -1);
-    padding-bottom: var(--spacing-section);
+    padding-bottom: calc(var(--spacing-section) * 2);
+    /* 列表滚入底部固定保存栏前柔和渐隐，避免首行模型卡片被硬切腰斩。 */
+    mask-image: linear-gradient(
+      to bottom,
+      currentColor calc(100% - var(--spacing-section)),
+      transparent 100%
+    );
   }
   .settings-modal-dialog .model-settings .provider-save-actions {
     position: static;

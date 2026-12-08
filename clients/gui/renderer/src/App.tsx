@@ -671,7 +671,7 @@ function AppContent({ services }: { services: PlatformServices }) {
                   )}
                   split={workspaceView === "split" && !pluginsOpen && !taskCenterOpen}
                 >
-                  {!taskCenterOpen && (
+                  {!taskCenterOpen && (!pluginsOpen || !sidebar) && (
                     <ConversationHeader
                       session={session}
                       surfaces={surfaces}
