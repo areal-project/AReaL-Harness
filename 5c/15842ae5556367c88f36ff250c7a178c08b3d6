@@ -1,0 +1,19 @@
+clients/gui/renderer/src/conversationReadingDom.ts
+  s_aaa406b705ccfe::t_4bae3b3a377559 128-130,137-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5c15842ae5556367c88f36ff250c7a178c08b3d6",
+  "prompts": {},
+  "sessions": {
+    "s_aaa406b705ccfe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25561-57a6-7a00-b6e8-2be41705e903",
+        "model": "areal_3d_1129_from_s49_multiview107_s49"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
