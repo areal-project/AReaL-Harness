@@ -22,11 +22,48 @@ type ReviewState =
  * receipt can open the current file; it does not identify a write or a Diff.
  * Tool arguments alone and Shell output cannot prove a file result.
  */
+function recordVerifiedWorkspaceReceipt(
+  result: Data | undefined,
+  files: Map<string, { path: string; size: number }>,
+) {
+  if (
+    !result ||
+    typeof result !== "object" ||
+    typeof result.path !== "string" ||
+    !result.path.startsWith("workspace://repo/") ||
+    !/^[a-f0-9]{64}$/.test(result.sha256) ||
+    !Number.isSafeInteger(result.size) ||
+    result.size < 0
+  )
+    return;
+  const path = result.path.slice("workspace://repo/".length);
+  if (!path || path.split("/").some((component: string) => component === ".." || component === "."))
+    return;
+  files.set(path, { path, size: result.size });
+}
+
 export function verifiedFileReceipts(items: Data[]): Map<string, { path: string; size: number }> {
   const files = new Map<string, { path: string; size: number }>();
   for (const item of items) {
+    if (item.type !== "dynamicToolCall") continue;
+    if (item.tool === "edit_files") {
+      if (item.status === "inProgress") continue;
+      for (const part of recordItems(item.contentItems)) {
+        if (!["inputText", "text"].includes(part.type)) continue;
+        try {
+          const parsed = JSON.parse(part.text);
+          for (const entry of recordItems(parsed?.files)) {
+            if (entry.status === "APPLIED") {
+              recordVerifiedWorkspaceReceipt(entry.receipt?.data, files);
+            }
+          }
+        } catch {
+          /* Unsupported tool results remain in the original activity. */
+        }
+      }
+      continue;
+    }
     if (
-      item.type !== "dynamicToolCall" ||
       !["fs_read", "fs_create", "fs_write", "fs_apply_patch", "fs_apply_patches"].includes(
         item.tool,
       ) ||
@@ -37,22 +74,7 @@ export function verifiedFileReceipts(items: Data[]): Map<string, { path: string;
     for (const part of recordItems(item.contentItems)) {
       if (!["inputText", "text"].includes(part.type)) continue;
       try {
-        const result = JSON.parse(part.text);
-        if (
-          typeof result.path !== "string" ||
-          !result.path.startsWith("workspace://repo/") ||
-          !/^[a-f0-9]{64}$/.test(result.sha256) ||
-          !Number.isSafeInteger(result.size) ||
-          result.size < 0
-        )
-          continue;
-        const path = result.path.slice("workspace://repo/".length);
-        if (
-          !path ||
-          path.split("/").some((component: string) => component === ".." || component === ".")
-        )
-          continue;
-        files.set(path, { path, size: result.size });
+        recordVerifiedWorkspaceReceipt(JSON.parse(part.text), files);
       } catch {
         /* Unsupported tool results remain in the original activity. */
       }
@@ -67,7 +89,9 @@ export function verifiedFileReceipts(items: Data[]): Map<string, { path: string;
 export function verifiedWrittenFiles(items: Data[]): Map<string, { path: string; size: number }> {
   return verifiedFileReceipts(
     items.filter((item) =>
-      ["fs_create", "fs_write", "fs_apply_patch", "fs_apply_patches"].includes(item.tool),
+      ["fs_create", "fs_write", "fs_apply_patch", "fs_apply_patches", "edit_files"].includes(
+        item.tool,
+      ),
     ),
   );
 }

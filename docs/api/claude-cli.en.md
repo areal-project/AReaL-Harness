@@ -24,7 +24,7 @@ Models use configured Chat Completions/Responses APIs. State defaults to `~/.are
 | --permission-mode | inherit (default)/default/acceptEdits/dontAsk/plan/bypassPermissions; never substitutes Runtime grants |
 | --system-prompt[-file] / --append-system-prompt[-file] | Replace/append general instructions; files up to 32 KiB |
 | --mcp-config / --strict-mcp-config | Per-run MCP; strict disables deployment MCP; external Core rejects overrides |
-| --config / --workspace / --desktop-config | Local deployment, incompatible with external endpoint |
+| --config / --workspace / --desktop-config / --runtime-output-bytes | Local deployment and cumulative output budget, incompatible with external endpoint |
 | --allow-write / --allow-network / --allow-concurrent-writes | Trusted deployment grants |
 | --endpoint / --auth-file | Connect externally without shutting down the service on exit |
 

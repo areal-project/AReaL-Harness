@@ -266,6 +266,7 @@ impl Local {
             allow_write: args.allow_write,
             allow_network: args.allow_network,
             allow_concurrent_writes: args.allow_concurrent_writes,
+            runtime_output_bytes: args.runtime_output_bytes,
             no_deployment_mcp: args.strict_mcp_config && mcp.is_empty(),
             ..Default::default()
         };

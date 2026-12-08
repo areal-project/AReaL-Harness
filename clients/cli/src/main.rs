@@ -186,6 +186,9 @@ struct Cli {
     allow_network: bool,
     #[arg(long, conflicts_with = "endpoint")]
     allow_concurrent_writes: bool,
+    /// 独立设置本次部署及后代 Scope 的累计输出预算（至少覆盖单命令上限，最多 16 GiB）。
+    #[arg(long, conflicts_with = "endpoint", value_parser = clap::value_parser!(u64).range(1..=16 * 1024 * 1024 * 1024))]
+    runtime_output_bytes: Option<u64>,
     #[arg(long, conflicts_with = "endpoint")]
     desktop_config: Option<PathBuf>,
     #[arg(long, conflicts_with = "endpoint")]
@@ -532,6 +535,29 @@ mod tests {
                 .unwrap()
                 .command
                 .is_none()
+        );
+        let exec = MultitoolCli::try_parse_from([
+            "areal",
+            "exec",
+            "long multimodal task",
+            "--runtime-output-bytes",
+            "1073741824",
+        ])
+        .unwrap();
+        assert!(
+            matches!(exec.command, Some(Command::Exec(cli)) if cli.runtime_output_bytes == Some(1_073_741_824))
+        );
+        assert!(
+            MultitoolCli::try_parse_from([
+                "areal",
+                "exec",
+                "remote",
+                "--endpoint",
+                "ws://127.0.0.1:9000",
+                "--runtime-output-bytes",
+                "1073741824",
+            ])
+            .is_err()
         );
     }
 }

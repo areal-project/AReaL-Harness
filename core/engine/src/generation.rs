@@ -412,7 +412,14 @@ impl Engine {
         let mut previous_usage = None;
         let mut preflight_compactions = 0;
         let mut overflow_recovered = false;
-        let mut observed_overflow_ceiling: Option<context::CompactionCeiling> = None;
+        let model_identity = format!("{}:{}", model.provider(), model.name());
+        let mut observed_overflow_ceiling: Option<context::CompactionCeiling> = cell
+            .observed_overflow_ceiling
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(id, _)| id == &model_identity)
+            .map(|(_, ceiling)| *ceiling);
         let mut group_results = Vec::<Value>::new();
         let mut child_results = Value::Null;
         let mut observed_children = HashSet::new();
@@ -766,10 +773,11 @@ impl Engine {
                 context_budget.target = (context_budget.input_limit.saturating_mul(3) / 5)
                     .max(512)
                     .min(context_budget.input_limit.saturating_sub(1));
-                if context_budget.window == 0 {
-                    context_budget.window = context_budget
-                        .input_limit
-                        .saturating_add(context_budget.reserve);
+                let shrunk_window = context_budget
+                    .input_limit
+                    .saturating_add(context_budget.reserve);
+                if context_budget.window == 0 || shrunk_window < context_budget.window {
+                    context_budget.window = shrunk_window;
                 }
             }
             let tools_enabled = !final_round && !output_handoff && !tool_definitions.is_empty();
@@ -823,6 +831,8 @@ impl Engine {
                         if let Some(ceiling) = observed_overflow_ceiling.as_mut() {
                             ceiling.max_input_tokens = Some(adjusted);
                         }
+                        *cell.observed_overflow_ceiling.lock().unwrap() =
+                            observed_overflow_ceiling.map(|c| (model_identity.clone(), c));
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -1036,6 +1046,7 @@ impl Engine {
                 let output_before = (text_output_bytes, media_output_bytes);
                 let mut response_bytes = 0usize;
                 let mut observed_input_tokens = 0u64;
+                let mut observed_output_tokens = 0u64;
                 let mut visible_response_bytes = 0usize;
                 let mut request_trace = self
                     .trace_begin(cell, "model", model.name(), None, Some(&logical_request_id))
@@ -1792,17 +1803,67 @@ impl Engine {
                                 let diagnostic = format!("{blocker}: {error}");
                                 return Err(error.context(diagnostic));
                             }
-                            let overflow_code =
-                                model::terminal_outcome(&error).and_then(|outcome| {
-                                    matches!(
-                                        outcome.code.as_str(),
-                                        "LLM_CONTEXT_WINDOW_EXCEEDED" | "MODEL_REQUEST_TOO_LARGE"
+                            let effective_max_output = model
+                                .capabilities()
+                                .max_output_tokens
+                                .unwrap_or(0)
+                                .max(self.limits.context_output_reserve_tokens)
+                                .max(512)
+                                as u64;
+                            // 配置窗口大于模型真实物理窗口时，输入逼近物理天花板会使输出仅生成少量 token 即触发 finish_reason=length；
+                            // 按实测 (input + output) 动态下修有效输入上限并执行压缩，避免反向追加 recovery_hint 锁死会话。
+                            let squeezed_length_ceiling = model::terminal_outcome(&error)
+                                .is_some_and(|outcome| {
+                                    outcome.code == "LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED"
+                                })
+                                .then(|| {
+                                    if observed_input_tokens == 0
+                                        || observed_output_tokens == 0
+                                        || observed_input_tokens <= observed_output_tokens
+                                        || observed_output_tokens.saturating_mul(2)
+                                            >= effective_max_output
+                                    {
+                                        return None;
+                                    }
+                                    let total = usize::try_from(
+                                        observed_input_tokens
+                                            .saturating_add(observed_output_tokens),
                                     )
-                                    .then_some(outcome.code)
+                                    .ok()?;
+                                    if total <= overhead.saturating_add(1024) {
+                                        return None;
+                                    }
+                                    let reserve = (effective_max_output as usize).min(total / 3);
+                                    let physical_limit = total.saturating_sub(reserve);
+                                    let scaled_limit = usize::try_from(
+                                        u128::from(request_estimate as u64)
+                                            .saturating_mul(physical_limit as u128)
+                                            / u128::from(observed_input_tokens),
+                                    )
+                                    .unwrap_or(physical_limit);
+                                    Some(
+                                        physical_limit
+                                            .min(scaled_limit)
+                                            .max(overhead.saturating_add(384))
+                                            .max(1024),
+                                    )
+                                })
+                                .flatten();
+                            let overflow_code = squeezed_length_ceiling
+                                .map(|_| "LLM_CONTEXT_WINDOW_EXCEEDED".to_owned())
+                                .or_else(|| {
+                                    model::terminal_outcome(&error).and_then(|outcome| {
+                                        matches!(
+                                            outcome.code.as_str(),
+                                            "LLM_CONTEXT_WINDOW_EXCEEDED"
+                                                | "MODEL_REQUEST_TOO_LARGE"
+                                        )
+                                        .then_some(outcome.code)
+                                    })
                                 });
                             if !overflow_recovered
                                 && !final_round
-                                && response_bytes == 0
+                                && (response_bytes == 0 || squeezed_length_ceiling.is_some())
                                 && calls.is_empty()
                                 && self.limits.context_compaction_enabled
                                 && self.limits.context_auto_compaction
@@ -1823,7 +1884,13 @@ impl Engine {
                                 }
                                 let mut next_ceiling =
                                     observed_overflow_ceiling.unwrap_or_default();
-                                if code == "LLM_CONTEXT_WINDOW_EXCEEDED" {
+                                if let Some(limit) = squeezed_length_ceiling {
+                                    next_ceiling.max_input_tokens = Some(
+                                        next_ceiling
+                                            .max_input_tokens
+                                            .map_or(limit, |prev| prev.min(limit)),
+                                    );
+                                } else if code == "LLM_CONTEXT_WINDOW_EXCEEDED" {
                                     let compressible = request_estimate.saturating_sub(overhead);
                                     let shrunk = overhead
                                         .saturating_add(compressible / 2)
@@ -1865,7 +1932,10 @@ impl Engine {
                                 {
                                     ceiling.max_input_tokens = Some(adjusted);
                                 }
-                                if code == "MODEL_REQUEST_TOO_LARGE"
+                                *cell.observed_overflow_ceiling.lock().unwrap() =
+                                    observed_overflow_ceiling.map(|c| (model_identity.clone(), c));
+                                if (code == "MODEL_REQUEST_TOO_LARGE"
+                                    || squeezed_length_ceiling.is_some())
                                     && cell
                                         .state
                                         .lock()
@@ -2270,6 +2340,10 @@ impl Engine {
                                         request_estimate,
                                         observed_input_tokens,
                                     );
+                                }
+                                if usage.output_tokens > 0 {
+                                    observed_output_tokens =
+                                        observed_output_tokens.saturating_add(usage.output_tokens);
                                 }
                                 let mut state = cell.state.lock().await;
                                 let turn = state.thread.turns.last_mut().unwrap();

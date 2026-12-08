@@ -141,11 +141,22 @@ async fn runtime(
                     *command.path_mut() = relative;
                     log.lock().await.push(json!({"file":command}));
                     // 真实描述符文件实现和 CAS；RPC/Scope 仅由夹具提供，不冒充 OS 沙箱验收。
-                    areal_runtime_fs::execute(FileHelperRequest {
+                    match areal_runtime_fs::execute(FileHelperRequest {
                         root: root_path.to_string_lossy().into_owned(),
                         command,
-                    })
-                    .unwrap()
+                    }) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            peer_write
+                                .write_all(
+                                    format!("{}\n", json!({"id":req["id"],"error":error}))
+                                        .as_bytes(),
+                                )
+                                .await
+                                .unwrap();
+                            continue;
+                        }
+                    }
                 }
                 "process.start" => {
                     let argv: Vec<String> =
@@ -1249,6 +1260,136 @@ async fn presentation_follows_each_actual_model_and_intersects_custom_names_with
         }
         assert!(!program.contains("### tools.edit_files\n"));
     }
+    engine.shutdown().await;
+    client.shutdown().await.unwrap();
+    runtime.await.unwrap();
+}
+
+#[tokio::test]
+async fn edit_files_replace_mode_overwrites_observed_files_while_preserving_create_conflict_guard()
+{
+    struct ReplaceModel {
+        round: AtomicUsize,
+    }
+    #[async_trait]
+    impl Model for ReplaceModel {
+        fn name(&self) -> &str {
+            "edit-files-replace-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(
+            &self,
+            messages: Vec<Message>,
+            tools: Vec<Value>,
+        ) -> anyhow::Result<ModelStream> {
+            let edit_def = tools
+                .iter()
+                .find(|t| t["function"]["name"] == "edit_files")
+                .expect("edit_files in wide menu");
+            assert!(
+                edit_def["function"]["parameters"]["properties"]["files"]["items"]["oneOf"]
+                    .is_null(),
+                "wire tool schema must not send nested oneOf"
+            );
+            let event = match self.round.fetch_add(1, Ordering::SeqCst) {
+                0 => call(
+                    "edit_files",
+                    json!({"files":[
+                        {"path":"job.yaml","text":"stage: s1\n"},
+                        {"path":"patch.yaml","text":"mode: full\n"}
+                    ]}),
+                    0,
+                ),
+                1 => {
+                    let res: Value =
+                        serde_json::from_str(&messages.last().unwrap().text_content())?;
+                    assert_eq!(res["allApplied"], true);
+                    // 反例：未声明 replace: true 时对已存在文件传 text 仍须命中 CONFLICT，防止误覆盖未读文件。
+                    call(
+                        "edit_files",
+                        json!({"files":[{"path":"job.yaml","text":"stage: accidental\n"}]}),
+                        1,
+                    )
+                }
+                2 => {
+                    let res: Value =
+                        serde_json::from_str(&messages.last().unwrap().text_content())?;
+                    assert_eq!(res["allApplied"], false);
+                    assert_eq!(res["files"][0]["status"], "FAILED");
+                    assert_eq!(
+                        res["files"][0]["receipt"]["data"]["error"]["code"],
+                        "CONFLICT"
+                    );
+                    // 正例：先观测两个文件，再在同一批次分别用 replace: true 整文件替换与 patches 局部补丁修改。
+                    call("fs_read", json!({"path":"job.yaml"}), 2)
+                }
+                3 => call("fs_read", json!({"path":"patch.yaml"}), 3),
+                4 => call(
+                    "edit_files",
+                    json!({"files":[
+                        {"path":"job.yaml","text":"stage: s2\n","replace":true},
+                        {"path":"patch.yaml","patches":[{"oldText":"mode: full","newText":"mode: verified"}]}
+                    ]}),
+                    4,
+                ),
+                _ => {
+                    let res: Value =
+                        serde_json::from_str(&messages.last().unwrap().text_content())?;
+                    assert_eq!(res["allApplied"], true, "replace+patch failed: {res}");
+                    ModelEvent::text("verified create, conflict guard, replace, and patch")
+                }
+            };
+            Ok(Box::pin(futures_util::stream::iter([Ok(event)])))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let (client, runtime) = runtime(&workspace, Default::default()).await;
+    let engine = Engine::open_with_runtime(
+        &dir.path().join("data"),
+        Arc::new(ReplaceModel {
+            round: AtomicUsize::new(0),
+        }),
+        Limits::default(),
+        RuntimeConfig {
+            client: client.clone(),
+            workspace: workspace.clone(),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        },
+    )
+    .unwrap();
+    let thread = engine
+        .create(workspace.to_str().unwrap().into())
+        .await
+        .unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("test edit_files modes")])
+        .await
+        .unwrap();
+    let settled = tokio::time::timeout(Duration::from_secs(10), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        settled.turns[0].status,
+        TurnStatus::Completed,
+        "{:?}",
+        settled.turns[0].error
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("job.yaml")).unwrap(),
+        "stage: s2\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("patch.yaml")).unwrap(),
+        "mode: verified\n"
+    );
     engine.shutdown().await;
     client.shutdown().await.unwrap();
     runtime.await.unwrap();

@@ -151,15 +151,99 @@ pub(super) fn is_permanent_error_label(label: &str) -> bool {
             | "content_filter"
             | "max_tokens"
             | "max_output_tokens"
+            | "request_too_large"
             | "invalid_messages"
             | "validation_error"
             | "previous_response_not_found"
     )
 }
 
+fn numeric_status_label(status: u64) -> Option<&'static str> {
+    match status {
+        400 | 422 => Some("bad_request"),
+        401 => Some("unauthorized"),
+        403 => Some("forbidden"),
+        404 => Some("not_found_error"),
+        408 | 504 => Some("gateway_timeout"),
+        413 => Some("request_too_large"),
+        429 => Some("too_many_requests"),
+        500 => Some("server_error"),
+        502 => Some("bad_gateway"),
+        503 => Some("service_unavailable"),
+        529 => Some("overloaded"),
+        _ => None,
+    }
+}
+
+fn normalized_gateway_label(token: &str) -> Option<&'static str> {
+    if token.is_empty() || token.len() > 64 || !token.is_ascii() {
+        return None;
+    }
+    if let Ok(code) = token.parse::<u64>() {
+        return numeric_status_label(code);
+    }
+    let compact: String = token
+        .bytes()
+        .filter(|b| !matches!(b, b'_' | b'-' | b'.'))
+        .map(|b| b.to_ascii_lowercase() as char)
+        .collect();
+    match compact.as_str() {
+        "badrequesterror" | "badrequest" => Some("bad_request"),
+        "invalidrequesterror" => Some("invalid_request_error"),
+        "invalidrequest" => Some("invalid_request"),
+        "invalidargumenterror" | "invalidargument" => Some("invalid_argument"),
+        "contextlengthexceedederror" | "contextlengthexceeded" => Some("context_length_exceeded"),
+        "requesttoolargeerror" | "payloadtoolargeerror" | "requesttoolarge" => {
+            Some("request_too_large")
+        }
+        "maxtokenserror" | "maxoutputtokenserror" => Some("max_output_tokens"),
+        "authenticationerror" | "unauthenticatederror" => Some("authentication_error"),
+        "unauthorizederror" => Some("unauthorized"),
+        "permissiondeniederror" | "permissionerror" | "forbiddenerror" | "accessdeniederror" => {
+            Some("permission_denied")
+        }
+        "notfounderror" | "modelnotfounderror" => Some("not_found_error"),
+        "ratelimiterror" | "ratelimitexceedederror" => Some("rate_limit_error"),
+        "toomanyrequestserror" => Some("too_many_requests"),
+        "internalservererror" | "internalerror" | "servererror" | "apierror" => {
+            Some("server_error")
+        }
+        "badgatewayerror" => Some("bad_gateway"),
+        "serviceunavailableerror" => Some("service_unavailable"),
+        "overloadederror" | "serverisoverloaded" => Some("overloaded"),
+        "gatewaytimeouterror" | "apitimeouterror" | "timeouterror" | "readtimeouterror" => {
+            Some("gateway_timeout")
+        }
+        "upstreamtimeout" => Some("upstream_timeout"),
+        "apiconnectionerror" | "upstreamunavailable" => Some("upstream_unavailable"),
+        _ => None,
+    }
+}
+
 fn known_error_label(label: &str) -> Option<&str> {
     let token = label.trim();
-    (is_transient_error_label(token) || is_permanent_error_label(token)).then_some(token)
+    if is_transient_error_label(token) || is_permanent_error_label(token) {
+        Some(token)
+    } else {
+        normalized_gateway_label(token)
+    }
+}
+
+fn context_limit_message_prefix(message: &str) -> bool {
+    let trimmed = message.trim_start();
+    trimmed.starts_with("This model's maximum context length is ")
+        || trimmed.starts_with("Requested token count exceeds the model's maximum context length")
+        || trimmed.starts_with("prompt is too long:")
+        || (trimmed.starts_with("'max_tokens' or 'max_completion_tokens' is too large:")
+            && trimmed.contains("maximum context length is "))
+        || (trimmed.starts_with("The decoder prompt (length ")
+            && trimmed.contains("is longer than the maximum model length of "))
+        || (trimmed.starts_with("You passed ")
+            && trimmed.contains("the model's context length is only "))
+        || (trimmed.starts_with("The input (")
+            && trimmed.contains("is longer than the model's context length"))
+        || (trimmed.starts_with("The input token count (")
+            && trimmed.contains("exceeds the maximum number of tokens"))
 }
 
 /// Bounded protocol metadata only. Provider messages and response bodies may
@@ -246,7 +330,22 @@ impl StreamError {
             match value {
                 Value::Null => None,
                 Value::String(s) => Some(s),
+                Value::Number(n) => Some(
+                    n.as_u64()
+                        .and_then(numeric_status_label)
+                        .unwrap_or("<unknown>"),
+                ),
                 _ => Some("<unknown>"),
+            }
+        }
+        fn field_token<'a>(obj: &'a Value, field: &str) -> Option<&'a str> {
+            match &obj[field] {
+                Value::String(s) => Some(s.as_str()),
+                Value::Number(n) if field == "code" => n.as_u64().and_then(numeric_status_label),
+                Value::Null if field == "code" => {
+                    obj["status_code"].as_u64().and_then(numeric_status_label)
+                }
+                _ => None,
             }
         }
         fn scalar_label(raw: &str) -> Option<&str> {
@@ -284,9 +383,10 @@ impl StreamError {
             {
                 return;
             }
-            if is_permanent_error_label(token) {
+            let resolved = known_error_label(token).unwrap_or(token);
+            if is_permanent_error_label(resolved) {
                 has_permanent = true;
-            } else if is_transient_error_label(token) {
+            } else if is_transient_error_label(resolved) {
                 has_transient = true;
             } else {
                 has_unrecognized = true;
@@ -300,6 +400,14 @@ impl StreamError {
             observe(Some(s), false);
         }
         observe(structured(&envelope["code"]), false);
+        if envelope["code"].is_null() {
+            observe(
+                envelope["status_code"]
+                    .as_u64()
+                    .and_then(numeric_status_label),
+                false,
+            );
+        }
         observe(structured(&envelope["type"]), true);
         observe(structured(&envelope["reason"]), false);
         for nested in [
@@ -315,6 +423,14 @@ impl StreamError {
                 observe(Some(s), false);
             } else if nested.is_object() {
                 observe(structured(&nested["code"]), false);
+                if nested["code"].is_null() {
+                    observe(
+                        nested["status_code"]
+                            .as_u64()
+                            .and_then(numeric_status_label),
+                        false,
+                    );
+                }
                 observe(structured(&nested["type"]), true);
                 observe(structured(&nested["reason"]), false);
             } else if !nested.is_null() && !nested.is_string() {
@@ -325,11 +441,11 @@ impl StreamError {
         let pick_label = |field: &str| -> Option<String> {
             // 错误及审计只保留已知标签；若同一字段从多个封套收到多个类别，显示决定停止重试的那个。
             [
-                primary[field].as_str(),
-                envelope[field].as_str(),
-                envelope["incomplete_details"][field].as_str(),
-                envelope["response"]["error"][field].as_str(),
-                envelope["response"]["incomplete_details"][field].as_str(),
+                field_token(primary, field),
+                field_token(envelope, field),
+                field_token(&envelope["incomplete_details"], field),
+                field_token(&envelope["response"]["error"], field),
+                field_token(&envelope["response"]["incomplete_details"], field),
                 if field == "type" { sse_event } else { None },
                 if field == "code" {
                     primary.as_str()
@@ -352,13 +468,36 @@ impl StreamError {
             .as_str()
             .or_else(|| envelope["message"].as_str())
             .or_else(|| envelope["response"]["error"]["message"].as_str());
+        let mut code = pick_label("code");
+        let error_type = pick_label("type");
+        let reason = pick_label("reason");
+        // vLLM/SGLang 等兼容网关常以 BadRequestError + code=400 + 固定上下文超限模板流式拒绝；
+        // 仅在已有结构化 400/请求拒绝标签且消息命中服务端固定前缀时升级为静态超限标签，不采信裸自由文本。
+        let structured_bad_request = [&code, &error_type, &reason]
+            .into_iter()
+            .flatten()
+            .any(|v| {
+                matches!(
+                    v.as_str(),
+                    "bad_request"
+                        | "invalid_request_error"
+                        | "invalid_request"
+                        | "invalid_argument"
+                )
+            });
+        let explicit_context_limit =
+            structured_bad_request && msg_str.is_some_and(context_limit_message_prefix);
+        if explicit_context_limit && code.as_deref() != Some("context_length_exceeded") {
+            code = Some("context_length_exceeded".into());
+            has_permanent = true;
+        }
 
         let private_detail = private_error_detail(envelope);
         Self {
             event_type,
-            code: pick_label("code"),
-            error_type: pick_label("type"),
-            reason: pick_label("reason"),
+            code,
+            error_type,
+            reason,
             error_shape: match primary {
                 Value::Object(_) => "object",
                 Value::String(_) => "string",
@@ -369,10 +508,18 @@ impl StreamError {
                 Some("service_tier") => Some("service_tier"),
                 _ => None,
             },
-            message_summary: match msg_str {
-                Some("upstream stream request failed") => Some("upstream stream request failed"),
-                Some("Unsupported service_tier: fast") => Some("Unsupported service_tier: fast"),
-                _ => None,
+            message_summary: if explicit_context_limit {
+                Some("context length exceeded")
+            } else {
+                match msg_str {
+                    Some("upstream stream request failed") => {
+                        Some("upstream stream request failed")
+                    }
+                    Some("Unsupported service_tier: fast") => {
+                        Some("Unsupported service_tier: fast")
+                    }
+                    _ => None,
+                }
             },
             has_permanent,
             has_transient,
@@ -550,6 +697,8 @@ fn stream_outcome(detail: &StreamError, source: &str) -> areal_protocol::TurnOut
         ("MODEL_PARAMETER_UNSUPPORTED", "infrastructure")
     } else if has("context_length_exceeded") {
         ("LLM_CONTEXT_WINDOW_EXCEEDED", "agent")
+    } else if has("request_too_large") {
+        ("MODEL_REQUEST_TOO_LARGE", "infrastructure")
     } else if has("max_tokens") || has("max_output_tokens") {
         ("LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED", "agent")
     } else if has("budget_exhausted") {
@@ -2763,6 +2912,78 @@ mod reasoning_parameter_tests {
             );
             server.abort();
             let _ = server.await;
+        }
+    }
+
+    #[test]
+    fn compatible_gateway_stream_errors_classify_numeric_codes_camel_types_and_context_limits() {
+        // 1. vLLM (经典 + 0.6.4+ + 0.8+) 与 SGLang 真实流式超长拒绝 -> LLM_CONTEXT_WINDOW_EXCEEDED 且零原文泄露
+        for payload in [
+            json!({
+                "error": {
+                    "message": "This model's maximum context length is 262144 tokens. However, your messages resulted in 262172 tokens (private-secret).",
+                    "type": "BadRequestError",
+                    "param": null,
+                    "code": 400
+                }
+            }),
+            json!({
+                "error": {
+                    "message": "You passed 262172 input tokens and requested 0 output tokens. However, the model's context length is only 262144 tokens (private-secret).",
+                    "type": "BadRequestError",
+                    "code": 400
+                }
+            }),
+            json!({
+                "error": {
+                    "message": "The decoder prompt (length 262172) is longer than the maximum model length of 262144. (private-secret)",
+                    "status_code": 400
+                }
+            }),
+            json!({
+                "error": {
+                    "message": "The input (262172 tokens) is longer than the model's context length (262144 tokens). private-secret",
+                    "type": "InvalidRequestError"
+                }
+            }),
+        ] {
+            let vllm_overflow = StreamError::from_value(&payload, "error");
+            let err = anyhow::Error::new(vllm_overflow);
+            assert!(!is_network_error(&err));
+            let outcome = terminal_outcome(&err).unwrap();
+            assert_eq!(outcome.code, "LLM_CONTEXT_WINDOW_EXCEEDED", "{payload}");
+            assert_eq!(
+                outcome.details.as_ref().unwrap()["messageSummary"],
+                "context length exceeded"
+            );
+            assert!(
+                !serde_json::to_string(&outcome)
+                    .unwrap()
+                    .contains("private-secret")
+            );
+        }
+
+        // 2. 兼容网关暂态错误（整数 500/502/503/504/429 及驼峰 InternalServerError / RateLimitError）可被 watchdog 识别为可重试网络错误
+        for payload in [
+            json!({"error": {"message": "upstream overloaded", "type": "InternalServerError", "code": 500}}),
+            json!({"error": {"message": "backend down", "code": 503}}),
+            json!({"error": {"message": "gateway timeout", "type": "GatewayTimeoutError", "code": 504}}),
+            json!({"error": {"message": "rate limit", "type": "RateLimitError", "code": 429}}),
+        ] {
+            let detail = StreamError::from_value(&payload, "error");
+            let err = anyhow::Error::new(detail);
+            assert!(is_network_error(&err), "must be retryable: {payload}");
+        }
+
+        // 3. 反例保护：无结构化 400/BadRequest 标签的裸自由文本，或非上下文超限前缀的普通 BadRequestError，绝不误判为窗口溢出
+        for payload in [
+            json!({"error": {"message": "This model's maximum context length is 262144 secret"}}),
+            json!({"error": {"message": "Invalid JSON in tool arguments: This model's maximum context length is 262144", "type": "BadRequestError", "code": 400}}),
+        ] {
+            let detail = StreamError::from_value(&payload, "error");
+            let err = anyhow::Error::new(detail);
+            assert!(!is_network_error(&err));
+            assert_eq!(terminal_outcome(&err).unwrap().code, "LLM_RESPONSE_FAILED");
         }
     }
 }

@@ -14,7 +14,7 @@ import { hasUnknownToolOutcome } from "./toolInspection.js";
 import { CommandDetails } from "./CommandDetails.js";
 import { TurnHookStats } from "./TurnHookStats.js";
 import { ToolEvent } from "./ToolEvent.js";
-import { verifiedFileReceipts } from "./TurnFileSummary.js";
+import { verifiedFileReceipts, verifiedWrittenFiles } from "./TurnFileSummary.js";
 import { settledRun } from "./ScheduledTasks.js";
 import { describeSchedule } from "./scheduleText.js";
 import type { Data } from "./services.js";
@@ -65,6 +65,33 @@ describe("opaque tool extensions accepted by the history boundary", () => {
     expect(toolActionText(item, "done", (id) => id)).toBeTruthy();
     expect(renderToStaticMarkup(createElement(ToolEvent, { item }))).toContain("tool");
     expect(verifiedFileReceipts([item]).size).toBe(0);
+    expect([
+      ...verifiedWrittenFiles([
+        tool({
+          tool: "edit_files",
+          success: false,
+          status: "failed",
+          contentItems: [
+            {
+              type: "inputText",
+              text: JSON.stringify({
+                allApplied: false,
+                files: [
+                  {
+                    path: "a.py",
+                    status: "APPLIED",
+                    receipt: {
+                      data: { path: "workspace://repo/a.py", size: 12, sha256: "a".repeat(64) },
+                    },
+                  },
+                  { path: "b.py", status: "FAILED", errorCode: "CONFLICT" },
+                ],
+              }),
+            },
+          ],
+        }),
+      ]).entries(),
+    ]).toEqual([["a.py", { path: "a.py", size: 12 }]]);
     expect(agentSettlements({ ...item, tool: "agent_wait" })).toEqual([]);
   });
   it("does not crash command details for malformed process collections", () => {

@@ -1723,3 +1723,184 @@ async fn soft_compaction_uses_chat_preflight_and_cools_down_failed_summaries() {
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn squeezed_physical_window_length_stop_and_vllm_stream_overflow_compact_without_deadlock() {
+    use areal_engine::model::HttpModel;
+
+    // 实验 1 & 2：配置 1M 窗口但后端实际为 256K (262,140) 物理窗口 ——
+    // 无论后端返回短输出 finish_reason="length" (261,858 + 282 = 262,140)，
+    // 还是在 HTTP 200 SSE 流中返回 vLLM BadRequestError (code=400 + maximum context length)，
+    // Core 都必须立即触发上下文压缩自愈，绝不反向追加 +57 tokens recovery_hint 死锁会话。
+    for stream_error_mode in [false, true] {
+        let summaries = Arc::new(AtomicUsize::new(0));
+        let recovery_hints_seen = Arc::new(AtomicUsize::new(0));
+        let solve_attempts = Arc::new(AtomicUsize::new(0));
+        let summaries_ref = summaries.clone();
+        let hints_ref = recovery_hints_seen.clone();
+        let solve_ref = solve_attempts.clone();
+
+        let (endpoint, server) = budget_endpoint(move |body| {
+            let messages = body["messages"].to_string();
+            if messages.contains("The previous model completion was discarded") {
+                hints_ref.fetch_add(1, Ordering::SeqCst);
+            }
+            if messages.contains("Summarize this session prefix") {
+                summaries_ref.fetch_add(1, Ordering::SeqCst);
+                return budget_reply("Checkpoint: S1 story and S2 character prompts verified.");
+            }
+            let n = solve_ref.fetch_add(1, Ordering::SeqCst);
+            if messages.contains("trigger-256k-wall") && !messages.contains("Checkpoint: S1 story") {
+                if stream_error_mode {
+                    let err = json!({
+                        "error": {
+                            "message": "This model's maximum context length is 262144 tokens. However, your messages resulted in 262172 tokens.",
+                            "type": "BadRequestError",
+                            "param": null,
+                            "code": 400
+                        }
+                    });
+                    return (
+                        axum::http::StatusCode::OK,
+                        format!("event: error\ndata: {err}\n\n"),
+                    );
+                }
+                let event = json!({
+                    "choices": [{
+                        "index": 0,
+                        "delta": {"content": "<think> squeezed by 256K ceiling"},
+                        "finish_reason": "length"
+                    }],
+                    "usage": {"prompt_tokens": 261_858, "completion_tokens": 282}
+                });
+                return (
+                    axum::http::StatusCode::OK,
+                    format!("data: {event}\n\ndata: [DONE]\n\n"),
+                );
+            }
+            budget_reply(&format!("round-{n}-settled {}", "record ".repeat(200)))
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(HttpModel::new(endpoint, "areal_3d_self_improve".into(), None).unwrap()),
+            Limits {
+                context_window_tokens: 1_000_000,
+                context_output_reserve_tokens: 16_384,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let thread = budget_thread(&engine, None).await;
+        for prompt in [
+            "step-1 seed history",
+            "step-2 more context",
+            "trigger-256k-wall",
+        ] {
+            engine
+                .start(&thread.id, vec![Input::text(prompt)])
+                .await
+                .unwrap();
+            let settled = wait(&engine, &thread).await;
+            assert_eq!(
+                settled.turns.last().unwrap().status,
+                TurnStatus::Completed,
+                "mode={stream_error_mode} failed: {:?}",
+                settled.turns.last().unwrap().error
+            );
+        }
+        assert_eq!(
+            recovery_hints_seen.load(Ordering::SeqCst),
+            0,
+            "mode={stream_error_mode}: must never append +57 token recovery_hint on physical window squeeze"
+        );
+        assert_eq!(
+            summaries.load(Ordering::SeqCst),
+            1,
+            "mode={stream_error_mode}: must compact exactly once to escape 256K ceiling"
+        );
+        let final_thread = engine.read(&thread.id, true).await.unwrap();
+        assert!(final_thread.context_checkpoint.is_some());
+
+        // 跨 Turn 记忆验证：同一会话后续新 Turn 若输入再次超过已学到的物理天花板，
+        // 必须在发送前主动触发预检压缩，而不再白发一次超限请求撞墙。
+        if !stream_error_mode {
+            let huge_follow_up = format!("follow-up-after-ceiling {}", "detail ".repeat(220));
+            engine
+                .start(&thread.id, vec![Input::text(&huge_follow_up)])
+                .await
+                .unwrap();
+            let settled_next = wait(&engine, &thread).await;
+            assert_eq!(
+                settled_next.turns.last().unwrap().status,
+                TurnStatus::Completed
+            );
+            assert!(
+                summaries.load(Ordering::SeqCst) >= 2,
+                "subsequent turn must proactively preflight-compact against learned physical ceiling"
+            );
+        }
+        engine.shutdown().await;
+        server.abort();
+    }
+
+    // 实验 3（反例）：输入很小而单次输出真的达到 max_output_tokens (15,000 >= 16,384 / 2) 触发 length 时，
+    // 绝不误触发上下文压缩，而是保持原有 recovery_hint 截断恢复机制。
+    let summaries = Arc::new(AtomicUsize::new(0));
+    let hints = Arc::new(AtomicUsize::new(0));
+    let summaries_ref = summaries.clone();
+    let hints_ref = hints.clone();
+    let (endpoint, server) = budget_endpoint(move |body| {
+        let messages = body["messages"].to_string();
+        if messages.contains("Summarize this session prefix") {
+            summaries_ref.fetch_add(1, Ordering::SeqCst);
+            return budget_reply("unexpected summary");
+        }
+        if messages.contains("The previous model completion was discarded") {
+            hints_ref.fetch_add(1, Ordering::SeqCst);
+            return budget_reply("Recovered with concise output.");
+        }
+        if messages.contains("genuine-long-output") {
+            let event = json!({
+                "choices": [{
+                    "index": 0,
+                    "delta": {"content": "long generation..."},
+                    "finish_reason": "length"
+                }],
+                "usage": {"prompt_tokens": 12_000, "completion_tokens": 15_500}
+            });
+            return (
+                axum::http::StatusCode::OK,
+                format!("data: {event}\n\ndata: [DONE]\n\n"),
+            );
+        }
+        budget_reply("seed ok")
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        dir.path(),
+        Arc::new(HttpModel::new(endpoint, "areal_3d_self_improve".into(), None).unwrap()),
+        Limits {
+            context_window_tokens: 1_000_000,
+            context_output_reserve_tokens: 16_384,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let thread = budget_thread(&engine, None).await;
+    for prompt in ["seed", "genuine-long-output"] {
+        engine
+            .start(&thread.id, vec![Input::text(prompt)])
+            .await
+            .unwrap();
+        let settled = wait(&engine, &thread).await;
+        assert_eq!(settled.turns.last().unwrap().status, TurnStatus::Completed);
+    }
+    assert_eq!(summaries.load(Ordering::SeqCst), 0);
+    assert_eq!(hints.load(Ordering::SeqCst), 1);
+    engine.shutdown().await;
+    server.abort();
+}

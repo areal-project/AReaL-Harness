@@ -24,7 +24,7 @@ target/debug/areal -p 'Continue' --resume SESSION_ID --output-format json
 | --permission-mode | inherit（默认）/default/acceptEdits/dontAsk/plan/bypassPermissions，不能替代 Runtime 授权 |
 | --system-prompt[-file] / --append-system-prompt[-file] | 通用指令替换/追加，文件最多 32 KiB |
 | --mcp-config / --strict-mcp-config | 运行级 MCP；strict 禁用部署 MCP，外部 Core 不允许覆盖 |
-| --config / --workspace / --desktop-config | 本地启动配置，不与外部 endpoint 混用 |
+| --config / --workspace / --desktop-config / --runtime-output-bytes | 本地启动配置与累计输出预算，不与外部 endpoint 混用 |
 | --allow-write / --allow-network / --allow-concurrent-writes | 可信部署授权 |
 | --endpoint / --auth-file | 连接外部服务，退出不关闭它 |
 

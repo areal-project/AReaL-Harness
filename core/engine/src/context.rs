@@ -1192,8 +1192,9 @@ impl Engine {
             budget.target = (budget.input_limit.saturating_mul(3) / 5)
                 .max(512)
                 .min(budget.input_limit.saturating_sub(1));
-            if budget.window == 0 {
-                budget.window = budget.input_limit.saturating_add(budget.reserve);
+            let shrunk_window = budget.input_limit.saturating_add(budget.reserve);
+            if budget.window == 0 || shrunk_window < budget.window {
+                budget.window = shrunk_window;
             }
         }
         let pages = self

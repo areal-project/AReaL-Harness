@@ -319,6 +319,8 @@ struct Cell {
     browser_permits: Mutex<HashSet<String>>,
     // 一个 Engine 只绑定一个 Runtime epoch，按会话记住已送达指标，跨轮和历史压缩仍有效。
     announced_runtime_metrics: std::sync::Mutex<[bool; 3]>,
+    // 按会话当前模型记住已实测到的上游输入上限，避免后续 Turn 再次耗费长 prefill 撞墙；切换模型时自动失效。
+    observed_overflow_ceiling: std::sync::Mutex<Option<(String, context::CompactionCeiling)>>,
     hooks: plugin_hooks::Session,
     inherited_registry: Option<tools::Registry>,
     exclusive_writer: bool,
@@ -387,6 +389,7 @@ impl Cell {
                 .join(format!("agent-{}", thread.id)),
             browser_permits: Mutex::new(HashSet::new()),
             announced_runtime_metrics: Default::default(),
+            observed_overflow_ceiling: Default::default(),
             hooks: plugin_hooks::Session::new(&thread),
             inherited_registry: thread
                 .parent_thread_id

@@ -4,23 +4,50 @@ use std::time::{Duration, Instant};
 
 const MAX_FILES: usize = 16;
 
-pub(super) const ENTRY_GUIDANCE: &str = r#"For an edit use {"files":[{"path":"...","patches":[{"oldText":"...","newText":"..."}]}]}. For a new file use {"files":[{"path":"...","text":"..."}]}."#;
+pub(super) const ENTRY_GUIDANCE: &str = r#"For an edit use {"files":[{"path":"...","patches":[{"oldText":"...","newText":"..."}]}]}. For a new file use {"files":[{"path":"...","text":"..."}]}. To overwrite an observed file use {"files":[{"path":"...","text":"...","replace":true}]}."#;
 
 pub(super) fn definition(definitions: &[Value]) -> areal_protocol::ToolDefinition {
-    let schemas: Vec<_> = ["fs_create", "fs_apply_patches"]
-        .iter()
-        .map(|name| {
-            definitions
-                .iter()
-                .find(|d| d["function"]["name"] == *name)
-                .unwrap()["function"]["parameters"]
-                .clone()
-        })
-        .collect();
+    let find_props = |name: &str| {
+        definitions
+            .iter()
+            .find(|d| d["function"]["name"] == name)
+            .unwrap()["function"]["parameters"]["properties"]
+            .clone()
+    };
+    let write_props = find_props("fs_write");
+    let patch_props = find_props("fs_apply_patches");
+    let mut props = serde_json::Map::from_iter([
+        ("path".into(), write_props["path"].clone()),
+        ("text".into(), write_props["text"].clone()),
+        (
+            "replace".into(),
+            json!({
+                "type": "boolean",
+                "description": "Set true with text to replace an already-observed existing file; omit or false to create a new file."
+            }),
+        ),
+        ("patches".into(), patch_props["patches"].clone()),
+        ("fileVersion".into(), write_props["fileVersion"].clone()),
+        (
+            "expectedSha256".into(),
+            write_props["expectedSha256"].clone(),
+        ),
+    ]);
+    if let Some(permission_request) = write_props.get("permissionRequest") {
+        props.insert("permissionRequest".into(), permission_request.clone());
+    }
+    // 使用无嵌套 oneOf 的单一扁平对象 schema，避免兼容端点丢失属性结构或因 oneOf 校验回显整段正文。
+    let item_schema = json!({
+        "type": "object",
+        "properties": props,
+        "required": ["path"],
+        "minProperties": 2,
+        "additionalProperties": false
+    });
     areal_protocol::ToolDefinition {
         name: "edit_files".into(),
-        description: "Create or modify 1..16 distinct files in order. Use {path,text} for an absent file or {path,patches:[{oldText,newText}]} for an observed file; optional fileVersion/expectedSha256. Existing parents are required. Each oldText must match once; file versions, permissions and hooks are checked per file. Stops at first failure with APPLIED/FAILED/NOT_RUN/UNKNOWN receipts; prior writes remain, so never replay the whole batch. Use this direct entry for large file bodies. For small patches or short helper files plus a selected check, use tool_program's JSON input example and await collect(await tools.verify_command(input.check)) only when e.success && e.data.allApplied.".into(),
-        input_schema: json!({"type":"object","properties":{"files":{"type":"array","minItems":1,"maxItems":MAX_FILES,"items":{"oneOf":schemas}}},"required":["files"],"additionalProperties":false}),
+        description: "Create or modify 1..16 distinct files in order. Supply {path,text} for an absent file, {path,text,replace:true} to replace an observed file, or {path,patches:[{oldText,newText}]} to patch an observed file; optional fileVersion/expectedSha256. Existing parents are required. Each oldText must match once; file versions, permissions and hooks are checked per file. Stops at first failure with APPLIED/FAILED/NOT_RUN/UNKNOWN receipts; prior writes remain, so never replay the whole batch. Use this direct entry for large file bodies. For small patches or short helper files plus a selected check, use tool_program's JSON input example and await collect(await tools.verify_command(input.check)) only when e.success && e.data.allApplied.".into(),
+        input_schema: json!({"type":"object","properties":{"files":{"type":"array","minItems":1,"maxItems":MAX_FILES,"items":item_schema}},"required":["files"],"additionalProperties":false}),
         output_schema: None,
     }
 }
@@ -112,8 +139,35 @@ impl Engine {
             // 先校验形状和路径重复；文件版本仍在各次原生派发时检查，避免预检后的竞态。
             let bindings = invocation.cell.bindings.read().await;
             for (index, file) in files.iter().enumerate() {
-                let name = if file.get("text").is_some() {
-                    "fs_create"
+                let has_text = file.get("text").is_some();
+                let has_patches = file.get("patches").is_some();
+                if has_text == has_patches {
+                    return Err(invalid(format!(
+                        "files[{index}] must specify exactly one of 'text' (new file, or full replacement with replace=true) or 'patches' ([{{oldText,newText}}])"
+                    )));
+                }
+                if !has_text && file.get("replace").is_some() {
+                    return Err(invalid(format!(
+                        "files[{index}]: 'replace' is only valid when 'text' is supplied"
+                    )));
+                }
+                let mut child_args = file.clone();
+                let replace = child_args
+                    .as_object_mut()
+                    .and_then(|obj| obj.remove("replace"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if has_text
+                    && !replace
+                    && (child_args.get("fileVersion").is_some()
+                        || child_args.get("expectedSha256").is_some())
+                {
+                    return Err(invalid(format!(
+                        "files[{index}]: 'fileVersion' and 'expectedSha256' apply only to existing files; set 'replace: true' with 'text' or use 'patches'"
+                    )));
+                }
+                let name = if has_text {
+                    if replace { "fs_write" } else { "fs_create" }
                 } else {
                     "fs_apply_patches"
                 };
@@ -122,9 +176,9 @@ impl Engine {
                     .get(name)
                     .map_err(|e| invalid(e.to_string()))?;
                 entry
-                    .validate_input(file)
+                    .validate_input(&child_args)
                     .map_err(|e| invalid(e.to_string()))?;
-                let path = resource_uri(file["path"].as_str().unwrap(), runtime)
+                let path = resource_uri(child_args["path"].as_str().unwrap(), runtime)
                     .map_err(|e| invalid(e.to_string()))?;
                 if !paths.insert(path) {
                     return Err(invalid(
@@ -134,7 +188,7 @@ impl Engine {
                 calls.push(ToolCall {
                     id: child_id(&invocation.call.id, index),
                     name: name.into(),
-                    arguments: file.to_string(),
+                    arguments: child_args.to_string(),
                 });
             }
             drop(bindings);
@@ -236,6 +290,52 @@ mod tests {
         assert_eq!(
             recovered,
             program::recovered_program_content(&items, "batch").unwrap()
+        );
+    }
+
+    #[test]
+    fn flat_item_schema_avoids_nested_one_of_and_validates_create_patch_and_replace_modes() {
+        fn contains_one_of(value: &Value) -> bool {
+            match value {
+                Value::Object(map) => {
+                    map.contains_key("oneOf") || map.values().any(contains_one_of)
+                }
+                Value::Array(items) => items.iter().any(contains_one_of),
+                _ => false,
+            }
+        }
+        let defs = definitions_with_policy(&ToolPolicy::default());
+        let def = definition(&defs);
+        assert!(
+            !contains_one_of(&def.input_schema),
+            "edit_files schema must not expose nested oneOf: {}",
+            def.input_schema
+        );
+        assert_eq!(
+            def.input_schema["properties"]["files"]["items"]["type"],
+            "object"
+        );
+        let registry =
+            Registry::new(true, &crate::tools::registry::ToolExtensions::default()).unwrap();
+        let entry = registry.get("edit_files").unwrap();
+        for valid in [
+            json!({"files": [{"path": "a.py", "text": "print(1)\n"}]}),
+            json!({"files": [{"path": "a.py", "text": "print(2)\n", "replace": true}]}),
+            json!({"files": [{"path": "a.py", "patches": [{"oldText": "1", "newText": "2"}]}]}),
+        ] {
+            entry
+                .validate_input(&valid)
+                .expect("valid edit_files input");
+        }
+        // 模拟真实轨迹中模型误传扁平 {path, oldText, newText}：校验报错简短明确且不回显数千字节正文。
+        let large_body = "x".repeat(4096);
+        let flattened =
+            json!({"files": [{"path": "a.py", "oldText": "old", "newText": large_body}]});
+        let err = entry.validate_input(&flattened).unwrap_err().to_string();
+        assert!(
+            !err.contains(&large_body) && err.len() < 360,
+            "unexpected verbose schema error ({} bytes): {err}",
+            err.len()
         );
     }
 }

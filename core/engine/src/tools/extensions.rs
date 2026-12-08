@@ -1441,7 +1441,7 @@ fn creation_conflict_hint(
     }
     if tool == "fs_create" {
         return Some(
-            "fs_create only creates absent files and never overwrites. Read the existing file with read_file or fs_read, then update it with fs_apply_patches or fs_write.",
+            "fs_create only creates absent files and never overwrites. Read the existing file with read_file or fs_read, then update it with edit_files ({path, patches: [{oldText, newText}]} or {path, text, replace: true}), fs_apply_patches, or fs_write.",
         );
     }
     if tool == "fs_write" && arguments.get("expectedSha256") == Some(&Value::Null) {
