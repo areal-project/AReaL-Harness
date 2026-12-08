@@ -1,0 +1,58 @@
+.agents/skills/mac-acceptance/SKILL.md
+  h_6273be3493c652 19
+.agents/skills/testing/SKILL.md
+  h_6273be3493c652 50
+AGENTS.md
+  h_6273be3493c652 41-43
+REVIEW.md
+  h_6273be3493c652 18,24
+clients/client-core/clippy.toml
+  h_6273be3493c652 1-27
+clients/client-core/src/lib.rs
+  h_6273be3493c652 104,195,285,359,375,384
+clients/client-core/src/recovery.rs
+  h_6273be3493c652 54,127,140,154
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  h_6273be3493c652 2,70
+clients/gui/scripts/gui-health.mjs
+  h_6273be3493c652 625-642
+clients/gui/scripts/gui-health.test.mjs
+  h_6273be3493c652 640-648
+clients/nsh/README.md
+  h_6273be3493c652 5-11,25-26
+clients/nsh/scripts/smoke.sh
+  h_6273be3493c652 1-92
+core/protocol/generated/host_protocol.rs
+  h_6273be3493c652 2,655-661,664,667-677
+docs/development/guardrails.en.md
+  h_6273be3493c652 1-26
+docs/development/guardrails.md
+  h_6273be3493c652 1-26
+schemas/architecture-manifest.json
+  h_6273be3493c652 56-57
+schemas/areal-host-protocol-v1.json
+  h_6273be3493c652 14767-14783,14785-14800,14802
+scripts/check-architecture.py
+  h_6273be3493c652 140,142-161
+scripts/pre-review.py
+  h_6273be3493c652 120,180-182
+scripts/tests/test_check_architecture.py
+  h_6273be3493c652 72-89
+scripts/tests/test_host_protocol_schema.py
+  h_6273be3493c652 311-314
+scripts/tests/test_pre_review.py
+  h_6273be3493c652 90
+tests/guides/gui.md
+  h_6273be3493c652 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7c312b114f4711601a7d9335078099bf9b28b100",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
