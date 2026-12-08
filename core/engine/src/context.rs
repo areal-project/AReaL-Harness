@@ -147,12 +147,13 @@ fn summary_retry_reason(error: &anyhow::Error) -> (bool, bool, bool, bool) {
     let parameter_rejected = outcome.as_ref().is_some_and(|outcome| {
         outcome.code == "MODEL_PARAMETER_UNSUPPORTED"
             || (outcome.code == "LLM_RESPONSE_FAILED"
+                && outcome.source == "provider_http"
                 && matches!(
                     outcome
                         .details
                         .as_ref()
                         .and_then(|d| d["code"].as_str().or(d["errorType"].as_str())),
-                    Some("invalid_request_error" | "bad_request_error")
+                    Some("invalid_request_error" | "bad_request" | "bad_request_error")
                 ))
     });
     (
@@ -1943,17 +1944,20 @@ impl Engine {
                 }
                 let (output_truncated, empty_completion, input_overflow, parameter_rejected) =
                     summary_retry_reason(&error);
+                let parameter_fallback_applicable = parameter_rejected
+                    && attempt == 0
+                    && model.uses_unset_summary_reasoning_fallback();
                 let retryable = validation_failed
                     || output_truncated
                     || empty_completion
                     || input_overflow
-                    || (parameter_rejected && attempt == 0);
+                    || parameter_fallback_applicable;
                 if !retryable || (attempt + 1 >= 2 && !validation_failed) {
                     return Err(error.context(CompactionFailure("summary request failed")));
                 }
                 attempt += 1;
                 network_retries = 0;
-                if parameter_rejected {
+                if parameter_fallback_applicable {
                     summary_reasoning_fallback = model::SummaryReasoningFallback::OmitWhenUnset;
                 }
                 let mut recovery_limit = None;

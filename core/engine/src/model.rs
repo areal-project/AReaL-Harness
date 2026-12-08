@@ -1235,6 +1235,10 @@ pub trait Model: Send + Sync {
     fn supports_quoted_summary_retry(&self) -> bool {
         false
     }
+    /// 仅当摘要默认将未显式设置的推理档位降为 low（或附带 reasoning_summary）时，参数拒绝才允许回退为省略 reasoning。
+    fn uses_unset_summary_reasoning_fallback(&self) -> bool {
+        false
+    }
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream>;
     async fn chat(
         &self,
@@ -1749,6 +1753,10 @@ impl Model for HttpModel {
     }
     fn history_thinking(&self) -> HistoryThinking {
         self.options.history_thinking
+    }
+    fn uses_unset_summary_reasoning_fallback(&self) -> bool {
+        self.options.summary_reasoning_effort.is_none()
+            && (self.options.reasoning_summary.is_some() || self.options.reasoning_effort.is_some())
     }
     async fn chat_limited(
         &self,

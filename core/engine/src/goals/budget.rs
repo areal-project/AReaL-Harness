@@ -579,6 +579,9 @@ impl Model for MeteredModel {
     fn supports_quoted_summary_retry(&self) -> bool {
         self.inner.supports_quoted_summary_retry()
     }
+    fn uses_unset_summary_reasoning_fallback(&self) -> bool {
+        self.inner.uses_unset_summary_reasoning_fallback()
+    }
     fn capabilities(&self) -> ModelCapabilities {
         self.inner.capabilities()
     }
