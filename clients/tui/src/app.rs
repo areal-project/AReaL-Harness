@@ -2835,6 +2835,8 @@ pub(crate) mod tests {
         t.turns[0].status = TurnStatus::InProgress;
         t.turns[0].items.push(Item::AgentMessage {
             created_at: None,
+            created_at_ms: None,
+            completed_at_ms: None,
             id: "a".into(),
             text: String::new(),
             phase: Some(areal_protocol::AgentMessagePhase::Commentary),
@@ -3412,6 +3414,8 @@ pub(crate) mod tests {
         let mut old = thread("child", Some("parent"));
         old.turns[0].items.push(Item::AgentMessage {
             created_at: None,
+            created_at_ms: None,
+            completed_at_ms: None,
             phase: None,
             id: "old".into(),
             text: "stale delta".into(),

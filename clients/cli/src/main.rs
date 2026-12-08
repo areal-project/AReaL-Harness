@@ -330,7 +330,11 @@ async fn execute(args: Cli) {
         Err(error) => {
             eprintln!("AReaL: {error:#}");
             if args.output_format != "text" {
-                let value = serde_json::json!({"type":"result","subtype":"error_during_execution","is_error":true,"session_id":args.resume.as_deref().unwrap_or(""),"errors":[error.to_string()],"duration_ms":started.elapsed().as_millis(),"num_turns":0,"stop_reason":null,"uuid":key()});
+                let err_ms = run::now_unix_ms();
+                let value = run::stamp_event_at(
+                    serde_json::json!({"type":"result","subtype":"error_during_execution","is_error":true,"session_id":args.resume.as_deref().unwrap_or(""),"errors":[error.to_string()],"duration_ms":started.elapsed().as_millis(),"num_turns":0,"stop_reason":null,"completed_at_ms":err_ms,"uuid":key()}),
+                    err_ms,
+                );
                 let _ = run::emit(&value);
             }
             1

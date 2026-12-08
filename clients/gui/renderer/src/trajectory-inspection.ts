@@ -1,4 +1,5 @@
 import { trajectoryText } from "./trajectory.js";
+import { formatTraceIsoTimestamp } from "./ModelTrajectoryHelpers.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import type { Action, Data } from "./services.js";
 
@@ -287,6 +288,7 @@ export function copyTrace(
         trajectoryText({ id: node.threadId, parentThreadId: node.parentThreadId, turns }, title),
       ),
       readAtMs: node.readAtMs,
+      readAtIso: formatTraceIsoTimestamp(node.readAtMs) ?? null,
       stateConfirmed: node.stateConfirmed,
       coverage,
       children: children.map((c) => ({

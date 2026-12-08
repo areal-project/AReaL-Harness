@@ -1138,6 +1138,8 @@ impl Engine {
                 areal.tool.call.effective_arguments = tracing::field::Empty,
                 areal.tool.result.projected = tracing::field::Empty,
                 areal.tool.outcome = tracing::field::Empty,
+                areal.started_at_ms = tracing::field::Empty,
+                areal.completed_at_ms = tracing::field::Empty,
                 areal.duration_ms = tracing::field::Empty,
             ),
             "areal.tool.result",
@@ -1338,6 +1340,7 @@ impl Engine {
             execution: Box::new(ToolExecution {
                 parent_call_id: parent_call_id.clone(),
                 started_at_ms: Some(crate::execution_trace::now_ms()),
+                completed_at_ms: None,
                 permission_review: None,
                 permission_scopes: Vec::new(),
                 page: None,
@@ -1789,6 +1792,14 @@ impl Engine {
             }
 
             execution.duration_ms = Some(started.elapsed().as_millis() as u64);
+            if !matches!(
+                execution.outcome,
+                ToolOutcome::Unknown | ToolOutcome::Running
+            ) {
+                let completed = crate::execution_trace::now_ms();
+                execution.completed_at_ms =
+                    Some(completed.max(execution.started_at_ms.unwrap_or(completed)));
+            }
         }
         let bytes = serde_json::to_vec(item)?.len();
         let item = item.clone();

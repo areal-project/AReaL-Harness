@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Badge, Button, Input, Tabs, TabsList, TabsTrigger, TitleTooltip } from "@areal/ui";
 import { ChevronDown, ChevronRight, Wrench, X } from "lucide-react";
 import type { Action } from "../services.js";
@@ -6,6 +6,7 @@ import type { TraceNode } from "../trajectory-inspection.js";
 import { copyTrace } from "../trajectory-inspection.js";
 import {
   formatTraceDuration,
+  formatTraceExactTime,
   splitHighlightSegments,
   traceStatusTone,
 } from "../ModelTrajectoryHelpers.js";
@@ -59,33 +60,14 @@ function clampDetailsWidth(width: number, splitWidth: number): number {
   return Math.round(Math.min(Math.max(width, DETAILS_MIN_WIDTH), maxWidth));
 }
 
-function formatExactTimestamp(timestamp: number): string {
-  const date = new Date(timestamp);
-  const two = (v: number) => String(v).padStart(2, "0");
-  const three = (v: number) => String(v).padStart(3, "0");
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}.${three(date.getMilliseconds())}`;
-}
-
-function StartedAtToggle({ timestamp }: { timestamp?: number }) {
-  const { t } = useI18n();
-  const [showUnix, setShowUnix] = useState(false);
-  if (timestamp == null || !Number.isFinite(timestamp)) {
-    return <dd>{t("trace.unrecorded")}</dd>;
-  }
+function MonoRow({ label, value, error }: { label: string; value: ReactNode; error?: boolean }) {
   return (
-    <dd>
-      <Button
-        size="none"
-        variant="inline-link"
-        type="button"
-        title={t(showUnix ? "trace.showLocalTime" : "trace.showUnixTime")}
-        onClick={() => setShowUnix((prev) => !prev)}
-      >
-        <span className="trajectory-mono-value">
-          {showUnix ? (timestamp / 1000).toFixed(3) : formatExactTimestamp(timestamp)}
-        </span>
-      </Button>
-    </dd>
+    <div>
+      <dt>{label}</dt>
+      <dd data-error={error || undefined} className="trajectory-mono-value">
+        {value}
+      </dd>
+    </div>
   );
 }
 
@@ -240,13 +222,15 @@ function tabsForRecord(record: LedgerRecord): Array<{ id: InspectorTabId; labelK
       { id: "timing", labelKey: "trace.tabTiming" },
     ];
   }
+  const showTimingTab =
+    record.kind === "user" || record.kind === "system"
+      ? record.durationMs != null || record.completedAtMs != null
+      : record.durationMs != null || record.startedAtMs != null || record.completedAtMs != null;
   return [
     { id: "summary", labelKey: "trace.tabSummary" },
     { id: "preview", labelKey: "trace.tabPreview" },
     { id: "raw", labelKey: "trace.tabRaw" },
-    ...(record.durationMs != null || record.startedAtMs != null
-      ? [{ id: "timing" as const, labelKey: "trace.tabTiming" as const }]
-      : []),
+    ...(showTimingTab ? [{ id: "timing" as const, labelKey: "trace.tabTiming" as const }] : []),
   ];
 }
 
@@ -292,6 +276,32 @@ export function TrajectoryInspector({
   const { t, locale } = useI18n();
   const [activeTab, setActiveTab] = useState<InspectorTabId>("summary");
   const [thinkingExpanded, setThinkingExpanded] = useState(true);
+  const [showUnix, setShowUnix] = useState(false);
+  const tsRow = (label: string, timestamp?: number) => {
+    const exact = formatTraceExactTime(timestamp);
+    return (
+      <div>
+        <dt>{label}</dt>
+        {timestamp == null || !exact ? (
+          <dd>{t("trace.unrecorded")}</dd>
+        ) : (
+          <dd>
+            <Button
+              size="none"
+              variant="inline-link"
+              type="button"
+              title={t(showUnix ? "trace.showLocalTime" : "trace.showUnixTime")}
+              onClick={() => setShowUnix((prev) => !prev)}
+            >
+              <span className="trajectory-mono-value">
+                {showUnix ? (timestamp / 1000).toFixed(3) : exact}
+              </span>
+            </Button>
+          </dd>
+        )}
+      </div>
+    );
+  };
   const resizeDrag = useRef<{
     pointerId: number;
     startX: number;
@@ -562,17 +572,15 @@ export function TrajectoryInspector({
                       : statusText(record.turn.status)}
                 </dd>
               </div>
-              {record.toolName && (
-                <div>
-                  <dt>{t("trace.detailTool")}</dt>
-                  <dd className="trajectory-mono-value">{record.toolName}</dd>
-                </div>
-              )}
+              {record.toolName && <MonoRow label={t("trace.detailTool")} value={record.toolName} />}
+              {record.startedAtMs != null && tsRow(t("trace.timingStarted"), record.startedAtMs)}
+              {record.completedAtMs != null &&
+                tsRow(t("trace.timingCompleted"), record.completedAtMs)}
               {record.durationMs != null && (
-                <div>
-                  <dt>{t("trace.detailDuration")}</dt>
-                  <dd className="trajectory-mono-value">{durationText(record.durationMs)}</dd>
-                </div>
+                <MonoRow
+                  label={t("trace.detailDuration")}
+                  value={durationText(record.durationMs)}
+                />
               )}
               {linkedRequest && (
                 <div>
@@ -768,32 +776,30 @@ export function TrajectoryInspector({
 
         {record && activeTab === "timing" && (
           <dl className="trajectory-kv-list">
-            <div>
-              <dt>{t("trace.timingStarted")}</dt>
-              <StartedAtToggle timestamp={record.startedAtMs} />
-            </div>
-            <div>
-              <dt>{t("trace.detailDuration")}</dt>
-              <dd className="trajectory-mono-value">{durationText(record.durationMs)}</dd>
-            </div>
+            {tsRow(t("trace.timingStarted"), record.startedAtMs)}
+            {record.kind === "assistant" &&
+              record.firstContentAtMs != null &&
+              tsRow(t("trace.firstContentAt"), record.firstContentAtMs)}
+            {tsRow(t("trace.timingCompleted"), record.completedAtMs)}
+            <MonoRow label={t("trace.detailDuration")} value={durationText(record.durationMs)} />
             {record.kind === "assistant" && (
               <>
-                <div>
-                  <dt>{t("trace.firstContent")}</dt>
-                  <dd className="trajectory-mono-value">
-                    {record.firstContentMs != null
+                <MonoRow
+                  label={t("trace.firstContent")}
+                  value={
+                    record.firstContentMs != null
                       ? durationText(record.firstContentMs)
-                      : t("trace.unrecorded")}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("trace.generated")}</dt>
-                  <dd className="trajectory-mono-value">
-                    {record.firstContentMs != null && record.durationMs != null
+                      : t("trace.unrecorded")
+                  }
+                />
+                <MonoRow
+                  label={t("trace.generated")}
+                  value={
+                    record.firstContentMs != null && record.durationMs != null
                       ? durationText(Math.max(0, record.durationMs - record.firstContentMs))
-                      : t("trace.unrecorded")}
-                  </dd>
-                </div>
+                      : t("trace.unrecorded")
+                  }
+                />
               </>
             )}
           </dl>
@@ -810,15 +816,9 @@ export function TrajectoryInspector({
                 </dd>
               </div>
               {request.modelId && (
-                <div>
-                  <dt>{t("trace.detailModel")}</dt>
-                  <dd className="trajectory-mono-value">{request.modelId}</dd>
-                </div>
+                <MonoRow label={t("trace.detailModel")} value={request.modelId} />
               )}
-              <div>
-                <dt>{t("trace.detailToolCalls")}</dt>
-                <dd className="trajectory-mono-value">{request.toolCallCount}</dd>
-              </div>
+              <MonoRow label={t("trace.detailToolCalls")} value={request.toolCallCount} />
               {request.error && (
                 <div>
                   <dt>{t("trace.errors")}</dt>
@@ -852,26 +852,32 @@ export function TrajectoryInspector({
                 onOpen={() => setActiveTab("timing")}
               />
               <dl className="trajectory-kv-list">
-                <div>
-                  <dt>{t("trace.detailDuration")}</dt>
-                  <dd className="trajectory-mono-value">{durationText(request.durationMs)}</dd>
-                </div>
-                <div>
-                  <dt>{t("trace.firstContent")}</dt>
-                  <dd className="trajectory-mono-value">
-                    {request.firstContentMs != null
+                {request.startedAtMs != null &&
+                  tsRow(t("trace.timingStarted"), request.startedAtMs)}
+                {request.firstContentAtMs != null &&
+                  tsRow(t("trace.firstContentAt"), request.firstContentAtMs)}
+                {request.completedAtMs != null &&
+                  tsRow(t("trace.timingCompleted"), request.completedAtMs)}
+                <MonoRow
+                  label={t("trace.detailDuration")}
+                  value={durationText(request.durationMs)}
+                />
+                <MonoRow
+                  label={t("trace.firstContent")}
+                  value={
+                    request.firstContentMs != null
                       ? durationText(request.firstContentMs)
-                      : t("trace.unrecorded")}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("trace.generated")}</dt>
-                  <dd className="trajectory-mono-value">
-                    {request.generationMs != null
+                      : t("trace.unrecorded")
+                  }
+                />
+                <MonoRow
+                  label={t("trace.generated")}
+                  value={
+                    request.generationMs != null
                       ? durationText(request.generationMs)
-                      : t("trace.unrecorded")}
-                  </dd>
-                </div>
+                      : t("trace.unrecorded")
+                  }
+                />
               </dl>
             </section>
           </div>
@@ -881,14 +887,8 @@ export function TrajectoryInspector({
           <dl className="trajectory-kv-list">
             {request.usage ? (
               <>
-                <div>
-                  <dt>{t("trace.usageInput")}</dt>
-                  <dd className="trajectory-mono-value">{request.usage.inputTokens ?? 0}</dd>
-                </div>
-                <div>
-                  <dt>{t("trace.usageOutput")}</dt>
-                  <dd className="trajectory-mono-value">{request.usage.outputTokens ?? 0}</dd>
-                </div>
+                <MonoRow label={t("trace.usageInput")} value={request.usage.inputTokens ?? 0} />
+                <MonoRow label={t("trace.usageOutput")} value={request.usage.outputTokens ?? 0} />
               </>
             ) : (
               <p className="trajectory-inspector-empty">{t("trace.usageMissing")}</p>
@@ -898,32 +898,29 @@ export function TrajectoryInspector({
 
         {request && activeTab === "timing" && (
           <dl className="trajectory-kv-list">
-            <div>
-              <dt>{t("trace.timingStarted")}</dt>
-              <StartedAtToggle timestamp={request.startedAtMs} />
-            </div>
-            <div>
-              <dt>{t("trace.detailDuration")}</dt>
-              <dd className="trajectory-mono-value">{durationText(request.durationMs)}</dd>
-            </div>
-            <div>
-              <dt>{t("trace.firstContent")}</dt>
-              <dd className="trajectory-mono-value">
-                {request.firstContentMs != null
+            {tsRow(t("trace.timingStarted"), request.startedAtMs)}
+            {request.firstContentAtMs != null &&
+              tsRow(t("trace.firstContentAt"), request.firstContentAtMs)}
+            {tsRow(t("trace.timingCompleted"), request.completedAtMs)}
+            <MonoRow label={t("trace.detailDuration")} value={durationText(request.durationMs)} />
+            <MonoRow
+              label={t("trace.firstContent")}
+              value={
+                request.firstContentMs != null
                   ? durationText(request.firstContentMs)
                   : request.status === "completed" || request.status === "failed"
                     ? t("trace.noContent")
-                    : t("trace.unrecorded")}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("trace.generated")}</dt>
-              <dd className="trajectory-mono-value">
-                {request.generationMs != null
+                    : t("trace.unrecorded")
+              }
+            />
+            <MonoRow
+              label={t("trace.generated")}
+              value={
+                request.generationMs != null
                   ? durationText(request.generationMs)
-                  : t("trace.unrecorded")}
-              </dd>
-            </div>
+                  : t("trace.unrecorded")
+              }
+            />
           </dl>
         )}
 
@@ -936,44 +933,29 @@ export function TrajectoryInspector({
                 <dd>{statusText(turnMeta.status)}</dd>
               </div>
               {turnMeta.modelId && (
-                <div>
-                  <dt>{t("trace.detailModel")}</dt>
-                  <dd className="trajectory-mono-value">{turnMeta.modelId}</dd>
-                </div>
+                <MonoRow label={t("trace.detailModel")} value={turnMeta.modelId} />
               )}
-              <div>
-                <dt>{t("trace.queue")}</dt>
-                <dd className="trajectory-mono-value">{durationText(turnMeta.queueDurationMs)}</dd>
-              </div>
-              <div>
-                <dt>{t("trace.execution")}</dt>
-                <dd className="trajectory-mono-value">{durationText(turnMeta.durationMs)}</dd>
-              </div>
-              <div>
-                <dt>{t("trace.subagents")}</dt>
-                <dd className="trajectory-mono-value">{turnMeta.subagentCount}</dd>
-              </div>
-              <div>
-                <dt>{t("trace.retries")}</dt>
-                <dd className="trajectory-mono-value">{turnMeta.retryCount}</dd>
-              </div>
-              <div>
-                <dt>{t("trace.errors")}</dt>
-                <dd
-                  data-error={turnMeta.errorCount > 0 || undefined}
-                  className="trajectory-mono-value"
-                >
-                  {turnMeta.errorCount}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("trace.tabUsage")}</dt>
-                <dd className="trajectory-mono-value">
-                  {turnMeta.usage
+              {turnMeta.queuedAtMs != null && tsRow(t("trace.timingQueued"), turnMeta.queuedAtMs)}
+              {tsRow(t("trace.timingStarted"), turnMeta.startedAtMs)}
+              {turnMeta.completedAtMs != null &&
+                tsRow(t("trace.timingCompleted"), turnMeta.completedAtMs)}
+              <MonoRow label={t("trace.queue")} value={durationText(turnMeta.queueDurationMs)} />
+              <MonoRow label={t("trace.execution")} value={durationText(turnMeta.durationMs)} />
+              <MonoRow label={t("trace.subagents")} value={turnMeta.subagentCount} />
+              <MonoRow label={t("trace.retries")} value={turnMeta.retryCount} />
+              <MonoRow
+                label={t("trace.errors")}
+                value={turnMeta.errorCount}
+                error={turnMeta.errorCount > 0}
+              />
+              <MonoRow
+                label={t("trace.tabUsage")}
+                value={
+                  turnMeta.usage
                     ? `IN ${turnMeta.usage.inputTokens} · OUT ${turnMeta.usage.outputTokens}`
-                    : t("trace.usageMissing")}
-                </dd>
-              </div>
+                    : t("trace.usageMissing")
+                }
+              />
             </dl>
             {turnMeta.continuedFromTurnId && (
               <p className="trajectory-inspector-note">

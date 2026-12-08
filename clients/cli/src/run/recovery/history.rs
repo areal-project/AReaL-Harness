@@ -218,7 +218,14 @@ impl Scan<'_> {
             out["id"] == id && out["status"] == header["status"],
             "history turn status changed"
         );
-        for field in ["error", "usage"] {
+        for field in [
+            "error",
+            "usage",
+            "trace",
+            "startedAt",
+            "completedAt",
+            "durationMs",
+        ] {
             if let Some(value) = header.get(field) {
                 out[field] = value.clone();
             }
@@ -403,4 +410,46 @@ pub(super) async fn read(
         t["items"].as_array_mut().unwrap().reverse();
     }
     Ok(scan.turns)
+}
+
+#[cfg(test)]
+mod scan_header_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_history_scan_preserves_turn_trace_and_timing_headers() {
+        let anchors = BTreeMap::new();
+        let mut scan = Scan {
+            session: "s1",
+            wanted: BTreeSet::from(["t1".to_owned()]),
+            anchors: &anchors,
+            native: false,
+            current: None,
+            ids: HashSet::new(),
+            turns: Vec::new(),
+        };
+        let header = json!({
+            "id": "t1",
+            "status": "completed",
+            "startedAt": 1_796_632_900_i64,
+            "completedAt": 1_796_632_902_i64,
+            "durationMs": 1_850_u64,
+            "trace": {
+                "queuedAtMs": 1_796_632_900_100_i64,
+                "startedAtMs": 1_796_632_900_250_i64,
+                "completedAtMs": 1_796_632_902_100_i64
+            },
+            "usage": {"inputTokens": 12, "outputTokens": 4, "cachedInputTokens": 0},
+            "error": null
+        });
+        assert!(scan.enter(&header).unwrap());
+        scan.end_group().unwrap();
+        assert_eq!(scan.turns.len(), 1);
+        let recovered = &scan.turns[0];
+        assert_eq!(recovered["durationMs"], 1_850);
+        assert_eq!(recovered["startedAt"], 1_796_632_900_i64);
+        assert_eq!(recovered["completedAt"], 1_796_632_902_i64);
+        assert_eq!(recovered["trace"]["startedAtMs"], 1_796_632_900_250_i64);
+        assert_eq!(recovered["trace"]["completedAtMs"], 1_796_632_902_100_i64);
+    }
 }

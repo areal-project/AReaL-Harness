@@ -2828,6 +2828,20 @@ button[aria-label="停止"] {
   white-space: nowrap;
 }
 
+.trajectory-meta-timestamp {
+  color: var(--color-foreground-subtlest);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.trajectory-meta-ms {
+  opacity: 0.78;
+}
+
+.trajectory-meta-sep {
+  color: var(--color-foreground-subtlest);
+}
+
 /* Collapsed turn / assistant summary rows */
 .trajectory-collapsed-row {
   border-bottom: var(--border-width-default) solid var(--color-border-hairline);
@@ -2966,6 +2980,10 @@ button[aria-label="停止"] {
 
   .trajectory-tool-preview {
     grid-template-columns: minmax(90px, 46%) minmax(0, 1fr);
+  }
+
+  .trajectory-meta-ms {
+    display: none;
   }
 }
 

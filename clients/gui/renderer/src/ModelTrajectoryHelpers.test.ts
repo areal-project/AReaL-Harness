@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  formatTraceClockParts,
   formatTraceDuration,
+  formatTraceExactTime,
+  formatTraceIsoTimestamp,
   isQuietTraceEntry,
   splitHighlightSegments,
   traceEntryPreview,
@@ -19,6 +22,24 @@ describe("formatTraceDuration", () => {
     expect(formatTraceDuration(3_720_000, "zh-CN", "未记录")).toBe("1 小时 2 分");
     expect(formatTraceDuration(600_000, "en", "Not recorded")).toBe("10m");
     expect(formatTraceDuration(386_000, "en", "Not recorded")).toBe("6m 26s");
+  });
+
+  it("formats millisecond timestamps into RFC3339, exact local time, and clock parts without fabricating missing values", () => {
+    expect(formatTraceIsoTimestamp(undefined)).toBeUndefined();
+    expect(formatTraceIsoTimestamp(null)).toBeUndefined();
+    expect(formatTraceIsoTimestamp(Number.NaN)).toBeUndefined();
+    expect(formatTraceExactTime(undefined)).toBeUndefined();
+    expect(formatTraceClockParts(undefined)).toBeUndefined();
+
+    const sampleMs = new Date(2026, 11, 7, 16, 42, 5, 89).getTime();
+    expect(formatTraceExactTime(sampleMs)).toBe("2026-12-07 16:42:05.089");
+    expect(formatTraceClockParts(sampleMs)).toEqual({
+      hms: "16:42:05",
+      millis: ".089",
+    });
+    const iso = formatTraceIsoTimestamp(sampleMs);
+    expect(iso).toMatch(/^2026-12-07T16:42:05\.089[+-]\d{2}:\d{2}$/);
+    expect(new Date(iso!).getTime()).toBe(sampleMs);
   });
 });
 

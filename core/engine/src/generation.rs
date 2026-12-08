@@ -471,16 +471,29 @@ impl Engine {
                 < tools::MIN_TOOL_OUTPUT_BUDGET + tools::HANDOFF_OUTPUT_RESERVE;
             if final_round {
                 // 最后一轮留给交接：先回收子结果，再请求模型，不能占用子任务需要的许可。
+                let mut wait_trace = None;
                 child_results = tokio::select! { biased;
-                    _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
-                    _ = steer.recv() => continue 'restart,
-                    reports = self.join_model_children(cell, &mut observed_children, true) => reports?,
+                    _ = cancel.cancelled() => {
+                        self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
+                        anyhow::bail!(crate::outcome::TurnCancelled)
+                    },
+                    _ = steer.recv() => {
+                        self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
+                        continue 'restart;
+                    },
+                    reports = self.join_model_children(cell, &mut observed_children, true, &mut wait_trace) => reports?,
                 };
                 if self.workgroups.get().is_some() || self.automatic_workgroups.get().is_some() {
                     group_results = tokio::select! { biased;
-                        _ = cancel.cancelled() => anyhow::bail!(crate::outcome::TurnCancelled),
-                        _ = steer.recv() => continue 'restart,
-                        reports = self.settle_generation_groups(cell) => reports?,
+                        _ = cancel.cancelled() => {
+                            self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
+                            anyhow::bail!(crate::outcome::TurnCancelled)
+                        },
+                        _ = steer.recv() => {
+                            self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
+                            continue 'restart;
+                        },
+                        reports = self.settle_generation_groups(cell, &mut wait_trace) => reports?,
                     };
                 }
             }
@@ -990,6 +1003,8 @@ impl Engine {
                         gen_ai.conversation.id = %session_id,
                         areal.turn.id = %turn_id,
                         areal.turn.number = turn_number,
+                        areal.started_at_ms = tracing::field::Empty,
+                        areal.completed_at_ms = tracing::field::Empty,
                         areal.duration_ms = tracing::field::Empty,
                         gen_ai.input.messages = tracing::field::Empty,
                         areal.capture.truncated = tracing::field::Empty,
@@ -1039,6 +1054,8 @@ impl Engine {
                         .insert(item_id.clone());
                     let item = Item::AgentMessage {
                         created_at: Some(crate::now()),
+                        created_at_ms: None,
+                        completed_at_ms: None,
                         phase: Some(areal_protocol::AgentMessagePhase::Commentary),
                         id: item_id.clone(),
                         text: String::new(),
@@ -1144,8 +1161,8 @@ impl Engine {
                             }
                             self.finish_stopped_request(cell, &mut request_trace, &mut operation, terminal.as_ref()).await?;
                             if cancel.is_cancelled() { return Err(terminal.unwrap_or_else(|| crate::outcome::TurnCancelled.into())); }
-                            complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
-                            complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                            complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items, None).await;
+                            complete_item(cell, &thread_id, &turn_id, &item_id, None).await;
                             continue 'restart;
                         },
                         result = &mut pending_response => result.map_err(|_| watchdog::idle_error("model request")).and_then(|v| v),
@@ -1175,8 +1192,8 @@ impl Engine {
                             };
                             self.finish_stopped_request(cell, &mut request_trace, &mut operation, terminal.as_ref()).await?;
                             if cancel.is_cancelled() { return Err(terminal.unwrap_or_else(|| crate::outcome::TurnCancelled.into())); }
-                            complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
-                            complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                            complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items, None).await;
+                            complete_item(cell, &thread_id, &turn_id, &item_id, None).await;
                             continue 'restart;
                         },
                         next = tokio::time::timeout_at(
@@ -1185,6 +1202,7 @@ impl Engine {
                         ) => match next { Ok(next) => next, Err(_) => Some(Err(response_deadline.idle_error("model"))) },
                     };
                     let Some(delta) = next else {
+                        let stream_completed_ms = crate::execution_trace::now_ms();
                         let mut response = operation.pending_response();
                         // 只有成功消费本请求之后才允许常规历史压缩；网络失败不能视为已读。
                         if let Some(active) = cell.state.lock().await.active.as_mut() {
@@ -1278,8 +1296,22 @@ impl Engine {
                         let mut state = cell.state.lock().await;
                         if steered {
                             drop(state);
-                            complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
-                            complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                            complete_reasoning(
+                                cell,
+                                &thread_id,
+                                &turn_id,
+                                &reasoning_items,
+                                Some(stream_completed_ms),
+                            )
+                            .await;
+                            complete_item(
+                                cell,
+                                &thread_id,
+                                &turn_id,
+                                &item_id,
+                                Some(stream_completed_ms),
+                            )
+                            .await;
                             continue 'restart;
                         }
                         if report_phase {
@@ -1391,21 +1423,41 @@ impl Engine {
                         if calls.is_empty() {
                             drop(state);
                             drop(permit);
-                            complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
+                            complete_reasoning(
+                                cell,
+                                &thread_id,
+                                &turn_id,
+                                &reasoning_items,
+                                Some(stream_completed_ms),
+                            )
+                            .await;
+                            let mut wait_trace = None;
                             let reports = tokio::select! { biased;
-                                _ = cancel.cancelled() => { response.settle(Some("cancelled")); anyhow::bail!(crate::outcome::TurnCancelled) },
+                                _ = cancel.cancelled() => {
+                                    self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
+                                    response.settle(Some("cancelled"));
+                                    anyhow::bail!(crate::outcome::TurnCancelled)
+                                },
                                 _ = steer.recv() => {
+                                    self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
                                     response.settle(Some("completion_steered"));
-                                    complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                                    complete_item(cell, &thread_id, &turn_id, &item_id, Some(stream_completed_ms)).await;
                                     continue 'restart;
                                 },
-                                reports = self.join_model_children(cell, &mut observed_children, false) => reports?,
+                                reports = self.join_model_children(cell, &mut observed_children, false, &mut wait_trace) => reports?,
                             };
                             if reports != child_results {
                                 let already_observed = child_observations.covers(&reports);
                                 child_results = reports;
                                 if !already_observed {
-                                    complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                                    complete_item(
+                                        cell,
+                                        &thread_id,
+                                        &turn_id,
+                                        &item_id,
+                                        Some(stream_completed_ms),
+                                    )
+                                    .await;
                                     continue 'restart;
                                 }
                             }
@@ -1413,13 +1465,18 @@ impl Engine {
                                 || self.automatic_workgroups.get().is_some()
                             {
                                 let reports = tokio::select! { biased;
-                                    _ = cancel.cancelled() => { response.settle(Some("cancelled")); anyhow::bail!(crate::outcome::TurnCancelled) },
+                                    _ = cancel.cancelled() => {
+                                        self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
+                                        response.settle(Some("cancelled"));
+                                        anyhow::bail!(crate::outcome::TurnCancelled)
+                                    },
                                     _ = steer.recv() => {
+                                        self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
                                         response.settle(Some("completion_steered"));
-                                        complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                                        complete_item(cell, &thread_id, &turn_id, &item_id, Some(stream_completed_ms)).await;
                                         continue 'restart;
                                     },
-                                    reports = self.settle_generation_groups(cell) => reports?,
+                                    reports = self.settle_generation_groups(cell, &mut wait_trace) => reports?,
                                 };
                                 if reports != group_results {
                                     let state = cell.state.lock().await;
@@ -1477,7 +1534,14 @@ impl Engine {
                                     drop(state);
                                     group_results = reports;
                                     if !already_observed {
-                                        complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                                        complete_item(
+                                            cell,
+                                            &thread_id,
+                                            &turn_id,
+                                            &item_id,
+                                            Some(stream_completed_ms),
+                                        )
+                                        .await;
                                         continue 'restart;
                                     }
                                 }
@@ -1493,7 +1557,14 @@ impl Engine {
                                 );
                             }
                             if self.plugin_hooks_stop(cell, cancel).await? {
-                                complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                                complete_item(
+                                    cell,
+                                    &thread_id,
+                                    &turn_id,
+                                    &item_id,
+                                    Some(stream_completed_ms),
+                                )
+                                .await;
                                 continue 'restart;
                             }
                             #[cfg(test)]
@@ -1513,7 +1584,14 @@ impl Engine {
                                 if steer.try_recv().is_ok() {
                                     drop(state);
                                     response.settle(Some("completion_steered"));
-                                    complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                                    complete_item(
+                                        cell,
+                                        &thread_id,
+                                        &turn_id,
+                                        &item_id,
+                                        Some(stream_completed_ms),
+                                    )
+                                    .await;
                                     continue 'restart;
                                 }
                                 // 工具与子任务都不再要求续轮后，才将本条正文作为最终回答发布。
@@ -1539,14 +1617,35 @@ impl Engine {
                                 ModelAdmissionPoint::Final(true),
                             )
                             .await;
-                            complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                            complete_item(
+                                cell,
+                                &thread_id,
+                                &turn_id,
+                                &item_id,
+                                Some(stream_completed_ms),
+                            )
+                            .await;
                             return Ok(());
                         }
                         drop(state);
                         drop(permit);
                         overflow_recovered = false;
-                        complete_reasoning(cell, &thread_id, &turn_id, &reasoning_items).await;
-                        complete_item(cell, &thread_id, &turn_id, &item_id).await;
+                        complete_reasoning(
+                            cell,
+                            &thread_id,
+                            &turn_id,
+                            &reasoning_items,
+                            Some(stream_completed_ms),
+                        )
+                        .await;
+                        complete_item(
+                            cell,
+                            &thread_id,
+                            &turn_id,
+                            &item_id,
+                            Some(stream_completed_ms),
+                        )
+                        .await;
                         let width = self.parallel_read_width(cell).await;
                         let mut calls = calls.into_iter().peekable();
                         while let Some(call) = calls.next() {
@@ -1887,238 +1986,309 @@ impl Engine {
                             return Err(error);
                         }
                     };
-                    self.trace_content(cell, &mut request_trace, &delta).await?;
-                    // 单次响应异常膨胀必须在追加到历史之前拒绝，不限制正常长任务的累计产出。
-                    let added = match &delta {
-                        ModelEvent::TextDelta(text)
-                        | ModelEvent::ReasoningDelta { delta: text, .. } => text.len(),
-                        ModelEvent::ProviderContext(value) => {
-                            model::provider_context_added_bytes(value, visible_response_bytes)?
+                    let step: anyhow::Result<()> = async {
+                        self.trace_content(cell, &mut request_trace, &delta).await?;
+                        // 单次响应异常膨胀必须在追加到历史之前拒绝，不限制正常长任务的累计产出。
+                        let added = match &delta {
+                            ModelEvent::TextDelta(text)
+                            | ModelEvent::ReasoningDelta { delta: text, .. } => text.len(),
+                            ModelEvent::ProviderContext(value) => {
+                                model::provider_context_added_bytes(value, visible_response_bytes)?
+                            }
+                            ModelEvent::Binary { data, .. } => data.len(),
+                            _ => 0,
+                        };
+                        response_bytes = response_bytes.saturating_add(added);
+                        anyhow::ensure!(
+                            response_bytes <= self.limits.max_response_bytes,
+                            "model response byte limit exceeded"
+                        );
+                        // 仅在收到实质模型生成进展（含工具参数分片、非空文本/推理或正数输出 token）后切换到流式空闲窗口。
+                        if delta.is_substantive_progress() {
+                            response_deadline.observe_event();
                         }
-                        ModelEvent::Binary { data, .. } => data.len(),
-                        _ => 0,
-                    };
-                    response_bytes = response_bytes.saturating_add(added);
-                    anyhow::ensure!(
-                        response_bytes <= self.limits.max_response_bytes,
-                        "model response byte limit exceeded"
-                    );
-                    // 仅在收到实质模型生成进展（含工具参数分片、非空文本/推理或正数输出 token）后切换到流式空闲窗口。
-                    if delta.is_substantive_progress() {
-                        response_deadline.observe_event();
-                    }
-                    operation.observe(&delta);
-                    match delta {
-                        ModelEvent::Activity | ModelEvent::Progress => continue,
-                        ModelEvent::ProviderContext(mut value) => {
-                            text_output_bytes += added;
-                            anyhow::ensure!(
-                                self.limits.max_output_bytes == 0
-                                    || text_output_bytes <= self.limits.max_output_bytes,
-                                "turn provider context limit exceeded"
-                            );
-                            let mut state = cell.state.lock().await;
-                            let turn = state.thread.turns.last_mut().unwrap();
-                            if value["type"] == "areal_response_output" {
-                                if let Some(marker) = native_reasoning_marker.take()
-                                    && let Some(pos) =
-                                        turn.items.iter().position(|i| i.id() == marker)
+                        operation.observe(&delta);
+                        match delta {
+                            ModelEvent::Activity | ModelEvent::Progress => {}
+                            ModelEvent::ProviderContext(mut value) => {
+                                text_output_bytes += added;
+                                anyhow::ensure!(
+                                    self.limits.max_output_bytes == 0
+                                        || text_output_bytes <= self.limits.max_output_bytes,
+                                    "turn provider context limit exceeded"
+                                );
+                                let mut state = cell.state.lock().await;
+                                let turn = state.thread.turns.last_mut().unwrap();
+                                if value["type"] == "areal_response_output" {
+                                    if let Some(marker) = native_reasoning_marker.take()
+                                        && let Some(pos) =
+                                            turn.items.iter().position(|i| i.id() == marker)
+                                    {
+                                        turn.items.remove(pos);
+                                        completion_items.remove(&marker);
+                                    }
+                                    if value["items"].as_array().is_some_and(|items| {
+                                        items.iter().any(|item| item["type"] == "message")
+                                    }) {
+                                        // 仅将本次完成的展示项与其原始输出关联，避免历史重复回放文字。
+                                        value["visibleMessageId"] = json!(item_id);
+                                    }
+                                }
+                                let context_id = id();
+                                completion_items.insert(context_id.clone());
+                                turn.items.push(Item::ModelContext {
+                                    id: context_id,
+                                    value,
+                                });
+                            }
+                            ModelEvent::ToolCall(call) => {
+                                // 收尾轮仍请求工具表示工作超出轮次预算；保留 CLI 的既有错误分类。
+                                if final_round {
+                                    return Err(crate::outcome::model_round_limit(
+                                        model_rounds,
+                                        max_rounds.expect("final round has a limit"),
+                                        true,
+                                    )
+                                    .into());
+                                }
+                                anyhow::ensure!(
+                                    tools_enabled,
+                                    "model requested tools without registered tools"
+                                );
+                                tool_budget.record(&call)?;
+                                if !reasoning_items.is_empty() {
+                                    let now = crate::execution_trace::now_ms();
+                                    let state = &mut *cell.state.lock().await;
+                                    if let Some(active) = state.active.as_ref()
+                                        && let Some(turn) = state.thread.turns.last_mut()
+                                    {
+                                        mark_open_reasoning_completed(
+                                            turn,
+                                            &active.open_items,
+                                            &reasoning_items,
+                                            now,
+                                        );
+                                    }
+                                }
+                                calls.push(call);
+                            }
+                            ModelEvent::ReasoningDelta {
+                                item_id: source_id,
+                                kind,
+                                index,
+                                delta,
+                            } => {
+                                if delta.is_empty() {
+                                    return Ok(());
+                                }
+                                text_output_bytes += delta.len();
+                                anyhow::ensure!(
+                                    self.limits.max_output_bytes == 0
+                                        || text_output_bytes <= self.limits.max_output_bytes,
+                                    "turn reasoning output limit exceeded"
+                                );
+                                let mut state = cell.state.lock().await;
+                                let len = model::ResponseStructure::part_len(index)?;
+                                if reasoning_items.is_empty()
+                                    && model.replay_protocol()
+                                        == Some(model::ModelProtocol::Responses)
                                 {
-                                    turn.items.remove(pos);
-                                    completion_items.remove(&marker);
+                                    // 即使供应商之后断流或确认空 output，展示思考也不是可回放的 Chat 思考。
+                                    let marker = id();
+                                    state.thread.turns.last_mut().unwrap().items.push(
+                                        Item::ModelContext {
+                                            id: marker.clone(),
+                                            value: json!({"type":"areal_response_output","items":[]}),
+                                        },
+                                    );
+                                    completion_items.insert(marker.clone());
+                                    native_reasoning_marker = Some(marker);
                                 }
-                                if value["items"].as_array().is_some_and(|items| {
-                                    items.iter().any(|item| item["type"] == "message")
-                                }) {
-                                    // 仅将本次完成的展示项与其原始输出关联，避免历史重复回放文字。
-                                    value["visibleMessageId"] = json!(item_id);
-                                }
-                            }
-                            let context_id = id();
-                            completion_items.insert(context_id.clone());
-                            turn.items.push(Item::ModelContext {
-                                id: context_id,
-                                value,
-                            });
-                        }
-                        ModelEvent::ToolCall(call) => {
-                            // 收尾轮仍请求工具表示工作超出轮次预算；保留 CLI 的既有错误分类。
-                            if final_round {
-                                return Err(crate::outcome::model_round_limit(
-                                    model_rounds,
-                                    max_rounds.expect("final round has a limit"),
-                                    true,
-                                )
-                                .into());
-                            }
-                            anyhow::ensure!(
-                                tools_enabled,
-                                "model requested tools without registered tools"
-                            );
-                            tool_budget.record(&call)?;
-                            calls.push(call);
-                            continue;
-                        }
-                        ModelEvent::ReasoningDelta {
-                            item_id: source_id,
-                            kind,
-                            index,
-                            delta,
-                        } => {
-                            if delta.is_empty() {
-                                continue;
-                            }
-                            text_output_bytes += delta.len();
-                            anyhow::ensure!(
-                                self.limits.max_output_bytes == 0
-                                    || text_output_bytes <= self.limits.max_output_bytes,
-                                "turn reasoning output limit exceeded"
-                            );
-                            let mut state = cell.state.lock().await;
-                            let len = model::ResponseStructure::part_len(index)?;
-                            if reasoning_items.is_empty()
-                                && model.replay_protocol() == Some(model::ModelProtocol::Responses)
-                            {
-                                // 即使供应商之后断流或确认空 output，展示思考也不是可回放的 Chat 思考。
-                                let marker = id();
-                                state.thread.turns.last_mut().unwrap().items.push(
-                                    Item::ModelContext {
-                                        id: marker.clone(),
-                                        value: json!({"type":"areal_response_output","items":[]}),
-                                    },
-                                );
-                                completion_items.insert(marker.clone());
-                                native_reasoning_marker = Some(marker);
-                            }
-                            let (reasoning_id, position) = match reasoning_items.entry(source_id) {
-                                std::collections::btree_map::Entry::Occupied(entry) => {
-                                    entry.into_mut()
-                                }
-                                std::collections::btree_map::Entry::Vacant(entry) => {
-                                    reasoning_shape.entry(entry.key())?;
-                                    let reasoning_id = id();
-                                    let item = Item::Reasoning {
-                                        id: reasoning_id.clone(),
-                                        summary: Vec::new(),
-                                        content: Vec::new(),
-                                    };
-                                    state
-                                        .active
-                                        .as_mut()
-                                        .unwrap()
-                                        .open_items
-                                        .insert(reasoning_id.clone());
-                                    completion_items.insert(reasoning_id.clone());
-                                    let turn = state.thread.turns.last_mut().unwrap();
-                                    let position = turn.items.len();
-                                    turn.items.push(item.clone());
-                                    emit_item(cell, "item/started", &thread_id, &turn_id, &item);
-                                    entry.insert((reasoning_id, position))
-                                }
-                            };
-                            let turn = state.thread.turns.last_mut().unwrap();
-                            if turn
-                                .items
-                                .get(*position)
-                                .is_none_or(|item| item.id() != reasoning_id.as_str())
-                            {
-                                // 正常流只追加；若监听方更新了投影位置，必须按原身份重新定位。
-                                *position = turn
+                                let (reasoning_id, position) = match reasoning_items.entry(source_id)
+                                {
+                                    std::collections::btree_map::Entry::Occupied(entry) => {
+                                        entry.into_mut()
+                                    }
+                                    std::collections::btree_map::Entry::Vacant(entry) => {
+                                        reasoning_shape.entry(entry.key())?;
+                                        let reasoning_id = id();
+                                        let item = Item::Reasoning {
+                                            created_at_ms: Some(crate::execution_trace::now_ms()),
+                                            completed_at_ms: None,
+                                            id: reasoning_id.clone(),
+                                            summary: Vec::new(),
+                                            content: Vec::new(),
+                                        };
+                                        state
+                                            .active
+                                            .as_mut()
+                                            .unwrap()
+                                            .open_items
+                                            .insert(reasoning_id.clone());
+                                        completion_items.insert(reasoning_id.clone());
+                                        let turn = state.thread.turns.last_mut().unwrap();
+                                        let position = turn.items.len();
+                                        turn.items.push(item.clone());
+                                        emit_item(
+                                            cell,
+                                            "item/started",
+                                            &thread_id,
+                                            &turn_id,
+                                            &item,
+                                        );
+                                        entry.insert((reasoning_id, position))
+                                    }
+                                };
+                                let turn = state.thread.turns.last_mut().unwrap();
+                                if turn
                                     .items
-                                    .iter()
-                                    .position(|item| item.id() == reasoning_id.as_str())
-                                    .context("missing in-flight reasoning item")?;
+                                    .get(*position)
+                                    .is_none_or(|item| item.id() != reasoning_id.as_str())
+                                {
+                                    // 正常流只追加；若监听方更新了投影位置，必须按原身份重新定位。
+                                    *position = turn
+                                        .items
+                                        .iter()
+                                        .position(|item| item.id() == reasoning_id.as_str())
+                                        .context("missing in-flight reasoning item")?;
+                                }
+                                let Item::Reasoning {
+                                    completed_at_ms,
+                                    summary,
+                                    content,
+                                    ..
+                                } = &mut turn.items[*position]
+                                else {
+                                    anyhow::bail!("invalid in-flight reasoning item")
+                                };
+                                *completed_at_ms = None;
+                                let parts = if kind == model::ReasoningKind::Summary {
+                                    summary
+                                } else {
+                                    content
+                                };
+                                if len > parts.len() {
+                                    reasoning_shape.grow_parts(parts.len(), len)?;
+                                    parts.resize_with(len, String::new);
+                                }
+                                parts[index].push_str(&delta);
+                                let (method, field) = if kind == model::ReasoningKind::Summary {
+                                    ("item/reasoning/summaryTextDelta", "summaryIndex")
+                                } else {
+                                    ("item/reasoning/textDelta", "contentIndex")
+                                };
+                                cell.emit(method, json!({"threadId":thread_id,"turnId":turn_id,"itemId":reasoning_id,field:index,"delta":delta}));
                             }
-                            let Item::Reasoning {
-                                summary, content, ..
-                            } = &mut turn.items[*position]
-                            else {
-                                anyhow::bail!("invalid in-flight reasoning item")
-                            };
-                            let parts = if kind == model::ReasoningKind::Summary {
-                                summary
-                            } else {
-                                content
-                            };
-                            if len > parts.len() {
-                                reasoning_shape.grow_parts(parts.len(), len)?;
-                                parts.resize_with(len, String::new);
+                            ModelEvent::TextDelta(delta) => {
+                                visible_output |= !delta.trim().is_empty();
+                                visible_response_bytes += delta.len();
+                                text_output_bytes += delta.len();
+                                anyhow::ensure!(
+                                    self.limits.max_output_bytes == 0
+                                        || text_output_bytes <= self.limits.max_output_bytes,
+                                    "turn text output limit exceeded"
+                                );
+                                let now = crate::execution_trace::now_ms();
+                                let state = &mut *cell.state.lock().await;
+                                let open_items = &state.active.as_ref().unwrap().open_items;
+                                let turn = state.thread.turns.last_mut().unwrap();
+                                if !delta.is_empty() && !reasoning_items.is_empty() {
+                                    mark_open_reasoning_completed(
+                                        turn,
+                                        open_items,
+                                        &reasoning_items,
+                                        now,
+                                    );
+                                }
+                                let item =
+                                    turn.items.iter_mut().find(|i| i.id() == item_id).unwrap();
+                                if let Item::AgentMessage {
+                                    text,
+                                    created_at_ms,
+                                    ..
+                                } = item
+                                {
+                                    if !delta.is_empty() && created_at_ms.is_none() {
+                                        *created_at_ms = Some(now);
+                                    }
+                                    text.push_str(&delta);
+                                }
+                                cell.emit("item/agentMessage/delta", json!({"threadId": thread_id, "turnId": turn_id, "itemId": item_id, "delta": delta}));
                             }
-                            parts[index].push_str(&delta);
-                            let (method, field) = if kind == model::ReasoningKind::Summary {
-                                ("item/reasoning/summaryTextDelta", "summaryIndex")
-                            } else {
-                                ("item/reasoning/textDelta", "contentIndex")
-                            };
-                            cell.emit(method, json!({"threadId":thread_id,"turnId":turn_id,"itemId":reasoning_id,field:index,"delta":delta}));
-                        }
-                        ModelEvent::TextDelta(delta) => {
-                            visible_output |= !delta.trim().is_empty();
-                            visible_response_bytes += delta.len();
-                            text_output_bytes += delta.len();
-                            anyhow::ensure!(
-                                self.limits.max_output_bytes == 0
-                                    || text_output_bytes <= self.limits.max_output_bytes,
-                                "turn text output limit exceeded"
-                            );
-                            let mut state = cell.state.lock().await;
-                            let turn = state.thread.turns.last_mut().unwrap();
-                            let item = turn.items.iter_mut().find(|i| i.id() == item_id).unwrap();
-                            if let Item::AgentMessage { text, .. } = item {
-                                text.push_str(&delta);
-                            }
-                            cell.emit("item/agentMessage/delta", json!({"threadId": thread_id, "turnId": turn_id, "itemId": item_id, "delta": delta}));
-                        }
-                        ModelEvent::Binary {
-                            modality,
-                            mime_type,
-                            data,
-                        } => {
-                            visible_output |= !data.is_empty();
-                            media_output_bytes += data.len();
-                            anyhow::ensure!(
-                                self.limits.max_media_output_bytes == 0
-                                    || media_output_bytes <= self.limits.max_media_output_bytes,
-                                "turn media output limit exceeded"
-                            );
-                            let media = self
-                                .store
-                                .save_blob(mime_type, data)
-                                .instrument(
-                                    info_span!("persist_blob", areal.media.modality = ?modality),
-                                )
-                                .await?;
-                            let media_item = Item::AgentMedia {
-                                id: id(),
+                            ModelEvent::Binary {
                                 modality,
-                                media,
-                            };
-                            completion_items.insert(media_item.id().to_owned());
-                            let mut state = cell.state.lock().await;
-                            let turn = state.thread.turns.last_mut().unwrap();
-                            turn.items.push(media_item.clone());
-                            cell.emit(
-                                "areal/item/agentMedia/available",
-                                json!({"threadId":thread_id,"turnId":turn_id,"item":media_item}),
-                            );
-                        }
-                        ModelEvent::Usage(usage) => {
-                            if usage.input_tokens > 0 {
-                                observed_input_tokens =
-                                    observed_input_tokens.saturating_add(usage.input_tokens);
-                                previous_usage = context::UsageCalibration::observe(
-                                    &messages,
-                                    &tool_definitions,
-                                    request_estimate,
-                                    observed_input_tokens,
+                                mime_type,
+                                data,
+                            } => {
+                                let has_data = !data.is_empty();
+                                let binary_at_ms = crate::execution_trace::now_ms();
+                                visible_output |= has_data;
+                                media_output_bytes += data.len();
+                                anyhow::ensure!(
+                                    self.limits.max_media_output_bytes == 0
+                                        || media_output_bytes <= self.limits.max_media_output_bytes,
+                                    "turn media output limit exceeded"
+                                );
+                                let media = self
+                                    .store
+                                    .save_blob(mime_type, data)
+                                    .instrument(
+                                        info_span!("persist_blob", areal.media.modality = ?modality),
+                                    )
+                                    .await?;
+                                let media_item = Item::AgentMedia {
+                                    created_at_ms: Some(crate::execution_trace::now_ms()),
+                                    id: id(),
+                                    modality,
+                                    media,
+                                };
+                                completion_items.insert(media_item.id().to_owned());
+                                let state = &mut *cell.state.lock().await;
+                                let open_items = &state.active.as_ref().unwrap().open_items;
+                                let turn = state.thread.turns.last_mut().unwrap();
+                                if has_data && !reasoning_items.is_empty() {
+                                    mark_open_reasoning_completed(
+                                        turn,
+                                        open_items,
+                                        &reasoning_items,
+                                        binary_at_ms,
+                                    );
+                                }
+                                turn.items.push(media_item.clone());
+                                cell.emit(
+                                    "areal/item/agentMedia/available",
+                                    json!({"threadId":thread_id,"turnId":turn_id,"item":media_item}),
                                 );
                             }
-                            let mut state = cell.state.lock().await;
-                            let turn = state.thread.turns.last_mut().unwrap();
-                            turn.usage
-                                .get_or_insert_with(Default::default)
-                                .add_assign(&usage);
+                            ModelEvent::Usage(usage) => {
+                                if usage.input_tokens > 0 {
+                                    observed_input_tokens =
+                                        observed_input_tokens.saturating_add(usage.input_tokens);
+                                    previous_usage = context::UsageCalibration::observe(
+                                        &messages,
+                                        &tool_definitions,
+                                        request_estimate,
+                                        observed_input_tokens,
+                                    );
+                                }
+                                let mut state = cell.state.lock().await;
+                                let turn = state.thread.turns.last_mut().unwrap();
+                                turn.usage
+                                    .get_or_insert_with(Default::default)
+                                    .add_assign(&usage);
+                            }
                         }
+                        Ok(())
+                    }
+                    .await;
+                    if let Err(error) = step {
+                        let code = crate::outcome::activity_error(&error);
+                        let _ = self
+                            .trace_finish(cell, &mut request_trace, Some(&code))
+                            .await;
+                        operation.span.record("error.message", code.as_str());
+                        operation.finish(Some(&code));
+                        return Err(error);
                     }
                 }
             }
@@ -2248,14 +2418,32 @@ impl Engine {
 }
 
 pub(super) fn emit_item(cell: &Cell, method: &str, thread_id: &str, turn_id: &str, item: &Item) {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64;
-    let field = if method == "item/started" {
-        "startedAtMs"
+    let fallback = crate::execution_trace::now_ms();
+    let (field, timestamp) = if method == "item/started" {
+        let recorded = match item {
+            Item::UserMessage { created_at_ms, .. }
+            | Item::AgentMessage { created_at_ms, .. }
+            | Item::Reasoning { created_at_ms, .. }
+            | Item::AgentMedia { created_at_ms, .. } => *created_at_ms,
+            Item::DynamicToolCall { execution, .. } => execution.started_at_ms,
+            Item::ModelContext { .. } => None,
+        };
+        ("startedAtMs", recorded.unwrap_or(fallback))
     } else {
-        "completedAtMs"
+        let recorded = match item {
+            Item::AgentMessage {
+                completed_at_ms, ..
+            }
+            | Item::Reasoning {
+                completed_at_ms, ..
+            } => *completed_at_ms,
+            Item::UserMessage { created_at_ms, .. } | Item::AgentMedia { created_at_ms, .. } => {
+                *created_at_ms
+            }
+            Item::DynamicToolCall { execution, .. } => execution.completed_at_ms,
+            Item::ModelContext { .. } => None,
+        };
+        ("completedAtMs", recorded.unwrap_or(fallback))
     };
     cell.emit(
         method,
@@ -2263,21 +2451,82 @@ pub(super) fn emit_item(cell: &Cell, method: &str, thread_id: &str, turn_id: &st
     );
 }
 
-async fn complete_item(cell: &Cell, thread_id: &str, turn_id: &str, item_id: &str) {
+fn mark_open_reasoning_completed(
+    turn: &mut Turn,
+    open_items: &HashSet<String>,
+    items: &BTreeMap<String, (String, usize)>,
+    now: i64,
+) {
+    for (item_id, position) in items.values() {
+        if !open_items.contains(item_id) {
+            continue;
+        }
+        let target_index = turn
+            .items
+            .get(*position)
+            .is_some_and(|item| item.id() == item_id)
+            .then_some(*position)
+            .or_else(|| turn.items.iter().position(|item| item.id() == item_id));
+        if let Some(idx) = target_index
+            && let Item::Reasoning {
+                created_at_ms,
+                completed_at_ms,
+                ..
+            } = &mut turn.items[idx]
+            && completed_at_ms.is_none()
+        {
+            *completed_at_ms = Some(now.max(created_at_ms.unwrap_or(now)));
+        }
+    }
+}
+
+async fn complete_item(
+    cell: &Cell,
+    thread_id: &str,
+    turn_id: &str,
+    item_id: &str,
+    completed_override: Option<i64>,
+) {
     let mut state = cell.state.lock().await;
     if !state.active.as_mut().unwrap().open_items.remove(item_id) {
         return;
     }
-    if let Some(item) = state
+    let fallback = completed_override.unwrap_or_else(crate::execution_trace::now_ms);
+    let item = state
         .thread
         .turns
-        .last()
+        .last_mut()
         .unwrap()
         .items
-        .iter()
+        .iter_mut()
         .find(|i| i.id() == item_id)
-    {
-        emit_item(cell, "item/completed", thread_id, turn_id, item);
+        .map(|item| {
+            match item {
+                Item::AgentMessage {
+                    text,
+                    created_at_ms,
+                    completed_at_ms,
+                    ..
+                } => {
+                    if created_at_ms.is_some() || !text.is_empty() {
+                        let base = completed_at_ms.unwrap_or(fallback);
+                        *completed_at_ms = Some(base.max(created_at_ms.unwrap_or(base)));
+                    }
+                }
+                Item::Reasoning {
+                    created_at_ms,
+                    completed_at_ms,
+                    ..
+                } => {
+                    let base = completed_at_ms.unwrap_or(fallback);
+                    *completed_at_ms = Some(base.max(created_at_ms.unwrap_or(base)));
+                }
+                _ => {}
+            }
+            item.clone()
+        });
+    if let Some(item) = item {
+        emit_item(cell, "item/completed", thread_id, turn_id, &item);
     }
 }
 
@@ -2286,20 +2535,33 @@ async fn complete_reasoning(
     thread_id: &str,
     turn_id: &str,
     items: &BTreeMap<String, (String, usize)>,
+    completed_override: Option<i64>,
 ) {
+    let fallback = completed_override.unwrap_or_else(crate::execution_trace::now_ms);
     for (item_id, position) in items.values() {
         let mut state = cell.state.lock().await;
         if !state.active.as_mut().unwrap().open_items.remove(item_id) {
             continue;
         }
-        let turn = state.thread.turns.last().unwrap();
-        if let Some(item) = turn
+        let turn = state.thread.turns.last_mut().unwrap();
+        let target_index = turn
             .items
             .get(*position)
-            .filter(|item| item.id() == item_id)
-            .or_else(|| turn.items.iter().find(|item| item.id() == item_id))
-        {
-            emit_item(cell, "item/completed", thread_id, turn_id, item);
+            .is_some_and(|item| item.id() == item_id)
+            .then_some(*position)
+            .or_else(|| turn.items.iter().position(|item| item.id() == item_id));
+        if let Some(idx) = target_index {
+            if let Item::Reasoning {
+                created_at_ms,
+                completed_at_ms,
+                ..
+            } = &mut turn.items[idx]
+            {
+                let base = completed_at_ms.unwrap_or(fallback);
+                *completed_at_ms = Some(base.max(created_at_ms.unwrap_or(base)));
+            }
+            let snapshot = turn.items[idx].clone();
+            emit_item(cell, "item/completed", thread_id, turn_id, &snapshot);
         }
     }
 }

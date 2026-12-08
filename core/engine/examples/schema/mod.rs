@@ -485,6 +485,7 @@ pub fn projections() -> (Value, Value) {
         ("textBytes", number.clone()),
         ("durationMs", nullable(number.clone())),
         ("startedAtMs", nullable(number.clone())),
+        ("completedAtMs", nullable(number.clone())),
         ("elapsedMs", nullable(number.clone())),
         ("requestId", string.clone()),
         ("source", string.clone()),
@@ -673,15 +674,17 @@ pub fn projections() -> (Value, Value) {
     for name in ["turn/started", "turn/completed"] {
         notifications.insert(name.into(), object(json!({"threadId":string,"turn":turn})));
     }
-    for name in [
-        "item/started",
-        "item/completed",
-        "areal/item/agentMedia/available",
+    for (name, ts_field) in [
+        ("item/started", Some("startedAtMs")),
+        ("item/completed", Some("completedAtMs")),
+        ("areal/item/agentMedia/available", None),
     ] {
-        notifications.insert(
-            name.into(),
-            object(json!({"threadId":string,"turnId":string,"item":schema::<Item>()})),
-        );
+        let mut payload =
+            object(json!({"threadId":string,"turnId":string,"item":schema::<Item>()}));
+        if let Some(ts_field) = ts_field {
+            payload["properties"][ts_field] = json!({"type":"integer","format":"int64"});
+        }
+        notifications.insert(name.into(), payload);
     }
     notifications.insert(
         "item/agentMessage/delta".into(),

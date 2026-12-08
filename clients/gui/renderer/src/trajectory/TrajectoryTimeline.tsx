@@ -148,10 +148,11 @@ export const TrajectoryTimeline = memo(function TrajectoryTimeline({
     if (record.toolName) parts[0] = `${parts[0]} · ${record.toolName}`;
     if (record.startedAtMs != null) {
       const startText = formatClockTime(record.startedAtMs, locale);
-      if (record.durationMs != null) {
-        parts.push(
-          `${startText} → ${formatClockTime(record.startedAtMs + record.durationMs, locale)}`,
-        );
+      const endMs =
+        record.completedAtMs ??
+        (record.durationMs != null ? record.startedAtMs + record.durationMs : undefined);
+      if (endMs != null) {
+        parts.push(`${startText} → ${formatClockTime(endMs, locale)}`);
       } else {
         parts.push(startText);
       }

@@ -199,6 +199,7 @@ pub(crate) fn capture_prompt(span: &Span, items: &[areal_protocol::Item]) -> Cap
 pub(crate) struct Operation {
     pub span: Span,
     started: Instant,
+    started_at_ms: i64,
     event: &'static str,
     finished: bool,
     response_observed: bool,
@@ -214,9 +215,12 @@ impl Operation {
         Self::with_budget(span, event, budget())
     }
     fn with_budget(span: Span, event: &'static str, budget: Arc<Budget>) -> Self {
+        let started_at_ms = crate::execution_trace::now_ms();
+        span.record("areal.started_at_ms", started_at_ms);
         Self {
             span,
             started: Instant::now(),
+            started_at_ms,
             event,
             finished: false,
             response_observed: false,
@@ -308,6 +312,10 @@ impl Operation {
             return;
         }
         self.response_observed = true;
+        self.span.record(
+            "areal.completed_at_ms",
+            crate::execution_trace::now_ms().max(self.started_at_ms),
+        );
         self.span.record(
             "areal.duration_ms",
             self.started.elapsed().as_secs_f64() * 1000.0,
@@ -1110,6 +1118,7 @@ mod capture_budget_tests {
             .collect();
         let items = vec![areal_protocol::Item::UserMessage {
             created_at: None,
+            created_at_ms: None,
             id: "input".into(),
             content: inputs,
         }];

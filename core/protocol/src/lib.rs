@@ -417,12 +417,30 @@ pub enum Item {
     UserMessage {
         #[serde(default, rename = "createdAt", skip_serializing_if = "Option::is_none")]
         created_at: Option<i64>,
+        #[serde(
+            default,
+            rename = "createdAtMs",
+            skip_serializing_if = "Option::is_none"
+        )]
+        created_at_ms: Option<i64>,
         id: String,
         content: Vec<Input>,
     },
     AgentMessage {
         #[serde(default, rename = "createdAt", skip_serializing_if = "Option::is_none")]
         created_at: Option<i64>,
+        #[serde(
+            default,
+            rename = "createdAtMs",
+            skip_serializing_if = "Option::is_none"
+        )]
+        created_at_ms: Option<i64>,
+        #[serde(
+            default,
+            rename = "completedAtMs",
+            skip_serializing_if = "Option::is_none"
+        )]
+        completed_at_ms: Option<i64>,
         id: String,
         text: String,
         /// Core 按执行轮次确认正文阶段；旧快照缺失时客户端保留正文。
@@ -431,6 +449,18 @@ pub enum Item {
     },
     /// 模型显式返回的思考文本，独立于正文；历史回放由模型策略决定。
     Reasoning {
+        #[serde(
+            default,
+            rename = "createdAtMs",
+            skip_serializing_if = "Option::is_none"
+        )]
+        created_at_ms: Option<i64>,
+        #[serde(
+            default,
+            rename = "completedAtMs",
+            skip_serializing_if = "Option::is_none"
+        )]
+        completed_at_ms: Option<i64>,
         id: String,
         #[serde(default)]
         summary: Vec<String>,
@@ -450,6 +480,12 @@ pub enum Item {
         execution: Box<ToolExecution>,
     },
     AgentMedia {
+        #[serde(
+            default,
+            rename = "createdAtMs",
+            skip_serializing_if = "Option::is_none"
+        )]
+        created_at_ms: Option<i64>,
         id: String,
         modality: Modality,
         media: MediaRef,
@@ -498,6 +534,8 @@ pub struct ToolExecution {
     pub parent_call_id: Option<String>,
     #[serde(default)]
     pub started_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_review: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -558,6 +596,12 @@ pub struct PluginOperation {
     pub request_sha256: String,
     pub outcome: ToolOutcome,
     pub result: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -609,6 +653,12 @@ pub struct HookExecution {
     pub outcome: ToolOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 /// 本地排查记录与上传副本独立；旧历史的缺失字段不补造时间。
@@ -616,6 +666,8 @@ pub struct HookExecution {
 #[serde(rename_all = "camelCase")]
 pub struct TurnTrace {
     pub started_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at_ms: Option<i64>,
     pub queued_at_ms: Option<i64>,
     pub queue_duration_ms: Option<u64>,
     #[serde(default)]
@@ -640,6 +692,8 @@ pub struct TraceActivity {
     pub completed_at_ms: Option<i64>,
     pub duration_ms: Option<u64>,
     pub first_content_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_content_at_ms: Option<i64>,
     pub usage: Option<ModelUsage>,
     pub status: String,
     pub error: Option<String>,
@@ -1022,6 +1076,166 @@ mod review_comment_input_tests {
         assert_eq!(
             serde_json::to_value(decoded).unwrap(),
             serde_json::to_value(input).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod trace_timestamp_roundtrip_tests {
+    use super::*;
+
+    #[test]
+    fn unrecorded_trace_and_items_omit_optional_timestamps_while_new_timestamps_roundtrip() {
+        let earlier_turn: Turn = serde_json::from_value(json!({
+            "id": "t-earlier",
+            "status": "completed",
+            "error": null,
+            "trace": {
+                "startedAtMs": 1000,
+                "queuedAtMs": null,
+                "queueDurationMs": 0,
+                "activities": [{
+                    "id": "a1",
+                    "kind": "model",
+                    "label": "fixture",
+                    "callId": null,
+                    "logicalId": "l1",
+                    "startedAtMs": 1000,
+                    "completedAtMs": 1200,
+                    "durationMs": 200,
+                    "firstContentMs": 50,
+                    "usage": null,
+                    "status": "completed",
+                    "error": null
+                }]
+            },
+            "items": [
+                {"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": "hi"}]},
+                {"type": "reasoning", "id": "r1", "summary": ["think"], "content": []},
+                {"type": "agentMessage", "id": "m1", "text": "done"},
+                {
+                    "type": "dynamicToolCall",
+                    "id": "tc1",
+                    "tool": "fs_read",
+                    "callId": "c1",
+                    "arguments": {},
+                    "status": "completed",
+                    "success": true,
+                    "contentItems": [{"type": "inputText", "text": "ok"}],
+                    "execution": {
+                        "runtimeEpoch": "e",
+                        "scopeId": "s",
+                        "operationId": "op1",
+                        "outcome": "succeeded",
+                        "startedAtMs": 1100,
+                        "durationMs": 40
+                    }
+                }
+            ]
+        }))
+        .unwrap();
+
+        assert!(earlier_turn.trace.completed_at_ms.is_none());
+        assert!(
+            earlier_turn.trace.activities[0]
+                .first_content_at_ms
+                .is_none()
+        );
+        let encoded_earlier = serde_json::to_value(&earlier_turn).unwrap();
+        assert!(encoded_earlier["trace"].get("completedAtMs").is_none());
+        assert!(
+            encoded_earlier["trace"]["activities"][0]
+                .get("firstContentAtMs")
+                .is_none()
+        );
+        assert!(encoded_earlier["items"][0].get("createdAtMs").is_none());
+        assert!(encoded_earlier["items"][1].get("createdAtMs").is_none());
+        assert!(encoded_earlier["items"][2].get("completedAtMs").is_none());
+        assert!(
+            encoded_earlier["items"][3]["execution"]
+                .get("completedAtMs")
+                .is_none()
+        );
+
+        let stamped_turn: Turn = serde_json::from_value(json!({
+            "id": "t-new",
+            "status": "completed",
+            "error": null,
+            "trace": {
+                "startedAtMs": 2000,
+                "completedAtMs": 2500,
+                "queuedAtMs": 1950,
+                "queueDurationMs": 50,
+                "activities": [{
+                    "id": "a2",
+                    "kind": "model",
+                    "label": "fixture",
+                    "callId": null,
+                    "logicalId": "l2",
+                    "startedAtMs": 2000,
+                    "completedAtMs": 2300,
+                    "durationMs": 300,
+                    "firstContentMs": 80,
+                    "firstContentAtMs": 2080,
+                    "usage": null,
+                    "status": "completed",
+                    "error": null
+                }]
+            },
+            "items": [
+                {"type": "userMessage", "id": "u2", "createdAtMs": 2000, "content": [{"type": "text", "text": "hi"}]},
+                {"type": "reasoning", "id": "r2", "createdAtMs": 2080, "completedAtMs": 2150, "summary": ["think"], "content": []},
+                {"type": "agentMessage", "id": "m2", "createdAtMs": 2010, "completedAtMs": 2300, "text": "done"},
+                {
+                    "type": "dynamicToolCall",
+                    "id": "tc2",
+                    "tool": "fs_read",
+                    "callId": "c2",
+                    "arguments": {},
+                    "status": "completed",
+                    "success": true,
+                    "contentItems": [{"type": "inputText", "text": "ok"}],
+                    "execution": {
+                        "runtimeEpoch": "e",
+                        "scopeId": "s",
+                        "operationId": "op2",
+                        "outcome": "succeeded",
+                        "startedAtMs": 2310,
+                        "completedAtMs": 2350,
+                        "durationMs": 40,
+                        "hooks": [{
+                            "name": "pre",
+                            "event": "preToolUse",
+                            "operationId": "h1",
+                            "outcome": "succeeded",
+                            "startedAtMs": 2310,
+                            "completedAtMs": 2315,
+                            "durationMs": 5
+                        }]
+                    }
+                }
+            ]
+        }))
+        .unwrap();
+
+        assert_eq!(stamped_turn.trace.completed_at_ms, Some(2500));
+        assert_eq!(
+            stamped_turn.trace.activities[0].first_content_at_ms,
+            Some(2080)
+        );
+        let reencoded = serde_json::to_value(&stamped_turn).unwrap();
+        assert_eq!(reencoded["trace"]["completedAtMs"], 2500);
+        assert_eq!(
+            reencoded["trace"]["activities"][0]["firstContentAtMs"],
+            2080
+        );
+        assert_eq!(reencoded["items"][0]["createdAtMs"], 2000);
+        assert_eq!(reencoded["items"][1]["completedAtMs"], 2150);
+        assert_eq!(reencoded["items"][2]["completedAtMs"], 2300);
+        assert_eq!(reencoded["items"][3]["execution"]["completedAtMs"], 2350);
+        assert_eq!(
+            reencoded["items"][3]["execution"]["hooks"][0]["durationMs"],
+            5
         );
     }
 }

@@ -644,4 +644,174 @@ describe("deriveTimelineModel and filtering", () => {
     ]);
     expect(projection.recordIdByEntryId.get("root:t-running:a-run")).toBe(runningRecords[1].id);
   });
+
+  it("projects item, request, turn, and subagent millisecond timestamps and supports timestamp search", () => {
+    const baseMs = new Date(2026, 11, 7, 15, 23, 45, 678).getTime();
+    const timedNode: TraceNode = {
+      threadId: "root",
+      title: "Timed",
+      readAtMs: baseMs + 10_000,
+      errors: [],
+      children: [
+        {
+          execution: {
+            executionId: "sub-timed",
+            title: "Sub Timed",
+            status: "completed",
+            requestId: "c-sub",
+            startedAtMs: baseMs + 1_200,
+            completedAtMs: baseMs + 2_200,
+            durationMs: 1_000,
+          },
+          nodes: [],
+        },
+      ],
+      turns: [
+        {
+          id: "t1",
+          status: "completed",
+          durationMs: 3_000,
+          trace: {
+            queuedAtMs: baseMs - 150,
+            startedAtMs: baseMs,
+            completedAtMs: baseMs + 3_000,
+            activities: [
+              {
+                id: "m1",
+                kind: "model",
+                label: "astra",
+                status: "completed",
+                startedAtMs: baseMs + 100,
+                firstContentMs: 200,
+                firstContentAtMs: baseMs + 300,
+                completedAtMs: baseMs + 900,
+                durationMs: 800,
+              },
+            ],
+          },
+          items: [
+            {
+              id: "u1",
+              type: "userMessage",
+              createdAtMs: baseMs,
+              content: [{ type: "text", text: "check timing" }],
+            },
+            {
+              id: "a1",
+              type: "agentMessage",
+              createdAtMs: baseMs + 300,
+              completedAtMs: baseMs + 900,
+              text: "timing reply",
+            },
+            {
+              id: "tc1",
+              type: "dynamicToolCall",
+              callId: "c-sub",
+              tool: "agent_spawn",
+              arguments: {},
+              status: "completed",
+              success: true,
+              execution: {
+                startedAtMs: baseMs + 1_000,
+                completedAtMs: baseMs + 2_500,
+                durationMs: 1_500,
+                outcome: "completed",
+              },
+              contentItems: [{ type: "text", text: "ok" }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const projection = buildLedgerProjection(timedNode, makeOptions(baseMs + 10_000));
+    const turnMeta = projection.turnsByKey.get("root:t1");
+    expect(turnMeta?.queuedAtMs).toBe(baseMs - 150);
+    expect(turnMeta?.startedAtMs).toBe(baseMs);
+    expect(turnMeta?.completedAtMs).toBe(baseMs + 3_000);
+
+    const req = [...projection.requestsById.values()][0];
+    expect(req.startedAtMs).toBe(baseMs + 100);
+    expect(req.firstContentAtMs).toBe(baseMs + 300);
+    expect(req.completedAtMs).toBe(baseMs + 900);
+
+    const userRec = projection.recordsById.get("root:t1:u1");
+    expect(userRec?.startedAtMs).toBe(baseMs);
+    const assistantRec = projection.recordsById.get("root:t1:a1");
+    expect(assistantRec?.startedAtMs).toBe(baseMs + 100);
+    expect(assistantRec?.firstContentAtMs).toBe(baseMs + 300);
+    expect(assistantRec?.completedAtMs).toBe(baseMs + 900);
+
+    const subAttach = projection.root.childrenById.get("sub-timed");
+    expect(subAttach?.startedAtMs).toBe(baseMs + 1_200);
+    expect(subAttach?.completedAtMs).toBe(baseMs + 2_200);
+
+    const hitByClock = filterLedgerRecords(projection.allRecords, {
+      query: "15:23:45.678",
+      statusFilter: "all",
+      thresholdMs: 0,
+      sort: "chronological",
+    });
+    expect(hitByClock.map((r) => r.id)).toEqual(["root:t1:u1"]);
+  });
+
+  it("avoids integer-second time travel and preserves reasoning timestamps when model activities are absent", () => {
+    const startedMs = 1_796_632_900_850;
+    const flooredSec = Math.floor(startedMs / 1000);
+    const nodeWithoutModelAct: TraceNode = {
+      threadId: "root",
+      title: "Unrecorded & reasoning fallback",
+      readAtMs: startedMs + 10_000,
+      errors: [],
+      children: [],
+      turns: [
+        {
+          id: "t-earlier",
+          status: "completed",
+          startedAt: flooredSec,
+          completedAt: flooredSec,
+          durationMs: 900,
+          trace: {
+            startedAtMs: startedMs,
+            activities: [],
+          },
+          items: [
+            {
+              id: "r1",
+              type: "reasoning",
+              createdAtMs: startedMs + 50,
+              completedAtMs: startedMs + 250,
+              summary: ["thinking before tool"],
+              content: [],
+            },
+            {
+              id: "tc1",
+              type: "dynamicToolCall",
+              callId: "c1",
+              tool: "fs_list",
+              arguments: {},
+              status: "completed",
+              success: true,
+              execution: {
+                startedAtMs: startedMs + 300,
+                completedAtMs: startedMs + 600,
+                durationMs: 300,
+                outcome: "completed",
+              },
+              contentItems: [{ type: "inputText", text: "ok" }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const projection = buildLedgerProjection(nodeWithoutModelAct, makeOptions(startedMs + 10_000));
+    const turnMeta = projection.turnsByKey.get("root:t-earlier");
+    expect(turnMeta?.startedAtMs).toBe(startedMs);
+    expect(turnMeta?.completedAtMs).toBeUndefined();
+
+    const syntheticAssistant = projection.allRecords.find((r) => r.kind === "assistant");
+    expect(syntheticAssistant?.startedAtMs).toBe(startedMs + 50);
+    expect(syntheticAssistant?.completedAtMs).toBe(startedMs + 250);
+  });
 });

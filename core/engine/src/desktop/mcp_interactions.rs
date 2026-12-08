@@ -712,9 +712,13 @@ impl Engine {
     fn prepare_extension_tool_turn(&self, thread: &Thread, text: String) -> Result<(Thread, Turn)> {
         let mut candidate = thread.clone();
         let configuration = self.freeze_configuration(desktop(thread).configuration);
+        let admitted_at_ms = crate::execution_trace::now_ms();
         let turn = Turn {
             process_receipts: Vec::new(),
-            trace: Default::default(),
+            trace: areal_protocol::TurnTrace {
+                started_at_ms: Some(admitted_at_ms),
+                ..Default::default()
+            },
             interruption: None,
             continued_from_turn_id: None,
             id: id(),
@@ -730,6 +734,7 @@ impl Engine {
             error: None,
             items: vec![Item::UserMessage {
                 created_at: None,
+                created_at_ms: Some(admitted_at_ms),
                 id: id(),
                 content: vec![Input::text(text)],
             }],

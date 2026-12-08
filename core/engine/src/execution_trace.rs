@@ -169,6 +169,7 @@ impl Engine {
             completed_at_ms: None,
             duration_ms: None,
             first_content_ms: None,
+            first_content_at_ms: None,
             usage: None,
             status: "running".into(),
             error: None,
@@ -200,7 +201,17 @@ impl Engine {
             return Ok(());
         };
         let mut measured = timer.0.lock().unwrap().clone();
-        let content = matches!(event, model::ModelEvent::TextDelta(s) | model::ModelEvent::ReasoningDelta { delta: s, .. } if !s.is_empty());
+        let content = matches!(
+            event,
+            model::ModelEvent::TextDelta(s) | model::ModelEvent::ReasoningDelta { delta: s, .. }
+                if !s.is_empty()
+        ) || matches!(
+            event,
+            model::ModelEvent::Progress | model::ModelEvent::ToolCall(_)
+        ) || matches!(
+            event,
+            model::ModelEvent::Binary { data, .. } if !data.is_empty()
+        );
         let usage = if let model::ModelEvent::Usage(usage) = event {
             Some(usage)
         } else {
@@ -221,6 +232,7 @@ impl Engine {
                 measured.first_content = true;
                 activity.first_content_ms =
                     Some(measured.started.elapsed().as_millis().min(u64::MAX as u128) as u64);
+                activity.first_content_at_ms = Some(now_ms().max(activity.started_at_ms));
             }
             if let Some(usage) = usage {
                 activity
@@ -257,7 +269,11 @@ impl Engine {
             .find(|t| t.id == measured.turn_id)
             .and_then(|t| t.trace.activities.iter_mut().find(|a| a.id == measured.id))
         {
-            activity.completed_at_ms = Some(now_ms());
+            let min_end = activity
+                .first_content_at_ms
+                .unwrap_or(activity.started_at_ms)
+                .max(activity.started_at_ms);
+            activity.completed_at_ms = Some(now_ms().max(min_end));
             activity.duration_ms =
                 Some(measured.started.elapsed().as_millis().min(u64::MAX as u128) as u64);
             activity.status = match error {
@@ -548,6 +564,8 @@ mod tests {
         assert_eq!(attempt["kind"], "model");
         assert_eq!(attempt["status"], "running");
         assert!(attempt["firstContentMs"].is_null());
+        assert!(attempt["firstContentAtMs"].is_null());
+        assert!(page["activeTurn"]["trace"]["completedAtMs"].is_null());
         let saved = engine
             .store
             .read_thread_snapshot_sync(&thread.id, 1024 * 1024, true)
@@ -570,12 +588,27 @@ mod tests {
         .unwrap();
         model.finish.notify_one();
         let completed = engine.wait(&thread.id).await.unwrap();
-        let trace = &completed.turns[0].trace.activities[0];
+        let turn_trace = &completed.turns[0].trace;
+        assert!(turn_trace.completed_at_ms.unwrap() >= turn_trace.started_at_ms.unwrap());
+        let trace = &turn_trace.activities[0];
         assert_eq!(trace.status, "completed");
         assert_eq!(trace.usage.as_ref().unwrap().output_tokens, 2);
         assert!(trace.duration_ms.unwrap() >= trace.first_content_ms.unwrap());
-        assert!(trace.completed_at_ms.is_some());
+        assert!(trace.first_content_at_ms.unwrap() >= trace.started_at_ms);
+        assert!(trace.completed_at_ms.unwrap() >= trace.first_content_at_ms.unwrap());
         assert!(completed.turns[0].duration_ms.unwrap() >= trace.duration_ms.unwrap());
+        assert!(matches!(
+            &completed.turns[0].items[0],
+            Item::UserMessage { created_at_ms: Some(ms), .. } if *ms > 0
+        ));
+        assert!(matches!(
+            completed.turns[0].items.last().unwrap(),
+            Item::AgentMessage {
+                created_at_ms: Some(started),
+                completed_at_ms: Some(finished),
+                ..
+            } if *finished >= *started && *started > 0
+        ));
         engine.shutdown().await;
         drop(engine);
         let reopened = Engine::open(dir.path(), model, Limits::default()).unwrap();
@@ -1006,6 +1039,7 @@ mod tests {
                 completed_at_ms: Some(1500),
                 duration_ms: Some(500),
                 first_content_ms: None,
+                first_content_at_ms: None,
                 usage: None,
                 status: "completed".into(),
                 error: None,
@@ -1023,6 +1057,7 @@ mod tests {
                 completed_at_ms: Some(1200),
                 duration_ms: Some(100),
                 first_content_ms: None,
+                first_content_at_ms: None,
                 usage: None,
                 status: "completed".into(),
                 error: None,
@@ -1144,5 +1179,327 @@ mod tests {
             .unwrap();
         assert_eq!(inherited_remapped["afterItemId"], "tool-defer");
         engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn reasoning_tool_only_and_final_text_rounds_preserve_ordered_phase_timestamps() {
+        struct PhasedModel(std::sync::atomic::AtomicUsize);
+        #[async_trait::async_trait]
+        impl Model for PhasedModel {
+            fn name(&self) -> &str {
+                "phased-timestamp-model"
+            }
+            async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+                let round = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if round == 0 {
+                    Ok(Box::pin(stream::once(async {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        Ok(ModelEvent::ToolCall(crate::model::ToolCall {
+                            id: "call-plan-1".into(),
+                            name: "plan_update".into(),
+                            arguments: json!({
+                                "expectedRevision": 0,
+                                "steps": [{"id": "s1", "text": "inspect", "status": "completed"}]
+                            })
+                            .to_string(),
+                        }))
+                    })))
+                } else {
+                    Ok(Box::pin(
+                        stream::once(async { Ok(ModelEvent::reasoning("thinking first")) })
+                            .chain(stream::once(async {
+                                tokio::time::sleep(Duration::from_millis(12)).await;
+                                Ok(ModelEvent::text("answer first "))
+                            }))
+                            .chain(stream::once(async {
+                                tokio::time::sleep(Duration::from_millis(12)).await;
+                                Ok(ModelEvent::text("answer second"))
+                            })),
+                    ))
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(PhasedModel(std::sync::atomic::AtomicUsize::new(0)));
+        let engine = Engine::open(dir.path(), model, Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("run phased rounds")])
+            .await
+            .unwrap();
+        let completed = tokio::time::timeout(Duration::from_secs(10), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let turn = &completed.turns[0];
+        assert_eq!(turn.status, TurnStatus::Completed);
+
+        // 第 1 轮为纯工具调用：model 活动应记录 first_content_at_ms，预创建空 AgentMessage 不得伪造起止时间。
+        let model_acts: Vec<_> = turn
+            .trace
+            .activities
+            .iter()
+            .filter(|a| a.kind == "model")
+            .collect();
+        assert_eq!(model_acts.len(), 2);
+        assert!(model_acts[0].first_content_ms.is_some());
+        assert!(model_acts[0].first_content_at_ms.unwrap() >= model_acts[0].started_at_ms);
+
+        let empty_shell = turn
+            .items
+            .iter()
+            .find(|item| matches!(item, Item::AgentMessage { text, .. } if text.is_empty()))
+            .expect("empty tool-round agentMessage shell");
+        if let Item::AgentMessage {
+            created_at_ms,
+            completed_at_ms,
+            ..
+        } = empty_shell
+        {
+            assert!(created_at_ms.is_none());
+            assert!(completed_at_ms.is_none());
+        }
+
+        // 第 2 轮含 Reasoning -> TextDelta：Reasoning 在首个 TextDelta 到来时即封口，不吞入后续流式正文耗时。
+        let reasoning = turn
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Reasoning {
+                    created_at_ms,
+                    completed_at_ms,
+                    ..
+                } => Some((*created_at_ms, *completed_at_ms)),
+                _ => None,
+            })
+            .expect("reasoning item");
+        let final_msg = turn
+            .items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                Item::AgentMessage {
+                    text,
+                    created_at_ms,
+                    completed_at_ms,
+                    ..
+                } if !text.is_empty() => Some((*created_at_ms, *completed_at_ms)),
+                _ => None,
+            })
+            .expect("final assistant message");
+
+        let r_start = reasoning.0.unwrap();
+        let r_end = reasoning.1.unwrap();
+        let a_start = final_msg.0.unwrap();
+        let a_end = final_msg.1.unwrap();
+        assert!(r_end >= r_start);
+        assert!(
+            a_start >= r_end,
+            "assistant text start ({a_start}) must be >= reasoning completion ({r_end})"
+        );
+        assert!(
+            a_end > r_end,
+            "reasoning completion ({r_end}) must precede final text stream end ({a_end})"
+        );
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn live_interrupt_stamps_open_items_and_steered_subagent_wait_settles_cancelled() {
+        // Part A: 实时中断流式输出时，落盘的 AgentMessage.completed_at_ms 与 item/completed 通知一致。
+        let dir = tempfile::tempdir().unwrap();
+        let gated = Arc::new(GatedModel {
+            entered: Arc::new(Notify::new()),
+            content: Arc::new(Notify::new()),
+            finish: Arc::new(Notify::new()),
+        });
+        let engine = Engine::open(dir.path(), gated.clone(), Limits::default()).unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        let mut events = engine.subscribe(&thread.id).await.unwrap();
+        let turn = engine
+            .start(&thread.id, vec![Input::text("interrupt mid-stream")])
+            .await
+            .unwrap();
+        gated.entered.notified().await;
+        gated.content.notify_one();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let snap = engine.read(&thread.id, true).await.unwrap();
+                if snap.turns[0]
+                    .items
+                    .iter()
+                    .any(|i| matches!(i, Item::AgentMessage { text, .. } if !text.is_empty()))
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        engine.interrupt(&thread.id, &turn.id).await.unwrap();
+        let interrupted = tokio::time::timeout(Duration::from_secs(10), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(interrupted.turns[0].status, TurnStatus::Interrupted);
+        let persisted_msg_end = interrupted.turns[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::AgentMessage {
+                    text,
+                    created_at_ms: Some(s),
+                    completed_at_ms: Some(e),
+                    ..
+                } if !text.is_empty() => {
+                    assert!(e >= s);
+                    Some(*e)
+                }
+                _ => None,
+            })
+            .expect("interrupted non-empty AgentMessage must record completed_at_ms");
+        let mut wire_end = None;
+        while let Ok(ev) = events.try_recv() {
+            if ev["method"] == "item/completed" && ev["params"]["item"]["type"] == "agentMessage" {
+                wire_end = ev["params"]["completedAtMs"].as_i64();
+                assert_eq!(
+                    ev["params"]["item"]["completedAtMs"].as_i64(),
+                    Some(persisted_msg_end)
+                );
+            }
+        }
+        assert_eq!(wire_end, Some(persisted_msg_end));
+        engine.shutdown().await;
+
+        // Part B: join_model_children 等待期间收到 steer 时，subagentWait 必须结算为 cancelled 而非悬空变 unknown。
+        struct SteerWaitModel {
+            parent_release: Arc<Notify>,
+            child_entered: Arc<Notify>,
+            child_release: Arc<Notify>,
+        }
+        #[async_trait::async_trait]
+        impl Model for SteerWaitModel {
+            fn name(&self) -> &str {
+                "steer-subagent-wait-model"
+            }
+            async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<ModelStream> {
+                let is_child = messages.iter().any(|m| {
+                    m.content
+                        .iter()
+                        .any(|p| matches!(p, crate::model::ContentPart::Text(t) if t.contains("slow-child-task")))
+                });
+                if is_child {
+                    self.child_entered.notify_one();
+                    self.child_release.notified().await;
+                    Ok(Box::pin(stream::iter(vec![Ok(ModelEvent::text(
+                        "child done",
+                    ))])))
+                } else {
+                    let steered = messages.iter().any(|m| {
+                        m.content
+                            .iter()
+                            .any(|p| matches!(p, crate::model::ContentPart::Text(t) if t.contains("steer-while-waiting")))
+                    });
+                    if !steered {
+                        self.parent_release.notified().await;
+                    }
+                    Ok(Box::pin(stream::iter(vec![Ok(ModelEvent::text(
+                        if steered {
+                            "steered reply"
+                        } else {
+                            "first draft"
+                        },
+                    ))])))
+                }
+            }
+        }
+
+        let dir2 = tempfile::tempdir().unwrap();
+        let sw_model = Arc::new(SteerWaitModel {
+            parent_release: Arc::new(Notify::new()),
+            child_entered: Arc::new(Notify::new()),
+            child_release: Arc::new(Notify::new()),
+        });
+        let engine2 = Engine::open(dir2.path(), sw_model.clone(), Limits::default()).unwrap();
+        let parent = engine2.create("/fixture".into()).await.unwrap();
+        let p_turn = engine2
+            .start(&parent.id, vec![Input::text("parent start")])
+            .await
+            .unwrap();
+        let (child, _) = engine2
+            .spawn_child(&parent.id, vec![Input::text("slow-child-task")])
+            .await
+            .unwrap();
+        engine2
+            .cell(&parent.id)
+            .await
+            .unwrap()
+            .state
+            .lock()
+            .await
+            .active
+            .as_mut()
+            .unwrap()
+            .model_children
+            .push(child.id.clone());
+        sw_model.child_entered.notified().await;
+        sw_model.parent_release.notify_one();
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let page = engine2
+                    .execution_trace(&parent.id, None, None, None)
+                    .await
+                    .unwrap();
+                if page["activeTurn"]["trace"]["activities"]
+                    .as_array()
+                    .is_some_and(|acts| {
+                        acts.iter()
+                            .any(|a| a["kind"] == "subagentWait" && a["status"] == "running")
+                    })
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        engine2
+            .steer(
+                &parent.id,
+                &p_turn.id,
+                vec![Input::text("steer-while-waiting")],
+            )
+            .await
+            .unwrap();
+        sw_model.child_release.notify_one();
+        let settled_parent =
+            tokio::time::timeout(Duration::from_secs(10), engine2.wait(&parent.id))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(settled_parent.turns[0].status, TurnStatus::Completed);
+        let waits: Vec<_> = settled_parent.turns[0]
+            .trace
+            .activities
+            .iter()
+            .filter(|a| a.kind == "subagentWait")
+            .collect();
+        assert!(!waits.is_empty());
+        assert!(
+            waits
+                .iter()
+                .any(|w| w.status == "cancelled" && w.completed_at_ms.is_some()),
+            "steered subagentWait must be settled as cancelled: {waits:?}"
+        );
+        assert!(
+            waits.iter().all(|w| w.status != "unknown"),
+            "completed turn must not have unknown subagentWait: {waits:?}"
+        );
+        engine2.shutdown().await;
     }
 }

@@ -1202,6 +1202,8 @@ impl Invocation<'_> {
         };
         let _resources = self.admit_execution(admission::Stage::Hook).await?;
         let operation = runtime.client.operation_id();
+        let hook_started = std::time::Instant::now();
+        let hook_started_at_ms = crate::execution_trace::now_ms();
         self.edit(|execution, _| {
             if self.scope.is_empty() {
                 execution.runtime_epoch = runtime.client.info().runtime_epoch.clone();
@@ -1213,6 +1215,9 @@ impl Invocation<'_> {
                 operation_id: operation.clone(),
                 outcome: ToolOutcome::Running,
                 result: None,
+                started_at_ms: Some(hook_started_at_ms),
+                completed_at_ms: None,
+                duration_ms: None,
             })
         })
         .await?;
@@ -1222,6 +1227,8 @@ impl Invocation<'_> {
             _ = self.cancel.cancelled() => Err(unknown("interrupted hook; outcome is UNKNOWN")),
             result = self.command(scope, &hook.argv, hook.timeout_ms, &operation, &payload, MAX_RESULT) => result,
         };
+        let hook_duration_ms = hook_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let hook_completed_at_ms = crate::execution_trace::now_ms().max(hook_started_at_ms);
         let parsed = result.and_then(|value| {
             let response: HookResponse = serde_json::from_value(value.clone()).map_err(unknown)?;
             if hook.event != HookEvent::PreToolUse
@@ -1237,15 +1244,18 @@ impl Invocation<'_> {
                 .iter_mut()
                 .find(|h| h.operation_id == operation)
                 .unwrap();
+            entry.duration_ms = Some(hook_duration_ms);
             match &parsed {
                 Ok((_, value)) => {
                     entry.outcome = ToolOutcome::Succeeded;
+                    entry.completed_at_ms = Some(hook_completed_at_ms);
                     entry.result = Some(value.clone());
                 }
                 Err(error) => {
                     entry.outcome = if uncertain(error) {
                         ToolOutcome::Unknown
                     } else {
+                        entry.completed_at_ms = Some(hook_completed_at_ms);
                         ToolOutcome::Failed
                     };
                     entry.result = Some(json!({"error":error}));
