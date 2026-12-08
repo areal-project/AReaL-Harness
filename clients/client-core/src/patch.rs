@@ -465,10 +465,23 @@ pub fn prepend_history_turns(snapshot: &Value, older_turns: &[Value]) -> Result<
     let validated_older = validate_nodes(older_turns)?;
     let validated_current = validate_nodes(current_turns)?;
 
-    let mut by_id: HashMap<_, _> = validated_current.into_iter().collect();
-    let mut merged = Vec::new();
-    for (id, mut older) in validated_older {
-        if let Some(mut current) = by_id.remove(&id) {
+    let current_ids: HashSet<&str> = validated_current
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let mut older_overlapping: HashMap<String, Value> = HashMap::new();
+    let mut merged = Vec::with_capacity(validated_older.len() + validated_current.len());
+
+    // 只有页内新出现的更早轮次排在已显示轮次之前；已显示轮次保持原顺序，避免补全靠后轮次时发生乱序。
+    for (id, older) in validated_older {
+        if current_ids.contains(id.as_str()) {
+            older_overlapping.insert(id, older);
+        } else {
+            merged.push(older);
+        }
+    }
+    for (id, mut current) in validated_current {
+        if let Some(older) = older_overlapping.remove(&id) {
             // 同一轮可跨页。重叠条目与轮头始终采用当前快照，保留实时追加。
             if let (Some(prior), Some(live)) =
                 (older["items"].as_array(), current["items"].as_array())
@@ -483,16 +496,42 @@ pub fn prepend_history_turns(snapshot: &Value, older_turns: &[Value]) -> Result<
                 items.extend(live.into_iter().map(|(_, item)| item));
                 current["items"] = Value::Array(items);
             }
-            older = current;
         }
-        merged.push(older);
-    }
-    for turn in current_turns {
-        if let Some(current) = by_id.remove(turn["id"].as_str().unwrap()) {
-            merged.push(current);
-        }
+        merged.push(current);
     }
     thread.insert("turns".to_owned(), Value::Array(merged));
     root.insert("thread".to_owned(), Value::Object(thread));
     Ok(Value::Object(root))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prepend_history_keeps_existing_turn_order_when_supplementing_later_split_turn() {
+        let snapshot = json!({
+            "thread": {
+                "id": "thread-1",
+                "turns": [
+                    {"id": "turn-1", "status": "completed", "items": [{"id": "i1", "text": "one"}]},
+                    {"id": "turn-2", "status": "inProgress", "items": [{"id": "i2-b", "text": "live"}]}
+                ]
+            }
+        });
+        let older = vec![
+            json!({"id": "turn-0", "status": "completed", "items": [{"id": "i0", "text": "zero"}]}),
+            json!({"id": "turn-2", "status": "running", "items": [{"id": "i2-a", "text": "earlier"}, {"id": "i2-b", "text": "stale"}]}),
+        ];
+        let merged = prepend_history_turns(&snapshot, &older).unwrap();
+        let turns = merged["thread"]["turns"].as_array().unwrap();
+        let ids: Vec<&str> = turns.iter().map(|t| t["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["turn-0", "turn-1", "turn-2"]);
+        assert_eq!(turns[2]["status"], "inProgress");
+        assert_eq!(
+            turns[2]["items"],
+            json!([{"id": "i2-a", "text": "earlier"}, {"id": "i2-b", "text": "live"}])
+        );
+    }
 }
