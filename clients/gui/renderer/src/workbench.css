@@ -626,14 +626,6 @@ button.composer-project:hover > svg,
   align-items: center;
   min-height: var(--spacing-control-sm);
 }
-/* 内部缺页静默观察哨兵：零净视觉占位，滚动接近时自动补读，不展示手动加载按钮。 */
-.history-gap-sentinel {
-  width: 1px;
-  height: 1px;
-  margin-top: -1px;
-  opacity: 0;
-  pointer-events: none;
-}
 .message-column > section {
   display: flex;
   flex-direction: column;
@@ -4363,14 +4355,6 @@ button[aria-label="停止"] {
   width: var(--spacing-control-xs);
   height: var(--spacing-control-xs);
 }
-.turn-file-summary-heading {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-height: calc(var(--spacing-inline) * 5 + var(--spacing-inline) / 4);
-  gap: calc(var(--spacing-inline) / 2);
-  min-width: 0;
-}
 .turn-file-summary-heading strong {
   font-size: inherit;
   font-weight: 500;
@@ -4387,11 +4371,9 @@ button[aria-label="停止"] {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.turn-file-summary-files > button,
-.turn-file-summary-files > .turn-file-summary-title {
+.turn-file-summary-files > button {
   display: flex;
   flex: 0 0 auto;
-  align-items: center;
   justify-content: flex-start;
   width: 100%;
   min-height: var(--spacing-control-lg);

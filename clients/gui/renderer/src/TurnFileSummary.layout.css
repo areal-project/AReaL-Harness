@@ -1,0 +1,21 @@
+.turn-file-summary-heading {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: calc(var(--spacing-inline) * 5 + var(--spacing-inline) / 4);
+  gap: calc(var(--spacing-inline) / 2);
+  min-width: 0;
+}
+.turn-file-summary-files > button,
+.turn-file-summary-files > .turn-file-summary-title {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: var(--spacing-control-lg);
+  height: auto;
+  padding: calc(var(--spacing-inline) / 2) calc(var(--spacing-inline) * 3 / 4);
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  text-align: left;
+}
