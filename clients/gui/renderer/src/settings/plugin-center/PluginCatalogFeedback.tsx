@@ -1,0 +1,150 @@
+import type { PluginSession } from "./usePluginSession.js";
+import { DelayedVisible } from "@areal/ui";
+import { useI18n, formatUiMessage } from "../../i18n/IntlProvider.js";
+import { SettingsDisclosure } from "../SettingsDisclosure.js";
+import { PluginHookSettings } from "../PluginHookSettings.js";
+import { Button } from "../../components/ui/button.js";
+import { Feedback } from "../common.js";
+import type { PluginOperations } from "./usePluginOperations.js";
+import type { PluginCenterProps } from "../PluginCenter.js";
+
+export function PluginCatalogFeedback({
+  session,
+  operations,
+  options,
+  isDetail,
+}: {
+  session: Pick<PluginSession, "navigation" | "host" | "reads" | "form" | "operationState">;
+  operations: PluginOperations;
+  options: Pick<PluginCenterProps, "project" | "onOpenThread" | "surface" | "onChooseProject">;
+  isDetail: boolean;
+}) {
+  const { navigation, host, reads, form, operationState } = session;
+  const { listRoute } = navigation;
+  const { ownerId, project, projectId, connected, api, connectProject, connectingProject } = host;
+  const { catalog, supported, loading, readError, optionalReadErrors, hookSources } = reads;
+  const { adding } = form;
+  const { disabled, setupThreadId } = operationState;
+  const {
+    mutate,
+    projectRecovery,
+    recoveryButton,
+    pendingKind,
+    pendingMessage,
+    operationError,
+    operationMessage,
+  } = operations;
+  const { project: selectedProject, onOpenThread, surface, onChooseProject } = options;
+  const { t } = useI18n();
+  return (
+    <>
+      {projectId !== selectedProject?.id && (
+        <Feedback
+          message={t("settings.pluginCenter.preservingTheOriginalSubmissionForProjectValue", {
+            value0: project?.name || project?.root || ownerId,
+          })}
+        />
+      )}
+      {(!project || !connected) && (pendingKind === "unknown" || pendingKind === "active") && (
+        <Button
+          variant="outline"
+          disabled={connectingProject}
+          onClick={() => {
+            if (projectId) void connectProject();
+            else onChooseProject();
+          }}
+        >
+          {t(
+            projectId
+              ? "settings.pluginCenter.connectProjectBackend"
+              : "settings.pluginCenter.chooseProjectToInstall",
+          )}
+        </Button>
+      )}
+      {supported === false && (
+        <Feedback error={t("settings.pluginCenter.thisCoreDoesNotSupportThePlugin")} />
+      )}
+      {!isDetail && <Feedback error={operationError} message={operationMessage} />}
+      <Feedback error={readError} />
+      {loading && catalog ? (
+        <Feedback message={t("settings.pluginCenter.refreshingCatalog")} />
+      ) : (
+        <DelayedVisible active={loading && !catalog}>
+          <Feedback message={t("settings.pluginCenter.loadingCatalog")} />
+        </DelayedVisible>
+      )}
+      <Feedback
+        error={
+          optionalReadErrors.connections
+            ? t("settings.pluginCenter.connectionsUnavailable", {
+                error: formatUiMessage(t, optionalReadErrors.connections),
+              })
+            : ""
+        }
+      />
+      <Feedback
+        error={
+          optionalReadErrors.hooks
+            ? t("settings.pluginCenter.hooksUnavailable", {
+                error: formatUiMessage(t, optionalReadErrors.hooks),
+              })
+            : ""
+        }
+      />
+      {surface === "settings" &&
+        !isDetail &&
+        listRoute.kind === "installed" &&
+        listRoute.tab === "plugins" &&
+        hookSources.length > 0 && (
+          <SettingsDisclosure title={<> {t("settings.pluginCenter.advancedStandaloneHooks")}</>}>
+            {hookSources.map((source) => (
+              <SettingsDisclosure
+                key={source.id}
+                className="settings-section"
+                title={
+                  <>
+                    {" "}
+                    {source.id === "__hooks_user__"
+                      ? t("settings.pluginCenter.userHooks")
+                      : t("settings.pluginCenter.projectHooks")}{" "}
+                    ·{" "}
+                    {source.enabled
+                      ? t("settings.pluginCenter.globalToggleEnabled")
+                      : t("settings.pluginCenter.globalToggleDisabled")}{" "}
+                  </>
+                }
+              >
+                <p className="text-ui-sm break-all">{source.origin}</p>
+                <PluginHookSettings
+                  projectId={projectId}
+                  id={source.id}
+                  installedDigest={source.digest}
+                  disabled={disabled}
+                  api={api}
+                  refreshKey={catalog?.revision}
+                  onConfigure={async (params) => {
+                    await mutate({ operation: "pluginHooksConfigure", ...params });
+                  }}
+                />
+              </SettingsDisclosure>
+            ))}
+          </SettingsDisclosure>
+        )}
+      {!isDetail && !adding && recoveryButton}
+      {!isDetail && setupThreadId && onOpenThread && (
+        <Button onClick={() => onOpenThread(projectId, setupThreadId)}>
+          {t("settings.pluginCenter.openSetupConversation")}
+        </Button>
+      )}
+      {!isDetail && <Feedback message={pendingMessage} />}
+      {!isDetail && projectRecovery}
+      {!!catalog?.errors.length && (
+        <div role="status">
+          {catalog.errors.map((text, index) => (
+            <p key={index}>{text}</p>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
