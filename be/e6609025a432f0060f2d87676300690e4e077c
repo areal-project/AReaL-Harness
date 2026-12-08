@@ -1,0 +1,30 @@
+core/engine/src/context.rs
+  h_247f0d3940ae9c 1816-1823
+core/engine/src/generation.rs
+  h_247f0d3940ae9c 1020-1024
+core/engine/src/goals/budget.rs
+  h_247f0d3940ae9c 585-590
+core/engine/src/lib.rs
+  h_247f0d3940ae9c 90-91,131-144,180
+core/engine/src/model.rs
+  h_247f0d3940ae9c 1242-1245,1765-1791
+core/engine/src/workgroup/native.rs
+  h_247f0d3940ae9c 259-264,580-585
+core/engine/tests/model_timeouts.rs
+  h_247f0d3940ae9c 554-630
+core/engine/tests/support/solve_only_http.rs
+  h_247f0d3940ae9c 28-33
+core/server/src/lib.rs
+  h_247f0d3940ae9c 38-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bee6609025a432f0060f2d87676300690e4e077c",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
