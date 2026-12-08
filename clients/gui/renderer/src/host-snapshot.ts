@@ -60,6 +60,7 @@ export type ReadingWindow = {
   loading: Map<string, number>;
   olderRead?: Promise<void>;
   nextCursor?: string;
+  nextCursorSnapshotId?: string;
   complete: boolean;
   expires?: number;
   baselineFirstItemId?: string;

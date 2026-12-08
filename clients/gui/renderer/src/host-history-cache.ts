@@ -1,5 +1,12 @@
 import type { SessionRead } from "@areal/client";
-import type { Observation, ReadingWindow, HistoryPage, ReadingTarget } from "./host-services.js";
+import type {
+  Observation,
+  ReadingWindow,
+  HistoryPage,
+  HistoryEntry,
+  PageRecord,
+  ReadingTarget,
+} from "./host-services.js";
 import { pageTopology } from "@areal/workbench/history-projection";
 import { windowIdentity } from "./host-snapshot.js";
 
@@ -7,13 +14,104 @@ const historyPageLimit = 16,
   historyTopologyBytes = 64 * 1024;
 export const encodedBytes = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).length;
+function sameSubscription(previous: SessionRead, next: SessionRead) {
+  return (
+    previous.connectionId === next.connectionId &&
+    previous.gatewayGeneration === next.gatewayGeneration &&
+    previous.subscriptionId === next.subscriptionId &&
+    previous.serviceGeneration === next.serviceGeneration &&
+    previous.projectId === next.projectId &&
+    previous.threadId === next.threadId
+  );
+}
+
+function liveEntries({ thread }: Observation): HistoryEntry[] {
+  return thread.turns.flatMap(({ items, ...turn }) =>
+    items.map((item) => ({
+      sourceThreadId: thread.id,
+      sourceTurnId: turn.id,
+      sourceTurnStatus: turn.status ?? "",
+      sourceItemId: item.id,
+      turn,
+      item,
+    })),
+  );
+}
+
+function liveAdvance(owner: ReadingWindow, observation: Observation) {
+  const previous = liveEntries(owner.observation);
+  const next = liveEntries(observation);
+  const first = next[0];
+  const tail = previous.at(-1);
+  if (!first || !tail) return;
+  const matches = (a: HistoryEntry, b: HistoryEntry | undefined) =>
+    a.sourceTurnId === b?.sourceTurnId && a.sourceItemId === b.sourceItemId;
+  const active = owner.observation.thread.turns.some((turn) => turn.status === "inProgress");
+  const start = previous.findIndex((entry) => matches(entry, first));
+  if (
+    start >= 0 &&
+    (start > 0 || next.length > previous.length || active) &&
+    previous.slice(start).every((entry, index) => matches(entry, next[index]))
+  )
+    return { kind: "forward" as const, slid: previous.slice(0, start), first };
+  const expanded = next.findIndex((entry) => matches(entry, previous[0]));
+  const resident = (entry: HistoryEntry) =>
+    owner.pages.some((page) => page.data.some((value) => matches(entry, value)));
+  if (
+    expanded > 0 &&
+    previous.every((entry, index) => matches(entry, next[expanded + index])) &&
+    (active || next.slice(0, expanded).every(resident))
+  )
+    return { kind: "backward" as const, slid: [], first };
+  if (
+    tail.sourceTurnId === first.sourceTurnId &&
+    tail.sourceTurnStatus === "inProgress" &&
+    first.sourceTurnStatus === "inProgress" &&
+    observation.history?.nextCursor &&
+    !previous.some((entry) => entry.sourceItemId === first.sourceItemId) &&
+    !owner.pages.some((page) =>
+      page.data.some((entry) => entry.sourceItemId === first.sourceItemId),
+    )
+  )
+    return { kind: "disjoint" as const, slid: previous, first };
+}
+
+function rollLivePage(
+  owner: ReadingWindow,
+  data: HistoryEntry[],
+  cursor: string,
+  snapshotId: string,
+  contiguous: boolean,
+) {
+  const newest = owner.pages.find((page) => page.pageId === owner.pageRecords[0]?.id);
+  const pack =
+    contiguous && newest?.rolled && encodedBytes(newest.data) + encodedBytes(data) <= 96 * 1024;
+  const page: HistoryPage = {
+    pageId: pack ? newest.pageId : crypto.randomUUID(),
+    rolled: true,
+    cursor,
+    snapshotId,
+    nextCursor: owner.nextCursor ?? null,
+    complete: owner.complete,
+    data: pack ? [...newest.data, ...data] : data,
+  };
+  const record = { id: page.pageId, cursor, snapshotId, items: pageTopology(page.data) };
+  if (pack) owner.pageRecords[0] = record;
+  else owner.pageRecords.unshift(record);
+  const pages = [...owner.pages.filter((old) => old.pageId !== page.pageId), page];
+  if (fitPages(owner, pages, owner.stalePages.length, owner.pageRecords, page.pageId))
+    owner.pages = pages;
+  owner.pageRecords = trimTopology(owner, owner.pageRecords, owner.pages, page.pageId);
+}
+
 export function refreshReadingWindow(
   cached: ReadingWindow | undefined,
   session: SessionRead,
   observation: Observation,
+  { forceReset = false } = {},
 ): ReadingWindow {
   const identity = windowIdentity(observation);
-  if (cached?.identity === identity) {
+  if (!forceReset && cached?.identity === identity) {
     if (cached.session.subscriptionId !== session.subscriptionId)
       cached.viewGeneration = crypto.randomUUID();
     cached.session = session;
@@ -21,26 +119,53 @@ export function refreshReadingWindow(
     cached.expires = undefined;
     return cached;
   }
+  const sameOwner = cached && sameSubscription(cached.session, session);
+  const advance = sameOwner && !forceReset && liveAdvance(cached, observation);
+  if (advance) {
+    const history = observation.history;
+    if (advance.kind === "backward" && history?.complete) {
+      cached.pages = [];
+      cached.stalePages = [];
+      cached.pageRecords = [];
+      cached.nextCursor = undefined;
+      cached.nextCursorSnapshotId = undefined;
+      cached.complete = true;
+    } else if (advance.slid.length && history?.nextCursor) {
+      const disjoint = advance.kind === "disjoint";
+      rollLivePage(cached, advance.slid, history.nextCursor, history.snapshotId, !disjoint);
+      if (disjoint)
+        cached.pageRecords.unshift({
+          id: crypto.randomUUID(),
+          cursor: history.nextCursor,
+          snapshotId: history.snapshotId,
+          afterItemId: advance.slid.at(-1)?.sourceItemId,
+          items: [],
+        });
+    } else if (!cached.pages.length && !cached.pageRecords.length && !cached.stalePages.length) {
+      cached.nextCursor = history?.nextCursor ?? undefined;
+      cached.nextCursorSnapshotId = history?.snapshotId;
+      cached.complete = history?.complete ?? true;
+    }
+    cached.session = session;
+    cached.observation = observation;
+    cached.identity = identity;
+    cached.expires = undefined;
+    cached.baselineFirstItemId = advance.first.sourceItemId;
+    pruneItems(cached);
+    return cached;
+  }
   const older = cached
-    ? [
+    ? trimStalePages(cached, [
         ...cached.stalePages,
         ...[...cached.pages].sort(
           (a, b) =>
             cached.pageRecords.findIndex((record) => record.id === b.pageId) -
             cached.pageRecords.findIndex((record) => record.id === a.pageId),
         ),
-      ].filter((page) => pinnedPage(cached, page))
+      ])
     : [];
   const items: ReadingWindow["items"] = new Map();
-  if (
-    cached?.items.size &&
-    cached.session.connectionId === session.connectionId &&
-    cached.session.gatewayGeneration === session.gatewayGeneration &&
-    cached.session.subscriptionId === session.subscriptionId &&
-    cached.session.serviceGeneration === session.serviceGeneration &&
-    cached.session.projectId === session.projectId &&
-    cached.session.threadId === session.threadId
-  ) {
+  if (sameOwner && cached.items.size) {
     // 新轮次会更换分页游标；同一订阅中仍由新快照确认的完整正文不必再次读取。
     for (const turn of observation.thread.turns) {
       for (const item of turn.items) {
@@ -70,6 +195,7 @@ export function refreshReadingWindow(
     items,
     loading: new Map(),
     nextCursor: observation.history?.nextCursor ?? undefined,
+    nextCursorSnapshotId: observation.history?.snapshotId,
     complete: observation.history?.complete ?? true,
     baselineFirstItemId: observation.thread.turns.flatMap((turn) => turn.items)[0]?.id,
   };
@@ -82,6 +208,10 @@ export function pinnedPage(readingWindow: ReadingWindow, page: HistoryPage) {
         (entry) => entry.sourceTurnId === anchor.turnId && entry.sourceItemId === anchor.itemId,
       ),
   );
+}
+export function trimStalePages(owner: ReadingWindow, pages: HistoryPage[]) {
+  const oldest = pages.findIndex((page) => pinnedPage(owner, page));
+  return oldest < 0 ? [] : pages.slice(oldest, oldest + historyPageLimit);
 }
 export function retainTarget(
   owner: ReadingWindow,
@@ -108,32 +238,97 @@ export function cacheHistoryPages(
   startCursor?: string,
   scanned = input,
 ) {
-  const canonical = (page: HistoryPage) => ({
-    ...page,
-    pageId: owner.pageRecords.find((record) => record.cursor === page.cursor)?.id ?? page.pageId,
-  });
-  const incoming = input.map(canonical);
   const records = [...owner.pageRecords];
-  for (const page of scanned.map(canonical)) {
-    const record = { id: page.pageId, cursor: page.cursor, items: pageTopology(page.data) };
-    const index = records.findIndex((value) => value.cursor === page.cursor);
+  const loaded = new Map<string, HistoryPage>();
+  for (const page of scanned) {
+    let index = records.findIndex((record) => record.id === page.pageId);
+    if (index < 0)
+      index = records.findIndex(
+        (record) =>
+          record.cursor === page.cursor &&
+          record.snapshotId === page.snapshotId &&
+          !owner.pages.some((resident) => resident.pageId === record.id && resident.rolled),
+      );
+    const previous = records[index];
+    const afterItemId = previous?.afterItemId;
+    const boundary = afterItemId
+      ? page.data.findIndex((entry) => entry.sourceItemId === afterItemId)
+      : -1;
+    const data = boundary >= 0 ? page.data.slice(boundary + 1) : page.data;
+    const record = {
+      id: previous?.id ?? page.pageId,
+      cursor: page.cursor,
+      snapshotId: page.snapshotId,
+      items: pageTopology(data),
+      afterItemId,
+    };
+    loaded.set(page.pageId, { ...page, pageId: record.id, data });
     if (index < 0) records.push(record);
     else records[index] = record;
+    // 跳过的实时增量可能跨越多页；直到重新接上旧尾项前，保留中间的下一段缺口。
+    if (
+      afterItemId &&
+      boundary < 0 &&
+      !page.complete &&
+      page.nextCursor &&
+      records[index + 1]?.cursor !== page.nextCursor
+    ) {
+      records.splice(index + 1, 0, {
+        id: crypto.randomUUID(),
+        cursor: page.nextCursor,
+        snapshotId: page.snapshotId,
+        afterItemId,
+        items: [],
+      });
+    }
   }
+  const incoming = input.map((page) => loaded.get(page.pageId) ?? page);
   const replaced = new Set(
     incoming.flatMap((page) => page.data.map((entry) => entry.sourceItemId)),
   );
-  const stale = owner.stalePages
-    .map((page) => ({
-      ...page,
-      data: page.data.filter((entry) => !replaced.has(entry.sourceItemId)),
-    }))
-    .filter((page) => page.data.length && pinnedPage(owner, page));
+  const stale = trimStalePages(
+    owner,
+    owner.stalePages
+      .map((page) => ({
+        ...page,
+        data: page.data.filter((entry) => !replaced.has(entry.sourceItemId)),
+      }))
+      .filter((page) => page.data.length),
+  );
   const pages = [
     ...owner.pages.filter((page) => !incoming.some((next) => next.pageId === page.pageId)),
     ...incoming,
   ];
   const target = incoming.at(-1)?.pageId;
+  if (!fitPages(owner, pages, stale.length, records, target)) return false;
+  owner.pageRecords = trimTopology(owner, records, pages, target);
+  owner.pages = pages;
+  owner.stalePages = stale;
+  pruneItems(owner);
+  if (
+    owner.nextCursor !== undefined &&
+    (owner.nextCursor === startCursor ||
+      scanned.some((page) => page.cursor === owner.nextCursor)) &&
+    (owner.nextCursorSnapshotId === undefined ||
+      owner.nextCursorSnapshotId === scanned[0]?.snapshotId)
+  ) {
+    const last = scanned.at(-1);
+    if (last) {
+      owner.nextCursor = last.nextCursor ?? undefined;
+      owner.nextCursorSnapshotId = last.nextCursor ? last.snapshotId : undefined;
+      owner.complete = last.complete;
+    }
+  }
+  return true;
+}
+
+function fitPages(
+  owner: ReadingWindow,
+  pages: HistoryPage[],
+  staleCount: number,
+  records: PageRecord[],
+  target?: string,
+) {
   const position = (id: string) => records.findIndex((record) => record.id === id);
   const targetIndex = target ? position(target) : -1;
   const protectedTurns = new Set<string>();
@@ -147,7 +342,7 @@ export function cacheHistoryPages(
   }
   const sharesProtectedTurn = (page: HistoryPage) =>
     page.data.some((entry) => protectedTurns.has(entry.sourceTurnId));
-  while (pages.length + stale.length > historyPageLimit) {
+  while (pages.length + staleCount > historyPageLimit) {
     // 优先驱逐不涉及当前加载/锚定轮次的远端页，避免把用户正在查看的单个回合拦腰切开。
     const victim = pages
       .filter((page) => page.pageId !== target && !pinnedPage(owner, page))
@@ -159,6 +354,18 @@ export function cacheHistoryPages(
     if (!victim) return false;
     pages.splice(pages.indexOf(victim), 1);
   }
+  return true;
+}
+
+function trimTopology(
+  owner: ReadingWindow,
+  records: PageRecord[],
+  pages: HistoryPage[],
+  target?: string,
+) {
+  const positions = new Map(records.map((record, index) => [record.id, index]));
+  const position = (id: string) => positions.get(id) ?? -1;
+  const targetIndex = target ? position(target) : -1;
   const resident = new Set(pages.map((page) => page.pageId));
   const pinned = new Set(
     pages.filter((page) => pinnedPage(owner, page)).map((page) => page.pageId),
@@ -177,25 +384,16 @@ export function cacheHistoryPages(
       topology.add(record.id);
     }
   }
-  owner.pageRecords = records.map((record) =>
-    topology.has(record.id) ? record : { ...record, items: [] },
-  );
-  owner.pages = pages;
-  owner.stalePages = stale;
+  return records.map((record) => (topology.has(record.id) ? record : { ...record, items: [] }));
+}
+
+function pruneItems(owner: ReadingWindow) {
+  if (!owner.items.size) return;
   const shown = new Set([
     ...owner.observation.thread.turns.flatMap((turn) => turn.items).map((item) => item.id),
-    ...[...pages, ...stale].flatMap((page) => page.data.map((entry) => entry.sourceItemId)),
+    ...[...owner.pages, ...owner.stalePages].flatMap((page) =>
+      page.data.map((entry) => entry.sourceItemId),
+    ),
   ]);
   for (const id of owner.items.keys()) if (!shown.has(id)) owner.items.delete(id);
-  if (
-    owner.nextCursor === startCursor ||
-    (owner.nextCursor !== undefined && scanned.some((page) => page.cursor === owner.nextCursor))
-  ) {
-    const last = scanned.at(-1);
-    if (last) {
-      owner.nextCursor = last.nextCursor ?? undefined;
-      owner.complete = last.complete;
-    }
-  }
-  return true;
 }

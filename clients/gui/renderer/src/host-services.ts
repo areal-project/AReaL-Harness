@@ -19,7 +19,7 @@ import {
 export type { ReadingTarget, ReadingWindow } from "./host-snapshot.js";
 import {
   cacheHistoryPages,
-  pinnedPage,
+  trimStalePages,
   retainTarget,
   encodedBytes,
   refreshReadingWindow,
@@ -81,7 +81,11 @@ export { readObservationResult };
 export type Observation = ReturnType<typeof readObservationResult>;
 export type HostHistoryPage = ReturnType<typeof readInheritedHistoryPage>;
 export type HistoryEntry = ReturnType<typeof readHistoryEntry>;
-export type HistoryPage = ReturnType<typeof readHistoryPage> & { pageId: string; cursor: string };
+export type HistoryPage = ReturnType<typeof readHistoryPage> & {
+  pageId: string;
+  cursor: string;
+  rolled?: boolean;
+};
 
 function taskDraftTimeZone(configuration: unknown) {
   if (!object(configuration) || !object(configuration.options)) return;
@@ -91,7 +95,13 @@ function taskDraftTimeZone(configuration: unknown) {
   if (kind === "AREAL_TASK_DRAFT_V1" && zone?.startsWith("Time zone: "))
     return zone.slice("Time zone: ".length);
 }
-export type PageRecord = { id: string; cursor: string; items: ReturnType<typeof pageTopology> };
+export type PageRecord = {
+  id: string;
+  cursor: string;
+  snapshotId?: string;
+  afterItemId?: string;
+  items: ReturnType<typeof pageTopology>;
+};
 
 const serviceDisposers = new WeakMap<PlatformServices, () => void>();
 export function disposeHostReadServices(services: PlatformServices | undefined) {
@@ -181,38 +191,64 @@ export function createHostReadServices(
       : watchedCurrent(owner);
   }
   function pruneStalePages(owner: ReadingWindow) {
-    const pages = owner.stalePages.filter((page) => pinnedPage(owner, page));
+    const pages = trimStalePages(owner, owner.stalePages);
     if (pages.length === owner.stalePages.length) return;
     owner.stalePages = pages;
     ++historyVersion;
     publish();
   }
-  async function readOwnPage(owner: ReadingWindow, cursor: string): Promise<HistoryPage> {
+  async function readOwnPage(
+    owner: ReadingWindow,
+    cursor: string,
+    expectedSnapshotId = owner.observation.history?.snapshotId,
+    pageId?: string,
+  ): Promise<HistoryPage> {
+    const generation = owner.viewGeneration;
     const subscription = owner.session.subscriptionId;
     const target = owner === readingWindow ? undefined : owner.session;
-    const page = readHistoryPage(
-      await client.history({ view: "own", cursor, maxBytes: 131072 }, target),
-    );
-    if (!windowCurrent(owner) || owner.session.subscriptionId !== subscription)
-      throw new Error("History read cancelled");
-    if (page.snapshotId !== owner.observation.history?.snapshotId)
-      throw new Error("History snapshot changed");
+    const current = () =>
+      windowCurrent(owner) &&
+      owner.session.subscriptionId === subscription &&
+      owner.viewGeneration === generation;
+    let raw: unknown;
+    try {
+      raw = await client.history({ view: "own", cursor, maxBytes: 131072 }, target);
+    } catch (cause) {
+      const detail = cause as { code?: string; coreError?: { data?: { reason?: string } } };
+      if (
+        (detail?.code === "HISTORY_CURSOR_STALE" ||
+          detail?.coreError?.data?.reason === "HISTORY_CURSOR_STALE") &&
+        expectedSnapshotId !== owner.observation.history?.snapshotId &&
+        current()
+      ) {
+        const fresh = refreshReadingWindow(owner, owner.session, owner.observation, {
+          forceReset: true,
+        });
+        if (readingWindow === owner) {
+          readingWindow = fresh;
+          for (const [key, window] of windows) if (window === owner) windows.set(key, fresh);
+        } else {
+          // 附加观察持有窗口引用，换代后旧读取用发起时的代际识别失效。
+          Object.assign(owner, fresh, { olderRead: undefined });
+        }
+        ++historyVersion;
+        publish();
+      }
+      throw cause;
+    }
+    const page = readHistoryPage(raw);
+    if (!current()) throw new Error("History read cancelled");
+    if (page.snapshotId !== expectedSnapshotId) throw new Error("History snapshot changed");
     if (page.nextCursor === cursor && !page.complete)
       throw new Error("History cursor did not advance");
     return {
       ...page,
       cursor,
-      pageId:
-        owner.pageRecords.find((record) => record.cursor === cursor)?.id ?? crypto.randomUUID(),
+      pageId: pageId ?? crypto.randomUUID(),
     };
   }
-  function cachePages(
-    owner: ReadingWindow,
-    input: HistoryPage[],
-    startCursor?: string,
-    scanned = input,
-  ) {
-    if (!cacheHistoryPages(owner, input, startCursor, scanned)) return false;
+  function cachePages(owner: ReadingWindow, input: HistoryPage[], startCursor: string | undefined) {
+    if (!cacheHistoryPages(owner, input, startCursor)) return false;
     ++historyVersion;
     publish();
     return true;
@@ -410,13 +446,17 @@ export function createHostReadServices(
       if (pageId && !revisit) throw new Error("History gap changed");
       const cursor = revisit?.cursor ?? owner.nextCursor;
       if (!cursor) return;
+      const expectedSnapshotId =
+        revisit?.snapshotId ?? owner.nextCursorSnapshotId ?? owner.observation.history?.snapshotId;
+      const readGeneration = owner.viewGeneration;
       const read = Promise.resolve().then(async () => {
         try {
-          const page = await readOwnPage(owner, cursor);
+          if (owner.viewGeneration !== readGeneration) throw new Error("History read cancelled");
+          const page = await readOwnPage(owner, cursor, expectedSnapshotId, revisit?.id);
           if (!cachePages(owner, [page], cursor))
             throw new Error("History pages pinned by other reading views");
         } finally {
-          owner.olderRead = undefined;
+          if (owner.olderRead === read) owner.olderRead = undefined;
           if (windowCurrent(owner)) {
             ++historyVersion;
             publish();
@@ -449,7 +489,9 @@ export function createHostReadServices(
       const intent = retainTarget(owner, viewId, revision, anchor);
       if (!intent) return "cancelled";
       const subscription = owner.session.subscriptionId;
+      const readGeneration = owner.viewGeneration;
       const current = () =>
+        owner.viewGeneration === readGeneration &&
         windowCurrent(owner) &&
         owner.session.subscriptionId === subscription &&
         owner.targets.get(viewId) === intent;
@@ -465,36 +507,64 @@ export function createHostReadServices(
           return shown.type === "historyDeferred" && !owner.items.has(shown.id)
             ? "limited"
             : "ready";
-        const known = owner.pageRecords.find((record) =>
-          record.items.some(
-            (item) => item.turnId === anchor.turnId && item.itemId === anchor.itemId,
-          ),
-        );
-        let cursor =
-          known?.cursor ??
-          owner.pageRecords.find((record) => !record.items.length)?.cursor ??
-          owner.nextCursor;
-        const start = cursor;
+        const cursorSource = () =>
+          owner.pageRecords.find((record) =>
+            record.items.some(
+              (item) => item.turnId === anchor.turnId && item.itemId === anchor.itemId,
+            ),
+          ) ??
+          owner.pageRecords.find(
+            (record) =>
+              !record.items.length && !owner.pages.some((page) => page.pageId === record.id),
+          );
+        let source = cursorSource();
+        let cursor = source?.cursor ?? owner.nextCursor;
+        let expectedSnapshotId =
+          source?.snapshotId ?? owner.nextCursorSnapshotId ?? owner.observation.history?.snapshotId;
         const scanned: HistoryPage[] = [];
         let bytes = 0;
         for (let reads = 0; cursor && reads < 32; ++reads) {
-          const page = await readOwnPage(owner, cursor);
+          const page = await readOwnPage(
+            owner,
+            cursor,
+            expectedSnapshotId,
+            !scanned.length ? source?.id : undefined,
+          );
           if (!current()) return "cancelled";
           bytes += encodedBytes(page);
           if (bytes > 8 * 1024 * 1024) return "limited";
           scanned.push(page);
-          const found = page.data.find(matches);
+          const boundary =
+            source?.afterItemId === undefined
+              ? -1
+              : page.data.findIndex((entry) => entry.sourceItemId === source?.afterItemId);
+          const found = page.data.slice(boundary + 1).find(matches);
           if (found) {
             if (found.item.type === "historyDeferred") return "limited";
-            return cachePages(owner, scanned, start, scanned) ? "ready" : "limited";
+            return cachePages(owner, scanned, scanned[0]?.cursor) ? "ready" : "limited";
           }
-          cursor = page.nextCursor ?? undefined;
-          if (page.complete) break;
+          if (source?.afterItemId && (boundary >= 0 || page.complete)) {
+            if (!cachePages(owner, scanned, scanned[0].cursor)) return "limited";
+            if (!current()) return "cancelled";
+            scanned.length = 0;
+            source = cursorSource();
+            cursor = source?.cursor ?? owner.nextCursor;
+            expectedSnapshotId =
+              source?.snapshotId ??
+              owner.nextCursorSnapshotId ??
+              owner.observation.history?.snapshotId;
+          } else {
+            cursor = page.nextCursor ?? undefined;
+            if (page.complete) break;
+          }
         }
         if (!cursor) {
-          owner.stalePages = owner.stalePages
-            .map((page) => ({ ...page, data: page.data.filter((entry) => !matches(entry)) }))
-            .filter((page) => page.data.length);
+          owner.stalePages = trimStalePages(
+            owner,
+            owner.stalePages
+              .map((page) => ({ ...page, data: page.data.filter((entry) => !matches(entry)) }))
+              .filter((page) => page.data.length),
+          );
           ++historyVersion;
           publish();
         }
@@ -534,7 +604,8 @@ export function createHostReadServices(
       const reserved = reservedBytes(windows);
       if (reserved + item.totalBytes > 128 * 1024 * 1024)
         throw new Error("History items exceed display budget");
-      reading.loading.set(itemId, item.totalBytes);
+      const loading = reading.loading;
+      loading.set(itemId, item.totalBytes);
       try {
         const initialVersion = item.version;
         let cursor: string | undefined = item.cursor,
@@ -578,7 +649,11 @@ export function createHostReadServices(
             throw cause;
           }
           const page = readHistoryFragmentPage(rawPage);
-          if (!windowCurrent(reading) || owner?.subscriptionId !== reading.session.subscriptionId)
+          if (
+            !windowCurrent(reading) ||
+            reading.loading !== loading ||
+            owner?.subscriptionId !== reading.session.subscriptionId
+          )
             throw new Error("History read cancelled");
           for (const entry of page.data) {
             const fragment = entry.fragment;
@@ -667,7 +742,7 @@ export function createHostReadServices(
         });
         publish();
       } finally {
-        reading.loading.delete(itemId);
+        loading.delete(itemId);
       }
     },
     async readInteractionDetail(target) {
