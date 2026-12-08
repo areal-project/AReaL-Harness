@@ -2,8 +2,10 @@
 
 import argparse
 import json
+from functools import cache
 from pathlib import Path
 import re
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "schemas/architecture-manifest.json"
@@ -26,59 +28,214 @@ def load_manifest(path=MANIFEST):
     return value
 
 
-def check(root=ROOT, manifest=None):
-    manifest = manifest or load_manifest()
+JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+JS_TOKEN = re.compile(
+    r"""\s+|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\\n])*"|"""
+    r"'(?:\\[\s\S]|[^'\\\n])*'|[\w$]+|=>|."
+)
+TEMPLATE_PART = re.compile(r"(?:\\[\s\S]|[^`\\$]|\$(?!\{))*(?:`|\$\{|\Z)")
+JS_ESCAPE = re.compile(
+    r"\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))"
+)
+JS_REGEXP = re.compile(r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-z]*")
+
+
+def js_tokens(source):
+    position = 0
+    previous = ""
+    interpolation = []
+    while position < len(source):
+        start = position
+        match = JS_TOKEN.match(source, start)
+        token = match[0]
+        position = match.end()
+        if token.isspace() or token.startswith(("//", "/*")):
+            continue
+        if token == "/" and previous in ("", "=", "(", ":", ",", "return", "[", "!", ";", "=>"):
+            regexp = JS_REGEXP.match(source, start)
+            if regexp:
+                position = regexp.end()
+                token = "<regexp>"
+        # 模板正文不是代码，${...} 内仍可出现真实导入。
+        if token == "`" or (token == "}" and interpolation and interpolation[-1] == 0):
+            if token == "}":
+                interpolation.pop()
+            part = TEMPLATE_PART.match(source, position)
+            position = part.end()
+            if part[0].endswith("${"):
+                interpolation.append(0)
+                token = "${"
+            elif token == "`":
+                token = source[start:position]
+        elif interpolation:
+            interpolation[-1] += (token == "{") - (token == "}")
+        yield token, start
+        previous = token
+
+
+def decode_escape(match):
+    digits = next((value for value in match.groups()[:3] if value), None)
+    if digits:
+        return chr(int(digits, 16))
+    character = match[4]
+    if character in ("\n", "\r", "\r\n"):
+        return ""
+    return {"n": "\n", "r": "\r", "t": "\t", "f": "\f", "v": "\v", "b": "\b", "0": "\0"}.get(
+        character, character
+    )
+
+
+def js_imports(source):
+    tokens = list(js_tokens(source)) + [("", len(source))] * 3
+    for i, (keyword, _) in enumerate(tokens):
+        if keyword not in ("import", "export", "require") or tokens[i - 1][0] == ".":
+            continue
+        j = i + 1
+        call = tokens[j][0] == "("
+        if call:
+            if keyword == "export" or tokens[j + 2][0] not in (",", ")"):
+                continue
+            j += 1
+        elif keyword == "require":
+            continue
+        elif keyword == "export" or not tokens[j][0].startswith(('"', "'")):
+            # import [type] Default, { … } / * as ns；export [type] { … } / * [as ns]。
+            if tokens[j][0] == "type" and tokens[j + 1][0] not in (",", "from"):
+                j += 1
+            if keyword == "import" and re.fullmatch(r"[\w$]+", tokens[j][0]):
+                j += 1
+                if tokens[j][0] == ",":
+                    j += 1
+            if tokens[j][0] == "{":
+                j += 1
+                while tokens[j][0] not in ("", "}", ";", "{"):
+                    j += 1
+                if tokens[j][0] != "}":
+                    continue
+                j += 1
+            elif tokens[j][0] == "*":
+                j += 1
+                if tokens[j][0] == "as":
+                    j += 2
+            if tokens[j][0] != "from":
+                continue
+            j += 1
+        literal, offset = tokens[j]
+        if len(literal) >= 2 and literal[0] in ('"', "'", "`") and literal[-1] == literal[0]:
+            yield source.count("\n", 0, offset) + 1, JS_ESCAPE.sub(decode_escape, literal[1:-1])
+
+
+RUST_USE = re.compile(r"\b(?:use\s+|extern\s+crate\s+)([\w\s:{},*]+);")
+RUST_NONCODE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|\br(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"')
+STD_PATH = re.compile(r"\bstd\s*::\s*(?:(\w+)|\{([^;]+)\})")
+
+
+def rust_imports(source, patterns):
+    std_modules = {p.removeprefix("std::") for p in patterns if p.startswith("std::")}
+    if not std_modules and not any(part in source for part in patterns):
+        return
+    code = RUST_NONCODE.sub(lambda m: " " + "\n" * m[0].count("\n"), source)
+    for match in RUST_USE.finditer(code):
+        if any(p in match[1] for p in patterns if not p.startswith("std::")):
+            yield code.count("\n", 0, match.start()) + 1, match[1]
+    # std 模块不会出现在 cargo metadata，另外检查限定路径与分组 use。
+    if std_modules:
+        for match in STD_PATH.finditer(code):
+            modules = [match[1]] if match[1] else re.findall(r"\b\w+", match[2])
+            for module in sorted(std_modules.intersection(modules)):
+                yield code.count("\n", 0, match.start()) + 1, f"std::{module}"
+
+
+def violation(rule, path, **detail):
+    return {
+        "rule": rule["id"],
+        "owner": rule["owner"],
+        "path": str(path),
+        **detail,
+        "reason": rule["reason"],
+    }
+
+
+def check_sources(root, rules):
+    @cache
+    def read_js(path):
+        return list(js_imports(path.read_text(errors="replace")))
+
     violations = []
-    for rule in manifest["rules"]:
+    for rule in rules:
         patterns = rule["forbiddenImportSubstrings"]
-        regex = re.compile("|".join(re.escape(value) for value in patterns))
         for pattern in rule["appliesTo"]:
-            for path in root.glob(pattern):
-                if not path.is_file():
+            for path in sorted(root.glob(pattern)):
+                if path.suffix not in JS_EXTENSIONS | {".rs"} or not path.is_file():
                     continue
-                rel_path = str(path.relative_to(root))
-                if rel_path in rule.get("excludedPaths", []) or any(
-                    rel_path.startswith(prefix) for prefix in rule.get("excludedPrefixes", [])
+                relative = str(path.relative_to(root))
+                if relative in rule.get("excludedPaths", []) or relative.startswith(
+                    tuple(rule.get("excludedPrefixes", []))
                 ):
                     continue
-                for line_number, line in enumerate(
-                    path.read_text(errors="replace").splitlines(), 1
-                ):
-                    is_rust = path.suffix == ".rs"
-                    is_import = (
-                        (
-                            line.lstrip().startswith(("import ", "export ", "from "))
-                            or "require(" in line
-                        )
-                        if not is_rust
-                        else line.lstrip().startswith(("use ", "extern crate "))
-                    )
-                    if is_import and regex.search(line):
+                imports = (
+                    rust_imports(path.read_text(errors="replace"), patterns)
+                    if path.suffix == ".rs"
+                    else read_js(path)
+                )
+                for line, specifier in imports:
+                    if any(part in specifier for part in patterns):
                         violations.append(
-                            {
-                                "rule": rule["id"],
-                                "owner": rule["owner"],
-                                "path": str(path.relative_to(root)),
-                                "line": line_number,
-                                "reason": rule["reason"],
-                            }
+                            violation(rule, relative, line=line, dependency=specifier.strip())
                         )
     return violations
+
+
+def check_crates(root, rules):
+    rules = [r for r in rules if "allowedRustCrateDeps" in r or "forbiddenRustCratePaths" in r]
+    if not rules:
+        return []
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--offline"],
+        cwd=root,
+        text=True,
+    )
+    packages = json.loads(metadata)["packages"]
+    members = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
+    violations = []
+    for rule in rules:
+        owner = root / rule["owner"]
+        forbidden = [root / p for p in rule.get("forbiddenRustCratePaths", [])]
+        for package in packages:
+            path = Path(package["manifest_path"])
+            if not path.is_relative_to(owner):
+                continue
+            for dep in package["dependencies"]:
+                dependency_path = Path(dep["path"]) if "path" in dep else members.get(dep["name"])
+                if (
+                    "allowedRustCrateDeps" in rule
+                    and dep["name"] not in rule["allowedRustCrateDeps"]
+                ) or (
+                    dependency_path and any(dependency_path.is_relative_to(p) for p in forbidden)
+                ):
+                    violations.append(
+                        violation(rule, path.relative_to(root), dependency=dep["name"])
+                    )
+    return violations
+
+
+def check(root=ROOT, manifest=None):
+    rules = (manifest if manifest is not None else load_manifest())["rules"]
+    return check_sources(root, rules) + check_crates(root.resolve(), rules)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
-    violations = check(args.root)
+    manifest = load_manifest()
+    violations = check(args.root, manifest)
     if violations:
         print(
             json.dumps({"status": "failed", "violations": violations}, ensure_ascii=False, indent=2)
         )
         return 1
-    print(
-        json.dumps({"status": "passed", "rules": len(load_manifest()["rules"])}, ensure_ascii=False)
-    )
+    print(json.dumps({"status": "passed", "rules": len(manifest["rules"])}, ensure_ascii=False))
     return 0
 
 

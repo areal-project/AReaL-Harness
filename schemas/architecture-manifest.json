@@ -4,7 +4,7 @@
     {
       "id": "renderer-shell-boundary",
       "owner": "clients/gui/renderer",
-      "appliesTo": ["clients/gui/renderer/src/**/*.ts", "clients/gui/renderer/src/**/*.tsx"],
+      "appliesTo": ["clients/gui/renderer/src/**/*"],
       "excludedPaths": [
         "clients/gui/renderer/src/desktop-services.ts",
         "clients/gui/renderer/src/desktop-response.ts"
@@ -20,10 +20,7 @@
     {
       "id": "client-authority-boundary",
       "owner": "clients",
-      "appliesTo": [
-        "clients/gui/renderer/src/**/*.ts",
-        "clients/gui/renderer/src/**/*.tsx"
-      ],
+      "appliesTo": ["clients/gui/renderer/src/**/*"],
       "excludedPaths": [],
       "forbiddenImportSubstrings": ["core/engine", "core/store", "runtime/supervisor"],
       "reason": "Clients project authoritative state; they do not own Core history or Runtime permissions."
@@ -31,6 +28,7 @@
     {
       "id": "core-runtime-authority-boundary",
       "owner": "core",
+      "forbiddenRustCratePaths": ["runtime/exec-native", "clients"],
       "appliesTo": ["core/**/*.rs"],
       "excludedPaths": [],
       "forbiddenImportSubstrings": ["electron", "clients/gui", "runtime/exec-native"],
@@ -39,6 +37,7 @@
     {
       "id": "runtime-product-boundary",
       "owner": "runtime",
+      "forbiddenRustCratePaths": ["core", "clients"],
       "appliesTo": ["runtime/**/*.rs"],
       "excludedPaths": [],
       "forbiddenImportSubstrings": [
@@ -50,9 +49,17 @@
       "reason": "Runtime enforces execution facts and permissions; it does not choose product workflows."
     },
     {
+      "id": "client-core-purity",
+      "owner": "clients/client-core",
+      "appliesTo": ["clients/client-core/**/*.rs"],
+      "allowedRustCrateDeps": ["areal-protocol", "serde", "serde_json", "thiserror"],
+      "forbiddenImportSubstrings": ["std::net", "std::fs", "std::process"],
+      "reason": "Shared client state has no direct transport, filesystem or process dependencies."
+    },
+    {
       "id": "nsh-ui-kit-isolation",
       "owner": "clients/nsh/ui-kit",
-      "appliesTo": ["clients/nsh/ui-kit/**/*.ts", "clients/nsh/ui-kit/**/*.tsx"],
+      "appliesTo": ["clients/nsh/ui-kit/**/*"],
       "excludedPaths": [],
       "forbiddenImportSubstrings": [
         "features/",
@@ -67,7 +74,7 @@
     {
       "id": "nsh-feature-isolation",
       "owner": "clients/nsh/features",
-      "appliesTo": ["clients/nsh/features/**/*.ts", "clients/nsh/features/**/*.tsx"],
+      "appliesTo": ["clients/nsh/features/**/*"],
       "excludedPaths": [],
       "forbiddenImportSubstrings": [
         "app-shell",
@@ -82,7 +89,7 @@
     {
       "id": "renderer-design-system-isolation",
       "owner": "clients/gui/renderer",
-      "appliesTo": ["clients/gui/renderer/src/**/*.ts", "clients/gui/renderer/src/**/*.tsx"],
+      "appliesTo": ["clients/gui/renderer/src/**/*"],
       "excludedPaths": [],
       "excludedPrefixes": ["clients/gui/renderer/src/design-system/"],
       "forbiddenImportSubstrings": ["design-system/"],

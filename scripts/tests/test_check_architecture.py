@@ -1,0 +1,150 @@
+"""Exercise the checked-in architecture rules against isolated source and crate fixtures."""
+
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "check-architecture.py"
+spec = importlib.util.spec_from_file_location("check_architecture", SCRIPT)
+architecture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(architecture)
+
+
+class ArchitectureTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.manifest = architecture.load_manifest()
+
+    def write(self, path, text):
+        path = self.root / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_import_boundaries(self):
+        cases = [
+            (
+                "clients/gui/renderer/src/a.ts",
+                'import type {\n T\n} /*x*/ from\n "electron";',
+                "renderer-shell-boundary",
+                4,
+            ),
+            (
+                "clients/gui/renderer/src/b.tsx",
+                'export {\n X as Y\n} from "core/engine"',
+                "client-authority-boundary",
+                3,
+            ),
+            (
+                "clients/gui/renderer/src/c.js",
+                'export *\n from "./design-system/preview"',
+                "renderer-design-system-isolation",
+                2,
+            ),
+            (
+                "clients/nsh/ui-kit/src/d.ts",
+                'const a = import(\n/* hi */ "../../features/chat"\n)',
+                "nsh-ui-kit-isolation",
+                2,
+            ),
+            (
+                "clients/nsh/features/chat/e.cjs",
+                'const a = require /* hi */ (\n"node:fs"\n)',
+                "nsh-feature-isolation",
+                2,
+            ),
+            (
+                "runtime/example/src/f.rs",
+                "use crate::model_strategy;",
+                "runtime-product-boundary",
+                1,
+            ),
+            ("core/example/src/g.rs", "use electron::Shell;", "core-runtime-authority-boundary", 1),
+            (
+                "clients/client-core/src/h.rs",
+                "fn open() { let _ = std::net::TcpStream::connect; }",
+                "client-core-purity",
+                1,
+            ),
+        ]
+        for path, source, _, _ in cases:
+            self.write(path, source)
+        rows = architecture.check_sources(self.root, self.manifest["rules"])
+        self.assertCountEqual(
+            [(r["path"], r["rule"], r["line"]) for r in rows], [(p, r, n) for p, _, r, n in cases]
+        )
+
+    def test_literal_module_specifiers(self):
+        source = r"""import "./side-effect";
+import Default, * as ns from "./both";
+export type * as types from "./types";
+const nested = `result ${import(/* webpack */ `./lazy`)} raw import("./no")`;
+require("\x65lectron");
+const options = import("./data.json", { with: { type: "json" } });
+"""
+        self.assertEqual(
+            list(architecture.js_imports(source)),
+            list(
+                enumerate(
+                    ["./side-effect", "./both", "./types", "./lazy", "electron", "./data.json"],
+                    start=1,
+                )
+            ),
+        )
+
+    def test_comments_literals_and_allowed_paths(self):
+        self.write(
+            "clients/gui/renderer/src/fine.ts",
+            """// import "electron"
+/* export *\n from "./design-system/preview" */
+const source = `require("electron")`;
+const quoted = 'import("electron")';
+const pattern = /require("electron")/;
+import { electron } from "./platform";
+const url = "https://example.invalid"; export * from "./allowed";
+""",
+        )
+        self.write(
+            "clients/gui/renderer/src/design-system/index.js", 'import "./design-system/preview";'
+        )
+        self.write("clients/gui/renderer/src/desktop-services.ts", 'import "desktop-contract";')
+        self.assertEqual(architecture.check_sources(self.root, self.manifest["rules"]), [])
+
+    def test_real_metadata_resolves_renamed_target_and_workspace_dependencies(self):
+        members = [
+            "runtime/lower",
+            "core/upper",
+            "clients/client-core",
+            "vendor/reqwest",
+            "runtime/exec-native",
+        ]
+        self.write(
+            "Cargo.toml",
+            f'[workspace]\nmembers = {members!r}\nresolver = "2"\n[workspace.dependencies]\nup = {{ package = "upper", path = "core/upper" }}\n',
+        )
+        deps = [
+            "[target.'cfg(unix)'.dependencies]\nup.workspace = true",
+            '[dev-dependencies]\nnative = { package = "exec-native", path = "../../runtime/exec-native" }',
+            '[dependencies]\nhttp = { package = "reqwest", path = "../../vendor/reqwest", optional = true }',
+            "",
+            "",
+        ]
+        for path, dependencies in zip(members, deps, strict=True):
+            name = "areal-client-core" if path == "clients/client-core" else Path(path).name
+            self.write(
+                f"{path}/Cargo.toml",
+                f'[package]\nname = "{name}"\nversion = "0.0.0"\nedition = "2021"\n{dependencies}\n',
+            )
+            self.write(f"{path}/src/lib.rs", "")
+        rows = architecture.check(self.root, self.manifest)
+        self.assertCountEqual(
+            [(r["rule"], r["path"], r["dependency"]) for r in rows],
+            [
+                ("runtime-product-boundary", "runtime/lower/Cargo.toml", "upper"),
+                ("core-runtime-authority-boundary", "core/upper/Cargo.toml", "exec-native"),
+                ("client-core-purity", "clients/client-core/Cargo.toml", "reqwest"),
+            ],
+        )
