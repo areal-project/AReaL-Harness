@@ -1,0 +1,19 @@
+clients/client-core/src/patch.rs
+  s_d108d5d9cf1e45::t_d068d5a6ac2de2 468-484,500,506-537
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a3721ec4574e2986d80d7717ee788cb44a23dd46",
+  "prompts": {},
+  "sessions": {
+    "s_d108d5d9cf1e45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2545e-646d-7700-bc7d-3569277bfc1a",
+        "model": "areal_3d_self_improve"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
