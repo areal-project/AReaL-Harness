@@ -48,6 +48,36 @@
         "parallel_width"
       ],
       "reason": "Runtime enforces execution facts and permissions; it does not choose product workflows."
+    },
+    {
+      "id": "nsh-ui-kit-isolation",
+      "owner": "clients/nsh/ui-kit",
+      "appliesTo": ["clients/nsh/ui-kit/**/*.ts", "clients/nsh/ui-kit/**/*.tsx"],
+      "excludedPaths": [],
+      "forbiddenImportSubstrings": [
+        "features/",
+        "transports/",
+        "app-shell",
+        "electron",
+        "clients/gui",
+        "core/host"
+      ],
+      "reason": "NSH ui-kit holds pure tokens and primitives; it must not depend on features, transports, or legacy shells."
+    },
+    {
+      "id": "nsh-feature-isolation",
+      "owner": "clients/nsh/features",
+      "appliesTo": ["clients/nsh/features/**/*.ts", "clients/nsh/features/**/*.tsx"],
+      "excludedPaths": [],
+      "forbiddenImportSubstrings": [
+        "app-shell",
+        "transports/",
+        "electron",
+        "clients/gui",
+        "core/host",
+        "node:"
+      ],
+      "reason": "NSH feature packages stay physically isolated from shell wiring, transports, and legacy Electron modules."
     }
   ]
 }

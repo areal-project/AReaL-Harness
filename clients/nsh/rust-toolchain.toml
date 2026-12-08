@@ -1,0 +1,4 @@
+[toolchain]
+# 实验性 clients/nsh 目录独立使用 stable 工具链（nsh 0.7.1 依赖 rustc >= 1.97），
+# 不影响主仓根目录 rust-toolchain.toml 的 1.94.0 锁定。
+channel = "stable"

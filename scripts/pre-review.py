@@ -88,6 +88,12 @@ def crate_name_for_path(root: Path, rel_path: str) -> str | None:
         manifest = current / "Cargo.toml"
         if manifest.is_file():
             text = manifest.read_text(encoding="utf-8", errors="ignore")
+            # 独立声明 [workspace] 的子包（如实验性 NSH 扩展）不属于根目录 Cargo workspace，
+            # 不能传给根目录 `cargo clippy -p`。
+            if current.resolve() != root_resolved and re.search(
+                r"^\s*\[workspace\]", text, re.MULTILINE
+            ):
+                return None
             if "[package]" in text:
                 section = text.split("[package]", 1)[1].split("\n[", 1)[0]
                 match = CARGO_PKG_NAME_RE.search(section)

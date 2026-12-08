@@ -1,0 +1,274 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+use thiserror::Error;
+
+/// 会话补丁或快照校验错误。
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum PatchError {
+    #[error("invalid conversation snapshot: {0}")]
+    InvalidSnapshot(&'static str),
+    #[error("invalid conversation patch: {0}")]
+    InvalidPatch(&'static str),
+    #[error("duplicate entry id `{0}`")]
+    DuplicateId(String),
+    #[error("missing ordered entry id `{0}`")]
+    MissingOrderedId(String),
+}
+
+/// 一次增量补丁中实际发生变更的 `(turn_id, item_id)` 坐标，供 FFI/WASM 按批增量通知 UI。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedItem {
+    pub turn_id: String,
+    pub item_id: String,
+}
+
+/// 补丁应用结果：返回更新后的快照与本批变化的 Item 坐标。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatchOutcome {
+    pub snapshot: Value,
+    pub changed_items: Vec<ChangedItem>,
+}
+
+fn as_object(value: &Value) -> Option<&Map<String, Value>> {
+    value.as_object()
+}
+
+fn validate_nodes(values: &[Value]) -> Result<Vec<(String, Value)>, PatchError> {
+    let mut seen = HashSet::with_capacity(values.len());
+    let mut out = Vec::with_capacity(values.len());
+    for entry in values {
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or(PatchError::InvalidSnapshot("node missing string id"))?;
+        if !seen.insert(id.to_owned()) {
+            return Err(PatchError::DuplicateId(id.to_owned()));
+        }
+        out.push((id.to_owned(), entry.clone()));
+    }
+    Ok(out)
+}
+
+fn apply_order(
+    entries: HashMap<String, Value>,
+    fallback_order: Vec<String>,
+    explicit_order: Option<&Value>,
+) -> Result<Vec<Value>, PatchError> {
+    match explicit_order {
+        None => {
+            let mut result = Vec::with_capacity(entries.len());
+            let mut remaining = entries;
+            for id in fallback_order {
+                if let Some(value) = remaining.remove(&id) {
+                    result.push(value);
+                }
+            }
+            for (_, value) in remaining {
+                result.push(value);
+            }
+            Ok(result)
+        }
+        Some(order_value) => {
+            let order = order_value
+                .as_array()
+                .ok_or(PatchError::InvalidPatch("order must be an array"))?;
+            let mut seen = HashSet::with_capacity(order.len());
+            let mut result = Vec::with_capacity(order.len());
+            for item in order {
+                let id = item
+                    .as_str()
+                    .ok_or(PatchError::InvalidPatch("order id must be a string"))?;
+                if !seen.insert(id) {
+                    return Err(PatchError::DuplicateId(id.to_owned()));
+                }
+                let node = entries
+                    .get(id)
+                    .ok_or_else(|| PatchError::MissingOrderedId(id.to_owned()))?;
+                result.push(node.clone());
+            }
+            Ok(result)
+        }
+    }
+}
+
+/// 将 Host 推送的 `session.updated` 补丁合并到当前有界会话快照中。
+/// 与 `clients/gui/packages/client/src/read-state.ts` 保持同一不变量，并显式返回变化的 Item 列表。
+pub fn apply_conversation_patch(
+    snapshot: &Value,
+    patch: &Value,
+) -> Result<PatchOutcome, PatchError> {
+    let snap_obj = as_object(snapshot).ok_or(PatchError::InvalidSnapshot("root must be object"))?;
+    let thread_obj = snap_obj
+        .get("thread")
+        .and_then(as_object)
+        .ok_or(PatchError::InvalidSnapshot("missing thread object"))?;
+    let thread_id = thread_obj
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or(PatchError::InvalidSnapshot("missing thread.id"))?;
+    let old_turns_arr = thread_obj
+        .get("turns")
+        .and_then(Value::as_array)
+        .ok_or(PatchError::InvalidSnapshot("missing thread.turns array"))?;
+
+    let patch_obj = as_object(patch).ok_or(PatchError::InvalidPatch("patch must be object"))?;
+    let patch_turns = patch_obj
+        .get("turns")
+        .and_then(Value::as_array)
+        .ok_or(PatchError::InvalidPatch("patch.turns must be array"))?;
+
+    let old_turns = validate_nodes(old_turns_arr)?;
+    let mut turn_order: Vec<String> = old_turns.iter().map(|(id, _)| id.clone()).collect();
+    let mut turns: HashMap<String, Value> = old_turns.into_iter().collect();
+    let mut changed_items = Vec::new();
+
+    for turn_patch in patch_turns {
+        let turn_patch_obj =
+            as_object(turn_patch).ok_or(PatchError::InvalidPatch("turn patch must be object"))?;
+        let turn_id = turn_patch_obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or(PatchError::InvalidPatch("turn patch missing id"))?;
+        let patch_items = turn_patch_obj
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or(PatchError::InvalidPatch("turn patch missing items array"))?;
+
+        let head = turn_patch_obj.get("head");
+        if let Some(h) = head {
+            let h_id = h.get("id").and_then(Value::as_str);
+            if h_id != Some(turn_id) {
+                return Err(PatchError::InvalidPatch("turn head id mismatch"));
+            }
+        }
+
+        let existing = turns.get(turn_id);
+        if existing.is_none() && (head.is_none() || turn_patch_obj.get("order").is_none()) {
+            return Err(PatchError::InvalidPatch(
+                "new turn requires both head and order",
+            ));
+        }
+
+        let old_items_slice: &[Value] = existing
+            .and_then(|t| t.get("items"))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let old_items = validate_nodes(old_items_slice)?;
+        let mut item_order: Vec<String> = old_items.iter().map(|(id, _)| id.clone()).collect();
+        let mut items: HashMap<String, Value> = old_items.into_iter().collect();
+
+        for item_patch in patch_items {
+            let item_patch_obj = as_object(item_patch)
+                .ok_or(PatchError::InvalidPatch("item patch must be object"))?;
+            let item_id = item_patch_obj
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or(PatchError::InvalidPatch("item patch missing id"))?;
+            let item_value = item_patch_obj
+                .get("value")
+                .ok_or(PatchError::InvalidPatch("item patch missing value"))?;
+            if item_value.get("id").and_then(Value::as_str) != Some(item_id) {
+                return Err(PatchError::InvalidPatch("item patch value.id mismatch"));
+            }
+            if !items.contains_key(item_id) {
+                item_order.push(item_id.to_owned());
+            }
+            items.insert(item_id.to_owned(), item_value.clone());
+            changed_items.push(ChangedItem {
+                turn_id: turn_id.to_owned(),
+                item_id: item_id.to_owned(),
+            });
+        }
+
+        let ordered_items = apply_order(items, item_order, turn_patch_obj.get("order"))?;
+        let mut base_turn = match (head, existing) {
+            (Some(h), _) => h
+                .as_object()
+                .cloned()
+                .ok_or(PatchError::InvalidPatch("turn head must be object"))?,
+            (None, Some(old)) => old
+                .as_object()
+                .cloned()
+                .ok_or(PatchError::InvalidSnapshot("turn must be object"))?,
+            (None, None) => unreachable!("checked above"),
+        };
+        base_turn.insert("id".to_owned(), Value::String(turn_id.to_owned()));
+        base_turn.insert("items".to_owned(), Value::Array(ordered_items));
+
+        if !turns.contains_key(turn_id) {
+            turn_order.push(turn_id.to_owned());
+        }
+        turns.insert(turn_id.to_owned(), Value::Object(base_turn));
+    }
+
+    let ordered_turns = apply_order(turns, turn_order, patch_obj.get("order"))?;
+
+    let mut next_root = if let Some(head) = patch_obj.get("head") {
+        let head_obj =
+            as_object(head).ok_or(PatchError::InvalidPatch("patch.head must be object"))?;
+        let head_thread = head_obj
+            .get("thread")
+            .and_then(as_object)
+            .ok_or(PatchError::InvalidPatch("patch.head.thread must be object"))?;
+        if head_thread.get("id").and_then(Value::as_str) != Some(thread_id) {
+            return Err(PatchError::InvalidPatch("patch.head.thread.id mismatch"));
+        }
+        head_obj.clone()
+    } else {
+        snap_obj.clone()
+    };
+
+    let mut next_thread = next_root
+        .get("thread")
+        .and_then(as_object)
+        .cloned()
+        .ok_or(PatchError::InvalidSnapshot("next thread missing"))?;
+    next_thread.insert("turns".to_owned(), Value::Array(ordered_turns));
+    next_root.insert("thread".to_owned(), Value::Object(next_thread));
+
+    Ok(PatchOutcome {
+        snapshot: Value::Object(next_root),
+        changed_items,
+    })
+}
+
+/// 将更早的历史分页前置合并到当前快照中，按 `turn.id` 去重，保证零丢重。
+pub fn prepend_history_turns(snapshot: &Value, older_turns: &[Value]) -> Result<Value, PatchError> {
+    let mut root = as_object(snapshot)
+        .cloned()
+        .ok_or(PatchError::InvalidSnapshot("root must be object"))?;
+    let mut thread = root
+        .get("thread")
+        .and_then(as_object)
+        .cloned()
+        .ok_or(PatchError::InvalidSnapshot("missing thread object"))?;
+    let current_turns = thread
+        .get("turns")
+        .and_then(Value::as_array)
+        .ok_or(PatchError::InvalidSnapshot("missing thread.turns array"))?;
+
+    let validated_older = validate_nodes(older_turns)?;
+    let validated_current = validate_nodes(current_turns)?;
+
+    let mut seen = HashSet::with_capacity(validated_older.len() + validated_current.len());
+    let mut merged = Vec::with_capacity(validated_older.len() + validated_current.len());
+    for (id, turn) in validated_older {
+        if seen.insert(id) {
+            merged.push(turn);
+        }
+    }
+    for (id, turn) in validated_current {
+        if seen.insert(id) {
+            merged.push(turn);
+        }
+    }
+    thread.insert("turns".to_owned(), Value::Array(merged));
+    root.insert("thread".to_owned(), Value::Object(thread));
+    Ok(Value::Object(root))
+}

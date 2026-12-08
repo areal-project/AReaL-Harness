@@ -1,0 +1,716 @@
+pub mod patch;
+pub mod recovery;
+
+pub use patch::{
+    ChangedItem, PatchError, PatchOutcome, apply_conversation_patch, prepend_history_turns,
+};
+pub use recovery::{
+    ReceiptOutcome, RecoveryEffect, SubmissionLedger, SubmissionRecord, SubmissionState,
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+
+/// 与 Host 协议 `conversation.open` / `session.updated` 对齐的订阅身份与代际标识。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionIdentity {
+    pub connection_id: String,
+    pub gateway_generation: String,
+    pub subscription_id: String,
+    pub project_id: String,
+    pub service_generation: String,
+    pub thread_id: String,
+    pub sequence: u64,
+}
+
+impl SubscriptionIdentity {
+    pub fn matches_stream(&self, other: &SubscriptionIdentity) -> bool {
+        self.connection_id == other.connection_id
+            && self.gateway_generation == other.gateway_generation
+            && self.subscription_id == other.subscription_id
+            && self.project_id == other.project_id
+            && self.service_generation == other.service_generation
+            && self.thread_id == other.thread_id
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SessionAccess {
+    Live,
+    #[serde(rename_all = "camelCase")]
+    Persisted {
+        snapshot_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionError {
+    pub code: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum SessionFreshness {
+    #[default]
+    Idle,
+    Fresh,
+    Stale {
+        error: Option<SessionError>,
+    },
+}
+
+/// Host 推送的会话更新/失效事件（对应 `session.updated` 与 `session.invalidated`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum SessionEvent {
+    #[serde(rename = "session.updated")]
+    Updated {
+        identity: SubscriptionIdentity,
+        view: String,
+        patch: Value,
+    },
+    #[serde(rename = "session.invalidated")]
+    Invalidated {
+        identity: SubscriptionIdentity,
+        view: String,
+        error: Option<SessionError>,
+    },
+}
+
+/// 历史翻页响应（`conversation.history`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPageResponse {
+    pub subscription_id: String,
+    pub thread_id: String,
+    pub snapshot_id: Option<String>,
+    pub request_cursor: Option<String>,
+    pub next_cursor: Option<String>,
+    pub complete: bool,
+    pub turns: Vec<Value>,
+}
+
+/// 状态机向平台传输层/UI 发布的声明式副作用，禁止状态机直接做任何 I/O。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ClientEffect {
+    #[serde(rename_all = "camelCase")]
+    ItemsChanged {
+        thread_id: String,
+        sequence: u64,
+        items: Vec<ChangedItem>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ResubscribeSession {
+        project_id: String,
+        thread_id: String,
+        reason: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    HistoryPrepended {
+        thread_id: String,
+        prepended_turns: usize,
+        next_cursor: Option<String>,
+        complete: bool,
+    },
+    Recovery {
+        effect: RecoveryEffect,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveSession {
+    pub identity: SubscriptionIdentity,
+    pub access: SessionAccess,
+    pub snapshot: Value,
+    pub next_cursor: Option<String>,
+    pub history_complete: bool,
+    seen_cursors: HashSet<String>,
+}
+
+/// 无 I/O、可编译到 native 与 wasm32 的纯 Rust 会话观察与提交恢复状态机。
+#[derive(Debug, Default, Clone)]
+pub struct SessionClientCore {
+    pub freshness: SessionFreshness,
+    pub session: Option<ActiveSession>,
+    pub submissions: SubmissionLedger,
+}
+
+impl SessionClientCore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 重启恢复入口：从平台持久化存储还原未决提交账本。
+    pub fn restore_with_ledger(ledger: SubmissionLedger) -> Self {
+        Self {
+            freshness: SessionFreshness::Idle,
+            session: None,
+            submissions: ledger.restore_after_restart(),
+        }
+    }
+
+    /// 安装 `conversation.open` 返回的权威初始快照，建立新订阅代际基线。
+    pub fn install_session(
+        &mut self,
+        identity: SubscriptionIdentity,
+        access: SessionAccess,
+        snapshot: Value,
+    ) {
+        let next_cursor = snapshot
+            .get("history")
+            .and_then(|h| h.get("nextCursor"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let history_complete = snapshot
+            .get("history")
+            .and_then(|h| h.get("complete"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.session = Some(ActiveSession {
+            identity,
+            access,
+            snapshot,
+            next_cursor,
+            history_complete,
+            seen_cursors: HashSet::new(),
+        });
+        self.freshness = SessionFreshness::Fresh;
+    }
+
+    /// 处理 Host 推送事件，严格校验连接/代际/订阅/项目/序号连续性。
+    pub fn apply_event(&mut self, event: SessionEvent) -> Vec<ClientEffect> {
+        let SessionFreshness::Fresh = self.freshness else {
+            return Vec::new();
+        };
+        let Some(active) = self.session.as_mut() else {
+            return Vec::new();
+        };
+
+        let (incoming_id, view, maybe_patch, maybe_error, is_invalidation) = match event {
+            SessionEvent::Updated {
+                identity,
+                view,
+                patch,
+            } => (identity, view, Some(patch), None, false),
+            SessionEvent::Invalidated {
+                identity,
+                view,
+                error,
+            } => (identity, view, None, error, true),
+        };
+
+        // 1. 归属与代际校验：旧连接、旧代际、旧订阅或跨项目迟到事件一律丢弃。
+        if !active.identity.matches_stream(&incoming_id) {
+            return Vec::new();
+        }
+        // 2. 幂等与乱序保护：重复或已过去的旧序号直接忽略。
+        if incoming_id.sequence <= active.identity.sequence {
+            return Vec::new();
+        }
+        // 3. 缺号、视图不匹配或显式失效：立刻转 Stale；确定性预算错误不自动死循环重订阅。
+        if is_invalidation
+            || view != "conversation"
+            || incoming_id.sequence != active.identity.sequence + 1
+        {
+            let deterministic = maybe_error
+                .as_ref()
+                .and_then(|e| e.code.as_deref())
+                .is_some_and(|c| c == "HISTORY_BUDGET_TOO_SMALL" || c == "RESPONSE_TOO_LARGE");
+            let project_id = active.identity.project_id.clone();
+            let thread_id = active.identity.thread_id.clone();
+            let reason = if is_invalidation {
+                "session_invalidated".to_owned()
+            } else {
+                format!(
+                    "sequence_gap:{}_to_{}",
+                    active.identity.sequence, incoming_id.sequence
+                )
+            };
+            self.freshness = SessionFreshness::Stale { error: maybe_error };
+            if deterministic {
+                return Vec::new();
+            }
+            return vec![ClientEffect::ResubscribeSession {
+                project_id,
+                thread_id,
+                reason,
+            }];
+        }
+
+        // 4. 连续补丁合并：只对外发出实际变化的 Item 坐标。
+        let patch = maybe_patch.expect("updated event carries patch");
+        match apply_conversation_patch(&active.snapshot, &patch) {
+            Ok(outcome) => {
+                active.identity.sequence = incoming_id.sequence;
+                active.snapshot = outcome.snapshot;
+                vec![ClientEffect::ItemsChanged {
+                    thread_id: active.identity.thread_id.clone(),
+                    sequence: active.identity.sequence,
+                    items: outcome.changed_items,
+                }]
+            }
+            Err(err) => {
+                let project_id = active.identity.project_id.clone();
+                let thread_id = active.identity.thread_id.clone();
+                self.freshness = SessionFreshness::Stale {
+                    error: Some(SessionError {
+                        code: Some("INVALID_PATCH".to_owned()),
+                        message: err.to_string(),
+                    }),
+                };
+                vec![ClientEffect::ResubscribeSession {
+                    project_id,
+                    thread_id,
+                    reason: "patch_apply_failed".to_owned(),
+                }]
+            }
+        }
+    }
+
+    /// 校验并合入历史分页响应：要求订阅/线程/`snapshotId` 一致且游标单调前进。
+    pub fn apply_history_page(
+        &mut self,
+        page: HistoryPageResponse,
+    ) -> Result<Vec<ClientEffect>, &'static str> {
+        let Some(active) = self.session.as_mut() else {
+            return Err("no_active_session");
+        };
+        if page.subscription_id != active.identity.subscription_id
+            || page.thread_id != active.identity.thread_id
+        {
+            return Err("stale_subscription_or_thread");
+        }
+        if let SessionAccess::Persisted { snapshot_id } = &active.access
+            && page.snapshot_id.as_deref() != Some(snapshot_id.as_str())
+        {
+            return Err("snapshot_id_mismatch");
+        }
+        if let Some(ref req_cursor) = page.request_cursor {
+            if active.seen_cursors.contains(req_cursor) {
+                return Err("cursor_already_consumed");
+            }
+            if page.next_cursor.as_deref() == Some(req_cursor.as_str()) {
+                return Err("cursor_did_not_advance");
+            }
+        }
+        if let Some(ref next) = page.next_cursor
+            && active.seen_cursors.contains(next)
+        {
+            return Err("cursor_cycle_detected");
+        }
+
+        let before_count = active
+            .snapshot
+            .get("thread")
+            .and_then(|t| t.get("turns"))
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        let merged = prepend_history_turns(&active.snapshot, &page.turns)
+            .map_err(|_| "invalid_history_turns")?;
+        let after_count = merged
+            .get("thread")
+            .and_then(|t| t.get("turns"))
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+
+        if let Some(req_cursor) = page.request_cursor {
+            active.seen_cursors.insert(req_cursor);
+        }
+        active.snapshot = merged;
+        active.next_cursor = page.next_cursor.clone();
+        active.history_complete = page.complete;
+
+        Ok(vec![ClientEffect::HistoryPrepended {
+            thread_id: active.identity.thread_id.clone(),
+            prepended_turns: after_count.saturating_sub(before_count),
+            next_cursor: page.next_cursor,
+            complete: page.complete,
+        }])
+    }
+
+    pub fn begin_submission(
+        &mut self,
+        request_id: impl Into<String>,
+        project_id: impl Into<String>,
+        thread_id: impl Into<String>,
+        draft_revision: u64,
+    ) -> bool {
+        self.submissions
+            .begin(request_id, project_id, thread_id, draft_revision)
+    }
+
+    pub fn on_transport_lost(&mut self, reason: impl Into<String>) -> Vec<ClientEffect> {
+        let reason = reason.into();
+        let _ = self.submissions.mark_transport_lost(reason.clone());
+        if self.session.is_some() {
+            self.freshness = SessionFreshness::Stale {
+                error: Some(SessionError {
+                    code: Some("TRANSPORT_LOST".to_owned()),
+                    message: reason,
+                }),
+            };
+        }
+        // 断连期间只等待重连，绝不自动重发未决提交。
+        Vec::new()
+    }
+
+    pub fn on_connected(&self) -> Vec<ClientEffect> {
+        self.submissions
+            .reconcile_effects()
+            .into_iter()
+            .map(|effect| ClientEffect::Recovery { effect })
+            .collect()
+    }
+
+    pub fn settle_submission_receipt(
+        &mut self,
+        request_id: &str,
+        outcome: ReceiptOutcome,
+        current_draft_revision: u64,
+    ) -> Vec<ClientEffect> {
+        self.submissions
+            .settle(request_id, outcome, current_draft_revision)
+            .into_iter()
+            .map(|effect| ClientEffect::Recovery { effect })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn base_identity(seq: u64) -> SubscriptionIdentity {
+        SubscriptionIdentity {
+            connection_id: "conn-1".into(),
+            gateway_generation: "gw-1".into(),
+            subscription_id: "sub-1".into(),
+            project_id: "proj-1".into(),
+            service_generation: "svc-1".into(),
+            thread_id: "thread-1".into(),
+            sequence: seq,
+        }
+    }
+
+    fn base_snapshot() -> Value {
+        json!({
+            "thread": {
+                "id": "thread-1",
+                "updatedAt": 1,
+                "turns": [
+                    {
+                        "id": "turn-0",
+                        "status": "completed",
+                        "items": [{"id": "item-old", "type": "agentMessage", "text": "unchanged history"}]
+                    },
+                    {
+                        "id": "turn-1",
+                        "status": "inProgress",
+                        "items": [{"id": "item-ans", "type": "agentMessage", "text": "hello"}]
+                    }
+                ]
+            },
+            "history": {"view": "own", "complete": false, "nextCursor": "cursor-1"}
+        })
+    }
+
+    fn text_patch(updated_at: u64, text: &str) -> Value {
+        json!({
+            "head": {
+                "thread": {"id": "thread-1", "updatedAt": updated_at},
+                "history": {"view": "own", "complete": false, "nextCursor": "cursor-1"}
+            },
+            "turns": [
+                {
+                    "id": "turn-1",
+                    "items": [
+                        {"id": "item-ans", "value": {"id": "item-ans", "type": "agentMessage", "text": text}}
+                    ]
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn scenario_1_normal_stream_and_incremental_changed_items() {
+        let mut core = SessionClientCore::new();
+        core.install_session(base_identity(1), SessionAccess::Live, base_snapshot());
+
+        let effects = core.apply_event(SessionEvent::Updated {
+            identity: base_identity(2),
+            view: "conversation".into(),
+            patch: text_patch(2, "hello world"),
+        });
+
+        assert_eq!(
+            effects,
+            vec![ClientEffect::ItemsChanged {
+                thread_id: "thread-1".into(),
+                sequence: 2,
+                items: vec![ChangedItem {
+                    turn_id: "turn-1".into(),
+                    item_id: "item-ans".into(),
+                }],
+            }]
+        );
+        let active = core.session.as_ref().unwrap();
+        assert_eq!(active.identity.sequence, 2);
+        assert_eq!(
+            active.snapshot["thread"]["turns"][1]["items"][0]["text"],
+            "hello world"
+        );
+        // 未变更历史保持原样且未出现在 changed_items 中。
+        assert_eq!(
+            active.snapshot["thread"]["turns"][0]["items"][0]["text"],
+            "unchanged history"
+        );
+    }
+
+    #[test]
+    fn scenario_2_duplicate_sequence_is_ignored_idempotently() {
+        let mut core = SessionClientCore::new();
+        core.install_session(base_identity(2), SessionAccess::Live, base_snapshot());
+
+        let effects = core.apply_event(SessionEvent::Updated {
+            identity: base_identity(2),
+            view: "conversation".into(),
+            patch: text_patch(99, "duplicate overwrite"),
+        });
+        assert!(effects.is_empty());
+        assert_eq!(
+            core.session.as_ref().unwrap().snapshot["thread"]["turns"][1]["items"][0]["text"],
+            "hello"
+        );
+    }
+
+    #[test]
+    fn scenario_3_out_of_order_past_sequence_is_ignored() {
+        let mut core = SessionClientCore::new();
+        core.install_session(base_identity(5), SessionAccess::Live, base_snapshot());
+
+        let effects = core.apply_event(SessionEvent::Updated {
+            identity: base_identity(3),
+            view: "conversation".into(),
+            patch: text_patch(3, "stale older seq"),
+        });
+        assert!(effects.is_empty());
+        assert_eq!(core.freshness, SessionFreshness::Fresh);
+        assert_eq!(core.session.as_ref().unwrap().identity.sequence, 5);
+    }
+
+    #[test]
+    fn scenario_4_sequence_gap_marks_stale_and_requests_resubscribe() {
+        let mut core = SessionClientCore::new();
+        core.install_session(base_identity(2), SessionAccess::Live, base_snapshot());
+
+        let effects = core.apply_event(SessionEvent::Updated {
+            identity: base_identity(4),
+            view: "conversation".into(),
+            patch: text_patch(4, "jumped seq"),
+        });
+        assert_eq!(
+            effects,
+            vec![ClientEffect::ResubscribeSession {
+                project_id: "proj-1".into(),
+                thread_id: "thread-1".into(),
+                reason: "sequence_gap:2_to_4".into(),
+            }]
+        );
+        assert!(matches!(core.freshness, SessionFreshness::Stale { .. }));
+    }
+
+    #[test]
+    fn scenario_5_stale_generation_or_subscription_cannot_overwrite_state() {
+        let mut core = SessionClientCore::new();
+        core.install_session(base_identity(1), SessionAccess::Live, base_snapshot());
+
+        for mut foreign in [base_identity(2), base_identity(2), base_identity(2)] {
+            foreign.gateway_generation = "gw-old".into();
+            assert!(
+                core.apply_event(SessionEvent::Updated {
+                    identity: foreign,
+                    view: "conversation".into(),
+                    patch: text_patch(2, "hijacked"),
+                })
+                .is_empty()
+            );
+        }
+        let mut old_sub = base_identity(2);
+        old_sub.subscription_id = "sub-old".into();
+        assert!(
+            core.apply_event(SessionEvent::Invalidated {
+                identity: old_sub,
+                view: "conversation".into(),
+                error: None,
+            })
+            .is_empty()
+        );
+        assert_eq!(core.freshness, SessionFreshness::Fresh);
+        assert_eq!(
+            core.session.as_ref().unwrap().snapshot["thread"]["turns"][1]["items"][0]["text"],
+            "hello"
+        );
+    }
+
+    #[test]
+    fn scenario_6_dropped_response_marks_unknown_without_auto_resend_and_protects_later_draft_edits()
+     {
+        let mut core = SessionClientCore::new();
+        core.install_session(base_identity(1), SessionAccess::Live, base_snapshot());
+
+        assert!(core.begin_submission("req-1", "proj-1", "thread-1", 10));
+        // 幂等防重复登记同一逻辑发送。
+        assert!(!core.begin_submission("req-1", "proj-1", "thread-1", 10));
+
+        // 响应丢失 -> 只进入 UNKNOWN，零自动重发。
+        let lost_effects = core.on_transport_lost("socket_eof");
+        assert!(lost_effects.is_empty());
+        assert_eq!(core.submissions.pending_unknown_ids(), vec!["req-1"]);
+
+        // 重连后只发只读回执核查。
+        let connected = core.on_connected();
+        assert_eq!(
+            connected,
+            vec![ClientEffect::Recovery {
+                effect: RecoveryEffect::CheckCommandReceipt {
+                    request_id: "req-1".into(),
+                    project_id: "proj-1".into(),
+                    thread_id: "thread-1".into(),
+                }
+            }]
+        );
+        // 确认嵌套副作用可无损序列化为 camelCase JSON（供 nshm/WASM 跨边界消费）。
+        let encoded = serde_json::to_string(&connected).unwrap();
+        assert!(encoded.contains("\"requestId\":\"req-1\""));
+        let decoded: Vec<ClientEffect> = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, connected);
+
+        // 用户在等待恢复期间又编辑了草稿（draft_revision 从 10 涨到 11）：原提交结算成功时不得误清空新草稿。
+        let settle_effects = core.settle_submission_receipt(
+            "req-1",
+            ReceiptOutcome::Accepted {
+                turn_id: Some("turn-2".into()),
+            },
+            11,
+        );
+        assert!(settle_effects.is_empty());
+        assert_eq!(
+            core.submissions.get("req-1").unwrap().state,
+            SubmissionState::Accepted {
+                turn_id: Some("turn-2".into())
+            }
+        );
+    }
+
+    #[test]
+    fn scenario_7_restart_restores_pending_unknown_checks_receipt_and_guards_pagination() {
+        // 模拟客户端在提交在途时崩溃重启。
+        let mut before_crash = SessionClientCore::new();
+        assert!(before_crash.begin_submission("req-restart", "proj-1", "thread-1", 7));
+        let persisted = serde_json::to_string(&before_crash.submissions).unwrap();
+
+        // 重启后还原账本：残留 InFlight 自动收敛为 Unknown，连接后只发回执核查。
+        let restored_ledger: SubmissionLedger = serde_json::from_str(&persisted).unwrap();
+        let mut restarted = SessionClientCore::restore_with_ledger(restored_ledger);
+        assert_eq!(
+            restarted.on_connected(),
+            vec![ClientEffect::Recovery {
+                effect: RecoveryEffect::CheckCommandReceipt {
+                    request_id: "req-restart".into(),
+                    project_id: "proj-1".into(),
+                    thread_id: "thread-1".into(),
+                }
+            }]
+        );
+        // 草稿修订号未变（仍为 7），回执 Accepted 后允许清理原草稿。
+        assert_eq!(
+            restarted.settle_submission_receipt(
+                "req-restart",
+                ReceiptOutcome::Accepted {
+                    turn_id: Some("turn-9".into()),
+                },
+                7,
+            ),
+            vec![ClientEffect::Recovery {
+                effect: RecoveryEffect::ClearDraftIfRevisionMatches {
+                    project_id: "proj-1".into(),
+                    thread_id: "thread-1".into(),
+                    expected_draft_revision: 7,
+                }
+            }]
+        );
+
+        // 校验持久快照分页的 snapshotId、去重与游标前进守卫。
+        restarted.install_session(
+            base_identity(1),
+            SessionAccess::Persisted {
+                snapshot_id: "snap-A".into(),
+            },
+            base_snapshot(),
+        );
+        assert_eq!(
+            restarted.apply_history_page(HistoryPageResponse {
+                subscription_id: "sub-1".into(),
+                thread_id: "thread-1".into(),
+                snapshot_id: Some("snap-OLD".into()),
+                request_cursor: Some("cursor-1".into()),
+                next_cursor: Some("cursor-2".into()),
+                complete: false,
+                turns: vec![json!({"id": "turn-older", "status": "completed", "items": []})],
+            }),
+            Err("snapshot_id_mismatch")
+        );
+        assert_eq!(
+            restarted.apply_history_page(HistoryPageResponse {
+                subscription_id: "sub-1".into(),
+                thread_id: "thread-1".into(),
+                snapshot_id: Some("snap-A".into()),
+                request_cursor: Some("cursor-1".into()),
+                next_cursor: Some("cursor-1".into()),
+                complete: false,
+                turns: vec![],
+            }),
+            Err("cursor_did_not_advance")
+        );
+        let page_effects = restarted
+            .apply_history_page(HistoryPageResponse {
+                subscription_id: "sub-1".into(),
+                thread_id: "thread-1".into(),
+                snapshot_id: Some("snap-A".into()),
+                request_cursor: Some("cursor-1".into()),
+                next_cursor: Some("cursor-2".into()),
+                complete: false,
+                turns: vec![
+                    json!({"id": "turn-older", "status": "completed", "items": []}),
+                    // 故意包含与现有窗口重叠的 turn-0，验证零重复。
+                    json!({"id": "turn-0", "status": "completed", "items": []}),
+                ],
+            })
+            .unwrap();
+        assert_eq!(
+            page_effects,
+            vec![ClientEffect::HistoryPrepended {
+                thread_id: "thread-1".into(),
+                prepended_turns: 1,
+                next_cursor: Some("cursor-2".into()),
+                complete: false,
+            }]
+        );
+        let ids: Vec<&str> = restarted.session.as_ref().unwrap().snapshot["thread"]["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["turn-older", "turn-0", "turn-1"]);
+    }
+}

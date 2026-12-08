@@ -1,0 +1,145 @@
+//! `areal-nsh-native`：连接 NSH TSX 与纯 Rust 共享内核 `areal-client-core` 的薄绑定层。
+//! 不持有任何 Electron/Host 原生前端租约，仅承载状态机投影与提交恢复账本。
+
+use areal_client_core::{
+    HistoryPageResponse, ReceiptOutcome, SessionAccess, SessionClientCore, SessionEvent,
+    SessionFreshness, SubmissionLedger, SubscriptionIdentity,
+};
+use nsh_core::prelude::*;
+
+#[native_module("areal-nsh-native")]
+fn native(registry: &mut Registry) {
+    registry.class::<SessionBridge>();
+}
+
+/// 暴露给 NSH TSX 的纯状态机桥接类，内部委托给 `areal_client_core::SessionClientCore`。
+#[class]
+pub struct SessionBridge {
+    core: SessionClientCore,
+}
+
+#[class]
+impl SessionBridge {
+    /// 创建一个空的会话状态机实例。
+    pub fn new() -> Self {
+        Self {
+            core: SessionClientCore::new(),
+        }
+    }
+
+    /// 安装 `conversation.open` 权威快照并建立订阅代际基线。
+    pub fn install_session(
+        &mut self,
+        identity_json: String,
+        access_json: String,
+        snapshot_json: String,
+    ) -> Result<(), String> {
+        let identity: SubscriptionIdentity =
+            serde_json::from_str(&identity_json).map_err(|e| format!("invalid identity: {e}"))?;
+        let access: SessionAccess =
+            serde_json::from_str(&access_json).map_err(|e| format!("invalid access: {e}"))?;
+        let snapshot: serde_json::Value =
+            serde_json::from_str(&snapshot_json).map_err(|e| format!("invalid snapshot: {e}"))?;
+        self.core.install_session(identity, access, snapshot);
+        Ok(())
+    }
+
+    /// 合入 Host 推送的 `session.updated` / `session.invalidated` 事件，返回声明式副作用 JSON。
+    pub fn apply_event(&mut self, event_json: String) -> Result<String, String> {
+        let event: SessionEvent =
+            serde_json::from_str(&event_json).map_err(|e| format!("invalid event: {e}"))?;
+        let effects = self.core.apply_event(event);
+        serde_json::to_string(&effects).map_err(|e| e.to_string())
+    }
+
+    /// 校验并前置合入历史分页响应。
+    pub fn apply_history_page(&mut self, page_json: String) -> Result<String, String> {
+        let page: HistoryPageResponse =
+            serde_json::from_str(&page_json).map_err(|e| format!("invalid history page: {e}"))?;
+        let effects = self
+            .core
+            .apply_history_page(page)
+            .map_err(|e| e.to_owned())?;
+        serde_json::to_string(&effects).map_err(|e| e.to_string())
+    }
+
+    /// 登记一次逻辑发送，重复 `request_id` 返回 `false`。
+    pub fn begin_submission(
+        &mut self,
+        request_id: String,
+        project_id: String,
+        thread_id: String,
+        draft_revision: u32,
+    ) -> bool {
+        self.core
+            .begin_submission(request_id, project_id, thread_id, u64::from(draft_revision))
+    }
+
+    /// 传输断开：将所有在途提交收敛为 `UNKNOWN`，不发出任何自动重发副作用。
+    pub fn on_transport_lost(&mut self, reason: String) -> Result<String, String> {
+        let effects = self.core.on_transport_lost(reason);
+        serde_json::to_string(&effects).map_err(|e| e.to_string())
+    }
+
+    /// 重连后为全部 `UNKNOWN` 提交生成只读回执核查副作用。
+    pub fn on_connected(&self) -> Result<String, String> {
+        let effects = self.core.on_connected();
+        serde_json::to_string(&effects).map_err(|e| e.to_string())
+    }
+
+    /// 用 Host 权威回执结算原提交；若用户已继续编辑草稿则不触发误清草稿。
+    pub fn settle_submission_receipt(
+        &mut self,
+        request_id: String,
+        outcome_json: String,
+        current_draft_revision: u32,
+    ) -> Result<String, String> {
+        let outcome: ReceiptOutcome =
+            serde_json::from_str(&outcome_json).map_err(|e| format!("invalid outcome: {e}"))?;
+        let effects = self.core.settle_submission_receipt(
+            &request_id,
+            outcome,
+            u64::from(current_draft_revision),
+        );
+        serde_json::to_string(&effects).map_err(|e| e.to_string())
+    }
+
+    /// 导出可持久化的提交账本 JSON（用于客户端重启恢复）。
+    pub fn export_ledger_json(&self) -> Result<String, String> {
+        serde_json::to_string(&self.core.submissions).map_err(|e| e.to_string())
+    }
+
+    /// 模拟或执行重启恢复：还原账本并将残留 `InFlight` 收敛为 `UNKNOWN`。
+    pub fn restore_ledger_json(&mut self, ledger_json: String) -> Result<(), String> {
+        let ledger: SubmissionLedger =
+            serde_json::from_str(&ledger_json).map_err(|e| format!("invalid ledger: {e}"))?;
+        self.core = SessionClientCore::restore_with_ledger(ledger);
+        Ok(())
+    }
+
+    /// 当前有界会话快照 JSON。
+    #[getter]
+    pub fn snapshot_json(&self) -> String {
+        self.core
+            .session
+            .as_ref()
+            .and_then(|s| serde_json::to_string(&s.snapshot).ok())
+            .unwrap_or_else(|| "null".to_owned())
+    }
+
+    /// 当前会话新鲜度状态（`idle` / `fresh` / `stale`）。
+    #[getter]
+    pub fn freshness(&self) -> String {
+        match self.core.freshness {
+            SessionFreshness::Idle => "idle".to_owned(),
+            SessionFreshness::Fresh => "fresh".to_owned(),
+            SessionFreshness::Stale { .. } => "stale".to_owned(),
+        }
+    }
+
+    /// 当前处于 `UNKNOWN` 待核查状态的提交数量。
+    #[getter]
+    pub fn pending_unknown_count(&self) -> u32 {
+        self.core.submissions.pending_unknown_ids().len() as u32
+    }
+}

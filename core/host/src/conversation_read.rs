@@ -1482,6 +1482,77 @@ mod tests {
         );
     }
 
+    #[test]
+    fn conversation_streaming_long_item_budget_and_patch_correctness() {
+        // Stage 0 跨框架流式基线：量化活动 Item 在 4/16/64 KiB 增长过程中的整项替换放大系数与 diff 耗时。
+        let fixture_block = "## Analysis\n\n| Metric | Value |\n| --- | --- |\n| Latency | 12ms |\n\n```rust\nfn step(x: usize) -> usize { x * 2 + 1 }\n```\n\nInline math $E = mc^2$ and streaming prose.\n\n";
+        let steps = 200usize;
+        for target_bytes in [4 * 1024usize, 16 * 1024, 64 * 1024] {
+            let chunk_size = (target_bytes / steps).max(1);
+            let mut full_body = String::with_capacity(target_bytes + fixture_block.len());
+            while full_body.len() < target_bytes {
+                full_body.push_str(fixture_block);
+            }
+            let mut current = json!({
+                "thread": {
+                    "id": "thread-stream-bench",
+                    "updatedAt": 0,
+                    "turns": [
+                        {
+                            "id": "history-0",
+                            "status": "completed",
+                            "items": [{"id": "old-msg", "type": "agentMessage", "text": "h".repeat(32 * 1024)}]
+                        },
+                        {
+                            "id": "active",
+                            "status": "inProgress",
+                            "items": [{"id": "answer", "type": "agentMessage", "text": ""}]
+                        }
+                    ]
+                },
+                "ownership": {"kind": "main"},
+                "history": {"view": "own", "complete": false, "nextCursor": "c-1"}
+            });
+            let mut total_patch_bytes = 0usize;
+            let mut total_diff_us = Vec::with_capacity(steps);
+            let mut cursor = 0usize;
+            for step in 1..=steps {
+                cursor = (cursor + chunk_size).min(full_body.len());
+                while !full_body.is_char_boundary(cursor) {
+                    cursor += 1;
+                }
+                let mut next = current.clone();
+                next["thread"]["updatedAt"] = json!(step);
+                next["thread"]["turns"][1]["items"][0]["text"] = json!(&full_body[..cursor]);
+                let start = std::time::Instant::now();
+                let patch = difference(&current, &next).unwrap().unwrap();
+                let elapsed_us = start.elapsed().as_micros();
+                total_diff_us.push(elapsed_us);
+                let serialized = serde_json::to_vec(&patch).unwrap();
+                total_patch_bytes += serialized.len();
+                assert_eq!(patch["turns"].as_array().unwrap().len(), 1);
+                assert_eq!(apply(current, &patch), next);
+                current = next;
+            }
+            total_diff_us.sort_unstable();
+            let p95_us = total_diff_us[(steps * 95 / 100).min(steps - 1)];
+            let total_ms: f64 = total_diff_us.iter().sum::<u128>() as f64 / 1000.0;
+            let ideal_bytes = cursor;
+            let amplification = total_patch_bytes as f64 / ideal_bytes as f64;
+            eprintln!(
+                "stage0_stream_baseline target_kib={} steps={} ideal_bytes={} total_patch_bytes={} amplification={:.1}x total_diff_ms={:.2} p95_diff_us={}",
+                target_bytes / 1024,
+                steps,
+                ideal_bytes,
+                total_patch_bytes,
+                amplification,
+                total_ms,
+                p95_us
+            );
+            assert!(total_patch_bytes > ideal_bytes);
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn imported_missing_workspace_opens_persisted_history_without_service() {
         let root = tempfile::tempdir().unwrap();

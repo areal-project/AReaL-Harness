@@ -617,3 +617,31 @@ test("scale signals retain measured base evidence and do not hide invalid metada
     );
   }
 });
+
+test("workbenchCssLines enforces a blocking delete-only ratchet on renderer/src/workbench.css", async (t) => {
+  const f = await fixture(t);
+  await f.put("renderer/src/workbench.css", ".legacy { color: red; }\n.row { gap: 4px; }\n");
+  assert.equal(f.run("--write").status, 0);
+  assert.equal((await f.baseline()).workbenchCssLines.value, 2);
+  await commitFixture(f);
+
+  // 新增一行即阻断（非 advisory signal），无论是否带 --base=HEAD。
+  await f.put(
+    "renderer/src/workbench.css",
+    ".legacy { color: red; }\n.row { gap: 4px; }\n.extra { display: flex; }\n",
+  );
+  const grew = f.run("--check");
+  assert.equal(grew.status, 1, grew.stderr);
+  assert.match(grew.stderr, /workbenchCssLines/);
+  const grewAgainstBase = f.run("--check", "--base=HEAD");
+  assert.equal(grewAgainstBase.status, 1, grewAgainstBase.stderr);
+  assert.match(grewAgainstBase.stderr, /frozen workbench\.css grew against base/);
+
+  // 缩减行数与彻底移除均可通过。
+  await f.put("renderer/src/workbench.css", ".legacy { color: red; }\n");
+  assert.equal(f.run("--check", "--base=HEAD").status, 0);
+  await rm(join(f.root, "renderer/src/workbench.css"));
+  const removed = f.run("--check", "--base=HEAD");
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.equal(JSON.parse(removed.stdout).metrics.workbenchCssLines.value, 0);
+});

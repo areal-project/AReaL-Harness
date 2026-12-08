@@ -1,0 +1,89 @@
+[中文](gui-dual-track-evolution.md) | **English**
+
+# GUI Experience Upgrade & Dual-Track Parallel Evolution Plan (Stage 0–3)
+
+This document defines the incremental evolution plan for the AReaL-Harness desktop client: keeping **macOS as the primary desktop target**, running **Electron incremental experience upgrades** as the 1–6 month main delivery track while exploring **NSH** and consolidating a **shared pure-Rust client state machine** in parallel across physically isolated tracks.
+
+## 1. Context & Stage 0 Measured Baselines
+
+### 1.1 Current `clients/gui` Production Footprint
+
+Production code under `clients/gui` totals approximately **249k LOC** (excluding unit tests). The core conversation loop accounts for only **~18% (~44.8k LOC)**; the remaining footprint is spread across:
+
+- Design system, UI primitives, internal previews, and global CSS (`packages/ui`, `renderer/src/design-system`, 5,945-line `workbench.css`): ~39.8k LOC
+- TypeScript/CJS protocol clients, contract validators, and recovery glue (`desktop-contract`, `host-*`, `state/`, `resilience/`): ~35.6k LOC
+- Embedded browser and automation (`app/src/core/preview-native`, `packages/browser-automation`, `packages/browser-data`): ~23.9k LOC
+- Settings & Plugin Center (`renderer/src/settings/`): ~22.8k LOC
+- Task Center, Workgroups/Agents, and Trajectory inspection (`TaskCenter`, `trajectory/`): ~18.4k LOC
+- Bots workspace (`renderer/src/bots/`, `host-bots.ts`): ~14.1k LOC
+- Generated protocol/transport files and bilingual i18n dictionaries (`generated/`, `i18n/messages/`): ~25.9k LOC
+- Developer workspace tools and Electron shell modules: ~23.7k LOC
+
+### 1.2 Host Streaming Baseline (Cross-Framework Bottleneck Attribution)
+
+Using the new `conversation_streaming_long_item_budget_and_patch_correctness` benchmark test in `core/host/src/conversation_read.rs` (200 incremental streaming steps growing an active assistant message with fenced code, Markdown table, and inline math alongside 32 KiB of unchanged history) on Apple Silicon macOS:
+
+| Target Active Body | Steps | Ideal Pure Delta Bytes | Actual Serialized `session.updated` Patch Bytes | Amplification | Total `difference()` Time (200 steps) | Single-step `difference()` p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 KiB | 200 | 4,000 B | 483,341 B | **120.8x** | 7.96 ms | 80 µs |
+| 16 KiB | 200 | 16,200 B | 1,798,607 B | **111.0x** | 6.14 ms | 55 µs |
+| 64 KiB | 200 | 65,400 B | 7,102,812 B | **108.6x** | 7.46 ms | 68 µs |
+
+**Takeaway**: Rust `difference()` computation itself is negligible (p95 55–80 µs); the real cross-framework cost is the **~108x–121x serialization, wire transfer, and parse amplification** caused by full-item replacement. Stage 1 should add capability-negotiated incremental text deltas in the Host protocol owner so both Electron and NSH benefit together.
+
+### 1.3 Electron Hotspots & Blocking Freeze Ratchet
+
+- **Rendering hotspots**: `clients/gui/renderer/src/Messages.tsx` (1,952 LOC) currently has zero `React.memo`, zero viewport virtualization, and only one `useMemo`, causing high-frequency streaming updates to re-render the full timeline and re-layout `Streamdown`. Stage 1 targets `rAF` chunk batching and block-level render isolation.
+- **Stylesheet freeze gate**: Added a **blocking `workbenchCssLines` metric** to `clients/gui/scripts/gui-health.mjs` and `clients/gui/health-baseline.json` (baseline `5945`, direction `down`, excluded from advisory `scaleMetrics`) so `renderer/src/workbench.css` is strictly delete-only, verified by `gui-health.test.mjs`.
+
+---
+
+## 2. Four Physically Isolated Parallel Tracks
+
+| Track | Goal | Primary Directory Ownership (Conflict-Free) |
+| --- | --- | --- |
+| **Track 1: Shared Foundation & Baselines** | Host incremental streaming + shared pure-Rust `clients/client-core` + architecture dependency gates | `core/host/src/conversation_read.rs`, `clients/client-core/`, `scripts/check-architecture.py`, `schemas/architecture-manifest.json` |
+| **Track 2: Electron Core Experience** | Conversation rendering performance surgery + high-frequency path consolidation onto `@areal/ui` with micro-motion polish | `clients/gui/renderer/src/Messages.tsx`, `Composer*`, `app-shell/`, `packages/ui/`, `workbench.css` (delete-only) |
+| **Track 3: Product Subtraction & Decoupling** | Extract Bots & Trajectory audit into standalone web/entry surfaces; isolate internal `design-system` preview; split monolith files; narrow `browser_v1` interfaces | `clients/gui/renderer/src/bots/`, `trajectory/`, `design-system/`, `settings/PluginCenter*`, `TaskCenter*`, `packages/browser-automation/`, `app/src/core/preview-native/` |
+| **Track 4: NSH macOS Exploration** | Experimental `clients/nsh/` workspace (`app-shell / ui-kit / features/chat`) connected to real Host & `clients/client-core` | `clients/nsh/` (excluded from default release CI; zero edits to `clients/gui/`) |
+
+---
+
+## 3. Core Architecture Cut Planes (Established in Stage 0)
+
+### 3.1 Shared Pure-Rust Client Core (`clients/client-core`)
+
+- **Scope**: Pure Rust with zero OS/I/O dependencies (`areal-protocol`, `serde`, `serde_json`, `thiserror` only), cleanly portable to native (`nshm` / mobile NSH clients) and `wasm32`.
+- **Verified vertical slice**: Subscription connection/generation/sequence guards, incremental patch application with exact `ChangedItem` output, pagination `snapshotId`/monotonic cursor guards, and persistent submission ledger with restart-safe `UNKNOWN` read-only receipt reconciliation (zero automatic resend; draft-revision guard preventing clobber of later user edits).
+- **Alignment with external NSH mobile client modules**:
+  - `client.rs` (subscription, submit, state tracking) → converge onto `clients/client-core`;
+  - `wire.rs` (protocol framing & event routing) → align with `core/protocol` and `schemas/areal-host-protocol-v1.json`;
+  - `pairing.rs` / `cache.rs` (Noise pairing, Keychain keys, local cache) → remain in platform transport/storage adapters outside `client-core`.
+
+### 3.2 Product Subtraction Cut Planes (Stage 1)
+
+1. **Internal Design Preview (`renderer/src/design-system/`, 11.9k LOC)**: Isolate as a dev-only tool entrypoint outside main application source paths.
+2. **Bots Workspace (~17k LOC) & Trajectory Audit (~5k LOC)**: Extract out of the desktop main shell into standalone web/entry surfaces, leaving lightweight navigation links in the desktop shell while preserving Host authority and grant contracts.
+3. **Shared Editor Shell + Separated Workflows**: Share editor primitives and `SessionCapabilities` (visibility & disabled reasons only) while keeping distinct submission/recovery workflows for existing threads, new drafts, Cloud, and SideChat V1/V2.
+
+### 3.3 Embedded Browser `browser_v1` Boundary (Mode B Preparation)
+
+- **Electron track**: Keep existing `WebContentsView` embedded browser untouched for main desktop users.
+- **Interface narrowing & Mode B**: Split `packages/browser-automation/host-tool` + `app/src/core/native-browser-tools.ts` cleanly into tool control (lease, prepare/execute/cancel, callback ownership) vs. presentation/takeover. Future independent browser service and NSH desktop adopt **Mode B**: an independent controlled Chromium process with an optional lightweight live preview in the right pane and one-click takeover popping/docking the real Chrome window. Any switch requires dedicated verification of post-approval user preemption, focus loss during drag, stale callback after page generation change, and document grant revocation on close.
+
+### 3.4 NSH Experimental Workspace & Host Integration Guardrails
+
+- `clients/nsh/` connects strictly as an **ordinary Host WebSocket protocol client** and must never call `frontend.subscribe` or spoof the Electron native frontend `source` (preventing `COMMAND_CONFLICT` in `core/host/src/workbench_frontend.rs`); Electron retains the Host lifecycle pipe and native tools.
+- Toolchain isolation: the root `rust-toolchain.toml` pins `rustc 1.94.0`, while `nsh 0.7.1` (`rev: f78eace`) requires `rustc >= 1.97`; `clients/nsh/rust-toolchain.toml` (`channel = "stable"`) and an isolated `[workspace]` keep the experimental crate decoupled from the main build.
+- Added `nsh-ui-kit-isolation` and `nsh-feature-isolation` rules in `schemas/architecture-manifest.json` to block reverse imports into shell wiring, transports, Electron, or `core/host`.
+
+---
+
+## 4. Milestones & W6 Three-Vote Go/No-Go Gate
+
+- **W2 (Stage 0 complete)**: Quantified Host 4/16/64 KiB streaming baseline, 7 boundary tests passing in `clients/client-core`, blocking `workbenchCssLines` ratchet in `gui-health`, and `clients/nsh/` passing `nsh check` and `nsh test`.
+- **W4 (Stage 1 milestone)**: Host capability-negotiated incremental streaming delta (where justified by baseline), Electron core rendering surgery & high-frequency `@areal/ui` consolidation, Bots/Trajectory subtraction live, and NSH first-pass stress tests on 120Hz streaming + split resize, native Chinese IME, and dropped-response recovery.
+- **W6 (Stage 2 three independent decision votes)**:
+  1. **NSH Desktop Vote**: On real macOS hardware, 120Hz streaming/resize, native Chinese IME (zero accidental send / dropped chars), 1,500-turn history load (`clickToPaint ≤ 200 ms`), and memory peak **meaningfully outperform the upgraded Electron build** → promote NSH to macOS Canary; otherwise stay on upgraded Electron with zero main-branch churn.
+  2. **Rust Client Core Vote**: `clients/client-core` covers core observe/submit/recover paths with 100% parity → adopt in the NSH mobile client.
+  3. **Browser Mode B Vote**: Independent Chrome Sidecar + live preview/takeover passes the 4 hard browser scenarios → proceed independently of chat PoC.

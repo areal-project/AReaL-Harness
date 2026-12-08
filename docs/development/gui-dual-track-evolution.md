@@ -1,0 +1,89 @@
+**中文** | [English](gui-dual-track-evolution.en.md)
+
+# GUI 体验跃升与双轨并行演进规划（Stage 0–3）
+
+本文档固化 AReaL-Harness 桌面客户端的渐进式演进策略：以 **macOS 为第一主力**、以 **Electron 渐进体验升级** 作为 1–6 个月主力交付线，同步推进 **NSH 探索轨** 与 **跨端共享 Rust 状态机**，并通过物理目录隔离支持多 Agent 并行交付。
+
+## 1. 背景与 Stage 0 实测基线
+
+### 1.1 `clients/gui` 现有结构分布
+
+基于当前仓库源码统计，`clients/gui` 生产代码约 **24.9 万行**（不含单测），其中核心对话主链路仅占约 **18%（~4.48 万行）**，其余体量集中在：
+
+- 设计系统、基础组件与全局样式（`packages/ui`、`renderer/src/design-system` 内部预览、`workbench.css` 5,945 行等）：~3.98 万行
+- TS/CJS 侧协议客户端、契约校验与容错恢复（`desktop-contract`、`host-*`、`state/`、`resilience/`）：~3.56 万行
+- 内嵌浏览器与自动化（`app/src/core/preview-native`、`packages/browser-automation`、`packages/browser-data`）：~2.39 万行
+- 设置中心与插件市场（`renderer/src/settings/`）：~2.28 万行
+- 任务中心、Workgroup/Agent 与执行轨迹审计（`TaskCenter`、`trajectory/` 等）：~1.84 万行
+- Bots 工作台（`renderer/src/bots/`、`host-bots.ts`）：~1.41 万行
+- 自动生成代码与双语词条（`generated/`、`i18n/messages/`）：~2.59 万行
+- 开发者工作区工具与 Electron 原生外壳：~2.37 万行
+
+### 1.2 Host 流式推送实测基线（跨框架瓶颈定性）
+
+在 `core/host/src/conversation_read.rs` 中新增 `conversation_streaming_long_item_budget_and_patch_correctness`（200 步增量追加，包含代码块、Markdown 表格与数学公式，同 Thread 内保留 32 KiB 未变历史），在 Apple Silicon macOS 本机实测结果如下：
+
+| 活动正文终态 | 更新步数 | 理想纯增量字节 | 实际 `session.updated` 累计序列化字节 | 放大倍数 | 200 步总 `difference()` 耗时 | 单步 `difference()` p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 KiB | 200 | 4,000 B | 483,341 B | **120.8x** | 7.96 ms | 80 µs |
+| 16 KiB | 200 | 16,200 B | 1,798,607 B | **111.0x** | 6.14 ms | 55 µs |
+| 64 KiB | 200 | 65,400 B | 7,102,812 B | **108.6x** | 7.46 ms | 68 µs |
+
+**结论**：Rust 侧 `difference()` 计算极快（p95 55–80 µs），真正跨框架的开销来自**整项替换引发的 ~108x–121x 序列化/传输/解析放大**。Stage 1 应在 Host 协议所有者处通过能力协商引入流式文本增量更新，让 Electron 与 NSH 同时受益。
+
+### 1.3 Electron 渲染热点与冻结门禁
+
+- **渲染热点定位**：`clients/gui/renderer/src/Messages.tsx`（1,952 行）当前缺少 `React.memo` 与视口虚拟化，且整文件仅 1 处 `useMemo`，高频流式更新易触发全时间线重渲染与 `Streamdown` 重排版；Stage 1 将优先对该热点做 `rAF` 合批与块级隔离。
+- **样式冻结门禁**：已在 `clients/gui/scripts/gui-health.mjs` 与 `clients/gui/health-baseline.json` 新增**阻断级指标 `workbenchCssLines`**（基线 `5945`，方向 `down`，不纳入 advisory `scaleMetrics`），强制 `renderer/src/workbench.css` 只删不增，并配套 `gui-health.test.mjs` 单测防回归。
+
+---
+
+## 2. 四条物理隔离的并行轨与所有权边界
+
+| 并行轨 | 核心目标 | 主责目录（避免多 Agent 冲突） |
+| --- | --- | --- |
+| **轨 1：共享底座与性能基线** | Host 增量流式推送 + 纯 Rust 共享状态机 `clients/client-core` + 架构依赖门禁 | `core/host/src/conversation_read.rs`、`clients/client-core/`、`scripts/check-architecture.py`、`schemas/architecture-manifest.json` |
+| **轨 2：Electron 核心体验跃升** | 高频对话流畅度手术 + 高频路径（侧栏/主对话/Composer/工具审批卡/常用设置）收口 `@areal/ui` 与微动效 | `clients/gui/renderer/src/Messages.tsx`、`Composer*`、`app-shell/`、`packages/ui/`、`workbench.css`（只删不增） |
+| **轨 3：产品减法与巨石解耦** | 剥离 Bots / Trajectory 为独立网页/入口；移出 `design-system` 内部预览；拆分巨石单文件；收窄 `browser_v1` 接口 | `clients/gui/renderer/src/bots/`、`trajectory/`、`design-system/`、`settings/PluginCenter*`、`TaskCenter*`、`packages/browser-automation/`、`app/src/core/preview-native/` |
+| **轨 4：NSH macOS 桌面探索** | 在实验目录 `clients/nsh/` 验证 `app-shell / ui-kit / features/chat` 架构，直连真实 Host 与 `clients/client-core` | `clients/nsh/`（不进默认发布 CI 阻断，不碰 `clients/gui/`） |
+
+---
+
+## 3. 关键架构切面（Stage 0 固化）
+
+### 3.1 共享 Rust 客户端内核 `clients/client-core`
+
+- **设计定位**：纯 Rust、零 OS/I/O 依赖（仅依赖 `areal-protocol`、`serde`、`serde_json`、`thiserror`），天然可编译为原生库（供 NSH `nshm` 与移动 NSH 客户端复用）与 `wasm32`。
+- **首条已验证闭环**：订阅连接/代际/序号校验、增量补丁合并与变化 Item 列表、分页 `snapshotId`/游标单调前进守卫、提交账本持久化及重启后 `UNKNOWN` 只读回执核查（严禁自动重发，草稿修订号不匹配时禁止误清用户新编辑）。
+- **与独立移动 NSH 客户端的对齐映射**：
+  - `client.rs`（订阅、发送与状态管理）→ 逐步下沉为 `clients/client-core` 统一状态机；
+  - `wire.rs`（协议编解码与通知路由）→ 对齐本仓 `core/protocol` 与 `schemas/areal-host-protocol-v1.json`；
+  - `pairing.rs` / `cache.rs`（Noise 配对、Keychain 私钥与本地缓存）→ 留在各端平台传输/存储适配器，不进入纯内核。
+
+### 3.2 产品减法切面（Stage 1 执行）
+
+1. **内部设计规范预览站（`renderer/src/design-system/`，1.19 万行）**：独立为 dev-only 工具入口，物理移出主应用源码与默认打包视角。
+2. **Bots 工作台（`renderer/src/bots/` + `host-bots.ts` + `bots-workspace.css`，~1.7 万行）与 Trajectory 审计台（`renderer/src/trajectory/` + `ModelTrajectoryPane.tsx`，~0.5 万行）**：剥离出桌面主壳，改为独立网页/独立入口，桌面主壳仅保留受控跳转；权威状态与 Host 授权契约保持不变。
+3. **单一编辑外壳 + 分离 Workflow**：保留共享编辑输入原语与 `SessionCapabilities`（只管展示与禁用原因），把现有 Thread、新建草稿、Cloud、SideChat V1/V2 的不同提交与恢复状态机拆为独立 Workflow。
+
+### 3.3 内置浏览器 `browser_v1` 边界（形态 B 预备）
+
+- **Electron 主力线**：继续保留现有 `WebContentsView` 真内嵌体验，不中断主力用户工作流。
+- **接口收窄与形态 B 演进**：以 `packages/browser-automation/host-tool` 与 `app/src/core/native-browser-tools.ts` 为界，拆清「工具控制层（租约、prepare/execute/cancel、回调归属）」与「呈现/人工接管层」。未来面向独立浏览器服务与 NSH 桌面端采用**形态 B**：底层运行独立受控 Chromium，右栏按需展示轻量实时画面预览，用户点接管时切出或吸边停靠真实 Chrome 窗口。任何浏览器形态切换均须单独验收「批准后用户抢占、拖动中失焦、页面换代旧回调、关闭后文档授权撤销」四项硬场景。
+
+### 3.4 NSH 实验目录与 Host 接入红线
+
+- `clients/nsh/` 作为普通 Host WebSocket 协议客户端接入，**禁止调用 `frontend.subscribe` 或伪造 Electron 原生前端 `source`**（避免触发 `core/host/src/workbench_frontend.rs` 的 `COMMAND_CONFLICT` 冲突），生命周期管道与原生工具继续由原 Electron 独占。
+- 工具链隔离：主仓 `rust-toolchain.toml` 锁定 `rustc 1.94.0`，而 `nsh 0.7.1`（`rev: f78eace`）依赖 `rustc >= 1.97`；已通过 `clients/nsh/rust-toolchain.toml`（`channel = "stable"`）与独立 `[workspace]` 隔离，不影响主仓构建。
+- 已在 `schemas/architecture-manifest.json` 注册 `nsh-ui-kit-isolation` 与 `nsh-feature-isolation` 两条规则，阻断 `ui-kit` / `features/*` 反向依赖壳层、传输层、Electron 或 `core/host`。
+
+---
+
+## 4. 里程碑与 W6 三票 Go/No-Go 闸门
+
+- **W2（Stage 0 完成）**：完成 Host 4/16/64 KiB 流式基线量化、`clients/client-core` 7 组边界场景单测全绿、`workbenchCssLines` 阻断门禁落地、`clients/nsh/` 通过 `nsh check` 与 `nsh test`。
+- **W4（Stage 1 里程碑）**：Host 能力协商式流式增量更新上线（若复测需要）、Electron 落地核心对话渲染手术与高频路径 `@areal/ui` 收口、Bots/Trajectory 产品减法上线、NSH 完成 120Hz 流式+分屏拖拽、系统中文 IME、丢响应恢复三项硬场景首轮压测。
+- **W6（Stage 2 三票正式拍板）**：
+  1. **NSH 桌面票**：在 macOS 真机上，120Hz 流式/缩放、中文 IME（零误发/零丢字）、1,500 Turn 历史读取（`clickToPaint ≤ 200 ms`）与内存峰值**明显胜过优化后的 Electron** → 放行 NSH macOS Canary；否则继续以优化后的 Electron 为桌面主力，零主干污染。
+  2. **Rust 共享内核票**：`clients/client-core` 覆盖全部核心会话/恢复路径且 native/WASM（若启用）一致性 100% 达标 → 启动独立移动 NSH 客户端回接共用。
+  3. **浏览器形态 B 票**：独立 Chrome Sidecar + 右栏实时预览/接管原型通过 4 条硬场景验收 → 启动正式切换，不与聊天 PoC 捆绑。

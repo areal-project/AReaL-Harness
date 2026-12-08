@@ -206,6 +206,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "areal-client-core"
+version = "0.1.27"
+dependencies = [
+ "areal-protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "areal-config"
 version = "0.1.27"
 dependencies = [

@@ -1,0 +1,11 @@
+{
+  "name": "AReaL Harness NSH (Experimental)",
+  "id": "org.areal.harness.nsh",
+  "version": "0.1.0",
+  "build": 1,
+  "dependencies": {
+    "areal-nsh-native": {
+      "path": "ext/areal-nsh-native"
+    }
+  }
+}

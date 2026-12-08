@@ -73,6 +73,21 @@ class PreReviewRoutingTests(unittest.TestCase):
             ["rustfmt", "--edition", "2024", "--check", "core/host/src/service_run.rs"],
         )
 
+    def test_standalone_workspace_crates_are_excluded_from_root_clippy(self):
+        self.assertIsNone(
+            pre_review.crate_name_for_path(ROOT, "clients/nsh/ext/areal-nsh-native/src/lib.rs")
+        )
+        steps = pre_review.build_steps(
+            ROOT,
+            [
+                "clients/client-core/src/lib.rs",
+                "clients/nsh/ext/areal-nsh-native/src/lib.rs",
+            ],
+        )
+        clippy = next(step for step in steps if step["id"] == "rust-clippy")
+        self.assertIn("areal-client-core", clippy["cmd"])
+        self.assertNotIn("areal-nsh-native", clippy["cmd"])
+
 
 if __name__ == "__main__":
     unittest.main()

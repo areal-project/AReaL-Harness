@@ -125,6 +125,7 @@ export async function collectHealth({
   );
   const renderer = files.filter((file) => file.path.startsWith("renderer/src/"));
   const app = renderer.find((file) => file.path === "renderer/src/App.tsx");
+  const workbenchCss = renderer.find((file) => file.path === "renderer/src/workbench.css");
   const allScripts = (await readdir(resolve(root, "scripts"), { recursive: true })).filter((file) =>
     sourceExtension.test(file),
   );
@@ -272,6 +273,12 @@ export async function collectHealth({
       "down",
       "renderer/src",
       "Physical CSS lines excluding design previews",
+    ),
+    workbenchCssLines: row(
+      workbenchCss ? workbenchCss.lines : 0,
+      "down",
+      "renderer/src/workbench.css",
+      "Frozen legacy global stylesheet physical lines; delete-only blocking ratchet",
     ),
     nonLayoutCssFiles: row(
       renderer.filter((file) => file.path.endsWith(".css") && !file.path.endsWith(".layout.css"))
@@ -606,6 +613,14 @@ async function main() {
         baseline: measuredBase.metrics.productionCjsFiles.value,
         direction: "down",
         reason: "production CommonJS count grew against base",
+      });
+    if (report.metrics.workbenchCssLines.value > measuredBase.metrics.workbenchCssLines.value)
+      failures.push({
+        metric: "workbenchCssLines",
+        current: report.metrics.workbenchCssLines.value,
+        baseline: measuredBase.metrics.workbenchCssLines.value,
+        direction: "down",
+        reason: "frozen workbench.css grew against base",
       });
     for (const name of ["mainSourceLines", "mainBusinessLines"]) {
       const measured = measuredBase.metrics[name].value;

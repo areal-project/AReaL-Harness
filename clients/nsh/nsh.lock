@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "areal-nsh-native",
+      "version": "0.1.0",
+      "path": "ext/areal-nsh-native",
+      "module": "areal-nsh-native"
+    }
+  ]
+}

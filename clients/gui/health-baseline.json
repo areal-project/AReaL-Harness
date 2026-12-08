@@ -71,6 +71,11 @@
     "direction": "down",
     "owner": "renderer/src"
   },
+  "workbenchCssLines": {
+    "value": 5945,
+    "direction": "down",
+    "owner": "renderer/src/workbench.css"
+  },
   "nonLayoutCssFiles": {
     "value": 25,
     "direction": "down",
