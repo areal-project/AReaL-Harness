@@ -1,0 +1,71 @@
+core/host/src/migration.rs
+  s_876ecc3193cd5b::t_cddf5bc9ee7c64 227-228,251-252,265-266,283-284
+  s_876ecc3193cd5b::t_d6f7094ba5cc6c 215-224,226,250,264,419-453,455-458,470,2035-2040,2111
+  s_876ecc3193cd5b::t_f5b20eaea7f082 418
+core/host/src/workbench_route_tests.rs
+  s_876ecc3193cd5b::t_cddf5bc9ee7c64 4638-4670,4672
+  s_876ecc3193cd5b::t_2e8275f5bdfc0a 4626-4637,4671,4673
+core/host/src/shell.rs
+  s_876ecc3193cd5b::t_d6f7094ba5cc6c 18
+core/host/src/conversation_media.rs
+  s_876ecc3193cd5b::t_ab9328c0274426 194-196,245-257,338,401-406,726-731,1174-1175,1187
+  s_876ecc3193cd5b::t_c6051983bbc5fe 1176-1186
+core/host/src/gateway/interaction_tests.rs
+  s_876ecc3193cd5b::t_cddf5bc9ee7c64 4046-4070
+core/host/src/subscription/api.rs
+  s_876ecc3193cd5b::t_cddf5bc9ee7c64 39-40
+  s_876ecc3193cd5b::t_c348cf8126ef59 21-32
+core/config/src/models.rs
+  s_876ecc3193cd5b::t_d6f7094ba5cc6c 450-453
+core/host/src/subscription/mod.rs
+  s_876ecc3193cd5b::t_cddf5bc9ee7c64 103-104,138-140
+  s_876ecc3193cd5b::t_9cc30620df9778 102
+core/host/src/file_inputs.rs
+  s_876ecc3193cd5b::t_d6f7094ba5cc6c 1-60
+core/host/src/conversation_read.rs
+  s_876ecc3193cd5b::t_ab9328c0274426 176,514-515,683-684,874-875,945-985,999,1009,1092-1095,1097-1114,1128-1163,1195-1201,1204
+  s_876ecc3193cd5b::t_a99a57d177b9ef 173,1242-1250,1370,1399-1404,1422-1436,1456-1459
+core/host/src/shell_subscription.rs
+  s_876ecc3193cd5b::t_e1594addc5dac9 112,147-150,153,158,198,213-214
+core/host/src/subscription/host.rs
+  s_876ecc3193cd5b::t_cddf5bc9ee7c64 666,675,1213,1226,1858-1894
+  s_876ecc3193cd5b::t_9b6dce5c35bc15 21-30,34-35,654-656,658-665,667-674,676-683,1189-1212,1214-1225,1227,1284-1287,1323-1326,1895-1896
+core/host/src/provider_catalog.rs
+  s_876ecc3193cd5b::t_d6f7094ba5cc6c 16,26-31,411-453,461-468
+core/host/src/journal.rs
+  s_876ecc3193cd5b::t_4f4f66e9966f2c 454-457
+core/host/src/lib.rs
+  s_876ecc3193cd5b::t_caa8e893bc145b 16
+core/host/src/schedule_connection_tests.rs
+  s_876ecc3193cd5b::t_478a9cf08cabd5 1615-1680
+core/host/src/subscription/transport.rs
+  s_d108d5d9cf1e45::t_2bb3ce9b09ec49 170
+core/host/src/vault.rs
+  s_876ecc3193cd5b::t_e38004f9647585 805-807
+core/host/src/workbench_utility.rs
+  s_876ecc3193cd5b::t_f13f8cd51cf616 47-49,51-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "62ea9a09387974673e314d6fabb0b1df194e8238",
+  "prompts": {},
+  "sessions": {
+    "s_876ecc3193cd5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a254ae-a62a-7590-9a49-a6dfa670750e",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_d108d5d9cf1e45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2545e-646d-7700-bc7d-3569277bfc1a",
+        "model": "areal_3d_self_improve"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

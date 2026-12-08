@@ -1,0 +1,118 @@
+core/engine/src/tools/skill.rs
+  s_a6225d3683c2ae::t_93e7c8493f84cd 72-74,76,81
+  s_a6225d3683c2ae::t_79c5d466d933b4 75
+core/engine/src/context.rs
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 794-795,797
+  s_a6225d3683c2ae::t_f7b8af8e29ebc0 715,734-736,738-739,793
+  s_a6225d3683c2ae::t_eebbc02c363fd5 737
+core/engine/src/tools/extensions.rs
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 762-768,776
+  s_a6225d3683c2ae::t_f7b8af8e29ebc0 255-258,775
+  s_a6225d3683c2ae::t_2671717f159896 259-260
+core/engine/src/desktop/state.rs
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 1264-1266
+docs/guides/tools.md
+  s_a6225d3683c2ae::t_d6882fe5207b0d 11,35-36,39
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 19
+runtime/exec-native/src/reaper_helper.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 98,118-123,175-176
+core/engine/src/tools/registry.rs
+  s_a6225d3683c2ae::t_93e7c8493f84cd 229-243,433-434,438
+  s_a6225d3683c2ae::t_f7b8af8e29ebc0 587,597-612,739,755,774,815,898-901
+core/engine/src/tools/tests/native_permissions.rs
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 579-582
+  s_a6225d3683c2ae::t_50a36f57c97127 207,210,213,215,299,303,306,308,565-571,573-578,583-643
+  s_a6225d3683c2ae::t_73ecbd28c2ceb7 208-209,211-212,214,300-302,304-305,307,572
+core/engine/src/tools.rs
+  s_a6225d3683c2ae::t_f7b8af8e29ebc0 13-18,2379
+  s_a6225d3683c2ae::t_93e7c8493f84cd 11-12,19,638,1743,1746,1859-1860,1877,1880
+  s_a6225d3683c2ae::t_802f1dee84e409 2374-2378
+runtime/exec-native/src/tests/macos_reaping.rs
+  s_a6225d3683c2ae::t_6361f492e009a8 210-218,220-245
+  s_a6225d3683c2ae::t_a76c5c872e2c76 219
+docs/guides/tools.en.md
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 19
+  s_a6225d3683c2ae::t_d6882fe5207b0d 11,35-36,45
+scripts/tests/test_navigation.py
+  s_a6225d3683c2ae::t_f0c22fdd1ca261 75-96
+  s_a6225d3683c2ae::t_93e7c8493f84cd 35
+core/engine/src/tools/results.rs
+  s_a6225d3683c2ae::t_93e7c8493f84cd 254,258,314,525
+  s_a6225d3683c2ae::t_6361f492e009a8 1875-1889
+  s_a6225d3683c2ae::t_174af0644cc389 1874
+runtime/supervisor/tests/lifecycle.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 62,121,2133
+  s_a6225d3683c2ae::t_aa6ef8277dd708 2123,2158-2160
+runtime/protocol/src/lib.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 280-282
+runtime/daemon/src/components/tests.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 55
+core/engine/src/tools/navigation.py
+  s_a6225d3683c2ae::t_f7b8af8e29ebc0 10
+  s_a6225d3683c2ae::t_93e7c8493f84cd 50
+  s_a6225d3683c2ae::t_50a36f57c97127 86-88
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 73,90,110
+  s_a6225d3683c2ae::t_62ad537ab250b2 74,85,89
+runtime/exec-native/src/linux_reaper.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 32,262,267,273,287
+runtime/sdk-typescript/src/types.ts
+  s_a6225d3683c2ae::t_2661c54defdf67 66
+core/engine/src/tools/edit_files.rs
+  s_a6225d3683c2ae::t_93e7c8493f84cd 7-9
+  s_a6225d3683c2ae::t_72cf4159aea178 192-220
+core/engine/src/tools/tests.rs
+  s_a6225d3683c2ae::t_f7b8af8e29ebc0 157,266,1209,1567-1570,2368,2628
+  s_a6225d3683c2ae::t_93e7c8493f84cd 323,326
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 2629,2896-2943
+  s_a6225d3683c2ae::t_18247cd4b61be2 2944-3018
+docs/api/runtime.md
+  s_a6225d3683c2ae::t_d6882fe5207b0d 140-141
+core/engine/src/permissions.rs
+  s_a6225d3683c2ae::t_f7b8af8e29ebc0 12,14,16-17,19,21-24
+  s_a6225d3683c2ae::t_7d2b62a3c56663 13,15,18,20
+core/engine/src/tools/navigation.rs
+  s_a6225d3683c2ae::t_f7b8af8e29ebc0 9,131-133
+  s_a6225d3683c2ae::t_b0e635ac3d75e3 10,14-16,109
+runtime/exec-native/src/tests/linux_reaping.rs
+  s_a6225d3683c2ae::t_d6882fe5207b0d 485-499
+  s_a6225d3683c2ae::t_2661c54defdf67 28
+runtime/supervisor/src/backend.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 48
+runtime/exec-native/src/macos_children.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 124-125,130-133,140,143-144,149,151
+docs/api/runtime.en.md
+  s_a6225d3683c2ae::t_d6882fe5207b0d 140-141
+runtime/supervisor/src/lib.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 893,1080,1084
+runtime/exec-native/src/lib.rs
+  s_a6225d3683c2ae::t_2661c54defdf67 653,655,657-658,665,744,767,783,807-809,811,816-823,839
+  s_a6225d3683c2ae::t_2a9de4897b5c39 812-813
+schemas/areal-core-v1.json
+  s_a6225d3683c2ae::t_920b21dd2ffd00 71588-71591,71962-71965
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6d21ced12f96c78ae7cfe157122677c1a446332e",
+  "prompts": {},
+  "sessions": {
+    "s_a6225d3683c2ae": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a254ae-6f08-7e81-8f4b-df6b6ae325dc",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2661c54defdf67": 1,
+    "t_50a36f57c97127": 1,
+    "t_6361f492e009a8": 1,
+    "t_93e7c8493f84cd": 1,
+    "t_b0e635ac3d75e3": 1,
+    "t_d6882fe5207b0d": 1,
+    "t_f0c22fdd1ca261": 1,
+    "t_f7b8af8e29ebc0": 1
+  }
+}
