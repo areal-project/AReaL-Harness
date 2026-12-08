@@ -13,7 +13,7 @@ export function useOlderHistory(
   history: ReturnType<typeof useConversationHistory>,
   position: ReadingPosition,
 ) {
-  const { activeOwner, container, reading, readHere, updateReading } = position;
+  const { activeOwner, container, reading, clearDisclosure, readHere, updateReading } = position;
   const olderSentinel = useRef<HTMLDivElement>(null);
   const autoOlderIntent = useRef(false);
   const autoGapIntent = useRef(false);
@@ -220,6 +220,7 @@ export function useOlderHistory(
       : () => {
           const element = container.current;
           if (element && scrollbarReading.current !== undefined) {
+            if (element.scrollTop !== scrollbarReading.current) clearDisclosure();
             if (element.scrollTop < scrollbarReading.current) requestOlderFromInput();
             else if (element.scrollTop > scrollbarReading.current) requestGapFromDownwardInput();
             scrollbarReading.current = element.scrollTop;
@@ -276,6 +277,7 @@ export function useOlderHistory(
           const touch = event.touches[0];
           if (!gesture || !touch) return;
           const delta = touch.clientY - gesture.y;
+          if (delta !== 0) clearDisclosure();
           if (delta < 0) requestGapFromDownwardInput();
           if (delta > 0 && !gesture.requested) {
             gesture.requested = true;

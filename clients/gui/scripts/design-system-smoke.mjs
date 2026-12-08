@@ -787,9 +787,7 @@ try {
       await toggleHere(rawCommand, "Enter", "native raw record keyboard collapse");
       await toggleHere(rawCommand, "Space", "native raw record keyboard expansion");
       await toggleHere(rawCommand, undefined, "native raw record mouse collapse");
-      const reasoningToggle = reading.getByRole("button", { name: "思考过程", exact: true });
-      await toggleHere(reasoningToggle, "Enter", "reasoning keyboard expansion");
-      await toggleHere(reasoningToggle, undefined, "reasoning mouse collapse");
+      assert.equal(await reading.getByTestId("reasoning-group").count(), 0);
       const processToggle = reading.locator('[data-testid="turn-elapsed"] button').first();
       await toggleHere(processToggle, "Enter", "turn progress keyboard collapse");
       await toggleHere(processToggle, undefined, "turn progress mouse expansion");

@@ -102,6 +102,50 @@ describe("TurnActivity", () => {
     expect(markup).toContain("chat.timeline.compaction.running");
     expect(markup).not.toContain("Planning next step");
   });
+
+  it("shows public reasoning summary when present and falls back to generic thinking instead of raw content", () => {
+    const withSummary = renderToStaticMarkup(
+      createElement(TurnActivity, {
+        turn: {
+          id: "turn-summary",
+          status: "inProgress",
+          items: [
+            {
+              id: "r1",
+              type: "reasoning",
+              summary: ["Checking layout constraints"],
+              content: ["Now I get it: raw internal monologue"],
+            },
+          ],
+        },
+        project,
+        threadId: "thread",
+      }),
+    );
+    expect(withSummary).toContain("Checking layout constraints");
+    expect(withSummary).not.toContain("Now I get it");
+
+    const rawOnly = renderToStaticMarkup(
+      createElement(TurnActivity, {
+        turn: {
+          id: "turn-raw",
+          status: "inProgress",
+          items: [
+            {
+              id: "r2",
+              type: "reasoning",
+              summary: [],
+              content: ["Now I get it: raw internal monologue"],
+            },
+          ],
+        },
+        project,
+        threadId: "thread",
+      }),
+    );
+    expect(rawOnly).toContain("chat.activity.thinking");
+    expect(rawOnly).not.toContain("Now I get it");
+  });
 });
 
 describe("TurnActivity attention states", () => {

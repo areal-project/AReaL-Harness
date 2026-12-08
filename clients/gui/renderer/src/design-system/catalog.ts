@@ -419,8 +419,8 @@ export const baseCandidate = {
     {
       id: "ActivityRow",
       contract: "packages/ui/src/conversation/activity-row/activity-row.md",
-      consumers: ["renderer/src/ToolEvent.tsx", "renderer/src/ReasoningGroup.tsx"],
-      variants: ["default", "image", "file", "reasoning"],
+      consumers: ["renderer/src/ToolEvent.tsx"],
+      variants: ["default", "image", "file"],
       states: ["running", "completed", "failed"],
       evidence: ["E-CONVERSATION"],
       exports: [

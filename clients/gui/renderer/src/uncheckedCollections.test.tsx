@@ -82,10 +82,10 @@ describe("opaque tool extensions accepted by the history boundary", () => {
       hasUnknownToolOutcome(tool({ execution: { hooks: [null, { outcome: "unknown" }] } })),
     ).toBe(true);
   });
-  it("filters non-text reasoning entries before building the timeline", () => {
+  it("omits reasoning entries with non-text fields from the timeline without throwing", () => {
     expect(
       timelineItems([{ id: "r", type: "reasoning", summary: [null, 42, "valid reasoning"] }]),
-    ).toHaveLength(1);
+    ).toEqual([]);
   });
   it("does not synthesize question answers from malformed questions", () => {
     expect(

@@ -167,8 +167,7 @@ export function activityStageIcon(stage: string | null): string {
 
 /**
  * 两段可见文字之间的工具调用合成一组（CONV-ACTIVITY-01），不论读、改还是运行命令。
- * 工具序列中间夹杂的思考组留在同一活动组内保持原顺序（避免推理模型每步一思考打碎分组），
- * 组前/组后的独立思考组以及子代理创建与完成等行仍各自成段并打断分组。
+ * 思考过程不进入主对话时间线，完整思维链统一由调用轨迹承载；子代理创建与完成等行仍各自成段并打断分组。
  */
 export function activityRuns(
   rows: Data[],
@@ -176,24 +175,11 @@ export function activityRuns(
 ): { id: string; key: string | null; items: Data[] }[] {
   const runs: { id: string; key: string | null; items: Data[] }[] = [];
   let boundary = "start";
-  let pendingReasoning: Data[] = [];
-  const flushPendingReasoning = () => {
-    for (const entry of pendingReasoning) {
-      runs.push({ id: entry.id, key: null, items: [entry] });
-      if (entry.type !== "historyPageGap") boundary = entry.id;
-    }
-    pendingReasoning = [];
-  };
   for (const item of rows) {
     const last = runs.at(-1);
     if (item.type === "historyPageGap" && item.topologyKnown) {
-      if (pendingReasoning.length) pendingReasoning.push(item);
-      else if (last) last.items.push(item);
+      if (last) last.items.push(item);
       else runs.push({ id: item.id, key: null, items: [item] });
-      continue;
-    }
-    if (item.type === "reasoningGroup" && last?.key != null) {
-      pendingReasoning.push(item);
       continue;
     }
     const key =
@@ -201,18 +187,12 @@ export function activityRuns(
         ? "工具"
         : null;
     if (key !== null && last?.key === key) {
-      if (pendingReasoning.length) {
-        last.items.push(...pendingReasoning);
-        pendingReasoning = [];
-      }
       last.items.push(item);
     } else {
-      flushPendingReasoning();
       runs.push({ id: key === null ? item.id : `tools:${boundary}`, key, items: [item] });
       if (key === null) boundary = item.id;
     }
   }
-  flushPendingReasoning();
   return runs;
 }
 
@@ -228,11 +208,9 @@ const STAGE_RUN_KEY: Record<
   等待任务: "chat.activity.run.wait",
 };
 
-/** 组内出现的阶段，按标题顺序排列；同一顺位按首次出现。仅统计工具项，跳过夹在其中的思考组与分页占位。 */
+/** 组内出现的阶段，按标题顺序排列；同一顺位按首次出现。仅统计工具项，跳过分页占位。 */
 export function activityRunStages(run: { items: Data[] }): string[] {
-  const tools = run.items.filter(
-    (item) => item.type !== "reasoningGroup" && item.type !== "historyPageGap",
-  );
+  const tools = run.items.filter((item) => item.type !== "historyPageGap");
   const stages = [...new Set(tools.map(activityStage))];
   return stages.sort((a, b) => stageRank(a) - stageRank(b));
 }
@@ -243,9 +221,7 @@ export function activityRunHeading(
   t: Translate,
 ): { label: string } {
   if (run.key === null) return { label: t("chat.activity.run.generic", { tense: "done" }) };
-  const tools = run.items.filter(
-    (item) => item.type !== "reasoningGroup" && item.type !== "historyPageGap",
-  );
+  const tools = run.items.filter((item) => item.type !== "historyPageGap");
   const views = tools.map((item) => ({ item, view: toolPresentation(item) }));
   // 等待审批、用户拒绝或参数/权限拦截均未进入实际执行，不纳入过去式阶段短语，避免误报“已修改文件”或“已运行命令”。
   const executedViews = views.filter(
@@ -385,74 +361,6 @@ function missingFileProbe(item: Data, turnStatus?: string): boolean {
   } catch {
     return false;
   }
-}
-
-const REASONING_PREVIEW_MAX_SCAN = 320;
-const REASONING_PREVIEW_MAX_CHARS = 240;
-
-/** 从思考项提取单行可读预览：优先使用公开摘要，缺失时回退到首条非空思考正文。 */
-export function reasoningPreview(items: Data[]): string | undefined {
-  const cleanFirstLine = (text: string): string | undefined => {
-    let cursor = 0;
-    const len = text.length;
-    while (cursor < len) {
-      const nl = text.indexOf("\n", cursor);
-      const lineEnd = nl === -1 ? len : nl;
-      // 单行省略预览只需前数百字符；避免无换行长推理每帧整段做正则清洗和写入隐藏裁剪 DOM。
-      const cappedEnd = Math.min(lineEnd, cursor + REASONING_PREVIEW_MAX_SCAN);
-      const rawLine =
-        cappedEnd > cursor && text.charCodeAt(cappedEnd - 1) === 13
-          ? text.slice(cursor, cappedEnd - 1)
-          : text.slice(cursor, cappedEnd);
-      const cleaned = rawLine
-        .trim()
-        .replace(/^([#>*+-]|\d+\.)\s+/, "")
-        .replace(/\*\*(.+?)\*\*/g, "$1")
-        .replace(/`([^`]+)`/g, "$1")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (cleaned) {
-        return cleaned.length > REASONING_PREVIEW_MAX_CHARS
-          ? cleaned.slice(0, REASONING_PREVIEW_MAX_CHARS)
-          : cleaned;
-      }
-      if (nl === -1) break;
-      cursor = nl + 1;
-    }
-    return undefined;
-  };
-  for (const item of items) {
-    if (item.type !== "reasoning") continue;
-    for (const part of stringItems(item.summary)) {
-      const line = cleanFirstLine(part);
-      if (line) return line;
-    }
-  }
-  for (const item of items) {
-    if (item.type !== "reasoning") continue;
-    for (const part of stringItems(item.content)) {
-      const line = cleanFirstLine(part);
-      if (line) return line;
-    }
-  }
-  return undefined;
-}
-
-/** 回合中断/停止后尾部残留的极短思考残片（如单字 "The"）不应单独占一整行；分页占位永远保留。 */
-export function isTruncatedReasoningFragment(items: Data[]): boolean {
-  if (!items.length) return true;
-  if (items.some((item) => item.type === "historyPageGap" || item.historyOmitted)) return false;
-  const text = items
-    .filter((item) => item.type === "reasoning")
-    .flatMap((item) => [...stringItems(item.summary), ...stringItems(item.content)])
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!text) return true;
-  if (/[\u3400-\u9fff]/.test(text) && text.length >= 2) return false;
-  return text.length <= 4 && !/\s/.test(text) && !/[.!?。！？：:]/.test(text);
 }
 
 function splitShellTopLevel(line: string): string[] {
@@ -876,34 +784,17 @@ function computeToolPresentation(item: Data) {
   };
 }
 
-/** Keep event order; only adjacent public reasoning shares a disclosure. */
+/** 过滤出主对话时间线可见的执行项：思考过程不内联展示，完整思维链统一由调用轨迹承载。 */
 export function timelineItems(items: Data[]): Data[] {
   const result: Data[] = [];
-  let reasoningGroup: Data | undefined;
   for (const item of items) {
-    if (item.type === "historyPageGap" && item.topologyKnown && reasoningGroup) {
-      reasoningGroup.items.push(item);
+    if (
+      item.type === "modelContext" ||
+      item.type === "reasoning" ||
+      (item.type === "agentMessage" && !item.text?.trim())
+    )
       continue;
-    }
-    if (item.type === "modelContext" || (item.type === "agentMessage" && !item.text?.trim()))
-      continue;
-    if (item.type === "reasoning") {
-      if (
-        !item.historyOmitted &&
-        ![...stringItems(item.summary), ...stringItems(item.content)].some((text: string) =>
-          text.trim(),
-        )
-      )
-        continue;
-      if (!reasoningGroup) {
-        reasoningGroup = { id: `reasoning:${item.id}`, type: "reasoningGroup", items: [] };
-        result.push(reasoningGroup);
-      }
-      reasoningGroup.items.push(item);
-    } else {
-      reasoningGroup = undefined;
-      result.push(item);
-    }
+    result.push(item);
   }
   return result;
 }
@@ -1525,11 +1416,7 @@ export function hasVisibleProgressEntries(entries: readonly { item: Data }[]): b
     if (item.historyOmitted) return false;
     if (item.type === "historyPageGap" || item.type === "timelineNotice") return true;
     if (item.type === "executionGroup") {
-      return timelineItems(recordItems(item.items)).some((row) =>
-        row.type === "reasoningGroup"
-          ? recordItems(row.items).some((entry) => !entry.historyOmitted)
-          : !row.historyOmitted,
-      );
+      return timelineItems(recordItems(item.items)).some((row) => !row.historyOmitted);
     }
     return true;
   });

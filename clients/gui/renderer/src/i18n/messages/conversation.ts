@@ -47,11 +47,6 @@ export const conversationMessages = {
   },
   "chat.activity.failedExit": { "zh-CN": "失败 · exit {code}", en: "Failed · exit {code}" },
   "chat.activity.part.separator": { "zh-CN": "，", en: ", " },
-  "chat.activity.reasoning": { "zh-CN": "思考过程", en: "Thinking" },
-  "chat.activity.reasoningSteps": {
-    "zh-CN": "查看本次推理过程（{count} 步）",
-    en: "{count, plural, one {View reasoning (# step)} other {View reasoning (# steps)}}",
-  },
   "chat.progress.working": { "zh-CN": "已工作 {duration}", en: "Working for {duration}" },
   "chat.progress.worked": { "zh-CN": "工作了 {duration}", en: "Worked for {duration}" },
   "chat.progress.awaiting": { "zh-CN": "等待你批准", en: "Waiting for your approval" },

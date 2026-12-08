@@ -17,9 +17,7 @@ import {
   splitInlineThinking,
   splitTurnTrailingNotices,
   activityRuns,
-  isTruncatedReasoningFragment,
   normalizeCommandPreview,
-  reasoningPreview,
   timelineItems,
   statusTarget,
   toolPresentation,
@@ -173,16 +171,15 @@ describe("history group identity", () => {
       "b",
     ]);
   });
-  it("keeps a reasoning disclosure and ordered reload slot across a known page gap", () => {
+  it("omits reasoning items while keeping history page gap sentinels in timelineItems", () => {
     const first = { id: "r1", type: "reasoning", summary: ["first"] };
     const last = { id: "r2", type: "reasoning", summary: ["last"] };
-    const before = timelineItems([first, last]);
+    expect(timelineItems([first, last])).toEqual([]);
     const gap = { id: "gap", type: "historyPageGap", topologyKnown: true };
-    const missing = timelineItems([first, gap, last]);
-    expect(missing).toHaveLength(1);
-    expect(missing[0].id).toBe(before[0].id);
-    expect(missing[0].items.map((item: Data) => item.id)).toEqual(["r1", "gap", "r2"]);
-    expect(timelineItems([first, { ...gap, topologyKnown: false }, last])).toHaveLength(3);
+    expect(timelineItems([first, gap, last]).map((item: Data) => item.id)).toEqual(["gap"]);
+    expect(
+      timelineItems([first, { ...gap, topologyKnown: false }, last]).map((item: Data) => item.id),
+    ).toEqual(["gap"]);
   });
   const commentary = (id: string) => ({ id, type: "agentMessage", phase: "commentary", text: id });
   it("missing page slots do not split an established progress group", () => {
@@ -303,36 +300,22 @@ describe("activityRuns groups", () => {
     ];
     expect(shape(activityRuns(rows))).toEqual([["工具", ["r1", "s1", "c1", "e1", "x1"]]]);
   });
-  it("keeps interleaved reasoning inside a tool burst while splitting at trailing reasoning and breaker rows", () => {
+  it("omits reasoning items from timelineItems so tools stay grouped while breaker rows split groups", () => {
     const spawn = tool("a1", "agent_spawn");
-    const rows = [
-      { id: "g0", type: "reasoningGroup", items: [] },
+    const rows = timelineItems([
+      { id: "r0", type: "reasoning", summary: ["lead"] },
       read("r1"),
-      { id: "g1", type: "reasoningGroup", items: [] },
+      { id: "r-mid", type: "reasoning", content: ["mid"] },
       read("r2"),
-      { id: "g2", type: "reasoningGroup", items: [] },
+      { id: "r-end", type: "reasoning", content: ["end"] },
       spawn,
       read("r3"),
-    ];
+    ]);
     expect(shape(activityRuns(rows, (item) => item === spawn))).toEqual([
-      [null, ["g0"]],
-      ["工具", ["r1", "g1", "r2"]],
-      [null, ["g2"]],
+      ["工具", ["r1", "r2"]],
       [null, ["a1"]],
       ["工具", ["r3"]],
     ]);
-  });
-  it("extracts a single-line reasoning preview from summary or content fallback", () => {
-    expect(
-      reasoningPreview([
-        { id: "r1", type: "reasoning", summary: [], content: ["\n**先检查目录结构**\n再读取配置"] },
-      ]),
-    ).toBe("先检查目录结构");
-    expect(
-      reasoningPreview([
-        { id: "r2", type: "reasoning", summary: ["读取技能说明"], content: ["详细正文"] },
-      ]),
-    ).toBe("读取技能说明");
   });
   it("distinguishes confirmed workspace exhaustion from a narrower limit or an unknown outcome", () => {
     const failed = (reason: string, rootExhausted: boolean, outcome = "failed") =>
@@ -1070,29 +1053,6 @@ describe("normalizeCommandPreview and reasoning fragment filtering", () => {
     expect(svcView.displayDetail).toBe("python3.13 bin/reader.py dev");
     expect(svcView.detail).toBe(raw);
   });
-
-  it("flags single-word interrupted fragments without hiding real reasoning or page gaps", () => {
-    expect(isTruncatedReasoningFragment([{ id: "r1", type: "reasoning", content: ["The"] }])).toBe(
-      true,
-    );
-    expect(isTruncatedReasoningFragment([{ id: "r2", type: "reasoning", content: ["  "] }])).toBe(
-      true,
-    );
-    expect(
-      isTruncatedReasoningFragment([
-        { id: "r3", type: "reasoning", content: ["Check the preview server logs next."] },
-      ]),
-    ).toBe(false);
-    expect(isTruncatedReasoningFragment([{ id: "r4", type: "reasoning", content: ["继续"] }])).toBe(
-      false,
-    );
-    expect(
-      isTruncatedReasoningFragment([
-        { id: "r5", type: "reasoning", content: ["The"] },
-        { id: "gap", type: "historyPageGap", topologyKnown: true },
-      ]),
-    ).toBe(false);
-  });
 });
 
 describe("processItems with omitted history tails", () => {
@@ -1248,17 +1208,12 @@ describe("inline <think> projection", () => {
 
     const rows = timelineItems(segments[0].items);
     const runs = activityRuns(rows);
-    expect(runs).toHaveLength(2);
+    expect(runs).toHaveLength(1);
     expect(runs[0].key).toBe("工具");
-    expect(runs[0].items.map((item) => item.type)).toEqual([
-      "dynamicToolCall",
-      "reasoningGroup",
-      "dynamicToolCall",
-    ]);
-    expect(runs[1].items[0].type).toBe("reasoningGroup");
+    expect(runs[0].items.map((item) => item.id)).toEqual(["t1", "t2"]);
   });
 
-  it("routes final_answer leading <think> into TurnProgress and reports thinking while streaming", () => {
+  it("strips final_answer leading <think> without showing a progress shell and reports thinking while streaming", () => {
     const completedItems = [
       { id: "u1", type: "userMessage", content: [{ type: "text", text: "hi" }] },
       {
@@ -1270,16 +1225,7 @@ describe("inline <think> projection", () => {
     ];
     const segments = executionSegments(completedItems, "completed");
     const groups = progressGroups(segments, "turn-1", undefined, "f1");
-    expect(
-      groups.map((group) => ({
-        progress: group.progress,
-        types: group.entries.map((e) => e.item.type),
-      })),
-    ).toEqual([
-      { progress: false, types: ["userMessage"] },
-      { progress: true, types: ["executionGroup"] },
-      { progress: false, types: ["agentMessage"] },
-    ]);
+    expect(hasVisibleProgressEntries(groups[1].entries)).toBe(false);
     expect(groups[2].entries[0].item.text).toBe("Clean final reply.");
 
     const streamingLabel = activityLabel(
@@ -1486,15 +1432,5 @@ describe("inline <think> projection", () => {
       expect(frame2[i]).toBe(frame1[i]);
     }
     expect(frame2.at(-1)?.text).toBe("Hello world");
-  });
-
-  it("caps single-line reasoningPreview length for very long unwrapped thoughts", () => {
-    const hugeLine = "Analyzing layout constraints and rendering throughput. ".repeat(100);
-    const preview = reasoningPreview([
-      { id: "r-huge", type: "reasoning", summary: [], content: [hugeLine] },
-    ]);
-    expect(preview).toBeDefined();
-    expect(preview!.length).toBeLessThanOrEqual(240);
-    expect(preview!.startsWith("Analyzing layout constraints")).toBe(true);
   });
 });

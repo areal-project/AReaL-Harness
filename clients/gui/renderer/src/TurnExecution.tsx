@@ -6,7 +6,6 @@ import "@areal/ui/conversation.css";
 import { spawnedAgent } from "./AgentIdentity.js";
 import { CircleAlert } from "lucide-react";
 import { ActivityIcon } from "./ActivityIcon.js";
-import { ReasoningGroup } from "./ReasoningGroup.js";
 import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
 import {
   activityLabel,
@@ -16,9 +15,7 @@ import {
   activityRuns,
   agentSettlements,
   executionOutcome,
-  isTruncatedReasoningFragment,
   processItems,
-  reasoningPreview,
   statusTarget,
   timelineItems,
   toolPresentation,
@@ -105,11 +102,12 @@ export function TurnActivity({
     (item) => item.type === "dynamicToolCall" && toolPresentation(item).unsettled,
   );
   const last = items.filter((item) => item.type !== "modelContext").at(-1);
+  // 仅展示模型明确返回的公开思考摘要，不把原始思考正文首行截断泄露到实时状态行。
   const summary =
     !compacting && last?.type === "reasoning"
       ? stringItems(last.summary)
           .filter((part) => part.trim())
-          .at(-1) || reasoningPreview([last])
+          .at(-1)
       : undefined;
   const retrying =
     retry && (project.state?.threads?.[threadId]?.executionConnected ?? project.state?.connected);
@@ -160,7 +158,8 @@ function sameItemRefs(a: Data[], b: Data[]): boolean {
 /**
  * Core work items are disclosed in order between visible conversation messages.
  * 两段文字之间的工具合成一组（CONV-ACTIVITY-01）：一项时直接显示该项，多项时折叠为
- * "已修改 2 个文件，已探索"等过去式短语串，图标取第一个短语；思考组与子代理行各自成段。
+ * "已修改 2 个文件，已探索"等过去式短语串，图标取第一个短语；子代理行各自成段，
+ * 思考过程不内联渲染，统一由调用轨迹承载。
  */
 export const TurnExecution = memo(
   function TurnExecution({
@@ -197,60 +196,22 @@ export const TurnExecution = memo(
       ) : turn.status === "failed" ? (
         <p role="status">{t("common.turn.failed")}</p>
       ) : null;
-    const rawRuns = activityRuns(
+    const runs = activityRuns(
       rows,
       (item) => !!spawnedAgent(item) || agentSettlements(item).length > 0,
     )
       .map((run) => ({
         ...run,
-        items: run.items.flatMap((item) => {
-          if (item.type === "reasoningGroup") {
-            const resident = dataItems(item.items).filter((entry: Data) => !entry.historyOmitted);
-            if (!resident.length) return [];
-            // 已停止或失败回合末尾残留的极短思考碎片（如单个 "The"）不单独撑出一行。
-            if (turn.status !== "inProgress" && isTruncatedReasoningFragment(resident)) return [];
-            return [{ ...item, items: resident }];
-          }
-          return item.historyOmitted ? [] : [item];
-        }),
+        items: run.items.filter((item) => !item.historyOmitted),
       }))
       .filter((run) => run.items.length);
-    if (!rawRuns.length) return null;
+    if (!runs.length) return null;
 
     const isGroupedToolRun = (run: { key: string | null; items: Data[] }) =>
       run.key !== null && run.items.filter((item) => item.type === "dynamicToolCall").length > 1;
-    const isStandaloneAbsorbableReasoning = (run: { key: string | null; items: Data[] }) =>
-      run.key === null &&
-      run.items.length === 1 &&
-      run.items[0].type === "reasoningGroup" &&
-      !dataItems(run.items[0].items).some((entry: Data) => entry.type === "historyPageGap");
-
-    // 紧跟在分组工具前的单段前置思考并入该活动组底部的次级推理抽屉，避免工具段前反复刷出“思考过程”。
-    const runs: { id: string; key: string | null; items: Data[]; leadingReasoning: Data[] }[] = [];
-    for (let i = 0; i < rawRuns.length; i += 1) {
-      const current = rawRuns[i];
-      const next = rawRuns[i + 1];
-      if (next && isStandaloneAbsorbableReasoning(current) && isGroupedToolRun(next)) {
-        runs.push({
-          ...next,
-          leadingReasoning: dataItems(current.items[0].items),
-        });
-        i += 1;
-        continue;
-      }
-      runs.push({ ...current, leadingReasoning: [] });
-    }
     const row = (item: Data) => (
       <div key={item.id} className="execution-row">
-        {item.type === "reasoningGroup" ? (
-          <ReasoningGroup
-            items={item.items}
-            readingKey={readingKey && JSON.stringify([readingKey, item.id])}
-            renderGap={(gap) => renderItem(gap, { animate: canAnimate })}
-          />
-        ) : (
-          renderItem(item, { animate: canAnimate })
-        )}
+        {renderItem(item, { animate: canAnimate })}
       </div>
     );
     return (
@@ -266,39 +227,7 @@ export const TurnExecution = memo(
           const heading =
             run.key !== null
               ? activityRunHeading(activities, t)
-              : {
-                  label:
-                    run.items[0].type === "reasoningGroup"
-                      ? t("common.turn.reasoning")
-                      : t("common.turn.activity"),
-                };
-          // 展开后的活动组只放同质工具行；组内与前置的思考合并为底部一个次级推理抽屉，保留全部原记录。
-          const visibleRows = grouped
-            ? run.items.filter((item) => item.type !== "reasoningGroup")
-            : run.items;
-          const consolidatedReasoning = grouped
-            ? [
-                ...run.leadingReasoning,
-                ...run.items.flatMap((item) =>
-                  item.type === "reasoningGroup" ? dataItems(item.items) : [],
-                ),
-              ]
-            : [];
-          const children = [
-            ...visibleRows.map(row),
-            ...(consolidatedReasoning.length > 0
-              ? [
-                  <div key={`${run.id}:reasoning`} className="execution-row">
-                    <ReasoningGroup
-                      items={consolidatedReasoning}
-                      secondary
-                      readingKey={readingKey && JSON.stringify([readingKey, run.id, "reasoning"])}
-                      renderGap={(gap) => renderItem(gap, { animate: canAnimate })}
-                    />
-                  </div>,
-                ]
-              : []),
-          ];
+              : { label: t("common.turn.activity") };
           return (
             <ReadingActivityGroup
               key={run.id}
@@ -308,7 +237,7 @@ export const TurnExecution = memo(
               icon={grouped ? <ActivityIcon kind={icon} /> : undefined}
               status={last ? status : undefined}
             >
-              {children}
+              {run.items.map(row)}
             </ReadingActivityGroup>
           );
         })}

@@ -9,7 +9,6 @@ type RowProps = {
 } & HTMLAttributes<HTMLDivElement>;
 type RowButtonProps = {
   icon?: ReactNode;
-  variant?: "default" | "reasoning";
   tone?: "default" | "failed";
 } & ButtonHTMLAttributes<HTMLButtonElement>;
 
@@ -40,7 +39,6 @@ export function ActivityRow({
 /** A row whose whole surface toggles its own details. */
 export function ActivityRowButton({
   icon,
-  variant = "default",
   tone,
   className,
   children,
@@ -52,11 +50,7 @@ export function ActivityRowButton({
       {...props}
       type={type}
       data-tone={tone && tone !== "default" ? tone : undefined}
-      className={cn(
-        "areal-activity-row tool-summary-row",
-        variant === "reasoning" && "reasoning-summary",
-        className,
-      )}
+      className={cn("areal-activity-row tool-summary-row", className)}
     >
       {icon}
       {children}

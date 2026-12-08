@@ -40,6 +40,8 @@ export function positionTurnStart(element: HTMLElement, turnId?: string, latestT
   return "placed";
 }
 function readingBlocks(item: HTMLElement) {
+  // 懒加载 Markdown 尚未准入时只渲染单段占位文本，不按段落索引锚定，避免解析拆段后跳回段首。
+  if (item.querySelector("[data-reading-pending]")) return [];
   const root = item.querySelector<HTMLElement>(".conversation-markdown");
   if (!root) return [];
   const children = [...root.children].filter(

@@ -15,7 +15,7 @@ exports: ["ActivityRow", "ActivityRowButton", "ActivityRowText", "ActivityRowSta
 
 ## 何时使用
 
-读取、命令、编辑、工具调用和思考摘要在对话时间线里各占一行时使用。整行只做一件事（展开自己的详情）用 `ActivityRowButton`；一行里有多个独立动作（打开文件、看差异、看原始记录）用 `ActivityRow`，动作各自是按钮。多条连续活动的折叠交给 [ActivityGroup](../activity-group/activity-group.md)。
+读取、命令、编辑和工具调用在对话时间线里各占一行时使用。整行只做一件事（展开自己的详情）用 `ActivityRowButton`；一行里有多个独立动作（打开文件、看差异、看原始记录）用 `ActivityRow`，动作各自是按钮。多条连续活动的折叠交给 [ActivityGroup](../activity-group/activity-group.md)。
 
 ## 组成
 
@@ -49,4 +49,4 @@ exports: ["ActivityRow", "ActivityRowButton", "ActivityRowText", "ActivityRowSta
 
 ## 示例
 
-[组件目录](../../../../../renderer/design-system.html?ui-library#component-activity-row)；[对话组合](../../../../../renderer/design-system.html?conversation-system)。生产消费者是 `renderer/src/ToolEvent.tsx` 与 `renderer/src/ReasoningGroup.tsx`。
+[组件目录](../../../../../renderer/design-system.html?ui-library#component-activity-row)；[对话组合](../../../../../renderer/design-system.html?conversation-system)。生产消费者是 `renderer/src/ToolEvent.tsx`。

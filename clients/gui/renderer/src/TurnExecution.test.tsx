@@ -55,11 +55,9 @@ const groups = (items: Data[]) => {
 };
 
 describe("TurnExecution reading identity", () => {
-  it("restores ancestor activity and reasoning disclosure choices on remount", () => {
+  it("restores ancestor activity disclosure choices on remount while omitting inline reasoning", () => {
     const readingKey = "remounted-execution";
     rememberDisclosure(JSON.stringify([readingKey, "tools:start", "activity"]), true);
-    rememberDisclosure(JSON.stringify([readingKey, "reasoning:r", "activity"]), false);
-    rememberDisclosure(JSON.stringify([readingKey, "reasoning:r"]), true);
     const markup = renderToStaticMarkup(
       createElement(TurnExecution, {
         items: [read("a"), read("b"), { id: "r", type: "reasoning", summary: ["retained reason"] }],
@@ -72,11 +70,10 @@ describe("TurnExecution reading identity", () => {
     );
     const activity = markup.match(/<button[^>]*aria-label="已探索"[^>]*>/)?.[0];
     expect(activity).toContain('aria-expanded="true"');
-    expect(markup).toContain('title="思考过程" aria-expanded="true"');
-    expect(markup).toContain("retained reason");
-    expect(markup).not.toContain('reasoning-group-details reasoning-details" hidden');
+    expect(markup).not.toContain('data-testid="reasoning-group"');
+    expect(markup).not.toContain("retained reason");
   });
-  it("keeps a reasoning page reload action visible while the reasoning text is collapsed", () => {
+  it("keeps a history page gap sentinel visible even when surrounded by omitted reasoning items", () => {
     const markup = renderToStaticMarkup(
       createElement(TurnExecution, {
         items: [
@@ -90,9 +87,8 @@ describe("TurnExecution reading identity", () => {
         renderItem: (item) => createElement("button", null, `reload:${item.id}`),
       }),
     );
-    expect(markup.match(/data-testid="reasoning-group"/g)).toHaveLength(1);
-    expect(markup).toContain('title="思考过程（2 步）" aria-expanded="false"');
-    expect(markup).toContain("</div></div><button>reload:gap</button><div");
+    expect(markup).not.toContain('data-testid="reasoning-group"');
+    expect(markup).toContain("<button>reload:gap</button>");
   });
   it("keeps the inner ActivityGroup key after its first body is evicted", () => {
     const full = [read("a"), read("b"), read("c")];
@@ -289,14 +285,15 @@ describe("TurnExecution failures", () => {
     expect(markup).not.toContain("development_service_inspect");
   });
 
-  it("consolidates leading and interleaved reasoning into one secondary drawer after homogeneous tool rows", () => {
+  it("omits leading, interleaved, and trailing reasoning completely while keeping tools in one group", () => {
     const markup = renderToStaticMarkup(
       createElement(TurnExecution, {
         items: [
-          { id: "r0", type: "reasoning", summary: ["lead step"] },
+          { id: "r0", type: "reasoning", summary: ["lead step"], content: ["lead raw"] },
           read("a"),
-          { id: "r1", type: "reasoning", summary: ["mid step"] },
+          { id: "r1", type: "reasoning", summary: ["mid step"], content: ["mid raw"] },
           command("c"),
+          { id: "r2", type: "reasoning", content: ["tail raw"] },
         ],
         turn: { id: "turn", status: "completed" },
         project,
@@ -305,25 +302,24 @@ describe("TurnExecution failures", () => {
       }),
     );
     expect(markup.match(/areal-activity-group/g)).toHaveLength(1);
-    expect(markup.match(/data-testid="reasoning-group"/g)).toHaveLength(1);
-    expect(markup).toContain('data-secondary="true"');
-    expect(markup).toContain("查看本次推理过程（2 步）");
+    expect(markup).not.toContain('data-testid="reasoning-group"');
+    expect(markup).not.toContain("lead step");
+    expect(markup).not.toContain("mid step");
+    expect(markup).not.toContain("tail raw");
     expect(markup.indexOf("row:a")).toBeLessThan(markup.indexOf("row:c"));
-    expect(markup.indexOf("row:c")).toBeLessThan(markup.indexOf("查看本次推理过程（2 步）"));
   });
 
-  it("drops interrupted single-word trailing reasoning fragments while preserving real reasoning", () => {
+  it("renders nothing when an execution segment contains only reasoning items", () => {
     const markup = renderToStaticMarkup(
       createElement(TurnExecution, {
-        items: [read("a"), read("b"), { id: "r-frag", type: "reasoning", content: ["The"] }],
-        turn: { id: "turn", status: "interrupted" },
+        items: [{ id: "r0", type: "reasoning", summary: ["only summary"], content: ["only raw"] }],
+        turn: { id: "turn", status: "completed" },
         project,
         threadId: "thread",
         renderItem: (item) => createElement("span", null, `row:${item.id}`),
       }),
     );
-    expect(markup).not.toContain('data-testid="reasoning-group"');
-    expect(markup).not.toContain(">The<");
+    expect(markup).toBe("");
   });
 
   it("renders completed run_command with normalized monospace text, failed tone, and no redundant verb", () => {

@@ -31,7 +31,7 @@ export function useReadingPosition(
   const reservation = useRef<ResponseSpace | undefined>(readingViews.get(owner)?.responseSpace);
   const [readingHistory, setReadingHistory] = useState(false);
   const [overflowBelow, setOverflowBelow] = useState(false);
-  const rememberReading = () => {
+  const rememberReading = ({ preserveAnchor = false } = {}) => {
     const element = container.current;
     const currentOwner = activeOwner.current;
     if (
@@ -61,7 +61,11 @@ export function useReadingPosition(
       return;
     }
     const pendingTurnStart = existing?.pendingTurnStart;
-    const anchor = isFollowing ? undefined : readingDom.readingAnchor(element);
+    const anchor = isFollowing
+      ? undefined
+      : preserveAnchor && reading.current.kind === "holding" && reading.current.anchor
+        ? reading.current.anchor
+        : readingDom.readingAnchor(element);
     readingViews.delete(currentOwner);
     readingViews.set(currentOwner, {
       pendingTurnStart,
@@ -92,6 +96,22 @@ export function useReadingPosition(
   const releaseResponseSpace = () => {
     reservation.current = undefined;
     if (responseSpace.current) responseSpace.current.style.height = "0px";
+  };
+  const clearDisclosure = () => {
+    if (reading.current.kind !== "holding" || !reading.current.disclosure) return;
+    reading.current = changeReadingIntent(reading.current, {
+      kind: "holding",
+      anchor: reading.current.anchor,
+    });
+  };
+  const resumeFollowing = () => {
+    cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+    releaseResponseSpace();
+    if (reading.current.kind === "following" && !reading.current.target) return;
+    reading.current = changeReadingIntent(reading.current, { kind: "following" });
+    void historyCurrent.current.retain(reading.current.revision, null).catch(() => {});
+    rememberReading();
+    setReadingHistory(false);
   };
   const readHere = (control?: HTMLElement) => {
     cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
@@ -166,7 +186,13 @@ export function useReadingPosition(
         kind: "holding",
         anchor: readingDom.readingAnchor(element),
       });
-    rememberReading();
+    // 程序化恢复 scrollTop 派发的异步 scroll 不会改变与上次记录的差值，保留既有锚点不被占位高度覆盖。
+    const unchangedHoldingPosition =
+      reading.current.kind === "holding" &&
+      !!reading.current.anchor &&
+      !!previous &&
+      Math.abs(element.scrollTop - previous.top) <= 0.5;
+    rememberReading({ preserveAnchor: unchangedHoldingPosition });
     readingViewport.current = {
       width: element.clientWidth,
       height: element.clientHeight,
@@ -203,6 +229,8 @@ export function useReadingPosition(
     setOverflowBelow,
     readingHistory,
     overflowBelow,
+    clearDisclosure,
+    resumeFollowing,
     readHere,
     releaseResponseSpace,
     rememberReading,

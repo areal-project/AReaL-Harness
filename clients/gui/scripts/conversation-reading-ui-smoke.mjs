@@ -23,12 +23,20 @@ const dirtyFiles = execFileSync("git", ["ls-files", "-m", "-o", "--exclude-stand
 const hashes = async () =>
   Object.fromEntries(
     await Promise.all(
-      dirtyFiles.map(async (path) => [
-        path,
-        createHash("sha256")
-          .update(await readFile(join(repository, path)))
-          .digest("hex"),
-      ]),
+      dirtyFiles.map(async (path) => {
+        try {
+          return [
+            path,
+            createHash("sha256")
+              .update(await readFile(join(repository, path)))
+              .digest("hex"),
+          ];
+        } catch (error) {
+          if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
+            return [path, "deleted"];
+          throw error;
+        }
+      }),
     ),
   );
 const sourceHashes = await hashes();
@@ -161,14 +169,13 @@ try {
   await disclosure().click();
   assert.equal(await disclosure().getAttribute("aria-expanded"), "true");
   const turn = () => page.locator('[data-turn-id="old-5"]');
-  const reasoning = () => turn().locator(".reasoning-summary");
   const activity = () =>
     turn()
       .locator('.areal-activity-group[data-presentation="collapsible"] .areal-disclosure-trigger')
       .first();
   const tool = () =>
     turn().locator('[data-side-item-id^="command-"] button[aria-expanded]').first();
-  await reasoning().click();
+  assert.equal(await turn().locator('[data-testid="reasoning-group"]').count(), 0);
   await activity().click();
   await tool().click();
   await messages.evaluate(async (reader) => {
@@ -184,13 +191,12 @@ try {
     );
   });
   const checkDisclosures = async () => {
-    const controls = { disclosure, reasoning, activity, tool };
+    const controls = { disclosure, activity, tool };
     const expanded = {};
     for (const [name, control] of Object.entries(controls))
       expanded[name] = await control().getAttribute("aria-expanded");
     assert.deepEqual(expanded, {
       disclosure: "true",
-      reasoning: "true",
       activity: "true",
       tool: "true",
     });

@@ -71,13 +71,6 @@
     opacity var(--motion-fast) var(--ease-standard),
     transform var(--motion-slow) var(--ease-standard);
 }
-/* 思考过程无前置图标，保留轻度可见的展开箭头提示可点击。 */
-.reasoning-summary .areal-activity-row-chevron {
-  opacity: 0.45;
-}
-.reasoning-summary .areal-activity-row-detail {
-  color: var(--color-foreground-subtle);
-}
 .areal-activity-row-chevron > svg {
   width: var(--activity-chevron-size);
   height: var(--activity-chevron-size);

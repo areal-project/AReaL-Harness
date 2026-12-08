@@ -284,11 +284,6 @@ export const commonMessages = {
   "recovery.openModelSettings": { "zh-CN": "前往模型设置", en: "Open model settings" },
   "common.tools.rawRecord": { "zh-CN": "查看工具原始记录", en: "View raw tool record" },
   "common.turn.failed": { "zh-CN": "回合失败", en: "Turn failed" },
-  "common.turn.reasoning": { "zh-CN": "思考过程", en: "Reasoning" },
-  "common.turn.reasoningCount": {
-    "zh-CN": "{count, plural, =1 {思考过程} other {思考过程（# 步）}}",
-    en: "{count, plural, one {Reasoning} other {Reasoning (# steps)}}",
-  },
   "common.turn.activity": { "zh-CN": "执行活动", en: "Execution activity" },
   "common.feedback.contextHelp": {
     "zh-CN": "提交评价会附上截至这条回复的上下文；用 Agent 润色时也会采集讨论。",

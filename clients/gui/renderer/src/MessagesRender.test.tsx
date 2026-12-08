@@ -153,7 +153,7 @@ describe("Messages failed turn actions and commentary presentation", () => {
     expect(finalBlock).not.toContain("collapsible-text");
   });
 
-  it("collapses inline <think> commentary into reasoning-group instead of bare assistant text", () => {
+  it("strips inline <think> commentary without rendering reasoning rows in the main timeline", () => {
     const markup = renderMessages([
       {
         id: "turn-think",
@@ -170,8 +170,40 @@ describe("Messages failed turn actions and commentary presentation", () => {
         ],
       },
     ]);
-    expect(markup).toContain('data-testid="reasoning-group"');
-    expect(markup).toContain("Long internal monologue");
+    expect(markup).not.toContain('data-testid="reasoning-group"');
+    expect(markup).not.toContain("Long internal monologue");
     expect(markup).toContain("开始搭建目录结构。");
+  });
+
+  it("renders a pure-reasoning completed turn with only static elapsed header and final answer", () => {
+    const markup = renderMessages([
+      {
+        id: "turn-pure-reasoning",
+        status: "completed",
+        durationMs: 12_000,
+        items: [
+          { id: "u1", type: "userMessage", content: [{ type: "text", text: "解释原因" }] },
+          {
+            id: "r1",
+            type: "reasoning",
+            summary: ["Analyze cause"],
+            content: ["Internal draft thought"],
+          },
+          {
+            id: "f1",
+            type: "agentMessage",
+            phase: "final_answer",
+            text: "直接结论。",
+          },
+        ],
+      },
+    ]);
+    expect(markup).toContain('data-testid="turn-elapsed"');
+    expect(markup).not.toContain('aria-expanded="');
+    expect(markup).not.toContain("turn-progress-body");
+    expect(markup).not.toContain('data-testid="reasoning-group"');
+    expect(markup).not.toContain("Analyze cause");
+    expect(markup).not.toContain("Internal draft thought");
+    expect(markup).toContain("直接结论。");
   });
 });

@@ -151,6 +151,7 @@ function createHarness(options: {
     activeOwner: { current: "owner-1" },
     container: { current: containerElement },
     reading,
+    clearDisclosure: vi.fn(),
     readHere,
     updateReading,
     returnToBottom: vi.fn(),

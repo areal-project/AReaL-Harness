@@ -106,23 +106,24 @@ test("CONV-ACTIVITY-01 行动作跟随界面语言，文件行只给出路径供
   assert.equal(toolPresentation(command).state, "running");
 });
 
-test("interleaved reasoning stays inside the tool group while leading/trailing reasoning and breakers split groups", () => {
+test("reasoning is omitted from timelineItems so tools stay grouped while breakers split groups", async () => {
+  const { timelineItems } = await import(
+    `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`
+  );
   const spawn = tool("a1", "agent_spawn");
-  const rows = [
-    { id: "g0", type: "reasoningGroup", items: [] },
+  const rows = timelineItems([
+    { id: "r0", type: "reasoning", summary: ["lead"] },
     tool("c1", "run_command"),
-    { id: "g1", type: "reasoningGroup", items: [] },
-    tool("r1", "fs_read"),
-    { id: "g2", type: "reasoningGroup", items: [] },
+    { id: "r1", type: "reasoning", content: ["mid"] },
+    tool("f1", "fs_read"),
+    { id: "r2", type: "reasoning", content: ["mid2"] },
     tool("c2", "run_command"),
-    { id: "g3", type: "reasoningGroup", items: [] },
+    { id: "r3", type: "reasoning", content: ["tail"] },
     spawn,
     tool("c3", "run_command"),
-  ];
+  ]);
   assert.deepEqual(shape(activityRuns(rows, (item) => item === spawn)), [
-    [null, ["g0"]],
-    ["工具", ["c1", "g1", "r1", "g2", "c2"]],
-    [null, ["g3"]],
+    ["工具", ["c1", "f1", "c2"]],
     [null, ["a1"]],
     ["工具", ["c3"]],
   ]);
@@ -130,11 +131,7 @@ test("interleaved reasoning stays inside the tool group while leading/trailing r
     activityRunLabel(
       {
         key: "工具",
-        items: [
-          tool("c1", "run_command"),
-          { id: "g1", type: "reasoningGroup", items: [] },
-          tool("r1", "fs_read"),
-        ],
+        items: [tool("c1", "run_command"), tool("f1", "fs_read")],
       },
       translators["zh-CN"],
     ),

@@ -34,6 +34,8 @@ export function useReadingLayout(
     refreshReading,
     setReadingHistory,
     setOverflowBelow,
+    clearDisclosure,
+    resumeFollowing,
     readHere,
     releaseResponseSpace,
     rememberReading,
@@ -220,7 +222,8 @@ export function useReadingLayout(
         (reading.current.kind !== "following" || reading.current.target?.kind === "turnStart") &&
           remainingBelow >= 120,
       );
-      rememberReading();
+      // 布局对账只负责维持既有阅读锚点，避免 content-visibility:auto 未展开前的占位高度反过来覆盖已恢复的锚点。
+      rememberReading({ preserveAnchor: true });
       contentChanges.takeRecords();
       reconciledState = reading.current;
     };
@@ -230,21 +233,65 @@ export function useReadingLayout(
       // 当前提交的 DOM 变动尚未送达观察器，绘制前同步取出。
       if (reconciledState !== reading.current || contentChanges.takeRecords().length) layout();
     };
-    const cancelPendingReading = (event: Event) => {
+    const hasPendingReading = () =>
+      reading.current.kind === "restoring" ||
+      reading.current.kind === "blocked" ||
+      (reading.current.kind === "following" && !!reading.current.target) ||
+      !!readingViews.get(owner)?.pendingTurnStart;
+    const atBottom = () => element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+    const onPointerDown = (event: PointerEvent) => {
+      const onScrollbar =
+        event.pointerType !== "touch" &&
+        event.clientX >= element.getBoundingClientRect().right - 16;
+      if (onScrollbar) clearDisclosure();
+      if (hasPendingReading()) readHere();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
       if (
-        event instanceof KeyboardEvent &&
-        (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key) ||
-          (event.target instanceof Element &&
-            event.target.closest("input, textarea, [contenteditable=true]")))
+        !["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key) ||
+        (event.target instanceof Element &&
+          event.target.closest("input, textarea, [contenteditable=true]"))
       )
         return;
-      readHere();
+      clearDisclosure();
+      const upward =
+        ["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey);
+      if (upward) {
+        cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+        if (element.scrollTop <= 0 && hasPendingReading()) {
+          readHere();
+        } else if (reading.current.kind !== "holding") {
+          reading.current = changeReadingIntent(reading.current, { kind: "holding" });
+        }
+        return;
+      }
+      if (event.key === "End" || atBottom()) {
+        if (hasPendingReading() || reading.current.kind !== "following") resumeFollowing();
+        return;
+      }
+      if (hasPendingReading()) readHere();
     };
     const wheel = (event: WheelEvent) => {
-      cancelPendingReading(event);
-      if (event.deltaY >= 0 || element.scrollHeight <= element.clientHeight) return;
-      if (reading.current.kind === "following")
+      if (event.deltaY === 0) return;
+      clearDisclosure();
+      // 向下滚动不打断贴底跟随；已到底部继续下滑时恢复贴底跟随，避免落入 holding 后被后续布局拉回上方。
+      if (event.deltaY > 0) {
+        if (atBottom()) {
+          if (hasPendingReading() || reading.current.kind !== "following") resumeFollowing();
+        } else if (hasPendingReading()) {
+          readHere();
+        }
+        return;
+      }
+      if (element.scrollHeight <= element.clientHeight) {
+        if (hasPendingReading()) readHere();
+        return;
+      }
+      cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+      if (reading.current.kind !== "holding") {
+        // 滚轮先于浏览器修改 scrollTop 触发：此处只切换为 holding，不提前锁死旧锚点，由随后的 onScroll 记录真实位置。
         reading.current = changeReadingIntent(reading.current, { kind: "holding" });
+      }
       if (reservation.current) {
         const top = element.scrollTop;
         releaseResponseSpace();
@@ -295,8 +342,8 @@ export function useReadingLayout(
     element.addEventListener(progressAutoCollapse, autoCollapse);
     element.addEventListener(readingDom.messageResponseSettled, onMessageResponseSettled);
     element.addEventListener("wheel", wheel, { passive: false });
-    element.addEventListener("pointerdown", cancelPendingReading);
-    element.addEventListener("keydown", cancelPendingReading);
+    element.addEventListener("pointerdown", onPointerDown);
+    element.addEventListener("keydown", onKeyDown);
     // File summaries, disclosures and Markdown/media resize independently of
     // Core snapshots. Reuse this reading owner; no new store or execution loop.
     // Resize notifications run before paint; a new frame exposes the old tail.
@@ -326,8 +373,8 @@ export function useReadingLayout(
       element.removeEventListener(progressAutoCollapse, autoCollapse);
       element.removeEventListener(readingDom.messageResponseSettled, onMessageResponseSettled);
       element.removeEventListener("wheel", wheel);
-      element.removeEventListener("pointerdown", cancelPendingReading);
-      element.removeEventListener("keydown", cancelPendingReading);
+      element.removeEventListener("pointerdown", onPointerDown);
+      element.removeEventListener("keydown", onKeyDown);
     };
   }, [owner, latestTurnId, latestUserId, turnStartRequest, reserveResponseSpace]);
   useLayoutEffect(() => {

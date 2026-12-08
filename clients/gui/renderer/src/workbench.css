@@ -3514,19 +3514,6 @@ button[aria-label="停止"] {
 .assistant-message[data-message-phase="commentary"] .conversation-markdown > :not(:last-child) {
   margin-bottom: var(--conversation-gap);
 }
-.reasoning-group {
-  margin: 0;
-}
-.reasoning-group-details {
-  padding: calc(var(--spacing-inline) / 2) 0 calc(var(--spacing-inline) / 2) var(--spacing-field);
-  border-left: var(--border-width-default) solid var(--color-border);
-}
-.reasoning-group-details[hidden] {
-  display: none;
-}
-.reasoning-group-entry + .reasoning-group-entry {
-  margin-top: calc(var(--spacing-inline) * 3 / 2);
-}
 .tool-file-row .tool-file-link {
   display: block;
   height: auto;
