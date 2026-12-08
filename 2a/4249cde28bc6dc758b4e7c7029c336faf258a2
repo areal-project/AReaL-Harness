@@ -1,0 +1,23 @@
+clients/gui/renderer/src/TurnFileSummary.layout.css
+  s_aaa406b705ccfe::t_d6323bbfa4000d 1-21
+clients/gui/renderer/src/TurnFileSummary.tsx
+  s_aaa406b705ccfe::t_19265a6b6979a7 1
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_aaa406b705ccfe::t_81bfc71525da23 28,40-48,313
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2a4249cde28bc6dc758b4e7c7029c336faf258a2",
+  "prompts": {},
+  "sessions": {
+    "s_aaa406b705ccfe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25561-57a6-7a00-b6e8-2be41705e903",
+        "model": "areal_3d_1129_from_s49_multiview107_s49"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
