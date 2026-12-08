@@ -415,23 +415,10 @@ fn try_apply_text_append_in_place(
     }
 
     // 阶段 2：原地更新头部元信息（若有）并零克隆原地追加。
-    if let Some(head_obj) = patch_obj.get("head").and_then(as_object)
-        && let Some(root_mut) = snapshot.as_object_mut()
-    {
-        for (k, v) in head_obj {
-            if k != "thread" {
-                root_mut.insert(k.clone(), v.clone());
-            }
-        }
-        if let Some(head_thread) = head_obj.get("thread").and_then(as_object)
-            && let Some(thread_mut) = root_mut.get_mut("thread").and_then(Value::as_object_mut)
-        {
-            for (k, v) in head_thread {
-                if k != "turns" {
-                    thread_mut.insert(k.clone(), v.clone());
-                }
-            }
-        }
+    if let Some(head) = patch_obj.get("head") {
+        let turns = snapshot["thread"]["turns"].take();
+        *snapshot = head.clone();
+        snapshot["thread"]["turns"] = turns;
     }
 
     let Some(turns_mut) = snapshot
@@ -478,16 +465,31 @@ pub fn prepend_history_turns(snapshot: &Value, older_turns: &[Value]) -> Result<
     let validated_older = validate_nodes(older_turns)?;
     let validated_current = validate_nodes(current_turns)?;
 
-    let mut seen = HashSet::with_capacity(validated_older.len() + validated_current.len());
-    let mut merged = Vec::with_capacity(validated_older.len() + validated_current.len());
-    for (id, turn) in validated_older {
-        if seen.insert(id) {
-            merged.push(turn);
+    let mut by_id: HashMap<_, _> = validated_current.into_iter().collect();
+    let mut merged = Vec::new();
+    for (id, mut older) in validated_older {
+        if let Some(mut current) = by_id.remove(&id) {
+            // 同一轮可跨页。重叠条目与轮头始终采用当前快照，保留实时追加。
+            if let (Some(prior), Some(live)) =
+                (older["items"].as_array(), current["items"].as_array())
+            {
+                let live = validate_nodes(live)?;
+                let live_ids: HashSet<_> = live.iter().map(|(id, _)| id.as_str()).collect();
+                let mut items: Vec<_> = validate_nodes(prior)?
+                    .into_iter()
+                    .filter(|(id, _)| !live_ids.contains(id.as_str()))
+                    .map(|(_, item)| item)
+                    .collect();
+                items.extend(live.into_iter().map(|(_, item)| item));
+                current["items"] = Value::Array(items);
+            }
+            older = current;
         }
+        merged.push(older);
     }
-    for (id, turn) in validated_current {
-        if seen.insert(id) {
-            merged.push(turn);
+    for turn in current_turns {
+        if let Some(current) = by_id.remove(turn["id"].as_str().unwrap()) {
+            merged.push(current);
         }
     }
     thread.insert("turns".to_owned(), Value::Array(merged));

@@ -2,7 +2,7 @@
 
 # 移动 NSH 客户端接入 client-core
 
-首个可复用的环节在 **Host 响应解码之后**。移动端协调器已经能收发帧，共享 crate 已经能维护会话，两者之间缺少将 Remote 线协议对象转换为状态机输入的代码。本次对照以移动仓库 `d1b92b3ea148` 的 `src/harness/` 为基础，包含 `wire.rs` 的工作区改动。Harness 基线为 `a8043c08a59b`。[Host 协议 schema](../../schemas/areal-host-protocol-v1.json) 中对应的 Remote API 版本是 `areal.remote.v2`。
+移动协调器负责解帧与传输，共享 Rust crate 将 `areal.remote.v2` 响应转换为状态和恢复动作。下表的移动端调用位置取自 `d1b92b3ea148`，含 `wire.rs` 工作区改动。线协议见 [Host 协议 schema](../../schemas/areal-host-protocol-v1.json)。
 
 ## A. 移动端可直接复用的状态处理
 
@@ -16,18 +16,18 @@
 
 实现见[会话](../../clients/client-core/src/lib.rs)、[壳层](../../clients/client-core/src/shell.rs)、[补丁](../../clients/client-core/src/patch.rs)与[回执恢复](../../clients/client-core/src/recovery.rs)。
 
-## B. 移动端切换前尚缺的转换
+## B. client-core 已实现的纯转换
 
-下表的目标 API 是对 `clients/client-core` 的建议。它们均处理平台传入的数据。
+平台将解帧后的数据传给 [remote](../../clients/client-core/src/remote.rs)，通过 [recovery](../../clients/client-core/src/recovery.rs) 持久化原命令身份。
 
-| 移动端符号 | 契约差异 | 目标与验收场景 |
-| --- | --- | --- |
-| `client.rs` · `run_connection`、`HarnessConnectionSnapshot`、`PROTOCOL_VERSION`、`CLIENT_VERSION` | 移动端在 `RemoteHello` 中声明 `gui-read-v1`、`gui-write-v1`。协调器读取 `RemoteReady.capabilities`（授权）和 `methods`。`conversationTextAppendV1` 等线协议特性另由 `negotiatedCapabilities` 协商。移动快照把 `grantRevision` 从 `u64` 收窄为 `u32`。 | `remote::decode_ready` 校验 API 版本与预期 Host，保留完整授权修订号，分别输出授权与协商特性。会话解码器能消费追加补丁后，才在握手中声明该能力。 |
-| `client.rs` · `HarnessNotice::Event(String)`、`HarnessRpcResponse::result_json`、`request` | Remote 的 `session.open` / `session.updated` 支持移动整快照与会话视图两种形态。会话形态分别携带 `snapshot.thread` / `patch`，身份字段位于外层；`SessionEvent` 要求内嵌 `identity`。`ShellState` 还缺少 `ShellInvalidated` 对应的转换。 | `remote::decode_read_result` / `decode_notification` 按请求视图分流、构造身份，失效时触发重订阅。分别输入整快照和补丁样本；旧连接迟到的更新不能污染新快照。 |
-| `client.rs` · `request` 返回的 `RemoteSessionHistoryResult` | 会话分支的分页对象携带 `data` 和 `nextCursor`，已消费的游标来自原请求。`HistoryPageResponse` 还需要完成状态和持久读取的快照身份。 | `remote::decode_history_page(result, pending_read)` 将响应绑定到原订阅、游标和快照，再交给 `apply_history_page`。验收重连后迟到的分页和重复游标。 |
-| `client.rs` · `persist_locator`、`settle_locator`、`list_locators`、`HarnessPendingLocator`；`pairing.rs` · `PendingLocator`、`SavedHarnessDevice.locators` | `PendingRpc` 用本次连接的 RPC `id` 配对。`command.read` 要求把持久 UUID 放进 **`params.commandId`**。定位记录包含方法、目标、准入状态和创建时间；`SubmissionRecord` 有草稿修订号，缺方法与 Host 归属。单靠旧定位记录无法还原提交时的草稿修订号。 | 在 `recovery` 增加带作用域的定位记录转换及 `receipt_outcome(RemoteCommandResult)`。按 Host/设备、逻辑命令与目标核对后结算。未决、证据不足的读取（含投递状态不明后的 `notFound`）保留 UNKNOWN。未知修订号保留草稿。`observedState.provesCommandAdmission` 恒为 false。 |
-| `client.rs` · `request`、`teardown_link`、`OutboundFrame.dispatched_tx`；`wire.rs` · `write_json_frame` | 写协程报告失败时，移动端返回 `LOCAL_NOT_SENT`，但写帧可能在部分字节已写入或刷新时失败。已报告投递成功的写入若随后丢失响应，返回 `SUBMISSION_UNKNOWN`。 | `recovery` 应区分确定未开始投递和投递结果不明。入队失败可在本地判定；最后一次刷新失败必须保留原定位记录，以便只读核查。 |
-| `errors.rs` · `is_terminal_revoked`、`is_terminal_blocked`；`client.rs` · `handle_failure`、`HarnessRpcResponse` | 协调器区分撤权（`AUTH_REVOKED`、`FORBIDDEN`）、版本或身份阻断、`GRANT_CHANGED` 与暂时断连。桥接层只暴露错误码和文案，`RemoteError` 还可携带 `stage`、`retryable` 和 `submissionUnknown`。 | `remote::classify_error` 保留结构化字段并区分撤权、阻断、刷新授权、重试和写入未决，再由平台清理撤权 Host 的缓存或安排重连。 |
+| 移动端输入 | 共享 API 与行为 |
+| --- | --- |
+| `RemoteHello` / `RemoteReady` | 接入补丁解码器后，`remote::supported_client_negotiated_capabilities()` 可声明 `conversationTextAppendV1`。`remote::decode_ready` 校验版本及预期 Host，返回协议生成的 `RemoteReady`，保留 `u64` 授权修订号，分别提供 `capabilities`、`methods` 与 `negotiatedCapabilities`。 |
+| `shell.subscribe`、`session.open` 及后续事件 | `remote::decode_read_result` 接收原请求的 `remote::ReadView`，`remote::ReadResult::install` 建立基线。`remote::decode_notification` 返回 `remote::Notification`，交给 `SessionClientCore::apply_event`、`ShellState::apply_delta` 或 `ShellState::invalidate`。移动整快照映射成 `thread` 和 `history`，整快照更新发出 `ClientEffect::SnapshotReplaced`。失效通知省略线程时传入当前身份。壳层失效返回 `Ok(true)`、增量跳号或格式错误时重新订阅。 |
+| `session.history` | 用 `remote::PendingHistoryRead` 保存原请求的流身份、游标及可选快照 ID。`remote::decode_history_page` 将会话的 `page.data` 或移动端 `turns` 绑定到原请求，结果交给 `SessionClientCore::apply_history_page`。 |
+| 移动端持久定位记录与 `command.read` | `recovery::ScopedLocator::restore_after_restart` 将在途写入恢复为 UNKNOWN。`command_read_params` 为原 Host、原项目的读取提供 `params.commandId`。`recovery::receipt_outcome` 核对已认证 Host、请求项目、原命令、方法和线程。`ScopedLocator::settle_receipt` 保留已编辑或修订号未知的草稿。未决、缺失或证据不足的回执保留 UNKNOWN。目标的观测状态不能证明命令获准。 |
+| 入队或刷新失败 | `SubmissionState::local_not_sent` 结算确定未开始投递的写入。`SubmissionState::mark_dispatch_uncertain` 保留原定位记录，重连后只读核查。 |
+| `RemoteError` | `remote::classify_error` 返回 `remote::ErrorAction` 与结构化错误，由平台执行撤权清理、版本或身份阻断、授权刷新、未决写入核查、传输重试及终态处理。 |
 
 ## C. 留在移动仓库的平台适配器
 

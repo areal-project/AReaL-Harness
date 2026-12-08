@@ -1,3 +1,8 @@
+use areal_protocol::host::{
+    RemoteCommandReadParams, RemoteCommandResult,
+    RemoteCommandResultFieldAdmissionState as Admission, RemoteCommandResultFieldMethod as Method,
+    RemoteCommandResultFieldTarget as Target,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -126,13 +131,7 @@ impl SubmissionLedger {
     /// 重启恢复：将上次进程残留的 `InFlight` 也收敛为 `Unknown`，避免未决操作被重放。
     #[must_use = "restored submission ledger must be retained"]
     pub fn restore_after_restart(mut self) -> Self {
-        for record in self.records.values_mut() {
-            if matches!(record.state, SubmissionState::InFlight) {
-                record.state = SubmissionState::Unknown {
-                    reason: "client_restarted".to_owned(),
-                };
-            }
-        }
+        self.mark_transport_lost("client_restarted");
         self
     }
 
@@ -161,45 +160,24 @@ impl SubmissionLedger {
         let Some(record) = self.records.get_mut(request_id) else {
             return Vec::new();
         };
-        if matches!(
-            record.state,
-            SubmissionState::Accepted { .. } | SubmissionState::Rejected { .. }
-        ) {
-            return Vec::new();
+        record.state.settle(
+            outcome,
+            &record.project_id,
+            &record.thread_id,
+            Some(record.draft_revision),
+            current_draft_revision,
+        )
+    }
+
+    pub fn local_not_sent(&mut self, request_id: &str, message: String) {
+        if let Some(record) = self.records.get_mut(request_id) {
+            record.state.local_not_sent(message);
         }
-        match outcome {
-            ReceiptOutcome::Accepted { turn_id } => {
-                record.state = SubmissionState::Accepted { turn_id };
-                if current_draft_revision == record.draft_revision {
-                    vec![RecoveryEffect::ClearDraftIfRevisionMatches {
-                        project_id: record.project_id.clone(),
-                        thread_id: record.thread_id.clone(),
-                        expected_draft_revision: record.draft_revision,
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            ReceiptOutcome::Rejected {
-                code,
-                message,
-                no_mutation,
-            } => {
-                record.state = SubmissionState::Rejected {
-                    code,
-                    message,
-                    no_mutation,
-                };
-                Vec::new()
-            }
-            ReceiptOutcome::StillUnknown => {
-                if matches!(record.state, SubmissionState::InFlight) {
-                    record.state = SubmissionState::Unknown {
-                        reason: "receipt_unknown".to_owned(),
-                    };
-                }
-                Vec::new()
-            }
+    }
+
+    pub fn mark_dispatch_uncertain(&mut self, request_id: &str, reason: String) {
+        if let Some(record) = self.records.get_mut(request_id) {
+            record.state.mark_dispatch_uncertain(reason);
         }
     }
 
@@ -213,5 +191,274 @@ impl SubmissionLedger {
             .filter(|r| matches!(r.state, SubmissionState::Unknown { .. }))
             .map(|r| r.request_id.as_str())
             .collect()
+    }
+}
+
+impl SubmissionState {
+    /// 只有确定尚未入队才允许调用；已变为 UNKNOWN 的投递不能再由本地失败结算。
+    pub fn local_not_sent(&mut self, message: String) {
+        if matches!(self, Self::InFlight) {
+            *self = Self::Rejected {
+                code: "LOCAL_NOT_SENT".into(),
+                message,
+                no_mutation: true,
+            };
+        }
+    }
+
+    pub fn mark_dispatch_uncertain(&mut self, reason: String) {
+        if matches!(self, Self::InFlight) {
+            *self = Self::Unknown { reason };
+        }
+    }
+
+    fn settle(
+        &mut self,
+        outcome: ReceiptOutcome,
+        project: &str,
+        thread: &str,
+        revision: Option<u64>,
+        current: u64,
+    ) -> Vec<RecoveryEffect> {
+        if matches!(self, Self::Accepted { .. } | Self::Rejected { .. }) {
+            return vec![];
+        }
+        match outcome {
+            ReceiptOutcome::Accepted { turn_id } => {
+                *self = Self::Accepted { turn_id };
+                if revision == Some(current) {
+                    return vec![RecoveryEffect::ClearDraftIfRevisionMatches {
+                        project_id: project.into(),
+                        thread_id: thread.into(),
+                        expected_draft_revision: current,
+                    }];
+                }
+            }
+            ReceiptOutcome::Rejected {
+                code,
+                message,
+                no_mutation,
+            } => {
+                *self = Self::Rejected {
+                    code,
+                    message,
+                    no_mutation,
+                }
+            }
+            ReceiptOutcome::StillUnknown => self.mark_dispatch_uncertain("receipt_unknown".into()),
+        }
+        vec![]
+    }
+}
+
+/// 持久定位键绑定已配对的 Host 与原项目。旧记录须从所属设备补全 hostId，草稿修订号可缺省。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopedLocator {
+    pub host_id: String,
+    pub method: String,
+    pub command_id: String,
+    pub project_id: String,
+    pub thread_id: String,
+    pub created_at: Option<i64>,
+    pub draft_revision: Option<u64>,
+    #[serde(default = "restored_unknown")]
+    pub state: SubmissionState,
+}
+
+fn restored_unknown() -> SubmissionState {
+    SubmissionState::Unknown {
+        reason: "client_restarted".into(),
+    }
+}
+
+impl ScopedLocator {
+    pub fn restore_after_restart(mut self) -> Self {
+        self.state
+            .mark_dispatch_uncertain("client_restarted".into());
+        self
+    }
+
+    pub fn command_read_params(&self, host: &str) -> Option<RemoteCommandReadParams> {
+        (host == self.host_id && matches!(self.state, SubmissionState::Unknown { .. })).then(|| {
+            RemoteCommandReadParams {
+                command_id: self.command_id.clone(),
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn settle_receipt(
+        &mut self,
+        host: &str,
+        project: &str,
+        result: &RemoteCommandResult,
+        current_revision: u64,
+    ) -> Vec<RecoveryEffect> {
+        let outcome = receipt_outcome(self, host, project, result);
+        self.state.settle(
+            outcome,
+            &self.project_id,
+            &self.thread_id,
+            self.draft_revision,
+            current_revision,
+        )
+    }
+}
+
+/// host 与 project 来自发起 command.read 的认证连接与 RPC 上下文，回包本身不重复这些字段。
+pub fn receipt_outcome(
+    locator: &ScopedLocator,
+    host: &str,
+    project: &str,
+    result: &RemoteCommandResult,
+) -> ReceiptOutcome {
+    if host != locator.host_id
+        || project != locator.project_id
+        || result.command_id != locator.command_id
+        || result
+            .error
+            .as_ref()
+            .and_then(|error| error.command_id.as_ref())
+            .is_some_and(|id| id != &locator.command_id)
+        || result.submission_unknown
+        || !matches!(&result.method, Some(Method::Variant1(method)) if method == &locator.method)
+    {
+        return ReceiptOutcome::StillUnknown;
+    }
+    let target_thread = match &result.target {
+        Some(Target::Variant1(target)) => {
+            if target
+                .additional_properties
+                .get("projectId")
+                .is_some_and(|id| id != project)
+            {
+                return ReceiptOutcome::StillUnknown;
+            }
+            target.thread_id.as_deref()
+        }
+        _ => None,
+    };
+    if target_thread.or(result.thread_id.as_deref()) != Some(&locator.thread_id)
+        || result
+            .thread_id
+            .as_ref()
+            .is_some_and(|id| id != &locator.thread_id)
+    {
+        return ReceiptOutcome::StillUnknown;
+    }
+    // observedState 描述目标的当前状态，不能证明原命令获准。
+    match result.admission_state {
+        Admission::Value4 => ReceiptOutcome::Accepted {
+            turn_id: result.turn_id.clone(),
+        },
+        Admission::Value5 => match &result.error {
+            Some(error)
+                if !error.code.is_empty()
+                    && !error.message.is_empty()
+                    && error.submission_unknown != Some(true) =>
+            {
+                let no_mutation = error
+                    .core_error
+                    .as_ref()
+                    .and_then(|core| core.additional_properties.get("data"))
+                    .is_some_and(|data| data["outcome"]["kind"] == "noMutation");
+                ReceiptOutcome::Rejected {
+                    code: error.code.clone(),
+                    message: error.message.clone(),
+                    no_mutation,
+                }
+            }
+            _ => ReceiptOutcome::StillUnknown,
+        },
+        _ => ReceiptOutcome::StillUnknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn locator() -> ScopedLocator {
+        serde_json::from_value(json!({"hostId":"host","commandId":"cmd","method":"session.send","projectId":"p","threadId":"t","state":{"kind":"inFlight"}})).unwrap()
+    }
+
+    #[test]
+    fn a_flush_failure_keeps_the_original_locator_but_an_enqueue_failure_settles() {
+        let mut ledger = SubmissionLedger::new();
+        ledger.begin("before", "p", "t", 1);
+        ledger.begin("after", "p", "t", 2);
+        ledger.local_not_sent("before", "queue closed".into());
+        ledger.mark_dispatch_uncertain("after", "flush".into());
+        assert_eq!(ledger.pending_unknown_ids(), vec!["after"]);
+        assert!(matches!(
+            ledger.get("before").unwrap().state,
+            SubmissionState::Rejected {
+                no_mutation: true,
+                ..
+            }
+        ));
+        let mut local = locator();
+        local.state.local_not_sent("queue closed".into());
+        assert!(matches!(
+            local.state,
+            SubmissionState::Rejected {
+                no_mutation: true,
+                ..
+            }
+        ));
+        assert!(local.command_read_params("host").is_none());
+        let mut uncertain = locator();
+        uncertain.state.mark_dispatch_uncertain("flush".into());
+        uncertain.state.local_not_sent("late".into());
+        let restored = uncertain.restore_after_restart();
+        assert_eq!(
+            restored.command_read_params("host").unwrap().command_id,
+            "cmd"
+        );
+        assert!(restored.command_read_params("other").is_none());
+    }
+
+    #[test]
+    fn receipts_require_command_host_method_and_target_evidence() {
+        let locator = locator();
+        let accepted = json!({"admissionState":"accepted","submissionUnknown":false,"commandId":"cmd","method":"session.send","target":{"threadId":"t"},"turnId":"turn"});
+        for (key, value) in [
+            ("commandId", json!("other")),
+            ("method", json!("turn.stop")),
+            ("target", json!({})),
+            ("target", json!({"threadId":"wrong"})),
+            ("threadId", json!("conflict")),
+            ("submissionUnknown", json!(true)),
+            ("admissionState", json!("rejected")),
+        ] {
+            let mut bad = accepted.clone();
+            bad[key] = value;
+            assert_eq!(
+                receipt_outcome(&locator, "host", "p", &serde_json::from_value(bad).unwrap()),
+                ReceiptOutcome::StillUnknown
+            );
+        }
+        let result = serde_json::from_value(accepted.clone()).unwrap();
+        for (host, project) in [("old", "p"), ("host", "other")] {
+            assert_eq!(
+                receipt_outcome(&locator, host, project, &result),
+                ReceiptOutcome::StillUnknown
+            );
+        }
+        let mut observed = accepted;
+        observed["admissionState"] = json!("pending");
+        observed["observedState"] =
+            json!({"source":"interaction.read","provesCommandAdmission":true});
+        assert_eq!(
+            receipt_outcome(
+                &locator,
+                "host",
+                "p",
+                &serde_json::from_value(observed).unwrap()
+            ),
+            ReceiptOutcome::StillUnknown
+        );
     }
 }

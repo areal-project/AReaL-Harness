@@ -218,6 +218,7 @@ function shellProject(p: unknown): p is ShellProject {
   return (
     record(p) &&
     typeof p.projectId === "string" &&
+    !!p.projectId &&
     typeof p.workspace === "string" &&
     typeof p.state === "string" &&
     typeof p.projectless === "boolean" &&
@@ -259,6 +260,7 @@ function navigation(n: unknown): n is SourceNavigation {
   return (
     record(n) &&
     typeof n.sourceId === "string" &&
+    !!n.sourceId &&
     (n.providerRevision === undefined || typeof n.providerRevision === "string") &&
     ["available", "unknown"].includes(String(n.state)) &&
     Array.isArray(n.bindings) &&

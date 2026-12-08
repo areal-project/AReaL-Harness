@@ -1,0 +1,1168 @@
+{
+  "identity": {
+    "connectionId": "conn",
+    "gatewayGeneration": "gateway",
+    "subscriptionId": "sub",
+    "projectId": "p",
+    "serviceGeneration": "service",
+    "threadId": "thread",
+    "sequence": 0
+  },
+  "snapshot": {
+    "history": {"complete": true},
+    "thread": {
+      "id": "thread",
+      "title": "before",
+      "turns": [
+        {"id": "old", "items": []},
+        {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+      ]
+    }
+  },
+  "shell": {
+    "projects": [
+      {
+        "projectId": "p",
+        "workspace": "/p",
+        "state": "ready",
+        "projectless": false,
+        "serviceGeneration": "service",
+        "summaries": {"state": "fresh", "items": []},
+        "attention": {"state": "unknown"}
+      },
+      {
+        "projectId": "keep",
+        "workspace": "/keep",
+        "state": "ready",
+        "projectless": false,
+        "serviceGeneration": "service",
+        "summaries": {"state": "fresh", "items": []},
+        "attention": {"state": "unknown"}
+      },
+      {
+        "projectId": "remove",
+        "workspace": "/remove",
+        "state": "ready",
+        "projectless": false,
+        "serviceGeneration": "service",
+        "summaries": {"state": "fresh", "items": []},
+        "attention": {"state": "unknown"}
+      }
+    ],
+    "navigation": [
+      {
+        "sourceId": "s",
+        "state": "available",
+        "bindings": [],
+        "preferences": {},
+        "settings": {},
+        "projects": {},
+        "threads": {},
+        "projectOrder": [],
+        "sections": [],
+        "sidebarThreadOrder": [],
+        "sidebarRevision": 1
+      },
+      {
+        "sourceId": "keep",
+        "state": "available",
+        "bindings": [],
+        "preferences": {},
+        "settings": {},
+        "projects": {},
+        "threads": {},
+        "projectOrder": [],
+        "sections": [],
+        "sidebarThreadOrder": [],
+        "sidebarRevision": 1
+      },
+      {
+        "sourceId": "remove",
+        "state": "available",
+        "bindings": [],
+        "preferences": {},
+        "settings": {},
+        "projects": {},
+        "threads": {},
+        "projectOrder": [],
+        "sections": [],
+        "sidebarThreadOrder": [],
+        "sidebarRevision": 1
+      }
+    ]
+  },
+  "conversationPatch": [
+    {
+      "name": "replace item",
+      "patches": [{"turns": [{"id": "turn", "items": [{"id": "answer", "value": {"id": "answer", "text": "bye"}}]}]}],
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "bye"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "single suffix",
+      "patches": [{"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}],
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi!"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "successive suffixes",
+      "patches": [
+        {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "世"}]}]},
+        {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "界"}]}]}
+      ],
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi世界"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "replace head and retain untouched turns",
+      "patches": [
+        {
+          "head": {"thread": {"id": "thread", "updatedAt": 3}},
+          "turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]
+        }
+      ],
+      "expected": {
+        "thread": {
+          "id": "thread",
+          "updatedAt": 3,
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi!"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "create turn",
+      "patches": [
+        {
+          "turns": [
+            {
+              "id": "new",
+              "head": {"id": "new", "status": "open"},
+              "order": ["a"],
+              "items": [{"id": "a", "value": {"id": "a"}}]
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]},
+            {"id": "new", "status": "open", "items": [{"id": "a"}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "new turn missing head",
+      "patches": [{"turns": [{"id": "new", "order": ["a"], "items": [{"id": "a", "value": {"id": "a"}}]}]}],
+      "expected": null
+    },
+    {
+      "name": "new turn missing order",
+      "patches": [
+        {
+          "turns": [{"id": "new", "head": {"id": "new", "status": "open"}, "items": [{"id": "a", "value": {"id": "a"}}]}]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "name": "explicit turn and item order",
+      "patches": [{"turns": [{"id": "turn", "items": [], "order": ["count", "answer"]}], "order": ["turn", "old"]}],
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "turn", "items": [{"id": "count", "text": 4}, {"id": "answer", "text": "Hi"}]},
+            {"id": "old", "items": []}
+          ]
+        }
+      }
+    },
+    {"name": "duplicate ordered turn", "patches": [{"turns": [], "order": ["old", "old"]}], "expected": null},
+    {
+      "name": "duplicate ordered item",
+      "patches": [{"turns": [{"id": "turn", "items": [], "order": ["answer", "answer"]}]}],
+      "expected": null
+    },
+    {"name": "missing ordered turn", "patches": [{"turns": [], "order": ["absent"]}], "expected": null},
+    {
+      "name": "missing ordered item",
+      "patches": [{"turns": [{"id": "turn", "items": [], "order": ["absent"]}]}],
+      "expected": null
+    },
+    {
+      "name": "both operations",
+      "patches": [
+        {
+          "turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "x", "value": {"id": "answer", "text": "Hi"}}]}]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "name": "neither operation",
+      "patches": [{"turns": [{"id": "turn", "items": [{"id": "answer"}]}]}],
+      "expected": null
+    },
+    {
+      "name": "append to missing item",
+      "patches": [{"turns": [{"id": "turn", "items": [{"id": "absent", "textAppend": "x"}]}]}],
+      "expected": null
+    },
+    {
+      "name": "append to non-text",
+      "patches": [{"turns": [{"id": "turn", "items": [{"id": "count", "textAppend": "x"}]}]}],
+      "expected": null
+    },
+    {
+      "name": "invalid second item is atomic",
+      "patches": [
+        {
+          "turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "x"}, {"id": "missing", "textAppend": "y"}]}]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "name": "foreign thread head",
+      "patches": [
+        {
+          "turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "x"}]}],
+          "head": {"thread": {"id": "foreign"}}
+        }
+      ],
+      "expected": null
+    },
+    {
+      "name": "duplicate baseline turn",
+      "patches": [{"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "x"}]}]}],
+      "expected": null,
+      "snapshot": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]},
+            {"id": "old", "items": []}
+          ]
+        }
+      }
+    },
+    {
+      "name": "duplicate baseline item",
+      "patches": [{"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "x"}]}]}],
+      "expected": null,
+      "snapshot": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {
+              "id": "turn",
+              "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}, {"id": "answer", "text": "Hi"}]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "shellDelta": [
+    {
+      "name": "upsert append remove ordered rows",
+      "delta": {
+        "projects": {
+          "upsert": [
+            {
+              "projectId": "new",
+              "workspace": "/new",
+              "state": "ready",
+              "projectless": false,
+              "serviceGeneration": "service",
+              "summaries": {"state": "fresh", "items": []},
+              "attention": {"state": "unknown"}
+            },
+            {
+              "projectId": "p",
+              "workspace": "/updated",
+              "state": "ready",
+              "projectless": false,
+              "serviceGeneration": "service",
+              "summaries": {"state": "fresh", "items": []},
+              "attention": {"state": "unknown"}
+            }
+          ],
+          "remove": ["remove"]
+        },
+        "navigation": {
+          "upsert": [
+            {
+              "sourceId": "new",
+              "state": "available",
+              "bindings": [],
+              "preferences": {},
+              "settings": {},
+              "projects": {},
+              "threads": {},
+              "projectOrder": [],
+              "sections": [],
+              "sidebarThreadOrder": [],
+              "sidebarRevision": 1
+            },
+            {
+              "sourceId": "s",
+              "state": "available",
+              "bindings": [],
+              "preferences": {},
+              "settings": {},
+              "projects": {},
+              "threads": {},
+              "projectOrder": [],
+              "sections": [],
+              "sidebarThreadOrder": [],
+              "sidebarRevision": 2
+            }
+          ],
+          "remove": ["remove"]
+        }
+      },
+      "expected": {
+        "projects": [
+          {
+            "projectId": "p",
+            "workspace": "/updated",
+            "state": "ready",
+            "projectless": false,
+            "serviceGeneration": "service",
+            "summaries": {"state": "fresh", "items": []},
+            "attention": {"state": "unknown"}
+          },
+          {
+            "projectId": "keep",
+            "workspace": "/keep",
+            "state": "ready",
+            "projectless": false,
+            "serviceGeneration": "service",
+            "summaries": {"state": "fresh", "items": []},
+            "attention": {"state": "unknown"}
+          },
+          {
+            "projectId": "new",
+            "workspace": "/new",
+            "state": "ready",
+            "projectless": false,
+            "serviceGeneration": "service",
+            "summaries": {"state": "fresh", "items": []},
+            "attention": {"state": "unknown"}
+          }
+        ],
+        "navigation": [
+          {
+            "sourceId": "s",
+            "state": "available",
+            "bindings": [],
+            "preferences": {},
+            "settings": {},
+            "projects": {},
+            "threads": {},
+            "projectOrder": [],
+            "sections": [],
+            "sidebarThreadOrder": [],
+            "sidebarRevision": 2
+          },
+          {
+            "sourceId": "keep",
+            "state": "available",
+            "bindings": [],
+            "preferences": {},
+            "settings": {},
+            "projects": {},
+            "threads": {},
+            "projectOrder": [],
+            "sections": [],
+            "sidebarThreadOrder": [],
+            "sidebarRevision": 1
+          },
+          {
+            "sourceId": "new",
+            "state": "available",
+            "bindings": [],
+            "preferences": {},
+            "settings": {},
+            "projects": {},
+            "threads": {},
+            "projectOrder": [],
+            "sections": [],
+            "sidebarThreadOrder": [],
+            "sidebarRevision": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "duplicate projectId",
+      "delta": {
+        "projects": {
+          "upsert": [
+            {
+              "projectId": "p",
+              "workspace": "/p",
+              "state": "ready",
+              "projectless": false,
+              "serviceGeneration": "service",
+              "summaries": {"state": "fresh", "items": []},
+              "attention": {"state": "unknown"}
+            },
+            {
+              "projectId": "p",
+              "workspace": "/p",
+              "state": "ready",
+              "projectless": false,
+              "serviceGeneration": "service",
+              "summaries": {"state": "fresh", "items": []},
+              "attention": {"state": "unknown"}
+            }
+          ],
+          "remove": []
+        },
+        "navigation": {"upsert": [], "remove": []}
+      },
+      "expected": null
+    },
+    {
+      "name": "missing projectId",
+      "delta": {
+        "projects": {
+          "upsert": [
+            {
+              "workspace": "/p",
+              "state": "ready",
+              "projectless": false,
+              "serviceGeneration": "service",
+              "summaries": {"state": "fresh", "items": []},
+              "attention": {"state": "unknown"}
+            }
+          ],
+          "remove": []
+        },
+        "navigation": {"upsert": [], "remove": []}
+      },
+      "expected": null
+    },
+    {
+      "name": "empty projectId",
+      "delta": {
+        "projects": {
+          "upsert": [
+            {
+              "projectId": "",
+              "workspace": "/p",
+              "state": "ready",
+              "projectless": false,
+              "serviceGeneration": "service",
+              "summaries": {"state": "fresh", "items": []},
+              "attention": {"state": "unknown"}
+            }
+          ],
+          "remove": []
+        },
+        "navigation": {"upsert": [], "remove": []}
+      },
+      "expected": null
+    },
+    {
+      "name": "numeric projectId",
+      "delta": {
+        "projects": {
+          "upsert": [
+            {
+              "projectId": 4,
+              "workspace": "/p",
+              "state": "ready",
+              "projectless": false,
+              "serviceGeneration": "service",
+              "summaries": {"state": "fresh", "items": []},
+              "attention": {"state": "unknown"}
+            }
+          ],
+          "remove": []
+        },
+        "navigation": {"upsert": [], "remove": []}
+      },
+      "expected": null
+    },
+    {
+      "name": "duplicate sourceId",
+      "delta": {
+        "projects": {"upsert": [], "remove": []},
+        "navigation": {
+          "upsert": [
+            {
+              "sourceId": "s",
+              "state": "available",
+              "bindings": [],
+              "preferences": {},
+              "settings": {},
+              "projects": {},
+              "threads": {},
+              "projectOrder": [],
+              "sections": [],
+              "sidebarThreadOrder": [],
+              "sidebarRevision": 1
+            },
+            {
+              "sourceId": "s",
+              "state": "available",
+              "bindings": [],
+              "preferences": {},
+              "settings": {},
+              "projects": {},
+              "threads": {},
+              "projectOrder": [],
+              "sections": [],
+              "sidebarThreadOrder": [],
+              "sidebarRevision": 1
+            }
+          ],
+          "remove": []
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "missing sourceId",
+      "delta": {
+        "projects": {"upsert": [], "remove": []},
+        "navigation": {
+          "upsert": [
+            {
+              "state": "available",
+              "bindings": [],
+              "preferences": {},
+              "settings": {},
+              "projects": {},
+              "threads": {},
+              "projectOrder": [],
+              "sections": [],
+              "sidebarThreadOrder": [],
+              "sidebarRevision": 1
+            }
+          ],
+          "remove": []
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "empty sourceId",
+      "delta": {
+        "projects": {"upsert": [], "remove": []},
+        "navigation": {
+          "upsert": [
+            {
+              "sourceId": "",
+              "state": "available",
+              "bindings": [],
+              "preferences": {},
+              "settings": {},
+              "projects": {},
+              "threads": {},
+              "projectOrder": [],
+              "sections": [],
+              "sidebarThreadOrder": [],
+              "sidebarRevision": 1
+            }
+          ],
+          "remove": []
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "numeric sourceId",
+      "delta": {
+        "projects": {"upsert": [], "remove": []},
+        "navigation": {
+          "upsert": [
+            {
+              "sourceId": 4,
+              "state": "available",
+              "bindings": [],
+              "preferences": {},
+              "settings": {},
+              "projects": {},
+              "threads": {},
+              "projectOrder": [],
+              "sections": [],
+              "sidebarThreadOrder": [],
+              "sidebarRevision": 1
+            }
+          ],
+          "remove": []
+        }
+      },
+      "expected": null
+    }
+  ],
+  "sessionStream": [
+    {
+      "name": "next",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 2,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi!"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "duplicate",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 1,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "older",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 0,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "gap",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 4,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "stale",
+      "resubscribe": true,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "foreign connectionId",
+      "event": {
+        "connectionId": "foreign",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "foreign gatewayGeneration",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "foreign",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "foreign subscriptionId",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "foreign",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "foreign serviceGeneration",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "foreign",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "foreign projectId",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "foreign",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "foreign threadId",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "foreign",
+        "sequence": 2,
+        "event": "session.updated",
+        "view": "conversation",
+        "patch": {"turns": [{"id": "turn", "items": [{"id": "answer", "textAppend": "!"}]}]}
+      },
+      "sequence": 1,
+      "state": "fresh",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "RESYNC_REQUIRED",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.invalidated",
+        "view": "conversation",
+        "error": {"code": "RESYNC_REQUIRED", "message": "invalidated"}
+      },
+      "sequence": 1,
+      "state": "stale",
+      "resubscribe": true,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "HISTORY_BUDGET_TOO_SMALL",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.invalidated",
+        "view": "conversation",
+        "error": {"code": "HISTORY_BUDGET_TOO_SMALL", "message": "invalidated"}
+      },
+      "sequence": 1,
+      "state": "stale",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    },
+    {
+      "name": "RESPONSE_TOO_LARGE",
+      "event": {
+        "connectionId": "conn",
+        "gatewayGeneration": "gateway",
+        "subscriptionId": "sub",
+        "projectId": "p",
+        "serviceGeneration": "service",
+        "threadId": "thread",
+        "sequence": 2,
+        "event": "session.invalidated",
+        "view": "conversation",
+        "error": {"code": "RESPONSE_TOO_LARGE", "message": "invalidated"}
+      },
+      "sequence": 1,
+      "state": "stale",
+      "resubscribe": false,
+      "expected": {
+        "history": {"complete": true},
+        "thread": {
+          "id": "thread",
+          "title": "before",
+          "turns": [
+            {"id": "old", "items": []},
+            {"id": "turn", "items": [{"id": "answer", "text": "Hi"}, {"id": "count", "text": 4}]}
+          ]
+        }
+      }
+    }
+  ],
+  "recoveryAndReceipt": [
+    {
+      "name": "accepted original",
+      "result": {
+        "commandId": "10ec9587-370d-4aa5-b127-3b0dd69ad7ee",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "method": "session.send",
+        "target": {"threadId": "thread"},
+        "turnId": "accepted-turn"
+      },
+      "draftRevision": 7,
+      "current": 7,
+      "interruption": "disconnect",
+      "state": "accepted",
+      "noMutation": false,
+      "clear": true,
+      "desktopSettlement": "return"
+    },
+    {
+      "name": "accepted edited",
+      "result": {
+        "commandId": "10ec9587-370d-4aa5-b127-3b0dd69ad7ee",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "method": "session.send",
+        "target": {"threadId": "thread"},
+        "turnId": "accepted-turn"
+      },
+      "draftRevision": 7,
+      "current": 8,
+      "interruption": "restart",
+      "state": "accepted",
+      "noMutation": false,
+      "clear": false,
+      "desktopSettlement": "return"
+    },
+    {
+      "name": "accepted unknown revision",
+      "result": {
+        "commandId": "10ec9587-370d-4aa5-b127-3b0dd69ad7ee",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "method": "session.send",
+        "target": {"threadId": "thread"},
+        "turnId": "accepted-turn"
+      },
+      "draftRevision": null,
+      "current": 0,
+      "interruption": "restart",
+      "state": "accepted",
+      "noMutation": false,
+      "clear": false,
+      "desktopSettlement": "return"
+    },
+    {
+      "name": "explicit no mutation",
+      "result": {
+        "commandId": "10ec9587-370d-4aa5-b127-3b0dd69ad7ee",
+        "admissionState": "rejected",
+        "submissionUnknown": false,
+        "method": "session.send",
+        "target": {"threadId": "thread"},
+        "error": {
+          "code": "INVALID_PARAMS",
+          "message": "rejected",
+          "coreError": {"data": {"outcome": {"kind": "noMutation"}}}
+        }
+      },
+      "draftRevision": 7,
+      "current": 7,
+      "interruption": "disconnect",
+      "state": "rejected",
+      "noMutation": true,
+      "clear": false,
+      "desktopSettlement": "rejected"
+    },
+    {
+      "name": "other rejection",
+      "result": {
+        "commandId": "10ec9587-370d-4aa5-b127-3b0dd69ad7ee",
+        "admissionState": "rejected",
+        "submissionUnknown": false,
+        "method": "session.send",
+        "target": {"threadId": "thread"},
+        "error": {"code": "INVALID_PARAMS", "message": "rejected"}
+      },
+      "draftRevision": 7,
+      "current": 7,
+      "interruption": "restart",
+      "state": "rejected",
+      "noMutation": false,
+      "clear": false,
+      "desktopSettlement": "rejected"
+    },
+    {
+      "name": "pending receipt",
+      "result": {
+        "commandId": "10ec9587-370d-4aa5-b127-3b0dd69ad7ee",
+        "admissionState": "pending",
+        "submissionUnknown": false,
+        "method": "session.send",
+        "target": {"threadId": "thread"}
+      },
+      "draftRevision": 7,
+      "current": 7,
+      "interruption": "disconnect",
+      "state": "unknown",
+      "noMutation": false,
+      "clear": false,
+      "desktopSettlement": "return"
+    },
+    {
+      "name": "observation cannot prove admission",
+      "result": {
+        "commandId": "10ec9587-370d-4aa5-b127-3b0dd69ad7ee",
+        "admissionState": "unknown",
+        "submissionUnknown": true,
+        "method": "session.send",
+        "target": {"threadId": "thread"},
+        "observedState": {"source": "interaction.read", "status": "completed", "provesCommandAdmission": false}
+      },
+      "draftRevision": 7,
+      "current": 7,
+      "interruption": "restart",
+      "state": "unknown",
+      "noMutation": false,
+      "clear": false,
+      "desktopSettlement": "unconfirmed"
+    },
+    {
+      "name": "no record after uncertain dispatch",
+      "result": {"commandId": "10ec9587-370d-4aa5-b127-3b0dd69ad7ee", "admissionState": "notFound", "submissionUnknown": true},
+      "draftRevision": 7,
+      "current": 7,
+      "interruption": "disconnect",
+      "state": "unknown",
+      "noMutation": false,
+      "clear": false,
+      "desktopSettlement": "unconfirmed"
+    }
+  ]
+}

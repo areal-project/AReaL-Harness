@@ -31,9 +31,7 @@ pub struct ShellView {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyedDelta {
-    #[serde(default)]
     pub upsert: Vec<Value>,
-    #[serde(default)]
     pub remove: Vec<String>,
 }
 
@@ -61,6 +59,7 @@ pub enum ShellError {
 /// 纯 Rust 壳层读状态机：统一承载多项目列表、线程摘要与导航元数据，供桌面 NSH 与移动端复用。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ShellState {
+    pub stale: bool,
     pub identity: Option<ShellSubscriptionIdentity>,
     pub view: Option<ShellView>,
 }
@@ -77,9 +76,23 @@ impl ShellState {
     ) -> Result<(), ShellError> {
         validate_unique_keys(&view.projects, "projectId")?;
         validate_unique_keys(&view.navigation, "sourceId")?;
+        self.stale = false;
         self.identity = Some(identity);
         self.view = Some(view);
         Ok(())
+    }
+
+    /// 返回 true 时由调用方重新订阅；新快照安装前保留上次可显示的数据。
+    pub fn invalidate(&mut self, incoming: &ShellSubscriptionIdentity) -> Result<bool, ShellError> {
+        let current = self.identity.as_ref().ok_or(ShellError::NotInstalled)?;
+        if !current.matches_stream(incoming) {
+            return Err(ShellError::StaleStream);
+        }
+        if self.stale || incoming.sequence <= current.sequence {
+            return Ok(false);
+        }
+        self.stale = true;
+        Ok(true)
     }
 
     /// 按连接/代际/序号严格合入 `shell.updated` 增量；旧代际或重复序号安全忽略，缺口显式报错触发重订。
@@ -92,19 +105,21 @@ impl ShellState {
         if !current_identity.matches_stream(&incoming) {
             return Err(ShellError::StaleStream);
         }
-        if incoming.sequence <= current_identity.sequence {
+        if self.stale || incoming.sequence <= current_identity.sequence {
             return Ok(false);
         }
         let expected = current_identity.sequence.saturating_add(1);
         if incoming.sequence > expected {
+            self.stale = true;
             return Err(ShellError::SequenceGap {
                 expected,
                 actual: incoming.sequence,
             });
         }
 
-        validate_unique_keys(&delta.projects.upsert, "projectId")?;
-        validate_unique_keys(&delta.navigation.upsert, "sourceId")?;
+        validate_unique_keys(&delta.projects.upsert, "projectId")
+            .and_then(|()| validate_unique_keys(&delta.navigation.upsert, "sourceId"))
+            .inspect_err(|_| self.stale = true)?;
 
         let current_view = self.view.as_ref().ok_or(ShellError::NotInstalled)?;
         let projects = apply_keyed_delta(

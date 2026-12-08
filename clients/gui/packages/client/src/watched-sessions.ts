@@ -139,14 +139,11 @@ export class WatchedSessionSet {
         "subscriptionId",
         "projectId",
         "serviceGeneration",
+        "threadId",
       ] as const;
       if (fields.some((field) => event[field] !== current[field])) continue;
       if (event.sequence <= current.sequence) return true;
-      if (
-        event.sequence !== current.sequence + 1 ||
-        event.threadId !== current.threadId ||
-        event.event === "session.invalidated"
-      ) {
+      if (event.sequence !== current.sequence + 1 || event.event === "session.invalidated") {
         const eventError = record(event.error) ? event.error : undefined;
         const deterministicInvalidation =
           event.event === "session.invalidated" &&

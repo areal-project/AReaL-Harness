@@ -1,5 +1,6 @@
 pub mod patch;
 pub mod recovery;
+pub mod remote;
 pub mod shell;
 
 pub use patch::{
@@ -79,6 +80,10 @@ pub enum SessionEvent {
         view: String,
         patch: Value,
     },
+    SnapshotUpdated {
+        identity: SubscriptionIdentity,
+        snapshot: Value,
+    },
     #[serde(rename = "session.invalidated")]
     Invalidated {
         identity: SubscriptionIdentity,
@@ -105,6 +110,11 @@ pub struct HistoryPageResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ClientEffect {
+    #[serde(rename_all = "camelCase")]
+    SnapshotReplaced {
+        thread_id: String,
+        sequence: u64,
+    },
     #[serde(rename_all = "camelCase")]
     ItemsChanged {
         thread_id: String,
@@ -136,7 +146,8 @@ pub struct ActiveSession {
     pub snapshot: Value,
     pub next_cursor: Option<String>,
     pub history_complete: bool,
-    seen_cursors: HashSet<String>,
+    whole_snapshot: bool,
+    seen_cursors: HashSet<Option<String>>,
 }
 
 /// 无 I/O、可编译到 native 与 wasm32 的纯 Rust 会话观察与提交恢复状态机。
@@ -170,6 +181,16 @@ impl SessionClientCore {
         access: SessionAccess,
         snapshot: Value,
     ) {
+        self.install_session_view(identity, access, snapshot, false);
+    }
+
+    fn install_session_view(
+        &mut self,
+        identity: SubscriptionIdentity,
+        access: SessionAccess,
+        snapshot: Value,
+        whole_snapshot: bool,
+    ) {
         let next_cursor = snapshot
             .get("history")
             .and_then(|h| h.get("nextCursor"))
@@ -186,6 +207,7 @@ impl SessionClientCore {
             snapshot,
             next_cursor,
             history_complete,
+            whole_snapshot,
             seen_cursors: HashSet::new(),
         });
         self.freshness = SessionFreshness::Fresh;
@@ -201,21 +223,18 @@ impl SessionClientCore {
             return Vec::new();
         };
 
-        let (incoming_id, view, maybe_patch, maybe_error, is_invalidation) = match event {
-            SessionEvent::Updated {
-                identity,
-                view,
-                patch,
-            } => (identity, view, Some(patch), None, false),
+        let (incoming_id, view, maybe_error) = match &event {
+            SessionEvent::Updated { identity, view, .. } => (identity, view.as_str(), None),
+            SessionEvent::SnapshotUpdated { identity, .. } => (identity, "snapshot", None),
             SessionEvent::Invalidated {
                 identity,
                 view,
                 error,
-            } => (identity, view, None, error, true),
+            } => (identity, view.as_str(), error.clone()),
         };
-
+        let is_invalidation = matches!(event, SessionEvent::Invalidated { .. });
         // 1. 归属与代际校验：旧连接、旧代际、旧订阅或跨项目迟到事件一律丢弃。
-        if !active.identity.matches_stream(&incoming_id) {
+        if !active.identity.matches_stream(incoming_id) {
             return Vec::new();
         }
         // 2. 幂等与乱序保护：重复或已过去的旧序号直接忽略。
@@ -223,8 +242,13 @@ impl SessionClientCore {
             return Vec::new();
         }
         // 3. 缺号、视图不匹配或显式失效：立刻转 Stale；确定性预算错误不自动死循环重订阅。
+        let expected_view = if active.whole_snapshot {
+            "snapshot"
+        } else {
+            "conversation"
+        };
         if is_invalidation
-            || view != "conversation"
+            || view != expected_view
             || incoming_id.sequence != active.identity.sequence + 1
         {
             let deterministic = maybe_error
@@ -253,10 +277,22 @@ impl SessionClientCore {
         }
 
         // 4. 连续补丁合并：只对外发出实际变化的 Item 坐标，纯 textAppend 走零克隆原地快路径。
-        let patch = maybe_patch.expect("updated event carries patch");
+        let sequence = incoming_id.sequence;
+        let patch = match event {
+            SessionEvent::SnapshotUpdated { identity, snapshot } => {
+                let thread_id = identity.thread_id.clone();
+                self.install_session_view(identity, SessionAccess::Live, snapshot, true);
+                return vec![ClientEffect::SnapshotReplaced {
+                    thread_id,
+                    sequence,
+                }];
+            }
+            SessionEvent::Updated { patch, .. } => patch,
+            SessionEvent::Invalidated { .. } => unreachable!("invalidation handled above"),
+        };
         match apply_conversation_patch_in_place(&mut active.snapshot, &patch) {
             Ok(changed_items) => {
-                active.identity.sequence = incoming_id.sequence;
+                active.identity.sequence = sequence;
                 vec![ClientEffect::ItemsChanged {
                     thread_id: active.identity.thread_id.clone(),
                     sequence: active.identity.sequence,
@@ -290,6 +326,9 @@ impl SessionClientCore {
         let Some(active) = self.session.as_mut() else {
             return Err("no_active_session");
         };
+        if !matches!(self.freshness, SessionFreshness::Fresh) {
+            return Err("session_not_fresh");
+        }
         if page.subscription_id != active.identity.subscription_id
             || page.thread_id != active.identity.thread_id
         {
@@ -300,20 +339,19 @@ impl SessionClientCore {
         {
             return Err("snapshot_id_mismatch");
         }
-        if let Some(ref req_cursor) = page.request_cursor {
-            if active.seen_cursors.contains(req_cursor) {
-                return Err("cursor_already_consumed");
-            }
-            if page.next_cursor.as_deref() == Some(req_cursor.as_str()) {
-                return Err("cursor_did_not_advance");
-            }
+        if active.seen_cursors.contains(&page.request_cursor) {
+            return Err("cursor_already_consumed");
         }
-        if let Some(ref next) = page.next_cursor
-            && active.seen_cursors.contains(next)
-        {
+        if page.request_cursor.is_some() && page.next_cursor == page.request_cursor {
+            return Err("cursor_did_not_advance");
+        }
+        if page.next_cursor.is_some() && active.seen_cursors.contains(&page.next_cursor) {
             return Err("cursor_cycle_detected");
         }
 
+        if page.request_cursor != active.next_cursor {
+            return Err("unexpected_request_cursor");
+        }
         let before_count = active
             .snapshot
             .get("thread")
@@ -330,9 +368,7 @@ impl SessionClientCore {
             .map(Vec::len)
             .unwrap_or(0);
 
-        if let Some(req_cursor) = page.request_cursor {
-            active.seen_cursors.insert(req_cursor);
-        }
+        active.seen_cursors.insert(page.request_cursor);
         active.snapshot = merged;
         active.next_cursor = page.next_cursor.clone();
         active.history_complete = page.complete;

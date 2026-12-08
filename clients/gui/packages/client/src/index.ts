@@ -1431,6 +1431,7 @@ export class HostClient {
           "subscriptionId",
           "projectId",
           "serviceGeneration",
+          "threadId",
         ].every((key) => event[key] === current[key as keyof SessionRead]) &&
         event.sequence > current.sequence &&
         record(event.error)
@@ -1451,13 +1452,13 @@ export class HostClient {
         "subscriptionId",
         "projectId",
         "serviceGeneration",
+        "threadId",
       ].some((key) => event[key] !== current[key as keyof SessionRead]) ||
       event.sequence <= current.sequence
     )
       return;
     if (
       event.sequence !== current.sequence + 1 ||
-      event.threadId !== current.threadId ||
       event.view !== "conversation" ||
       event.event === "session.invalidated"
     ) {
