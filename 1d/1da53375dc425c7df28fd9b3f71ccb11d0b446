@@ -1,0 +1,20 @@
+core/engine/src/context.rs
+  h_247f0d3940ae9c 150,156,1947-1949,1954,1960
+core/engine/src/goals/budget.rs
+  h_247f0d3940ae9c 582-584
+core/engine/src/model.rs
+  h_247f0d3940ae9c 1238-1241,1757-1760
+core/engine/src/workgroup/native.rs
+  h_247f0d3940ae9c 256-258,571-573
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1d1da53375dc425c7df28fd9b3f71ccb11d0b446",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
