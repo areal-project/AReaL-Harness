@@ -263,7 +263,7 @@ describe("Composer compaction gating and manual compaction feedback", () => {
     const h = createHarness({ compactionRunning: true, draftText: "message while compacting" });
     expect(observed.composer?.disabled).toBe(false);
     expect(observed.composer?.submitDisabled).toBe(true);
-    expect(observed.composer?.submitDisabledReason).toBe("chat.composer.compactingBlocksSend");
+    expect(observed.composer?.submitDisabledReason).toBeUndefined();
     const compactEntry = observed.composer?.composerCatalog?.entries.find(
       (entry) => entry.value === "compact",
     );
@@ -295,7 +295,7 @@ describe("Composer compaction gating and manual compaction feedback", () => {
       operation: "contextCompact",
     });
     expect(observed.composer?.submitDisabled).toBe(true);
-    expect(observed.composer?.submitDisabledReason).toBe("chat.composer.compactingBlocksSend");
+    expect(observed.composer?.submitDisabledReason).toBeUndefined();
     expect(
       observed.composer?.composerCatalog?.entries.find((entry) => entry.value === "compact")
         ?.disabled,

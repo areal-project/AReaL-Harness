@@ -137,16 +137,15 @@ export function renderComposerEditor({
             ? !input.text.trim() || !!running
             : !canContinue && session.emptyDraft)
       }
+      // 压缩上下文状态已由对话时间线与 TurnActivity 表达，不在 composer 上方重复弹出阻断提示。
       submitDisabledReason={
         session.desktopUnsupported && !queueEditor.edit && !creatingGoal
           ? t("backend.updateRequired")
-          : session.compacting
-            ? t("chat.composer.compactingBlocksSend")
-            : draft.invalidAnnotation
-              ? t("chat.composer.annotationEmptyBlocksSend")
-              : draft.annotationEditing
-                ? t("chat.composer.annotationEditingBlocksSend")
-                : undefined
+          : draft.invalidAnnotation
+            ? t("chat.composer.annotationEmptyBlocksSend")
+            : draft.annotationEditing
+              ? t("chat.composer.annotationEditingBlocksSend")
+              : undefined
       }
       submitting={session.busy && !session.configuring}
       submitLabel={session.inspection.submitLabel(!!queueEditor.edit, creatingGoal, canContinue)}

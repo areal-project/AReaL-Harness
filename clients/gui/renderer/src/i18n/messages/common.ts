@@ -869,10 +869,6 @@ export const commonMessages = {
     "zh-CN": "先在右下角选择一个模型再发送",
     en: "Choose a model below to send.",
   },
-  "chat.composer.compactingBlocksSend": {
-    "zh-CN": "正在压缩上下文，完成后即可发送",
-    en: "Compacting context. You can send once it finishes.",
-  },
   "chat.composer.placeholder": {
     "zh-CN": "描述要做的事，@ 引用文件，/ 查看命令",
     en: "Describe the task, @ to reference files, / for commands",
