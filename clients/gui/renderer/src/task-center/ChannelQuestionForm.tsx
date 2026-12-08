@@ -74,11 +74,11 @@ export function ChannelQuestionForm({
   const owner = `${projectId}:${row.taskId}:${message.runId}:${message.id}`;
   const key = `areal-gui:channel-reply:${owner}`,
     pendingKey = `${pendingReplyPrefix}${owner}`;
-  // Existing channel drafts predate the explicit Run segment. The question ID
-  // already identifies that original Run; consume the old draft on first edit.
+  // 过渡：到 0.2.0 删；兼容无 Run 段旧草稿键，首次编辑后迁移并清理。
   const legacyKey = `areal-gui:channel-reply:${projectId}:${row.taskId}:${message.id}`;
   const [answers, setAnswers] = useState<Record<string, string>>(() => {
     try {
+      // 过渡：到 0.2.0 删；读取无 Run 段旧草稿键。
       return JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(legacyKey) ?? "{}");
     } catch {
       return {};
@@ -95,10 +95,12 @@ export function ChannelQuestionForm({
     const next = { ...answers, [id]: text };
     setAnswers(next);
     localStorage.setItem(key, JSON.stringify(next));
+    // 过渡：到 0.2.0 删；清理无 Run 段旧草稿键。
     localStorage.removeItem(legacyKey);
   };
   const confirmed = () => {
     localStorage.removeItem(key);
+    // 过渡：到 0.2.0 删；确认回复后清理无 Run 段旧草稿键。
     localStorage.removeItem(legacyKey);
     localStorage.removeItem(pendingKey);
     setUnknown(false);

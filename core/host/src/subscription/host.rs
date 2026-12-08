@@ -1868,6 +1868,7 @@ mod chatgpt_tests {
             .registration
             .source = crate::ProjectSource::Gui {
             profile: profile.clone(),
+            // 过渡：到 0.2.0 删；测试沿用旧项目别名来源字段。
             legacy_project_id: "alias".into(),
         };
         assert_eq!(host.subscription_projects(&source).unwrap(), ["project"]);

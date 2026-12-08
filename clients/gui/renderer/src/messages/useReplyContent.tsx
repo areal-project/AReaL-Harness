@@ -117,6 +117,7 @@ const AgentMessageView = memo(function AgentMessageView({
   return (
     <div
       className={`assistant-message${deferActions ? " assistant-message-final" : ""}`}
+      // 过渡：到 0.2.0 删；兼容无 phase 字段的旧消息样式属性。
       data-message-phase={entry.phase ?? "legacy"}
       data-side-item-id={entry.id}
     >

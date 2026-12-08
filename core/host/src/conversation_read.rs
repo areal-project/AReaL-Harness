@@ -1637,11 +1637,11 @@ mod tests {
                 let mut next = current.clone();
                 next["thread"]["updatedAt"] = json!(step);
                 next["thread"]["turns"][1]["items"][0]["text"] = json!(&full_body[..cursor]);
-                let legacy_patch = difference_with_mode(&current, &next, false)
+                let full_patch = difference_with_mode(&current, &next, false)
                     .unwrap()
                     .unwrap();
-                total_full_bytes += serde_json::to_vec(&legacy_patch).unwrap().len();
-                assert_eq!(apply(current.clone(), &legacy_patch), next);
+                total_full_bytes += serde_json::to_vec(&full_patch).unwrap().len();
+                assert_eq!(apply(current.clone(), &full_patch), next);
 
                 let start = std::time::Instant::now();
                 let append_patch = difference_with_mode(&current, &next, true)
@@ -1681,17 +1681,17 @@ mod tests {
             let p95_us = total_diff_us[(steps * 95 / 100).min(steps - 1)];
             let total_ms: f64 = total_diff_us.iter().sum::<u128>() as f64 / 1000.0;
             let ideal_bytes = cursor;
-            let legacy_amp = total_full_bytes as f64 / ideal_bytes as f64;
+            let full_amp = total_full_bytes as f64 / ideal_bytes as f64;
             let append_amp = total_append_bytes as f64 / ideal_bytes as f64;
             let reduction_pct =
                 (1.0 - (total_append_bytes as f64 / total_full_bytes as f64)) * 100.0;
             eprintln!(
-                "stage1_stream_compare target_kib={} steps={} ideal_bytes={} legacy_bytes={} ({:.1}x) text_append_bytes={} ({:.1}x) reduction={:.1}% total_diff_ms={:.2} p95_diff_us={}",
+                "stage1_stream_compare target_kib={} steps={} ideal_bytes={} full_bytes={} ({:.1}x) text_append_bytes={} ({:.1}x) reduction={:.1}% total_diff_ms={:.2} p95_diff_us={}",
                 target_bytes / 1024,
                 steps,
                 ideal_bytes,
                 total_full_bytes,
-                legacy_amp,
+                full_amp,
                 total_append_bytes,
                 append_amp,
                 reduction_pct,

@@ -17,8 +17,6 @@
   "clients/gui/packages/workbench/node/startup-timing.cjs": 1,
   "clients/gui/packages/workspace-git/worktrees.js": 3,
   "clients/gui/renderer/remote-web/main.js": 1,
-  "clients/gui/renderer/src/Messages.tsx": 6,
-  "clients/gui/renderer/src/TaskCenter.tsx": 4,
   "clients/gui/renderer/src/conversationPresentation.ts": 2,
   "clients/gui/renderer/src/conversationSelectionReference.ts": 2,
   "clients/gui/renderer/src/main.tsx": 1,

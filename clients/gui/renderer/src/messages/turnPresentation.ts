@@ -65,10 +65,12 @@ export function turnPresentation(
     !pendingInput
       ? tail
       : undefined;
+  // 过渡：到 0.2.0 删；兼容无 phase 旧快照的推断最终回复。
   const responseMessage =
     finalMessage ??
     legacyReply ??
     allSegments.findLast((item: Data) => item.type === "agentMessage" && item.text?.trim());
+  // 过渡：到 0.2.0 删；旧快照尾注切分沿用推断回复边界。
   const { segments, trailingNotices: rawTrailingNotices } = splitTurnTrailingNotices(
     allSegments,
     turn.status,
@@ -76,6 +78,7 @@ export function turnPresentation(
     legacyReply,
   );
   const trailingNotices: TurnTimelineNotice[] = rawTrailingNotices.filter(isTurnTimelineNotice);
+  // 过渡：到 0.2.0 删；旧快照用推断回复判定过程可折叠摘要。
   const hasReadingSummary =
     hasFinal || !!legacyReply || (turn.status === "completed" && hasOmittedFinal);
   // 过渡：到 0.2.0 删；旧快照使用推断的回复来折叠过程。从运行期起保留挂载，
@@ -84,6 +87,7 @@ export function turnPresentation(
   // 避免纯文本中断轮次把半截答复误包进展开态 TurnProgress。
   const terminalReplyId =
     finalMessage?.id ??
+    // 过渡：到 0.2.0 删；旧快照终态回复标识回退到推断回复。
     legacyReply?.id ??
     (turn.status !== "inProgress" && !pendingInput ? responseMessage?.id : undefined);
   const groups = progressGroups(segments, turn.id, legacyReply?.id, terminalReplyId);
@@ -121,6 +125,7 @@ export function turnPresentation(
     initialUser,
     approval,
     hasReadingSummary,
+    // 过渡：到 0.2.0 删；透传旧快照推断回复供过程标题文案区分。
     legacyReply,
     pendingInput,
     responseMessage,

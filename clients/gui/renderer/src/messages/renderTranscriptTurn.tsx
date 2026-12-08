@@ -261,6 +261,7 @@ export function renderTranscriptTurn(
     initialUser,
     approval,
     hasReadingSummary,
+    // 过渡：到 0.2.0 删；旧快照推断回复仅用于区分早期过程文案。
     legacyReply,
     pendingInput,
     responseMessage,
@@ -401,6 +402,7 @@ export function renderTranscriptTurn(
                 turn={!thread.cloud && groupIndex === firstProgress ? turn : undefined}
                 {...approval.elapsed}
                 label={
+                  // 过渡：到 0.2.0 删；无 phase 旧快照过程标题沿用早期活动文案。
                   legacyReply ? t("chat.turn.earlierActivity") : t("chat.turn.currentProgress")
                 }
                 settled={
