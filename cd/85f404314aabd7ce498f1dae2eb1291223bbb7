@@ -1,0 +1,43 @@
+clients/gui/renderer/src/conversationTurns.ts
+  s_fce5992b31e910::t_1a18a6b4257e49 96,98-99,110-112,116
+  s_fce5992b31e910::t_583dc29308099a 108
+  s_fce5992b31e910::t_c13ac16ea3849c 50-51,54,60-66,107
+  s_fce5992b31e910::t_7038bd0fc95226 104-106,109
+clients/gui/packages/workbench/client/history-projection.ts
+  s_fce5992b31e910::t_1a18a6b4257e49 132-134,136-137,139
+clients/gui/renderer/src/ConversationHistory.tsx
+  s_fce5992b31e910::t_1a18a6b4257e49 25,104
+clients/gui/renderer/src/Messages.tsx
+  s_fce5992b31e910::t_b9cde09b5f9d60 946-947
+  s_fce5992b31e910::t_9882f0f0728d87 431-439,945,955-957,1237-1239
+  s_fce5992b31e910::t_f57cb58dd3496e 412-414,427-430,440-445,900,940-944,948-954,958-963,1128,1233-1236,1240-1263,1409,1537
+clients/gui/renderer/src/host-services.ts
+  s_fce5992b31e910::t_1a18a6b4257e49 471
+clients/gui/renderer/src/host-history-cache.ts
+  s_fce5992b31e910::t_1a18a6b4257e49 190-194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cd85f404314aabd7ce498f1dae2eb1291223bbb7",
+  "prompts": {},
+  "sessions": {
+    "s_fce5992b31e910": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24ebc-8619-7471-90d1-8707ac8f5e93",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1a18a6b4257e49": 1,
+    "t_583dc29308099a": 1,
+    "t_7038bd0fc95226": 1,
+    "t_9882f0f0728d87": 1,
+    "t_b9cde09b5f9d60": 1,
+    "t_c13ac16ea3849c": 1,
+    "t_f57cb58dd3496e": 1
+  }
+}

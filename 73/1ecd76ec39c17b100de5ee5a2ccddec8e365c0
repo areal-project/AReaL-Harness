@@ -1,0 +1,16 @@
+core/host/src/server.rs
+  h_6273be3493c652 585-594,3715-3750,3760,3762-3791,3809-3815,3817
+core/host/src/server_tests.rs
+  h_6273be3493c652 3078,3086-3098,3127-3357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "731ecd76ec39c17b100de5ee5a2ccddec8e365c0",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

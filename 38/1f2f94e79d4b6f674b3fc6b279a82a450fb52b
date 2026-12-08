@@ -1,0 +1,62 @@
+core/engine/src/model/websocket.rs
+  s_95dc45f2f0cff2::t_fc2d5132c987f1 175-176,241-242,383-384
+core/engine/src/generation.rs
+  s_95dc45f2f0cff2::t_fc2d5132c987f1 891,1749,1754-1756,1803-1806,1815-1818
+core/engine/src/execution_trace.rs
+  s_95dc45f2f0cff2::t_1c152015902707 90-94,303-316
+  s_95dc45f2f0cff2::t_d491604b0007c8 317
+core/engine/src/watchdog.rs
+  s_95dc45f2f0cff2::t_fc2d5132c987f1 25-28,44-54,57-63,65,71-81,84
+  s_95dc45f2f0cff2::t_43b796c1b21cca 43,66-70,82-83,85,87,129,133-134,136,139,143-144,146,155-164,167-168
+  s_72c36d361c6bff::t_92b8f40751fddb 64,86
+core/engine/src/model/audit.rs
+  s_95dc45f2f0cff2::t_fc2d5132c987f1 33-45
+core/engine/src/model.rs
+  s_95dc45f2f0cff2::t_43b796c1b21cca 2077-2080
+  s_95dc45f2f0cff2::t_fc2d5132c987f1 187-190,380-381,596-612,614-615,617-619,2076,2478
+  s_72c36d361c6bff::t_06744b56433375 613,616,2446-2477,2479
+core/engine/tests/watchdog.rs
+  s_95dc45f2f0cff2::t_51200745edb20a 1567
+  s_68141ec75a6b09::t_f098019bb8d962 1406-1566,1568-1621
+core/engine/src/context.rs
+  s_95dc45f2f0cff2::t_fc2d5132c987f1 1641,1699,1776,1838-1839,1856,1858
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "381f2f94e79d4b6f674b3fc6b279a82a450fb52b",
+  "prompts": {},
+  "sessions": {
+    "s_68141ec75a6b09": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24597-2b3f-7e92-80c5-06a3d54f99b7",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_72c36d361c6bff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2458e-9f3a-7a73-adfd-19ec32ec2384",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_95dc45f2f0cff2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24594-7a4e-78c3-aaf7-27d40312b26f",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1c152015902707": 1,
+    "t_43b796c1b21cca": 1,
+    "t_51200745edb20a": 1,
+    "t_ac7736ab187cd7": 1,
+    "t_fc2d5132c987f1": 1
+  }
+}

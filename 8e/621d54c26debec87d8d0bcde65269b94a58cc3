@@ -1,0 +1,14 @@
+clients/gui/health-baseline.json
+  h_6273be3493c652 185,410-411,414,417-420,426-427,431,438-440
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8e621d54c26debec87d8d0bcde65269b94a58cc3",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

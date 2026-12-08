@@ -1,0 +1,32 @@
+clients/gui/packages/ui/src/lib/math-text.ts
+  h_6273be3493c652 9-11,84-95,126-132
+clients/gui/renderer/src/Messages.test.ts
+  h_6273be3493c652 23-31
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 80,596-601,608-639,647-653,1227,1242-1261,1556,1769-1774,1797-1807,1833-1840
+clients/gui/renderer/src/MessagesRender.test.tsx
+  h_6273be3493c652 1-177
+clients/gui/renderer/src/TurnNavigation.tsx
+  h_6273be3493c652 4,464-465
+clients/gui/renderer/src/conversationPresentation.test.ts
+  h_6273be3493c652 17,1158-1304
+clients/gui/renderer/src/conversationPresentation.ts
+  h_6273be3493c652 778-872,905,970,1018-1019,1054-1055,1121-1123
+clients/gui/renderer/src/useTranscriptSelection.ts
+  h_6273be3493c652 139-144,146-149,151,153-161
+clients/gui/renderer/src/workbench.css
+  h_6273be3493c652 3446-3449
+clients/gui/scripts/conversation-content.test.mjs
+  h_6273be3493c652 3-7,10,16-19,23-32,36,38-39,43-52,59-64,72-75,79,82-87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3ef645c28d58fe2715e3f316f4f7fb8d62573b78",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

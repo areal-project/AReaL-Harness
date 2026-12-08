@@ -1,0 +1,205 @@
+clients/gui/scripts/shell-capabilities.test.cjs
+  s_89a264dde5d8f2::t_51c2187316a0ac 49
+clients/gui/scripts/test-manifest.json
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 250,258
+Makefile
+  s_89a264dde5d8f2::t_c3ba23c877c97a 388-391
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 372,379-386
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 371,390
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 378
+clients/gui/scripts/lifecycle-smoke.mjs
+  s_89a264dde5d8f2::t_c3ba23c877c97a 287,293
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 113,136,149,178-181,270,278-279,290,292,294-295,312
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 271-277,288-289
+clients/gui/app/src/core/main.cjs
+  s_89a264dde5d8f2::t_5bb89ccfa0955f 535,632
+docs/adr/0016-shared-host.en.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 7-8
+clients/gui/renderer/src/App.tsx
+  s_89a264dde5d8f2::t_51c2187316a0ac 560,582
+docs/adr/0016-shared-host.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 7-8
+AGENTS.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 17
+docs/api/local-service.en.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 5
+  s_89a264dde5d8f2::t_8aae92d447a5a1 169
+clients/gui/renderer/src/settings/ServiceStatusSettings.tsx
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 99,180-184
+  s_89a264dde5d8f2::t_9d996f95dfea78 38,91,97
+docs/design/backend-lifecycle.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 20,32
+  s_89a264dde5d8f2::t_2f6cdfcfcb81d8 33
+clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts
+  s_89a264dde5d8f2::t_5bb89ccfa0955f 49
+clients/gui/renderer/src/settings/HostServiceSettings.tsx
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 8,69-77,79-80
+  s_89a264dde5d8f2::t_9d996f95dfea78 23-24,30,52,59
+docs/api/local-service.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 5
+  s_89a264dde5d8f2::t_b1e803baba40e8 169
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_89a264dde5d8f2::t_51c2187316a0ac 238,243,295,311-312,317-318,558,1605,1733,1743
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 276-278,601,622,625,655,687
+  s_89a264dde5d8f2::t_a7622d7b11532b 221-225,227-229,231-237,239-241
+docs/design/backend-lifecycle.en.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 20,32
+  s_89a264dde5d8f2::t_a2e954b3785c83 33
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 3,19,31,74,186,197,199,208,211,320
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 198,200-207
+scripts/release-acceptance-summary.py
+  s_89a264dde5d8f2::t_c3ba23c877c97a 44
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 38
+schemas/host-lifecycle-contract-vectors.json
+  s_89a264dde5d8f2::t_51c2187316a0ac 2
+clients/gui/README.en.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 504-505
+clients/gui/renderer/src/BackendStatusNotice.tsx
+  s_89a264dde5d8f2::t_9d996f95dfea78 1,8,18,86,128,131-132
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 138-139,141-151
+clients/gui/scripts/remote-gui-quit-e2e.mjs
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 3,300,346,383-393,405,525-552,596-597,635-636,781-782,785,848,850-851,853,856,875-876,963,993-995,997-998,1017
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 18,598-634,772-779,879,903,964-977,996,1001,1003,1009,1011-1016,1025
+  s_89a264dde5d8f2::t_8aba97fe59d2cc 656,763-766,770-771,878,897-902,904-905,929-934,991-992,999-1000,1002,1004-1008,1010,1018-1020,1032
+clients/gui/scripts/backend-toast-ui-smoke.mjs
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 258
+clients/gui/scripts/host-quit.test.cjs
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 283,289
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 287
+clients/gui/package.json
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 46,65
+clients/gui/scripts/gui-host-quit-smoke.mjs
+  s_89a264dde5d8f2::t_51c2187316a0ac 50-52
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 53-67
+  s_89a264dde5d8f2::t_9270d3ec7ed72b 136,291-293,461-465,482,523,534,540,566
+clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 34,441
+  s_89a264dde5d8f2::t_9d996f95dfea78 43
+  s_89a264dde5d8f2::t_5bb89ccfa0955f 487
+clients/gui/app/src/core/service-client.cjs
+  s_89a264dde5d8f2::t_5bb89ccfa0955f 322,453,487-488,638,896-898,1142,1157-1159,1162-1163
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 495-502,504-521,523-528,530,899-904,1144-1145,1151-1156,1160-1161
+  s_89a264dde5d8f2::t_f3b67dae43939a 132
+clients/gui/scripts/update-smoke.mjs
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 68
+clients/gui/scripts/journey-manifest.json
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 70
+clients/gui/packages/workbench/client/desktop-contract/types/desktop-control.ts
+  s_89a264dde5d8f2::t_9d996f95dfea78 68
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 253-280
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_89a264dde5d8f2::t_9d996f95dfea78 440
+clients/gui/packages/workbench/client/desktop-contract/types/shared.ts
+  s_89a264dde5d8f2::t_51c2187316a0ac 130,146
+clients/gui/packages/workbench/client/desktop-contract/shared.ts
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 342
+  s_89a264dde5d8f2::t_51c2187316a0ac 370
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 15,21,34
+clients/gui/renderer/src/views/StartupScreen.tsx
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 180
+  s_89a264dde5d8f2::t_9d996f95dfea78 14,43,53
+clients/gui/renderer/src/state/useBackendRecovery.ts
+  s_89a264dde5d8f2::t_9d996f95dfea78 27
+clients/gui/AGENTS.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 7
+clients/gui/renderer/src/settings/HooksSettings.tsx
+  s_89a264dde5d8f2::t_9d996f95dfea78 155
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 154
+clients/gui/app/src/core/host-quit.cjs
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 28-30,41,82
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 33-35,40
+clients/gui/scripts/application-cleanup.mjs
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 39,45
+docs/api/desktop.en.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 17,332,334,336
+scripts/check-transitional-baseline.json
+  s_89a264dde5d8f2::t_7942c7db7158dc 70
+clients/gui/scripts/gui-crash-recovery-smoke.mjs
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 53
+clients/gui/renderer/src/desktop-services.ts
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 142
+  s_89a264dde5d8f2::t_9d996f95dfea78 143,160
+clients/gui/scripts/lifecycle-cuj-smoke.mjs
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 236
+  s_89a264dde5d8f2::t_c3ba23c877c97a 234
+REVIEW.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 25
+clients/gui/scripts/desktop-owner.test.cjs
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 182-183,185,187-188,190,192-196,198-199
+  s_89a264dde5d8f2::t_51c2187316a0ac 179,181,186,197
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_89a264dde5d8f2::t_9d996f95dfea78 137
+  s_89a264dde5d8f2::t_51c2187316a0ac 99
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 135
+clients/gui/scripts/host-home-permissions.test.cjs
+  s_89a264dde5d8f2::t_f915c3bd7f17a5 59
+docs/api/desktop.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 17,330,332,334
+docs/guides/installation.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 140
+clients/gui/packages/workbench/client/shell-ipc.ts
+  s_89a264dde5d8f2::t_5bb89ccfa0955f 15
+clients/gui/README.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 503-504
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_89a264dde5d8f2::t_a5dc09ab30e98f 56-57
+docs/guides/installation.en.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 140
+core/AGENTS.md
+  s_89a264dde5d8f2::t_1ec7c7b70e9449 3
+clients/gui/health-baseline.json
+  s_89a264dde5d8f2::t_cad041a83ff476 185
+clients/gui/packages/client/package.json
+  s_89a264dde5d8f2::t_bc6c2b063bb313 12
+clients/gui/packages/client/src/node/host-client.ts
+  s_89a264dde5d8f2::t_3da047c362dba6 92-100
+clients/gui/packages/client/src/noise.ts
+  s_89a264dde5d8f2::t_8da77750a90bc9 32,92-95
+clients/gui/renderer/src/paired-transport.test.ts
+  s_89a264dde5d8f2::t_bea46bd93853fa 10,87-99
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_89a264dde5d8f2::t_4f0d8d1a175928 521-522
+clients/gui/scripts/backend-status.test.mjs
+  s_89a264dde5d8f2::t_66af188c12ecb8 72-73,81,83-84,95
+clients/gui/scripts/desktop-exit-smoke.mjs
+  s_89a264dde5d8f2::t_16caa9b6adcea7 467,507
+clients/gui/scripts/schedule-desktop-smoke.mjs
+  s_89a264dde5d8f2::t_ad06fef9708765 614-624
+docs/api/host.en.md
+  s_89a264dde5d8f2::t_48d7d3a4d4a5da 28
+docs/api/host.md
+  s_89a264dde5d8f2::t_9fe00c24720d50 28
+docs/design/architecture.en.md
+  s_89a264dde5d8f2::t_1575ececd6c9b9 111
+docs/design/architecture.md
+  s_89a264dde5d8f2::t_e6a94adeaa50fd 110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0188eaac90d99e00941b85f1d17ad30a5d415e7e",
+  "prompts": {},
+  "sessions": {
+    "s_89a264dde5d8f2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24991-7a3a-78e2-a7ec-499ec4fb3fbe",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1ec7c7b70e9449": 1,
+    "t_51c2187316a0ac": 1,
+    "t_5bb89ccfa0955f": 1,
+    "t_7942c7db7158dc": 1,
+    "t_9d996f95dfea78": 1,
+    "t_a5dc09ab30e98f": 1,
+    "t_c3ba23c877c97a": 1,
+    "t_f915c3bd7f17a5": 1
+  }
+}

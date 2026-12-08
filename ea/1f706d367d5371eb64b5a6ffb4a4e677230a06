@@ -1,0 +1,16 @@
+core/engine/src/model.rs
+  h_6273be3493c652 669-698,2571-2599
+core/engine/src/watchdog.rs
+  h_6273be3493c652 70,77-79,88-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ea1f706d367d5371eb64b5a6ffb4a4e677230a06",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

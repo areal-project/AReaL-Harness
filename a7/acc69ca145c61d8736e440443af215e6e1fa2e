@@ -1,0 +1,28 @@
+clients/gui/app/src/core/main.cjs
+  h_6273be3493c652 517
+clients/gui/app/src/core/service-client.cjs
+  h_6273be3493c652 61,70,115-118,538-549,552,558,620
+clients/gui/packages/client/src/node/host-client.ts
+  h_6273be3493c652 766-768
+clients/gui/packages/workbench/node/native-i18n.cjs
+  h_6273be3493c652 6,51-60
+clients/gui/renderer/src/state/useBackendRecovery.ts
+  h_6273be3493c652 12,49-50,56
+clients/gui/renderer/src/views/StartupScreen.test.tsx
+  h_6273be3493c652 26,43,105,109-117
+clients/gui/renderer/src/views/StartupScreen.tsx
+  h_6273be3493c652 168-172,205
+clients/gui/scripts/host-lifecycle.test.cjs
+  h_6273be3493c652 1948-2004
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a7acc69ca145c61d8736e440443af215e6e1fa2e",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

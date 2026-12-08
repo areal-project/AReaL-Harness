@@ -1,0 +1,14 @@
+core/engine/src/permissions/reviewer.rs
+  h_6273be3493c652 75-84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6b3b148e9d3fe0e2da346feca13996165bbc93e3",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

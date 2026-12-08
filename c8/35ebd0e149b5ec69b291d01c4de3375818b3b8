@@ -1,0 +1,24 @@
+core/engine/src/model/decoder.rs
+  h_6273be3493c652 545-549,665-674,676-679,742-746,957-975,2905-3018
+core/engine/src/model/response_output.rs
+  h_6273be3493c652 156-159
+core/host/src/activity.rs
+  h_6273be3493c652 86-118,232-250
+core/host/src/gateway/interaction_tests.rs
+  h_6273be3493c652 59-62
+core/host/src/gateway/session.rs
+  h_6273be3493c652 2038-2041
+core/host/src/server.rs
+  h_6273be3493c652 300-301,367,1888,1890,1898-1903,1912,1914-1938
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c835ebd0e149b5ec69b291d01c4de3375818b3b8",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,40 @@
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.test.tsx
+  h_6273be3493c652 33-65
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.tsx
+  h_6273be3493c652 51-52,55-57
+clients/gui/renderer/src/App.tsx
+  h_6273be3493c652 33,286-294
+clients/gui/renderer/src/Messages.test.ts
+  h_6273be3493c652 1,16-23
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 25,27,218,376-384,408-412,785-789,851-861,863,875,879
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  h_6273be3493c652 18,58,599-602,605
+clients/gui/renderer/src/components/ai-elements/message.tsx
+  h_6273be3493c652 6-24
+clients/gui/renderer/src/conversationReading.test.ts
+  h_6273be3493c652 6,109-146
+clients/gui/renderer/src/conversationReading.ts
+  h_6273be3493c652 87-102
+clients/gui/renderer/src/conversationReadingDom.ts
+  h_6273be3493c652 4-5
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  h_6273be3493c652 15,776
+clients/gui/renderer/src/views/WorkbenchChrome.test.tsx
+  h_6273be3493c652 1-83
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  h_6273be3493c652 6,17,19,21-29,86-88,104,117,130,157,165,198,206,212,218,223,229,425,465-479
+clients/gui/renderer/src/workbench.css
+  h_6273be3493c652 9-10,561-562
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0ac86824a01c3b6d2255b0707e8a18f1ead8a96b",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

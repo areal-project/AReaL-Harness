@@ -1,0 +1,158 @@
+clients/gui/packages/workbench/client/desktop-contract/management.ts
+  s_8459003bacfbd1::t_70bf760ccfd8ad 1-6,18,20,22,24,30-31,35-36,52,58,65,72,110,119,123,129,131,137-138,143,145,154,156,161,163,175,177,180-181,184-185,188,191,193-480,483-496,498-524
+  s_8459003bacfbd1::t_9ef0741e40680d 7-17,19,21,23,25-29,32-34,37-51,53-57,59-64,66-71,73-109,111-118,120-122,124-128,130,132-136,139-142,144,146-153,155,157-160,162,164-174,176,178-179,182-183,186-187,189-190,192,481-482,497
+clients/gui/packages/workbench/client/desktop-contract/conversation.ts
+  s_8459003bacfbd1::t_70bf760ccfd8ad 18-648,650-679
+  s_8459003bacfbd1::t_f48c4fa2f63e1b 1-14,16-17
+  s_8459003bacfbd1::t_a090a9bb4afc6c 15,649
+clients/gui/packages/workbench/client/desktop-contract/types/preview.ts
+  s_8459003bacfbd1::t_f48c4fa2f63e1b 1-135
+core/protocol/generated/host_protocol.rs
+  s_8459003bacfbd1::t_c53cdead39ab4b 2
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_8459003bacfbd1::t_c53cdead39ab4b 2
+clients/gui/packages/workbench/client/desktop-contract.ts
+  s_8459003bacfbd1::t_70bf760ccfd8ad 3-22,25-27,33-34,37-38,68-69,74-75,86-96,99,102-108,148-150,159,162,170,172,174,176,178-181,184,190,207,209,211-214,216-221,224-228,232,234-235,247,279-282,285-287,289-598,600-765
+  s_8459003bacfbd1::t_f48c4fa2f63e1b 1-2
+  s_8459003bacfbd1::t_5d9e57b4d3a4e5 23-24,28-32,35-36,39-67,70-73,76-85,97-98,100-101,109-147,151-158,160-161,163-169,171,173,175,177,182-183,185-189,191-206,208,210,215,222-223,229-231,233,236-246,248-278,283-284,288,599
+clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts
+  s_8459003bacfbd1::t_fe9e88d90a8450 1-5,7-8,10-59
+  s_8459003bacfbd1::t_70188bc909da23 6,9
+clients/gui/packages/workbench/client/desktop-contract/types/conversation.ts
+  s_8459003bacfbd1::t_f48c4fa2f63e1b 1-401
+clients/gui/packages/workbench/client/desktop-contract/types/desktop-control.ts
+  s_8459003bacfbd1::t_f48c4fa2f63e1b 1-126,128-334
+  s_8459003bacfbd1::t_094e0f705bdb71 127
+clients/gui/packages/workbench/client/desktop-contract/types/shared.ts
+  s_8459003bacfbd1::t_f48c4fa2f63e1b 1-331
+clients/gui/packages/workbench/client/desktop-contract/shared.ts
+  s_8459003bacfbd1::t_fe9e88d90a8450 28-56,58-94,96-110,112-185,188-211,214-270,272-276,278-514,517-710
+  s_8459003bacfbd1::t_f48c4fa2f63e1b 1-24,26-27
+  s_8459003bacfbd1::t_adb4b84222a28b 25,57,95,111,186-187,212-213,271,277,515-516
+clients/gui/packages/workbench/client/desktop-contract/transport.ts
+  s_8459003bacfbd1::t_70bf760ccfd8ad 3-5,8-152,154,158-162,164,166-194,196-211,213-228,230-232,234-246,248-265,267-292
+  s_8459003bacfbd1::t_17d46ad61940a2 1-2,6-7,153,155-157,163,165,195,212,229,233,247,266
+clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts
+  s_8459003bacfbd1::t_70bf760ccfd8ad 18-555,557-566
+  s_8459003bacfbd1::t_f48c4fa2f63e1b 1-14,16-17
+  s_8459003bacfbd1::t_a034fcb25c2349 15,556
+clients/gui/packages/workbench/client/desktop-contract/management-tasks.ts
+  s_8459003bacfbd1::t_70bf760ccfd8ad 1-4,9,11,13,15-54,58-72,74-108,127-161,163-175,178,191-192,204-206,214,223,235,237,249-364,366,368,370,372,374,376-421
+  s_8459003bacfbd1::t_9fb1255e91a2fc 5-8,10,12,14,55-57,73,109-126,162,176-177,179-190,193-203,207-213,215-222,224-234,236,238-248,365,367,369,371,373,375
+.agents/skills/cross-surface-feature/SKILL.md
+  s_8459003bacfbd1::t_686b7dea9d55dc 12
+.agents/skills/mac-acceptance/SKILL.md
+  s_8459003bacfbd1::t_20132b4815c556 10
+.agents/skills/testing/SKILL.md
+  s_8459003bacfbd1::t_5c80d3d592179c 21
+clients/gui/AGENTS.md
+  s_8459003bacfbd1::t_6b523b5e5a8f87 5
+clients/gui/health-baseline.json
+  s_8459003bacfbd1::t_91c86d08d1d885 16,407-417,419-427
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_8459003bacfbd1::t_6970500eea74ac 231,236,287
+clients/gui/packages/workbench/client/desktop-contract/workspace-worktrees.ts
+  s_8459003bacfbd1::t_75bead1beca1df 10
+clients/gui/packages/workbench/package.json
+  s_8459003bacfbd1::t_fe0c8e496dac87 10-12,15-17,41-43,51-53,56-58,96-98,111-113,142-148,155
+clients/gui/renderer/src/desktop-response.ts
+  s_8459003bacfbd1::t_eafe8ed48f71b1 10-12
+clients/gui/renderer/src/host-services.ts
+  s_8459003bacfbd1::t_882739ebc3a3ba 41-46
+clients/gui/renderer/vite.config.ts
+  s_8459003bacfbd1::t_f52e6c0be7d88d 119-122
+clients/gui/scripts/bounded-history-client.test.mjs
+  s_8459003bacfbd1::t_6e3e195934df83 5
+clients/gui/scripts/browser-frame-origin-smoke.mjs
+  s_8459003bacfbd1::t_f2eb0037464871 824
+clients/gui/scripts/browser-task-benchmark.test.mjs
+  s_8459003bacfbd1::t_782aa1519f8fe0 32
+clients/gui/scripts/browser-task-paired.test.mjs
+  s_8459003bacfbd1::t_4b513ac0722e84 904,1064
+clients/gui/scripts/bug-report.test.cjs
+  s_8459003bacfbd1::t_d5c1730a1fbee0 10
+clients/gui/scripts/check-desktop-ipc-freeze.cjs
+  s_8459003bacfbd1::t_053267ab47573e 12-15,56-62,70-71
+clients/gui/scripts/cloud-media.test.cjs
+  s_8459003bacfbd1::t_880d56929750a1 23
+clients/gui/scripts/cloud-settings.test.cjs
+  s_8459003bacfbd1::t_67fbd798de0bf7 3
+clients/gui/scripts/command-semantics.test.cjs
+  s_8459003bacfbd1::t_d070d9ba393e57 4
+clients/gui/scripts/core-read-recovery.test.mjs
+  s_8459003bacfbd1::t_73139834ba1f0e 157
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_8459003bacfbd1::t_f13eeb6a021326 9,11,19-21,24-27,350,392,527,548-550
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_8459003bacfbd1::t_b6ae8bfa9871c3 9-10,12-17,28-31,171,173,202,249-250,257,270,426,444,450,513
+clients/gui/scripts/desktop-ipc-freeze.test.cjs
+  s_8459003bacfbd1::t_a8058fc09ba4b6 12,18-19
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_8459003bacfbd1::t_5ffab7a4aca36b 13-14
+clients/gui/scripts/operation-contract.test.cjs
+  s_8459003bacfbd1::t_8ee26fe0e5afd1 8
+clients/gui/scripts/plugin-command.test.cjs
+  s_8459003bacfbd1::t_7e6ad1becd2fe2 4
+clients/gui/scripts/plugin-configuration.test.cjs
+  s_8459003bacfbd1::t_9054123c3660ee 4
+clients/gui/scripts/plugin-readiness.test.cjs
+  s_8459003bacfbd1::t_9d164719181351 4
+clients/gui/scripts/plugin-store-reader.test.cjs
+  s_8459003bacfbd1::t_43f02ccec03587 4-5
+clients/gui/scripts/preview-pure.test.cjs
+  s_8459003bacfbd1::t_8082983d85fe87 156,284
+clients/gui/scripts/shell-capabilities.test.cjs
+  s_8459003bacfbd1::t_42b171e98c9be2 8-9
+clients/gui/scripts/worktree-contract.test.cjs
+  s_8459003bacfbd1::t_fd4c4c77eba8f8 7
+clients/gui/specs/E2-main-process-typing-and-ipc-contract.md
+  s_8459003bacfbd1::t_7ff0b32996f239 7
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_8459003bacfbd1::t_69ad100dccff7b 3,26,44-46,64,85,87,90,92,101-102
+clients/gui/vite.config.mts
+  s_8459003bacfbd1::t_ddc4950abd0a1f 278
+docs/api/desktop.en.md
+  s_8459003bacfbd1::t_e4c3399f889949 23
+docs/api/desktop.md
+  s_8459003bacfbd1::t_623afcf5d000d4 23
+docs/development/agent-environment.en.md
+  s_8459003bacfbd1::t_1e52018697c7f8 50
+docs/development/agent-environment.md
+  s_8459003bacfbd1::t_48489602f6b8ae 50
+docs/development/one-protocol-spec.en.md
+  s_8459003bacfbd1::t_4cdd3c15457d7e 107,284
+docs/development/one-protocol-spec.md
+  s_8459003bacfbd1::t_89faaa0bb1a00f 107,284
+schemas/areal-host-protocol-v1.json
+  s_8459003bacfbd1::t_8dcb83b7ccb2c4 35945,35992
+scripts/check-transitional-baseline.json
+  s_8459003bacfbd1::t_aa8fe64a9f1586 15
+scripts/git-hooks.py
+  s_8459003bacfbd1::t_7f739e6657ceed 170
+scripts/pre-review.py
+  s_8459003bacfbd1::t_53f5abbcf45fe7 19
+scripts/tests/test_git_hooks.py
+  s_8459003bacfbd1::t_837c62611f209a 336,340,349,356,362,368,371
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dd22ad226cdedf62da5a08591166be7f3dd564ed",
+  "prompts": {},
+  "sessions": {
+    "s_8459003bacfbd1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2460c-bb9e-7b11-9e5e-86e5f60ba6e0",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_70bf760ccfd8ad": 1,
+    "t_c53cdead39ab4b": 1,
+    "t_f48c4fa2f63e1b": 1,
+    "t_fe9e88d90a8450": 1
+  }
+}

@@ -1,0 +1,42 @@
+clients/gui/oxlint-plugin-areal/index.ts
+  h_6273be3493c652 4,23
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  h_6273be3493c652 556-617
+clients/gui/oxlint-plugin-areal/rules/no-raw-timer.ts
+  h_6273be3493c652 1-47
+clients/gui/renderer/src/App.tsx
+  h_6273be3493c652 34,192
+clients/gui/renderer/src/bots/BotInspectorPane.tsx
+  h_6273be3493c652 34,140,205
+clients/gui/renderer/src/bots/BotOAuthConnectorCard.tsx
+  h_6273be3493c652 24,93,165
+clients/gui/renderer/src/bots/BotServicesView.tsx
+  h_6273be3493c652 14,50,101
+clients/gui/renderer/src/lib/scheduleIdle.test.ts
+  h_6273be3493c652 1-2,4-51,54,59-69,98-108,154-190
+clients/gui/renderer/src/lib/scheduleIdle.ts
+  h_6273be3493c652 1-2,4-7,9,13-17,23-36,46-49,64-80
+clients/gui/renderer/src/lib/usePolling.test.tsx
+  h_6273be3493c652 1-190
+clients/gui/renderer/src/lib/usePolling.ts
+  h_6273be3493c652 1-77
+clients/gui/renderer/src/lib/useTransientFlag.test.tsx
+  h_6273be3493c652 4,43,53,73,80-94,96-102,104-105,108-133,135-137,140-168
+clients/gui/renderer/src/lib/useTransientFlag.ts
+  h_6273be3493c652 1-79
+clients/gui/renderer/src/settings/HostServiceSettings.tsx
+  h_6273be3493c652 2,5,32-39,41-49
+clients/gui/vite.config.mts
+  h_6273be3493c652 47-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b96641471c7689e05c57d8a6324460a2545b64ff",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

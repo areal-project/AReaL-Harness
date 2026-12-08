@@ -1,0 +1,18 @@
+clients/gui/renderer/src/ConversationHistory.test.tsx
+  h_6273be3493c652 9-28,40,117-142
+clients/gui/renderer/src/conversationTurns.test.ts
+  h_6273be3493c652 425-534,610-656
+clients/gui/renderer/src/host-services.test.ts
+  h_6273be3493c652 1654-1689
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "874904a25b2716641f664d901d93aa4715652945",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

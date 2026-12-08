@@ -1,0 +1,22 @@
+clients/gui/app/src/core/quit-coordinator.ts
+  h_6273be3493c652 388-417
+clients/gui/packages/workbench/node/native-i18n.cjs
+  h_6273be3493c652 46-54
+clients/gui/scripts/host-quit.test.cjs
+  h_6273be3493c652 957-995
+core/engine/src/store.rs
+  h_6273be3493c652 744-745,747
+core/engine/tests/lifecycle.rs
+  h_6273be3493c652 109,128-131,133-134,136-139,142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1a6a6868cf7999040e1d6cce3d506899398c19f5",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

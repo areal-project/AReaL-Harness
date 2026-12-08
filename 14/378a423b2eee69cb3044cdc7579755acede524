@@ -1,0 +1,59 @@
+clients/gui/packages/ui/src/conversation/activity-group/activity-group.tsx
+  s_7a446042910880::t_98cff6fb7ed0ec 9-12,29-30,41-48,54,60-62
+clients/gui/renderer/src/Composer.tsx
+  s_7a446042910880::t_cf94adb57fd804 157,178-179,791-795,803,818-826
+clients/gui/renderer/src/ConversationTimeline.tsx
+  s_7a446042910880::t_ce0421e65444c3 1,7,20-28,30-31,49-51,53-96,98
+clients/gui/renderer/src/Messages.md
+  s_54332ab66e8fc0::t_b12705bc80a264 61
+clients/gui/renderer/src/Messages.tsx
+  s_7a446042910880::t_87b05b2c2eb4a2 71,129,150-151,192-195,887,898-909,1269-1280,1283-1294,1322-1332,1709-1717
+clients/gui/renderer/src/TurnActivity.test.tsx
+  s_7a446042910880::t_4184e0001ae4ed 5,309-359
+clients/gui/renderer/src/TurnElapsed.tsx
+  s_7a446042910880::t_f90fda1fc6939d 39-84,125-126,156-160
+clients/gui/renderer/src/TurnExecution.test.tsx
+  s_54332ab66e8fc0::t_830a146503fee2 265-289
+clients/gui/renderer/src/TurnExecution.tsx
+  s_7a446042910880::t_a37f2194f639a6 13,224-233,239-241
+clients/gui/renderer/src/activity-runs.cases.json
+  s_7a446042910880::t_04ee8e469d197c 84-100
+clients/gui/renderer/src/conversationEvents.test.ts
+  s_54332ab66e8fc0::t_64025d245df438 120-138
+clients/gui/renderer/src/conversationEvents.ts
+  s_7a446042910880::t_43d04b77b7a182 8,77-80,87
+clients/gui/renderer/src/conversationPresentation.ts
+  s_7a446042910880::t_13f5945bb5d0b9 61-62,104-105,141-142,240-241,245-246,254-256,265-270,273,283,285,313-328
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_7a446042910880::t_62c38403600515 19-20,58-69
+clients/gui/renderer/src/i18n/messages/timeline.ts
+  s_7a446042910880::t_0d9a8f067e96ed 35-46
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_7a446042910880::t_c4e3fa3e5a4f74 6,290,491-495,581
+clients/gui/renderer/src/workbench.css
+  s_7a446042910880::t_224a5b598eea09 5764-5794
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "14378a423b2eee69cb3044cdc7579755acede524",
+  "prompts": {},
+  "sessions": {
+    "s_54332ab66e8fc0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24562-4ff2-7981-b30d-d7d0befd6204",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_7a446042910880": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24562-839c-7e03-b6e1-0f74839ed5e7",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

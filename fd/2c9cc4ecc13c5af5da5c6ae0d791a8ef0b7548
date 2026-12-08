@@ -1,0 +1,20 @@
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  h_6273be3493c652 50-54
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  h_6273be3493c652 1-153
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  h_6273be3493c652 478-481,524-534
+clients/gui/renderer/src/workbench.css
+  h_6273be3493c652 319-321
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fd2c9cc4ecc13c5af5da5c6ae0d791a8ef0b7548",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

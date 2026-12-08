@@ -1,0 +1,30 @@
+clients/gui/packages/workbench/node/diagnostics.cjs
+  h_6273be3493c652 108
+clients/gui/renderer/src/ToolEvent.tsx
+  h_6273be3493c652 8,47,55-132,140-146,319-325
+clients/gui/renderer/src/TurnExecution.test.tsx
+  h_6273be3493c652 445-491
+clients/gui/renderer/src/conversationPresentation.test.ts
+  h_6273be3493c652 1304-1422
+clients/gui/renderer/src/conversationPresentation.ts
+  h_6273be3493c652 251-254,280-281,283,285-288,290-293,296-305,307-319,360-377,505-507,513-514,553-559,562-568,570-585,587-593,825-829,834-846,849-852,857-863,969-973,979-991,1084-1090,1102-1109,1112-1128
+clients/gui/renderer/src/prompt-editor/useComposerToolbarFit.ts
+  h_6273be3493c652 2,78-83,86-92,96-102,108-117,119-129,137-138
+clients/gui/renderer/src/resilience/rendererErrorBuffer.ts
+  h_6273be3493c652 74,77-81,257,282-298,303
+clients/gui/renderer/src/resilience/resilience.test.tsx
+  h_6273be3493c652 9,425-485
+clients/gui/renderer/src/useWorkspaceChanges.ts
+  h_6273be3493c652 1,15-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d4c320d21e74ff03f31d791c5d3510eda1fa12b9",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

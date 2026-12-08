@@ -1,0 +1,26 @@
+clients/gui/package.json
+  h_6273be3493c652 20,137-138
+clients/gui/packages/ui/skills/areal-ui-critique/SKILL.md
+  h_6273be3493c652 19-20,23,65
+clients/gui/scripts/layout-shift-audit.mjs
+  h_6273be3493c652 1-569
+clients/gui/scripts/support/layout-shift-probe.mjs
+  h_6273be3493c652 1-394
+clients/gui/scripts/support/layout-shift-probe.test.mjs
+  h_6273be3493c652 1-161
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 1167-1177
+clients/gui/scripts/ui-audit-probe.mjs
+  h_6273be3493c652 2-4,6,9,13-21,28-56,62-63,66-71,111,113,115-121,128,161-168,173-175,193,195-206,210-214,293-301,341-350,489,491,494-499,505-506,537,551-555,661-662,667,672,675
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "41d7e237677922eee8a44c7726cb1fdef087c109",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

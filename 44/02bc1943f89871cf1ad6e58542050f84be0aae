@@ -1,0 +1,18 @@
+clients/gui/renderer/src/navigationIcons.test.tsx
+  h_6273be3493c652 40,51-54,59-64
+clients/gui/renderer/src/navigationIcons.tsx
+  h_6273be3493c652 1,31,37,40,61-111
+clients/gui/renderer/src/workbench.css
+  h_6273be3493c652 234-265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4402bc1943f89871cf1ad6e58542050f84be0aae",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

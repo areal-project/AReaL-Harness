@@ -1,0 +1,14 @@
+clients/gui/renderer/src/Composer.tsx
+  h_6273be3493c652 820-821,826,829,833,836-839,877-880,911,916,964
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "22a417e9e3381c4403bb9b66fafd7664c0ff8358",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
