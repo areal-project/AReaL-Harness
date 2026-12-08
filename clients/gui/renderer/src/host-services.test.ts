@@ -1687,6 +1687,479 @@ describe("Host renderer read authority", () => {
     for (let index = 1; index <= 6; ++index) expect(ids).toContain(`item-${index}`);
     expect(ids).toContain("latest-item");
   });
+
+  it("preserves loaded history and viewGeneration across in-progress tool completions and sliding tail windows", async () => {
+    const turnId = "long-turn";
+    const turnHead = { id: turnId, status: "inProgress" };
+    const mkEntry = (id: string, text: string) => ({
+      ...entry,
+      sourceTurnId: turnId,
+      sourceItemId: id,
+      sourceTurnStatus: "inProgress",
+      turn: turnHead,
+      item: { id, type: "agentMessage", text },
+    });
+    const initialObs = {
+      thread: {
+        id: "thread",
+        turns: [
+          {
+            ...turnHead,
+            items: [
+              { id: "fs-create", type: "agentMessage", text: "big create" },
+              { id: "late-1", type: "agentMessage", text: "spotted error" },
+              { id: "edit-fail", type: "agentMessage", text: "edit failed" },
+            ],
+          },
+        ],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "snap-1:p1", complete: false },
+    };
+    const wire = transport(initialObs, (params) => {
+      const [snap, tag] = String(params.cursor).split(":");
+      if (tag === "p1") {
+        return {
+          snapshotId: snap,
+          complete: false,
+          nextCursor: `${snap}:p2`,
+          data: [mkEntry("mid-1", "wiring ready"), mkEntry("mid-2", "batch verified")],
+        };
+      }
+      if (tag === "p2") {
+        return {
+          snapshotId: snap,
+          complete: false,
+          nextCursor: `${snap}:p3`,
+          data: [mkEntry("u0", "user prompt"), mkEntry("plan-1", "plan update")],
+        };
+      }
+      return {
+        snapshotId: snap,
+        complete: true,
+        nextCursor: null,
+        data: [mkEntry("origin-0", "earliest")],
+      };
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    try {
+      await until(services);
+      const reads = services.reads!;
+      await reads.selectSession({ projectId: "alias", threadId: "thread" });
+      await reads.loadOlder();
+      await reads.loadOlder();
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const before = await getThread();
+      const generation = before.displayHistory.viewGeneration;
+      await reads.acquire("viewport", generation);
+      await reads.retain("viewport", 1, { turnId, itemId: "u0" }, generation);
+      const historyCountBefore = wire.requests.filter((r) => r.method === "session.history").length;
+
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 1,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-2", nextCursor: "snap-2:p1", complete: false },
+          },
+          turns: [
+            {
+              id: turnId,
+              head: turnHead,
+              order: ["fs-create", "late-1", "edit-fail", "late-2"],
+              items: [
+                { id: "late-2", value: { id: "late-2", type: "agentMessage", text: "retry" } },
+              ],
+            },
+          ],
+        },
+      });
+      const afterAppend = await getThread();
+      expect(afterAppend.displayHistory.viewGeneration).toBe(generation);
+      expect(afterAppend.displayHistory.gaps).toEqual([]);
+      expect(afterAppend.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "u0",
+        "plan-1",
+        "mid-1",
+        "mid-2",
+        "fs-create",
+        "late-1",
+        "edit-fail",
+        "late-2",
+      ]);
+      expect(await reads.ensureAnchor("viewport", 2, { turnId, itemId: "u0" }, generation)).toBe(
+        "ready",
+      );
+      expect(wire.requests.filter((r) => r.method === "session.history").length).toBe(
+        historyCountBefore,
+      );
+
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 2,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-3", nextCursor: "snap-3:p1", complete: false },
+          },
+          turns: [
+            {
+              id: turnId,
+              head: turnHead,
+              order: ["edit-fail", "late-2", "late-3"],
+              items: [
+                { id: "late-3", value: { id: "late-3", type: "agentMessage", text: "fixed" } },
+              ],
+            },
+          ],
+        },
+      });
+      const afterSlide = await getThread();
+      expect(afterSlide.displayHistory.viewGeneration).toBe(generation);
+      expect(afterSlide.displayHistory.gaps).toEqual([]);
+      expect(afterSlide.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "u0",
+        "plan-1",
+        "mid-1",
+        "mid-2",
+        "fs-create",
+        "late-1",
+        "edit-fail",
+        "late-2",
+        "late-3",
+      ]);
+
+      await reads.loadOlder(undefined, generation);
+      const afterOlder = await getThread();
+      expect(afterOlder.displayHistory.complete).toBe(true);
+      expect(afterOlder.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "origin-0",
+        "u0",
+        "plan-1",
+        "mid-1",
+        "mid-2",
+        "fs-create",
+        "late-1",
+        "edit-fail",
+        "late-2",
+        "late-3",
+      ]);
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
+
+  it("retains slid live items within page budget when an in-progress turn crosses the single-page limit", async () => {
+    const turnId = "growing-turn";
+    const turnHead = { id: turnId, status: "inProgress" };
+    const initialObs = {
+      thread: {
+        id: "thread",
+        turns: [
+          {
+            ...turnHead,
+            items: [
+              { id: "u0", type: "userMessage", content: [{ type: "text", text: "start" }] },
+              { id: "step-1", type: "agentMessage", text: "a".repeat(60 * 1024) },
+              { id: "step-2", type: "agentMessage", text: "b".repeat(60 * 1024) },
+            ],
+          },
+        ],
+      },
+      history: { snapshotId: "snap-0", nextCursor: null, complete: true },
+    };
+    const wire = transport(initialObs);
+    const services = createHostReadServices(undefined, options(wire.factory));
+    try {
+      await until(services);
+      await services.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const generation = (await getThread()).displayHistory.viewGeneration;
+
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 1,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-1", nextCursor: "snap-1:older", complete: false },
+          },
+          turns: [
+            {
+              id: turnId,
+              head: turnHead,
+              order: ["step-2", "step-3"],
+              items: [
+                {
+                  id: "step-3",
+                  value: { id: "step-3", type: "agentMessage", text: "c".repeat(60 * 1024) },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const crossed = await getThread();
+      expect(crossed.displayHistory.viewGeneration).toBe(generation);
+      expect(crossed.displayHistory.complete).toBe(true);
+      expect(crossed.displayHistory.gaps).toEqual([]);
+      expect(crossed.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "u0",
+        "step-1",
+        "step-2",
+        "step-3",
+      ]);
+
+      for (let step = 4; step <= 23; step += 1) {
+        wire.send({
+          ...identity,
+          event: "session.updated",
+          sequence: step - 2,
+          patch: {
+            head: {
+              ...initialObs,
+              history: {
+                snapshotId: `snap-${step - 2}`,
+                nextCursor: `snap-${step - 2}:older`,
+                complete: false,
+              },
+            },
+            turns: [
+              {
+                id: turnId,
+                head: turnHead,
+                order: [`step-${step - 1}`, `step-${step}`],
+                items: [
+                  {
+                    id: `step-${step}`,
+                    value: {
+                      id: `step-${step}`,
+                      type: "agentMessage",
+                      text: "x".repeat(60 * 1024),
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      const bounded = await getThread();
+      expect(bounded.displayHistory.viewGeneration).toBe(generation);
+      expect(bounded.displayHistory.omitted).toBe(true);
+      expect(bounded.displayHistory.gaps.length).toBeGreaterThan(0);
+      expect(bounded.turns[0].items.length).toBeLessThan(24);
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
+
+  it("inserts a reloadable gap on a disjoint in-progress jump and resets cleanly on HISTORY_CURSOR_STALE", async () => {
+    const turnId = "jump-turn";
+    const turnHead = { id: turnId, status: "inProgress" };
+    const initialObs = {
+      thread: {
+        id: "thread",
+        turns: [
+          {
+            ...turnHead,
+            items: [
+              { id: "live-1", type: "agentMessage", text: "live 1" },
+              { id: "live-2", type: "agentMessage", text: "live 2" },
+            ],
+          },
+        ],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "snap-1:p1", complete: false },
+    };
+    let staleOnce = false;
+    const wire = transport(initialObs, (params) => {
+      if (params.cursor === "snap-1:p2" && !staleOnce) {
+        staleOnce = true;
+        throw Object.assign(new Error("cursor stale"), {
+          code: "HISTORY_CURSOR_STALE",
+          coreError: { data: { reason: "HISTORY_CURSOR_STALE" } },
+        });
+      }
+      if (params.cursor === "snap-1:p1") {
+        return {
+          snapshotId: "snap-1",
+          complete: false,
+          nextCursor: "snap-1:p2",
+          data: [
+            {
+              ...entry,
+              sourceTurnId: turnId,
+              sourceItemId: "older-1",
+              sourceTurnStatus: "inProgress",
+              turn: turnHead,
+              item: { id: "older-1", type: "agentMessage", text: "older 1" },
+            },
+          ],
+        };
+      }
+      return {
+        snapshotId: "snap-jump",
+        complete: true,
+        nextCursor: null,
+        data: [
+          {
+            ...entry,
+            sourceTurnId: turnId,
+            sourceItemId: "missed-1",
+            sourceTurnStatus: "inProgress",
+            turn: turnHead,
+            item: { id: "missed-1", type: "agentMessage", text: "missed 1" },
+          },
+        ],
+      };
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    try {
+      await until(services);
+      const reads = services.reads!;
+      await reads.selectSession({ projectId: "alias", threadId: "thread" });
+      await reads.loadOlder();
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const generation = (await getThread()).displayHistory.viewGeneration;
+
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 1,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-jump", nextCursor: "snap-jump:p1", complete: false },
+          },
+          turns: [
+            {
+              id: turnId,
+              head: turnHead,
+              order: ["live-99"],
+              items: [
+                { id: "live-99", value: { id: "live-99", type: "agentMessage", text: "huge" } },
+              ],
+            },
+          ],
+        },
+      });
+      const jumped = await getThread();
+      expect(jumped.displayHistory.viewGeneration).toBe(generation);
+      expect(jumped.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "older-1",
+        "live-1",
+        "live-2",
+        "live-99",
+      ]);
+      expect(jumped.displayHistory.gaps).toHaveLength(1);
+      expect(jumped.displayHistory.gaps[0].beforeItemId).toBe("live-99");
+
+      await expect(reads.loadOlder(undefined, generation)).rejects.toThrow();
+      const recovered = await getThread();
+      expect(recovered.displayHistory.viewGeneration).not.toBe(generation);
+      await reads.loadOlder(undefined, recovered.displayHistory.viewGeneration);
+      expect((await getThread()).turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "missed-1",
+        "live-99",
+      ]);
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
+
+  it("keeps contiguous stale pages between a pinned anchor and live tail during a genuine replacement", async () => {
+    const turnId = "turn-1";
+    const turnHead = { id: turnId, status: "completed" };
+    const mkEntry = (id: string, text: string) => ({
+      ...entry,
+      sourceTurnId: turnId,
+      sourceItemId: id,
+      sourceTurnStatus: "completed",
+      turn: turnHead,
+      item: { id, type: "agentMessage", text },
+    });
+    const initialObs = {
+      thread: {
+        id: "thread",
+        turns: [{ ...turnHead, items: [{ id: "tail-1", type: "agentMessage", text: "tail" }] }],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "snap-1:p1", complete: false },
+    };
+    const wire = transport(initialObs, (params) => {
+      const [snap, tag] = String(params.cursor).split(":");
+      if (tag === "p1") {
+        return {
+          snapshotId: snap,
+          complete: false,
+          nextCursor: `${snap}:p2`,
+          data: [mkEntry("mid-1", "middle")],
+        };
+      }
+      return {
+        snapshotId: snap,
+        complete: true,
+        nextCursor: null,
+        data: [mkEntry("u0", "top")],
+      };
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    try {
+      await until(services);
+      const reads = services.reads!;
+      await reads.selectSession({ projectId: "alias", threadId: "thread" });
+      await reads.loadOlder();
+      await reads.loadOlder();
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const gen1 = (await getThread()).displayHistory.viewGeneration;
+      await reads.acquire("viewport", gen1);
+      await reads.retain("viewport", 1, { turnId, itemId: "u0" }, gen1);
+
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 1,
+        patch: {
+          head: {
+            ...initialObs,
+            history: {
+              snapshotId: "snap-replacement",
+              nextCursor: "snap-replacement:p1",
+              complete: false,
+            },
+          },
+          turns: [],
+        },
+      });
+      const replaced = await getThread();
+      expect(replaced.displayHistory.viewGeneration).not.toBe(gen1);
+      expect(replaced.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "u0",
+        "mid-1",
+        "tail-1",
+      ]);
+      expect(
+        await reads.ensureAnchor(
+          "viewport",
+          2,
+          { turnId, itemId: "u0" },
+          replaced.displayHistory.viewGeneration,
+        ),
+      ).toBe("ready");
+      const restored = await getThread();
+      expect(restored.displayHistory.restoringItems).toEqual([]);
+      expect(restored.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "u0",
+        "mid-1",
+        "tail-1",
+      ]);
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
   it("takes only shell state from the desktop; projects, settings, tasks and side chats come from Host", async () => {
     const page = new EventTarget();
     vi.stubGlobal("window", page);
