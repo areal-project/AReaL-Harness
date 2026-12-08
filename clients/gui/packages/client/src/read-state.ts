@@ -337,14 +337,20 @@ export function applyConversationPatch(snapshot: JsonObject, patch: unknown): Js
       throw new Error("Incomplete new turn");
     const items = new Map(nodes(old?.items ?? []).map((v) => [v.id, v]));
     for (const item of turn.items) {
-      if (
-        !record(item) ||
-        typeof item.id !== "string" ||
-        !record(item.value) ||
-        item.value.id !== item.id
-      )
-        throw new Error("Invalid item patch");
-      items.set(item.id, item.value);
+      if (!record(item) || typeof item.id !== "string") throw new Error("Invalid item patch");
+      const hasValue = item.value !== undefined;
+      const hasTextAppend = item.textAppend !== undefined;
+      if (hasValue === hasTextAppend) throw new Error("Invalid item patch");
+      if (hasValue) {
+        if (!record(item.value) || item.value.id !== item.id) throw new Error("Invalid item patch");
+        items.set(item.id, item.value);
+      } else {
+        if (typeof item.textAppend !== "string") throw new Error("Invalid item patch");
+        const previous = items.get(item.id);
+        if (!previous || typeof previous.text !== "string")
+          throw new Error("Missing item for textAppend patch");
+        items.set(item.id, { ...previous, text: `${previous.text}${item.textAppend}` });
+      }
     }
     const next = {
       ...(record(turn.head) ? turn.head : old),

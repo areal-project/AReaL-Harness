@@ -12150,7 +12150,8 @@
               "gui-read-v1",
               "gui-write-v1",
               "sessionOpenAutoV1",
-              "activationErrorV1"
+              "activationErrorV1",
+              "conversationTextAppendV1"
             ]
           }
         },
@@ -13668,7 +13669,8 @@
               "gui-write-v1",
               "persistedHistoryV1",
               "sessionOpenAutoV1",
-              "activationErrorV1"
+              "activationErrorV1",
+              "conversationTextAppendV1"
             ]
           }
         },
@@ -14770,11 +14772,13 @@
         },
         "value": {
           "$ref": "#/$defs/NativeCoreObject"
+        },
+        "textAppend": {
+          "type": "string"
         }
       },
       "required": [
-        "id",
-        "value"
+        "id"
       ],
       "additionalProperties": false
     },

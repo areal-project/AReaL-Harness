@@ -671,4 +671,45 @@ describe("turnContextStamp", () => {
     expect(stamp(project({ id: "main" }, other, false))).not.toBe(base);
     expect(stamp(project({ id: "main" }), thread([], { title: "renamed" }))).not.toBe(base);
   });
+
+  it("keeps historical turn memo stamp stable when volatile streaming thread metadata updates", () => {
+    const project = { id: "p", state: { connected: true, threads: { main: { id: "main" } } } };
+    const live = { onFile: () => {} };
+    const initial = turnContextStamp(
+      project,
+      thread([], {
+        updatedAt: 1,
+        preview: "hello",
+        activity: "working",
+        desktop: { archived: false, promptPrediction: { status: "pending" } },
+      }),
+      [],
+      live,
+    );
+    const nextChunk = turnContextStamp(
+      project,
+      thread([], {
+        updatedAt: 200,
+        preview: "hello streaming world",
+        activity: "needsYou",
+        desktop: { archived: false, promptPrediction: { status: "ready", text: "next?" } },
+      }),
+      [],
+      live,
+    );
+    expect(nextChunk).toBe(initial);
+    // 非易变字段（如 archived）变化仍正常刷新轮次缓存。
+    const archived = turnContextStamp(
+      project,
+      thread([], {
+        updatedAt: 200,
+        preview: "hello streaming world",
+        activity: "needsYou",
+        desktop: { archived: true, promptPrediction: { status: "ready", text: "next?" } },
+      }),
+      [],
+      live,
+    );
+    expect(archived).not.toBe(initial);
+  });
 });

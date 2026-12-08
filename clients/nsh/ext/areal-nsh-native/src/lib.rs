@@ -142,4 +142,34 @@ impl SessionBridge {
     pub fn pending_unknown_count(&self) -> u32 {
         self.core.submissions.pending_unknown_ids().len() as u32
     }
+
+    /// 只读探测本机 Host 描述符（有界 <= 64 KiB）：仅返回非敏感公开连接元数据，
+    /// 绝不读取或暴露凭据/票据，也不注册 Electron 原生前端 `source` 或持有 Host 生命周期管道。
+    pub fn inspect_local_host_descriptor(&self, descriptor_path: String) -> Result<String, String> {
+        use std::io::Read;
+        const MAX_DESCRIPTOR_BYTES: u64 = 64 * 1024;
+        let file = std::fs::File::open(&descriptor_path)
+            .map_err(|e| format!("host descriptor unavailable: {e}"))?;
+        let mut raw = String::new();
+        file.take(MAX_DESCRIPTOR_BYTES + 1)
+            .read_to_string(&mut raw)
+            .map_err(|e| format!("host descriptor read failed: {e}"))?;
+        if raw.len() as u64 > MAX_DESCRIPTOR_BYTES {
+            return Err("host descriptor exceeds 64 KiB bound".to_owned());
+        }
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid host descriptor json: {e}"))?;
+        let summary = serde_json::json!({
+            "available": true,
+            "hostId": parsed.get("hostId").and_then(serde_json::Value::as_str),
+            "hostGeneration": parsed.get("hostGeneration").and_then(serde_json::Value::as_str),
+            "protocolVersion": parsed.get("protocolVersion").and_then(serde_json::Value::as_u64),
+            "wsUrl": parsed
+                .get("wsUrl")
+                .or_else(|| parsed.get("loopbackUrl"))
+                .and_then(serde_json::Value::as_str),
+            "mode": "ordinary-host-ws-client",
+        });
+        serde_json::to_string(&summary).map_err(|e| e.to_string())
+    }
 }

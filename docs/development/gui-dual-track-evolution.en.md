@@ -29,11 +29,18 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
 | 16 KiB | 200 | 16,200 B | 1,798,607 B | **111.0x** | 6.14 ms | 55 µs |
 | 64 KiB | 200 | 65,400 B | 7,102,812 B | **108.6x** | 7.46 ms | 68 µs |
 
-**Takeaway**: Rust `difference()` computation itself is negligible (p95 55–80 µs); the real cross-framework cost is the **~108x–121x serialization, wire transfer, and parse amplification** caused by full-item replacement. Stage 1 should add capability-negotiated incremental text deltas in the Host protocol owner so both Electron and NSH benefit together.
+**Stage 1 measured improvement (`conversationTextAppendV1` shipped)**: Added capability-negotiated incremental text-append patches across `schemas/areal-host-protocol-v1.json`, `core/host/src/conversation_read.rs`, `clients/client-core`, and `@areal/client` (emitting `{ id, textAppend }` only when an existing item's sole change is appending a UTF-8 suffix to `text`, and automatically falling back to full `{ id, value }` for legacy clients or non-append mutations). Same 200-step benchmark before vs. after:
+
+| Target Active Body | Ideal Pure Delta | Legacy Full Item (Amp.) | `conversationTextAppendV1` (Amp.) | Wire Reduction | Single-step `difference()` p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 KiB | 4,000 B | 483,341 B (120.8x) | 48,383 B (12.1x) | **-90.0%** | 39 µs |
+| 16 KiB | 16,200 B | 1,798,607 B (111.0x) | 61,470 B (3.8x) | **-96.6%** | 24 µs |
+| 64 KiB | 65,400 B | 7,102,812 B (108.6x) | 114,248 B (1.7x) | **-98.4%** | 60 µs |
 
 ### 1.3 Electron Hotspots & Blocking Freeze Ratchet
 
-- **Rendering hotspots**: `clients/gui/renderer/src/Messages.tsx` (1,952 LOC) currently has zero `React.memo`, zero viewport virtualization, and only one `useMemo`, causing high-frequency streaming updates to re-render the full timeline and re-layout `Streamdown`. Stage 1 targets `rAF` chunk batching and block-level render isolation.
+- **Rendering hotspot & Stage 1 fix**: Although `clients/gui/renderer/src/Messages.tsx` already wraps turns in `MemoTurn`, `turnContextStamp` in `conversationTurns.ts` previously serialized volatile streaming thread metadata (`updatedAt`, `preview`, `activity`, `desktop.promptPrediction`), invalidating every historical `MemoTurn` on every streaming token. Stage 1 strips those volatile fields with regression tests; subsequent work targets viewport virtualization and `Streamdown` block-level isolation.
+- **Product subtraction slice (Bots / Trajectory decoupling)**: Removed eager startup `preloadBotsWorkspace()` in `App.tsx` (now loaded strictly on demand) and added lazy standalone surface routing (`?surface=bots`, `?surface=trajectory&projectId=...&threadId=...`) via `StandaloneSurface` with zero default-boot overhead.
 - **Stylesheet freeze gate**: Added a **blocking `workbenchCssLines` metric** to `clients/gui/scripts/gui-health.mjs` and `clients/gui/health-baseline.json` (baseline `5945`, direction `down`, excluded from advisory `scaleMetrics`) so `renderer/src/workbench.css` is strictly delete-only, verified by `gui-health.test.mjs`.
 
 ---
@@ -82,7 +89,11 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
 ## 4. Milestones & W6 Three-Vote Go/No-Go Gate
 
 - **W2 (Stage 0 complete)**: Quantified Host 4/16/64 KiB streaming baseline, 7 boundary tests passing in `clients/client-core`, blocking `workbenchCssLines` ratchet in `gui-health`, and `clients/nsh/` passing `nsh check` and `nsh test`.
-- **W4 (Stage 1 milestone)**: Host capability-negotiated incremental streaming delta (where justified by baseline), Electron core rendering surgery & high-frequency `@areal/ui` consolidation, Bots/Trajectory subtraction live, and NSH first-pass stress tests on 120Hz streaming + split resize, native Chinese IME, and dropped-response recovery.
+- **W4 (Stage 1 milestone — initial vertical slice landed)**:
+  - Track 1: End-to-end `conversationTextAppendV1` across schema, Host, `areal-client-core`, and `@areal/client` (**98.4%** wire byte reduction at 64 KiB);
+  - Track 2: Eliminated streaming `MemoTurn` cache invalidation in `turnContextStamp`;
+  - Track 3: Removed eager Bots startup preloading and added lazy standalone surface routing (`?surface=bots` / `?surface=trajectory`);
+  - Track 4: Upgraded `clients/nsh/` with `conversationTextAppendV1`, read-only local Host descriptor probing, split-pane layout state, and multi-line Composer IME composition guards (4/4 headless `nsh test` passing including 200-step 64 KiB `textAppend` streaming; live-window 120Hz scroll and OS Chinese IME verification remain gated for Stage 2 hardware acceptance).
 - **W6 (Stage 2 three independent decision votes)**:
   1. **NSH Desktop Vote**: On real macOS hardware, 120Hz streaming/resize, native Chinese IME (zero accidental send / dropped chars), 1,500-turn history load (`clickToPaint ≤ 200 ms`), and memory peak **meaningfully outperform the upgraded Electron build** → promote NSH to macOS Canary; otherwise stay on upgraded Electron with zero main-branch churn.
   2. **Rust Client Core Vote**: `clients/client-core` covers core observe/submit/recover paths with 100% parity → adopt in the NSH mobile client.

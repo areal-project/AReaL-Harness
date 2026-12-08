@@ -29,11 +29,18 @@
 | 16 KiB | 200 | 16,200 B | 1,798,607 B | **111.0x** | 6.14 ms | 55 µs |
 | 64 KiB | 200 | 65,400 B | 7,102,812 B | **108.6x** | 7.46 ms | 68 µs |
 
-**结论**：Rust 侧 `difference()` 计算极快（p95 55–80 µs），真正跨框架的开销来自**整项替换引发的 ~108x–121x 序列化/传输/解析放大**。Stage 1 应在 Host 协议所有者处通过能力协商引入流式文本增量更新，让 Electron 与 NSH 同时受益。
+**Stage 1 实测收益（已落地 `conversationTextAppendV1` 能力协商）**：在 `schemas/areal-host-protocol-v1.json`、`core/host/src/conversation_read.rs`、`clients/client-core` 与 `@areal/client` 中引入能力协商式文本增量补丁（仅当已有 Item 唯一变化是 `text` 字符串追加后缀时发出 `{ id, textAppend }`；旧客户端或非纯追加变化自动回落整项 `{ id, value }`），同场景 200 步复测对比如下：
+
+| 活动正文终态 | 理想纯增量 | 旧整项替换（放大） | `conversationTextAppendV1`（放大） | 传输降幅 | 单步 `difference()` p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 KiB | 4,000 B | 483,341 B（120.8x） | 48,383 B（12.1x） | **-90.0%** | 39 µs |
+| 16 KiB | 16,200 B | 1,798,607 B（111.0x） | 61,470 B（3.8x） | **-96.6%** | 24 µs |
+| 64 KiB | 65,400 B | 7,102,812 B（108.6x） | 114,248 B（1.7x） | **-98.4%** | 60 µs |
 
 ### 1.3 Electron 渲染热点与冻结门禁
 
-- **渲染热点定位**：`clients/gui/renderer/src/Messages.tsx`（1,952 行）当前缺少 `React.memo` 与视口虚拟化，且整文件仅 1 处 `useMemo`，高频流式更新易触发全时间线重渲染与 `Streamdown` 重排版；Stage 1 将优先对该热点做 `rAF` 合批与块级隔离。
+- **渲染热点定位与 Stage 1 修复**：`clients/gui/renderer/src/Messages.tsx` 虽已使用 `MemoTurn` 包裹各 Turn，但此前 `conversationTurns.ts` 的 `turnContextStamp` 将整条 `localThread` 头部（含每次流式分片均递增的 `updatedAt`、`preview`、`activity` 及 `desktop.promptPrediction`）序列化进缓存键，导致每个流式 token 都击穿所有历史 Turn 的 `MemoTurn`。Stage 1 已剥离上述非渲染易变字段并补充回归单测；后续阶段继续推进视口虚拟化与 `Streamdown` 块级隔离。
+- **产品减法首步（Bots / Trajectory 解耦）**：已移除 `App.tsx` 启动时的 eager `preloadBotsWorkspace()`（仅在用户打开 Bots 时按需加载），并新增独立子界面路由 `StandaloneSurface`（`?surface=bots`、`?surface=trajectory&projectId=...&threadId=...`，默认启动路径懒加载零开销），为后续把低频管理/审计面彻底独立为外部网页入口铺平道路。
 - **样式冻结门禁**：已在 `clients/gui/scripts/gui-health.mjs` 与 `clients/gui/health-baseline.json` 新增**阻断级指标 `workbenchCssLines`**（基线 `5945`，方向 `down`，不纳入 advisory `scaleMetrics`），强制 `renderer/src/workbench.css` 只删不增，并配套 `gui-health.test.mjs` 单测防回归。
 
 ---
@@ -82,7 +89,11 @@
 ## 4. 里程碑与 W6 三票 Go/No-Go 闸门
 
 - **W2（Stage 0 完成）**：完成 Host 4/16/64 KiB 流式基线量化、`clients/client-core` 7 组边界场景单测全绿、`workbenchCssLines` 阻断门禁落地、`clients/nsh/` 通过 `nsh check` 与 `nsh test`。
-- **W4（Stage 1 里程碑）**：Host 能力协商式流式增量更新上线（若复测需要）、Electron 落地核心对话渲染手术与高频路径 `@areal/ui` 收口、Bots/Trajectory 产品减法上线、NSH 完成 120Hz 流式+分屏拖拽、系统中文 IME、丢响应恢复三项硬场景首轮压测。
+- **W4（Stage 1 里程碑 — 首轮垂直切片已落地）**：
+  - 轨 1：`conversationTextAppendV1` 全链路落地（schema / Host / `areal-client-core` / `@areal/client`），64 KiB 流式推送字节降低 **98.4%**；
+  - 轨 2：修复 `turnContextStamp` 流式高频击穿历史 `MemoTurn` 缓存问题；
+  - 轨 3：移除 Bots 启动预加载，落地 `?surface=bots` / `?surface=trajectory` 独立子界面路由；
+  - 轨 4：`clients/nsh/` 接入 `conversationTextAppendV1`、只读本机 Host 描述符探测、分栏布局状态与多行 Composer IME 组合态守卫（headless `nsh test` 4/4 通过，含 200 步 64 KiB `textAppend` 实测；真机 120Hz 滚动帧率与系统中文 IME 实窗验收留待 Stage 2 硬件门禁）。
 - **W6（Stage 2 三票正式拍板）**：
   1. **NSH 桌面票**：在 macOS 真机上，120Hz 流式/缩放、中文 IME（零误发/零丢字）、1,500 Turn 历史读取（`clickToPaint ≤ 200 ms`）与内存峰值**明显胜过优化后的 Electron** → 放行 NSH macOS Canary；否则继续以优化后的 Electron 为桌面主力，零主干污染。
   2. **Rust 共享内核票**：`clients/client-core` 覆盖全部核心会话/恢复路径且 native/WASM（若启用）一致性 100% 达标 → 启动独立移动 NSH 客户端回接共用。

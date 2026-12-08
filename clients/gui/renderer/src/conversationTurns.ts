@@ -151,13 +151,34 @@ function identity(value: unknown) {
  */
 export { identity as turnIdentity };
 export function turnContextStamp(project: Data, localThread: Data, extra: unknown[], live: object) {
-  const { turns: _turns, ...threadHead } = localThread;
+  // 剔除流式输出期间每帧递增且旧轮次渲染不读取的易变元数据（updatedAt/preview/activity/promptPrediction），
+  // 防止单条回复流式生成时使全部历史轮次的 MemoTurn 缓存失效。
+  const {
+    turns: _turns,
+    updatedAt: _updatedAt,
+    preview: _preview,
+    activity: _activity,
+    desktop,
+    ...threadHead
+  } = localThread;
+  const stableDesktop =
+    desktop && typeof desktop === "object"
+      ? (({ promptPrediction: _promptPrediction, ...rest }) => rest)(desktop)
+      : desktop;
   const { state, ...projectHead } = project;
   const { threads, ...stateHead } = state ?? {};
   const others = Object.values((threads ?? {}) as Record<string, Data>)
     .filter((thread) => thread.id !== localThread.id)
     .map(identity);
-  return JSON.stringify([projectHead, stateHead, threadHead, others, extra, Object.keys(live)]);
+  return JSON.stringify([
+    projectHead,
+    stateHead,
+    threadHead,
+    stableDesktop,
+    others,
+    extra,
+    Object.keys(live),
+  ]);
 }
 
 /** 函数在跳过渲染的旧轮次里仍调用最新版本；只在有无变化时改变引用。 */

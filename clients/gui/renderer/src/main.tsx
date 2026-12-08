@@ -6,7 +6,9 @@ import {
   subscribeApplicationPreferences,
 } from "./settings/applicationPreferences.js";
 import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
+import React from "react";
 import { createRoot } from "react-dom/client";
+import { parseStandaloneSurface } from "./standaloneSurfaceRoute.js";
 // Stylesheets load before the app module so SettingsWorkspace.css (imported through App)
 // is emitted after workbench.css and wins over the legacy `.settings-*` rules still there.
 import "./styles.css";
@@ -25,6 +27,11 @@ import {
   installGlobalRendererErrorCapture,
   recordRendererError,
 } from "./resilience/rendererErrorBuffer.js";
+
+const LazyStandaloneSurface = React.lazy(async () => {
+  const mod = await import("./StandaloneSurface.js");
+  return { default: mod.StandaloneSurface };
+});
 
 installGlobalRendererErrorCapture();
 
@@ -127,7 +134,26 @@ async function start() {
       configurable: true,
     });
     if (!rootElement) throw new Error("Missing #root mount element");
-    const workbench = (
+    const standaloneRoute = parseStandaloneSurface(window.location.search);
+    const exitStandaloneSurface = () => {
+      const next = new URL(window.location.href);
+      next.searchParams.delete("surface");
+      next.searchParams.delete("projectId");
+      next.searchParams.delete("threadId");
+      window.location.assign(next.toString());
+    };
+    const workbench = standaloneRoute ? (
+      <>
+        {services.reads && <HostReadStatus reads={services.reads} />}
+        <React.Suspense fallback={null}>
+          <LazyStandaloneSurface
+            services={services}
+            route={standaloneRoute}
+            onExit={exitStandaloneSurface}
+          />
+        </React.Suspense>
+      </>
+    ) : (
       <>
         {services.reads && <HostReadStatus reads={services.reads} />}
         <App services={services} />

@@ -173,6 +173,8 @@ pub(super) struct ConversationReader {
     snapshot: Value,
     history_media: std::cell::RefCell<Vec<MediaReference>>,
     media_cache: Option<MediaCache>,
+    /// 经 hello 能力协商 `conversationTextAppendV1` 后启用，仅对纯文本后缀追加发 `textAppend`。
+    text_append: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -509,6 +511,7 @@ impl ConversationReader {
             snapshot,
             history_media: Default::default(),
             media_cache: None,
+            text_append: false,
         };
         let mut result = reader.keys();
         result["snapshot"] = reader.snapshot.clone();
@@ -676,6 +679,7 @@ impl ConversationReader {
             snapshot: baseline_value,
             history_media: Default::default(),
             media_cache: None,
+            text_append: false,
         };
         ensure!(reader.current(host), "RESYNC_REQUIRED");
         let mut result = reader.keys();
@@ -865,6 +869,7 @@ impl ConversationReader {
             snapshot: baseline,
             history_media: Default::default(),
             media_cache: None,
+            text_append: false,
         };
         ensure!(reader.current(host), "RESYNC_REQUIRED");
         let mut result = reader.keys();
@@ -920,6 +925,10 @@ impl ConversationReader {
             .get("model")
             .cloned()
     }
+    pub(super) fn set_text_append(&mut self, enabled: bool) {
+        self.text_append = enabled;
+    }
+
     fn keys(&self) -> Value {
         let mut value = serde_json::to_value(&self.identity).unwrap();
         value["view"] = json!("conversation");
@@ -963,7 +972,7 @@ impl ConversationReader {
             .snapshot(host)
             .await?;
         check_size(&snapshot)?;
-        let patch = difference(&self.snapshot, &snapshot)?;
+        let patch = difference_with_mode(&self.snapshot, &snapshot, self.text_append)?;
         self.snapshot = snapshot;
         self.barrier = barrier;
         let Some(patch) = patch else {
@@ -1209,7 +1218,38 @@ fn order(values: &[Value]) -> Result<Vec<&str>> {
         .map(|value| value["id"].as_str().context("CORE_INCOMPATIBLE"))
         .collect()
 }
+fn text_append_delta<'a>(old_item: &Value, new_item: &'a Value) -> Option<&'a str> {
+    let old_obj = old_item.as_object()?;
+    let new_obj = new_item.as_object()?;
+    if old_obj.len() != new_obj.len() {
+        return None;
+    }
+    let old_text = old_obj.get("text")?.as_str()?;
+    let new_text = new_obj.get("text")?.as_str()?;
+    if new_text.len() <= old_text.len() || !new_text.starts_with(old_text) {
+        return None;
+    }
+    for (key, new_val) in new_obj {
+        if key == "text" {
+            continue;
+        }
+        if old_obj.get(key) != Some(new_val) {
+            return None;
+        }
+    }
+    Some(&new_text[old_text.len()..])
+}
+
+#[cfg(test)]
 fn difference(before: &Value, after: &Value) -> Result<Option<Value>> {
+    difference_with_mode(before, after, false)
+}
+
+fn difference_with_mode(
+    before: &Value,
+    after: &Value,
+    allow_text_append: bool,
+) -> Result<Option<Value>> {
     if before == after {
         return Ok(None);
     }
@@ -1256,11 +1296,16 @@ fn difference(before: &Value, after: &Value) -> Result<Option<Value>> {
             change["order"] = json!(order(items)?);
         }
         for item in items {
-            if old_items.iter().find(|old| old["id"] == item["id"]) != Some(item) {
-                change["items"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"id":item["id"],"value":item}));
+            let old_item = old_items.iter().find(|old| old["id"] == item["id"]);
+            if old_item != Some(item) {
+                let entry = if allow_text_append
+                    && let Some(delta) = old_item.and_then(|old| text_append_delta(old, item))
+                {
+                    json!({"id": item["id"], "textAppend": delta})
+                } else {
+                    json!({"id": item["id"], "value": item})
+                };
+                change["items"].as_array_mut().unwrap().push(entry);
             }
         }
         patch["turns"].as_array_mut().unwrap().push(change);
@@ -1392,7 +1437,14 @@ mod tests {
             }
             for item in change["items"].as_array().unwrap() {
                 let items = turn["items"].as_array_mut().unwrap();
-                if let Some(old) = items.iter_mut().find(|old| old["id"] == item["id"]) {
+                if let Some(append) = item.get("textAppend").and_then(Value::as_str) {
+                    let old = items
+                        .iter_mut()
+                        .find(|old| old["id"] == item["id"])
+                        .expect("textAppend target item must exist");
+                    let next = format!("{}{}", old["text"].as_str().unwrap(), append);
+                    old["text"] = Value::String(next);
+                } else if let Some(old) = items.iter_mut().find(|old| old["id"] == item["id"]) {
                     *old = item["value"].clone();
                 } else {
                     items.push(item["value"].clone());
@@ -1513,7 +1565,8 @@ mod tests {
                 "ownership": {"kind": "main"},
                 "history": {"view": "own", "complete": false, "nextCursor": "c-1"}
             });
-            let mut total_patch_bytes = 0usize;
+            let mut total_full_bytes = 0usize;
+            let mut total_append_bytes = 0usize;
             let mut total_diff_us = Vec::with_capacity(steps);
             let mut cursor = 0usize;
             for step in 1..=steps {
@@ -1524,32 +1577,71 @@ mod tests {
                 let mut next = current.clone();
                 next["thread"]["updatedAt"] = json!(step);
                 next["thread"]["turns"][1]["items"][0]["text"] = json!(&full_body[..cursor]);
+                let legacy_patch = difference_with_mode(&current, &next, false)
+                    .unwrap()
+                    .unwrap();
+                total_full_bytes += serde_json::to_vec(&legacy_patch).unwrap().len();
+                assert_eq!(apply(current.clone(), &legacy_patch), next);
+
                 let start = std::time::Instant::now();
-                let patch = difference(&current, &next).unwrap().unwrap();
-                let elapsed_us = start.elapsed().as_micros();
-                total_diff_us.push(elapsed_us);
-                let serialized = serde_json::to_vec(&patch).unwrap();
-                total_patch_bytes += serialized.len();
-                assert_eq!(patch["turns"].as_array().unwrap().len(), 1);
-                assert_eq!(apply(current, &patch), next);
+                let append_patch = difference_with_mode(&current, &next, true)
+                    .unwrap()
+                    .unwrap();
+                total_diff_us.push(start.elapsed().as_micros());
+                total_append_bytes += serde_json::to_vec(&append_patch).unwrap().len();
+                assert_eq!(append_patch["turns"].as_array().unwrap().len(), 1);
+                assert!(
+                    append_patch["turns"][0]["items"][0]
+                        .get("textAppend")
+                        .is_some()
+                );
+                assert!(append_patch["turns"][0]["items"][0].get("value").is_none());
+                assert_eq!(apply(current, &append_patch), next);
                 current = next;
             }
+            // 验证非纯后缀追加（如新增字段 phase）自动安全退回完整 value 替换。
+            let mut completed = current.clone();
+            completed["thread"]["turns"][1]["items"][0]["phase"] = json!("final_answer");
+            let fallback_patch = difference_with_mode(&current, &completed, true)
+                .unwrap()
+                .unwrap();
+            assert!(
+                fallback_patch["turns"][0]["items"][0]
+                    .get("value")
+                    .is_some()
+            );
+            assert!(
+                fallback_patch["turns"][0]["items"][0]
+                    .get("textAppend")
+                    .is_none()
+            );
+            assert_eq!(apply(current, &fallback_patch), completed);
+
             total_diff_us.sort_unstable();
             let p95_us = total_diff_us[(steps * 95 / 100).min(steps - 1)];
             let total_ms: f64 = total_diff_us.iter().sum::<u128>() as f64 / 1000.0;
             let ideal_bytes = cursor;
-            let amplification = total_patch_bytes as f64 / ideal_bytes as f64;
+            let legacy_amp = total_full_bytes as f64 / ideal_bytes as f64;
+            let append_amp = total_append_bytes as f64 / ideal_bytes as f64;
+            let reduction_pct =
+                (1.0 - (total_append_bytes as f64 / total_full_bytes as f64)) * 100.0;
             eprintln!(
-                "stage0_stream_baseline target_kib={} steps={} ideal_bytes={} total_patch_bytes={} amplification={:.1}x total_diff_ms={:.2} p95_diff_us={}",
+                "stage1_stream_compare target_kib={} steps={} ideal_bytes={} legacy_bytes={} ({:.1}x) text_append_bytes={} ({:.1}x) reduction={:.1}% total_diff_ms={:.2} p95_diff_us={}",
                 target_bytes / 1024,
                 steps,
                 ideal_bytes,
-                total_patch_bytes,
-                amplification,
+                total_full_bytes,
+                legacy_amp,
+                total_append_bytes,
+                append_amp,
+                reduction_pct,
                 total_ms,
                 p95_us
             );
-            assert!(total_patch_bytes > ideal_bytes);
+            assert!(total_append_bytes < total_full_bytes / 4);
+            if target_bytes >= 64 * 1024 {
+                assert!(reduction_pct > 95.0);
+            }
         }
     }
 

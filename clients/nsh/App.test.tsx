@@ -1,14 +1,20 @@
 import { expect, open, test } from "nsh/test";
 import { SessionBridge } from "areal-nsh-native";
+import { clampSidebarWidth } from "./app-shell/AppShell";
+import { ComposerController } from "./features/chat/composerState";
 import type { ReadingSnapshot } from "./features/chat/types";
 import { ExistingThreadWorkflow } from "./features/chat/workflows";
 import { createDeterministicTestAdapter } from "./transports/localHostTransport";
 
-test("renders AppShell chat view backed by Rust SessionBridge", async () => {
+test("renders AppShell split layout and chat view backed by Rust SessionBridge", async () => {
   const app = await open("./App.tsx");
+  expect(app.texts()).toContain("AReaL NSH");
   expect(app.texts()).toContain("Thread: thread-stage0");
   expect(app.texts()).toContain("State: fresh");
+  expect(app.texts()).toContain("IME: idle");
   expect(app.texts()).toContain("Stage 0 Host history loaded");
+  expect(clampSidebarWidth(120)).toBe(180);
+  expect(clampSidebarWidth(600)).toBe(420);
 });
 
 test("applies streaming patch and recovers UNKNOWN without duplicate resend or draft clobber", async () => {
@@ -83,4 +89,90 @@ test("applies streaming patch and recovers UNKNOWN without duplicate resend or d
   expect(latest.pendingUnknownCount).toBe(0);
   expect(draftCleared).toBe(false);
   workflow.dispose();
+});
+
+test("streams 200 conversationTextAppendV1 deltas to 64 KiB cleanly via Rust SessionBridge", async () => {
+  const adapter = createDeterministicTestAdapter();
+  const workflow = new ExistingThreadWorkflow(adapter, "proj-stream", "thread-64k", new SessionBridge());
+  let latest: ReadingSnapshot = workflow.readSnapshot();
+  latest = await workflow.open((next) => {
+    latest = next;
+  });
+
+  const initialText = latest.turns[0].items[0].text;
+  const chunk = "a".repeat(320) + "中文片段"; // 每次约 332 字节 UTF-8，200 步 > 64 KiB
+  const steps = 200;
+  let totalWireBytes = 0;
+
+  for (let step = 1; step <= steps; step += 1) {
+    const event = {
+      event: "session.updated",
+      identity: {
+        connectionId: "conn-stage0",
+        gatewayGeneration: "gw-1",
+        subscriptionId: "sub-stage0",
+        projectId: "proj-stream",
+        serviceGeneration: "svc-1",
+        threadId: "thread-64k",
+        sequence: step + 1,
+      },
+      view: "conversation",
+      patch: {
+        turns: [
+          {
+            id: "turn-0",
+            items: [{ id: "item-0", textAppend: chunk }],
+          },
+        ],
+      },
+    };
+    totalWireBytes += JSON.stringify(event).length;
+    adapter.emitEvent(event);
+  }
+
+  const finalText = latest.turns[0].items[0].text;
+  expect(finalText.length).toBe(initialText.length + chunk.length * steps);
+  expect(finalText.startsWith(initialText)).toBe(true);
+  expect(finalText.endsWith("中文片段")).toBe(true);
+  // 200 次 64 KiB textAppend 总线载荷应远低于全量重发（旧路径约 7 MB）
+  expect(totalWireBytes).toBeLessThan(150_000);
+  workflow.dispose();
+});
+
+test("guards multi-line composer Enter/Esc priority during IME composition and probes descriptor safely", () => {
+  const composer = new ComposerController("第一行");
+
+  // Shift+Enter 插入换行，不提交。
+  const newline = composer.handleKeyDown({ key: "Enter", shiftKey: true });
+  expect(newline.outcome).toBe("insertNewline");
+  expect(newline.snapshot.lineCount).toBe(2);
+
+  // 中文 IME 组合态下按 Enter 严禁误发。
+  composer.compositionStart();
+  composer.compositionUpdate("zhongwen");
+  const enterWhileComposing = composer.handleKeyDown({ key: "Enter", isComposing: true });
+  expect(enterWhileComposing.outcome).toBe("noop");
+  expect(enterWhileComposing.snapshot.isComposing).toBe(true);
+
+  // IME 组合态下按 Esc 仅取消候选组合，不向上冒泡关闭面板。
+  const escWhileComposing = composer.handleKeyDown({ key: "Escape", isComposing: true });
+  expect(escWhileComposing.outcome).toBe("cancelComposition");
+  expect(escWhileComposing.snapshot.isComposing).toBe(false);
+
+  // 确认候选后，非组合态 Enter 正常触发 submit。
+  composer.compositionStart();
+  composer.compositionEnd("中文输入完成");
+  const enterAfterCommit = composer.handleKeyDown({ key: "Enter", isComposing: false });
+  expect(enterAfterCommit.outcome).toBe("submit");
+  expect(enterAfterCommit.snapshot.draft).toBe("第一行\n中文输入完成");
+
+  // 缺失描述符路径时返回可读错误，不崩溃也不伪造连接。
+  const bridge = new SessionBridge();
+  let missingError = "";
+  try {
+    bridge.inspectLocalHostDescriptor("/nonexistent/areal-stage1-host-descriptor.json");
+  } catch (error) {
+    missingError = String(error);
+  }
+  expect(missingError).toContain("host descriptor unavailable");
 });

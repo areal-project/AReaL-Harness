@@ -44,7 +44,11 @@ export function createOrdinaryHostWsAdapter(config: {
             version: 1,
             id: `auth-${++reqSeq}`,
             method: "hello",
-            params: { ticket: config.ticket, clientKind: "nsh-experimental-protocol" },
+            params: {
+              ticket: config.ticket,
+              clientKind: "nsh-experimental-protocol",
+              capabilities: ["conversationTextAppendV1"],
+            },
           }),
         );
         resolve(ws);

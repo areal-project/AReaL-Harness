@@ -170,16 +170,40 @@ pub fn apply_conversation_patch(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .ok_or(PatchError::InvalidPatch("item patch missing id"))?;
-            let item_value = item_patch_obj
-                .get("value")
-                .ok_or(PatchError::InvalidPatch("item patch missing value"))?;
-            if item_value.get("id").and_then(Value::as_str) != Some(item_id) {
-                return Err(PatchError::InvalidPatch("item patch value.id mismatch"));
+            let has_value = item_patch_obj.get("value");
+            let has_append = item_patch_obj.get("textAppend");
+            match (has_value, has_append) {
+                (Some(item_value), None) => {
+                    if item_value.get("id").and_then(Value::as_str) != Some(item_id) {
+                        return Err(PatchError::InvalidPatch("item patch value.id mismatch"));
+                    }
+                    if !items.contains_key(item_id) {
+                        item_order.push(item_id.to_owned());
+                    }
+                    items.insert(item_id.to_owned(), item_value.clone());
+                }
+                (None, Some(append_val)) => {
+                    let suffix = append_val.as_str().ok_or(PatchError::InvalidPatch(
+                        "item patch textAppend must be string",
+                    ))?;
+                    let existing_item = items
+                        .get_mut(item_id)
+                        .and_then(Value::as_object_mut)
+                        .ok_or(PatchError::InvalidPatch("textAppend target item missing"))?;
+                    let current_text = existing_item.get("text").and_then(Value::as_str).ok_or(
+                        PatchError::InvalidPatch("textAppend target text must be string"),
+                    )?;
+                    let mut next_text = String::with_capacity(current_text.len() + suffix.len());
+                    next_text.push_str(current_text);
+                    next_text.push_str(suffix);
+                    existing_item.insert("text".to_owned(), Value::String(next_text));
+                }
+                _ => {
+                    return Err(PatchError::InvalidPatch(
+                        "item patch must provide exactly one of value or textAppend",
+                    ));
+                }
             }
-            if !items.contains_key(item_id) {
-                item_order.push(item_id.to_owned());
-            }
-            items.insert(item_id.to_owned(), item_value.clone());
             changed_items.push(ChangedItem {
                 turn_id: turn_id.to_owned(),
                 item_id: item_id.to_owned(),

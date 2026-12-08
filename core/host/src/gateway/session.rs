@@ -263,6 +263,7 @@ pub(crate) struct Session {
     gui_write: bool,
     session_open_auto: bool,
     pub(super) activation_errors: bool,
+    pub(super) conversation_text_append: bool,
     local: bool,
     browser_device: Option<String>,
     uploads: uploads::Uploads,
@@ -553,6 +554,7 @@ impl Session {
             gui_write: offered("gui-write-v1"),
             session_open_auto: offered("gui-read-v1") && offered("sessionOpenAutoV1"),
             activation_errors: offered("gui-read-v1") && offered("activationErrorV1"),
+            conversation_text_append: offered("gui-read-v1") && offered("conversationTextAppendV1"),
             local: false,
             browser_device: None,
             uploads: Default::default(),
@@ -988,6 +990,9 @@ impl Session {
             if self.activation_errors {
                 negotiated.push("activationErrorV1");
             }
+            if self.conversation_text_append {
+                negotiated.push("conversationTextAppendV1");
+            }
             value["negotiatedCapabilities"] = json!(negotiated);
             value["authorityHostId"] = json!(self.host.identity.host_id);
             value["hostGeneration"] = json!(self.host.identity.generation);
@@ -1040,6 +1045,7 @@ impl Session {
             gui_write: true,
             session_open_auto: true,
             activation_errors: false,
+            conversation_text_append: false,
             local: true,
             browser_device: None,
             uploads: Default::default(),

@@ -1,6 +1,7 @@
 import { Text, View, cleanup, signal } from "nsh";
 import { ActionButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
 import { tokens } from "../../ui-kit/tokens";
+import { ComposerController } from "./composerState";
 import type { ChatHostAdapter, ReadingSnapshot, SessionCapabilities } from "./types";
 import { ExistingThreadWorkflow } from "./workflows";
 
@@ -18,8 +19,9 @@ export type ChatFeatureProps = {
  */
 export function ChatFeature(props: ChatFeatureProps) {
   const workflow = new ExistingThreadWorkflow(props.adapter, props.projectId, props.threadId);
+  const composer = new ComposerController(props.initialDraft ?? "Hello from NSH Stage 1");
   const snapshot = signal<ReadingSnapshot>(workflow.readSnapshot());
-  const draft = signal(props.initialDraft ?? "Hello from NSH Stage 0");
+  const composerState = signal(composer.snapshot());
   const requestSeq = signal(1);
 
   void workflow.open((next) => snapshot.set(next));
@@ -27,37 +29,48 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const handleSend = () => {
     if (!props.capabilities.canSend) return;
-    const text = draft().trim();
+    const state = composer.snapshot();
+    if (state.isComposing) return;
+    const text = state.draft.trim();
     if (!text) return;
     const seq = requestSeq();
     requestSeq.set(seq + 1);
     void workflow.submit(
       `nsh-req-${seq}`,
       text,
-      () => draft.set(""),
+      () => composerState.set(composer.setDraft("")),
       (next) => snapshot.set(next),
     );
   };
 
   const handleEditDraft = () => {
     workflow.noteDraftEdited();
-    draft.set(`${draft()} (edited)`);
+    composerState.set(composer.setDraft(`${composer.snapshot().draft} (edited)`));
+  };
+
+  const handleInsertNewline = () => {
+    workflow.noteDraftEdited();
+    const { snapshot: next } = composer.handleKeyDown({ key: "Enter", shiftKey: true });
+    composerState.set(next);
   };
 
   const handleReconcile = () => {
     if (!props.capabilities.canCheckReceipt) return;
     void workflow.reconcileUnknown(
-      () => draft.set(""),
+      () => composerState.set(composer.setDraft("")),
       (next) => snapshot.set(next),
     );
   };
 
   return (
     <View style={{ flex: 1, padding: tokens.spacing.lg, gap: tokens.spacing.md }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
+      <View style={{ gap: tokens.spacing.xs }}>
         <Text style={{ fontSize: tokens.typography.title }}>{`Thread: ${snapshot().threadId}`}</Text>
-        <StatusPill label={`State: ${snapshot().freshness}`} />
-        <StatusPill label={`Unknown: ${snapshot().pendingUnknownCount}`} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: tokens.spacing.sm }}>
+          <StatusPill label={`State: ${snapshot().freshness}`} />
+          <StatusPill label={`Unknown: ${snapshot().pendingUnknownCount}`} />
+          <StatusPill label={`IME: ${composerState().isComposing ? "composing" : "idle"}`} />
+        </View>
       </View>
 
       <View style={{ flex: 1, gap: tokens.spacing.sm }}>
@@ -73,13 +86,16 @@ export function ChatFeature(props: ChatFeatureProps) {
       </View>
 
       <View style={{ gap: tokens.spacing.sm }}>
-        <Text style={{ fontSize: tokens.typography.meta }}>{`Draft: ${draft()}`}</Text>
+        <Text
+          style={{ fontSize: tokens.typography.meta }}
+        >{`Draft (${composerState().lineCount}L): ${composerState().draft}`}</Text>
         <View style={{ flexDirection: "row", gap: tokens.spacing.sm }}>
           <ActionButton
             label="Send"
-            disabled={!props.capabilities.canSend}
+            disabled={!props.capabilities.canSend || composerState().isComposing}
             onPress={handleSend}
           />
+          <ActionButton label="Newline" onPress={handleInsertNewline} />
           <ActionButton label="Edit Draft" onPress={handleEditDraft} />
           <ActionButton
             label="Check Receipt"

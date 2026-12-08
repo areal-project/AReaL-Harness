@@ -343,6 +343,7 @@ impl Fixture {
             gui_write: false,
             session_open_auto: false,
             activation_errors: false,
+            conversation_text_append: false,
             local: false,
             browser_device: None,
             uploads: Default::default(),

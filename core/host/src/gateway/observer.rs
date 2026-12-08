@@ -407,9 +407,10 @@ impl Session {
         opened: Result<(ConversationReader, Value)>,
     ) -> Result<Value> {
         self.authorize(Some(&prepared.project_alias), "observe")?;
-        let (reader, result) = opened?;
+        let (mut reader, result) = opened?;
         // 安装前再次核验代际归属：若打开期间项目已换代或断开，丢弃陈旧基线并要求重同步。
         ensure!(reader.current(&self.host), "RESYNC_REQUIRED");
+        reader.set_text_append(self.conversation_text_append);
         if prepared.mode == crate::server::conversation_read::OpenMode::Live
             && let Some(expected) = prepared.expected_generation.as_deref()
         {
@@ -459,8 +460,9 @@ impl Session {
         )
         .await;
         self.authorize(Some(project), "observe")?;
-        let (reader, result) = opened?;
+        let (mut reader, result) = opened?;
         ensure!(reader.current(&self.host), "RESYNC_REQUIRED");
+        reader.set_text_append(self.conversation_text_append);
         self.viewer = Some(Viewer::Conversation {
             project: project.into(),
             reader,
@@ -511,8 +513,9 @@ impl Session {
             )
             .await;
             self.authorize(Some(project), "observe")?;
-            let (reader, result) = opened?;
+            let (mut reader, result) = opened?;
             ensure!(reader.current(&self.host), "RESYNC_REQUIRED");
+            reader.set_text_append(self.conversation_text_append);
             self.viewer = Some(Viewer::Conversation {
                 project: project.into(),
                 reader,

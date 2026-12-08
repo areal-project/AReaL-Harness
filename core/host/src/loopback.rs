@@ -576,6 +576,11 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             .capabilities
             .iter()
             .any(|capability| capability == "sessionOpenAutoV1");
+    let conversation_text_append = negotiated
+        && hello
+            .capabilities
+            .iter()
+            .any(|capability| capability == "conversationTextAppendV1");
     let connection_id = uuid::Uuid::new_v4().to_string();
     // 同一 WebSocket 连接上的 Query / Control / Mutation 会话共享 token_key，确保 reviewToken / cursor 可跨通道校验。
     let token_key = super::gateway_owner::LocalSession::random_token_key()?;
@@ -651,6 +656,10 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             if activation_errors {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value5);
+            }
+            if conversation_text_append {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value6);
             }
             capabilities
         }),
@@ -741,12 +750,13 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 let (req_id, req_method, req_project, _) = pending_open.take().unwrap();
                 ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
                 let response = match opened.context("Host session open task failed").and_then(|res| res) {
-                    Ok((opened_reader, value)) => {
+                    Ok((mut opened_reader, value)) => {
                         // 安装前再次核验代际归属：若打开期间项目已换代或断开，丢弃陈旧基线并要求重同步。
                         if !opened_reader.current(&host) {
                             drop(opened_reader);
                             json!({"version":VERSION,"id":req_id,"error":read_error_for_host(Some(&host), &anyhow::anyhow!("RESYNC_REQUIRED"), &req_method, Some(&req_project))})
                         } else {
+                            opened_reader.set_text_append(conversation_text_append);
                             reader = Some(opened_reader);
                             json!({"version":VERSION,"id":req_id,"result":keys(&host,&connection_id,value)})
                         }
@@ -959,7 +969,8 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                     let generation=context.service_generation.context("INVALID_PARAMS")?;
                                     let params: protocol::ConversationOpenParams=serde_json::from_value(input.params)?;
                                     ensure!(watched.len() < MAX_WATCHED, wire::error("LIMIT_EXCEEDED","close another watched conversation first"));
-                                    let (opened,value)=super::conversation_read::ConversationReader::open(&host,&context.project_id,&generation,&params.thread_id).await?;
+                                    let (mut opened,value)=super::conversation_read::ConversationReader::open(&host,&context.project_id,&generation,&params.thread_id).await?;
+                                    opened.set_text_append(conversation_text_append);
                                     watched.push(opened); Ok(keys(&host,&connection_id,value))
                                 }
                                 "session.history" | "artifact.read" => {

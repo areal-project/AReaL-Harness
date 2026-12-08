@@ -713,4 +713,65 @@ mod tests {
             .collect();
         assert_eq!(ids, vec!["turn-older", "turn-0", "turn-1"]);
     }
+
+    #[test]
+    fn scenario_8_text_append_delta_merges_and_rejects_malformed_patch() {
+        let mut core = SessionClientCore::new();
+        core.install_session(base_identity(1), SessionAccess::Live, base_snapshot());
+
+        let effects = core.apply_event(SessionEvent::Updated {
+            identity: base_identity(2),
+            view: "conversation".into(),
+            patch: json!({
+                "turns": [
+                    {
+                        "id": "turn-1",
+                        "items": [{"id": "item-ans", "textAppend": " incremental delta"}]
+                    }
+                ]
+            }),
+        });
+        assert_eq!(
+            effects,
+            vec![ClientEffect::ItemsChanged {
+                thread_id: "thread-1".into(),
+                sequence: 2,
+                items: vec![ChangedItem {
+                    turn_id: "turn-1".into(),
+                    item_id: "item-ans".into(),
+                }],
+            }]
+        );
+        assert_eq!(
+            core.session.as_ref().unwrap().snapshot["thread"]["turns"][1]["items"][0]["text"],
+            "hello incremental delta"
+        );
+
+        // 同时给 value 和 textAppend 属于非法补丁 -> 转 Stale 并请求重新订阅。
+        let invalid = core.apply_event(SessionEvent::Updated {
+            identity: base_identity(3),
+            view: "conversation".into(),
+            patch: json!({
+                "turns": [
+                    {
+                        "id": "turn-1",
+                        "items": [{
+                            "id": "item-ans",
+                            "value": {"id": "item-ans", "text": "x"},
+                            "textAppend": "y"
+                        }]
+                    }
+                ]
+            }),
+        });
+        assert_eq!(
+            invalid,
+            vec![ClientEffect::ResubscribeSession {
+                project_id: "proj-1".into(),
+                thread_id: "thread-1".into(),
+                reason: "patch_apply_failed".into(),
+            }]
+        );
+        assert!(matches!(core.freshness, SessionFreshness::Stale { .. }));
+    }
 }

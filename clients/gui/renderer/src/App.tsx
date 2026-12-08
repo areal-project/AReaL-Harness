@@ -59,7 +59,7 @@ import {
 } from "./views/WorkbenchChrome.js";
 import { WorkbenchPlugins } from "./views/WorkbenchPlugins.js";
 import { WorkbenchSettings } from "./views/LazyWorkbenchSettings.js";
-import { LazyBotsWorkspace, preloadBotsWorkspace } from "./bots/LazyBotsWorkspace.js";
+import { LazyBotsWorkspace } from "./bots/LazyBotsWorkspace.js";
 import { WorkspacePanelContent } from "./views/LazyWorkspacePanelContent.js";
 import { WorkspacePanels } from "./views/WorkspacePanels.js";
 import { WorkspaceFileTree } from "./workspace-file-tree/WorkspaceFileTree.js";
@@ -224,9 +224,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     if (!botsEnabled) {
       if (botsOpen) surfaces.leaveBots();
       setBotsMounted(false);
-      return;
     }
-    preloadBotsWorkspace();
   }, [botsEnabled, botsOpen, surfaces]);
   useEffect(() => {
     if (botsEnabled && botsOpen) setBotsMounted(true);

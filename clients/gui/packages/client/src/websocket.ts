@@ -241,8 +241,15 @@ export async function connectWebSocket(
               "persistedHistoryV1",
               "sessionOpenAutoV1",
               "activationErrorV1",
+              "conversationTextAppendV1",
             ]
-          : ["gui-read-v1", "persistedHistoryV1", "sessionOpenAutoV1", "activationErrorV1"],
+          : [
+              "gui-read-v1",
+              "persistedHistoryV1",
+              "sessionOpenAutoV1",
+              "activationErrorV1",
+              "conversationTextAppendV1",
+            ],
         ticket,
         expectedGeneration: generation,
       } satisfies LoopbackHelloParams)
