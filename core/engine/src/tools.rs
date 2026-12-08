@@ -542,6 +542,15 @@ pub struct RuntimeConfig {
     pub command_scratch: Option<PathBuf>,
 }
 
+impl RuntimeConfig {
+    pub(crate) fn process_output_limit(&self, requested: u64, scope: &rt::ScopeInfo) -> u64 {
+        let ceiling = self.client.info().capabilities["processLimits"]["outputBytes"]
+            .as_u64()
+            .unwrap_or(scope.limits.output_bytes);
+        requested.min(scope.limits.output_bytes).min(ceiling)
+    }
+}
+
 pub fn definitions() -> Vec<Value> {
     definitions_with_policy(&ToolPolicy::default())
 }
@@ -1668,6 +1677,13 @@ impl Engine {
             let items = &state.thread.turns.last().unwrap().items;
             let used = state.active.as_ref().map_or(0, |a| a.tool_calls);
             if outcome == ToolOutcome::Failed {
+                if let Some(error) = object.get("error")
+                    && error["code"] == "RESOURCE_EXHAUSTED"
+                    && error["details"]["rootExhausted"] == true
+                    && error["details"]["reason"] == "RUNTIME_CUMULATIVE_OUTPUT_EXHAUSTED"
+                {
+                    object.insert("runtimeRecoveryNote".into(), json!("The project runtime has exhausted its cumulative output budget. Other tools that need runtime output will also be refused in this epoch. Summarize verified progress and end this turn. The shared project service automatically rotates after it is idle and outstanding resources have settled; exclusive launchers require a drained restart."));
+                }
                 let repeats = previous_matching_failures(items, &call, &item_id);
                 if repeats > 0 {
                     object.insert("previousMatchingFailures".into(), json!(repeats));
@@ -1715,6 +1731,11 @@ impl Engine {
             && let Some(note) = result.get("recoveryNote").and_then(Value::as_str)
         {
             content.push(json!({"type":"inputText","text":format!("previousMatchingFailures={}: {note}", result["previousMatchingFailures"])}));
+        }
+        if let Some(content) = custom_content.as_mut()
+            && let Some(note) = result.get("runtimeRecoveryNote").and_then(Value::as_str)
+        {
+            content.push(json!({"type":"inputText", "text":note}));
         }
         let complete_skill = skill::is_complete_result(skill_load, success, &result);
         let program_process = native_metadata
@@ -2442,10 +2463,11 @@ async fn process_output(
 }
 
 fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
-    if !can_request || value.get("guidance").is_some() {
+    if value.get("guidance").is_some() {
         return;
     }
-    if crate::permissions::read_permission_tool(name)
+    if can_request
+        && crate::permissions::read_permission_tool(name)
         && value["error"]["code"] == "PERMISSION_DENIED"
         && value["error"]["details"]["reason"] == "OUTSIDE_READ_ROOTS"
     {
@@ -2460,9 +2482,11 @@ fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
         let stderr = value["stderr"].as_str().unwrap_or("");
         if extensions::developer_shim_error(stdout, stderr) {
             value["guidance"] = json!(extensions::DEVELOPER_SHIM_GUIDANCE);
-        } else if [stdout, stderr].into_iter().any(|output| {
-            output.contains("Operation not permitted") || output.contains("Permission denied")
-        }) {
+        } else if can_request
+            && [stdout, stderr].into_iter().any(|output| {
+                output.contains("Operation not permitted") || output.contains("Permission denied")
+            })
+        {
             value["guidance"] = json!(
                 "Check the target path and current grants. Ordinary file permissions can also cause this error. If external access is needed, use a new run_command with minimal permissionRequest.readRoots or writeRoots and a justification. Inspect possible partial effects before deciding whether to retry."
             );
@@ -2757,5 +2781,28 @@ mod request_tests {
         let expected = unfinished.clone();
         compact_settled_command_metadata(&mut unfinished);
         assert_eq!(unfinished, expected);
+
+        let mut shim_readonly = json!({
+            "processComplete": true,
+            "exitCode": 1,
+            "stdout": "",
+            "stderr": "xcrun: error: unable to load libxcrun"
+        });
+        permission_guidance("read_process", &mut shim_readonly, false);
+        assert!(
+            shim_readonly["guidance"]
+                .as_str()
+                .is_some_and(|s| s.contains("Runtime PATH")),
+            "developer shim guidance must apply even when can_request=false: {shim_readonly}"
+        );
+
+        let mut perm_readonly = json!({
+            "processComplete": true,
+            "exitCode": 1,
+            "stdout": "",
+            "stderr": "Permission denied"
+        });
+        permission_guidance("read_process", &mut perm_readonly, false);
+        assert!(perm_readonly.get("guidance").is_none());
     }
 }

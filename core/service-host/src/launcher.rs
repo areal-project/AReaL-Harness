@@ -35,7 +35,7 @@ struct Args {
     allow_write: bool,
     #[arg(long)]
     task_credential_command: Vec<PathBuf>,
-    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
     runtime_max_processes: u32,
     #[arg(long, default_value_t = 256)]
     runtime_max_scopes: u32,
@@ -314,9 +314,14 @@ impl Args {
             "--signal-grace-ms".into(),
             RUNTIME_SIGNAL_GRACE_MS.into(),
         ];
-        if let Some(bytes) = self.runtime_output_bytes {
-            out.extend(["--cumulative-output-bytes".into(), bytes.to_string().into()]);
-        }
+        // 单命令仍受 command_output_bytes 限制；未显式指定部署累计上限时给予独立的会话预算，避免长任务多轮命令与只读图片助手共享单命令额度而提前耗尽。
+        let cumulative_output_bytes = self
+            .runtime_output_bytes
+            .unwrap_or_else(|| self.command_output_bytes.max(DEFAULT_RUNTIME_OUTPUT_BYTES));
+        out.extend([
+            "--cumulative-output-bytes".into(),
+            cumulative_output_bytes.to_string().into(),
+        ]);
         for path in &self.task_credential_command {
             out.extend([
                 "--task-credential-command".into(),
@@ -341,6 +346,7 @@ impl Args {
 
 // 广播 SIGTERM 下覆盖 Core 完整 15s 退出预算（含 MCP 逐项关闭），并保持低于 launcher 对 Runtime 的 20s 回收时限。
 const RUNTIME_SIGNAL_GRACE_MS: &str = "16000";
+const DEFAULT_RUNTIME_OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
 
 fn push_option(
     command: &mut tokio::process::Command,
@@ -1482,5 +1488,58 @@ mod tests {
             .unwrap();
         assert_eq!(grace_ms, 16_000);
         assert!(grace_ms > 15_000 && grace_ms < 20_000);
+    }
+
+    #[test]
+    fn runtime_args_separate_default_cumulative_output_from_single_command_cap_and_raise_process_capacity()
+     {
+        let mut args = Args::try_parse_from(["areal launcher", "--workspace", "/tmp"]).unwrap();
+        args.validate().unwrap();
+        let runtime_args: Vec<_> = args
+            .runtime_args(
+                Path::new("/workspace"),
+                Path::new("/scratch"),
+                Path::new("/bin/areal-runtime-fs"),
+            )
+            .into_iter()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect();
+        let value_of = |flag: &str| -> u64 {
+            let index = runtime_args
+                .iter()
+                .position(|arg| arg == flag)
+                .unwrap_or_else(|| panic!("missing {flag}"));
+            runtime_args[index + 1].parse().unwrap()
+        };
+        assert_eq!(value_of("--max-processes"), 16);
+        assert_eq!(value_of("--output-bytes"), 8 * 1024 * 1024);
+        assert_eq!(value_of("--cumulative-output-bytes"), 512 * 1024 * 1024);
+
+        let mut explicit = Args::try_parse_from([
+            "areal launcher",
+            "--workspace",
+            "/tmp",
+            "--runtime-output-bytes",
+            "1073741824",
+            "--runtime-max-processes",
+            "32",
+        ])
+        .unwrap();
+        explicit.validate().unwrap();
+        let explicit_args: Vec<_> = explicit
+            .runtime_args(
+                Path::new("/workspace"),
+                Path::new("/scratch"),
+                Path::new("/bin/areal-runtime-fs"),
+            )
+            .into_iter()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect();
+        let explicit_value = |flag: &str| -> u64 {
+            let index = explicit_args.iter().position(|arg| arg == flag).unwrap();
+            explicit_args[index + 1].parse().unwrap()
+        };
+        assert_eq!(explicit_value("--max-processes"), 32);
+        assert_eq!(explicit_value("--cumulative-output-bytes"), 1_073_741_824);
     }
 }

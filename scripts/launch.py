@@ -253,7 +253,7 @@ def main():
     parser.add_argument("--read-only-path", action="append", default=[])
     parser.add_argument("--allow-write", action="store_true")
     parser.add_argument("--task-credential-command", action="append", default=[])
-    parser.add_argument("--runtime-max-processes", type=int, default=4)
+    parser.add_argument("--runtime-max-processes", type=int, default=16)
     parser.add_argument("--runtime-max-scopes", type=int, default=256)
     parser.add_argument("--runtime-max-operations", type=int, default=4096)
     parser.add_argument("--workgroup-policy", type=Path)
@@ -527,10 +527,11 @@ def main():
                     str(max(args.command_timeout_ms, args.desktop_process_timeout_ms or 0)),
                     "--output-bytes",
                     str(args.command_output_bytes),
-                    *(
-                        ["--cumulative-output-bytes", str(args.runtime_output_bytes)]
+                    "--cumulative-output-bytes",
+                    str(
+                        args.runtime_output_bytes
                         if args.runtime_output_bytes is not None
-                        else []
+                        else max(args.command_output_bytes, 512 * 1024 * 1024)
                     ),
                     "--max-processes",
                     str(args.runtime_max_processes),

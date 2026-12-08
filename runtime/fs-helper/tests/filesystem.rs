@@ -68,6 +68,14 @@ fn conditional_binary_create_replace_and_unique_patch_preserve_mode() {
     let f = Fixture::new();
     let first = f.write("code", b"a\0\xff", ExpectedFile::Absent).unwrap();
     assert_eq!(
+        fs::metadata(f.0.path().join("code"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o644
+    );
+    assert_eq!(
         STANDARD
             .decode(f.read("code").unwrap()["dataBase64"].as_str().unwrap())
             .unwrap(),

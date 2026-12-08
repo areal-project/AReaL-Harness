@@ -92,6 +92,14 @@ pub enum ModelFailure {
 #[error("provider terminal response includes final usage")]
 pub(crate) struct FinalUsageError;
 
+// 透明保留 ModelFailure::Incomplete 的公开错误文本与链路类型，仅关联本次流请求摘要供连续空流熔断比对。
+#[derive(Debug, thiserror::Error)]
+#[error("{}", ModelFailure::Incomplete)]
+pub(super) struct IncompleteStreamAttempt {
+    pub(super) body_sha256: String,
+    pub(super) after_transport_retry: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub(super) struct ProviderProtocolError {
@@ -104,8 +112,16 @@ pub(super) fn is_transient_error_label(label: &str) -> bool {
         label,
         "rate_limit_exceeded"
             | "rate_limit_error"
+            | "rate_limited"
+            | "rate_limit"
+            | "tpm_limit_exceeded"
+            | "rpm_limit_exceeded"
+            | "concurrency_limit_exceeded"
             | "too_many_requests"
             | "server_error"
+            | "internal_error"
+            | "internal_server_error"
+            | "upstream_error"
             | "server_is_overloaded"
             | "service_unavailable_error"
             | "service_unavailable"
@@ -115,6 +131,8 @@ pub(super) fn is_transient_error_label(label: &str) -> bool {
             | "overloaded"
             | "bad_gateway"
             | "gateway_timeout"
+            | "request_timeout"
+            | "timeout"
             | "upstream_timeout"
             | "upstream_unavailable"
     )
@@ -132,6 +150,7 @@ pub(super) fn is_permanent_error_label(label: &str) -> bool {
             | "invalid_request_error"
             | "invalid_request"
             | "bad_request"
+            | "bad_request_error"
             | "invalid_argument"
             | "unsupported_parameter"
             | "unsupported_value"
@@ -151,15 +170,92 @@ pub(super) fn is_permanent_error_label(label: &str) -> bool {
             | "content_filter"
             | "max_tokens"
             | "max_output_tokens"
+            | "request_too_large"
             | "invalid_messages"
             | "validation_error"
             | "previous_response_not_found"
     )
 }
 
+fn numeric_status_label(status: u64) -> Option<&'static str> {
+    match status {
+        400 | 422 => Some("invalid_request_error"),
+        401 => Some("unauthorized"),
+        403 => Some("forbidden"),
+        404 => Some("not_found_error"),
+        408 | 504 | 524 => Some("gateway_timeout"),
+        409 | 425 | 500 | 520 | 521 | 522 | 523 => Some("server_error"),
+        413 => Some("request_too_large"),
+        429 => Some("rate_limit_exceeded"),
+        502 => Some("bad_gateway"),
+        503 => Some("service_unavailable"),
+        529 => Some("overloaded"),
+        _ => None,
+    }
+}
+
+fn normalized_gateway_label(token: &str) -> Option<&'static str> {
+    if token.is_empty() || token.len() > 64 || !token.is_ascii() {
+        return None;
+    }
+    if let Ok(code) = token.parse::<u64>() {
+        return numeric_status_label(code);
+    }
+    let compact: String = token
+        .bytes()
+        .filter(|b| !matches!(b, b'_' | b'-' | b'.'))
+        .map(|b| b.to_ascii_lowercase() as char)
+        .collect();
+    match compact.as_str() {
+        "badrequesterror" | "badrequest" => Some("bad_request"),
+        "invalidrequesterror" => Some("invalid_request_error"),
+        "invalidrequest" => Some("invalid_request"),
+        "invalidargumenterror" | "invalidargument" => Some("invalid_argument"),
+        "contextlengthexceedederror" | "contextlengthexceeded" => Some("context_length_exceeded"),
+        "requesttoolargeerror" | "payloadtoolargeerror" | "requesttoolarge" => {
+            Some("request_too_large")
+        }
+        "maxtokenserror" | "maxoutputtokenserror" => Some("max_output_tokens"),
+        "authenticationerror" | "unauthenticatederror" => Some("authentication_error"),
+        "unauthorizederror" => Some("unauthorized"),
+        "permissiondeniederror" | "permissionerror" | "forbiddenerror" | "accessdeniederror" => {
+            Some("permission_denied")
+        }
+        "notfounderror" | "modelnotfounderror" => Some("not_found_error"),
+        "ratelimiterror" => Some("rate_limit_error"),
+        "ratelimitexceedederror" => Some("rate_limit_exceeded"),
+        "toomanyrequestserror" => Some("too_many_requests"),
+        "internalservererror" | "internalerror" | "servererror" | "apierror" => {
+            Some("server_error")
+        }
+        "badgatewayerror" => Some("bad_gateway"),
+        "serviceunavailableerror" => Some("service_unavailable"),
+        "overloadederror" | "serverisoverloaded" => Some("overloaded"),
+        "gatewaytimeouterror" | "apitimeouterror" | "timeouterror" | "readtimeouterror" => {
+            Some("gateway_timeout")
+        }
+        "upstreamtimeout" => Some("upstream_timeout"),
+        "apiconnectionerror" | "upstreamunavailable" => Some("upstream_unavailable"),
+        _ => None,
+    }
+}
+
 fn known_error_label(label: &str) -> Option<&str> {
     let token = label.trim();
-    (is_transient_error_label(token) || is_permanent_error_label(token)).then_some(token)
+    if is_transient_error_label(token) || is_permanent_error_label(token) {
+        Some(token)
+    } else {
+        normalized_gateway_label(token)
+    }
+}
+
+fn context_limit_message_prefix(message: &str) -> bool {
+    let trimmed = message.trim_start();
+    trimmed.starts_with("This model's maximum context length is ")
+        || trimmed.starts_with("Requested token count exceeds the model's maximum context length")
+        || trimmed.starts_with("prompt is too long:")
+        || (trimmed.starts_with("The input token count (")
+            && trimmed.contains("exceeds the maximum number of tokens"))
 }
 
 /// Bounded protocol metadata only. Provider messages and response bodies may
@@ -255,17 +351,19 @@ impl StreamError {
             match value {
                 Value::Null => None,
                 Value::String(s) => Some(s),
-                Value::Number(n) => match n.as_u64() {
-                    Some(408 | 504 | 524) => Some("gateway_timeout"),
-                    Some(409 | 425 | 500 | 502 | 503 | 520 | 522) => Some("server_error"),
-                    Some(429) => Some("rate_limit_exceeded"),
-                    Some(400 | 413 | 422) => Some("invalid_request_error"),
-                    Some(401) => Some("unauthorized"),
-                    Some(403) => Some("forbidden"),
-                    Some(404) => Some("not_found_error"),
-                    _ => Some("<unknown>"),
-                },
+                Value::Number(n) => Some(
+                    n.as_u64()
+                        .and_then(numeric_status_label)
+                        .unwrap_or("<unknown>"),
+                ),
                 _ => Some("<unknown>"),
+            }
+        }
+        fn field_token<'a>(obj: &'a Value, field: &str) -> Option<&'a str> {
+            match &obj[field] {
+                Value::String(s) => Some(s.as_str()),
+                Value::Number(n) if field == "code" => n.as_u64().and_then(numeric_status_label),
+                _ => None,
             }
         }
         fn scalar_label(raw: &str) -> Option<&str> {
@@ -303,9 +401,10 @@ impl StreamError {
             {
                 return;
             }
-            if is_permanent_error_label(token) {
+            let resolved = known_error_label(token).unwrap_or(token);
+            if is_permanent_error_label(resolved) {
                 has_permanent = true;
-            } else if is_transient_error_label(token) {
+            } else if is_transient_error_label(resolved) {
                 has_transient = true;
             } else {
                 has_unrecognized = true;
@@ -344,11 +443,11 @@ impl StreamError {
         let pick_label = |field: &str| -> Option<String> {
             // 错误及审计只保留已知标签；若同一字段从多个封套收到多个类别，显示决定停止重试的那个。
             [
-                primary[field].as_str(),
-                envelope[field].as_str(),
-                envelope["incomplete_details"][field].as_str(),
-                envelope["response"]["error"][field].as_str(),
-                envelope["response"]["incomplete_details"][field].as_str(),
+                field_token(primary, field),
+                field_token(envelope, field),
+                field_token(&envelope["incomplete_details"], field),
+                field_token(&envelope["response"]["error"], field),
+                field_token(&envelope["response"]["incomplete_details"], field),
                 if field == "type" { sse_event } else { None },
                 if field == "code" {
                     primary.as_str()
@@ -373,21 +472,39 @@ impl StreamError {
             .or_else(|| envelope["response"]["error"]["message"].as_str());
 
         let private_detail = private_error_detail(envelope);
-        let code = pick_label("code");
+        let mut code = pick_label("code");
         let error_type = pick_label("type");
-        let is_context_overflow = matches!(
-            code.as_deref().or(error_type.as_deref()),
-            Some("invalid_request_error" | "bad_request_error")
-        ) && msg_str.is_some_and(|msg| {
-            let lower = msg.to_ascii_lowercase();
-            lower.contains("longer than the model's context length")
-                || lower.contains("maximum context length is")
-        });
+        let reason = pick_label("reason");
+        let structured_bad_request = [&code, &error_type, &reason]
+            .into_iter()
+            .flatten()
+            .any(|v| {
+                matches!(
+                    v.as_str(),
+                    "bad_request"
+                        | "bad_request_error"
+                        | "invalid_request_error"
+                        | "invalid_request"
+                        | "invalid_argument"
+                )
+            });
+        let explicit_context_limit =
+            structured_bad_request && msg_str.is_some_and(context_limit_message_prefix);
+        if explicit_context_limit && code.as_deref() != Some("context_length_exceeded") {
+            code = Some("context_length_exceeded".into());
+            has_permanent = true;
+        }
+        let is_context_overflow = explicit_context_limit
+            || (structured_bad_request
+                && msg_str.is_some_and(|msg| {
+                    msg.to_ascii_lowercase()
+                        .contains("longer than the model's context length")
+                }));
         Self {
             event_type,
             code,
             error_type,
-            reason: pick_label("reason"),
+            reason,
             error_shape: match primary {
                 Value::Object(_) => "object",
                 Value::String(_) => "string",
@@ -398,10 +515,18 @@ impl StreamError {
                 Some("service_tier") => Some("service_tier"),
                 _ => None,
             },
-            message_summary: match msg_str {
-                Some("upstream stream request failed") => Some("upstream stream request failed"),
-                Some("Unsupported service_tier: fast") => Some("Unsupported service_tier: fast"),
-                _ => None,
+            message_summary: if explicit_context_limit {
+                Some("context length exceeded")
+            } else {
+                match msg_str {
+                    Some("upstream stream request failed") => {
+                        Some("upstream stream request failed")
+                    }
+                    Some("Unsupported service_tier: fast") => {
+                        Some("Unsupported service_tier: fast")
+                    }
+                    _ => None,
+                }
             },
             has_permanent,
             has_transient,
@@ -586,6 +711,8 @@ fn stream_outcome(detail: &StreamError, source: &str) -> areal_protocol::TurnOut
         ("MODEL_PARAMETER_UNSUPPORTED", "infrastructure")
     } else if has("context_length_exceeded") || detail.is_context_overflow {
         ("LLM_CONTEXT_WINDOW_EXCEEDED", "agent")
+    } else if has("request_too_large") {
+        ("MODEL_REQUEST_TOO_LARGE", "infrastructure")
     } else if has("max_tokens") || has("max_output_tokens") {
         ("LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED", "agent")
     } else if has("budget_exhausted") {
@@ -685,6 +812,15 @@ pub(crate) struct StreamRetryKey {
 }
 
 pub(crate) fn stream_retry_key(error: &anyhow::Error) -> Option<(StreamRetryKey, bool)> {
+    if let Some(attempt) = error.downcast_ref::<IncompleteStreamAttempt>() {
+        return Some((
+            StreamRetryKey {
+                body_sha256: attempt.body_sha256.clone(),
+                labels: [Some("incomplete_stream".into()), None, None],
+            },
+            attempt.after_transport_retry,
+        ));
+    }
     let detail = error.downcast_ref::<StreamError>()?;
     if detail.blocks_network_retry() || !detail.has_transient {
         return None;
@@ -709,6 +845,9 @@ pub(crate) fn is_overload_stream_error(error: &anyhow::Error) -> bool {
     if detail.blocks_network_retry() || !detail.has_transient {
         return false;
     }
+    if detail.message_summary == Some("upstream stream request failed") {
+        return true;
+    }
     [
         detail.code.as_deref(),
         detail.error_type.as_deref(),
@@ -728,6 +867,11 @@ pub(crate) fn is_overload_stream_error(error: &anyhow::Error) -> bool {
                 | "rate_limit_exceeded"
                 | "rate_limit_error"
                 | "too_many_requests"
+                | "bad_gateway"
+                | "gateway_timeout"
+                | "upstream_timeout"
+                | "upstream_unavailable"
+                | "upstream_error"
         )
     })
 }
@@ -2137,6 +2281,7 @@ impl Model for HttpModel {
                 continue;
             }
             if transient
+                && self.options.max_retries > 0
                 && attempt >= self.options.max_retries
                 && GOAL_REQUEST.try_with(|_| ()).is_err()
                 && let Ok(context) = crate::execution_trace::REQUEST_TRACE.try_with(Clone::clone)
@@ -3074,6 +3219,55 @@ mod reasoning_parameter_tests {
             );
             server.abort();
             let _ = server.await;
+        }
+    }
+
+    #[test]
+    fn compatible_gateway_stream_errors_classify_numeric_codes_camel_types_and_context_limits() {
+        let vllm_overflow = StreamError::from_value(
+            &json!({
+                "error": {
+                    "message": "This model's maximum context length is 262144 tokens. However, your messages resulted in 262172 tokens (private-secret).",
+                    "type": "BadRequestError",
+                    "param": null,
+                    "code": 400
+                }
+            }),
+            "error",
+        );
+        let err = anyhow::Error::new(vllm_overflow);
+        assert!(!is_network_error(&err));
+        let outcome = terminal_outcome(&err).unwrap();
+        assert_eq!(outcome.code, "LLM_CONTEXT_WINDOW_EXCEEDED");
+        assert_eq!(
+            outcome.details.as_ref().unwrap()["messageSummary"],
+            "context length exceeded"
+        );
+        assert!(
+            !serde_json::to_string(&outcome)
+                .unwrap()
+                .contains("private-secret")
+        );
+
+        for payload in [
+            json!({"error": {"message": "upstream overloaded", "type": "InternalServerError", "code": 500}}),
+            json!({"error": {"message": "backend down", "code": 503}}),
+            json!({"error": {"message": "gateway timeout", "type": "GatewayTimeoutError", "code": 504}}),
+            json!({"error": {"message": "rate limit", "type": "RateLimitError", "code": 429}}),
+        ] {
+            let detail = StreamError::from_value(&payload, "error");
+            let err = anyhow::Error::new(detail);
+            assert!(is_network_error(&err), "must be retryable: {payload}");
+        }
+
+        for payload in [
+            json!({"error": {"message": "This model's maximum context length is 262144 secret"}}),
+            json!({"error": {"message": "Invalid JSON in tool arguments: This model's maximum context length is 262144", "type": "BadRequestError", "code": 400}}),
+        ] {
+            let detail = StreamError::from_value(&payload, "error");
+            let err = anyhow::Error::new(detail);
+            assert!(!is_network_error(&err));
+            assert_eq!(terminal_outcome(&err).unwrap().code, "LLM_RESPONSE_FAILED");
         }
     }
 }

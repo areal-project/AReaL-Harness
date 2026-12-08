@@ -16,7 +16,7 @@ The built-in `run_command` advertises a plain object schema with a description r
 
 | Tool | Key parameters and boundaries |
 |---|---|
-| `read_file` | `path,offset?=1,limit?=120,column?=1,expectedSha256?`; UTF-8 lines or exact oversized-line fragments, nextLine/nextRead/eof, whole-file digest and fileVersion; at most 1000 lines/about 14 KiB |
+| `read_file` | `path,offset?=1,limit?=250,column?=1,expectedSha256?`; UTF-8 lines or exact oversized-line fragments, nextLine/nextRead/eof, whole-file digest and fileVersion; at most 1000 lines/about 15 KiB |
 | `search_files` | `pattern,path?=".",glob?,context?=2,limit?=50`; rg regex, context ≤10 and limit ≤100; respects gitignore without following symlinks |
 | `image_read` | `path,maxDimension?=2048,maxViewBytes?=1048576,crop?,frameIndex?/timeMs?`; PNG/JPEG/WebP/GIF, up to 8 MiB/32 MP; downscales only and returns actual Core Blob image content |
 | `fs_read/list/stat` | Relative paths or workspace URIs; read offset defaults to 0, maxBytes defaults/caps at 8192, returning a whole-file digest/version; list defaults to 100, maximum 256 |

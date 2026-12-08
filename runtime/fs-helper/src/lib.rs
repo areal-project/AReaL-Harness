@@ -333,7 +333,8 @@ fn kind(kind: fs::FileType) -> &'static str {
 fn expected(parent: &File, name: &str, expectation: &ExpectedFile) -> Result<u32> {
     match expectation {
         ExpectedFile::Absent => match fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Err(rustix::io::Errno::NOENT) => Ok(0o600),
+            // 新建工作区文件遵循标准 0644（与 CommitFile 一致），避免 root 创建后非特权校验进程无权读取。
+            Err(rustix::io::Errno::NOENT) => Ok(0o644),
             Ok(_) => Err(Error::new(
                 ErrorCode::Conflict,
                 "file already exists; read the existing file before updating",

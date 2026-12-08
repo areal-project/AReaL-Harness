@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import sys
 
-LIMIT = 14000
+LIMIT = 15360
 
 
 def project_path(request):
@@ -47,7 +47,7 @@ def read_file(request):
             "read_file accepts UTF-8 text only; use fs_read for binary bytes or "
             "image_read for PNG/JPEG/WebP images"
         ) from error
-    offset, limit = request.get("offset", 1), request.get("limit", 120)
+    offset, limit = request.get("offset", 1), request.get("limit", 250)
     column = request.get("column", 1)
     digest = hashlib.sha256(data).hexdigest()
     if request.get("expectedSha256") not in (None, digest):
@@ -80,7 +80,7 @@ def read_file(request):
         result["nextLine"] = index + 2
         result["eof"] = result["nextLine"] > len(lines)
         result["truncated"] = not result["eof"]
-        if len(json.dumps(result, ensure_ascii=False).encode()) > LIMIT:
+        if len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()) > LIMIT:
             result["lines"].pop()
             result["nextLine"] = index + 1
             if result["lines"]:
@@ -100,7 +100,14 @@ def read_file(request):
                 middle = (low + high + 1) // 2
                 line["text"] = content[:middle]
                 result["nextColumn"] = result["nextRead"]["column"] = start + middle + 1
-                if len(json.dumps(result, ensure_ascii=False).encode()) <= LIMIT:
+                if (
+                    len(
+                        json.dumps(
+                            result, ensure_ascii=False, separators=(",", ":")
+                        ).encode()
+                    )
+                    <= LIMIT
+                ):
                     low = middle
                 else:
                     high = middle - 1
@@ -118,7 +125,7 @@ if __name__ == "__main__":
     request = json.loads(sys.argv[1])
     try:
         result = read_file(request)
-        print(json.dumps({"result": result}, ensure_ascii=False))
+        print(json.dumps({"result": result}, ensure_ascii=False, separators=(",", ":")))
     except OSError as error:
         print(json.dumps({"error": error.strerror or "file access failed"}, ensure_ascii=False))
     except ValueError as error:

@@ -962,13 +962,21 @@ impl Invocation<'_> {
                 } else {
                     invocation.await?
                 };
+                let mut read_process_meta = None;
                 if let Some(process) = result["processId"].as_str().map(str::to_owned) {
                     let receipt = {
                         let mut state = self.cell.state.lock().await;
                         let handles = &mut state.active.as_mut().unwrap().handles;
-                        handles
-                            .process_scopes
-                            .insert(process.clone(), self.execution_scope().to_owned());
+                        if self.call.name == "read_process" {
+                            read_process_meta = Some((
+                                handles.process_scopes.get(&process).cloned(),
+                                handles.process_commands.get(&process).cloned(),
+                            ));
+                        } else {
+                            handles
+                                .process_scopes
+                                .insert(process.clone(), self.execution_scope().to_owned());
+                        }
                         if self.call.name == "run_command"
                             && let Some(argv) = &command_argv
                         {
@@ -1004,6 +1012,23 @@ impl Invocation<'_> {
                         restricted_command_scope,
                         can_request && self.call.name == "run_command",
                         command_argv.as_deref().unwrap_or_default(),
+                    );
+                } else if !success
+                    && self.call.name == "read_process"
+                    && result["processComplete"] == true
+                {
+                    let (stored_scope, stored_argv) = read_process_meta.unwrap_or((None, None));
+                    let scope_id = stored_scope.as_deref().unwrap_or(self.execution_scope());
+                    let restricted = runtime
+                        .client
+                        .call::<_, rt::ScopeInfo>("scope.get", json!({"scopeId": scope_id}))
+                        .await
+                        .is_ok_and(|scope| restricted_process_scope(&scope));
+                    add_command_sandbox_guidance(
+                        &mut result,
+                        restricted,
+                        can_request,
+                        stored_argv.as_deref().unwrap_or_default(),
                     );
                 }
                 return Ok((success, result));
@@ -1369,12 +1394,12 @@ impl Invocation<'_> {
         input: &Value,
         output_limit: usize,
     ) -> rt::Result<Value> {
-        let client = &self
+        let runtime = self
             .engine
             .runtime
             .as_ref()
-            .expect("command requires Runtime")
-            .client;
+            .expect("command requires Runtime");
+        let client = &runtime.client;
         let scope: rt::ScopeInfo = client
             .call("scope.get", json!({"scopeId":scope_id}))
             .await?;
@@ -1392,7 +1417,7 @@ impl Invocation<'_> {
                 limits: rt::LimitRequest {
                     wall_time_ms: Some(timeout_ms.min(scope.limits.wall_time_ms)),
                     output_bytes: Some(
-                        ((output_limit + MAX_RESULT) as u64).min(scope.limits.output_bytes),
+                        runtime.process_output_limit((output_limit + MAX_RESULT) as u64, &scope),
                     ),
                     max_processes: None,
                 },

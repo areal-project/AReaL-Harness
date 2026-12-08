@@ -169,7 +169,7 @@ sys.stdin.buffer.read()
             self.assertFalse(runtime["has_key"])
 
     def test_process_capacity_default_and_override_reach_runtime_only(self):
-        for extra, expected in [((), "4"), (("--runtime-max-processes", "32"), "32")]:
+        for extra, expected in [((), "16"), (("--runtime-max-processes", "32"), "32")]:
             with self.subTest(expected=expected), tempfile.TemporaryDirectory() as directory:
                 result = self.fixture(directory, extra=extra)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -177,7 +177,10 @@ sys.stdin.buffer.read()
                 runtime = json.loads((root / "runtime.json").read_text())["args"]
                 core = json.loads((root / "core.json").read_text())["args"]
                 self.assertEqual(runtime[runtime.index("--max-processes") + 1], expected)
-                self.assertNotIn("--cumulative-output-bytes", runtime)
+                self.assertEqual(
+                    runtime[runtime.index("--cumulative-output-bytes") + 1],
+                    "536870912",
+                )
                 self.assertNotIn("--runtime-max-processes", core)
                 self.assertNotIn("--max-processes", core)
 

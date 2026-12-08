@@ -288,7 +288,7 @@ try {
   const webEndpoint = await cli(["web", "--json"]);
   assert.equal(webEndpoint.hostId, current.owner.hostId);
   assert.equal(webEndpoint.generation, current.owner.generation);
-  assert.equal((await ensure(["--runtime-max-processes", "4"])).generation, current.generation);
+  assert.equal((await ensure(["--runtime-max-processes", "16"])).generation, current.generation);
   assert.equal((await ensure(["--no-auto-restart"])).generation, current.generation);
   await rejected(
     () => ensure(["--no-auto-restart", "--runtime-max-processes", "32"]),

@@ -16,7 +16,7 @@ Core 注册表将名称、JSON Schema 与内置/命令/客户端/MCP/插件后�
 
 | 工具 | 关键参数与边界 |
 |---|---|
-| `read_file` | `path,offset?=1,limit?=120,column?=1,expectedSha256?`；UTF-8 行或精确长行片段、nextLine/nextRead、完整摘要与 fileVersion；最多 1000 行、约 14 KiB |
+| `read_file` | `path,offset?=1,limit?=250,column?=1,expectedSha256?`；UTF-8 行或精确长行片段、nextLine/nextRead、完整摘要与 fileVersion；最多 1000 行、约 15 KiB |
 | `search_files` | `pattern,path?=".",glob?,context?=2,limit?=50`；rg 正则，context ≤10、limit ≤100；遵循 gitignore，不跟随符号链接 |
 | `image_read` | `path,maxDimension?=2048,maxViewBytes?=1048576,crop?,frameIndex?/timeMs?`；PNG/JPEG/WebP/GIF，最多 8 MiB/32 MP；仅缩小，返回真实 Core Blob 图像 |
 | `fs_read/list/stat` | 相对路径或 workspace URI；read offset 默认 0、maxBytes 默认/上限 8192，返回完整摘要与版本；list 默认 limit=100、最多 256 |

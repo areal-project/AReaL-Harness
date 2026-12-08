@@ -2886,5 +2886,54 @@ async fn full_post_hook_journal_does_not_overwrite_a_confirmed_effect() {
     engine.shutdown().await;
 }
 
+#[test]
+fn navigation_read_file_default_window_reads_medium_files_in_one_call_within_byte_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let medium_lines: String = (1..=200)
+        .map(|i| format!("pub fn helper_{i:03}(x: i32) -> i32 {{ x + {i} }}\n"))
+        .collect();
+    std::fs::write(dir.path().join("medium.rs"), &medium_lines).unwrap();
+    let large_lines: String = (1..=450)
+        .map(|i| {
+            format!("pub fn wide_helper_{i:03}(value: usize) -> usize {{ value * {i} + 1 }}\n")
+        })
+        .collect();
+    std::fs::write(dir.path().join("large.rs"), &large_lines).unwrap();
+
+    let python = super::navigation::python_executable().unwrap();
+    let run_read = |file: &str| -> Value {
+        let req = json!({
+            "operation": "read_file",
+            "path": format!("workspace://repo/{file}"),
+            "roots": { "repo": dir.path() }
+        });
+        let output = std::process::Command::new(&python)
+            .args([
+                "-I",
+                "-B",
+                "-c",
+                include_str!("navigation.py"),
+                &req.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.len() <= MAX_RESULT);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+
+    let medium = run_read("medium.rs")["result"].clone();
+    assert_eq!(medium["totalLines"], 200);
+    assert_eq!(medium["eof"], true);
+    assert_eq!(medium["truncated"], false);
+    assert_eq!(medium["lines"].as_array().unwrap().len(), 200);
+
+    let large = run_read("large.rs")["result"].clone();
+    assert_eq!(large["totalLines"], 450);
+    assert_eq!(large["eof"], false);
+    assert_eq!(large["truncated"], true);
+    assert!(large["lines"].as_array().unwrap().len() <= 250);
+}
+
 #[cfg(all(unix, feature = "native-tests"))]
 mod native_permissions;
