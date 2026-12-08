@@ -104,7 +104,7 @@
   3. **浏览器形态 B 票（`@areal/browser-automation` 真 Chromium Sidecar 原型 4/4 E2E 全绿）**：
      - 自动化已证明：`modeBSidecar.ts` + `modeBControl.ts` 拉起真实 headless Chromium，跑通 1280×720 PNG/JPEG 视口预览帧捕获与 4 条硬场景 E2E（批准后用户抢占拦截、拖动中失焦触发真 `pointerup` 释放、真实跨页导航换代拦截、关闭立即吊销文档授权且 6/6 受控 Chromium PID 全部退出）。
   4. **Electron 核心体验定型成绩单（全量单测 1,286/1,286 + 真实 Electron 44.9.3 窗口实测）**：
-     - 架构与渲染优化：`streamingFrameCoalescer` 已接进 React 实际订阅的 `services.onState` 路径（同帧 25 笔流式补丁收敛为 1 次通知，终态/失效/切会话立即结算）；历史 Turn 启用离屏跳过（`turnVisibility.ts` + `Messages.tsx` `content-visibility: auto`）；`workbench.css` 实删 55 组死规则（`5,945 -> 5,603` 行，**-342 行**）并锁降阻断基线；`PluginCenter.tsx` 巨石从 **2,752 行拆解至 387 行**（17 个子模块，最大 368 行，10 个界面状态前后截图与无障碍树逐字节一致）；新增 `renderer-design-system-isolation` 阻断规则。
+     - 架构与渲染优化：`streamingFrameCoalescer` 已接进 React 实际订阅的 `services.onState` 路径（同帧 25 笔流式补丁收敛为 1 次通知，终态/失效/切会话立即结算）；历史 Turn 启用离屏跳过（`turnVisibility.ts` + `Messages.tsx` `content-visibility: auto`）；`workbench.css` 实删 55 组死规则（`5,945 -> 5,603` 行，**-342 行**）并锁降阻断基线；三大核心巨石文件全部拆解到位——`PluginCenter.tsx`（**2,752 → 387 行**）、`TaskCenter.tsx`（**2,361 → 453 行**）、`Composer.tsx`（**1,819 → 517 行**），拆出子模块均 `< 370` 行且原有单测与无障碍对照全绿；Bots 保持取消启动预加载 + 内嵌按需挂载与 `?surface=bots` 并存；新增 `renderer-design-system-isolation` 阻断规则。
      - 真实可见 Electron 44.9.3 窗口 + 真实 Host + 真实 Core 成绩单（隔离环境复测）：1,500 轮（12.3 MB 源历史）冷读 P50 **67.3 ms** / P95 **71.4 ms** / Max **71.7 ms**，缓存命中 P50 **48.4 ms** / P95 **52.8 ms**；64 KiB 200 步流式总 WS 帧 **214.7 KB**（重放解析总耗时 0.105 ms），渲染进程工作集 **401–508 MiB** / 已用 JS 堆 **33–59 MiB**。
 
 ---
