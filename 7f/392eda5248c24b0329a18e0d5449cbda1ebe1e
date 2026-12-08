@@ -1,0 +1,20 @@
+clients/gui/renderer/src/desktop-services.ts
+  h_6273be3493c652 85-91
+clients/gui/renderer/src/host-services.ts
+  h_6273be3493c652 43
+docs/development/gui-dual-track-evolution.en.md
+  h_6273be3493c652 98-108
+docs/development/gui-dual-track-evolution.md
+  h_6273be3493c652 98-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7f392eda5248c24b0329a18e0d5449cbda1ebe1e",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
