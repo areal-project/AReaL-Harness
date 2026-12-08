@@ -375,3 +375,18 @@ test("persists UNKNOWN ledger across thread switch/recreate and auto-resubscribe
   expect(wf2.readSnapshot().freshness).toBe("fresh");
   wf2.dispose();
 });
+
+test("supports interactive UI smoke actions (sidebar resize, inspector toggle, draft edit, send)", async () => {
+  const app = await open("./App.tsx");
+  expect(app.texts()).toContain("Sidebar: 220px");
+  await app.press("Widen");
+  expect(app.texts()).toContain("Sidebar: 244px");
+  await app.press("Show Inspector");
+  expect(app.texts()).toContain("Hide Inspector");
+  await app.press("Edit Draft");
+  expect(app.texts().some((line) => line.includes("(edited)"))).toBe(true);
+  await app.press("Newline");
+  expect(app.texts().some((line) => line.startsWith("Draft (2L):"))).toBe(true);
+  await app.press("Send");
+  expect(app.texts().some((line) => line === "Draft (1L): ")).toBe(true);
+});

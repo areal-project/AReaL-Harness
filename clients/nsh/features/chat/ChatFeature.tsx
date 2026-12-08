@@ -172,7 +172,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           onSubmit={handleSend}
           style={{ minHeight: 56, padding: tokens.spacing.sm }}
         />
-        <View style={{ flexDirection: "row", gap: tokens.spacing.sm }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.sm }}>
           <ActionButton
             label="Send"
             disabled={

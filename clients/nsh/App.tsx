@@ -15,4 +15,8 @@ function App() {
   return <AppShell adapter={adapter} demo={!live} />;
 }
 
-mount(() => <Window id="main">{App}</Window>);
+mount(() => (
+  <Window id="main" title="AReaL Harness NSH" defaultSize={{ width: 1120, height: 740 }}>
+    <App />
+  </Window>
+));
