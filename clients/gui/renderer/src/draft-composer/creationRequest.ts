@@ -1,0 +1,150 @@
+import { readSubmissionIdentityJson, safeReadString } from "../resilience/safeStorage.js";
+import type { DraftComposerProps } from "../draftComposerTypes.js";
+import { resolveDraftProfile } from "../ProfileDetails.js";
+import { modelValue } from "../lib/draftModelSelection.js";
+import { permissionOptions, planModeOptions, type PermissionPreset } from "../permissions.js";
+import { revalidateComposerPlugins } from "../ComposerPlugins.js";
+import { draftSkillsAvailable, readComposerSkills } from "../ComposerSkills.js";
+import type { Data } from "../services.js";
+import type { Translate } from "../i18n/uiMessage.js";
+
+/** 发送或准备浏览器草稿前，按当前服务代际核对权限能力与显式 Profile，避免丢失配置或误发越权预设。 */
+export function validateDraftCreation(
+  owner: Data,
+  profileSelection: string,
+  permission: PermissionPreset,
+): void {
+  const features = owner.core?.features;
+  if (!features) {
+    throw new Error("项目能力信息尚未同步完成，草稿已保留，请稍后重试。");
+  }
+  const profile = resolveDraftProfile(owner, profileSelection);
+  if (profileSelection && !profile) {
+    throw new Error("所选任务配置尚未加载或已失效，草稿已保留，请重新确认后再发送。");
+  }
+  if (profile?.readOnly === true) return;
+  if (features.permissionPresets !== true) {
+    throw new Error("当前项目后台不支持权限模式，草稿已保留，请更新后再试。");
+  }
+  if (permission === "fullAccess" && features.permissionFullAccess !== true) {
+    throw new Error("当前项目未启用完全访问权限，草稿已保留，请切换权限后再发送。");
+  }
+}
+
+/** 从单一权威记录读取未结算的草稿创建请求 ID（优先 `:pending-create-request`，兼容旧 `:pending-create`）。 */
+export function readPendingCreateId(key: string): { requestId: string | null; corrupt: boolean } {
+  const loaded = readSubmissionIdentityJson<{ requestId?: unknown }>(
+    `${key}:pending-create-request`,
+    (value): value is { requestId?: unknown } =>
+      value !== null &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      typeof (value as { requestId?: unknown }).requestId === "string" &&
+      (value as { requestId: string }).requestId.trim().length > 0,
+  );
+  if (loaded.status === "ok" && typeof loaded.value.requestId === "string") {
+    return { requestId: loaded.value.requestId, corrupt: false };
+  }
+  // 过渡：到 0.2.0 删 — 读取旧版纯字符串 :pending-create 未结算创建请求键
+  const legacy = safeReadString(`${key}:pending-create`);
+  if (legacy) return { requestId: legacy, corrupt: false };
+  if (loaded.status === "corrupt") return { requestId: null, corrupt: true };
+  return { requestId: null, corrupt: false };
+}
+
+function resolveCreationModel(
+  models: readonly Data[],
+  effectiveModel: string,
+  currentModel?: Data,
+): Data {
+  const separator = effectiveModel.indexOf("/");
+  return (
+    models.find((item) => modelValue(item) === effectiveModel) ??
+    currentModel ?? {
+      providerId: effectiveModel.slice(0, separator) || null,
+      modelId: effectiveModel.slice(separator + 1),
+    }
+  );
+}
+
+export function makeCreationRequest(
+  owner: Data,
+  selection: DraftComposerProps["worktree"],
+  requestId: string,
+  {
+    profileSelection,
+    permission,
+    effectiveModel,
+    currentModel,
+    effort,
+    requestedServiceTier,
+    plan,
+  }: {
+    profileSelection: string;
+    permission: PermissionPreset;
+    effectiveModel: string;
+    currentModel?: Data;
+    effort?: string;
+    requestedServiceTier?: "fast" | "default";
+    plan: boolean;
+  },
+) {
+  validateDraftCreation(owner, profileSelection, permission);
+  const profile = resolveDraftProfile(owner, profileSelection);
+  const chosen = resolveCreationModel(owner.models, effectiveModel, currentModel);
+  const parameters = { ...chosen.parameters };
+  delete parameters.reasoningEffort;
+  if (effort) parameters.reasoningEffort = effort;
+  if (requestedServiceTier) parameters.serviceTier = requestedServiceTier;
+  if (chosen.capabilities?.reasoning === false) delete parameters.reasoningSummary;
+  return {
+    projectId: owner.id,
+    requestId,
+    parameters,
+    options: planModeOptions(plan, permissionOptions(permission)),
+    ...(profileSelection && profile
+      ? { profile: { id: profile.id, revision: profile.revision } }
+      : {}),
+    ...(effectiveModel && chosen.providerId
+      ? { model: { providerId: chosen.providerId, modelId: chosen.modelId } }
+      : {}),
+    ...(selection ? { worktree: { ...selection } } : {}),
+  };
+}
+
+export async function validateDraftReferences(
+  readAction: DraftComposerProps["readAction"],
+  owner: Data,
+  key: string,
+  text: string,
+  profileSelection: string,
+  selection: DraftComposerProps["worktree"],
+  t: Translate,
+) {
+  const profile = resolveDraftProfile(owner, profileSelection);
+  await revalidateComposerPlugins(
+    readAction,
+    {
+      kind: "mainDraft",
+      projectId: owner.id,
+      coreInstanceId: owner.core?.instanceId,
+      connectionGeneration: owner.core?.connectionGeneration,
+      ...(profile ? { profile: { id: profile.id, revision: profile.revision } } : {}),
+    },
+    key,
+    text,
+    t("chat.composer.pluginReferenceUnavailable"),
+  );
+  const selectedSkills = readComposerSkills(key);
+  if (
+    selectedSkills.length &&
+    !(await draftSkillsAvailable(
+      readAction,
+      owner.id,
+      profile,
+      selectedSkills,
+      !profileSelection && selection?.mode !== "worktree",
+    ))
+  )
+    throw new Error("当前任务配置未提供所选 Skill 的确切版本，草稿已保留。");
+}

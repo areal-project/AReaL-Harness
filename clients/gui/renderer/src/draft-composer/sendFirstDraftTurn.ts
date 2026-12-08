@@ -1,0 +1,110 @@
+import { composerUploadOwner } from "../ComposerUploadState.js";
+import { persistComposerSend } from "../ComposerSubmission.js";
+import type { DraftComposerProps } from "../draftComposerTypes.js";
+import type { Data } from "../services.js";
+import { attachmentDrafts, submitMessage } from "../Composer.js";
+import type { composerInput, ComposerDraftAttachment } from "../ComposerAttachments.js";
+import type { Translate } from "../i18n/uiMessage.js";
+import {
+  safeRemoveItem,
+  writeSubmissionIdentity,
+  safeWritePreference,
+} from "../resilience/safeStorage.js";
+import { clearComposerSkills } from "../ComposerSkills.js";
+import { clearComposerPlugins } from "../ComposerPlugins.js";
+import { acceptPendingMessage } from "../pendingMessage.js";
+
+export async function sendFirstDraftTurn(
+  { action, readAction }: Pick<DraftComposerProps, "action" | "readAction">,
+  {
+    owner,
+    threadId,
+    value,
+    files,
+    submittedInput,
+    targetKey,
+    t,
+    goalMode,
+    onDispatch,
+  }: {
+    owner: Data;
+    threadId: string;
+    value: string;
+    files: ComposerDraftAttachment[];
+    submittedInput: ReturnType<typeof composerInput>;
+    targetKey: string;
+    t: Translate;
+    goalMode: boolean;
+    /** 仅在持久化派发身份后登记本次请求；收到答复即清除，后续清理失败不能冒充请求丢包。 */
+    onDispatch: (requestId: string | undefined) => void;
+  },
+) {
+  if (goalMode) {
+    const latest = await action("manage", {
+      projectId: owner.id,
+      threadId,
+      operation: "goal",
+    });
+    const goalRequestId = crypto.randomUUID();
+    const persistedGoal = writeSubmissionIdentity(`${targetKey}:pending`, goalRequestId);
+    if (!persistedGoal.ok) {
+      throw new Error("本地存储已满或不可用，无法安全记录目标创建身份，已阻止发送。");
+    }
+    safeWritePreference(`${targetKey}:pending-goal`, goalRequestId);
+    onDispatch(goalRequestId);
+    await action("manage", {
+      projectId: owner.id,
+      threadId,
+      operation: "goalCreate",
+      requestId: goalRequestId,
+      objective: submittedInput.text,
+      expectedRevision: latest.revision ?? 0,
+      inferLimits: true,
+    });
+    onDispatch(undefined);
+    safeRemoveItem(`${targetKey}:pending`);
+    safeRemoveItem(`${targetKey}:pending-goal`);
+    safeRemoveItem(`${targetKey}:goal`);
+    attachmentDrafts.set(targetKey, submittedInput.files);
+    return;
+  }
+  const attachmentOwner = submittedInput.files.length
+    ? (
+        await readAction("open", {
+          projectId: owner.id,
+          threadId,
+        })
+      ).projects.find((project) => project.id === owner.id)
+    : owner;
+  if (!attachmentOwner) throw new Error("无法确认附件所属的执行会话，草稿已保留。");
+  const firstSendRequestId = crypto.randomUUID();
+
+  await submitMessage(action, owner.id, threadId, value, files, {
+    requestId: firstSendRequestId,
+    onSendStart: () => {
+      persistComposerSend(targetKey, firstSendRequestId);
+      onDispatch(firstSendRequestId);
+    },
+    uploadOwner: composerUploadOwner(attachmentOwner, threadId),
+    skillAction: readAction,
+    pluginContext: {
+      kind: "mainThread",
+      projectId: owner.id,
+      threadId,
+      coreInstanceId: owner.core?.instanceId,
+      connectionGeneration: owner.core?.connectionGeneration,
+    },
+    pluginMessages: {
+      unavailable: t("chat.composer.pluginReferenceUnavailable"),
+      intent: (name: string) => t("chat.composer.pluginReferenceIntent", { name }),
+    },
+  });
+  onDispatch(undefined);
+  safeRemoveItem(`${targetKey}:pending`);
+  const remaining = (attachmentDrafts.get(targetKey) ?? []).filter((file) => !files.includes(file));
+  if (remaining.length) attachmentDrafts.set(targetKey, remaining);
+  else attachmentDrafts.delete(targetKey);
+  clearComposerSkills(targetKey);
+  clearComposerPlugins(targetKey);
+  acceptPendingMessage(targetKey);
+}

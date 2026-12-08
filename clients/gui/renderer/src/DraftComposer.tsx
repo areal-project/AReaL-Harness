@@ -1,98 +1,23 @@
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
-import { useDraftComposerState } from "./draftComposerState.js";
 import {
   readSubmissionIdentityJson,
-  safeReadString,
   safeRemoveItem,
   safeWritePreference,
   writeSubmissionIdentity,
 } from "./resilience/safeStorage.js";
-import {
-  useReadOnly,
-  useConversationSubmitReadOnly,
-  useConversationCreateReadOnly,
-} from "./PlatformReadContext.js";
-import { useSilentHibernatePrewarm } from "./state/useSilentHibernatePrewarm.js";
-import { snapShotCommandEntries } from "./snapshots/shortcut.js";
-import { useSnapShotCapture } from "./snapshots/captureContext.js";
-import { useSnapShotDraft } from "./snapshots/activeDraft.js";
 import { moveSnapShotDraft } from "./snapshots/drafts.js";
 import { requestTurnStart, cancelTurnStart, type TurnStartRequest } from "./readingViews.js";
-import { composerUploadOwner } from "./ComposerUploadState.js";
-import { persistComposerSend } from "./ComposerSubmission.js";
 import type { DraftComposerProps } from "./draftComposerTypes.js";
-import { PendingMessageView } from "./UserMessageBody.js";
-import {
-  acceptPendingMessage,
-  getPendingMessage,
-  setPendingMessage,
-  usePendingMessage,
-} from "./pendingMessage.js";
-import { Input } from "@areal/ui";
-import { useComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
-import { imageAnnotationBlocked, useImageAnnotationRevision } from "./imageAnnotations.js";
-import { resolveDraftProfile } from "./ProfileDetails.js";
-import { draftModelSelection, draftModelChoices, modelValue } from "./lib/draftModelSelection.js";
-import {
-  setApplicationPreferences,
-  useApplicationPreferences,
-} from "./settings/applicationPreferences.js";
-import { ComposerModelMenu } from "./ComposerModelMenu.js";
-import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
-import { permissionOptions, planModeOptions, type PermissionPreset } from "./permissions.js";
-import { ComposerGoalMode, ComposerPlanMode } from "./ComposerPlanMode.js";
+import { setPendingMessage } from "./pendingMessage.js";
+import { setApplicationPreferences } from "./settings/applicationPreferences.js";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
-
-import {
-  ComposerFileList,
-  composerInput,
-  composerPaste,
-  hasMissingComposerFiles,
-} from "./ComposerAttachments.js";
-import {
-  useComposerPlugins,
-  revalidateComposerPlugins,
-  clearComposerPlugins,
-  transferComposerPlugins,
-} from "./ComposerPlugins.js";
-import {
-  useComposerSkills,
-  draftSkillsAvailable,
-  transferComposerSkills,
-  clearComposerSkills,
-  readComposerSkills,
-} from "./ComposerSkills.js";
-import { composerFeatureEntries } from "./composerFeatures.js";
-import { useI18n } from "./i18n/IntlProvider.js";
-import { CircleAlert } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "./components/ui/dropdown-menu.js";
-import { FeedbackNotice } from "./FeedbackNotice.js";
-import { Button } from "./components/ui/button.js";
-import type { LexicalChatInputHandle } from "./LexicalChatInput.js";
+import { composerInput, hasMissingComposerFiles } from "./ComposerAttachments.js";
+import { transferComposerPlugins } from "./ComposerPlugins.js";
+import { transferComposerSkills } from "./ComposerSkills.js";
 import type { Data } from "./services.js";
-import { conversationReferenceEntries } from "./ConversationReferences.js";
-import {
-  isTechnicalErrorMessage,
-  recoveredOutcome,
-  recoveryMessage,
-  type RecoveryFailure,
-} from "./recoveryPresentation.js";
-import {
-  attachedReviewComments,
-  detachReviewComments,
-  reviewCommentKey,
-  transferNewReviewComments,
-  useReviewComments,
-} from "./reviewComments.js";
-import { ReviewCommentAttachment } from "./ReviewCommentViews.js";
-import { WorktreeStatus } from "./WorktreeStatus.js";
+import { recoveredOutcome, recoveryMessage, type RecoveryFailure } from "./recoveryPresentation.js";
+import { transferNewReviewComments } from "./reviewComments.js";
 import {
   attachmentDrafts,
   attachmentErrors,
@@ -100,209 +25,60 @@ import {
   subscribeSending,
   markSending,
   stageThreadDraft,
-  submitMessage,
 } from "./Composer.js";
+import { useBrowserDraftPreparation } from "./draft-composer/useBrowserDraftPreparation.js";
+import { renderDraftComposerSurface } from "./draft-composer/DraftComposerSurface.js";
+import { useDraftEditor } from "./draft-composer/useDraftEditor.js";
+import {
+  makeCreationRequest,
+  readPendingCreateId,
+  validateDraftReferences,
+} from "./draft-composer/creationRequest.js";
+import { sendFirstDraftTurn } from "./draft-composer/sendFirstDraftTurn.js";
+import { useWorktreeProgress, type ActiveCreation } from "./draft-composer/useWorktreeProgress.js";
 
-/** 发送或准备浏览器草稿前，按当前服务代际核对权限能力与显式 Profile，避免丢失配置或误发越权预设。 */
-export function validateDraftCreation(
-  owner: Data,
-  profileSelection: string,
-  permission: PermissionPreset,
-): void {
-  const features = owner.core?.features;
-  if (!features) {
-    throw new Error("项目能力信息尚未同步完成，草稿已保留，请稍后重试。");
-  }
-  const profile = resolveDraftProfile(owner, profileSelection);
-  if (profileSelection && !profile) {
-    throw new Error("所选任务配置尚未加载或已失效，草稿已保留，请重新确认后再发送。");
-  }
-  if (profile?.readOnly === true) return;
-  if (features.permissionPresets !== true) {
-    throw new Error("当前项目后台不支持权限模式，草稿已保留，请更新后再试。");
-  }
-  if (permission === "fullAccess" && features.permissionFullAccess !== true) {
-    throw new Error("当前项目未启用完全访问权限，草稿已保留，请切换权限后再发送。");
-  }
-}
+export { validateDraftCreation } from "./draft-composer/creationRequest.js";
 
-export function DraftComposer({
-  project,
-  backendReady = false,
-  action,
-  readAction,
-  onOpen,
-  onPanel,
-  appEntries = [],
-  conversationReferences = [],
-  draftKey,
-  prepareProject,
-  preparationStatus,
-  modelCatalogReady = false,
-  onAnnotate,
-  surfaceLayout = "default",
-  worktree,
-  onWorktreeCreated,
-  prepareBrowserDraft,
-}: DraftComposerProps) {
-  const readOnly = useReadOnly();
-  const conversationSubmitReadOnly = useConversationSubmitReadOnly();
-  const conversationCreateReadOnly = useConversationCreateReadOnly();
-  const workspaceFiles = useComposerWorkspaceFiles(readAction, project, draftKey ?? "new");
-  const { t } = useI18n();
-  const referenceEntries = conversationReferenceEntries(
-    conversationReferences,
-    t("chat.composer.conversationReference"),
-  );
-  const prefs = useApplicationPreferences();
-  const defaultPermissionPreset = useRef(prefs.defaultPermissionPreset);
-  defaultPermissionPreset.current = prefs.defaultPermissionPreset;
+export function DraftComposer(props: DraftComposerProps) {
+  const { project, draftKey, readAction, onOpen, onWorktreeCreated, worktree, prepareProject } =
+    props;
   const key = draftKey ?? `areal-gui:draft:${project.id}:new`;
-  useSnapShotDraft(key);
-  const snapshotCapture = useSnapShotCapture();
-  const reviewKey = reviewCommentKey(project.id, "new");
-  const reviewDraft = useReviewComments(reviewKey);
-  const comments = attachedReviewComments(reviewDraft.draft);
-  const api = useRef<LexicalChatInputHandle | null>(null);
-  const [workspaceReferencePending, setWorkspaceReferencePending] = useState(false);
-  const upload = useRef<HTMLInputElement>(null);
-  const {
-    text,
-    setText,
-    draftError,
-    setDraftError,
-    files,
-    setFiles,
-    profileSelection,
-    setProfileSelection,
-    efforts,
-    setEfforts,
-    savedModelEfforts,
-    rememberModelEffort,
-    requestedServiceTier,
-    setRequestedServiceTier,
-    mounted,
-    permission,
-    setPermission,
-    plan,
-    setPlan,
-    goalMode,
-    changeGoalMode,
-  } = useDraftComposerState(key, api, prefs.defaultPermissionPreset);
-  const input = composerInput(text, files);
-  useImageAnnotationRevision();
-  const annotationBlocked = imageAnnotationBlocked(key, input.files);
-  const chosenProfile = resolveDraftProfile(project, profileSelection);
-  const [menuAnchor, setMenuAnchor] = useState<HTMLDivElement | null>(null);
-  const setPlanMode = (enabled: boolean) => {
-    setPlan(enabled);
-    localStorage.setItem(`${key}:plan`, String(enabled));
-  };
-  const [model, setModel] = useState<string | null>(() => localStorage.getItem(`${key}:model`));
-  const { effectiveModel, currentModel, effort, serviceTier, notice } = draftModelSelection(
-    project,
-    chosenProfile,
-    model,
-    efforts,
-    requestedServiceTier,
-    savedModelEfforts,
-  );
-  const preferenceNotice =
-    notice === "remembered-unavailable"
-      ? t("chat.composer.previousModelUnavailable")
-      : notice === "effort-unsupported"
-        ? t("chat.composer.previousEffortUnsupported")
-        : "";
-  /** 从单一权威记录读取未结算的草稿创建请求 ID（优先 `:pending-create-request`，兼容旧 `:pending-create`）。 */
-  function readPendingCreateId(key: string): { requestId: string | null; corrupt: boolean } {
-    const loaded = readSubmissionIdentityJson<{ requestId?: unknown }>(
-      `${key}:pending-create-request`,
-      (value): value is { requestId?: unknown } =>
-        value !== null &&
-        typeof value === "object" &&
-        !Array.isArray(value) &&
-        typeof (value as { requestId?: unknown }).requestId === "string" &&
-        (value as { requestId: string }).requestId.trim().length > 0,
-    );
-    if (loaded.status === "ok" && typeof loaded.value.requestId === "string") {
-      return { requestId: loaded.value.requestId, corrupt: false };
-    }
-    // 过渡：到 0.2.0 删 — 读取旧版纯字符串 :pending-create 未结算创建请求键
-    const legacy = safeReadString(`${key}:pending-create`);
-    if (legacy) return { requestId: legacy, corrupt: false };
-    if (loaded.status === "corrupt") return { requestId: null, corrupt: true };
-    return { requestId: null, corrupt: false };
-  }
-
   const [initialPendingCreate] = useState(() => readPendingCreateId(key));
   const [unknown, setUnknown] = useState<string | null>(initialPendingCreate.requestId);
   const corruptPendingCreate = initialPendingCreate.corrupt;
   const [checkingCreation, setCheckingCreation] = useState(false);
   const [creationChecked, setCreationChecked] = useState(false);
   const acceptedRecovery = useRef<string | null>(null);
-  const [activeCreation, setActiveCreation] = useState<{
-    requestId: string;
-    text: string;
-    worktree: boolean;
-  }>();
+  const [activeCreation, setActiveCreation] = useState<ActiveCreation>();
   const stoppedCreation = useRef(new Set<string>());
   const [cancellingCreation, setCancellingCreation] = useState(false);
   const [sourceRetry, setSourceRetry] = useState<string>();
   const busy = useSyncExternalStore(subscribeSending, () => sending.has(key));
-  const outgoing = usePendingMessage(key);
-  useSilentHibernatePrewarm({
-    project,
-    threadId: draftKey ?? "new",
-    text,
-    action: readAction,
-    enabled:
-      !readOnly &&
-      !conversationSubmitReadOnly &&
-      !conversationCreateReadOnly &&
-      backendReady &&
-      project.id !== "projectless",
-  });
-  // 常规草稿发送只锁提交防重入，不把编辑区和底部工具栏集体置灰，避免 50ms 往返造成整块闪烁。
-  const editLocked =
-    !!unknown ||
-    corruptPendingCreate ||
-    !!reviewDraft.error ||
-    (busy && activeCreation?.worktree === true);
-  const executionReady = backendReady && !!project.state?.connected;
-  const modelReady = executionReady || (backendReady && !!prepareProject && modelCatalogReady);
-  const modelSelectionDisabled = editLocked || !modelReady;
-  const submitDisabled = busy || modelSelectionDisabled || !effectiveModel;
-  const models = draftModelChoices(project, effectiveModel, currentModel);
-  const desktopUnsupported =
-    conversationSubmitReadOnly ||
-    conversationCreateReadOnly ||
-    (!readOnly && project.desktopCapabilities?.currentCommands === false);
-  const skills = useComposerSkills({
-    project: executionReady
-      ? project
-      : { ...project, state: { ...project.state, connected: false } },
-    profile: chosenProfile,
-    useDefaultSelection: !profileSelection && worktree?.mode !== "worktree",
-    draftKey: key,
-    action: readAction,
-    disabled: editLocked || !executionReady,
-  });
-  const pluginContext = {
-    kind: "mainDraft" as const,
-    projectId: project.id,
-    coreInstanceId: project.core?.instanceId,
-    connectionGeneration: project.core?.connectionGeneration,
-    ...(chosenProfile
-      ? { profile: { id: chosenProfile.id, revision: chosenProfile.revision } }
-      : {}),
-  };
-  const plugins = useComposerPlugins({
-    project,
-    context: pluginContext,
-    draftKey: key,
-    text: input.text,
-    action: readAction,
-  });
+  const editor = useDraftEditor(
+    props,
+    key,
+    !!unknown || corruptPendingCreate,
+    busy && activeCreation?.worktree === true,
+    busy,
+  );
+  const {
+    t,
+    api,
+    files,
+    comments,
+    profileSelection,
+    goalMode,
+    clear,
+    mounted,
+    workspaceReferencePending,
+    setDraftError,
+    readOnly,
+    desktopUnsupported,
+    executionReady,
+    submitDisabled,
+    annotationBlocked,
+    skills,
+  } = editor;
   const finishRecoveredCreation = async (id: string) => {
     if (acceptedRecovery.current === unknown) return;
     transferNewReviewComments(project.id, id);
@@ -410,134 +186,20 @@ export function DraftComposer({
     setDraftError("");
     onWorktreeCreated?.();
   };
-  useEffect(() => {
-    attachmentDrafts.set(key, files);
-    window.dispatchEvent(new CustomEvent("areal-attachments-change", { detail: key }));
-  }, [key, files]);
-  const clear = () => {
-    detachReviewComments(reviewKey);
-    composerDraftStorage.removeItem(key);
-    localStorage.removeItem(`${key}:permission`);
-    localStorage.removeItem(`${key}:plan`);
-    localStorage.removeItem(`${key}:model`);
-    localStorage.removeItem(`${key}:efforts`);
-    localStorage.removeItem(`${key}:service-tier`);
-    localStorage.removeItem(`${key}:profile`);
-    setModel(null);
-    setEfforts({});
-    setRequestedServiceTier(undefined);
-    setPermission(defaultPermissionPreset.current);
-    setPlan(false);
-    setProfileSelection("");
-    attachmentDrafts.delete(key);
-    skills.clear();
-    plugins.clear();
-    changeGoalMode(false);
-    api.current?.clear();
-    setText("");
-    setFiles([]);
-  };
-  const makeCreationRequest = (owner: Data, selection: typeof worktree, requestId: string) => {
-    validateDraftCreation(owner, profileSelection, permission);
-    const profile = resolveDraftProfile(owner, profileSelection);
-    const separator = effectiveModel.indexOf("/");
-    const chosen = owner.models.find((item: Data) => modelValue(item) === effectiveModel) ??
-      currentModel ?? {
-        providerId: effectiveModel.slice(0, separator) || null,
-        modelId: effectiveModel.slice(separator + 1),
-      };
-    const parameters = { ...chosen.parameters };
-    delete parameters.reasoningEffort;
-    if (effort) parameters.reasoningEffort = effort;
-    if (requestedServiceTier) parameters.serviceTier = requestedServiceTier;
-    if (chosen.capabilities?.reasoning === false) delete parameters.reasoningSummary;
-    return {
-      projectId: owner.id,
-      requestId,
-      parameters,
-      options: planModeOptions(plan, permissionOptions(permission)),
-      ...(profileSelection && profile
-        ? { profile: { id: profile.id, revision: profile.revision } }
-        : {}),
-      ...(effectiveModel && chosen.providerId
-        ? { model: { providerId: chosen.providerId, modelId: chosen.modelId } }
-        : {}),
-      ...(selection ? { worktree: { ...selection } } : {}),
-    };
-  };
-  useEffect(() => {
-    if (!prepareBrowserDraft) return;
-    const prepare = async () => {
-      if (sending.has(key) || unknown || conversationCreateReadOnly) return;
-      const existingCreate = readPendingCreateId(key);
-      if (corruptPendingCreate || existingCreate.corrupt) {
-        if (mounted.current)
-          setDraftError("本地待核对创建记录已损坏，已保留原记录并阻止新建会话。");
-        return undefined;
-      }
-      if (existingCreate.requestId) {
-        if (mounted.current) setUnknown(existingCreate.requestId);
-        return undefined;
-      }
-      if (!executionReady && !prepareProject) {
-        setDraftError("项目连接尚未就绪，请稍后打开浏览器。");
-        return;
-      }
-      const requestId = crypto.randomUUID();
-      let accepted = false;
-      markSending(key, true);
-      setDraftError("");
-      try {
-        const owner = prepareProject ? await prepareProject() : project;
-        const request = makeCreationRequest(owner, worktree, requestId);
-        // 创建前必须落盘原请求身份；存储满时阻断派发，防止丢包后无法核对。
-        const persisted = writeSubmissionIdentity(
-          `${key}:pending-create-request`,
-          JSON.stringify(request),
-        );
-        if (!persisted.ok) {
-          if (mounted.current)
-            setDraftError("本地存储已满或不可用，无法安全保存原请求身份，已阻止发送。");
-          return undefined;
-        }
-        const result = await readAction("create", request);
-        accepted = true;
-        if (!mounted.current) {
-          writeSubmissionIdentity(`${key}:pending-create`, requestId);
-          return;
-        }
-        const targetKey = stageThreadDraft(project.id, result.threadId, text, files);
-        await moveSnapShotDraft(key, targetKey);
-        if (!mounted.current) {
-          writeSubmissionIdentity(`${key}:pending-create`, requestId);
-          return;
-        }
-        transferNewReviewComments(project.id, result.threadId);
-        transferComposerSkills(key, targetKey);
-        transferComposerPlugins(key, targetKey);
-        if (goalMode) safeWritePreference(`${targetKey}:goal`, "true");
+  useBrowserDraftPreparation(props, editor, {
+    key,
+    unknown,
+    corruptPendingCreate,
+    setUnknown,
+    onFailure(requestId, accepted, failure) {
+      if (accepted || failure.submissionUnknown) {
+        writeSubmissionIdentity(`${key}:pending-create`, requestId);
+        if (mounted.current) setUnknown(requestId);
+      } else {
         safeRemoveItem(`${key}:pending-create-request`);
-        onWorktreeCreated?.();
-        clear();
-        return result.threadId as string;
-      } catch (cause) {
-        const failure = cause as RecoveryFailure;
-        if (accepted || failure.submissionUnknown) {
-          writeSubmissionIdentity(`${key}:pending-create`, requestId);
-          if (mounted.current) setUnknown(requestId);
-        } else {
-          safeRemoveItem(`${key}:pending-create-request`);
-          if (mounted.current) setDraftError(recoveryMessage(failure));
-        }
-        return undefined;
-      } finally {
-        markSending(key, false);
+        if (mounted.current) setDraftError(recoveryMessage(failure));
       }
-    };
-    prepareBrowserDraft.current = prepare;
-    return () => {
-      if (prepareBrowserDraft.current === prepare) prepareBrowserDraft.current = null;
-    };
+    },
   });
   useEffect(() => {
     if (!unknown || stoppedCreation.current.has(unknown)) return;
@@ -613,33 +275,16 @@ export function DraftComposer({
       const owner = prepareProject ? await prepareProject() : project;
       if (!readOnly && owner.desktopCapabilities?.currentCommands === false && !goalMode)
         throw new Error(t("backend.updateRequired"));
-      const profile = resolveDraftProfile(owner, profileSelection);
-      await revalidateComposerPlugins(
+      await validateDraftReferences(
         readAction,
-        {
-          kind: "mainDraft",
-          projectId: owner.id,
-          coreInstanceId: owner.core?.instanceId,
-          connectionGeneration: owner.core?.connectionGeneration,
-          ...(profile ? { profile: { id: profile.id, revision: profile.revision } } : {}),
-        },
+        owner,
         key,
         submittedInput.text,
-        t("chat.composer.pluginReferenceUnavailable"),
+        profileSelection,
+        selection,
+        t,
       );
-      const selectedSkills = readComposerSkills(key);
-      if (
-        selectedSkills.length &&
-        !(await draftSkillsAvailable(
-          readAction,
-          owner.id,
-          profile,
-          selectedSkills,
-          !profileSelection && selection?.mode !== "worktree",
-        ))
-      )
-        throw new Error("当前任务配置未提供所选 Skill 的确切版本，草稿已保留。");
-      const creationRequest = makeCreationRequest(owner, selection, creationRequestId);
+      const creationRequest = makeCreationRequest(owner, selection, creationRequestId, editor);
       // 派发创建请求前必须持久落盘同一权威记录；存储满时阻断发送，避免刷新后丢失请求身份并重复建会。
       const persistedCreation = writeSubmissionIdentity(
         `${key}:pending-create-request`,
@@ -677,79 +322,22 @@ export function DraftComposer({
         });
       }
       clear();
-      // Show the accepted task immediately, including while the first model request waits.
+      // 首条模型请求仍在等待时，也应立即打开已受理的任务。
       if (mounted.current) opening = Promise.resolve(onOpen(owner.id, result.threadId));
-      if (goalMode) {
-        const latest = await action("manage", {
-          projectId: owner.id,
-          threadId: result.threadId,
-          operation: "goal",
-        });
-        const goalRequestId = crypto.randomUUID();
-        const persistedGoal = writeSubmissionIdentity(`${targetKey}:pending`, goalRequestId);
-        if (!persistedGoal.ok) {
-          throw new Error("本地存储已满或不可用，无法安全记录目标创建身份，已阻止发送。");
-        }
-        safeWritePreference(`${targetKey}:pending-goal`, goalRequestId);
-        inFlightRequestId = goalRequestId;
-        await action("manage", {
-          projectId: owner.id,
-          threadId: result.threadId,
-          operation: "goalCreate",
-          requestId: goalRequestId,
-          objective: submittedInput.text,
-          expectedRevision: latest.revision ?? 0,
-          inferLimits: true,
-        });
-        inFlightRequestId = undefined;
-        safeRemoveItem(`${targetKey}:pending`);
-        safeRemoveItem(`${targetKey}:pending-goal`);
-        safeRemoveItem(`${targetKey}:goal`);
-        attachmentDrafts.set(targetKey, submittedInput.files);
-      } else {
-        const attachmentOwner = submittedInput.files.length
-          ? (
-              await readAction("open", {
-                projectId: owner.id,
-                threadId: result.threadId,
-              })
-            ).projects.find((project) => project.id === owner.id)
-          : owner;
-        if (!attachmentOwner) throw new Error("无法确认附件所属的执行会话，草稿已保留。");
-        const firstSendRequestId = crypto.randomUUID();
-        const firstSendKey = targetKey;
-        await submitMessage(action, owner.id, result.threadId, value, files, {
-          requestId: firstSendRequestId,
-          onSendStart: () => {
-            persistComposerSend(firstSendKey, firstSendRequestId);
-            inFlightRequestId = firstSendRequestId;
-            sendStarted = true;
-          },
-          uploadOwner: composerUploadOwner(attachmentOwner, result.threadId),
-          skillAction: readAction,
-          pluginContext: {
-            kind: "mainThread",
-            projectId: owner.id,
-            threadId: result.threadId,
-            coreInstanceId: owner.core?.instanceId,
-            connectionGeneration: owner.core?.connectionGeneration,
-          },
-          pluginMessages: {
-            unavailable: t("chat.composer.pluginReferenceUnavailable"),
-            intent: (name: string) => t("chat.composer.pluginReferenceIntent", { name }),
-          },
-        });
-        inFlightRequestId = undefined;
-        safeRemoveItem(`${targetKey}:pending`);
-        const remaining = (attachmentDrafts.get(targetKey) ?? []).filter(
-          (file) => !files.includes(file),
-        );
-        if (remaining.length) attachmentDrafts.set(targetKey, remaining);
-        else attachmentDrafts.delete(targetKey);
-        clearComposerSkills(targetKey);
-        clearComposerPlugins(targetKey);
-        acceptPendingMessage(targetKey);
-      }
+      await sendFirstDraftTurn(props, {
+        owner,
+        threadId: result.threadId,
+        value,
+        files,
+        submittedInput,
+        targetKey,
+        t,
+        goalMode,
+        onDispatch(requestId) {
+          inFlightRequestId = requestId;
+          if (!goalMode && requestId) sendStarted = true;
+        },
+      });
       composerDraftStorage.removeItem(targetKey);
       window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
     } catch (e) {
@@ -852,409 +440,54 @@ export function DraftComposer({
       mode: "source",
     });
   }, [sourceRetry, busy, cancellingCreation]);
-  const readCreationProgress = useRef(readAction);
-  readCreationProgress.current = readAction;
-  const [observedCreation, setObservedCreation] = useState<Data>();
-  const progressRequest = busy && activeCreation?.worktree ? activeCreation.requestId : undefined;
-  const progressProject = project.id;
-  useEffect(() => {
-    if (!progressRequest) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      try {
-        const record = await readCreationProgress.current("workspace", {
-          projectId: progressProject,
-          operation: "worktreeRead",
-          requestId: progressRequest,
-          snapshotOnly: true,
-        });
-        if (!active) return;
-        if (
-          "requestId" in record &&
-          record.requestId === progressRequest &&
-          record.projectId === progressProject
-        ) {
-          setObservedCreation((previous) =>
-            previous?.requestId === record.requestId &&
-            previous?.projectId === record.projectId &&
-            previous.recordRevision > (("recordRevision" in record && record.recordRevision) || 0)
-              ? previous
-              : record,
-          );
-          if (["ready", "failed", "cancelled"].includes(record.state)) return;
-        }
-      } catch {
-        // 短暂断线保留最后一次观察，原提交独立结算。
-      }
-      if (active) timer = setTimeout(refresh, 500);
-    };
-    void refresh();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [progressProject, progressRequest]);
-  const creationStatus =
-    observedCreation?.requestId === activeCreation?.requestId &&
-    observedCreation?.projectId === progressProject
-      ? observedCreation
-      : undefined;
-  return (
-    <div className="composer-dock" data-v4-composer-dock="true">
-      {outgoing && (
-        <div className="draft-message-preview">
-          <PendingMessageView message={outgoing} fileReferenceRoot={project.root} />
-        </div>
-      )}
-      {activeCreation?.worktree && (busy || creationStatus) && (
-        <div className="worktree-creation-preview min-w-0" data-testid="worktree-creation-progress">
-          <div className="user-message">
-            <div className="user-message-content">
-              <div className="user-bubble">{activeCreation.text}</div>
-            </div>
-          </div>
-          <WorktreeStatus
-            events={creationStatus?.events}
-            current={{
-              ...(creationStatus ?? {
-                requestId: activeCreation.requestId,
-                state: "creating",
-              }),
-              ...(cancellingCreation ? { state: "cancelling" } : {}),
-            }}
-            controls={
-              busy ? (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={cancellingCreation}
-                    onClick={() => void cancelCreation(true)}
-                  >
-                    {t("worktree.useOriginal")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={cancellingCreation}
-                    onClick={() => void cancelCreation(false)}
-                  >
-                    {t("worktree.cancelCreation")}
-                  </Button>
-                </>
-              ) : undefined
-            }
-          />
-        </div>
-      )}
-      <Input
-        unstyled
-        data-slot={undefined}
-        ref={upload}
-        type="file"
-        multiple
-        hidden
-        disabled={editLocked}
-        onChange={(e) => {
-          const selectedFiles = Array.from(e.currentTarget.files ?? []);
-          if (!editLocked) setFiles((f) => [...f, ...selectedFiles]);
-          e.currentTarget.value = "";
-        }}
-      />
-      {unknown && (
-        <FeedbackNotice
-          tone="warning"
-          message={t("recovery.createUnconfirmed")}
-          requestId={unknown}
-          detail={t("recovery.requestId", { id: unknown })}
-          actions={
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={checkingCreation}
-                onClick={() => void checkCreation()}
-              >
-                {t("recovery.checkOriginal")}
-              </Button>
-              {creationChecked && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={checkingCreation}
-                  onClick={leaveCreationForInspection}
-                >
-                  {t("worktree.leavePending")}
-                </Button>
-              )}
-            </>
-          }
-        />
-      )}
-
-      {draftError && (
-        <FeedbackNotice
-          tone="error"
-          message={isTechnicalErrorMessage(draftError) ? t("recovery.operationFailed") : draftError}
-          detail={isTechnicalErrorMessage(draftError) ? draftError : undefined}
-        />
-      )}
-      {reviewDraft.error && <FeedbackNotice tone="error" message={reviewDraft.error} />}
-      <div className="composer-input-stack">
-        <div ref={setMenuAnchor} className="composer-menu-anchor" />
-        <ChatPromptEditor
-          surfaceLayout={surfaceLayout}
-          surfacePlacement="home"
-          triggerPanelContainer={menuAnchor}
-          shellClassName="@container/composer"
-          workspacePath={project.root}
-          enableWorkspaceFileDrop={!!project.root && !editLocked}
-          enableExternalFileDrop={!editLocked}
-          validateWorkspaceFile={workspaceFiles?.validate}
-          resolveWorkspaceDirectory={workspaceFiles?.directory}
-          onFileDrop={(files) => setFiles((current) => [...current, ...files])}
-          onWorkspaceReferencePendingChange={setWorkspaceReferencePending}
-          taskId={null}
-          initialValue={outgoing || (activeCreation?.worktree && busy) ? "" : text}
-          inputApiRef={api}
-          inputTestId="chat-input"
-          submitTestId="chat-send-button"
-          hasDraftContent={
-            !outgoing && (!!files.length || !!comments.length || !!skills.selected.length)
-          }
-          placeholder={
-            activeCreation?.worktree && busy
-              ? t("worktree.waitSetup")
-              : goalMode
-                ? "描述目标，明确可衡量的结果"
-                : plan
-                  ? "描述任务，生成计划…"
-                  : t("chat.composer.placeholder")
-          }
-          disabled={editLocked}
-          submitDisabled={
-            workspaceReferencePending ||
-            submitDisabled ||
-            annotationBlocked ||
-            desktopUnsupported ||
-            (readOnly && goalMode) ||
-            (goalMode
-              ? !input.text.trim()
-              : !input.text.trim() &&
-                !input.files.length &&
-                !comments.length &&
-                !skills.selected.length)
-          }
-          submitDisabledReason={
-            desktopUnsupported && !goalMode ? t("backend.updateRequired") : undefined
-          }
-          submitting={busy}
-          submitLabel={goalMode ? "开始目标" : "发送"}
-          enterSubmits={prefs.sendShortcut === "enter"}
-          enableMentionPanel={false}
-          workspaceFiles={workspaceFiles}
-          pluginMentionCatalog={{
-            ...plugins.catalog,
-            entries: [...plugins.catalog.entries, ...referenceEntries],
-            searchLabel: t("chat.composer.searchReferences"),
-            label: t("chat.composer.references"),
-            appGroupLabel: plugins.catalog.label,
-          }}
-          composerCatalog={{
-            ...skills.catalog,
-            loading: executionReady && skills.catalog.loading,
-            error: executionReady ? skills.catalog.error : undefined,
-            refresh: () => {
-              if (executionReady && !editLocked) skills.catalog.refresh();
-            },
-            entries: [
-              ...snapShotCommandEntries(snapshotCapture, t, setDraftError),
-              ...composerFeatureEntries(t, {
-                upload: {
-                  disabled: editLocked,
-                  run: () => {
-                    if (!editLocked) upload.current?.click();
-                  },
-                },
-                files: project.root
-                  ? {
-                      disabled: !executionReady,
-                      run: () => {
-                        if (executionReady) onPanel("files");
-                      },
-                    }
-                  : undefined,
-                plan: {
-                  active: plan,
-                  disabled: editLocked || chosenProfile?.readOnly === true,
-                  run: () => {
-                    if (!editLocked) setPlanMode(!plan);
-                  },
-                },
-                goal: !readOnly
-                  ? {
-                      active: goalMode,
-                      disabled: editLocked,
-                      run: () => {
-                        if (!editLocked) changeGoalMode(!goalMode);
-                      },
-                    }
-                  : undefined,
-              }),
-              ...referenceEntries,
-              ...appEntries.map((entry) => ({
-                ...entry,
-                disabled: entry.disabled || !executionReady,
-              })),
-              ...skills.catalog.entries.map((entry) => ({
-                ...entry,
-                disabled: entry.disabled || !executionReady,
-              })),
-            ],
-          }}
-          onChange={(value) => {
-            if (outgoing || getPendingMessage(key) || (activeCreation?.worktree && busy)) return;
-            setText(value);
-            composerDraftStorage.scheduleItem(key, value);
-          }}
-          onSubmit={(value) => {
-            void submit(value);
-            return false;
-          }}
-          onPaste={(event) => {
-            if (!editLocked)
-              composerPaste(event, (pasted) => setFiles((current) => [...current, ...pasted]));
-          }}
-          topContent={
-            <div hidden={!!outgoing}>
-              {skills.tags}
-              <div className="composer-attachment-row">
-                <ComposerFileList
-                  files={files}
-                  onChange={setFiles}
-                  disabled={editLocked}
-                  editor={api}
-                  onAnnotate={
-                    onAnnotate &&
-                    ((file) =>
-                      onAnnotate({
-                        draftKey: key,
-                        file,
-                        returnFocus: () => api.current?.focus(),
-                      }))
-                  }
-                />
-                <ReviewCommentAttachment
-                  comments={comments}
-                  disabled={editLocked}
-                  onRemove={() => detachReviewComments(reviewKey)}
-                />
-              </div>
-            </div>
-          }
-          leadingActions={
-            <>
-              {unknown && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("recovery.pendingAction")}
-                        title={t("recovery.checkOriginal")}
-                      >
-                        <CircleAlert size={16} />
-                      </Button>
-                    }
-                  />
-                  <DropdownMenuContent>
-                    <DropdownMenuItem
-                      disabled={checkingCreation}
-                      onClick={() => void checkCreation()}
-                    >
-                      {t("recovery.checkOriginal")}
-                    </DropdownMenuItem>
-                    {creationChecked && (
-                      <DropdownMenuItem
-                        disabled={checkingCreation}
-                        onClick={leaveCreationForInspection}
-                      >
-                        {t("worktree.leavePending")}
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-              {!executionReady && preparationStatus}
-              {!readOnly && (
-                <ComposerPermissionMenu
-                  value={chosenProfile?.readOnly ? "readOnly" : permission}
-                  disabled={editLocked}
-                  capabilitiesPending={!executionReady || project.core?.features == null}
-                  permissionsSupported={project.core?.features?.permissionPresets === true}
-                  fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
-                  lockedReadOnly={chosenProfile?.readOnly === true}
-                  onChange={(value) => {
-                    setPermission(value);
-                    localStorage.setItem(`${key}:permission`, value);
-                    if (executionReady && project.core?.features != null) {
-                      setApplicationPreferences({
-                        defaultPermissionPreset: value,
-                      });
-                    }
-                  }}
-                  onClose={() => api.current?.focus()}
-                />
-              )}
-              {goalMode && (
-                <ComposerGoalMode disabled={editLocked} onExit={() => changeGoalMode(false)} />
-              )}
-              {plan && (
-                <ComposerPlanMode
-                  disabled={editLocked || chosenProfile?.readOnly === true}
-                  onExit={() => setPlanMode(false)}
-                />
-              )}
-            </>
-          }
-          betweenCancelAndSubmitAction={
-            modelReady && (
-              <ComposerModelMenu
-                value={effectiveModel}
-                disabled={modelSelectionDisabled}
-                effort={effort}
-                serviceTier={serviceTier}
-                onServiceTierChange={(value) => {
-                  setRequestedServiceTier(value);
-                  localStorage.setItem(`${key}:service-tier`, value);
-                }}
-                onEffortChange={(value) => {
-                  setModel(effectiveModel);
-                  localStorage.setItem(`${key}:model`, effectiveModel);
-                  const next = { ...efforts, [effectiveModel]: value };
-                  setEfforts(next);
-                  localStorage.setItem(`${key}:efforts`, JSON.stringify(next));
-                  rememberModelEffort(effectiveModel, value);
-                }}
-                options={models.options}
-                onChange={(value) => {
-                  setModel(value);
-                  localStorage.setItem(`${key}:model`, value);
-                }}
-                onClose={() => api.current?.focus()}
-              />
-            )
-          }
-        />
-      </div>
-      {modelReady && preferenceNotice && (
-        <p className="composer-preference-notice" role="status">
-          {preferenceNotice}
-        </p>
-      )}
-    </div>
+  const { creationStatus, setObservedCreation } = useWorktreeProgress(
+    readAction,
+    project.id,
+    busy,
+    activeCreation,
   );
+  return renderDraftComposerSurface(props, editor, {
+    key,
+    busy,
+    activeCreation,
+    unknown,
+    creationStatus,
+    cancellingCreation,
+    checkingCreation,
+    creationChecked,
+    checkCreation,
+    cancelCreation,
+    leaveCreationForInspection,
+    submit,
+    setPlanMode(enabled) {
+      editor.setPlan(enabled);
+      localStorage.setItem(`${key}:plan`, String(enabled));
+    },
+    changePermission(value) {
+      editor.setPermission(value);
+      localStorage.setItem(`${key}:permission`, value);
+      if (executionReady && project.core?.features != null) {
+        setApplicationPreferences({
+          defaultPermissionPreset: value,
+        });
+      }
+    },
+    changeServiceTier(value) {
+      editor.setRequestedServiceTier(value);
+      localStorage.setItem(`${key}:service-tier`, value);
+    },
+    changeEffort(value) {
+      const { effectiveModel, efforts, setModel, setEfforts, rememberModelEffort } = editor;
+      setModel(effectiveModel);
+      localStorage.setItem(`${key}:model`, effectiveModel);
+      const next = { ...efforts, [effectiveModel]: value };
+      setEfforts(next);
+      localStorage.setItem(`${key}:efforts`, JSON.stringify(next));
+      rememberModelEffort(effectiveModel, value);
+    },
+    changeModel(value) {
+      editor.setModel(value);
+      localStorage.setItem(`${key}:model`, value);
+    },
+  });
 }
