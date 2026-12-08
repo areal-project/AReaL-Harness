@@ -1,0 +1,33 @@
+clients/gui/design-system/registry.json
+  s_aaa406b705ccfe::t_fd7af685c2feb4 1010-1011
+clients/gui/packages/ui/src/conversation/activity-row/activity-row.md
+  s_aaa406b705ccfe::t_1d3bbdd01b8918 18,52
+clients/gui/packages/ui/src/conversation/activity-row/activity-row.tsx
+  s_aaa406b705ccfe::t_5e57661269f3de 53
+clients/gui/renderer/src/TurnExecution.tsx
+  s_aaa406b705ccfe::t_90f5dc592fe1b7 105,110,161-162,199,205,208,214,230,240
+clients/gui/renderer/src/conversationPresentation.ts
+  s_aaa406b705ccfe::t_a7f613d0430119 170,181,211,213,224,787,791-795,797,1419
+clients/gui/renderer/src/design-system/catalog.ts
+  s_aaa406b705ccfe::t_d3ddd77d9c9e5d 422-423
+clients/gui/scripts/activity-runs.test.mjs
+  s_aaa406b705ccfe::t_003de5e452c490 109-112,114-115,117-119,121,124,126,134
+clients/gui/scripts/design-system-smoke.mjs
+  s_aaa406b705ccfe::t_2d00053ec2c7b0 790
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b56e8a8ec0ad84497e2f640a83ffb417e12aa8b5",
+  "prompts": {},
+  "sessions": {
+    "s_aaa406b705ccfe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25561-57a6-7a00-b6e8-2be41705e903",
+        "model": "areal_3d_1129_from_s49_multiview107_s49"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
