@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Messages } from "../src/Messages";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
@@ -185,4 +186,6 @@ function Fixture() {
     </ApplicationIntlProvider>
   );
 }
-createRoot(document.getElementById("root")!).render(<Fixture />);
+const root = createRoot(document.getElementById("root")!);
+root.render(<Fixture />);
+Object.assign(window, { rerenderReadingFixture: () => flushSync(() => root.render(<Fixture />)) });

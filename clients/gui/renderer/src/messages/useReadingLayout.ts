@@ -40,6 +40,7 @@ export function useReadingLayout(
     updateReading,
   } = position;
   const layoutReading = useRef<() => void>(() => {});
+  const layoutAfterCommit = useRef<() => void>(() => {});
   const latestTurnId = thread.turns?.at(-1)?.id;
   const latestUserId = thread.turns
     ?.at(-1)
@@ -140,6 +141,19 @@ export function useReadingLayout(
     if (!reserveResponseSpace) reservation.current = undefined;
     activeOwner.current = owner;
     seenTurn.current = { owner, id: latestTurnId };
+    let reconciledState: typeof reading.current | undefined;
+    // 历史补页或折叠可移动锚点而不改变列高。只监听正文，排除布局自己写入的预留区。
+    const contentChanges = new MutationObserver(() => {
+      reconciledState = undefined;
+    });
+    const column = element.firstElementChild;
+    if (column)
+      contentChanges.observe(column, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
     const layout = () => {
       const space = reservation.current;
       const reserved = space && readingDom.responseSection(element, space.turnId, latestTurnId);
@@ -199,9 +213,15 @@ export function useReadingLayout(
           remainingBelow >= 120,
       );
       rememberReading();
+      contentChanges.takeRecords();
+      reconciledState = reading.current;
     };
     if (switched && reading.current.kind !== "following") element.scrollTop = remembered?.top ?? 0;
     layoutReading.current = layout;
+    layoutAfterCommit.current = () => {
+      // 当前提交的 DOM 变动尚未送达观察器，绘制前同步取出。
+      if (reconciledState !== reading.current || contentChanges.takeRecords().length) layout();
+    };
     const cancelPendingReading = (event: Event) => {
       if (
         event instanceof KeyboardEvent &&
@@ -272,13 +292,12 @@ export function useReadingLayout(
     // File summaries, disclosures and Markdown/media resize independently of
     // Core snapshots. Reuse this reading owner; no new store or execution loop.
     // Resize notifications run before paint; a new frame exposes the old tail.
-    const stopObserving = observeResize(
-      element.firstElementChild ? [element, element.firstElementChild] : element,
-      layout,
-    );
+    const stopObserving = observeResize(column ? [element, column] : element, layout);
     return () => {
       effectActive = false;
       layoutReading.current = () => {};
+      layoutAfterCommit.current = () => {};
+      contentChanges.disconnect();
       stopObserving();
       element.removeEventListener(progressAutoCollapse, autoCollapse);
       element.removeEventListener(readingDom.messageResponseSettled, onMessageResponseSettled);
@@ -288,7 +307,7 @@ export function useReadingLayout(
     };
   }, [owner, latestTurnId, latestUserId, turnStartRequest, reserveResponseSpace]);
   useLayoutEffect(() => {
-    layoutReading.current();
+    layoutAfterCommit.current();
   });
   useMessagesPaintTiming(embedded, localThread.id, container);
   useLayoutEffect(() => {
