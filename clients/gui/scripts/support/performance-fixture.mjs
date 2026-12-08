@@ -21,6 +21,16 @@ export const heavyMessage = [
   "```",
 ].join("\n");
 
+export function sizedStreamText(kib) {
+  const start = `STREAM_BEGIN_${kib} `;
+  const end = ` STREAM_END_${kib}`;
+  return (
+    start +
+    "sample ".repeat(Math.ceil((kib * 1024) / 7)).slice(0, kib * 1024 - start.length - end.length) +
+    end
+  );
+}
+
 export async function performanceServers() {
   const state = { requests: [], siteRequests: [], failures: [], pageId: null, toolReceipts: [] };
   const site = createServer((request, response) => {
@@ -80,11 +90,23 @@ export async function performanceServers() {
         `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`,
       );
     if (kind === "stream") {
+      const size = prompt?.match(/PERFORMANCE_STREAM_(4|16|64)K\b/);
+      const bodyText = size ? sizedStreamText(Number(size[1])) : undefined;
       for (let index = 0; index < deltaCount; index++) {
         assert.ok(!response.destroyed, "Core must consume the complete fixture stream");
-        send({ content: `delta_${String(index).padStart(3, "0")} ` });
+        send({
+          content:
+            bodyText === undefined
+              ? `delta_${String(index).padStart(3, "0")} `
+              : bodyText.slice(
+                  Math.floor((index * bodyText.length) / deltaCount),
+                  Math.floor(((index + 1) * bodyText.length) / deltaCount),
+                ),
+        });
         record.deltas++;
-        await new Promise((resolve) => setTimeout(resolve, deltaIntervalMs));
+        await new Promise((resolve) =>
+          setTimeout(resolve, bodyText === undefined ? deltaIntervalMs : 8),
+        );
       }
       send({}, "stop");
     } else if (kind === "browser") {

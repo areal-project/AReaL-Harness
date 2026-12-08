@@ -1,3 +1,7 @@
+import {
+  createStreamingFrameCoalescer,
+  isStreamingContinuation,
+} from "./lib/streamingFrameCoalescer.js";
 import { blockedActivationMessage } from "./recoveryPresentation.js";
 import { refreshTaskDirectory, type TaskDirectoryState } from "./host-task-directory.js";
 import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
@@ -105,6 +109,10 @@ export function createHostReadServices(
   let desktopSnapshot: Snapshot | undefined;
   let verifiedDesktopHost: Snapshot["verifiedDesktopHost"];
   const listeners = new Set<(snapshot: Snapshot) => void>();
+  function notify(value: Snapshot) {
+    for (const listener of listeners) listener(value);
+  }
+  const frame = createStreamingFrameCoalescer(notify);
   let shellExtras: ShellSnapshot | undefined;
   const {
     watchedThreads,
@@ -209,7 +217,8 @@ export function createHostReadServices(
     publish();
     return true;
   }
-  function publish() {
+  function publish(fromHostRead = false) {
+    let streaming = false;
     const reads = client.readsSnapshot();
     const shellState = reads.shell;
     const shell = "value" in shellState ? shellState.value : shellState.previous;
@@ -237,6 +246,10 @@ export function createHostReadServices(
         session = undefined;
       }
       if (nextObservation) {
+        streaming =
+          fromHostRead &&
+          reads.session.state === "fresh" &&
+          isStreamingContinuation(session, currentSession, observation, nextObservation);
         const connection = client.snapshot();
         if (connection.connection === "ready") {
           pruneWindows();
@@ -303,7 +316,11 @@ export function createHostReadServices(
     if (desktop === undefined && client.snapshot().connection === "ready") {
       lastReadyCapabilities = hostPlatformCapabilities(client, desktop, librarySourceId);
     }
-    for (const listener of listeners) listener(snapshot);
+    if (streaming) frame.push(snapshot);
+    else {
+      frame.cancel();
+      notify(snapshot);
+    }
     // 延后目录、任务和环境巡检等次级刷新，让主线程和 Host 连接先完成首屏与会话恢复。
     setTimeout(() => {
       if (client.writable("project.models")) {
@@ -350,6 +367,7 @@ export function createHostReadServices(
     refreshProjects: () => client.refreshShell(),
     watch: (target) => watch(target, ids, threadTargets),
     async selectSession(target) {
+      frame.flush();
       if (!target) return client.selectSession(null);
       const canonical =
         threadTargets.get(`${target.projectId}:${target.threadId}`) ??
@@ -669,13 +687,14 @@ export function createHostReadServices(
   };
   client.subscribeReads(() => {
     try {
-      publish();
+      publish(true);
     } catch {
       snapshot = {
         ...snapshot,
         connection: { state: "unavailable", message: "Host conversation read unavailable" },
       };
-      for (const listener of listeners) listener(snapshot);
+      frame.cancel();
+      notify(snapshot);
     }
   });
   client.subscribe(() => {
@@ -699,6 +718,7 @@ export function createHostReadServices(
   }
   client.retry();
   const dispose = () => {
+    frame.cancel();
     clearTimeout(cacheTimer);
     windows.clear();
     hostBots.dispose();
@@ -782,6 +802,7 @@ export function createHostReadServices(
   }
   const writes: NonNullable<PlatformServices["writes"]> = {
     async route(name, params) {
+      frame.flush();
       if (name === "open") {
         const target = hostTarget(params);
         if (!target) throw new Error("Conversation unavailable");
@@ -1506,7 +1527,12 @@ export function createHostReadServices(
     },
     reads,
     writes,
-    workbench,
+    workbench: {
+      call(name, params) {
+        frame.flush();
+        return workbench.call(name, params);
+      },
+    },
     bots: hostBots.bots,
     snapshot: async () => snapshot,
     onState(listener) {

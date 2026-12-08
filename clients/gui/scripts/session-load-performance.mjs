@@ -1,4 +1,6 @@
 import { preparePrivateFixtureDirectories } from "./support/desktop-fixture.mjs";
+import { performanceServers, sizedStreamText } from "./support/performance-fixture.mjs";
+import { startupResources } from "./startup-resources.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -24,7 +26,23 @@ if (expected) assert.equal(actualSha, expected, "Core identity changed");
 const require = createRequire(join(gui, "app/package.json"));
 const { HostClient } = require("@areal/client/node");
 const { GuiSourceAdapter } = require("@areal/client/gui-source");
-const { chromium } = require("playwright-core");
+const { chromium, _electron: electron } = require("playwright-core");
+const surface = process.env.AREAL_SESSION_SURFACE ?? "chrome";
+assert(["chrome", "electron"].includes(surface));
+const stream = process.env.AREAL_SESSION_STREAM === "1";
+if (stream)
+  assert(
+    surface === "electron" && access === "write",
+    "streaming requires the writable Electron fixture",
+  );
+const electronEntry = join(root, "session-window.cjs");
+if (surface === "electron")
+  await writeFile(
+    electronEntry,
+    `const { app, BrowserWindow } = require("electron");
+app.whenReady().then(() => { const win = new BrowserWindow({width: 1440, height: 900, useContentSize: true}); win.loadURL("about:blank"); });`,
+  );
+
 const source = {
   profile: join(root, "profile"),
   coreHome: join(root, "core"),
@@ -50,12 +68,16 @@ await writeFile(
   ]),
   { mode: 0o600 },
 );
+const servers = stream ? await performanceServers() : undefined;
 await writeFile(
   config,
-  'schema_version=1\n[logging]\nfilter="areal::session_load=debug"\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:1"\n',
+  `schema_version=1\n[logging]\nfilter="areal::session_load=debug"\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint=${JSON.stringify(servers?.modelUrl ?? "http://127.0.0.1:1")}\n`,
   { mode: 0o600 },
 );
 Object.assign(process.env, {
+  HOME: user,
+  AREAL_GUI_USER_DATA: source.profile,
+  AREAL_CORE_HOME: source.coreHome,
   AREAL_HARNESS_HOME: home,
   AREAL_HARNESS_SERVICE_HOME: home,
   AREAL_CORE_USER_HOME: user,
@@ -65,7 +87,8 @@ Object.assign(process.env, {
 });
 const evidence = {
   root,
-  scope: "synthetic partial GUI import, real Host and Web, no credentials or model requests",
+  scope: "synthetic partial GUI import, real Host and shared Workbench",
+  surface,
   coreSha256: actualSha,
   access,
   runs,
@@ -192,8 +215,16 @@ try {
   evidence.wire = wire;
   const clockStart = performance.now();
   for (let run = 0; run < runs; run++) {
-    browser = await chromium.launch({ headless: true, channel: "chrome" });
-    web = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    if (surface === "electron") {
+      browser = await electron.launch({
+        executablePath: require("electron"),
+        args: [`--user-data-dir=${join(root, `electron-${run}`)}`, electronEntry],
+      });
+      web = await browser.firstWindow();
+    } else {
+      browser = await chromium.launch({ headless: true, channel: "chrome" });
+      web = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    }
     await web.addLocatorHandler(web.getByRole("button", { name: "稍后处理" }), async (later) => {
       await later.click();
     });
@@ -224,6 +255,10 @@ try {
         ),
       ).observe({ type: "longtask", buffered: true });
     });
+    const streamFrames = [];
+    const arrivals = [];
+    let measuringThread;
+    let longPayload;
     const pending = new Map();
     const timings = new Map();
     web.on("websocket", (socket) => {
@@ -242,6 +277,14 @@ try {
       socket.on("framereceived", ({ payload }) => {
         try {
           const frame = JSON.parse(String(payload));
+          if (
+            measuringThread &&
+            frame.params?.event === "session.updated" &&
+            frame.params.threadId === measuringThread
+          ) {
+            streamFrames.push(String(payload));
+            arrivals.push(performance.now());
+          }
           const timing = timings.get(String(frame.id));
           if (timing) {
             timings.delete(String(frame.id));
@@ -261,6 +304,7 @@ try {
             return;
           }
           const thread = frame.result?.snapshot?.thread;
+          if (surface === "electron" && thread?.id === fixtureId) longPayload = String(payload);
           wire.push({
             method,
             bytes: Buffer.byteLength(String(payload)),
@@ -279,7 +323,11 @@ try {
     await client.request("web.approve", {
       requestId: challenge.requestId,
       expectedGeneration: client.generation,
-      scopes: access === "write" ? ["observe", "manage"] : ["observe"],
+      scopes: stream
+        ? ["observe", "manage", "submit"]
+        : access === "write"
+          ? ["observe", "manage"]
+          : ["observe"],
     });
     await web.getByRole("button", { name: "检查批准状态" }).click();
     await web.getByTestId(`task-item-${created.threadId}`).waitFor({ timeout: 60000 });
@@ -351,6 +399,15 @@ try {
           { kind: medium ? "medium" : long ? "long" : "short", id },
         ),
       );
+      if (surface === "electron" && i === 0) {
+        assert(longPayload);
+        evidence.checks.push({
+          stage: "long-session-memory",
+          run,
+          resources: await startupResources(browser, web),
+          replayParseMs: await parseTime(web, [longPayload]),
+        });
+      }
     }
     const raf = await web.evaluate(
       () =>
@@ -359,6 +416,38 @@ try {
         ),
     );
     evidence.checks.push({ stage: "browser-sample", run, raf });
+    if (stream && run === runs - 1) {
+      measuringThread = "77777777-7777-4777-8777-777777777777";
+      await web.getByTestId(`task-item-${measuringThread}`).click();
+      await web.getByText("SHORT_MESSAGE_2").waitFor();
+      for (const kib of [4, 16, 64]) {
+        streamFrames.length = 0;
+        arrivals.length = 0;
+        const text = sizedStreamText(kib);
+        const input = web.getByTestId("chat-input").first();
+        await input.fill(`PERFORMANCE_STREAM_${kib}K`);
+        await web.evaluate(installStreamProbe, text);
+        await input.press("Enter");
+        await web.waitForFunction(() => window.__streamPaint?.paintMs !== undefined, undefined, {
+          timeout: 45000,
+        });
+        const source = servers.state.requests.filter((request) => request.kind === "stream").at(-1);
+        assert(source?.success && source.deltas === 200 && streamFrames.length > 0);
+        const timing = await web.evaluate(() => window.__streamPaint);
+        assert(timing.matchesFixture, "rendered text differs from the complete fixture stream");
+        evidence.checks.push({
+          stage: "stream",
+          kib,
+          model: { ...source },
+          frames: streamFrames.length,
+          wireBytes: streamFrames.reduce((sum, value) => sum + Buffer.byteLength(value), 0),
+          replayParseMs: await parseTime(web, streamFrames),
+          wireArrivalSpanMs: arrivals.at(-1) - arrivals[0],
+          timing,
+          resources: await startupResources(browser, web),
+        });
+      }
+    }
     await browser.close();
     browser = undefined;
     web = undefined;
@@ -410,8 +499,10 @@ try {
       max: durations.at(-1),
     };
     evidence.statistics[`${kind}-${cache}`] = stats;
-    assert(stats.n >= 20, `${kind}-${cache}: insufficient completed samples`);
-    assert(stats.max <= 200, `${kind}-${cache}: maximum ${stats.max}ms exceeds 200ms`);
+  }
+  for (const [group, stats] of Object.entries(evidence.statistics)) {
+    assert(stats.n >= 20, `${group}: insufficient completed samples`);
+    assert(stats.max <= 200, `${group}: maximum ${stats.max}ms exceeds 200ms`);
   }
   assert(
     samples.every((sample) => sample.visibility === "visible" && sample.focus),
@@ -429,6 +520,7 @@ try {
   evidence.error = { message: e.message, stack: e.stack };
   evidence.firstFailure = { stage: evidence.unreached[0] ?? "cleanup", message: e.message };
   if (web) {
+    evidence.streamProbe = await web.evaluate(() => window.__streamPaint).catch(() => null);
     const details = web.getByRole("button", { name: "查看详情" });
     if (await details.isVisible().catch(() => false)) await details.click().catch(() => {});
     await web.screenshot({ path: join(root, "web-failure.png") }).catch(() => {});
@@ -442,6 +534,10 @@ try {
     );
   }
 } finally {
+  if (servers) {
+    evidence.modelRequests = servers.state.requests;
+    await servers.close();
+  }
   if (web)
     evidence.webSelection = await web
       .evaluate(() => {
@@ -522,3 +618,56 @@ try {
   );
 }
 if (evidence.error) process.exitCode = 1;
+
+// 在计时区间之外重放同一批原始 WS 消息，摊薄 Chromium 计时器精度的影响。
+function parseTime(page, frames) {
+  return page.evaluate((frames) => {
+    const start = performance.now();
+    for (let sample = 0; sample < 100; sample++) for (const frame of frames) JSON.parse(frame);
+    return (performance.now() - start) / 100;
+  }, frames);
+}
+
+function installStreamProbe(text) {
+  const start = text.split(" ")[0];
+  const end = text.slice(text.lastIndexOf(" ") + 1);
+  const result = { visibleUpdates: 0 };
+  window.__streamPaint = result;
+  let previous = "";
+  const observer = new MutationObserver(() => {
+    const turn = document.querySelector('[data-latest-turn="true"]');
+    const body = turn?.querySelector(".assistant-message .conversation-markdown");
+    const value = body?.textContent ?? "";
+    if (!value.includes(start)) return;
+    if (previous !== value) {
+      result.firstDomMs ??= performance.now() - result.keydown;
+      ++result.visibleUpdates;
+      previous = value;
+    }
+    if (value.includes(end) && turn.dataset.turnStatus === "completed") {
+      result.matchesFixture = value.trim() === text.trim();
+      observer.disconnect();
+      result.completeDomMs = performance.now() - result.keydown;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          result.paintMs = performance.now() - result.keydown;
+        }),
+      );
+    }
+  });
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Enter" || !event.isTrusted) return;
+      result.keydown = event.timeStamp;
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["data-turn-status"],
+      });
+    },
+    { once: true, capture: true },
+  );
+}
