@@ -1,22 +1,18 @@
 import { mount } from "nsh";
 import { Window } from "nsh/desktop";
+import { SessionBridge } from "areal-nsh-native";
 import { AppShell } from "./app-shell/AppShell";
-import { createDeterministicTestAdapter } from "./transports/localHostTransport";
+import {
+  createDeterministicTestAdapter,
+  createOrdinaryHostWsAdapter,
+} from "./transports/localHostTransport";
 
-const defaultAdapter = createDeterministicTestAdapter();
-
-export function createDemoApp() {
-  return () => (
-    <Window id="main">
-      {() => (
-        <AppShell
-          adapter={defaultAdapter}
-          projectId="proj-stage0"
-          threadId="thread-stage0"
-        />
-      )}
-    </Window>
-  );
+function App() {
+  const live = Boolean(process.env.AREAL_NSH_TICKET_FILE);
+  const adapter = live
+    ? createOrdinaryHostWsAdapter(() => JSON.parse(new SessionBridge().readLocalHostTicket()))
+    : createDeterministicTestAdapter();
+  return <AppShell adapter={adapter} demo={!live} />;
 }
 
-mount(createDemoApp());
+mount(() => <Window id="main">{App}</Window>);

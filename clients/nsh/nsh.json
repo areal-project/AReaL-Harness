@@ -7,5 +7,18 @@
     "areal-nsh-native": {
       "path": "ext/areal-nsh-native"
     }
+  },
+  "capabilities": {
+    "windows": true,
+    "network": {
+      "hosts": [
+        "127.0.0.1"
+      ]
+    },
+    "process": {
+      "env": [
+        "AREAL_NSH_TICKET_FILE"
+      ]
+    }
   }
 }

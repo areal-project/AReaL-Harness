@@ -21,3 +21,27 @@ nsh test .
 # 真机 macOS 实窗交互验收（热重载）
 nsh dev .
 ```
+
+## 本机 Host 模式
+
+默认 `nsh dev .` 使用离线演示。连接运行中的 Host 时，由调用方设置 `AREAL_NSH_TICKET_FILE`，值为当前用户拥有的私有普通文件路径（权限 `0600`）。文件内容为 Host 为自身 HTTP loopback Origin 签发的完整票据 JSON，包含 `hostId`、`generation`、`origin`、`websocketUrl` 和 `ticket`。票据单次有效，Host 的有效期为 30 秒。签发方需在连接前写入新票据，重连前原子替换该文件。验证脚本演示了使用临时 P-256 密钥、`observe,submit` 授权和 `/host/auth/ticket` 签发票据的完整过程。
+
+```sh
+AREAL_NSH_TICKET_FILE="$ticket_file" nsh dev .
+```
+
+NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并核对 Host 身份、代际和协商能力。侧栏消费 `shell.subscribe` 和 `shell.updated`。打开已有会话调用 `session.open`，`session.updated` 由 Rust `SessionClientCore` 校验身份和序号后应用。发送使用 `session.send`，带原订阅代际、配置修订号和独立的命令 UUID。丢失响应时在原会话点 **Check Receipt**，客户端按原项目和 UUID 调用 `command.read`，未决回执继续显示 UNKNOWN。
+
+## 真实 Host 端到端验证
+
+从本目录运行以下命令。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.8.1、Rust stable 和 Node 22+。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
+
+```sh
+nsh build . -o .nsh/live-app
+nsh build verification/LiveProbe.tsx -o .nsh/live-probe
+cargo build --locked --manifest-path verification/Cargo.toml --target-dir .nsh/verification-target
+node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
+  .nsh/verification-target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
+```
+
+脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 Rust 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。

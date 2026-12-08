@@ -1,0 +1,20 @@
+use nsh_engine::{Bundle, EngineConfig};
+use nsh_testing::Headless;
+use std::{env, fs, path::PathBuf, time::Duration};
+
+fn main() -> Result<(), String> {
+    let bundle_dir = PathBuf::from(env::args_os().nth(1).ok_or("missing NSH bundle")?);
+    let read = |file| fs::read_to_string(bundle_dir.join(file)).map_err(|e| e.to_string());
+    let bundle = Bundle::source(read("bundle.js")?)
+        .with_capabilities_json(Some(&read("capabilities.json")?))?;
+    let mut config = EngineConfig::new(bundle);
+    config.ui_sets = vec![
+        nsh_base::registry(),
+        areal_nsh_native::__nsh_native_module(),
+    ];
+    let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+    let expected = env::args().nth(2).ok_or("missing expected text")?;
+    app.wait_for_within(&expected, Duration::from_secs(40))?;
+    println!("NSH headless observed {expected}");
+    Ok(())
+}

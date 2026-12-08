@@ -1,0 +1,13 @@
+[package]
+name = "nsh-host-verification"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+areal-nsh-native = { path = "../ext/areal-nsh-native" }
+nsh-base = "=0.8.1"
+nsh-engine = { version = "=0.8.1", features = ["websocket"] }
+nsh-testing = "=0.8.1"

@@ -22,25 +22,36 @@ export function ChatFeature(props: ChatFeatureProps) {
   const composer = new ComposerController(props.initialDraft ?? "Hello from NSH Stage 1");
   const snapshot = signal<ReadingSnapshot>(workflow.readSnapshot());
   const composerState = signal(composer.snapshot());
-  const requestSeq = signal(1);
+  const error = signal("");
+  const sending = signal(false);
 
-  void workflow.open((next) => snapshot.set(next));
+  void workflow
+    .open((next) => snapshot.set(next))
+    .catch(() => error.set("Could not open conversation"));
   cleanup(() => workflow.dispose());
 
   const handleSend = () => {
-    if (!props.capabilities.canSend) return;
+    if (
+      !props.capabilities.canSend ||
+      !snapshot().canSend ||
+      sending() ||
+      snapshot().pendingUnknownCount
+    )
+      return;
     const state = composer.snapshot();
     if (state.isComposing) return;
     const text = state.draft.trim();
     if (!text) return;
-    const seq = requestSeq();
-    requestSeq.set(seq + 1);
-    void workflow.submit(
-      `nsh-req-${seq}`,
-      text,
-      () => composerState.set(composer.setDraft("")),
-      (next) => snapshot.set(next),
-    );
+
+    sending.set(true);
+    void workflow
+      .submit(
+        crypto.randomUUID(),
+        text,
+        () => composerState.set(composer.setDraft("")),
+        (next) => snapshot.set(next),
+      )
+      .finally(() => sending.set(false));
   };
 
   const handleEditDraft = () => {
@@ -56,20 +67,34 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const handleReconcile = () => {
     if (!props.capabilities.canCheckReceipt) return;
-    void workflow.reconcileUnknown(
-      () => composerState.set(composer.setDraft("")),
-      (next) => snapshot.set(next),
-    );
+    void workflow
+      .reconcileUnknown(
+        () => composerState.set(composer.setDraft("")),
+        (next) => snapshot.set(next),
+      )
+      .catch(() => error.set("Could not check receipt"));
   };
 
   return (
     <View style={{ flex: 1, padding: tokens.spacing.lg, gap: tokens.spacing.md }}>
       <View style={{ gap: tokens.spacing.xs }}>
-        <Text style={{ fontSize: tokens.typography.title }}>{`Thread: ${snapshot().threadId}`}</Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: tokens.spacing.sm }}>
+        {() => (error() ? <Text>{error()}</Text> : null)}
+        <Text
+          style={{ fontSize: tokens.typography.title }}
+        >{`Thread: ${snapshot().threadId}`}</Text>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: tokens.spacing.sm,
+          }}
+        >
           <StatusPill label={`State: ${snapshot().freshness}`} />
           <StatusPill label={`Unknown: ${snapshot().pendingUnknownCount}`} />
-          <StatusPill label={`IME: ${composerState().isComposing ? "composing" : "idle"}`} />
+          <StatusPill
+            label={`IME: ${composerState().isComposing ? "composing" : "idle"}`}
+          />
         </View>
       </View>
 
@@ -78,7 +103,9 @@ export function ChatFeature(props: ChatFeatureProps) {
           snapshot().turns.flatMap((turn) =>
             turn.items.map((item) => (
               <View style={{ padding: tokens.spacing.sm }}>
-                <Text style={{ fontSize: tokens.typography.body }}>{item.text}</Text>
+                <Text style={{ fontSize: tokens.typography.body }}>
+                  {item.text}
+                </Text>
               </View>
             )),
           )
@@ -92,7 +119,13 @@ export function ChatFeature(props: ChatFeatureProps) {
         <View style={{ flexDirection: "row", gap: tokens.spacing.sm }}>
           <ActionButton
             label="Send"
-            disabled={!props.capabilities.canSend || composerState().isComposing}
+            disabled={
+              !props.capabilities.canSend ||
+              composerState().isComposing ||
+              !snapshot().canSend ||
+              sending() ||
+              snapshot().pendingUnknownCount > 0
+            }
             onPress={handleSend}
           />
           <ActionButton label="Newline" onPress={handleInsertNewline} />

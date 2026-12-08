@@ -1,5 +1,5 @@
 import { SessionBridge } from "areal-nsh-native";
-import type { ChatHostAdapter, ReadingSnapshot, TimelineTurn } from "./types";
+import type { ChatHostAdapter, OpenSessionResult, ReadingSnapshot, TimelineTurn } from "./types";
 
 type RecoveryEffect =
   | {
@@ -44,9 +44,17 @@ export class ExistingThreadWorkflow {
   private readonly projectId: string;
   private readonly threadId: string;
   private draftRevision = 1;
+  private opened?: OpenSessionResult;
+  private disposed = false;
+  private stopObservingDisconnect?: () => void;
   private unsubscribe?: () => void;
 
-  constructor(adapter: ChatHostAdapter, projectId: string, threadId: string, bridge?: SessionBridge) {
+  constructor(
+    adapter: ChatHostAdapter,
+    projectId: string,
+    threadId: string,
+    bridge?: SessionBridge,
+  ) {
     this.adapter = adapter;
     this.projectId = projectId;
     this.threadId = threadId;
@@ -61,18 +69,28 @@ export class ExistingThreadWorkflow {
   readSnapshot(): ReadingSnapshot {
     const { threadId, turns } = parseSnapshotTurns(this.bridge.snapshotJson);
     const freshnessRaw = this.bridge.freshness;
-    const freshness =
-      freshnessRaw === "fresh" || freshnessRaw === "stale" ? freshnessRaw : "idle";
+    const freshness = freshnessRaw === "fresh" || freshnessRaw === "stale" ? freshnessRaw : "idle";
     return {
       threadId: threadId || this.threadId,
       freshness,
       turns,
       pendingUnknownCount: this.bridge.pendingUnknownCount,
+      canSend:
+        freshness === "fresh" &&
+        this.opened?.access.kind === "live" &&
+        this.opened.writable !== false,
     };
   }
 
   async open(onChange: (snapshot: ReadingSnapshot) => void): Promise<ReadingSnapshot> {
+    this.stopObservingDisconnect?.();
+    this.stopObservingDisconnect = this.adapter.onDisconnect?.(() => {
+      this.bridge.onTransportLost("Host disconnected");
+      onChange(this.readSnapshot());
+    });
     const opened = await this.adapter.openThread(this.projectId, this.threadId);
+    if (this.disposed) return this.readSnapshot();
+    this.opened = opened;
     this.bridge.installSession(
       JSON.stringify(opened.identity),
       JSON.stringify(opened.access),
@@ -98,6 +116,13 @@ export class ExistingThreadWorkflow {
     onClearDraft: () => void,
     onChange: (snapshot: ReadingSnapshot) => void,
   ): Promise<void> {
+    if (
+      this.bridge.pendingUnknownCount ||
+      this.bridge.freshness !== "fresh" ||
+      this.opened?.access.kind !== "live" ||
+      this.opened.writable === false
+    )
+      return;
     const revisionAtSend = this.draftRevision;
     const acceptedInLedger = this.bridge.beginSubmission(
       requestId,
@@ -114,10 +139,14 @@ export class ExistingThreadWorkflow {
         projectId: this.projectId,
         threadId: this.threadId,
         text,
+        serviceGeneration: this.opened.identity.serviceGeneration,
+        gatewayGeneration: this.opened.identity.gatewayGeneration,
+        expectedConfigRevision: JSON.parse(this.bridge.snapshotJson)?.thread?.desktop?.configuration
+          ?.revision,
       });
       const effectsJson = this.bridge.settleSubmissionReceipt(
         requestId,
-        JSON.stringify({ outcome: "accepted", turnId: result.turnId ?? null }),
+        JSON.stringify(result),
         this.draftRevision,
       );
       this.applyClearDraftEffects(effectsJson, onClearDraft);
@@ -147,6 +176,7 @@ export class ExistingThreadWorkflow {
       }
     }
     onChange(this.readSnapshot());
+    if (this.bridge.freshness !== "fresh" && !this.disposed) await this.open(onChange);
   }
 
   private applyClearDraftEffects(effectsJson: string, onClearDraft: () => void): void {
@@ -159,6 +189,8 @@ export class ExistingThreadWorkflow {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.stopObservingDisconnect?.();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
   }

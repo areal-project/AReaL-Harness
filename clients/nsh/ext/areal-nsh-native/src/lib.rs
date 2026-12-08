@@ -187,6 +187,31 @@ impl SessionBridge {
             .unwrap_or_else(|| "[]".to_owned())
     }
 
+    /// 只读启动器指定的私有短期票据，每次重连重新打开文件以支持原子轮换。
+    pub fn read_local_host_ticket(&self) -> Result<String, String> {
+        use std::io::Read;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+        let path = std::env::var_os("AREAL_NSH_TICKET_FILE").ok_or("Host ticket unavailable")?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|_| "Host ticket unavailable")?;
+        let meta = file.metadata().map_err(|_| "Host ticket unavailable")?;
+        if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() } {
+            return Err("Host ticket file must be private".into());
+        }
+        let mut raw = String::new();
+        file.take(8193)
+            .read_to_string(&mut raw)
+            .map_err(|_| "Invalid Host ticket")?;
+        if raw.len() > 8192 {
+            return Err("Invalid Host ticket".into());
+        }
+        Ok(raw)
+    }
+
     /// 只读探测本机 Host 描述符（有界 <= 64 KiB）：仅返回非敏感公开连接元数据，
     /// 绝不读取或暴露凭据/票据，也不注册 Electron 原生前端 `source` 或持有 Host 生命周期管道。
     pub fn inspect_local_host_descriptor(&self, descriptor_path: String) -> Result<String, String> {

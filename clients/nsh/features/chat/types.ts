@@ -27,6 +27,7 @@ export type ReadingSnapshot = {
   freshness: "idle" | "fresh" | "stale";
   turns: TimelineTurn[];
   pendingUnknownCount: number;
+  canSend: boolean;
 };
 
 export type OpenSessionResult = {
@@ -39,6 +40,7 @@ export type OpenSessionResult = {
     threadId: string;
     sequence: number;
   };
+  writable?: boolean;
   access: { kind: "live" } | { kind: "persisted"; snapshotId: string };
   snapshot: Record<string, unknown>;
 };
@@ -48,6 +50,9 @@ export type SendTurnRequest = {
   projectId: string;
   threadId: string;
   text: string;
+  expectedConfigRevision?: number;
+  serviceGeneration?: string;
+  gatewayGeneration?: string;
 };
 
 export type ReceiptCheckResult =
@@ -57,11 +62,26 @@ export type ReceiptCheckResult =
 
 export type ChatHostAdapter = {
   openThread(projectId: string, threadId: string): Promise<OpenSessionResult>;
-  sendTurn(request: SendTurnRequest): Promise<{ turnId?: string }>;
+  sendTurn(request: SendTurnRequest): Promise<ReceiptCheckResult>;
   checkCommandReceipt(
     requestId: string,
     projectId: string,
     threadId: string,
   ): Promise<ReceiptCheckResult>;
+  onDisconnect?(listener: () => void): () => void;
   onSessionEvent(listener: (eventJson: string) => void): () => void;
+};
+
+export type ShellFrame = {
+  connectionId: string;
+  gatewayGeneration: string;
+  subscriptionId: string;
+  sequence: number;
+  snapshot?: Record<string, unknown>;
+  delta?: Record<string, unknown>;
+};
+
+export type ShellHostAdapter = ChatHostAdapter & {
+  subscribeShell(listener: (frame: ShellFrame) => void): Promise<void>;
+  close(): void;
 };

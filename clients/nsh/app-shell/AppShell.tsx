@@ -1,14 +1,13 @@
 import { SessionBridge } from "areal-nsh-native";
-import { Text, View, signal } from "nsh";
+import { Text, View, cleanup, signal } from "nsh";
 import { ChatFeature } from "../features/chat/ChatFeature";
-import type { ChatHostAdapter } from "../features/chat/types";
+import type { ShellHostAdapter } from "../features/chat/types";
 import { ActionButton, StatusPill } from "../ui-kit/SurfacePrimitives";
 import { tokens } from "../ui-kit/tokens";
 
 export type AppShellProps = {
-  adapter: ChatHostAdapter;
-  projectId: string;
-  threadId: string;
+  adapter: ShellHostAdapter;
+  demo: boolean;
 };
 
 type ShellProjectRow = {
@@ -38,34 +37,37 @@ function parseShellProjects(raw: string): ShellProjectRow[] {
  */
 export function AppShell(props: AppShellProps) {
   const shellBridge = new SessionBridge();
-  shellBridge.installShellSnapshot(
-    JSON.stringify({
-      connectionId: "conn-shell",
-      gatewayGeneration: "gw-1",
-      subscriptionId: "sub-shell",
-      sequence: 1,
-    }),
-    JSON.stringify({
-      projects: [
-        {
-          projectId: props.projectId,
-          name: "Workspace",
-          summaries: {
-            items: [
-              { id: props.threadId, name: props.threadId },
-              { id: `${props.threadId}-alt`, name: "Secondary Thread" },
-            ],
-          },
-        },
-      ],
-      navigation: [{ sourceId: "nsh-local", sidebarRevision: 1 }],
-    }),
-  );
-
   const sidebarWidth = signal(220);
   const inspectorOpen = signal(false);
-  const activeThreadId = signal(props.threadId);
-  const projects = signal<ShellProjectRow[]>(parseShellProjects(shellBridge.shellProjectsJson));
+  const active = signal<{ projectId: string; threadId: string } | null>(null);
+  const projects = signal<ShellProjectRow[]>([]);
+  const status = signal("Connecting to Host…");
+  let disposed = false;
+  void props.adapter
+    .subscribeShell(({ snapshot, delta, ...identity }) => {
+      if (disposed) return;
+      if (snapshot)
+        shellBridge.installShellSnapshot(
+          JSON.stringify(identity),
+          JSON.stringify(snapshot),
+        );
+      else if (delta)
+        shellBridge.applyShellDelta(JSON.stringify(identity), JSON.stringify(delta));
+      const rows = parseShellProjects(shellBridge.shellProjectsJson);
+      projects.set(rows);
+      status.set("No conversations available");
+      if (!active()) {
+        const first = rows.find((row) => row.summaries?.items?.length);
+        const thread = first?.summaries?.items?.[0];
+        if (first && thread)
+          active.set({ projectId: first.projectId, threadId: thread.id });
+      }
+    })
+    .catch(() => status.set("Could not connect to local Host"));
+  cleanup(() => {
+    disposed = true;
+    props.adapter.close();
+  });
 
   const adjustSidebar = (delta: number) => {
     sidebarWidth.set(clampSidebarWidth(sidebarWidth() + delta));
@@ -96,7 +98,12 @@ export function AppShell(props: AppShellProps) {
               (project.summaries?.items ?? []).map((summary) => (
                 <ActionButton
                   label={summary.name ?? summary.id}
-                  onPress={() => activeThreadId.set(summary.id)}
+                  onPress={() =>
+                    active.set({
+                      projectId: project.projectId,
+                      threadId: summary.id,
+                    })
+                  }
                 />
               )),
             )
@@ -105,23 +112,34 @@ export function AppShell(props: AppShellProps) {
       </View>
 
       <View style={{ flex: 1 }}>
-        <ChatFeature
-          adapter={props.adapter}
-          projectId={props.projectId}
-          threadId={activeThreadId()}
-          capabilities={{
-            canSend: true,
-            canLoadHistory: true,
-            canCheckReceipt: true,
-          }}
-        />
+        {() => {
+          const target = active();
+          return target ? (
+            <ChatFeature
+              adapter={props.adapter}
+              projectId={target.projectId}
+              threadId={target.threadId}
+              capabilities={{
+                canSend: true,
+                canLoadHistory: false,
+                canCheckReceipt: true,
+              }}
+            />
+          ) : (
+            <Text>{status()}</Text>
+          );
+        }}
       </View>
 
       {() =>
         inspectorOpen() ? (
-          <View style={{ width: 260, padding: tokens.spacing.md, gap: tokens.spacing.sm }}>
+          <View
+            style={{ width: 260, padding: tokens.spacing.md, gap: tokens.spacing.sm }}
+          >
             <Text style={{ fontSize: tokens.typography.title }}>Inspector</Text>
-            <StatusPill label="Mode: ordinary-host-ws" />
+            <StatusPill
+              label={props.demo ? "Mode: offline demo" : "Mode: ordinary-host-ws"}
+            />
           </View>
         ) : null
       }

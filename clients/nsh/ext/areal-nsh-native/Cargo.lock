@@ -70,6 +70,7 @@ name = "areal-nsh-native"
 version = "0.1.0"
 dependencies = [
  "areal-client-core",
+ "libc",
  "nsh-core",
  "serde_json",
 ]
