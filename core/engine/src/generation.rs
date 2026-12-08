@@ -1961,7 +1961,7 @@ impl Engine {
                                     && calls.is_empty()
                                     && visible_response_bytes == 0
                                 {
-                                    recovery_hint = Some("The previous model completion hit the output token limit during internal reasoning before emitting any tool call or visible answer. Keep internal reasoning brief and direct—do not mentally simulate exhaustive cases—and immediately emit a concrete, bounded tool call or final answer. Do not replay earlier confirmed mutations.".to_owned());
+                                    recovery_hint = Some("The previous model completion hit the output token limit before finishing a complete tool call or visible answer (any partial tool call was discarded and did not execute). Keep internal reasoning brief and direct—do not mentally simulate exhaustive cases—and split large writes into smaller, complete tool calls or emit a concise final answer within the output limit. Do not replay earlier confirmed mutations.".to_owned());
                                 } else {
                                     recovery_hint = Some("The previous model completion was discarded because its stream or tool format was incomplete. None of its requested tools executed. Continue from confirmed results; keep reasoning concise and split large writes into smaller, complete tool calls within the output limit. Do not replay earlier confirmed mutations.".to_owned());
                                 }
