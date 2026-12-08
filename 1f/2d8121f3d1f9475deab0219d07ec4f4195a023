@@ -1,0 +1,29 @@
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_aaa406b705ccfe::t_3f253fc8be0179 264,405
+clients/gui/renderer/src/messages/turnPresentation.ts
+  s_aaa406b705ccfe::t_30e83d6f16f73b 68,73,81,90,128
+clients/gui/renderer/src/messages/useReplyContent.tsx
+  s_aaa406b705ccfe::t_36011cf314ca54 120
+clients/gui/renderer/src/task-center/ChannelQuestionForm.tsx
+  s_aaa406b705ccfe::t_28f61ee208fe4e 77,81,98,103
+core/host/src/conversation_read.rs
+  s_aaa406b705ccfe::t_447c0426f024ac 1640,1643-1644,1684,1689,1694
+core/host/src/subscription/host.rs
+  s_aaa406b705ccfe::t_d544186ee645f2 1871
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1f2d8121f3d1f9475deab0219d07ec4f4195a023",
+  "prompts": {},
+  "sessions": {
+    "s_aaa406b705ccfe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25561-57a6-7a00-b6e8-2be41705e903",
+        "model": "areal_3d_1129_from_s49_multiview107_s49"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
