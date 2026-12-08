@@ -1,7 +1,12 @@
-import { Scroll, Text, View, cleanup, signal } from "nsh";
-import { Input } from "nsh/base";
+import { List, Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Input, TextView } from "nsh/base";
 import { ActionButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
-import { tokens } from "../../ui-kit/tokens";
+import { surfacePalette, tokens } from "../../ui-kit/tokens";
+import {
+  buildStreamingChunks64KiB,
+  buildSyntheticTurns,
+  type BenchmarkMetrics,
+} from "./benchmarkFixtures";
 import { ComposerController } from "./composerState";
 import type {
   ChatHostAdapter,
@@ -16,9 +21,35 @@ export type ChatFeatureProps = {
   projectId: string;
   threadId: string;
   capabilities: SessionCapabilities;
+  demo?: boolean;
   initialDraft?: string;
   store?: ThreadPersistenceStore;
+  onBenchmarkMetrics?: (metrics: BenchmarkMetrics) => void;
 };
+
+type FlatTranscriptRow = {
+  key: string;
+  turnId: string;
+  itemId: string;
+  type: string;
+  text: string;
+};
+
+function flattenTurns(snapshot: ReadingSnapshot): FlatTranscriptRow[] {
+  const rows: FlatTranscriptRow[] = [];
+  for (const turn of snapshot.turns) {
+    for (const item of turn.items) {
+      rows.push({
+        key: `${turn.id}:${item.id}`,
+        turnId: turn.id,
+        itemId: item.id,
+        type: item.type,
+        text: item.text,
+      });
+    }
+  }
+  return rows;
+}
 
 /**
  * `features/chat` 核心视图：只消费 `timeline + readingState + editor + availableActions`。
@@ -37,6 +68,32 @@ export function ChatFeature(props: ChatFeatureProps) {
   const composerState = signal(composer.snapshot());
   const error = signal("");
   const sending = signal(false);
+  const benchmark = signal<BenchmarkMetrics>({
+    turnCount: 0,
+    streaming: false,
+  });
+  let streamTimer: ReturnType<typeof setInterval> | undefined;
+  let demoReplySeq = 0;
+
+  const stopStream = () => {
+    if (streamTimer !== undefined) {
+      clearInterval(streamTimer);
+      streamTimer = undefined;
+    }
+  };
+
+  const publishBenchmark = (next: BenchmarkMetrics) => {
+    benchmark.set(next);
+    props.onBenchmarkMetrics?.(next);
+  };
+
+  const syncSnapshot = (next: ReadingSnapshot) => {
+    snapshot.set(next);
+    const prev = benchmark();
+    if (prev.turnCount !== next.turns.length) {
+      publishBenchmark({ ...prev, turnCount: next.turns.length });
+    }
+  };
 
   const persistDraft = (text: string) => {
     void props.store?.saveDraft(props.projectId, props.threadId, {
@@ -54,9 +111,167 @@ export function ChatFeature(props: ChatFeatureProps) {
   }
 
   void workflow
-    .open((next) => snapshot.set(next))
+    .open(syncSnapshot)
     .catch(() => error.set("Could not open conversation"));
-  cleanup(() => workflow.dispose());
+  cleanup(() => {
+    stopStream();
+    workflow.dispose();
+  });
+
+  const handleLoad1500 = () => {
+    stopStream();
+    error.set("");
+    const turns = buildSyntheticTurns(1500);
+    const result = workflow.installSyntheticBenchmark(turns, syncSnapshot);
+    publishBenchmark({
+      ...benchmark(),
+      turnCount: result.turnCount,
+      installMs: result.installMs,
+      streaming: false,
+    });
+  };
+
+  const runStream64KiB = (mode: "live" | "burst") => {
+    stopStream();
+    error.set("");
+    const chunks = buildStreamingChunks64KiB(200);
+    demoReplySeq += 1;
+    const turnId = `bench-stream-turn-${demoReplySeq}`;
+    const itemId = `bench-stream-item-${demoReplySeq}`;
+    const started = Date.now();
+    let wireBytes = 0;
+    let chars = 0;
+
+    const userItemId = `${itemId}-u`;
+    const first = workflow.applySyntheticPatch(
+      {
+        turns: [
+          {
+            id: turnId,
+            head: { id: turnId, status: "inProgress" },
+            order: [userItemId, itemId],
+            items: [
+              {
+                id: userItemId,
+                value: {
+                  id: userItemId,
+                  type: "userMessage",
+                  text:
+                    mode === "live"
+                      ? "启动 64 KiB (200 步) 实时流式压测，请在输出期间上下滚动或切中文输入法。"
+                      : "启动 64 KiB (200 步) 突发吞吐压测。",
+                },
+              },
+              {
+                id: itemId,
+                value: {
+                  id: itemId,
+                  type: "agentMessage",
+                  text: chunks[0],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      syncSnapshot,
+    );
+    wireBytes += first.wireBytes;
+    chars += chunks[0].length;
+
+    if (mode === "burst") {
+      for (let i = 1; i < chunks.length; i += 1) {
+        const isLast = i === chunks.length - 1;
+        const step = workflow.applySyntheticPatch(
+          {
+            turns: [{ id: turnId, items: [{ id: itemId, textAppend: chunks[i] }] }],
+          },
+          isLast ? syncSnapshot : undefined,
+        );
+        wireBytes += step.wireBytes;
+        chars += chunks[i].length;
+      }
+      publishBenchmark({
+        ...benchmark(),
+        turnCount: snapshot().turns.length,
+        streamSteps: chunks.length,
+        streamTotalSteps: chunks.length,
+        streamMs: Math.max(0, Date.now() - started),
+        streamWireBytes: wireBytes,
+        streamChars: chars,
+        streaming: false,
+      });
+      return;
+    }
+
+    let stepIndex = 1;
+    publishBenchmark({
+      ...benchmark(),
+      turnCount: snapshot().turns.length,
+      streamSteps: 1,
+      streamTotalSteps: chunks.length,
+      streamMs: 0,
+      streamWireBytes: wireBytes,
+      streamChars: chars,
+      streaming: true,
+    });
+    streamTimer = setInterval(() => {
+      if (stepIndex >= chunks.length) {
+        stopStream();
+        syncSnapshot(workflow.readSnapshot());
+        publishBenchmark({
+          ...benchmark(),
+          turnCount: snapshot().turns.length,
+          streamSteps: chunks.length,
+          streamTotalSteps: chunks.length,
+          streamMs: Math.max(0, Date.now() - started),
+          streamWireBytes: wireBytes,
+          streamChars: chars,
+          streaming: false,
+        });
+        return;
+      }
+      const chunk = chunks[stepIndex];
+      const applied = workflow.applySyntheticPatch({
+        turns: [{ id: turnId, items: [{ id: itemId, textAppend: chunk }] }],
+      });
+      wireBytes += applied.wireBytes;
+      chars += chunk.length;
+      stepIndex += 1;
+      // 实时流式帧 O(1) 增量更新末尾项，避免每 16ms 跨 FFI 重序列化全部 1,500 轮；结束时与 Rust 权威快照全量对账。
+      const current = snapshot();
+      const updatedTurns = current.turns.slice();
+      const lastTurn = updatedTurns[updatedTurns.length - 1];
+      if (lastTurn && lastTurn.id === turnId) {
+        updatedTurns[updatedTurns.length - 1] = {
+          ...lastTurn,
+          items: lastTurn.items.map((entry) =>
+            entry.id === itemId ? { ...entry, text: entry.text + chunk } : entry,
+          ),
+        };
+        snapshot.set({ ...current, turns: updatedTurns });
+      }
+      publishBenchmark({
+        ...benchmark(),
+        turnCount: updatedTurns.length,
+        streamSteps: stepIndex,
+        streamTotalSteps: chunks.length,
+        streamMs: Math.max(0, Date.now() - started),
+        streamWireBytes: wireBytes,
+        streamChars: chars,
+        streaming: stepIndex < chunks.length,
+      });
+    }, 16);
+  };
+
+  const handleResetDemo = () => {
+    stopStream();
+    error.set("");
+    void workflow.open((next) => {
+      syncSnapshot(next);
+      publishBenchmark({ turnCount: next.turns.length, streaming: false });
+    });
+  };
 
   const handleSend = () => {
     if (
@@ -79,8 +294,38 @@ export function ChatFeature(props: ChatFeatureProps) {
         () => {
           composerState.set(composer.setDraft(""));
           persistDraft("");
+          if (props.demo) {
+            demoReplySeq += 1;
+            const turnId = `demo-sent-${demoReplySeq}`;
+            workflow.applySyntheticPatch(
+              {
+                turns: [
+                  {
+                    id: turnId,
+                    head: { id: turnId, status: "completed" },
+                    order: [`${turnId}-u`, `${turnId}-a`],
+                    items: [
+                      {
+                        id: `${turnId}-u`,
+                        value: { id: `${turnId}-u`, type: "userMessage", text },
+                      },
+                      {
+                        id: `${turnId}-a`,
+                        value: {
+                          id: `${turnId}-a`,
+                          type: "agentMessage",
+                          text: `已收到离线演示消息（共 ${text.length} 字）：\n\n> ${text}\n\n如需连接真实 Host 与流式模型，请运行 \`node clients/nsh/scripts/dev-with-isolated-host.mjs\`。`,
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+              syncSnapshot,
+            );
+          }
         },
-        (next) => snapshot.set(next),
+        syncSnapshot,
       )
       .finally(() => sending.set(false));
   };
@@ -110,71 +355,225 @@ export function ChatFeature(props: ChatFeatureProps) {
           composerState.set(composer.setDraft(""));
           persistDraft("");
         },
-        (next) => snapshot.set(next),
+        syncSnapshot,
       )
       .catch(() => error.set("Could not check receipt"));
   };
 
   return (
-    <View style={{ flex: 1, padding: tokens.spacing.lg, gap: tokens.spacing.md }}>
-      <View style={{ gap: tokens.spacing.xs }}>
-        {() => (error() ? <Text>{error()}</Text> : null)}
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: surfacePalette(colorScheme()).bg,
+      }}
+    >
+      {/* 顶部会话状态与压测控制栏 */}
+      <View
+        style={{
+          paddingLeft: tokens.spacing.lg,
+          paddingRight: tokens.spacing.lg,
+          paddingTop: tokens.spacing.md,
+          paddingBottom: tokens.spacing.md,
+          borderBottomWidth: 1,
+          borderColor: surfacePalette(colorScheme()).border,
+          backgroundColor: surfacePalette(colorScheme()).surface,
+          gap: tokens.spacing.sm,
+        }}
+      >
+        {() =>
+          error() ? (
+            <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).warningText }}>
+              {error()}
+            </Text>
+          ) : null
+        }
         <Text
-          style={{ fontSize: tokens.typography.title }}
-        >{`Thread: ${snapshot().threadId}`}</Text>
+          style={{
+            fontSize: tokens.typography.title,
+            color: surfacePalette(colorScheme()).text,
+          }}
+        >
+          {`Thread: ${snapshot().threadId}`}
+        </Text>
         <View
           style={{
             flexDirection: "row",
             flexWrap: "wrap",
             alignItems: "center",
-            gap: tokens.spacing.sm,
+            gap: tokens.spacing.xs,
           }}
         >
-          <StatusPill label={`State: ${snapshot().freshness}`} />
-          <StatusPill label={`Unknown: ${snapshot().pendingUnknownCount}`} />
+          <StatusPill
+            label={`State: ${snapshot().freshness}`}
+            tone={snapshot().freshness === "fresh" ? "success" : "warning"}
+          />
+          <StatusPill
+            label={`Unknown: ${snapshot().pendingUnknownCount}`}
+            tone={snapshot().pendingUnknownCount > 0 ? "warning" : "neutral"}
+          />
           <StatusPill
             label={`IME: ${composerState().isComposing ? "composing" : "idle"}`}
+            tone={composerState().isComposing ? "warning" : "neutral"}
           />
+          <StatusPill label={`Turns: ${snapshot().turns.length}`} tone="accent" />
         </View>
+
+        {props.demo ? (
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: tokens.spacing.xs,
+            }}
+          >
+            <ActionButton label="Load 1,500 Turns" onPress={handleLoad1500} />
+            <ActionButton
+              label={benchmark().streaming ? "Streaming 64 KiB…" : "Stream 64 KiB (Live)"}
+              disabled={benchmark().streaming}
+              onPress={() => runStream64KiB("live")}
+            />
+            <ActionButton
+              label="Burst 64 KiB"
+              disabled={benchmark().streaming}
+              onPress={() => runStream64KiB("burst")}
+            />
+            <ActionButton label="Reset Demo" variant="ghost" onPress={handleResetDemo} />
+            {() => {
+              const m = benchmark();
+              if (m.installMs === undefined && m.streamMs === undefined) return null;
+              const parts: string[] = [];
+              if (m.installMs !== undefined) parts.push(`Install ${m.installMs}ms`);
+              if (m.streamSteps !== undefined) {
+                const kb = ((m.streamWireBytes ?? 0) / 1024).toFixed(1);
+                parts.push(
+                  `Stream ${m.streamSteps}/${m.streamTotalSteps ?? 200} · ${kb} KB · ${m.streamMs ?? 0}ms`,
+                );
+              }
+              return <StatusPill label={parts.join(" | ")} tone="accent" />;
+            }}
+          </View>
+        ) : null}
       </View>
 
-      <Scroll style={{ flex: 1 }}>
-        <View style={{ gap: tokens.spacing.sm }}>
-          {() =>
-            snapshot().turns.flatMap((turn) =>
-              turn.items.map((item) => (
-                <View style={{ padding: tokens.spacing.sm }}>
-                  <Text style={{ fontSize: tokens.typography.body }}>{item.text}</Text>
-                </View>
-              )),
-            )
-          }
-        </View>
-      </Scroll>
-
-      <View style={{ gap: tokens.spacing.sm }}>
-        <Text
-          style={{ fontSize: tokens.typography.meta }}
-        >{`Draft (${composerState().lineCount}L): ${composerState().draft}`}</Text>
-        <Input
-          multiline
-          submitBehavior="submit"
-          placeholder="Message..."
-          value={composerState().draft}
-          onChange={(event) => handleDraftChange(event.value)}
-          onCompositionChange={(event) => {
-            if (event.composing) {
-              composerState.set(composer.compositionUpdate(event.text));
-            } else {
-              composerState.set(composer.compositionEnd(""));
+      {/* 原生虚拟化回收消息列表 + 原生 Markdown TextView */}
+      <List
+        each={flattenTurns(snapshot())}
+        keyExtractor={(row) => row.key}
+        initialScrollAtEnd
+        style={{
+          flex: 1,
+          paddingLeft: tokens.spacing.lg,
+          paddingRight: tokens.spacing.lg,
+          paddingTop: tokens.spacing.md,
+          paddingBottom: tokens.spacing.md,
+        }}
+      >
+        {(row) => (
+          <View
+            style={{
+              marginBottom: tokens.spacing.sm,
+              padding: tokens.spacing.md,
+              borderRadius: tokens.radius.md,
+              borderWidth: 1,
+              borderColor:
+                row().type === "userMessage"
+                  ? surfacePalette(colorScheme()).userBorder
+                  : surfacePalette(colorScheme()).border,
+              backgroundColor:
+                row().type === "userMessage"
+                  ? surfacePalette(colorScheme()).userBubble
+                  : surfacePalette(colorScheme()).surfaceElevated,
+              gap: tokens.spacing.xs,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: tokens.typography.micro,
+                color:
+                  row().type === "userMessage"
+                    ? surfacePalette(colorScheme()).accent
+                    : surfacePalette(colorScheme()).muted,
+              }}
+            >
+              {row().type === "userMessage" ? `You · ${row().turnId}` : `Assistant · ${row().turnId}`}
+            </Text>
+            {() =>
+              row().type === "userMessage" ? (
+                <Text
+                  style={{
+                    fontSize: tokens.typography.body,
+                    color: surfacePalette(colorScheme()).text,
+                  }}
+                >
+                  {row().text}
+                </Text>
+              ) : (
+                <TextView
+                  markdown={row().text}
+                  selectable
+                  options={{ streaming: benchmark().streaming }}
+                />
+              )
             }
+          </View>
+        )}
+      </List>
+
+      {/* 底部输入卡片（支持系统中文 IME 组合态守卫） */}
+      <View
+        style={{
+          padding: tokens.spacing.md,
+          borderTopWidth: 1,
+          borderColor: surfacePalette(colorScheme()).border,
+          backgroundColor: surfacePalette(colorScheme()).surface,
+          gap: tokens.spacing.sm,
+        }}
+      >
+        <Text
+          style={{
+            fontSize: tokens.typography.meta,
+            color: surfacePalette(colorScheme()).muted,
           }}
-          onSubmit={handleSend}
-          style={{ minHeight: 56, padding: tokens.spacing.sm }}
-        />
+        >
+          {`Draft (${composerState().lineCount}L): ${composerState().draft}`}
+        </Text>
+        <View
+          style={{
+            borderRadius: tokens.radius.md,
+            borderWidth: 1,
+            borderColor: composerState().isComposing
+              ? surfacePalette(colorScheme()).warningText
+              : surfacePalette(colorScheme()).borderStrong,
+            backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
+            padding: tokens.spacing.xs,
+          }}
+        >
+          <Input
+            multiline
+            submitBehavior="submit"
+            placeholder="输入消息（支持 macOS 中文拼音输入法，Enter 发送，Shift+Enter 换行）…"
+            value={composerState().draft}
+            onChange={(event) => handleDraftChange(event.value)}
+            onCompositionChange={(event) => {
+              if (event.composing) {
+                composerState.set(composer.compositionUpdate(event.text));
+              } else {
+                composerState.set(composer.compositionEnd(""));
+              }
+            }}
+            onSubmit={handleSend}
+            style={{
+              minHeight: 60,
+              padding: tokens.spacing.sm,
+              color: surfacePalette(colorScheme()).text,
+            }}
+          />
+        </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.sm }}>
           <ActionButton
             label="Send"
+            variant="primary"
             disabled={
               !props.capabilities.canSend ||
               composerState().isComposing ||

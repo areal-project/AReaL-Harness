@@ -54,6 +54,7 @@ export class ExistingThreadWorkflow {
   private ledgerHydrated = false;
   private resubscribing = false;
   private opened?: OpenSessionResult;
+  private benchmarkSequence = 1;
   private disposed = false;
   private stopObservingDisconnect?: () => void;
   private unsubscribe?: () => void;
@@ -135,6 +136,7 @@ export class ExistingThreadWorkflow {
     const opened = await this.adapter.openThread(this.projectId, this.threadId);
     if (this.disposed) return this.readSnapshot();
     this.opened = opened;
+    this.benchmarkSequence = opened.identity.sequence;
     this.bridge.installSession(
       JSON.stringify(opened.identity),
       JSON.stringify(opened.access),
@@ -250,6 +252,72 @@ export class ExistingThreadWorkflow {
         onClearDraft();
       }
     }
+  }
+
+  /** 仅用于对比压测台：经真实 Rust `SessionBridge.installSession` 灌入合成历史并计量耗时。 */
+  installSyntheticBenchmark(
+    turns: TimelineTurn[],
+    onChange: (snapshot: ReadingSnapshot) => void,
+  ): { turnCount: number; installMs: number } {
+    const baseIdentity = this.opened?.identity ?? {
+      connectionId: "conn-bench",
+      gatewayGeneration: "gw-1",
+      subscriptionId: "sub-bench",
+      projectId: this.projectId,
+      serviceGeneration: "svc-1",
+      threadId: this.threadId,
+      sequence: 1,
+    };
+    const nextIdentity = { ...baseIdentity, sequence: 1 };
+    this.opened = {
+      identity: nextIdentity,
+      access: { kind: "live" },
+      writable: true,
+      snapshot: {
+        thread: { id: this.threadId, updatedAt: Date.now(), turns },
+        history: { view: "own", complete: true },
+      },
+    };
+    this.benchmarkSequence = 1;
+    const started = Date.now();
+    this.bridge.installSession(
+      JSON.stringify(nextIdentity),
+      JSON.stringify({ kind: "live" }),
+      JSON.stringify(this.opened.snapshot),
+    );
+    const installMs = Math.max(0, Date.now() - started);
+    onChange(this.readSnapshot());
+    return { turnCount: turns.length, installMs };
+  }
+
+  /** 仅用于对比压测台：经真实 Rust `SessionBridge.applyEvent` 推送一条流式增量或新轮次补丁。 */
+  applySyntheticPatch(
+    patch: Record<string, unknown>,
+    onChange?: (snapshot: ReadingSnapshot) => void,
+  ): { wireBytes: number; snapshot?: ReadingSnapshot } {
+    const identity = this.opened?.identity ?? {
+      connectionId: "conn-bench",
+      gatewayGeneration: "gw-1",
+      subscriptionId: "sub-bench",
+      projectId: this.projectId,
+      serviceGeneration: "svc-1",
+      threadId: this.threadId,
+      sequence: 1,
+    };
+    this.benchmarkSequence += 1;
+    const payload = JSON.stringify({
+      event: "session.updated",
+      identity: { ...identity, sequence: this.benchmarkSequence },
+      view: "conversation",
+      patch,
+    });
+    this.bridge.applyEvent(payload);
+    if (!onChange) {
+      return { wireBytes: payload.length };
+    }
+    const snapshot = this.readSnapshot();
+    onChange(snapshot);
+    return { wireBytes: payload.length, snapshot };
   }
 
   dispose(): void {

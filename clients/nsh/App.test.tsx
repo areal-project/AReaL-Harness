@@ -390,3 +390,14 @@ test("supports interactive UI smoke actions (sidebar resize, inspector toggle, d
   await app.press("Send");
   expect(app.texts().some((line) => line === "Draft (1L): ")).toBe(true);
 });
+
+test("runs interactive 1,500-turn load and 64 KiB textAppend burst benchmarks inside native List + TextView", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Load 1,500 Turns");
+  expect(app.texts()).toContain("Turns: 1500");
+  await app.press("Burst 64 KiB");
+  expect(app.texts()).toContain("Turns: 1501");
+  expect(app.texts().some((line) => line.includes("Stream 200/200"))).toBe(true);
+  await app.press("Reset Demo");
+  expect(app.texts()).toContain("Turns: 1");
+});

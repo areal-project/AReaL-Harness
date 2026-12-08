@@ -18,8 +18,10 @@
 cd clients/nsh
 nsh check .
 nsh test .
-# 真机 macOS 实窗交互验收（热重载）
+# 真机 macOS 实窗交互与 1,500 轮 / 64 KiB 流式对比压测（离线压测台）
 nsh dev .
+# 一键拉起隔离 Host + 流式模拟模型并用真实票据连接 NSH 实窗（不碰 ~/.areal，退出自动清理）
+node scripts/dev-with-isolated-host.mjs
 ```
 
 ## 本机 Host 模式

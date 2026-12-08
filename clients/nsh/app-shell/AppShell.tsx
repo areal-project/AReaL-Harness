@@ -1,10 +1,23 @@
 import { SessionBridge } from "areal-nsh-native";
-import { Storage, Text, View, cleanup, signal } from "nsh";
+import {
+  Scroll,
+  Storage,
+  Text,
+  View,
+  cleanup,
+  colorScheme,
+  perfStats,
+  setColorScheme,
+  setFpsEnabled,
+  setFpsMode,
+  signal,
+} from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { ChatFeature } from "../features/chat/ChatFeature";
+import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
-import { ActionButton, StatusPill } from "../ui-kit/SurfacePrimitives";
-import { tokens } from "../ui-kit/tokens";
+import { ActionButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
+import { surfacePalette, tokens } from "../ui-kit/tokens";
 
 export type AppShellProps = {
   adapter: ShellHostAdapter;
@@ -31,6 +44,11 @@ function parseShellProjects(raw: string): ShellProjectRow[] {
   } catch {
     return [];
   }
+}
+
+function formatMemoryMiB(bytes: number | null | undefined): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "measuring…";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 /** 跨 Thread 切换和进程重启的未决账本/草稿存储：内存即时命中 + NSH Storage 落盘。 */
@@ -93,17 +111,29 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
 }
 
 /**
- * `app-shell` 是唯一组合根：负责装配传输适配、Rust Shell 状态投影、可拖动分栏与持久化账本。
+ * `app-shell` 是唯一组合根：负责装配传输适配、Rust Shell 状态投影、可拖动分栏、
+ * 实时原生 FPS/内存观测与持久化账本。
  */
 export function AppShell(props: AppShellProps) {
   const shellBridge = new SessionBridge();
   const threadStore = createThreadPersistenceStore(props.demo ? "demo" : "live");
   const sidebarWidth = signal(220);
   const inspectorOpen = signal(false);
+  const fpsOverlay = signal(false);
   const active = signal<{ projectId: string; threadId: string } | null>(null);
   const projects = signal<ShellProjectRow[]>([]);
   const status = signal("Connecting to Host…");
+  const metrics = signal<BenchmarkMetrics>({ turnCount: 0, streaming: false });
   let disposed = false;
+
+  // 默认开启原生 perfStats 采样（不在窗口叠加浮层，避免遮挡，可通过侧栏按钮按需展开）。
+  try {
+    setFpsEnabled(true);
+    setFpsMode("hidden");
+  } catch {
+    // headless 测试环境无图形性能监视器。
+  }
+
   void props.adapter
     .subscribeShell(({ snapshot, delta, ...identity }) => {
       if (disposed) return;
@@ -121,6 +151,7 @@ export function AppShell(props: AppShellProps) {
       }
     })
     .catch(() => status.set("Could not connect to local Host"));
+
   cleanup(() => {
     disposed = true;
     props.adapter.close();
@@ -130,8 +161,36 @@ export function AppShell(props: AppShellProps) {
     sidebarWidth.set(clampSidebarWidth(sidebarWidth() + delta));
   };
 
+  const toggleTheme = () => {
+    try {
+      setColorScheme(colorScheme() === "dark" ? "light" : "dark");
+    } catch {
+      // 忽略无外观切换能力的 headless 环境。
+    }
+  };
+
+  const toggleFpsOverlay = () => {
+    const next = !fpsOverlay();
+    fpsOverlay.set(next);
+    try {
+      setFpsMode(next ? "collapsed" : "hidden");
+    } catch {
+      // 忽略无性能浮层的环境。
+    }
+  };
+
   return (
-    <ResizablePanelGroup axis="horizontal" style={{ flex: 1 }}>
+    <ResizablePanelGroup
+      axis="horizontal"
+      handleStyle={{
+        backgroundColor: surfacePalette(colorScheme()).borderStrong,
+        width: 1,
+      }}
+      style={{
+        flex: 1,
+        backgroundColor: surfacePalette(colorScheme()).bg,
+      }}
+    >
       <ResizablePanel
         fixed
         size={sidebarWidth()}
@@ -141,32 +200,70 @@ export function AppShell(props: AppShellProps) {
         style={{
           padding: tokens.spacing.md,
           gap: tokens.spacing.sm,
+          backgroundColor: surfacePalette(colorScheme()).sidebarBg,
         }}
       >
-        <Text style={{ fontSize: tokens.typography.title }}>AReaL NSH</Text>
+        <Text
+          style={{
+            fontSize: tokens.typography.title,
+            color: surfacePalette(colorScheme()).text,
+          }}
+        >
+          AReaL NSH
+        </Text>
+        <StatusPill
+          label={props.demo ? "Benchmark Demo" : "Live Isolated Host"}
+          tone={props.demo ? "accent" : "success"}
+        />
         <StatusPill label={`Sidebar: ${sidebarWidth()}px`} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
           <ActionButton label="Narrow" onPress={() => adjustSidebar(-24)} />
           <ActionButton label="Widen" onPress={() => adjustSidebar(24)} />
           <ActionButton
+            label={colorScheme() === "dark" ? "Light Theme" : "Dark Theme"}
+            onPress={toggleTheme}
+          />
+          <ActionButton
             label={inspectorOpen() ? "Hide Inspector" : "Show Inspector"}
+            active={inspectorOpen()}
             onPress={() => inspectorOpen.set(!inspectorOpen())}
           />
+          <ActionButton
+            label={fpsOverlay() ? "Hide FPS Pill" : "FPS Overlay"}
+            active={fpsOverlay()}
+            onPress={toggleFpsOverlay}
+          />
         </View>
+        <Text
+          style={{
+            fontSize: tokens.typography.micro,
+            color: surfacePalette(colorScheme()).muted,
+            marginTop: tokens.spacing.xs,
+          }}
+        >
+          CONVERSATIONS
+        </Text>
         <View style={{ gap: tokens.spacing.xs }}>
           {() =>
             projects().flatMap((project) =>
-              (project.summaries?.items ?? []).map((summary) => (
-                <ActionButton
-                  label={summary.name ?? summary.id}
-                  onPress={() =>
-                    active.set({
-                      projectId: project.projectId,
-                      threadId: summary.id,
-                    })
-                  }
-                />
-              )),
+              (project.summaries?.items ?? []).map((summary) => {
+                const isSelected =
+                  active()?.projectId === project.projectId &&
+                  active()?.threadId === summary.id;
+                return (
+                  <ActionButton
+                    label={summary.name ?? summary.id}
+                    active={isSelected}
+                    variant={isSelected ? "secondary" : "ghost"}
+                    onPress={() =>
+                      active.set({
+                        projectId: project.projectId,
+                        threadId: summary.id,
+                      })
+                    }
+                  />
+                );
+              }),
             )
           }
         </View>
@@ -180,7 +277,9 @@ export function AppShell(props: AppShellProps) {
               adapter={props.adapter}
               projectId={target.projectId}
               threadId={target.threadId}
+              demo={props.demo}
               store={threadStore}
+              onBenchmarkMetrics={(next) => metrics.set(next)}
               capabilities={{
                 canSend: true,
                 canLoadHistory: false,
@@ -188,21 +287,110 @@ export function AppShell(props: AppShellProps) {
               }}
             />
           ) : (
-            <Text>{status()}</Text>
+            <View style={{ flex: 1, padding: tokens.spacing.lg }}>
+              <Text style={{ color: surfacePalette(colorScheme()).muted }}>{status()}</Text>
+            </View>
           );
         }}
       </ResizablePanel>
 
       <ResizablePanel
         fixed
-        size={260}
-        minSize={200}
-        maxSize={380}
+        size={280}
+        minSize={220}
+        maxSize={400}
         visible={inspectorOpen()}
-        style={{ padding: tokens.spacing.md, gap: tokens.spacing.sm }}
+        style={{
+          padding: tokens.spacing.md,
+          gap: tokens.spacing.sm,
+          backgroundColor: surfacePalette(colorScheme()).sidebarBg,
+        }}
       >
-        <Text style={{ fontSize: tokens.typography.title }}>Inspector</Text>
-        <StatusPill label={props.demo ? "Mode: offline demo" : "Mode: ordinary-host-ws"} />
+        <Scroll style={{ flex: 1 }}>
+          <View style={{ gap: tokens.spacing.sm }}>
+            <Text
+              style={{
+                fontSize: tokens.typography.title,
+                color: surfacePalette(colorScheme()).text,
+              }}
+            >
+              Inspector
+            </Text>
+            <StatusPill label={props.demo ? "Mode: offline demo" : "Mode: ordinary-host-ws"} />
+            <Text
+              style={{
+                fontSize: tokens.typography.micro,
+                color: surfacePalette(colorScheme()).muted,
+              }}
+            >
+              NSH LIVE TELEMETRY
+            </Text>
+            {() => {
+              const stats = perfStats();
+              const bench = metrics();
+              const fpsLabel = stats
+                ? `${Math.round(stats.fps)} fps${stats.refreshRate ? ` / ${Math.round(stats.refreshRate)} Hz` : ""}`
+                : "waiting for frames…";
+              const dropLabel = stats ? `${(stats.dropped * 100).toFixed(1)}%` : "—";
+              return (
+                <View style={{ gap: tokens.spacing.xs }}>
+                  <MetricRow label="Frame Rate" value={fpsLabel} hint={`Dropped frames: ${dropLabel}`} />
+                  <MetricRow
+                    label="NSH Physical Memory"
+                    value={formatMemoryMiB(stats?.memory)}
+                    hint="Electron renderer working set: 401–508 MiB"
+                  />
+                  <MetricRow
+                    label="Loaded Turns (Native List)"
+                    value={`${bench.turnCount} turns`}
+                    hint={
+                      bench.installMs !== undefined
+                        ? `Last install: ${bench.installMs} ms (Electron P50: 67.3 ms)`
+                        : "Click Load 1,500 Turns to measure"
+                    }
+                  />
+                  <MetricRow
+                    label="64 KiB textAppend Stream"
+                    value={
+                      bench.streamSteps !== undefined
+                        ? `${bench.streamSteps}/${bench.streamTotalSteps ?? 200} · ${((bench.streamWireBytes ?? 0) / 1024).toFixed(1)} KB`
+                        : "Idle"
+                    }
+                    hint={
+                      bench.streamMs !== undefined
+                        ? `Elapsed: ${bench.streamMs} ms (Electron WS: 214.7 KB)`
+                        : "Click Stream 64 KiB (Live) to watch Markdown stream"
+                    }
+                  />
+                </View>
+              );
+            }}
+            <Text
+              style={{
+                fontSize: tokens.typography.micro,
+                color: surfacePalette(colorScheme()).muted,
+                marginTop: tokens.spacing.xs,
+              }}
+            >
+              WHAT TO CHECK VS ELECTRON
+            </Text>
+            <MetricRow
+              label="1. 1,500-Turn Markdown Scroll"
+              value="Load 1,500 Turns → scroll fast"
+              hint="Watch FPS & dropped % in this panel."
+            />
+            <MetricRow
+              label="2. Concurrent 64 KiB Stream + IME"
+              value="Stream 64 KiB → type Chinese"
+              hint="Verify Enter during Pinyin composition never sends early."
+            />
+            <MetricRow
+              label="3. Split Pane Resize"
+              value="Drag divider between panes"
+              hint="Compare native AppKit frame pacing against Electron."
+            />
+          </View>
+        </Scroll>
       </ResizablePanel>
     </ResizablePanelGroup>
   );
