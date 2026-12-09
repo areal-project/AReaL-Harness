@@ -34,11 +34,13 @@ import { TurnHookStats } from "../TurnHookStats.js";
 import { TurnActivity } from "../TurnExecution.js";
 import { Fragment, memo, type CSSProperties, type ReactNode } from "react";
 import { Button } from "../components/ui/button.js";
+import { navigateToReadingTarget } from "../conversationReadingDom.js";
 import { settledTurnClassName, settledTurnStyle } from "../turnVisibility.js";
 import { ScheduledTaskCards } from "../ScheduledTasks.js";
 import { TurnFileSummary } from "../TurnFileSummary.js";
 import type { Data } from "../services.js";
 import { renderTurnItem } from "./renderTurnItem.js";
+import type { VirtualTranscriptHandle } from "./transcriptHandle.js";
 import type { TurnContext, TurnLocation } from "./turnContext.js";
 import { turnPresentation } from "./turnPresentation.js";
 
@@ -140,9 +142,8 @@ const ProgressEntryChunk = memo(
     sameChunkEntries(prev.entries, next.entries),
 );
 
-export function renderTranscriptTurn(
-  context: TurnContext,
-  {
+export function renderTranscriptTurn(context: TurnContext, location: TurnLocation) {
+  const {
     turn,
     isInherited,
     forkPreTurnCompaction,
@@ -155,8 +156,7 @@ export function renderTranscriptTurn(
     measuredHeight,
     leadingExternalNotices,
     tailNoticesAbsorbed = false,
-  }: TurnLocation,
-) {
+  } = location;
   const {
     t,
     live,
@@ -206,6 +206,7 @@ export function renderTranscriptTurn(
           type="button"
           variant="ghost-subtle"
           size="sm"
+          data-fork-trigger="true"
           disabled={forking || !!forkReason}
           title={forkReason || undefined}
           aria-label={t("chat.fork.createFromTurn")}
@@ -222,11 +223,21 @@ export function renderTranscriptTurn(
           variant="ghost-subtle"
           size="xs"
           aria-label={t("chat.selection.inspectSourceTurn")}
-          onClick={() =>
-            document
-              .querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(inspectTurn)}"]`)
-              ?.scrollIntoView({ block: "center" })
-          }
+          onClick={() => {
+            const scrollToTurn = (
+              live as typeof live & {
+                scrollToTurn?: VirtualTranscriptHandle["scrollToTurn"];
+              }
+            ).scrollToTurn;
+            if (scrollToTurn) {
+              void scrollToTurn(inspectTurn, { align: "center", behavior: "smooth" });
+              return;
+            }
+            const target = document.querySelector<HTMLElement>(
+              `section[data-turn-id="${CSS.escape(inspectTurn)}"], [data-turn-id="${CSS.escape(inspectTurn)}"]`,
+            );
+            navigateToReadingTarget(target, { block: "center", behavior: "smooth" });
+          }}
         >
           {t("chat.selection.inspectSource")}
         </Button>
@@ -349,12 +360,23 @@ export function renderTranscriptTurn(
     </TimelineNotice>
   );
   const chunkStamp = `${context.owner}|${turn.id}|${dark ? 1 : 0}|${context.editable ?? ""}|${context.creationAnchor ?? ""}|${view.inlineContinueRetryId ?? ""}|${view.finalMessage?.id ?? ""}|${view.initialUser?.id ?? ""}|${localThread.worktreeEvents?.length ?? 0}|${localThread.worktree?.directory ?? ""}:${localThread.worktree?.branch ?? ""}|${turn.continuedFromTurnId ?? ""}|${turn.goal?.origin ?? ""}|${turn.goal?.goalId ?? ""}`;
-  const settledClassName = settledTurnClassName(turn, latestTurnId, !!pendingInput, {
-    turnIndex,
-    totalTurns,
-    anchorTurnIndex,
-    forceEager,
-  });
+  const locationExt = location as TurnLocation & { virtualized?: boolean };
+  const contextExt = context as TurnContext & { embedded?: boolean; virtualized?: boolean };
+  const isEmbedded = contextExt.embedded ?? context.owner.endsWith(",true]");
+  // 虚拟化列表（!embedded）由外层窗口挂载控制 DOM 数量，不再套用 content-visibility: auto，
+  // 避免已挂载行被跳过排版而返回过期的 240px 固有占位高度。
+  const isVirtualized =
+    locationExt.virtualized === true ||
+    contextExt.virtualized === true ||
+    (locationExt.virtualized !== false && !isEmbedded);
+  const settledClassName = isVirtualized
+    ? undefined
+    : settledTurnClassName(turn, latestTurnId, !!pendingInput, {
+        turnIndex,
+        totalTurns,
+        anchorTurnIndex,
+        forceEager,
+      });
   const firstUserId = dataItems(turn.items).find((entry) => entry.type === "userMessage")?.id;
   const onContinueHandler = live.onContinue ? () => live.onContinue?.() : undefined;
   const primaryProgressId = firstProgress >= 0 ? groups[firstProgress]?.id : undefined;

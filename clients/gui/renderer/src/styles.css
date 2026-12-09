@@ -884,6 +884,16 @@ body {
   margin-right: 1ch;
 }
 
+::highlight(areal-find) {
+  background-color: var(--color-find-highlight);
+  color: var(--color-foreground);
+}
+
+::highlight(areal-find-active) {
+  background-color: var(--color-find-highlight-active);
+  color: var(--color-foreground);
+}
+
 @media (max-width: 640px) {
   .areal-update-floating {
     display: block;

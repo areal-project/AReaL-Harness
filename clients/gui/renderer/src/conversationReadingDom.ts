@@ -153,6 +153,29 @@ export function readingAnchor(element: HTMLElement): ReadingAnchor | undefined {
       };
   }
 }
+/** 读取已捕获阅读锚点当前在滚动视口中的实测顶部 Y 与高度；无法解析或惰性正文未就绪时返回 undefined。 */
+export function measureReadingAnchorTop(
+  element: HTMLElement,
+  anchor: ReadingAnchor,
+): { readonly top: number; readonly height: number } | undefined {
+  const turn = [...element.querySelectorAll<HTMLElement>("[data-turn-id]")].find(
+    (node) => node.dataset.turnId === anchor.turnId,
+  );
+  const item = [...(turn?.querySelectorAll<HTMLElement>("[data-side-item-id]") ?? [])].find(
+    (node) => node.dataset.sideItemId === anchor.itemId,
+  );
+  if (!item) return undefined;
+  if (anchor.blockIndex !== null && item.querySelector("[data-reading-pending]")) return undefined;
+  const block = anchor.blockIndex === null ? item : readingBlocks(item)[anchor.blockIndex];
+  if (!block) return undefined;
+  const box = block.getBoundingClientRect();
+  if (box.height <= 0 || element.clientHeight <= 0) return undefined;
+  return {
+    top: box.top - element.getBoundingClientRect().top,
+    height: box.height,
+  };
+}
+
 export function restoreReadingAnchor(
   element: HTMLElement,
   anchor: ReadingAnchor,

@@ -30,6 +30,25 @@ export type MessageCodeBlockLabels = {
   copyFailed?: string;
 };
 
+export type MessageCodeBlockProps = {
+  preview?: ReactNode;
+  previewActions?: ReactNode;
+  previewLabel?: string;
+  sourceLabel?: string;
+  labels?: MessageCodeBlockLabels;
+  code: string;
+  language: string;
+  streaming: boolean;
+  fontSizePx: number;
+  CodeComponent?: ComponentType<CodeViewerProps>;
+  wrap?: boolean;
+  onWrapChange?: (wrap: boolean) => void;
+  showSource?: boolean;
+  onShowSourceChange?: (showSource: boolean) => void;
+  /** 在虚拟窗口内已挂载时设为 true，立即激活语法高亮而不等待 IntersectionObserver。 */
+  eagerHighlight?: boolean;
+};
+
 /** Presentation only: the existing viewer owns highlighting and line wrapping. */
 export const MessageCodeBlock = memo(function MessageCodeBlock({
   code,
@@ -42,26 +61,39 @@ export const MessageCodeBlock = memo(function MessageCodeBlock({
   previewLabel = "预览图形",
   sourceLabel = "查看源码",
   labels,
-}: {
-  preview?: ReactNode;
-  previewActions?: ReactNode;
-  previewLabel?: string;
-  sourceLabel?: string;
-  labels?: MessageCodeBlockLabels;
-  code: string;
-  language: string;
-  streaming: boolean;
-  fontSizePx: number;
-  CodeComponent?: ComponentType<CodeViewerProps>;
-}) {
-  const [showSource, setShowSource] = useState(false);
-  const [wrap, setWrap] = useState(false);
+  wrap: controlledWrap,
+  onWrapChange,
+  showSource: controlledShowSource,
+  onShowSourceChange,
+  eagerHighlight = false,
+}: MessageCodeBlockProps) {
+  const [localShowSource, setLocalShowSource] = useState(false);
+  const [localWrap, setLocalWrap] = useState(false);
+  const showSource = controlledShowSource ?? localShowSource;
+  const wrap = controlledWrap ?? localWrap;
+  const setShowSourceValue = (next: boolean) => {
+    if (controlledShowSource === undefined) {
+      setLocalShowSource(next);
+    }
+    onShowSourceChange?.(next);
+  };
+  const toggleWrap = () => {
+    const next = !wrap;
+    if (controlledWrap === undefined) {
+      setLocalWrap(next);
+    }
+    onWrapChange?.(next);
+  };
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const contentRef = useRef<HTMLDivElement>(null);
   const [nearViewport, setNearViewport] = useState(
-    () => typeof IntersectionObserver === "undefined",
+    () => eagerHighlight || typeof IntersectionObserver === "undefined",
   );
   useEffect(() => {
+    if (eagerHighlight) {
+      if (!nearViewport) setNearViewport(true);
+      return;
+    }
     if (streaming || nearViewport || typeof IntersectionObserver === "undefined") return;
     const node = contentRef.current;
     if (!node) return;
@@ -78,7 +110,7 @@ export const MessageCodeBlock = memo(function MessageCodeBlock({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [streaming, nearViewport]);
+  }, [eagerHighlight, streaming, nearViewport]);
   const lineHeightPx = fontSizePx + 8;
   const lineCount = useMemo(() => {
     if (!code.length) return 0;
@@ -124,7 +156,7 @@ export const MessageCodeBlock = memo(function MessageCodeBlock({
                 aria-label={previewLabel}
                 title={previewLabel}
                 aria-pressed={!showSource}
-                onClick={() => setShowSource(false)}
+                onClick={() => setShowSourceValue(false)}
               >
                 <Eye size={16} />
               </Button>
@@ -133,7 +165,7 @@ export const MessageCodeBlock = memo(function MessageCodeBlock({
                 aria-label={sourceLabel}
                 title={sourceLabel}
                 aria-pressed={showSource}
-                onClick={() => setShowSource(true)}
+                onClick={() => setShowSourceValue(true)}
               >
                 <Code2 size={16} />
               </Button>
@@ -149,7 +181,7 @@ export const MessageCodeBlock = memo(function MessageCodeBlock({
               }
               title={wrapTitle}
               aria-pressed={wrap}
-              onClick={() => setWrap((value) => !value)}
+              onClick={toggleWrap}
             >
               <WrapText size={16} />
             </Button>
@@ -184,7 +216,7 @@ export const MessageCodeBlock = memo(function MessageCodeBlock({
           showLineNumbers={false}
           transparentBackground
           wrapLongLines={wrap}
-          enableSyntaxHighlighting={!streaming && nearViewport}
+          enableSyntaxHighlighting={!streaming && (eagerHighlight || nearViewport)}
           style={viewerStyle}
         />
       </div>

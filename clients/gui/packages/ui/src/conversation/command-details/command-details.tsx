@@ -14,14 +14,26 @@ function CommandText({
   placeholder,
   copy,
   labels,
+  expanded: controlledExpanded,
+  onExpandedChange,
 }: {
   text: string;
   kind: "command" | "output";
   placeholder?: string;
   copy?: ReactNode;
   labels?: CommandDetailsLabels;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const expanded = controlledExpanded ?? localExpanded;
+  const toggleExpanded = () => {
+    const next = !expanded;
+    if (controlledExpanded === undefined) {
+      setLocalExpanded(next);
+    }
+    onExpandedChange?.(next);
+  };
   return (
     <div className="command-text">
       {kind === "command" ? (
@@ -30,7 +42,7 @@ function CommandText({
           className="command-input-toggle"
           aria-label={`${expanded ? (labels?.collapseCommand ?? "收起完整命令") : (labels?.expandCommand ?? "展开完整命令")} $ ${text}`}
           aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
+          onClick={toggleExpanded}
         >
           <pre
             className={expanded ? "command-input" : "command-input command-input-clamped"}
@@ -53,6 +65,24 @@ function CommandText({
   );
 }
 
+export type CommandDetailsProps = {
+  heading: string;
+  status: string;
+  failed?: boolean;
+  directory?: string;
+  command?: string;
+  output: string;
+  placeholder: string;
+  commandCopy?: ReactNode;
+  outputCopy?: ReactNode;
+  metadata?: ReactNode;
+  notices?: ReactNode;
+  raw: ReactNode;
+  labels?: CommandDetailsLabels;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+};
+
 export function CommandDetails({
   heading,
   status,
@@ -67,21 +97,9 @@ export function CommandDetails({
   notices,
   raw,
   labels,
-}: {
-  heading: string;
-  status: string;
-  failed?: boolean;
-  directory?: string;
-  command?: string;
-  output: string;
-  placeholder: string;
-  commandCopy?: ReactNode;
-  outputCopy?: ReactNode;
-  metadata?: ReactNode;
-  notices?: ReactNode;
-  raw: ReactNode;
-  labels?: CommandDetailsLabels;
-}) {
+  expanded,
+  onExpandedChange,
+}: CommandDetailsProps) {
   return (
     <div className="tool-event-body command-card">
       <div className="tool-event-heading command-heading">
@@ -99,7 +117,16 @@ export function CommandDetails({
           </div>
         </TitleTooltip>
       )}
-      {command && <CommandText kind="command" text={command} copy={commandCopy} labels={labels} />}
+      {command && (
+        <CommandText
+          kind="command"
+          text={command}
+          copy={commandCopy}
+          labels={labels}
+          expanded={expanded}
+          onExpandedChange={onExpandedChange}
+        />
+      )}
       <CommandText
         kind="output"
         text={output}

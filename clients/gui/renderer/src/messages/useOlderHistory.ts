@@ -5,6 +5,18 @@ import type { useConversationHistory } from "../ConversationHistory.js";
 import { useEffect, useLayoutEffect, useRef, type HTMLAttributes } from "react";
 import type { Data } from "../services.js";
 import type { ReadingPosition } from "./useReadingPosition.js";
+import type { ConversationVirtualizerController } from "./useConversationVirtualizer.js";
+import type { TurnPinRegistry } from "./transcriptHandle.js";
+
+/** 虚拟邻近距离阈值：仅用于把含内部缺口的轮次提前固定进 DOM，真正触发补读仍走哨兵可见性与用户意图门控。 */
+export const VIRTUAL_GAP_PROXIMITY_TURNS = 2;
+
+export type OlderHistoryVirtualOptions = {
+  virtualizer?: ConversationVirtualizerController;
+  pinRegistry?: TurnPinRegistry;
+  turns?: readonly Data[];
+  mountedKey?: string;
+};
 
 export function useOlderHistory(
   owner: string,
@@ -13,6 +25,7 @@ export function useOlderHistory(
   history: ReturnType<typeof useConversationHistory>,
   position: ReadingPosition,
   onScrollFrame?: () => void,
+  virtualOptions?: OlderHistoryVirtualOptions,
 ) {
   const {
     activeOwner,
@@ -32,6 +45,29 @@ export function useOlderHistory(
   const readingFrame = useRef<number | undefined>(undefined);
   const onScrollFrameRef = useRef(onScrollFrame);
   onScrollFrameRef.current = onScrollFrame;
+  const virtualOptionsRef = useRef(virtualOptions);
+  virtualOptionsRef.current = virtualOptions;
+
+  const syncVirtualGapPins = () => {
+    const virt = virtualOptionsRef.current?.virtualizer;
+    const pinRegistry = virtualOptionsRef.current?.pinRegistry;
+    const turns = virtualOptionsRef.current?.turns;
+    if (!virt || !pinRegistry || !turns || turns.length === 0) return;
+    const range = virt.getVisibleIndexRange();
+    if (!range) return;
+    const minIdx = Math.max(0, range.startIndex - VIRTUAL_GAP_PROXIMITY_TURNS);
+    const maxIdx = Math.min(turns.length - 1, range.endIndex + VIRTUAL_GAP_PROXIMITY_TURNS);
+    const nearbyGapTurnIds: string[] = [];
+    for (let i = minIdx; i <= maxIdx; i += 1) {
+      const turn = turns[i];
+      const items = dataItems(turn?.items);
+      if (items.some((item: Data) => item.type === "historyPageGap" && item.atTop !== true)) {
+        const id = String(turn?.id ?? "");
+        if (id) nearbyGapTurnIds.push(id);
+      }
+    }
+    pinRegistry.setPinnedTurnIds("gap", nearbyGapTurnIds);
+  };
   const internalGapIds = dataItems(localThread.displayHistory?.gaps)
     .filter((gap: Data) => !gap.atTop)
     .map((gap: Data) => `${gap.id}:${gap.disjoint === true ? "d" : "e"}`)
@@ -167,6 +203,7 @@ export function useOlderHistory(
     readingFrame.current = requestAnimationFrame(() => {
       readingFrame.current = undefined;
       if (activeOwner.current !== owner) return;
+      syncVirtualGapPins();
       onScrollFrameRef.current?.();
       autoLoadCurrent.current();
     });
@@ -225,9 +262,11 @@ export function useOlderHistory(
     localThread.displayHistory?.supported,
     localThread.displayHistory?.viewGeneration,
   ]);
+  const mountedKey = virtualOptions?.mountedKey ?? "";
   useEffect(() => {
     const element = container.current;
     if (embedded || !element || !internalGapIds) return;
+    syncVirtualGapPins();
     const sentinels = [...element.querySelectorAll<HTMLElement>("[data-history-page-id]")];
     if (!sentinels.length) return;
     const observer = new IntersectionObserver(() => autoLoadCurrent.current(), {
@@ -243,6 +282,7 @@ export function useOlderHistory(
     localThread.displayHistory?.supported,
     localThread.displayHistory?.viewGeneration,
     internalGapIds,
+    mountedKey,
   ]);
   const returnToBottom = () => {
     cancelOlderIntent();

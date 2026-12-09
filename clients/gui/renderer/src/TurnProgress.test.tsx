@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { TurnProgress, TurnProgressPanelBody } from "./TurnProgress.js";
 import { withHistoryTopology } from "./conversationTurns.js";
+import { TurnTranscriptProvider } from "./messages/turnTranscriptContext.js";
+import { TurnUiStateStore } from "./messages/turnUiStateStore.js";
 
 const { pageTopology } = createRequire(import.meta.url)("@areal/workbench/history-projection");
 
@@ -282,5 +284,97 @@ describe("TurnProgress heading", () => {
     expect(thinkingCss).toContain("contain: layout style paint;");
     expect(uiStylesCss).toMatch(/--animate-spin:[^;]*steps\(/);
     expect(uiStylesCss).toMatch(/animation:\s*areal-visible-spin[^;]*steps\(/);
+  });
+
+  it("expands a settled never-opened TurnProgress via DisclosureRevealStore and respects later manual collapse", () => {
+    const store = new TurnUiStateStore();
+    const ownerKey = JSON.stringify(["proj-1", "thread-1"]);
+    const readingKey = JSON.stringify(["proj-1", "thread-1", "turn-reveal", "g1"]);
+    const revealStore = store.getDisclosureRevealStore("main", ownerKey);
+
+    // Before reveal: settled TurnProgress is collapsed and children are NOT in DOM.
+    const collapsed = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        { value: { viewId: "main", ownerKey, revealStore, uiStateStore: store } },
+        createElement(TurnProgress, {
+          settled: true,
+          summaryAvailable: true,
+          readingKey,
+          children: createElement(
+            "div",
+            { "data-side-item-id": "tool-inside" },
+            "Hidden tool body",
+          ),
+        }),
+      ),
+    );
+    expect(collapsed).toContain('aria-expanded="false"');
+    expect(collapsed).not.toContain("Hidden tool body");
+
+    // Request reveal for an item inside the secondary progress group (no `turn` prop, resolved from readingKey!).
+    revealStore.requestReveal("turn-reveal", "tool-inside");
+
+    const expanded = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        { value: { viewId: "main", ownerKey, revealStore, uiStateStore: store } },
+        createElement(TurnProgress, {
+          settled: true,
+          summaryAvailable: true,
+          readingKey,
+          children: createElement(
+            "div",
+            { "data-side-item-id": "tool-inside" },
+            "Hidden tool body",
+          ),
+        }),
+      ),
+    );
+    expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).toContain("Hidden tool body");
+
+    // Once handled and manually collapsed by user, remount stays collapsed until a newer reveal version arrives.
+    store.setEntry("main", ownerKey, `turn-progress-reveal:turn-progress:${readingKey}`, 1);
+    store.setEntry("main", ownerKey, `turn-progress:${readingKey}`, false);
+    const manuallyCollapsed = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        { value: { viewId: "main", ownerKey, revealStore, uiStateStore: store } },
+        createElement(TurnProgress, {
+          settled: true,
+          summaryAvailable: true,
+          readingKey,
+          children: createElement(
+            "div",
+            { "data-side-item-id": "tool-inside" },
+            "Hidden tool body",
+          ),
+        }),
+      ),
+    );
+    expect(manuallyCollapsed).toContain('aria-expanded="false"');
+    expect(manuallyCollapsed).not.toContain("Hidden tool body");
+
+    // A second reveal bumps version to 2 and expands again.
+    revealStore.requestReveal("turn-reveal", "tool-inside");
+    const expandedAgain = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        { value: { viewId: "main", ownerKey, revealStore, uiStateStore: store } },
+        createElement(TurnProgress, {
+          settled: true,
+          summaryAvailable: true,
+          readingKey,
+          children: createElement(
+            "div",
+            { "data-side-item-id": "tool-inside" },
+            "Hidden tool body",
+          ),
+        }),
+      ),
+    );
+    expect(expandedAgain).toContain('aria-expanded="true"');
+    expect(expandedAgain).toContain("Hidden tool body");
   });
 });

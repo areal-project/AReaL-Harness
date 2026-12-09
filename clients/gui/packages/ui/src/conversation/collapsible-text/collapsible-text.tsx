@@ -39,32 +39,42 @@ function isReaderHoldingInside(element: HTMLElement): boolean {
   return elementRect.bottom > scrollerRect.top + 1 && elementRect.top < scrollerRect.bottom - 1;
 }
 
-/** Presentation only: the original content and caller-owned copy actions stay intact. */
-export function CollapsibleText({
-  children,
-  onExpandedChange,
-  onRequestReveal,
-  active = true,
-  expandLabel = "展开全文",
-  collapseLabel = "收起",
-}: {
+export type CollapsibleTextProps = {
   children: ReactNode;
+  expanded?: boolean;
+  defaultExpanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
   onRequestReveal?: (element: HTMLElement) => void;
   /** 设为 false 时保持 DOM 包裹层级稳定但不启用折叠裁切（供流式 commentary 落定过渡使用）。 */
   active?: boolean;
   expandLabel?: string;
   collapseLabel?: string;
-}) {
+};
+
+/** Presentation only: the original content and caller-owned copy actions stay intact. */
+export function CollapsibleText({
+  children,
+  expanded: controlledExpanded,
+  defaultExpanded = false,
+  onExpandedChange,
+  onRequestReveal,
+  active = true,
+  expandLabel = "展开全文",
+  collapseLabel = "收起",
+}: CollapsibleTextProps) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [expandable, setExpandable] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(defaultExpanded);
+  const isControlled = controlledExpanded !== undefined;
+  const expanded = isControlled ? controlledExpanded : uncontrolledExpanded;
   const [deferredClamp, setDeferredClamp] = useState(false);
   const prevActiveRef = useRef(active);
   const pendingRevealRef = useRef(false);
+  const onExpandedChangeRef = useRef(onExpandedChange);
+  onExpandedChangeRef.current = onExpandedChange;
   const onRequestRevealRef = useRef(onRequestReveal);
   onRequestRevealRef.current = onRequestReveal;
 
@@ -92,7 +102,11 @@ export function CollapsibleText({
     // 流式过程正文落定切入可折叠态时，若读者正在回看该长段正文，暂缓裁切以免内容在眼前骤缩；
     // 直到读者主动点击收起或回到底部离开该段后再自然收拢。
     if (!prevActive && exceeds && rootNode && isReaderHoldingInside(rootNode)) {
-      setExpanded(true);
+      if (isControlled) {
+        onExpandedChangeRef.current?.(true);
+      } else {
+        setUncontrolledExpanded(true);
+      }
       setDeferredClamp(true);
     }
     const stopInner = observeResize(inner, measure);
@@ -101,7 +115,7 @@ export function CollapsibleText({
       stopInner();
       stopOuter();
     };
-  }, [active]);
+  }, [active, isControlled]);
 
   useEffect(() => {
     if (!active || !deferredClamp) return;
@@ -117,12 +131,16 @@ export function CollapsibleText({
       // 仅当读者已回到底部且该段完全位于视口上方（不可见）时收拢，避免可见区跳动。
       if (rootRect.bottom <= scrollerRect.top) {
         setDeferredClamp(false);
-        setExpanded(false);
+        if (isControlled) {
+          onExpandedChangeRef.current?.(false);
+        } else {
+          setUncontrolledExpanded(false);
+        }
       }
     };
     scroller.addEventListener("scroll", settleWhenUnheld, { passive: true });
     return () => scroller.removeEventListener("scroll", settleWhenUnheld);
-  }, [active, deferredClamp]);
+  }, [active, deferredClamp, isControlled]);
 
   useLayoutEffect(() => {
     if (!pendingRevealRef.current) return;
@@ -141,7 +159,9 @@ export function CollapsibleText({
   const change = (next: boolean) => {
     setDeferredClamp(false);
     onExpandedChange?.(next);
-    setExpanded(next);
+    if (!isControlled) {
+      setUncontrolledExpanded(next);
+    }
     // A reader may collapse from the bottom of a tall message. Keep its
     // preview/control reachable without changing the surrounding scroll owner.
     if (!next) {

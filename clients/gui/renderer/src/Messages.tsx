@@ -1,12 +1,17 @@
 import { ConversationDiagramDialog } from "./ConversationDiagramDialog.js";
 import { scheduledRunTask } from "./scheduleText.js";
-import { useTranscriptSelection } from "./useTranscriptSelection.js";
+import {
+  useTranscriptSelection,
+  useTranscriptSelectionSnapshot,
+  type TranscriptSelectionSnapshot,
+  type TranscriptSelectionStore,
+} from "./useTranscriptSelection.js";
 import { ModelChanges } from "./ConversationTimeline.js";
-import { detachToHolding } from "./conversationReading.js";
+import { attachHoldingAnchor, detachToHolding, navigateToTurn } from "./conversationReading.js";
 import * as readingDom from "./conversationReadingDom.js";
 import { DelayedVisible } from "@areal/ui";
 import { PendingMessageView } from "./UserMessageBody.js";
-import { hydrateReadingViews, readingViews } from "./readingViews.js";
+import { cancelTurnStart, hydrateReadingViews, readingViews } from "./readingViews.js";
 import { pendingMessageProjected, setPendingMessage, usePendingMessage } from "./pendingMessage.js";
 import type { ConversationSelectionReference } from "./conversationSelectionReference.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -26,8 +31,18 @@ import {
   useLiveFunctions,
   withHistoryTopology,
 } from "./conversationTurns.js";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { TimelineBottomButton } from "./TimelineBottomButton.js";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Button } from "./components/ui/button.js";
 import { Popover, PopoverContent } from "./components/ui/popover.js";
 import { latestScheduleItems } from "./ScheduledTasks.js";
@@ -51,8 +66,34 @@ import {
   sharedTurnHeightCache,
   turnGeometrySignature,
 } from "./messages/turnHeightCache.js";
-import type { TurnContext } from "./messages/turnContext.js";
+import { PinTurnProvider, type TurnContext } from "./messages/turnContext.js";
 import { useReplyContent } from "./messages/useReplyContent.js";
+import { TimelineChrome } from "./messages/TimelineChrome.js";
+import {
+  createTurnPinRegistry,
+  type LocateTurnResult,
+  type ResidentPageSnapshot,
+  type ThreadFindMatch,
+  type TranscriptScrollOptions,
+  type VirtualTranscriptHandle,
+} from "./messages/transcriptHandle.js";
+import { turnUiStateStore } from "./messages/turnUiStateStore.js";
+import {
+  resolveConnectionId,
+  TurnTranscriptProvider,
+  type TurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
+import { sentMediaCache } from "./messages/sentMediaCache.js";
+import { disposeWorkspaceMediaForReader } from "./WorkspaceMedia.js";
+import { useConversationVirtualizer } from "./messages/useConversationVirtualizer.js";
+import {
+  createWidthReflowController,
+  type WidthReflowController,
+} from "./messages/preserveReadingPosition.js";
+import { useSelectionPinnedRange } from "./messages/useSelectionPinnedRange.js";
+
+/** 等待未挂载目标轮次提交与测量的安全超时（毫秒），基于 rAF + performance.now。 */
+const LOCATE_TURN_TIMEOUT_MS = 2500;
 
 const turnUnresolvedCache = new WeakMap<object, boolean>();
 
@@ -81,31 +122,95 @@ function isTurnUnresolved(turn: Data): boolean {
   return result;
 }
 
-export function Messages({
-  project,
-  thread: localThread,
-  action,
-  dark,
-  onLink,
-  onFile,
-  fileOpen,
-  onReview,
-  readTurnReview,
-  beforeTurns,
-  onAgent,
-  onFork,
-  onContinue,
-  onSideSelection,
+const TranscriptSelectionPopover = memo(function TranscriptSelectionPopover({
+  store,
+  selectionOwner,
+  selectionSnapshot,
+  selectionIsCurrent,
+  referenceFor,
+  askAboutSelection,
   onAddSelection,
-  responseActions,
-  embedded = false,
-  showTurnNavigation = true,
-  readOnly = false,
-  decisionShown = false,
-  afterTurns,
-  reserveResponseSpace = !embedded,
+  onSideSelection,
+  setSelectedSideText,
+  labels,
 }: {
+  store: TranscriptSelectionStore;
+  selectionOwner: string;
+  selectionSnapshot: RefObject<TranscriptSelectionSnapshot | null>;
+  selectionIsCurrent: (chosen: TranscriptSelectionSnapshot) => boolean;
+  referenceFor: (chosen: TranscriptSelectionSnapshot) => ConversationSelectionReference;
+  askAboutSelection: () => Promise<void>;
+  onAddSelection?: (reference: ConversationSelectionReference) => void;
+  onSideSelection?: (
+    selection: Data,
+    text: string,
+    anchor?: Data,
+    reference?: ConversationSelectionReference,
+  ) => void;
+  setSelectedSideText: (next: TranscriptSelectionSnapshot | null) => void;
+  labels: {
+    actions: string;
+    addToChat: string;
+    askInSideChat: string;
+    ask: string;
+  };
+}) {
+  const selectedSideText = useTranscriptSelectionSnapshot(store);
+  if (selectedSideText?.owner !== selectionOwner || (!onAddSelection && !onSideSelection)) {
+    return null;
+  }
+  return (
+    <Popover
+      open
+      onOpenChange={(open) => {
+        if (!open) setSelectedSideText(null);
+      }}
+    >
+      <PopoverContent
+        anchor={{ getBoundingClientRect: () => selectedSideText.rect }}
+        side="top"
+        variant="compact"
+        initialFocus={false}
+        finalFocus={false}
+        data-testid="transcript-selection-actions"
+        aria-label={labels.actions}
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        {onAddSelection && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              const chosen = selectionSnapshot.current;
+              if (!chosen || !selectionIsCurrent(chosen)) return;
+              onAddSelection(referenceFor(chosen));
+              setSelectedSideText(null);
+            }}
+          >
+            {labels.addToChat}
+          </Button>
+        )}
+        {onSideSelection && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={labels.askInSideChat}
+            onClick={() => void askAboutSelection()}
+          >
+            {labels.ask}
+          </Button>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+});
+
+export type MessagesProps = {
   embedded?: boolean;
+  /** 视图标识（主面板 / 侧聊等），用于按 (viewId, owner) 隔离瞬态 UI 状态与披露展开。 */
+  viewId?: string;
   showTurnNavigation?: boolean;
   readOnly?: boolean;
   /** The host renders this thread's pending decision cards (Composer); the transcript tail then does not repeat the wait. */
@@ -125,6 +230,12 @@ export function Messages({
     reference?: ConversationSelectionReference,
   ) => void;
   onAddSelection?: (reference: ConversationSelectionReference) => void;
+  /** 暴露虚拟化消息流句柄，供 TurnNavigation / ThreadFindBar / SideChat / 工具跳转直接按 turnId 寻址。 */
+  transcriptHandleRef?:
+    | RefObject<VirtualTranscriptHandle | null>
+    | ((handle: VirtualTranscriptHandle | null) => void);
+  /** 可选常驻页/挂载窗口观测回调（供 Option A 边界测试与诊断读取）。 */
+  onExposeResidentPages?: (snapshot: ResidentPageSnapshot) => void;
   project: Data;
   thread: Data;
   action: Action;
@@ -135,7 +246,36 @@ export function Messages({
   fileOpen?: PlatformServices["fileOpen"];
   onReview: (turnId: string) => void;
   readTurnReview: (turnId: string, itemId?: string) => Promise<Data>;
-}) {
+};
+
+export function Messages({
+  project,
+  thread: localThread,
+  action,
+  dark,
+  onLink,
+  onFile,
+  fileOpen,
+  onReview,
+  readTurnReview,
+  beforeTurns,
+  onAgent,
+  onFork,
+  onContinue,
+  onSideSelection,
+  onAddSelection,
+  responseActions,
+  transcriptHandleRef,
+  onExposeResidentPages,
+  embedded = false,
+  viewId: explicitViewId,
+  showTurnNavigation = true,
+  readOnly = false,
+  decisionShown = false,
+  afterTurns,
+  reserveResponseSpace = !embedded,
+}: MessagesProps) {
+  const viewId = explicitViewId ?? (embedded ? "embedded" : "main");
   const mediaGeneration = localThread.displayHistory?.viewGeneration;
   const { t } = useI18n();
   const draftKey = `areal-gui:draft:${project.id}:${localThread.id}`;
@@ -149,11 +289,21 @@ export function Messages({
   hydrateReadingViews();
   const inherited = useForkHistory(project.id, localThread, action);
   const history = useConversationHistory(project.id, localThread, action);
-  const thread: Data = {
-    ...localThread,
-    turns: [...inherited.turns, ...withHistoryTopology(localThread)],
-  };
-  const inheritedIds = new Set(inherited.turns.map((turn) => turn.id));
+
+  // 将重型拓扑融合与派生集合严格按数据输入 revision 记忆化，确保虚拟滚动跨轮次提交时 O(N) 投影不重算。
+  const projectedLocalTurns = useMemo(() => withHistoryTopology(localThread), [localThread]);
+  const thread: Data = useMemo(
+    () => ({
+      ...localThread,
+      turns: [...inherited.turns, ...projectedLocalTurns],
+    }),
+    [localThread, inherited.turns, projectedLocalTurns],
+  );
+  const turns = useMemo(() => dataItems(thread.turns), [thread.turns]);
+  const inheritedIds = useMemo(
+    () => new Set(inherited.turns.map((turn) => turn.id)),
+    [inherited.turns],
+  );
   const creationAnchor =
     localThread.displayHistory?.complete === false ? undefined : localThread.turns?.[0]?.id;
   const ordinary = isOrdinaryConversation(localThread, project.configurations?.[localThread.id]);
@@ -161,20 +311,24 @@ export function Messages({
     !readOnly && !!onContinue && ordinary && project.core?.features?.ordinaryTurnSubmit === true
       ? interruptedConversationTurn(localThread)?.id
       : undefined;
-  const editable =
-    ordinary && !readOnly
-      ? (localThread.turns ?? [])
-          .flatMap((turn: Data) =>
-            turn.continuedFromTurnId ||
-            goalContinuationLabel(turn) ||
-            scheduledRunTask(project.state?.tasks, turn.goal?.goalId)
-              ? []
-              : (turn.items ?? []).filter((item: Data) => item.type === "userMessage"),
-          )
-          .at(-1)?.id
-      : undefined;
+  const editable = useMemo(
+    () =>
+      ordinary && !readOnly
+        ? (localThread.turns ?? [])
+            .flatMap((turn: Data) =>
+              turn.continuedFromTurnId ||
+              goalContinuationLabel(turn) ||
+              scheduledRunTask(project.state?.tasks, turn.goal?.goalId)
+                ? []
+                : (turn.items ?? []).filter((item: Data) => item.type === "userMessage"),
+            )
+            .at(-1)?.id
+        : undefined,
+    [ordinary, readOnly, localThread.turns, project.state?.tasks],
+  );
+
   const owner = JSON.stringify([project.id, thread.id, embedded]);
-  const latestTurnId = thread.turns?.at(-1)?.id;
+  const latestTurnId = turns.at(-1)?.id;
   const position = useReadingPosition(owner, history, latestTurnId);
   const {
     container,
@@ -184,9 +338,71 @@ export function Messages({
     releaseResponseSpace,
     rememberReading,
     revealElement,
-    readingHistory,
-    overflowBelow,
+    chromeStore,
   } = position;
+
+  const pinRegistryRef = useRef(createTurnPinRegistry());
+  const pinRegistry = pinRegistryRef.current;
+  const widthReflowRef = useRef<WidthReflowController | null>(null);
+  if (!widthReflowRef.current) {
+    widthReflowRef.current = createWidthReflowController();
+  }
+  const widthReflow = widthReflowRef.current;
+  useEffect(() => () => widthReflow.dispose(), [widthReflow]);
+  const changedRowIndicesRef = useRef<Set<number>>(new Set());
+  const reconcileTriggerRef = useRef<(() => void) | null>(null);
+  const disclosureRevealStore = useMemo(
+    () => turnUiStateStore.getDisclosureRevealStore(viewId, owner),
+    [viewId, owner],
+  );
+  const connectionId = useMemo(
+    () =>
+      resolveConnectionId(undefined, {
+        projectId: project.id,
+        connectionGeneration: project.core?.connectionGeneration,
+        fallbackObject: action,
+      }),
+    [project.id, project.core?.connectionGeneration, action],
+  );
+  const transcriptGeneration = String(history.generation ?? mediaGeneration ?? "");
+  const transcriptScope = useMemo<Partial<TurnTranscriptScope>>(
+    () => ({
+      viewId,
+      ownerKey: owner,
+      connectionId,
+      generation: transcriptGeneration,
+      virtualized: !embedded,
+      pinRegistry: !embedded ? pinRegistry : undefined,
+      revealStore: disclosureRevealStore,
+      uiStateStore: turnUiStateStore,
+    }),
+    [
+      viewId,
+      owner,
+      connectionId,
+      transcriptGeneration,
+      embedded,
+      pinRegistry,
+      disclosureRevealStore,
+    ],
+  );
+
+  // 会话卸载或切换 owner/连接时显式清理本会话名下的媒体缓存与 Blob URL，保证 revoked === created 零泄漏。
+  useEffect(() => {
+    const connId = connectionId;
+    const ownerAtMount = owner;
+    const threadIdAtMount = localThread.id;
+    const parentThreadIdAtMount =
+      typeof localThread.parentThreadId === "string" ? localThread.parentThreadId : undefined;
+    const currentFileOpen = fileOpen;
+    return () => {
+      sentMediaCache.disposeThread(connId, ownerAtMount);
+      if (threadIdAtMount) sentMediaCache.disposeThread(connId, threadIdAtMount);
+      if (parentThreadIdAtMount) sentMediaCache.disposeThread(connId, parentThreadIdAtMount);
+      if (currentFileOpen) disposeWorkspaceMediaForReader(currentFileOpen);
+    };
+  }, [connectionId, owner, localThread.id, localThread.parentThreadId, fileOpen]);
+
   const heightBridgeRef = useRef<ReadingHeightBridge | undefined>(undefined);
   const onRevealCollapsed = (target: HTMLElement) => {
     if (embedded) {
@@ -212,11 +428,12 @@ export function Messages({
     readHere,
     onRevealCollapsed,
   });
-  const latestSchedules = useMemo(() => latestScheduleItems(thread.turns ?? []), [thread.turns]);
+  const latestSchedules = useMemo(() => latestScheduleItems(turns), [turns]);
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<{ turnId: string; message: string } | null>(null);
+
   const {
-    selectedSideText,
+    selectionStore,
     setSelectedSideText,
     selectionIsCurrent,
     captureSideSelection,
@@ -233,23 +450,37 @@ export function Messages({
     readOnly,
     onSelectionIntent: embedded ? undefined : () => readHere(),
   });
+  const selectionLabels = useMemo(
+    () => ({
+      actions: t("chat.selection.actions"),
+      addToChat: t("chat.selection.addToChat"),
+      askInSideChat: t("chat.selection.askInSideChat"),
+      ask: t("chat.selection.ask"),
+    }),
+    [t],
+  );
+
   const canFork =
     !!onFork &&
     project.core?.features?.forkPreview === true &&
     !thread.parentThreadId &&
     !thread.desktop?.archived &&
     (!thread.conversation || thread.conversation.kind === "fork");
-  const prefixIssue = (thread.turns ?? []).map((turn: Data) =>
-    turn.status === "inProgress" || isTurnUnresolved(turn) ? turn.id : "",
-  );
-  const earlierIssues = precedingTurnIssues(prefixIssue);
-  const turns = dataItems(thread.turns);
+  const { prefixIssue, earlierIssues, turnIds } = useMemo(() => {
+    const issues = turns.map((turn: Data) =>
+      turn.status === "inProgress" || isTurnUnresolved(turn) ? turn.id : "",
+    );
+    return {
+      prefixIssue: issues,
+      earlierIssues: precedingTurnIssues(issues),
+      turnIds: turns.map((turn: Data) => String(turn.id ?? "")),
+    };
+  }, [turns]);
   const restoreAnchorTurnId = useMemo(() => {
-    // 锚点邻域仅固定于本次进入/恢复会话时的初始锚点，不随滚动实时追逐，避免反复剥离/重挂
-    // content-visibility:auto 擦除 Chromium 记忆高度导致离屏轮次批量坍缩回 240px。
     const rememberedView = readingViews.get(owner);
     return rememberedView?.following === false ? rememberedView.anchor?.turnId : undefined;
   }, [owner]);
+
   const committedSnapshotRef = useRef<{ owner: string; ids: Set<string> }>({
     owner: "",
     ids: new Set(),
@@ -257,28 +488,125 @@ export function Messages({
   const pendingInvalidationRef = useRef(false);
   const latestTurnsRef = useRef<Data[]>(turns);
   latestTurnsRef.current = turns;
+  const latestTurnIdsRef = useRef<string[]>(turnIds);
+  latestTurnIdsRef.current = turnIds;
   const latestSignaturesRef = useRef<Map<string, string>>(new Map());
   const metricsVersion = sharedTurnHeightCache.getMetricsVersion(owner);
   const activeWidthBucket = sharedTurnHeightCache.getActiveWidthBucket(owner);
   const committedIds =
     committedSnapshotRef.current.owner === owner ? committedSnapshotRef.current.ids : undefined;
-  const turnIds = turns.map((turn: Data) => String(turn.id ?? ""));
-  const incomingEagerIds = computeIncomingEagerTurnIds(turnIds, committedIds);
-  const currentSignatures = new Map<string, string>();
-  for (let i = 0; i < turns.length; i++) {
-    const turn = turns[i];
-    const id = turnIds[i];
-    if (!id) continue;
-    currentSignatures.set(
-      id,
-      turnGeometrySignature(
-        turn,
-        sharedTurnHeightCache.getInvalidationVersion(owner, id),
-        metricsVersion,
-      ),
-    );
-  }
+  const incomingEagerIds = useMemo(
+    () => computeIncomingEagerTurnIds(turnIds, committedIds),
+    [turnIds, committedIds],
+  );
+  const currentSignatures = useMemo(() => {
+    const map = new Map<string, string>();
+    for (let i = 0; i < turns.length; i += 1) {
+      const turn = turns[i];
+      const id = turnIds[i];
+      if (!id) continue;
+      map.set(
+        id,
+        turnGeometrySignature(
+          turn,
+          sharedTurnHeightCache.getInvalidationVersion(owner, id),
+          metricsVersion,
+        ),
+      );
+    }
+    return map;
+  }, [turns, turnIds, owner, metricsVersion]);
   latestSignaturesRef.current = currentSignatures;
+
+  const mandatoryPinnedTurnIds = useMemo(() => {
+    const pinned = new Set<string>();
+    if (latestTurnId) pinned.add(latestTurnId);
+    if (restoreAnchorTurnId) pinned.add(restoreAnchorTurnId);
+    for (let i = 0; i < turns.length; i += 1) {
+      const turn = turns[i]!;
+      const id = turnIds[i];
+      if (!id) continue;
+      if (turn.status === "inProgress") pinned.add(id);
+    }
+    return pinned;
+  }, [turns, turnIds, latestTurnId, restoreAnchorTurnId]);
+
+  const virtualEnabled = !embedded;
+  const initialVirtualOffset = useMemo(() => {
+    const remembered = readingViews.get(owner);
+    return remembered && remembered.following === false ? remembered.top : 0;
+  }, [owner]);
+
+  const onVirtualRowsMeasured = useCallback((changedIndices: readonly number[]) => {
+    for (const idx of changedIndices) {
+      changedRowIndicesRef.current.add(idx);
+    }
+    if (changedIndices.length > 0) {
+      reconcileTriggerRef.current?.();
+    }
+  }, []);
+
+  const { controller: virtualizer, mounted: virtualMounted } = useConversationVirtualizer({
+    enabled: virtualEnabled,
+    owner,
+    turns,
+    turnIds,
+    signatures: currentSignatures,
+    pinRegistry,
+    mandatoryPinnedTurnIds,
+    container,
+    initialOffset: initialVirtualOffset,
+    onRowsMeasured: onVirtualRowsMeasured,
+  });
+
+  useSelectionPinnedRange({
+    container,
+    turns,
+    pinRegistry,
+    enabled: virtualEnabled,
+  });
+
+  // 每次挂载轮次集合变化后，将当前在场 <section data-turn-id> 绑定到虚拟化器的批量 ResizeObserver，
+  // 不增加外层包装节点，保持 :scope > .message-column > section[data-turn-id] 与 CSS 相邻间距契约。
+  useLayoutEffect(() => {
+    if (!virtualEnabled) return;
+    const element = container.current;
+    if (!element) return;
+    const present = new Set<string>();
+    for (const section of readingDom.turnSections(element)) {
+      const id = section.dataset.turnId;
+      if (!id) continue;
+      present.add(id);
+      virtualizer.registerRowElement(id, section);
+    }
+    for (const id of latestTurnIdsRef.current) {
+      if (!present.has(id)) {
+        virtualizer.registerRowElement(id, null);
+      }
+    }
+  }, [virtualEnabled, virtualMounted.key, virtualizer, container, owner]);
+
+  // 焦点落入已挂载轮次时自动加固定租约，避免 Tab/交互期间滚出被卸载丢失焦点。
+  useEffect(() => {
+    if (!virtualEnabled) return;
+    const element = container.current;
+    if (!element) return;
+    const syncFocusPin = () => {
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      const focusedTurnId =
+        active instanceof Element && element.contains(active)
+          ? active.closest<HTMLElement>("section[data-turn-id]")?.dataset.turnId
+          : undefined;
+      pinRegistry.setPinnedTurnIds("focus", focusedTurnId ? [focusedTurnId] : []);
+    };
+    element.addEventListener("focusin", syncFocusPin);
+    element.addEventListener("focusout", syncFocusPin);
+    return () => {
+      element.removeEventListener("focusin", syncFocusPin);
+      element.removeEventListener("focusout", syncFocusPin);
+      pinRegistry.clearSource("focus");
+    };
+  }, [virtualEnabled, container, pinRegistry]);
 
   const measureVisibleLaidOutTurns = (element: HTMLElement) => {
     if (embedded) return;
@@ -291,12 +619,11 @@ export function Messages({
     if (viewport.height <= 0) return;
     const first = readingDom.firstTurnBelow(sections, viewport.top);
     const last = readingDom.lastTurnAbove(sections, viewport.bottom);
-    for (let i = first; i <= last && i < sections.length; i++) {
+    for (let i = first; i <= last && i < sections.length; i += 1) {
       const section = sections[i];
       const turnId = section.dataset.turnId;
       if (!turnId) continue;
       const rect = section.getBoundingClientRect();
-      // 仅采样确实与视口相交（已被 Chromium 真实排版而非离屏跳过）的轮次高度。
       if (rect.height <= 0 || rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
       if (section.querySelector("[data-reading-pending]")) continue;
       const sig = latestSignaturesRef.current.get(turnId);
@@ -304,7 +631,7 @@ export function Messages({
     }
   };
 
-  const heightBridge = {
+  const heightBridge: ReadingHeightBridge = {
     hasPendingInvalidation(element: HTMLElement) {
       if (embedded) return false;
       if (pendingInvalidationRef.current) return true;
@@ -320,21 +647,8 @@ export function Messages({
       const hadInvalidation = pendingInvalidationRef.current;
       pendingInvalidationRef.current = false;
       if (!widthChanged && !hadInvalidation) return false;
-      if (nextBucket <= 0) return widthChanged || hadInvalidation;
-      // 正文列宽度变化或几何失效时，在锚点恢复与绘制前立刻把精确/临时固有高度同步到离屏虚拟化轮次，
-      // 避免宽度往返（如 1280->440->1280）或未见宽度等待无关尾增量才更新而产生断崖跳动。
-      for (const section of readingDom.turnSections(element)) {
-        const turnId = section.dataset.turnId;
-        if (!turnId || !section.classList.contains("[content-visibility:auto]")) continue;
-        const sig = latestSignaturesRef.current.get(turnId);
-        if (!sig) continue;
-        const cached = sharedTurnHeightCache.getHeight(owner, nextBucket, turnId, sig);
-        if (cached && cached.height > 0) {
-          const nextIntrinsic = `auto ${Math.round(cached.height)}px`;
-          if (section.style.containIntrinsicBlockSize !== nextIntrinsic) {
-            section.style.containIntrinsicBlockSize = nextIntrinsic;
-          }
-        }
+      if (nextBucket > 0) {
+        virtualizer.invalidateMeasurements({ reseedMounted: true, widthBucket: nextBucket });
       }
       return true;
     },
@@ -343,32 +657,19 @@ export function Messages({
       const widthBucket = measureProseWidthBucket(element);
       if (widthBucket > 0) {
         sharedTurnHeightCache.setActiveWidthBucket(owner, widthBucket);
-        const sections = readingDom.turnSections(element);
-        const viewport = element.getBoundingClientRect();
-        const firstVisible =
-          viewport.height > 0 ? readingDom.firstTurnBelow(sections, viewport.top) : 0;
-        const lastVisible =
-          viewport.height > 0 ? readingDom.lastTurnAbove(sections, viewport.bottom) : -1;
-        for (let i = 0; i < sections.length; i++) {
-          const section = sections[i];
+        for (const section of readingDom.turnSections(element)) {
           const turnId = section.dataset.turnId;
           if (!turnId) continue;
-          const isVirtualized = section.classList.contains("[content-visibility:auto]");
-          if (isVirtualized && (i < firstVisible || i > lastVisible)) continue;
           const rect = section.getBoundingClientRect();
           if (rect.height <= 0) continue;
-          if (isVirtualized && (rect.bottom <= viewport.top || rect.top >= viewport.bottom))
-            continue;
           const sig = latestSignaturesRef.current.get(turnId);
           if (!sig) continue;
           if (section.querySelector("[data-reading-pending]")) {
-            // 惰性 Markdown 尚未就绪时不覆盖已有的同宽精确测量值。
             if (sharedTurnHeightCache.getHeight(owner, widthBucket, turnId, sig)?.exact) continue;
           }
           sharedTurnHeightCache.setHeight(owner, widthBucket, turnId, rect.height, sig);
         }
       }
-      // 在 layout effect 中更新已提交轮次快照，杜绝渲染期修改 ref。
       committedSnapshotRef.current = {
         owner,
         ids: new Set(latestTurnsRef.current.map((turn: Data) => String(turn.id ?? ""))),
@@ -377,12 +678,13 @@ export function Messages({
     remeasureTurn(element: HTMLElement, turnId: string) {
       if (!turnId || embedded) return;
       pendingInvalidationRef.current = true;
+      virtualizer.measureTurnNow(turnId);
       const widthBucket = measureProseWidthBucket(element);
       if (widthBucket <= 0) return;
       const section = readingDom
         .turnSections(element)
         .find((node) => node.dataset.turnId === turnId);
-      if (!section || section.classList.contains("[content-visibility:auto]")) return;
+      if (!section) return;
       const rect = section.getBoundingClientRect();
       const sig = latestSignaturesRef.current.get(turnId);
       if (rect.height > 0 && sig) {
@@ -392,6 +694,7 @@ export function Messages({
     invalidateMetrics() {
       sharedTurnHeightCache.invalidateMetrics(owner);
       pendingInvalidationRef.current = true;
+      virtualizer.invalidateMeasurements({ reseedMounted: true });
     },
   };
   heightBridgeRef.current = heightBridge;
@@ -403,8 +706,21 @@ export function Messages({
     history,
     position,
     () => {
-      if (container.current) measureVisibleLaidOutTurns(container.current);
+      if (container.current) {
+        measureVisibleLaidOutTurns(container.current);
+        if (virtualEnabled && reading.current.kind === "holding" && !widthReflow.isActive()) {
+          widthReflow.captureProactive(container.current);
+        }
+      }
     },
+    virtualEnabled
+      ? {
+          virtualizer,
+          pinRegistry,
+          turns,
+          mountedKey: virtualMounted.key,
+        }
+      : undefined,
   );
   useReadingLayout(
     owner,
@@ -415,7 +731,387 @@ export function Messages({
     history,
     position,
     heightBridge,
+    virtualEnabled
+      ? {
+          virtualizer,
+          widthReflow,
+          changedRowIndicesRef,
+          turnIds,
+          reconcileTriggerRef,
+        }
+      : undefined,
   );
+
+  // --- 事件驱动的 VirtualTranscriptHandle 实现（ID 寻址，支持已就绪即时返回与未挂载两阶段定位） ---
+  const locateCommandEpochRef = useRef(0);
+  const maxExternalIntentEpochRef = useRef(0);
+  const localThreadRef = useRef(localThread);
+  localThreadRef.current = localThread;
+  useEffect(() => {
+    maxExternalIntentEpochRef.current = 0;
+  }, [owner]);
+
+  const buildResidentSnapshot = useCallback((): ResidentPageSnapshot => {
+    const display = localThreadRef.current.displayHistory;
+    const residentPageIds = Array.isArray(display?.pages)
+      ? (display.pages as Data[]).map((p) => String(p?.id ?? "")).filter(Boolean)
+      : undefined;
+    const stalePageIds = Array.isArray(display?.stalePages)
+      ? (display.stalePages as string[]).filter(Boolean)
+      : undefined;
+    return {
+      owner,
+      viewId,
+      residentTurnIds: [...latestTurnIdsRef.current],
+      mountedTurnIds: virtualEnabled
+        ? [...virtualizer.getMountedTurnIds()]
+        : [...latestTurnIdsRef.current],
+      pinnedTurnIds: Array.from(pinRegistry.getPinnedTurnIds()),
+      residentPageIds,
+      stalePageIds,
+      totalHeightPx: virtualEnabled
+        ? virtualizer.getTotalHeight()
+        : (container.current?.scrollHeight ?? 0),
+    };
+  }, [owner, viewId, virtualEnabled, virtualizer, pinRegistry, container]);
+
+  useEffect(() => {
+    if (!onExposeResidentPages) return;
+    onExposeResidentPages(buildResidentSnapshot());
+  }, [onExposeResidentPages, buildResidentSnapshot, virtualMounted.key, turns]);
+
+  const activeLocateCancelRef = useRef<(() => void) | null>(null);
+  const scrollToTurn = useCallback(
+    async (turnId: string, options?: TranscriptScrollOptions): Promise<LocateTurnResult> => {
+      if (!turnId) return "missing";
+      if (options?.signal?.aborted) return "cancelled";
+      if (options?.intentEpoch !== undefined) {
+        if (options.intentEpoch < maxExternalIntentEpochRef.current) {
+          return "cancelled";
+        }
+        maxExternalIntentEpochRef.current = options.intentEpoch;
+      }
+      const element = container.current;
+      if (!element) return "missing";
+
+      const residentIds = latestTurnIdsRef.current;
+      if (!residentIds.includes(turnId)) {
+        const display = localThreadRef.current.displayHistory;
+        const hasEvictedHistory =
+          display?.complete === false ||
+          (Array.isArray(display?.gaps) && display.gaps.length > 0) ||
+          (Array.isArray(display?.stalePages) && display.stalePages.length > 0);
+        return hasEvictedHistory ? "evicted" : "missing";
+      }
+
+      locateCommandEpochRef.current += 1;
+      const commandEpoch = locateCommandEpochRef.current;
+      // 新命令生效时立即取消在途旧定位并同步释放其固定租约，避免旧目标轮次与内部 gap 残留到下一帧。
+      activeLocateCancelRef.current?.();
+      activeLocateCancelRef.current = null;
+      const startOwner = owner;
+      const startGeneration = history.generation;
+      const align = options?.align ?? "start";
+      const insetPx = options?.insetPx ?? (align === "start" ? 24 : 0);
+      const behavior = options?.behavior ?? "auto";
+
+      const isCancelled = () =>
+        options?.signal?.aborted === true ||
+        locateCommandEpochRef.current !== commandEpoch ||
+        (options?.intentEpoch !== undefined &&
+          options.intentEpoch < maxExternalIntentEpochRef.current) ||
+        reading.current.owner !== startOwner ||
+        reading.current.generation !== startGeneration ||
+        !element.isConnected;
+
+      const findTargetNode = (): HTMLElement | undefined => {
+        const section = readingDom
+          .turnSections(element)
+          .find((node) => node.dataset.turnId === turnId);
+        if (!section) return undefined;
+        if (options?.itemId) {
+          const item =
+            section.querySelector<HTMLElement>(
+              `[data-side-item-id="${CSS.escape(options.itemId)}"]`,
+            ) ??
+            section.querySelector<HTMLElement>(
+              `[data-question-answer="${CSS.escape(options.itemId)}"]`,
+            );
+          if (item) return item;
+        }
+        return section;
+      };
+
+      const alignTarget = (target: HTMLElement) => {
+        position.beforeProgrammaticScrollRef.current?.();
+        position.clearWheelMomentum();
+        widthReflow.cancel({ clearAnchor: true });
+        cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+        releaseResponseSpace();
+        if (behavior === "smooth") {
+          position.beginSmoothNavigation({
+            target,
+            block: align === "center" ? "center" : align === "end" ? "end" : "start",
+            behavior: "smooth",
+          });
+          return;
+        }
+        // 在写入 scrollTop 之前先退出 following 态，防止同步提交触发 scrollToTail 拉回尾轮。
+        reading.current = navigateToTurn(reading.current, undefined);
+        const targetRect = target.getBoundingClientRect();
+        const scrollerRect = element.getBoundingClientRect();
+        let nextTop = element.scrollTop;
+        if (align === "center") {
+          nextTop =
+            element.scrollTop +
+            (targetRect.top - scrollerRect.top) -
+            (element.clientHeight - targetRect.height) / 2;
+        } else if (align === "end") {
+          nextTop = element.scrollTop + (targetRect.bottom - scrollerRect.bottom) + insetPx;
+        } else {
+          nextTop = element.scrollTop + (targetRect.top - scrollerRect.top) - insetPx;
+        }
+        const clamped = Math.max(
+          0,
+          Math.min(Math.max(0, element.scrollHeight - element.clientHeight), nextTop),
+        );
+        position.writeScrollTop(element, clamped);
+        // 锚定到目标轮次自身的可见条目，避免同帧尚未卸载的尾部固定轮次误占锚点把视口拉回底部。
+        const targetItem = target.matches("[data-side-item-id]")
+          ? target
+          : target.querySelector<HTMLElement>("[data-side-item-id]");
+        const targetAnchor = targetItem?.dataset.sideItemId
+          ? {
+              turnId,
+              itemId: targetItem.dataset.sideItemId,
+              blockIndex: null,
+              offset: targetItem.getBoundingClientRect().top - element.getBoundingClientRect().top,
+            }
+          : readingDom.readingAnchor(element);
+        if (targetAnchor) {
+          reading.current = attachHoldingAnchor(reading.current, targetAnchor);
+        }
+        position.readingViewport.current = {
+          width: element.clientWidth,
+          height: element.clientHeight,
+          scrollHeight: element.scrollHeight,
+        };
+        rememberReading({ preserveAnchor: true });
+      };
+
+      // 优先检查当前是否已挂载且正文已就绪：已就绪时零等待同步对齐并返回。
+      const immediateTarget = findTargetNode();
+      if (immediateTarget && !immediateTarget.querySelector("[data-reading-pending]")) {
+        alignTarget(immediateTarget);
+        return "located";
+      }
+
+      // 目标尚未挂载：先切离 following 态并租约固定 turnId，跳粗偏移触发挂载后等待真实提交/就绪信号。
+      const lease = pinRegistry.acquirePinLease("navigation", turnId);
+      let leaseReleased = false;
+      const releaseLeaseOnce = () => {
+        if (leaseReleased) return;
+        leaseReleased = true;
+        lease.release();
+      };
+      try {
+        position.beforeProgrammaticScrollRef.current?.();
+        position.clearWheelMomentum();
+        widthReflow.cancel({ clearAnchor: true });
+        cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+        releaseResponseSpace();
+        reading.current = navigateToTurn(reading.current, undefined);
+
+        if (virtualEnabled) {
+          const coarseOffset = virtualizer.getOffsetForTurnId(turnId, align);
+          if (coarseOffset !== undefined) {
+            position.writeScrollTop(element, Math.max(0, coarseOffset - insetPx));
+          }
+        }
+
+        const settled = await new Promise<LocateTurnResult>((resolve) => {
+          const startedAt = performance.now();
+          let rafId: number | undefined;
+          let finished = false;
+
+          const finish = (result: LocateTurnResult) => {
+            if (finished) return;
+            finished = true;
+            if (activeLocateCancelRef.current === cancelImmediately) {
+              activeLocateCancelRef.current = null;
+            }
+            if (rafId !== undefined) cancelAnimationFrame(rafId);
+            element.removeEventListener(readingDom.messageResponseSettled, checkReady);
+            element.removeEventListener("wheel", cancelOnUserInput, { capture: true });
+            element.removeEventListener("pointerdown", cancelOnUserInput, { capture: true });
+            options?.signal?.removeEventListener("abort", cancelOnAbort);
+            releaseLeaseOnce();
+            resolve(result);
+          };
+
+          const cancelImmediately = () => finish("cancelled");
+          activeLocateCancelRef.current = cancelImmediately;
+          const cancelOnUserInput = () => finish("cancelled");
+          const cancelOnAbort = () => finish("cancelled");
+
+          const checkReady = () => {
+            if (isCancelled()) {
+              finish("cancelled");
+              return;
+            }
+            if (!latestTurnIdsRef.current.includes(turnId)) {
+              finish("evicted");
+              return;
+            }
+            const target = findTargetNode();
+            if (target && !target.querySelector("[data-reading-pending]")) {
+              if (virtualEnabled) virtualizer.measureTurnNow(turnId);
+              alignTarget(target);
+              const scrollerRect = element.getBoundingClientRect();
+              const targetRect = target.getBoundingClientRect();
+              const desiredTop =
+                align === "center"
+                  ? (element.clientHeight - targetRect.height) / 2
+                  : align === "end"
+                    ? element.clientHeight - targetRect.height - insetPx
+                    : insetPx;
+              const atBottomLimit =
+                element.scrollHeight - element.scrollTop - element.clientHeight <= 1 &&
+                targetRect.top - scrollerRect.top > desiredTop;
+              const atTopLimit =
+                element.scrollTop <= 1 && targetRect.top - scrollerRect.top < desiredTop;
+              if (
+                Math.abs(targetRect.top - scrollerRect.top - desiredTop) <= 4 ||
+                atBottomLimit ||
+                atTopLimit ||
+                performance.now() - startedAt >= LOCATE_TURN_TIMEOUT_MS
+              ) {
+                finish("located");
+                return;
+              }
+            }
+            if (performance.now() - startedAt >= LOCATE_TURN_TIMEOUT_MS) {
+              if (target) {
+                alignTarget(target);
+                finish("located");
+              } else {
+                finish("missing");
+              }
+              return;
+            }
+            rafId = requestAnimationFrame(checkReady);
+          };
+
+          element.addEventListener(readingDom.messageResponseSettled, checkReady);
+          element.addEventListener("wheel", cancelOnUserInput, { capture: true, passive: true });
+          element.addEventListener("pointerdown", cancelOnUserInput, {
+            capture: true,
+            passive: true,
+          });
+          options?.signal?.addEventListener("abort", cancelOnAbort, { once: true });
+          rafId = requestAnimationFrame(checkReady);
+        });
+        return settled;
+      } finally {
+        releaseLeaseOnce();
+      }
+    },
+    [
+      container,
+      owner,
+      history.generation,
+      reading,
+      position,
+      widthReflow,
+      virtualEnabled,
+      virtualizer,
+      rememberReading,
+      pinRegistry,
+    ],
+  );
+
+  const revealItemInTurn = useCallback(
+    (turnId: string, itemId?: string) => disclosureRevealStore.requestReveal(turnId, itemId),
+    [disclosureRevealStore],
+  );
+
+  const scrollToFindMatch = useCallback(
+    async (
+      match: ThreadFindMatch,
+      options?: TranscriptScrollOptions,
+    ): Promise<LocateTurnResult> => {
+      revealItemInTurn(match.turnId, match.itemId);
+      return scrollToTurn(match.turnId, {
+        align: "center",
+        behavior: "auto",
+        ...options,
+        itemId: match.itemId ?? options?.itemId,
+      });
+    },
+    [revealItemInTurn, scrollToTurn],
+  );
+
+  const transcriptHandle = useMemo<VirtualTranscriptHandle>(
+    () => ({
+      viewId,
+      owner,
+      getActiveTurnId(insetPx = 72) {
+        if (virtualEnabled) return virtualizer.getActiveTurnId(insetPx);
+        const element = container.current;
+        if (!element) return latestTurnIdsRef.current.at(-1);
+        const sections = readingDom.turnSections(element);
+        if (!sections.length) return undefined;
+        const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
+        if (remaining <= 2) return sections.at(-1)?.dataset.turnId;
+        const threshold = element.getBoundingClientRect().top + insetPx;
+        const idx = readingDom.lastTurnAbove(sections, threshold);
+        return sections[Math.max(0, idx)]?.dataset.turnId;
+      },
+      getTotalHeight() {
+        return virtualEnabled
+          ? virtualizer.getTotalHeight()
+          : (container.current?.scrollHeight ?? 0);
+      },
+      scrollToTurn,
+      scrollToFindMatch,
+      setPinnedTurnIds(source, ids) {
+        pinRegistry.setPinnedTurnIds(source, ids);
+      },
+      revealItemInTurn,
+      getResidentPageSnapshot: buildResidentSnapshot,
+    }),
+    [
+      viewId,
+      owner,
+      virtualEnabled,
+      virtualizer,
+      container,
+      scrollToTurn,
+      scrollToFindMatch,
+      pinRegistry,
+      revealItemInTurn,
+      buildResidentSnapshot,
+    ],
+  );
+
+  const internalTranscriptHandleRef = useRef<VirtualTranscriptHandle | null>(null);
+  internalTranscriptHandleRef.current = transcriptHandle;
+
+  useLayoutEffect(() => {
+    internalTranscriptHandleRef.current = transcriptHandle;
+    if (!transcriptHandleRef) return;
+    if (typeof transcriptHandleRef === "function") {
+      transcriptHandleRef(transcriptHandle);
+      return () => transcriptHandleRef(null);
+    }
+    transcriptHandleRef.current = transcriptHandle;
+    return () => {
+      if (transcriptHandleRef.current === transcriptHandle) {
+        transcriptHandleRef.current = null;
+      }
+    };
+  }, [transcriptHandleRef, transcriptHandle]);
+
   const live = useLiveFunctions({
     loadOlder,
     reloadGap,
@@ -465,8 +1161,7 @@ export function Messages({
     item.type === "historyPageGap" &&
     (item.id === failedPageId || item.newestPageId === failedPageId);
   const matchedGap =
-    failedPageId &&
-    dataItems(thread.turns).some((turn) => dataItems(turn.items).some(matchesFailedGap));
+    failedPageId && turns.some((turn) => dataItems(turn.items).some(matchesFailedGap));
   const retryHistory = history.failure && !history.failure.itemId && (
     <>
       <p role="alert">{history.failure.message /* raw-error-ok: 已是词条 */}</p>
@@ -495,6 +1190,9 @@ export function Messages({
     decisionShown,
     ordinary,
     owner,
+    viewId,
+    pinRegistry: virtualEnabled ? pinRegistry : undefined,
+    disclosureRevealStore,
     canFork,
     forking,
     setForking,
@@ -517,264 +1215,299 @@ export function Messages({
       live.rememberReading?.();
     },
   };
-  return (
-    <div className={embedded ? "messages-embedded" : "messages-shell"}>
-      <ConversationDiagramDialog
-        diagram={diagram?.owner === owner ? diagram : null}
-        dark={dark}
-        container={container}
-        onClose={() => setDiagram(null)}
-      />
-      {!embedded && showTurnNavigation && (
-        <TurnNavigation
-          key={owner}
-          turns={thread.turns ?? []}
-          container={container}
-          onNavigate={(request) => {
-            if (request) {
-              position.beginSmoothNavigation(request);
-            } else {
-              readHere();
-              releaseResponseSpace();
-            }
-          }}
-        />
-      )}
-      <div
-        role="presentation"
-        className={embedded ? "messages-embedded-content" : "messages"}
-        ref={container}
-        tabIndex={embedded ? undefined : 0}
-        {...inputHandlers}
-        onMouseUp={captureSideSelection}
-        onKeyUp={(event) => {
-          if (event.key !== "Escape" && event.key !== "Tab" && event.key !== "Enter")
-            captureSideSelection();
-        }}
-        onClickCapture={(event) => {
-          const control =
-            event.target instanceof Element
-              ? event.target.closest<HTMLElement>("button[aria-expanded], summary")
-              : null;
-          if (
-            control &&
-            event.currentTarget.contains(control) &&
-            control.closest(".turn-progress, .turn-execution")
-          ) {
-            const turnId = control.closest<HTMLElement>("section[data-turn-id]")?.dataset.turnId;
-            if (turnId && container.current) heightBridge.remeasureTurn(container.current, turnId);
-            readHere(control);
+
+  const anchorTurnIndex = useMemo(
+    () =>
+      restoreAnchorTurnId ? turns.findIndex((item: Data) => item.id === restoreAnchorTurnId) : -1,
+    [restoreAnchorTurnId, turns],
+  );
+  const firstLocalTurnId = Array.isArray(localThread.turns) ? localThread.turns[0]?.id : undefined;
+  const modelChanges = useMemo(
+    () => dataItems(thread.desktop?.modelChanges),
+    [thread.desktop?.modelChanges],
+  );
+  const hasModelChangeAfter = useCallback(
+    (turnId: string) => modelChanges.some((change) => (change.afterTurnId ?? undefined) === turnId),
+    [modelChanges],
+  );
+
+  const renderTurnAtIndex = (turnIndex: number) => {
+    const turn = turns[turnIndex];
+    if (!turn) return null;
+    const isInherited = inheritedIds.has(turn.id);
+    const forkPreTurnCompaction =
+      isInherited &&
+      turnIndex === inherited.turns.length - 1 &&
+      hasForkPreTurnCompaction(localThread);
+    const nextTurn = turns[turnIndex + 1];
+    const tailNoticesAbsorbed =
+      !!nextTurn &&
+      turn.id !== continuableTurnId &&
+      !hasModelChangeAfter(turn.id) &&
+      turnStartsWithContinuationNotice(nextTurn) &&
+      absorbableTurnTailNotices(turn, t, forkPreTurnCompaction).length > 0;
+    const prevTurn = turnIndex > 0 ? turns[turnIndex - 1] : undefined;
+    const prevInherited = prevTurn ? inheritedIds.has(prevTurn.id) : false;
+    const prevForkPreTurnCompaction =
+      prevInherited &&
+      turnIndex - 1 === inherited.turns.length - 1 &&
+      hasForkPreTurnCompaction(localThread);
+    const leadingExternalNotices =
+      prevTurn &&
+      prevTurn.id !== continuableTurnId &&
+      !hasModelChangeAfter(prevTurn.id) &&
+      turnStartsWithContinuationNotice(turn)
+        ? absorbableTurnTailNotices(prevTurn, t, prevForkPreTurnCompaction)
+        : undefined;
+    const leadingNoticesKey = leadingExternalNotices?.length
+      ? leadingExternalNotices.map((entry) => `${entry.id}:${entry.label}`).join("|")
+      : "";
+    const turnStartIncomplete =
+      !isInherited &&
+      localThread.displayHistory?.complete === false &&
+      turn.id === firstLocalTurnId;
+    const earlierIssue = earlierIssues[turnIndex];
+    const currentIssue = prefixIssue[turnIndex];
+    const inspectTurn = earlierIssue || (turn.status === "inProgress" ? "" : currentIssue);
+    // 虚拟化路径下禁用 content-visibility:auto，避免与卸载窗口叠加；embedded 保持原未虚拟化路径。
+    const forceEager = virtualEnabled || incomingEagerIds.has(turn.id);
+    const eagerVisibility =
+      forceEager ||
+      turnIndex >= turns.length - TAIL_EAGER_TURNS ||
+      (anchorTurnIndex >= 0 && Math.abs(turnIndex - anchorTurnIndex) <= ANCHOR_EAGER_RADIUS);
+    const turnSignature = currentSignatures.get(turn.id) ?? "";
+    const measuredHeight = eagerVisibility
+      ? undefined
+      : sharedTurnHeightCache.getHeight(owner, activeWidthBucket, turn.id, turnSignature)?.height;
+    return (
+      <TurnTranscriptProvider key={JSON.stringify([owner, turn.id])} value={{ turnId: turn.id }}>
+        <MemoTurn
+          turn={turn}
+          stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message, tailNoticesAbsorbed, leadingNoticesKey])}`} // raw-error-ok: 渲染缓存键
+          render={() =>
+            renderTranscriptTurn(turnContext, {
+              turn,
+              inspectTurn,
+              isInherited,
+              forkPreTurnCompaction,
+              turnStartIncomplete,
+              turnIndex,
+              totalTurns: turns.length,
+              anchorTurnIndex,
+              forceEager,
+              measuredHeight,
+              leadingExternalNotices: leadingExternalNotices?.length
+                ? leadingExternalNotices
+                : undefined,
+              tailNoticesAbsorbed,
+            })
           }
-        }}
-      >
-        <div className={embedded ? "message-column message-embedded-column" : "message-column"}>
-          {localThread.displayHistory?.complete !== false &&
-            !(localThread.turns ?? []).some((turn: Data) =>
-              (turn.items ?? []).some((item: Data) => item.type === "userMessage"),
-            ) && (
-              <WorktreeStatus events={localThread.worktreeEvents} current={localThread.worktree} />
-            )}
-          {beforeTurns}
-          <ModelChanges changes={thread.desktop?.modelChanges} />
-          <DelayedVisible key={`inherited:${owner}`} active={inherited.loading}>
-            <p role="status">{t("chat.history.loadingInherited")}</p>
-          </DelayedVisible>
-          {inherited.error && (
-            <FeedbackNotice
-              tone="error"
-              message={t("chat.history.inheritedFailed")}
-              detail={inherited.error}
-              actions={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={inherited.loading}
-                  onClick={() => inherited.retry()}
-                >
-                  {t("recovery.retryView")}
-                </Button>
-              }
+        />
+      </TurnTranscriptProvider>
+    );
+  };
+
+  const gapHeightByAfterIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const gap of virtualMounted.spacers.internalGaps) {
+      map.set(gap.afterIndex, gap.heightPx);
+    }
+    return map;
+  }, [virtualMounted.spacers.internalGaps]);
+
+  const setOriginRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      virtualizer.setSpacerElements({ origin: node });
+    },
+    [virtualizer],
+  );
+  const setTopSpacerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      virtualizer.setSpacerElements({ top: node });
+    },
+    [virtualizer],
+  );
+  const setBottomSpacerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      virtualizer.setSpacerElements({ bottom: node });
+    },
+    [virtualizer],
+  );
+
+  return (
+    <TurnTranscriptProvider value={transcriptScope}>
+      <PinTurnProvider registry={virtualEnabled ? pinRegistry : null}>
+        <div className={embedded ? "messages-embedded" : "messages-shell"}>
+          <ConversationDiagramDialog
+            diagram={diagram?.owner === owner ? diagram : null}
+            dark={dark}
+            container={container}
+            onClose={() => setDiagram(null)}
+          />
+          {!embedded && showTurnNavigation && (
+            <TurnNavigation
+              key={owner}
+              turns={turns}
+              container={container}
+              transcriptHandleRef={internalTranscriptHandleRef}
+              onNavigate={(request) => {
+                if (request) {
+                  position.beginSmoothNavigation(request);
+                } else {
+                  readHere();
+                  releaseResponseSpace();
+                }
+              }}
             />
           )}
-          {localThread.displayHistory?.supported && (
-            <div ref={olderSentinel} className="message-history-controls" aria-live="polite">
-              <DelayedVisible
-                key={`latest:${owner}`}
-                active={!!localThread.displayHistory.loadingLatest}
-              >
-                <span role="status">{t("chat.history.loadingLatest")}</span>
+          <div
+            role="presentation"
+            className={embedded ? "messages-embedded-content" : "messages"}
+            ref={container}
+            tabIndex={embedded ? undefined : 0}
+            {...inputHandlers}
+            onMouseUp={captureSideSelection}
+            onKeyUp={(event) => {
+              if (event.key !== "Escape" && event.key !== "Tab" && event.key !== "Enter")
+                captureSideSelection();
+            }}
+            onClickCapture={(event) => {
+              const control =
+                event.target instanceof Element
+                  ? event.target.closest<HTMLElement>("button[aria-expanded], summary")
+                  : null;
+              if (
+                control &&
+                event.currentTarget.contains(control) &&
+                control.closest(".turn-progress, .turn-execution")
+              ) {
+                const turnId =
+                  control.closest<HTMLElement>("section[data-turn-id]")?.dataset.turnId;
+                if (turnId && container.current)
+                  heightBridge.remeasureTurn(container.current, turnId);
+                readHere(control);
+              }
+            }}
+          >
+            <div className={embedded ? "message-column message-embedded-column" : "message-column"}>
+              {localThread.displayHistory?.complete !== false &&
+                !(localThread.turns ?? []).some((turn: Data) =>
+                  (turn.items ?? []).some((item: Data) => item.type === "userMessage"),
+                ) && (
+                  <WorktreeStatus
+                    events={localThread.worktreeEvents}
+                    current={localThread.worktree}
+                  />
+                )}
+              {beforeTurns}
+              <ModelChanges changes={thread.desktop?.modelChanges} />
+              <DelayedVisible key={`inherited:${owner}`} active={inherited.loading}>
+                <p role="status">{t("chat.history.loadingInherited")}</p>
               </DelayedVisible>
-            </div>
-          )}
-          {!matchedGap && retryHistory && <div>{retryHistory}</div>}
-          {thread.desktop?.archived && (
-            <p role="status" className="notice">
-              {t("chat.archived.readonlyNotice")}
-            </p>
-          )}
-          {(() => {
-            const anchorTurnId = restoreAnchorTurnId;
-            const anchorTurnIndex = anchorTurnId
-              ? turns.findIndex((item: Data) => item.id === anchorTurnId)
-              : -1;
-            const modelChanges = dataItems(thread.desktop?.modelChanges);
-            const hasModelChangeAfter = (turnId: string) =>
-              modelChanges.some((change) => (change.afterTurnId ?? undefined) === turnId);
-            return turns.map((turn: Data, turnIndex: number) => {
-              const isInherited = inheritedIds.has(turn.id);
-              const forkPreTurnCompaction =
-                isInherited &&
-                turnIndex === inherited.turns.length - 1 &&
-                hasForkPreTurnCompaction(localThread);
-              const nextTurn = turns[turnIndex + 1];
-              const tailNoticesAbsorbed =
-                !!nextTurn &&
-                turn.id !== continuableTurnId &&
-                !hasModelChangeAfter(turn.id) &&
-                turnStartsWithContinuationNotice(nextTurn) &&
-                absorbableTurnTailNotices(turn, t, forkPreTurnCompaction).length > 0;
-              const prevTurn = turnIndex > 0 ? turns[turnIndex - 1] : undefined;
-              const prevInherited = prevTurn ? inheritedIds.has(prevTurn.id) : false;
-              const prevForkPreTurnCompaction =
-                prevInherited &&
-                turnIndex - 1 === inherited.turns.length - 1 &&
-                hasForkPreTurnCompaction(localThread);
-              const leadingExternalNotices =
-                prevTurn &&
-                prevTurn.id !== continuableTurnId &&
-                !hasModelChangeAfter(prevTurn.id) &&
-                turnStartsWithContinuationNotice(turn)
-                  ? absorbableTurnTailNotices(prevTurn, t, prevForkPreTurnCompaction)
-                  : undefined;
-              const leadingNoticesKey = leadingExternalNotices?.length
-                ? leadingExternalNotices.map((entry) => `${entry.id}:${entry.label}`).join("|")
-                : "";
-              const firstLocalTurnId = Array.isArray(localThread.turns)
-                ? localThread.turns[0]?.id
-                : undefined;
-              const turnStartIncomplete =
-                !isInherited &&
-                localThread.displayHistory?.complete === false &&
-                turn.id === firstLocalTurnId;
-              const earlierIssue = earlierIssues[turnIndex];
-              const currentIssue = prefixIssue[turnIndex];
-              const inspectTurn =
-                earlierIssue || (turn.status === "inProgress" ? "" : currentIssue);
-              const forceEager = incomingEagerIds.has(turn.id);
-              const eagerVisibility =
-                forceEager ||
-                turnIndex >= turns.length - TAIL_EAGER_TURNS ||
-                (anchorTurnIndex >= 0 &&
-                  Math.abs(turnIndex - anchorTurnIndex) <= ANCHOR_EAGER_RADIUS);
-              const turnSignature = currentSignatures.get(turn.id) ?? "";
-              const measuredHeight = eagerVisibility
-                ? undefined
-                : sharedTurnHeightCache.getHeight(owner, activeWidthBucket, turn.id, turnSignature)
-                    ?.height;
-              return (
-                <MemoTurn
-                  key={JSON.stringify([owner, turn.id])}
-                  turn={turn}
-                  stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message, tailNoticesAbsorbed, leadingNoticesKey])}`} // raw-error-ok: 渲染缓存键
-                  render={() =>
-                    renderTranscriptTurn(turnContext, {
-                      turn,
-                      inspectTurn,
-                      isInherited,
-                      forkPreTurnCompaction,
-                      turnStartIncomplete,
-                      turnIndex,
-                      totalTurns: turns.length,
-                      anchorTurnIndex,
-                      forceEager,
-                      measuredHeight,
-                      leadingExternalNotices: leadingExternalNotices?.length
-                        ? leadingExternalNotices
-                        : undefined,
-                      tailNoticesAbsorbed,
-                    })
+              {inherited.error && (
+                <FeedbackNotice
+                  tone="error"
+                  message={t("chat.history.inheritedFailed")}
+                  detail={inherited.error}
+                  actions={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={inherited.loading}
+                      onClick={() => inherited.retry()}
+                    >
+                      {t("recovery.retryView")}
+                    </Button>
                   }
                 />
-              );
-            });
-          })()}
-          {outgoingVisible && (
-            <PendingMessageView
-              message={outgoing}
-              fileReferenceRoot={localThread.worktree?.directory ?? project.root}
-              theme={dark ? "dark" : "light"}
-            />
-          )}
-          {afterTurns}
-        </div>
-        {!embedded && (
-          <div ref={responseSpace} className="message-response-space" aria-hidden="true" />
-        )}
-      </div>
-      {selectedSideText?.owner === selectionOwner && (onAddSelection || onSideSelection) && (
-        <Popover
-          open
-          onOpenChange={(open) => {
-            if (!open) setSelectedSideText(null);
-          }}
-        >
-          <PopoverContent
-            anchor={{ getBoundingClientRect: () => selectedSideText.rect }}
-            side="top"
-            variant="compact"
-            initialFocus={false}
-            finalFocus={false}
-            data-testid="transcript-selection-actions"
-            aria-label={t("chat.selection.actions")}
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            {onAddSelection && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  const chosen = selectionSnapshot.current;
-                  if (!chosen || !selectionIsCurrent(chosen)) return;
-                  onAddSelection(referenceFor(chosen));
-                  setSelectedSideText(null);
-                }}
-              >
-                {t("chat.selection.addToChat")}
-              </Button>
+              )}
+              {localThread.displayHistory?.supported && (
+                <div ref={olderSentinel} className="message-history-controls" aria-live="polite">
+                  <DelayedVisible
+                    key={`latest:${owner}`}
+                    active={!!localThread.displayHistory.loadingLatest}
+                  >
+                    <span role="status">{t("chat.history.loadingLatest")}</span>
+                  </DelayedVisible>
+                </div>
+              )}
+              {!matchedGap && retryHistory && <div>{retryHistory}</div>}
+              {thread.desktop?.archived && (
+                <p role="status" className="notice">
+                  {t("chat.archived.readonlyNotice")}
+                </p>
+              )}
+              {virtualEnabled ? (
+                <>
+                  <div ref={setOriginRef} data-virtual-origin="" aria-hidden="true" />
+                  <div
+                    ref={setTopSpacerRef}
+                    data-virtual-spacer="top"
+                    aria-hidden="true"
+                    style={{ height: `${virtualMounted.spacers.renderedTopSpacerPx}px` }}
+                  />
+                  {virtualMounted.items.map((virtualItem, mountedPos) => {
+                    const turnAtItem = turns[virtualItem.index];
+                    if (!turnAtItem) return null;
+                    const nextItem = virtualMounted.items[mountedPos + 1];
+                    const gapHeight =
+                      nextItem && nextItem.index > virtualItem.index + 1
+                        ? (gapHeightByAfterIndex.get(virtualItem.index) ?? 0)
+                        : undefined;
+                    return (
+                      <Fragment key={JSON.stringify([owner, turnAtItem.id])}>
+                        {renderTurnAtIndex(virtualItem.index)}
+                        {gapHeight !== undefined && (
+                          <div
+                            ref={(node) => virtualizer.setGapElement(virtualItem.index, node)}
+                            data-virtual-spacer="gap"
+                            data-gap-after-index={virtualItem.index}
+                            aria-hidden="true"
+                            style={{ height: `${gapHeight}px` }}
+                          />
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                  <div
+                    ref={setBottomSpacerRef}
+                    data-virtual-spacer="bottom"
+                    aria-hidden="true"
+                    style={{ height: `${virtualMounted.spacers.layoutBottomSpacerPx}px` }}
+                  />
+                </>
+              ) : (
+                turns.map((_turn: Data, turnIndex: number) => renderTurnAtIndex(turnIndex))
+              )}
+              {outgoingVisible && (
+                <PendingMessageView
+                  message={outgoing}
+                  fileReferenceRoot={localThread.worktree?.directory ?? project.root}
+                  theme={dark ? "dark" : "light"}
+                />
+              )}
+              {afterTurns}
+            </div>
+            {!embedded && (
+              <div ref={responseSpace} className="message-response-space" aria-hidden="true" />
             )}
-            {onSideSelection && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={t("chat.selection.askInSideChat")}
-                onClick={() => void askAboutSelection()}
-              >
-                {t("chat.selection.ask")}
-              </Button>
-            )}
-          </PopoverContent>
-        </Popover>
-      )}
-      {!embedded && (
-        <>
-          {/* 时间线在下方仍有内容时于 Composer 上沿渐隐，滚到底后消失以避免遮挡末尾实时状态行（CONV-PROCESS-01）。 */}
-          <div
-            aria-hidden="true"
-            className={
-              overflowBelow
-                ? "pointer-events-none absolute inset-x-0 bottom-0 z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background transition-opacity duration-(--motion-fast)"
-                : "pointer-events-none absolute inset-x-0 bottom-0 z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background opacity-0 transition-opacity duration-(--motion-fast)"
-            }
-          />
-          {/* 回看历史时显示“滚动到底部”入口。 */}
-          <div className="timeline-float pointer-events-none absolute bottom-3 left-1/2 z-3 flex -translate-x-1/2 items-center gap-(--spacing-inline) *:pointer-events-auto">
-            {readingHistory && <TimelineBottomButton onClick={returnToBottom} />}
           </div>
-        </>
-      )}
-    </div>
+          <TranscriptSelectionPopover
+            store={selectionStore}
+            selectionOwner={selectionOwner}
+            selectionSnapshot={selectionSnapshot}
+            selectionIsCurrent={selectionIsCurrent}
+            referenceFor={referenceFor}
+            askAboutSelection={askAboutSelection}
+            onAddSelection={onAddSelection}
+            onSideSelection={onSideSelection}
+            setSelectedSideText={setSelectedSideText}
+            labels={selectionLabels}
+          />
+          {!embedded && <TimelineChrome store={chromeStore} onReturnToBottom={returnToBottom} />}
+        </div>
+      </PinTurnProvider>
+    </TurnTranscriptProvider>
   );
 }

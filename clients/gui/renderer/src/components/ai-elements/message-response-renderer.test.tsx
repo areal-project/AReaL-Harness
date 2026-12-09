@@ -2,6 +2,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { MessageResponse } from "./message-response-renderer.js";
+import { MessageCodeBlock } from "./message-code-block.js";
+import { TurnTranscriptProvider } from "../../messages/turnTranscriptContext.js";
+import { TurnUiStateStore } from "../../messages/turnUiStateStore.js";
+import { TurnTimelineNoticeItem } from "../../ConversationTimeline.js";
+import { SentUserMessage } from "../../SentUserMessage.js";
+import type { Action } from "../../services.js";
 
 vi.mock("katex/contrib/copy-tex", () => ({}));
 vi.mock("../../i18n/IntlProvider.js", () => ({
@@ -117,5 +123,93 @@ describe("agent reply workspace media", () => {
     const { markup } = reply("查看高清 [PNG](out/a.png) · 下载 [ZIP](out/a.zip)");
     expect(markup).not.toContain("blocked");
     expect(markup).toContain("markdown-file-reference");
+  });
+
+  it("persists MessageCodeBlock wrap/showSource in turnUiStateStore and enables eagerHighlight in virtualized transcripts", () => {
+    vi.stubGlobal("document", {
+      documentElement: { classList: { contains: () => false } },
+    });
+    try {
+      const store = new TurnUiStateStore();
+      const ownerKey = JSON.stringify(["proj-1", "thread-1", false]);
+      const stateKey = `${JSON.stringify(["main", ownerKey, "turn-1", "item-1", 0])}:code:0`;
+      store.setEntry("main", ownerKey, `${stateKey}:wrap`, true);
+      store.setEntry("main", ownerKey, `${stateKey}:showSource`, true);
+
+      const html = renderToStaticMarkup(
+        createElement(
+          TurnTranscriptProvider,
+          { value: { viewId: "main", ownerKey, virtualized: true, uiStateStore: store } },
+          createElement(MessageCodeBlock, {
+            code: "graph TD; A-->B;",
+            language: "mermaid",
+            streaming: false,
+            fontSizePx: 13,
+            readerScope: "scope-1",
+            stateKey,
+            onExpandDiagram: vi.fn(),
+          }),
+        ),
+      );
+      expect(html).toContain('aria-label="content.diagramSource" aria-pressed="true"');
+      expect(html).toContain('aria-label="禁用自动换行" aria-pressed="true"');
+      expect(html).toContain('class="conversation-code-preview" hidden=""');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("persists TurnTimelineNoticeItem detailOpen and SentUserMessage CollapsibleText expanded across remount and reveal", () => {
+    const store = new TurnUiStateStore();
+    const ownerKey = JSON.stringify(["proj-1", "thread-1", false]);
+    const revealStore = store.getDisclosureRevealStore("main", ownerKey);
+
+    store.setEntry("main", ownerKey, "timeline-notice:retry-1:detailOpen", true);
+    const noticeHtml = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        { value: { viewId: "main", ownerKey, uiStateStore: store } },
+        createElement(TurnTimelineNoticeItem, {
+          notice: {
+            id: "retry-1",
+            type: "timelineNotice",
+            noticeKind: "retry",
+            retry: {
+              id: "retry-1",
+              attempts: 3,
+              state: "exhausted",
+              error: "upstream timeout detail",
+            },
+          },
+        }),
+      ),
+    );
+    expect(noticeHtml).toContain('aria-expanded="true"');
+    expect(noticeHtml).toContain("turn-retry-detail");
+
+    // SentUserMessage CollapsibleText responds to persisted state and DisclosureRevealStore.
+    revealStore.requestReveal("turn-u1", "user-msg-1");
+    const userHtml = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        { value: { viewId: "main", ownerKey, revealStore, uiStateStore: store } },
+        createElement(SentUserMessage, {
+          item: {
+            id: "user-msg-1",
+            type: "userMessage",
+            content: [{ type: "text", text: "Long prompt body" }],
+          },
+          owner: ownerKey,
+          project: { id: "proj-1", root: "/tmp" },
+          localThread: { id: "thread-1" },
+          action: vi.fn() as unknown as Action,
+          dark: false,
+          editable: false,
+          onExpand: vi.fn(),
+          mediaSource: { turnId: "turn-u1", itemId: "user-msg-1" },
+        }),
+      ),
+    );
+    expect(userHtml).toContain('data-expanded="true"');
   });
 });

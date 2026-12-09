@@ -1,8 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vite-plus/test";
-import { ScheduledTaskRow } from "./ScheduledTasks.js";
+import { ScheduledTaskCards, ScheduledTaskRow } from "./ScheduledTasks.js";
 import { ScheduledTaskConversation } from "./ScheduledTaskConversation.js";
+import { TurnTranscriptProvider } from "./messages/turnTranscriptContext.js";
+import { turnResourceCache } from "./messages/turnResourceCache.js";
 
 const editorImport = vi.hoisted(() => vi.fn());
 vi.mock("./ScheduledTaskEditDialog.js", () => {
@@ -224,4 +226,74 @@ test("ScheduledTaskConversation renders cached staleHistory preview read-only wi
   );
   expect(coldMarkup).not.toContain("operations.schedules.readingSource");
   expect(rendered).toEqual([]);
+});
+
+test("ScheduledTaskCards hydrates cached scheduled task synchronously on remount with 0 redundant reads", () => {
+  turnResourceCache.clear();
+  const task = {
+    id: "task-cached",
+    objective: "Cached nightly check",
+    mode: "scheduled",
+    runs: [],
+    revision: 2,
+    schedule: { kind: "once", at: 2000000000 },
+    nextRunAt: 2000000000,
+  };
+  const savedItem = {
+    id: "item-sched-1",
+    type: "dynamicToolCall",
+    tool: "scheduled_task_create",
+    status: "completed",
+    success: true,
+    contentItems: [
+      {
+        type: "inputText",
+        text: JSON.stringify({
+          task,
+          receipt: { requestId: "req-1", method: "areal/task/create" },
+        }),
+      },
+    ],
+  };
+  turnResourceCache.set(
+    {
+      connectionId: "conn-sched",
+      projectId: "proj-1",
+      sourceThreadId: "owner-sched",
+      resourceKind: "scheduled-task",
+      generation: "gen-1",
+      turnId: "req-1",
+      itemId: "task-cached",
+      identitySig: "req-1",
+    },
+    task,
+  );
+  const action = vi.fn();
+  const markup = renderToStaticMarkup(
+    createElement(
+      TurnTranscriptProvider,
+      {
+        value: {
+          viewId: "main",
+          ownerKey: "owner-sched",
+          connectionId: "conn-sched",
+          generation: "gen-1",
+        },
+      },
+      createElement(ScheduledTaskCards, {
+        items: [savedItem],
+        project: {
+          id: "proj-1",
+          core: { connectionGeneration: "gen-1" },
+          state: { connected: true, tasks: {} },
+          pending: [],
+        },
+        action,
+      }),
+    ),
+  );
+  expect(markup).toContain("Cached nightly check");
+  expect(markup).toContain('data-scheduled-task-toggle="task-cached"');
+  expect(action).not.toHaveBeenCalled();
+  turnResourceCache.clear();
 });

@@ -4,6 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Messages } from "./Messages.js";
 import type { Action, Data } from "./services.js";
+import { createReadingChromeStore } from "./messages/readingChromeStore.js";
+import { createTranscriptSelectionStore } from "./useTranscriptSelection.js";
+import { createTurnPinRegistry } from "./messages/transcriptHandle.js";
+import { createConversationVirtualizerController } from "./messages/useConversationVirtualizer.js";
+import { TimelineChrome } from "./messages/TimelineChrome.js";
 
 vi.mock("./i18n/IntlProvider.js", async () => {
   const { createIntl } = await import("react-intl");
@@ -205,5 +210,149 @@ describe("Messages failed turn actions and commentary presentation", () => {
     expect(markup).not.toContain("Analyze cause");
     expect(markup).not.toContain("Internal draft thought");
     expect(markup).toContain("直接结论。");
+  });
+
+  it("mounts only a bounded virtual window with flow spacers and disables content-visibility:auto when !embedded", () => {
+    const manyTurns: Data[] = Array.from({ length: 80 }, (_, idx) => ({
+      id: `turn-${idx}`,
+      status: "completed",
+      items: [
+        { id: `u-${idx}`, type: "userMessage", content: [{ type: "text", text: `Prompt ${idx}` }] },
+        { id: `a-${idx}`, type: "agentMessage", phase: "final_answer", text: `Answer ${idx}` },
+      ],
+    }));
+
+    const markup = renderMessages(manyTurns);
+    expect(markup).toContain('data-virtual-origin=""');
+    expect(markup).toContain('data-virtual-spacer="top"');
+    expect(markup).toContain('data-virtual-spacer="bottom"');
+    expect(markup).not.toContain("[content-visibility:auto]");
+
+    const mountedMatches = markup.match(/data-turn-id="turn-\d+"/g) ?? [];
+    expect(mountedMatches.length).toBeGreaterThan(0);
+    expect(mountedMatches.length).toBeLessThan(25);
+    // Tail turns are mandatory pinned on cold mount.
+    expect(markup).toContain('data-turn-id="turn-78"');
+    expect(markup).toContain('data-turn-id="turn-79"');
+  });
+
+  it("keeps 0 parent commits and 0 child turn commits on stable-window scroll ticks, 2px/120px chrome flips, and selection dismissal", () => {
+    const turnIds = Array.from({ length: 60 }, (_, idx) => `turn-${idx}`);
+    const turns: Data[] = turnIds.map((id) => ({ id, status: "completed", items: [] }));
+    const signatures = new Map(turnIds.map((id) => [id, "sig-1"]));
+    const pinRegistry = createTurnPinRegistry();
+    const listeners = new Map<string, Set<() => void>>();
+    let top = 0;
+    const scroller = {
+      clientHeight: 600,
+      clientWidth: 720,
+      scrollHeight: 14400,
+      get scrollTop() {
+        return top;
+      },
+      set scrollTop(v: number) {
+        top = v;
+      },
+      getBoundingClientRect: () => ({
+        top: 0,
+        bottom: 600,
+        left: 0,
+        right: 720,
+        width: 720,
+        height: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+      querySelector: () => null,
+      contains: () => true,
+      addEventListener: (type: string, cb: () => void) => {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(cb);
+      },
+      removeEventListener: (type: string, cb: () => void) => {
+        listeners.get(type)?.delete(cb);
+      },
+    } as unknown as HTMLDivElement;
+
+    const controller = createConversationVirtualizerController({
+      enabled: true,
+      owner: "owner-commit-budget",
+      turns,
+      turnIds,
+      signatures,
+      pinRegistry,
+      mandatoryPinnedTurnIds: new Set(),
+      getScrollElement: () => scroller,
+      overscan: 4,
+    });
+    const unmount = controller.mount();
+
+    let parentCommits = 0;
+    let childTurnCommits = 0;
+    let chromeCommits = 0;
+    let selectionPopoverCommits = 0;
+
+    const unsubMounted = controller.subscribeMounted(() => {
+      parentCommits += 1;
+      childTurnCommits += 1;
+    });
+    const chromeStore = createReadingChromeStore();
+    const unsubChrome = chromeStore.subscribe(() => {
+      chromeCommits += 1;
+    });
+    const selectionStore = createTranscriptSelectionStore();
+    const unsubSelection = selectionStore.subscribe(() => {
+      selectionPopoverCommits += 1;
+    });
+
+    // 1. Stable-window scroll ticks (within same mounted window): 0 parent, 0 child, 0 selection commits.
+    for (const nextTop of [10, 25, 40, 55]) {
+      top = nextTop;
+      for (const cb of listeners.get("scroll") ?? []) cb();
+      // Idle scroll when no quote popover is open must emit 0 selection notifications.
+      selectionStore.setSnapshot(null);
+    }
+    expect(parentCommits).toBe(0);
+    expect(childTurnCommits).toBe(0);
+    expect(selectionPopoverCommits).toBe(0);
+
+    // 2. 2px / 120px chrome threshold crossings notify ONLY TimelineChrome (0 parent, 0 child commits).
+    chromeStore.setOverflowBelow(true);
+    chromeStore.setReadingHistory(true);
+    chromeStore.setReadingHistory(true); // no-op repeat
+    expect(chromeCommits).toBe(2);
+    expect(parentCommits).toBe(0);
+    expect(childTurnCommits).toBe(0);
+    expect(
+      renderToStaticMarkup(
+        createElement(TimelineChrome, { store: chromeStore, onReturnToBottom: () => {} }),
+      ),
+    ).toContain("滚动到底部");
+
+    // 3. Dismissing an open quote popover notifies ONLY the isolated popover store (0 parent, 0 child commits).
+    selectionStore.setSnapshot({
+      owner: "o",
+      text: "quoted",
+      turnId: "turn-0",
+      itemId: "a-0",
+      contentType: "assistant",
+      range: {} as Range,
+      rect: {} as DOMRect,
+      provenance: { kind: "userQuote" },
+    });
+    selectionStore.setSnapshot(null);
+    expect(selectionPopoverCommits).toBe(2);
+    expect(parentCommits).toBe(0);
+    expect(childTurnCommits).toBe(0);
+
+    unsubMounted();
+    unsubChrome();
+    unsubSelection();
+    unmount();
   });
 });

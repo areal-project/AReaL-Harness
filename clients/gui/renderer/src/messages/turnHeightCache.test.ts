@@ -83,6 +83,20 @@ describe("TurnHeightCache width-bucketed bounded bridge", () => {
     cache.invalidateMetrics("owner-a");
     expect(cache.getMetricsVersion("owner-a")).toBe(1);
     expect(cache.getHeight("owner-a", 720, "t2", "s")).toBeUndefined();
+
+    // Offscreen stale signature pruning without waiting for unmounted nodes.
+    cache.setHeight("owner-a", 720, "t3", 500, "sig-old");
+    cache.setHeight("owner-a", 720, "t4", 600, "sig-same");
+    const pruned = cache.pruneStaleSignatures(
+      "owner-a",
+      new Map([
+        ["t3", "sig-new"],
+        ["t4", "sig-same"],
+      ]),
+    );
+    expect(Array.from(pruned)).toEqual(["t3"]);
+    expect(cache.getHeight("owner-a", 720, "t3", "sig-old")).toBeUndefined();
+    expect(cache.getHeight("owner-a", 720, "t4", "sig-same")).toEqual({ height: 600, exact: true });
   });
 
   it("quantizes prose content-box widths into 4px buckets", () => {

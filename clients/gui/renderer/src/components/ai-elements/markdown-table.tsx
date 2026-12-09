@@ -3,6 +3,7 @@ import type { ExtraProps } from "streamdown";
 import { MarkdownTable as View, type MarkdownTableProps } from "@areal/ui/compositions";
 import { useZCodeIntl } from "../../i18n/IntlProvider.js";
 import { toast } from "../ui/toast.js";
+import { useTurnTranscriptScope } from "../../messages/turnTranscriptContext.js";
 export {
   buildMarkdownTableText,
   buildCsvTableText,
@@ -29,8 +30,9 @@ export type {
   MarkdownTableHeadProps,
   MarkdownTableCellProps,
 } from "@areal/ui/compositions";
-export function MarkdownTable({ node, ...props }: MarkdownTableProps) {
+export function MarkdownTable({ node, continuityScope, ...props }: MarkdownTableProps) {
   const { intl } = useZCodeIntl();
+  const scope = useTurnTranscriptScope();
   const labels = useMemo(
     () => ({
       copyFailed: (error: string) =>
@@ -50,11 +52,17 @@ export function MarkdownTable({ node, ...props }: MarkdownTableProps) {
   );
   const data = (node as ExtraProps["node"])?.data;
   const source = data && "tableMarkdown" in data ? data.tableMarkdown : undefined;
+  const resolvedContinuityScope =
+    continuityScope ??
+    (scope.ownerKey && scope.turnId
+      ? JSON.stringify([scope.viewId, scope.ownerKey, scope.turnId])
+      : undefined);
   return (
     <View
       labels={labels}
       onNotify={toast}
       sourceMarkdown={typeof source === "string" ? source : undefined}
+      continuityScope={resolvedContinuityScope}
       {...props}
     />
   );

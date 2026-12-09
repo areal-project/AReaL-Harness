@@ -2,7 +2,7 @@ import { observeResize } from "@areal/ui/observe-resize";
 import { errorText } from "./errors/errorCopy.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { Textarea } from "@areal/ui";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ThumbsDown, ThumbsUp, Sparkles, X, Send, Square } from "lucide-react";
 import { Button } from "./components/ui/button.js";
@@ -12,6 +12,48 @@ import { useFeedbackAvailability } from "./user-feedback-status.js";
 import type { Action, Data } from "./services.js";
 import "./user-feedback.css";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import {
+  isStaleTurnResourceError,
+  turnResourceCache,
+  type TurnResourceKey,
+} from "./messages/turnResourceCache.js";
+import { turnUiStateStore, useDraftLease } from "./messages/turnUiStateStore.js";
+import {
+  resolveConnectionId,
+  usePinTurnWhile,
+  useTurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
+
+type UserFeedbackDraftLease = {
+  draft?: Data;
+  rating: "up" | "down";
+  reason: string;
+  analysis: string;
+  followup: string;
+  lastAnswer: string;
+  open: boolean;
+  dirty: boolean;
+};
+
+function readStoredFeedbackId(storageKey: string): string | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(storageKey) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredFeedbackId(storageKey: string, id: string | null): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (id === null) localStorage.removeItem(storageKey);
+    else localStorage.setItem(storageKey, id);
+  } catch {}
+}
+
+const isSubmissionLocked = (value?: Data) => Boolean(value?.submissionUnknown);
+const isConfirmedSubmitted = (value?: Data) =>
+  value?.state === "submitted" && !isSubmissionLocked(value);
 
 export function UserFeedback({
   project,
@@ -29,6 +71,9 @@ export function UserFeedback({
   dark: boolean;
 }) {
   const { t } = useI18n();
+  const scope = useTurnTranscriptScope();
+  const store = scope.uiStateStore ?? turnUiStateStore;
+  const ownerKey = scope.ownerKey ?? JSON.stringify([project.id, thread.id]);
   const connected =
     !!project.state?.connected && project.desktopCapabilities?.currentCommands !== false;
   const availability = useFeedbackAvailability(action, connected);
@@ -36,55 +81,168 @@ export function UserFeedback({
   const anchor = useRef<HTMLSpanElement>(null),
     panel = useRef<HTMLDivElement>(null);
   const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
   const key = `areal-feedback:${JSON.stringify([project.id, thread.id, turn.id, item.id])}`;
-  const [draft, setDraft] = useState<Data>();
-  const [rating, setRating] = useState<"up" | "down">("up");
-  const [reason, setReason] = useState(""),
-    [analysis, setAnalysis] = useState(""),
-    [followup, setFollowup] = useState("");
-  const [open, setOpen] = useState(false),
+  const draftLeaseKey = `user-feedback:${project.id}:${thread.id}:${turn.id}:${item.id}`;
+  const draftLease = useDraftLease<UserFeedbackDraftLease>(
+    scope.viewId,
+    ownerKey,
+    draftLeaseKey,
+    store,
+  );
+  const storedId = readStoredFeedbackId(key);
+  const connectionId = resolveConnectionId(scope.connectionId, {
+    projectId: project.id,
+    connectionGeneration: project.core?.connectionGeneration,
+    fallbackObject: action,
+  });
+  const feedbackReadKey = useMemo<TurnResourceKey | undefined>(
+    () =>
+      storedId
+        ? {
+            connectionId,
+            projectId: project.id,
+            sourceThreadId: thread.id,
+            resourceKind: "user-feedback",
+            generation: String(project.core?.connectionGeneration ?? scope.generation ?? ""),
+            turnId: String(turn.id ?? ""),
+            itemId: String(item.id ?? ""),
+            identitySig: storedId,
+          }
+        : undefined,
+    [
+      storedId,
+      connectionId,
+      project.id,
+      thread.id,
+      project.core?.connectionGeneration,
+      scope.generation,
+      turn.id,
+      item.id,
+    ],
+  );
+  const cachedFeedback = (() => {
+    if (!supported || !feedbackReadKey) return undefined;
+    const entry = turnResourceCache.get<Data>(feedbackReadKey);
+    return entry?.status === "ready" ? entry.value : undefined;
+  })();
+  const initialLease = draftLease.value;
+  const [draft, setDraft] = useState<Data | undefined>(() => initialLease?.draft ?? cachedFeedback);
+  const [rating, setRating] = useState<"up" | "down">(
+    () => initialLease?.rating ?? cachedFeedback?.rating ?? "up",
+  );
+  const [reason, setReason] = useState(() => initialLease?.reason ?? cachedFeedback?.reason ?? ""),
+    [analysis, setAnalysis] = useState(
+      () => initialLease?.analysis ?? cachedFeedback?.analysis ?? "",
+    ),
+    [followup, setFollowup] = useState(() => initialLease?.followup ?? "");
+  const [open, setOpen] = useState(
+      () =>
+        initialLease?.open ??
+        (cachedFeedback ? !cachedFeedback.closed && cachedFeedback.state !== "submitted" : false),
+    ),
     [visible, setVisible] = useState(true),
     [busy, setBusy] = useState(false);
   const [error, setError] = useState(""),
     [position, setPosition] = useState({ left: 16, top: 16, maxHeight: 680 });
-  const lastAnswer = useRef("");
+  const lastAnswer = useRef(initialLease?.lastAnswer ?? cachedFeedback?.analysisItemId ?? "");
   const mounted = useRef(true);
+  const prevOpenRef = useRef(open);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
-  const accept = (value: Data) => {
+  // 门户展开或网络提交期间固定当前轮次，防止虚拟化卸载破坏弹窗定位与焦点返回。
+  usePinTurnWhile(turn.id, "portal", open);
+  usePinTurnWhile(turn.id, "draft", busy);
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (wasOpen && !open && lastTriggerRef.current?.isConnected) {
+      lastTriggerRef.current.focus({ preventScroll: true });
+    }
+  }, [open]);
+
+  const submissionLocked = isSubmissionLocked(draft);
+  const persistLease = (overrides?: Partial<UserFeedbackDraftLease>) => {
+    const nextDraft = overrides && "draft" in overrides ? overrides.draft : draft;
+    if (!nextDraft || isConfirmedSubmitted(nextDraft)) return;
+    const nextRating = overrides?.rating ?? rating;
+    const nextReason = overrides?.reason ?? reason;
+    const nextAnalysis = overrides?.analysis ?? analysis;
+    const nextFollowup = overrides?.followup ?? followup;
+    const nextLastAnswer = overrides?.lastAnswer ?? lastAnswer.current;
+    const nextOpen = overrides?.open ?? open;
+    const nextDirty = overrides?.dirty ?? true;
+    draftLease.setDraft({
+      draft: nextDraft,
+      rating: nextRating,
+      reason: nextReason,
+      analysis: nextAnalysis,
+      followup: nextFollowup,
+      lastAnswer: nextLastAnswer,
+      open: nextOpen,
+      dirty: nextDirty,
+    });
+  };
+  const accept = (value: Data, nextOpen?: boolean) => {
     lastAnswer.current = value.analysisItemId ?? "";
     setDraft(value);
     setRating(value.rating);
     setReason(value.reason ?? "");
     setAnalysis(value.analysis ?? "");
+    if (isConfirmedSubmitted(value)) {
+      draftLease.releaseDraft();
+    } else if (value && !value.closed) {
+      draftLease.setDraft({
+        draft: value,
+        rating: value.rating,
+        reason: value.reason ?? "",
+        analysis: value.analysis ?? "",
+        followup,
+        lastAnswer: value.analysisItemId ?? "",
+        open: nextOpen ?? open,
+        dirty: false,
+      });
+    }
   };
   useEffect(() => {
-    if (!supported) return;
-    const id = localStorage.getItem(key);
-    if (!id) return;
+    if (!supported || !storedId || !feedbackReadKey) return;
+    if (draftLease.value?.dirty && draftLease.value.draft?.id === storedId) {
+      return;
+    }
+    const cached = turnResourceCache.get<Data>(feedbackReadKey);
+    if (cached?.status === "ready") {
+      accept(cached.value, !cached.value.closed && cached.value.state !== "submitted");
+      setOpen(!cached.value.closed && cached.value.state !== "submitted");
+      return;
+    }
     let live = true;
-    void action("feedback", {
-      operation: "read",
-      projectId: project.id,
-      threadId: thread.id,
-      id,
-    })
+    void turnResourceCache
+      .fetch<Data>(feedbackReadKey, () =>
+        action("feedback", {
+          operation: "read",
+          projectId: project.id,
+          threadId: thread.id,
+          id: storedId,
+        }),
+      )
       .then((value) => {
         if (!live) return;
-        accept(value);
-        setOpen(!value.closed && value.state !== "submitted");
+        const shouldOpen = !value.closed && value.state !== "submitted";
+        accept(value, shouldOpen);
+        setOpen(shouldOpen);
       })
-      .catch(() => {
+      .catch((cause) => {
+        if (isStaleTurnResourceError(cause)) return;
         /* 未连接时保留草稿身份，恢复后可重新打开。 */
       });
     return () => {
       live = false;
     };
-  }, [key, action, project.id, thread.id, supported]);
+  }, [key, storedId, feedbackReadKey, action, project.id, thread.id, supported]);
   const side = draft?.sideThreadId ? project.state?.threads?.[draft.sideThreadId] : undefined;
   const active = side?.turns?.find((value: Data) => value.status === "inProgress");
   const answers = (side?.turns ?? []).flatMap((value: Data) =>
@@ -97,11 +255,11 @@ export function UserFeedback({
     if (!active && latest?.text && latest.id !== lastAnswer.current) {
       lastAnswer.current = latest.id;
       setAnalysis(latest.text);
+      persistLease({ analysis: latest.text, lastAnswer: latest.id });
     }
   }, [latest?.id, latest?.text, active]);
   useEffect(() => {
-    if (!supported || !draft || draft.state === "submitted" || busy || draft.submissionUnknown)
-      return;
+    if (!supported || !draft || draft.state === "submitted" || busy || submissionLocked) return;
     const timer = setTimeout(() => {
       void action("feedback", {
         operation: "draft",
@@ -178,10 +336,12 @@ export function UserFeedback({
       window.removeEventListener("resize", place);
     };
   }, [open]);
-  const choose = async (value: "up" | "down") => {
+  const choose = async (value: "up" | "down", trigger?: HTMLButtonElement | null) => {
+    if (trigger) lastTriggerRef.current = trigger;
     if (!supported || busy) return;
-    if (draft?.submissionUnknown) {
+    if (submissionLocked) {
       setOpen(true);
+      persistLease({ open: true });
       return;
     }
     setBusy(true);
@@ -190,6 +350,7 @@ export function UserFeedback({
       if (draft && draft.state !== "submitted" && !draft.closed) {
         setRating(value);
         setOpen(true);
+        persistLease({ rating: value, open: true });
         return;
       }
       const valueDraft = await action("feedback", {
@@ -200,9 +361,22 @@ export function UserFeedback({
         itemId: item.id,
         rating: value,
       });
-      localStorage.setItem(key, valueDraft.id);
+      writeStoredFeedbackId(key, valueDraft.id);
+      turnResourceCache.set(
+        {
+          connectionId,
+          projectId: project.id,
+          sourceThreadId: thread.id,
+          resourceKind: "user-feedback",
+          generation: String(project.core?.connectionGeneration ?? scope.generation ?? ""),
+          turnId: String(turn.id ?? ""),
+          itemId: String(item.id ?? ""),
+          identitySig: String(valueDraft.id),
+        },
+        valueDraft,
+      );
       if (mounted.current) {
-        accept(valueDraft);
+        accept(valueDraft, true);
         setOpen(true);
       }
     } catch (cause) {
@@ -227,17 +401,30 @@ export function UserFeedback({
         analysisItemId: lastAnswer.current,
         ...(operation === "refine" && draft.sideThreadId ? { text: followup } : {}),
       });
+      if (feedbackReadKey) {
+        turnResourceCache.set(feedbackReadKey, value);
+      }
       if (mounted.current) {
-        if (operation === "submit") accept(value);
-        else setDraft(value);
+        if (operation === "submit") {
+          accept(value, false);
+          draftLease.releaseDraft();
+          setOpen(false);
+        } else {
+          setDraft(value);
+          persistLease({ draft: value, followup: "" });
+        }
         setFollowup("");
-        if (operation === "submit") setOpen(false);
+      } else if (operation === "submit" && value.state === "submitted") {
+        draftLease.releaseDraft();
       }
     } catch (cause) {
       if (mounted.current) {
         setError((cause as Error).message);
-        if ((cause as Data).submissionUnknown)
-          setDraft((current: Data) => ({ ...current, submissionUnknown: true }));
+        if ((cause as Data).submissionUnknown) {
+          const unknownDraft = { ...draft, submissionUnknown: true };
+          setDraft(unknownDraft);
+          persistLease({ draft: unknownDraft, dirty: true });
+        }
       }
       if (operation === "refine") {
         try {
@@ -247,7 +434,11 @@ export function UserFeedback({
             threadId: thread.id,
             id: draft.id,
           });
-          if (mounted.current) setDraft(value);
+          if (feedbackReadKey) turnResourceCache.set(feedbackReadKey, value);
+          if (mounted.current) {
+            setDraft(value);
+            persistLease({ draft: value });
+          }
         } catch {
           /* 保留原始失败，不重复发送润色首问。 */
         }
@@ -265,9 +456,13 @@ export function UserFeedback({
         threadId: thread.id,
         id: draft.id,
       }).catch((cause: Error) => setError(errorText(t, cause)));
-    if (supported && !draft?.submissionUnknown) {
-      localStorage.removeItem(key);
+    if (supported && !submissionLocked) {
+      writeStoredFeedbackId(key, null);
+      if (feedbackReadKey) turnResourceCache.delete(feedbackReadKey);
+      draftLease.releaseDraft();
       setDraft(undefined);
+    } else if (submissionLocked) {
+      persistLease({ open: false, dirty: true });
     }
   };
   if (
@@ -289,7 +484,7 @@ export function UserFeedback({
             aria-label={value === "up" ? "点赞" : "点踩"}
             aria-pressed={!!draft && rating === value}
             disabled={busy}
-            onClick={() => void choose(value)}
+            onClick={(event) => void choose(value, event.currentTarget)}
           >
             {value === "up" ? <ThumbsUp size={14} /> : <ThumbsDown size={14} />}
           </Button>
@@ -341,10 +536,14 @@ export function UserFeedback({
                   ref={reasonInput}
                   rows={3}
                   value={reason}
-                  disabled={!!draft?.submissionUnknown || busy}
+                  disabled={submissionLocked || busy}
                   maxLength={10000}
                   placeholder={rating === "up" ? "哪些地方对你有帮助？" : "哪里不符合你的预期？"}
-                  onChange={(event) => setReason(event.target.value)}
+                  onChange={(event) => {
+                    const nextReason = event.target.value;
+                    setReason(nextReason);
+                    persistLease({ reason: nextReason, dirty: true });
+                  }}
                 />
               </label>
               {!draft?.sideThreadId && (
@@ -354,7 +553,7 @@ export function UserFeedback({
                   disabled={
                     !reason.trim() ||
                     busy ||
-                    !!draft?.submissionUnknown ||
+                    submissionLocked ||
                     project.core?.features?.sidePreview !== true
                   }
                   onClick={() => void command("refine")}
@@ -440,15 +639,19 @@ export function UserFeedback({
                       rows={2}
                       value={followup}
                       maxLength={4096}
-                      disabled={active || busy || !!draft?.submissionUnknown}
+                      disabled={active || busy || submissionLocked}
                       placeholder="例如：强调重复尝试的问题，语气再客观一些"
-                      onChange={(event) => setFollowup(event.target.value)}
+                      onChange={(event) => {
+                        const nextFollowup = event.target.value;
+                        setFollowup(nextFollowup);
+                        persistLease({ followup: nextFollowup, dirty: true });
+                      }}
                     />
                   </label>
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={!followup.trim() || active || busy || !!draft?.submissionUnknown}
+                    disabled={!followup.trim() || active || busy || submissionLocked}
                     onClick={() => void command("refine")}
                   >
                     <Send size={13} />
@@ -467,7 +670,11 @@ export function UserFeedback({
                     disabled={active || busy || !!draft?.submissionUnknown}
                     placeholder="润色完成后会出现在这里，你可以直接修改。"
                     maxLength={20000}
-                    onChange={(event) => setAnalysis(event.target.value)}
+                    onChange={(event) => {
+                      const nextAnalysis = event.target.value;
+                      setAnalysis(nextAnalysis);
+                      persistLease({ analysis: nextAnalysis, dirty: true });
+                    }}
                   />
                 </label>
               )}
@@ -484,7 +691,7 @@ export function UserFeedback({
                 disabled={busy || active || !!draft?.refinementUnknown}
                 onClick={() => void command("submit")}
               >
-                {busy ? "处理中…" : draft?.submissionUnknown ? "重试原评价" : "提交评价"}
+                {busy ? "处理中…" : submissionLocked ? "重试原评价" : "提交评价"}
               </Button>
             </footer>
           </div>,

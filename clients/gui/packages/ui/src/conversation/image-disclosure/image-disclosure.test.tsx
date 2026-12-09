@@ -27,4 +27,16 @@ describe("ImageDisclosure contract (R-IMAGEDISCLOSURE-002, R-IMAGEDISCLOSURE-003
     expect(unavailableHtml).toContain('role="status"');
     expect(unavailableHtml).toContain("图片已不可用，原引用保留。");
   });
+
+  it("supports optional controlled open state", () => {
+    const openHtml = renderToStaticMarkup(
+      <ImageDisclosure label="已查看图片 · mock.png" state="available" open>
+        <img
+          src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+          alt="mock"
+        />
+      </ImageDisclosure>,
+    );
+    expect(openHtml).toContain('aria-expanded="true"');
+  });
 });

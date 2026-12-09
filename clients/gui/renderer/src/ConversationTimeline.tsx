@@ -13,6 +13,8 @@ import { presentError } from "./errors/errorCopy.js";
 import { useI18n, type Translate } from "./i18n/IntlProvider.js";
 import type { Data } from "./services.js";
 import type { TurnTimelineNotice } from "./conversationEvents.js";
+import { turnUiStateStore, usePersistedTurnState } from "./messages/turnUiStateStore.js";
+import { useTurnTranscriptScope } from "./messages/turnTranscriptContext.js";
 
 export type SystemNoticeEntry = {
   id: string;
@@ -212,7 +214,16 @@ export function TurnTimelineNoticeItem({
   inline?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const [detailOpen, setDetailOpen] = useState(false);
+  const scope = useTurnTranscriptScope();
+  const store = scope.uiStateStore ?? turnUiStateStore;
+  const ownerKey = scope.ownerKey ?? "timeline-notice";
+  const [detailOpen, setDetailOpen] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    `timeline-notice:${notice.id}:detailOpen`,
+    false,
+    store,
+  );
   const detailId = useId();
   if (notice.noticeKind === "compaction") {
     const { activity } = notice;

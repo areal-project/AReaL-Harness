@@ -6,6 +6,8 @@ import { Maximize2 } from "lucide-react";
 import { MessageCodeBlock as View } from "@areal/ui/compositions";
 import { CodeViewer } from "../ui/code-viewer.js";
 import { Button } from "../ui/button.js";
+import { turnUiStateStore, usePersistedTurnState } from "../../messages/turnUiStateStore.js";
+import { useTurnTranscriptScope } from "../../messages/turnTranscriptContext.js";
 
 const MAX_MERMAID_SVG_CACHE = 64;
 
@@ -135,19 +137,73 @@ export const DiagramPreview = memo(function DiagramPreview({
 export const MessageCodeBlock = memo(function MessageCodeBlock({
   theme = "light",
   readerScope,
+  stateKey,
   onExpandDiagram,
+  wrap: controlledWrap,
+  onWrapChange,
+  showSource: controlledShowSource,
+  onShowSourceChange,
+  eagerHighlight,
   ...props
 }: Omit<ComponentProps<typeof View>, "CodeComponent" | "preview" | "previewActions"> & {
   theme?: "light" | "dark";
   readerScope: string;
+  /** 可选持久化状态键（由 MessageResponse 按 (viewId, owner, turnId, itemId, offset) 派生）。 */
+  stateKey?: string;
   onExpandDiagram: (code: string, trigger: HTMLButtonElement) => void;
 }) {
   const { t } = useI18n();
+  const scope = useTurnTranscriptScope();
+  const store = scope.uiStateStore ?? turnUiStateStore;
+  const ownerKey = scope.ownerKey ?? readerScope;
+  const persistedKey = stateKey ?? "";
+  const [persistedWrap, setPersistedWrap] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    `${persistedKey}:wrap`,
+    false,
+    store,
+  );
+  const [persistedShowSource, setPersistedShowSource] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    `${persistedKey}:showSource`,
+    false,
+    store,
+  );
+  const usePersisted = Boolean(stateKey);
+  const resolvedWrap =
+    controlledWrap !== undefined ? controlledWrap : usePersisted ? persistedWrap : undefined;
+  const resolvedShowSource =
+    controlledShowSource !== undefined
+      ? controlledShowSource
+      : usePersisted
+        ? persistedShowSource
+        : undefined;
+  const handleWrapChange =
+    usePersisted || onWrapChange
+      ? (next: boolean) => {
+          if (usePersisted && controlledWrap === undefined) setPersistedWrap(next);
+          onWrapChange?.(next);
+        }
+      : undefined;
+  const handleShowSourceChange =
+    usePersisted || onShowSourceChange
+      ? (next: boolean) => {
+          if (usePersisted && controlledShowSource === undefined) setPersistedShowSource(next);
+          onShowSourceChange?.(next);
+        }
+      : undefined;
   const incomplete = useIsCodeFenceIncomplete();
   const diagramReady = props.language === "mermaid" && !(props.streaming && incomplete);
   return (
     <View
       {...props}
+      wrap={resolvedWrap}
+      onWrapChange={handleWrapChange}
+      showSource={resolvedShowSource}
+      onShowSourceChange={handleShowSourceChange}
+      eagerHighlight={eagerHighlight ?? scope.virtualized ?? false}
       CodeComponent={CodeViewer}
       previewLabel={t("content.diagramPreview")}
       sourceLabel={t("content.diagramSource")}

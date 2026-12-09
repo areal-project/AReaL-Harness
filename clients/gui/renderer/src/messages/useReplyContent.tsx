@@ -27,6 +27,13 @@ import {
 import type { Data } from "../services.js";
 import type { Messages } from "../Messages.js";
 import type { Translate } from "../i18n/IntlProvider.js";
+import { turnUiStateStore, usePersistedTurnState } from "./turnUiStateStore.js";
+import {
+  usePendingDisclosureReveal,
+  usePinTurnWhile,
+  useTurnRevealStore,
+  useTurnTranscriptScope,
+} from "./turnTranscriptContext.js";
 
 type AgentMessageViewProps = {
   entry: Data;
@@ -71,6 +78,64 @@ const AgentMessageView = memo(function AgentMessageView({
   onReadHere,
   onRevealCollapsed,
 }: AgentMessageViewProps) {
+  const scope = useTurnTranscriptScope();
+  const store = scope.uiStateStore ?? turnUiStateStore;
+  const ownerKey = scope.ownerKey ?? owner;
+  const collapsibleKey = `collapsible:commentary:${turnId}:${entry.id}`;
+  const [persistedExpanded, setPersistedExpanded] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    collapsibleKey,
+    false,
+    store,
+  );
+  const [deferredClamp, setDeferredClamp] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    `${collapsibleKey}:deferredClamp`,
+    false,
+    store,
+  );
+  const revealStore = useTurnRevealStore(ownerKey);
+  const reveal = usePendingDisclosureReveal({
+    revealStore,
+    turnId,
+    itemId: String(entry.id ?? ""),
+    handledKey: `collapsible-reveal:commentary:${turnId}:${entry.id}`,
+    viewId: scope.viewId,
+    ownerKey,
+    uiStateStore: store,
+  });
+  const effectiveExpanded = persistedExpanded || reveal.pending;
+  const prevStreamingRef = useRef(streaming);
+  const deferredClampRef = useRef(deferredClamp);
+  deferredClampRef.current = deferredClamp;
+  useEffect(() => {
+    if (!reveal.pending) return;
+    reveal.markHandled();
+    setDeferredClamp(false);
+    setPersistedExpanded(true);
+  }, [reveal.pending, reveal.version, setDeferredClamp, setPersistedExpanded]);
+  useEffect(() => {
+    prevStreamingRef.current = streaming;
+  }, [streaming]);
+  const handleCollapsibleChange = useCallback(
+    (next: boolean) => {
+      const settlingFromStreaming = prevStreamingRef.current && !streaming;
+      const wasDeferred = deferredClampRef.current;
+      setPersistedExpanded(next);
+      if (next && settlingFromStreaming) {
+        setDeferredClamp(true);
+        return;
+      }
+      if (!next) {
+        setDeferredClamp(false);
+        if (wasDeferred) return;
+      }
+      onReadHere();
+    },
+    [streaming, setPersistedExpanded, setDeferredClamp, onReadHere],
+  );
   const blocks = useMemo(
     () => projectConversationContent(entry.text, turnCompleted, turnInProgress),
     [entry.text, turnCompleted, turnInProgress],
@@ -87,6 +152,8 @@ const AgentMessageView = memo(function AgentMessageView({
     (text: string, offset: number) => (
       <MessageResponse
         diagramScope={JSON.stringify([owner, turnId, entry.id, offset])}
+        stateScope={JSON.stringify([scope.viewId, ownerKey, turnId, entry.id, offset])}
+        eagerHighlight={scope.virtualized}
         onExpandDiagram={onExpandDiagram}
         className="conversation-markdown"
         preserveLineBreaks
@@ -103,6 +170,9 @@ const AgentMessageView = memo(function AgentMessageView({
       </MessageResponse>
     ),
     [
+      scope.viewId,
+      scope.virtualized,
+      ownerKey,
       owner,
       turnId,
       entry.id,
@@ -127,7 +197,8 @@ const AgentMessageView = memo(function AgentMessageView({
         <CollapsibleText
           key={`${owner}:${entry.id}`}
           active={!streaming}
-          onExpandedChange={onReadHere}
+          expanded={effectiveExpanded}
+          onExpandedChange={handleCollapsibleChange}
           onRequestReveal={onRevealCollapsed}
         >
           {content}
@@ -165,6 +236,16 @@ export function useReplyContent({
   // 历史投影可能重挂消息，阅读器由对话按消息身份持有。
   const [diagram, setDiagram] = useState<(DiagramSelection & { owner: string }) | null>(null);
   useEffect(() => setDiagram(null), [owner]);
+  const diagramTurnId = useMemo(() => {
+    if (!diagram?.scope) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(diagram.scope);
+      return Array.isArray(parsed) && typeof parsed[1] === "string" ? parsed[1] : undefined;
+    } catch {
+      return undefined;
+    }
+  }, [diagram?.scope]);
+  usePinTurnWhile(diagramTurnId, "portal", diagram !== null);
   const readHereRef = useRef(readHere);
   readHereRef.current = readHere;
   const stableReadHere = useCallback(() => readHereRef.current(), []);

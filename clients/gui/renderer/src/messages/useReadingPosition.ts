@@ -20,6 +20,18 @@ import {
 } from "../readingViews.js";
 import type { useConversationHistory } from "../ConversationHistory.js";
 import { useRef, useState } from "react";
+import { createReadingChromeStore, type ReadingChromeStore } from "./readingChromeStore.js";
+
+/** 滚轮惯性窗口空闲回收阈值（毫秒），通过 rAF + performance.now 追踪（无裸 setTimeout）。 */
+export const WHEEL_MOMENTUM_IDLE_MS = 140;
+
+type UserGestureState = {
+  direction: "up" | "down";
+  expiresAt: number;
+  /** 每次独立用户输入递增；消费到锚点后 consumedSeq 追平 inputSeq，区分“已消费惯性窗口”与“新位移”。 */
+  inputSeq: number;
+  consumedSeq: number;
+};
 
 export type PaginationIntentHandlers = {
   requestOlderFromInput: () => void;
@@ -55,9 +67,17 @@ export function useReadingPosition(
   const lastClampedTail = useRef<
     { scrollHeight: number; clientHeight: number; scrollTop: number } | undefined
   >(undefined);
-  const recentUserGesture = useRef<{ direction: "up" | "down"; expiresAt: number } | undefined>(
-    undefined,
-  );
+  const recentUserGesture = useRef<UserGestureState | undefined>(undefined);
+  const gestureSeqRef = useRef(0);
+  const wheelMomentumRef = useRef<{
+    active: boolean;
+    lastWheelAt: number;
+    rafId?: number;
+    onIdle?: () => void;
+  }>({ active: false, lastWheelAt: 0 });
+  const beforeProgrammaticScrollRef = useRef<(() => void) | undefined>(undefined);
+  const afterProgrammaticScrollRef = useRef<((scrollTop: number) => void) | undefined>(undefined);
+  const onGenuineScrollRef = useRef<(() => void) | undefined>(undefined);
   const smoothNav = useRef<SmoothNavigationState | undefined>(undefined);
   const scrollbarReading = useRef<number | undefined>(undefined);
   const paginationHandlers = useRef<PaginationIntentHandlers>({
@@ -65,8 +85,17 @@ export function useReadingPosition(
     requestGapFromDownwardInput: () => {},
     cancelOlderIntent: () => {},
   });
-  const [readingHistory, setReadingHistory] = useState(false);
-  const [overflowBelow, setOverflowBelow] = useState(false);
+  const chromeStoreRef = useRef<ReadingChromeStore | undefined>(undefined);
+  if (!chromeStoreRef.current) {
+    chromeStoreRef.current = createReadingChromeStore();
+  }
+  const chromeStore = chromeStoreRef.current;
+  const setReadingHistory = (next: boolean) => {
+    chromeStore.setReadingHistory(next);
+  };
+  const setOverflowBelow = (next: boolean) => {
+    chromeStore.setOverflowBelow(next);
+  };
 
   const writeScrollTop = (element: HTMLElement, nextTop: number) => {
     const beforeTop = element.scrollTop;
@@ -80,6 +109,7 @@ export function useReadingPosition(
       owner: reading.current.owner,
       generation: reading.current.generation,
     });
+    afterProgrammaticScrollRef.current?.(afterTop);
     return afterTop;
   };
 
@@ -111,7 +141,13 @@ export function useReadingPosition(
   const invalidateProgrammaticScroll = (direction?: "up" | "down") => {
     pendingProgrammatic.current = undefined;
     if (direction) {
-      recentUserGesture.current = { direction, expiresAt: Date.now() + 250 };
+      gestureSeqRef.current += 1;
+      recentUserGesture.current = {
+        direction,
+        expiresAt: Date.now() + 250,
+        inputSeq: gestureSeqRef.current,
+        consumedSeq: gestureSeqRef.current - 1,
+      };
     }
   };
 
@@ -124,6 +160,57 @@ export function useReadingPosition(
     }
     return gesture.direction;
   };
+
+  const hasUnconsumedUserUpwardInput = () => {
+    const gesture = recentUserGesture.current;
+    if (!gesture) return false;
+    if (Date.now() > gesture.expiresAt) {
+      recentUserGesture.current = undefined;
+      return false;
+    }
+    return gesture.direction === "up" && gesture.inputSeq > gesture.consumedSeq;
+  };
+
+  const consumeUserGesture = () => {
+    const gesture = recentUserGesture.current;
+    if (gesture) {
+      gesture.consumedSeq = gesture.inputSeq;
+    }
+  };
+
+  const clearWheelMomentum = () => {
+    const state = wheelMomentumRef.current;
+    state.active = false;
+    state.onIdle = undefined;
+    if (state.rafId !== undefined) {
+      cancelAnimationFrame(state.rafId);
+      state.rafId = undefined;
+    }
+  };
+
+  const markWheelMomentumActive = (onIdle?: () => void) => {
+    const state = wheelMomentumRef.current;
+    state.active = true;
+    state.lastWheelAt = performance.now();
+    if (onIdle) state.onIdle = onIdle;
+    if (state.rafId === undefined && typeof requestAnimationFrame === "function") {
+      const watch = (now: number) => {
+        state.rafId = undefined;
+        if (!state.active) return;
+        if (now - state.lastWheelAt >= WHEEL_MOMENTUM_IDLE_MS) {
+          state.active = false;
+          const callback = state.onIdle;
+          state.onIdle = undefined;
+          callback?.();
+          return;
+        }
+        state.rafId = requestAnimationFrame(watch);
+      };
+      state.rafId = requestAnimationFrame(watch);
+    }
+  };
+
+  const isWheelMomentumActive = () => wheelMomentumRef.current.active;
 
   const rememberReading = ({ preserveAnchor = false } = {}) => {
     const element = container.current;
@@ -233,6 +320,7 @@ export function useReadingPosition(
   const beginSmoothNavigation = (detail: readingDom.SmoothNavigateDetail) => {
     const element = container.current;
     if (!element) return;
+    beforeProgrammaticScrollRef.current?.();
     endSmoothNavigation({ recapture: false });
     cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
     paginationHandlers.current.cancelOlderIntent();
@@ -361,6 +449,9 @@ export function useReadingPosition(
       ? Math.max(0, viewport.scrollHeight - viewport.height)
       : undefined;
     const gestureDirection = options?.fromUserGesture ?? activeUserGesture();
+    // Round 3 决策：仅将尚未被锚点消费的独立向上用户输入视作向上意图，
+    // 防止已消费的 250ms 向上手势标记把后续内容收缩触发的原生 shrinkClamp 误判为用户滚动。
+    const hasFreshUpwardInput = options?.fromUserGesture === "up" || hasUnconsumedUserUpwardInput();
     const { provenance, nextPending } = classifyScrollEvent({
       pending: pendingProgrammatic.current,
       owner: reading.current.owner,
@@ -369,7 +460,7 @@ export function useReadingPosition(
       curMaxScrollTop,
       prevTop: previous?.top,
       prevMaxScrollTop,
-      hasUserUpwardIntent: gestureDirection === "up",
+      hasUserUpwardIntent: hasFreshUpwardInput,
     });
     pendingProgrammatic.current = nextPending;
 
@@ -400,14 +491,20 @@ export function useReadingPosition(
     )
       return;
     // holding 态下若分页插入、驱逐或懒加载正文改变了 scrollHeight 且 layout() 尚未对账，
-    // 保留变动前的锚点，避免同帧 scroll 事件用错位 DOM 覆盖原锚点导致漏补偿跳动。
+    // 必须保留变动前的锚点供 layout() 补偿 docShift，避免同帧 scroll 事件用错位 DOM 覆盖原锚点；
+    // 若同时伴随真实非程序化滚动位移（如 scrollIntoView），仅取消旧的宽度重排/折叠锚点，仍由 layout() 统一接管位移与新锚点。
     if (
       viewport &&
       reading.current.kind === "holding" &&
       !!reading.current.anchor &&
       Math.abs(element.scrollHeight - viewport.scrollHeight) > 0.5
-    )
+    ) {
+      if (previous && Math.abs(element.scrollTop - previous.top) > 0.5) {
+        if (reading.current.disclosure) clearDisclosure();
+        onGenuineScrollRef.current?.();
+      }
       return;
+    }
 
     const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
     const movedUp = !!previous && element.scrollTop < previous.top - 0.5;
@@ -455,7 +552,17 @@ export function useReadingPosition(
       !!reading.current.anchor &&
       !!previous &&
       Math.abs(element.scrollTop - previous.top) <= 0.5;
+    if (!unchangedHoldingPosition) {
+      if (reading.current.kind === "holding" && reading.current.disclosure) {
+        clearDisclosure();
+      }
+      onGenuineScrollRef.current?.();
+    }
     rememberReading({ preserveAnchor: unchangedHoldingPosition });
+    // 本次真实滚动位移已落账到阅读锚点与 previous.top；仅在 scrollTop 实际变化后消费输入序号，避免 wheel 捕获期提前清除手势标记。
+    if (!unchangedHoldingPosition) {
+      consumeUserGesture();
+    }
     readingViewport.current = {
       width: element.clientWidth,
       height: element.clientHeight,
@@ -469,6 +576,8 @@ export function useReadingPosition(
     );
   };
   const returnToBottom = () => {
+    beforeProgrammaticScrollRef.current?.();
+    clearWheelMomentum();
     endSmoothNavigation({ recapture: false });
     cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
     paginationHandlers.current.cancelOlderIntent();
@@ -502,6 +611,8 @@ export function useReadingPosition(
       target.scrollIntoView({ block: "nearest" });
       return;
     }
+    beforeProgrammaticScrollRef.current?.();
+    clearWheelMomentum();
     endSmoothNavigation({ recapture: false });
     clearDisclosure();
     const targetRect = target.getBoundingClientRect();
@@ -543,10 +654,15 @@ export function useReadingPosition(
     readingViewport,
     reservation,
     refreshReading,
+    chromeStore,
     setReadingHistory,
     setOverflowBelow,
-    readingHistory,
-    overflowBelow,
+    get readingHistory() {
+      return chromeStore.getSnapshot().readingHistory;
+    },
+    get overflowBelow() {
+      return chromeStore.getSnapshot().overflowBelow;
+    },
     clearDisclosure,
     resumeFollowing,
     readHere,
@@ -558,6 +674,14 @@ export function useReadingPosition(
     invalidateProgrammaticScroll,
     hasPendingProgrammaticScroll: () => pendingProgrammatic.current !== undefined,
     hasActiveUserUpwardGesture: () => activeUserGesture() === "up",
+    hasUnconsumedUserUpwardInput,
+    consumeUserGesture,
+    markWheelMomentumActive,
+    clearWheelMomentum,
+    isWheelMomentumActive,
+    beforeProgrammaticScrollRef,
+    afterProgrammaticScrollRef,
+    onGenuineScrollRef,
     beginSmoothNavigation,
     endSmoothNavigation,
     isSmoothNavigating,

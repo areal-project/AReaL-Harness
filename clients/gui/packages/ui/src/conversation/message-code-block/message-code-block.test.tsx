@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { CodeViewer } from "../../components/code-viewer/code-viewer.js";
 import { MessageCodeBlock } from "./message-code-block.js";
 
@@ -78,5 +78,58 @@ describe("MessageCodeBlock contract (R-MESSAGECODEBLOCK-002)", () => {
     expect(markup).toContain("<pre");
     expect(markup).toContain("<code>const x = 1;\nconsole.log(x);</code>");
     expect(markup).not.toContain("diffs-container");
+  });
+
+  it("supports optional controlled wrap, showSource, and eagerHighlight props", () => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      let capturedWrap: boolean | undefined;
+      let capturedHighlight: boolean | undefined;
+      const html = renderToStaticMarkup(
+        <MessageCodeBlock
+          code="graph TD; A-->B;"
+          language="mermaid"
+          streaming={false}
+          fontSizePx={13}
+          wrap
+          showSource
+          eagerHighlight
+          preview={<div data-testid="mermaid-preview">diagram</div>}
+          CodeComponent={({ code, wrapLongLines, enableSyntaxHighlighting }) => {
+            capturedWrap = wrapLongLines;
+            capturedHighlight = enableSyntaxHighlighting;
+            return <pre>{code}</pre>;
+          }}
+        />,
+      );
+      expect(capturedWrap).toBe(true);
+      expect(capturedHighlight).toBe(true);
+      expect(html).toContain('aria-label="禁用自动换行"');
+      expect(html).toContain('aria-label="查看源码"');
+      expect(html).toContain('aria-pressed="true"');
+
+      let lazyHighlight: boolean | undefined;
+      renderToStaticMarkup(
+        <MessageCodeBlock
+          code="const x = 1;"
+          language="ts"
+          streaming={false}
+          fontSizePx={13}
+          CodeComponent={({ code, enableSyntaxHighlighting }) => {
+            lazyHighlight = enableSyntaxHighlighting;
+            return <pre>{code}</pre>;
+          }}
+        />,
+      );
+      expect(lazyHighlight).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

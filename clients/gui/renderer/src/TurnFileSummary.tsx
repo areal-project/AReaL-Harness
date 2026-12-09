@@ -3,10 +3,22 @@ import { recordItems } from "./data-shapes.js";
 import { TitleTooltip } from "@areal/ui";
 import { errorText } from "./errors/errorCopy.js";
 import { FileChanges } from "./interfaceIcons.js";
-import { memo, useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import type { Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
+import {
+  isStaleTurnResourceError,
+  turnResourceCache,
+  type TurnResourceKey,
+} from "./messages/turnResourceCache.js";
+import { turnUiStateStore, usePersistedTurnState } from "./messages/turnUiStateStore.js";
+import { objectAuthorityId, useTurnTranscriptScope } from "./messages/turnTranscriptContext.js";
+
+type TurnReviewPayload = {
+  totals: Map<string, { additions: number; deletions: number }>;
+  unavailable: Map<string, string>;
+};
 
 type ReviewState =
   | { kind: "loading"; identity: string }
@@ -113,6 +125,9 @@ export const TurnFileSummary = memo(
     onReview: (turnId: string) => void;
   }) {
     const { t } = useI18n();
+    const scope = useTurnTranscriptScope();
+    const store = scope.uiStateStore ?? turnUiStateStore;
+    const ownerKey = scope.ownerKey ?? "turn-file-summary";
     // 进行中轮次绝不渲染文件汇总，跳过对全轮写工具回执的 JSON.parse 与 JSON.stringify。
     const files =
       turn.status === "completed" ? verifiedWrittenFiles(turn.items ?? []) : EMPTY_FILES;
@@ -120,34 +135,85 @@ export const TurnFileSummary = memo(
       turn.status === "completed" && files.size > 0
         ? JSON.stringify([turn.id, turn.status, [...files.values()]])
         : "";
-    const [expanded, setExpanded] = useState(false);
+    const [expanded, setExpanded] = usePersistedTurnState<boolean>(
+      scope.viewId,
+      ownerKey,
+      `turn-file-summary:${turn.id}:expanded`,
+      false,
+      store,
+    );
     const filesId = useId();
-    useEffect(() => setExpanded(false), [turn.id]);
-    const [review, setReview] = useState<ReviewState>();
+    const connectionId = scope.connectionId ?? objectAuthorityId(readTurnReview);
+    const reviewCacheKey = useMemo<TurnResourceKey | undefined>(
+      () =>
+        nativeActions && identity
+          ? {
+              connectionId,
+              sourceThreadId:
+                typeof turn.historySource?.threadId === "string"
+                  ? turn.historySource.threadId
+                  : (scope.ownerKey ?? ""),
+              resourceKind: "turn-review",
+              generation: scope.generation ?? "",
+              turnId: String(turn.id ?? ""),
+              itemId: "",
+              identitySig: identity,
+            }
+          : undefined,
+      [
+        nativeActions,
+        identity,
+        connectionId,
+        turn.historySource?.threadId,
+        scope.ownerKey,
+        scope.generation,
+        turn.id,
+      ],
+    );
+    const readCachedReview = (): ReviewState | undefined => {
+      if (!reviewCacheKey || !identity) return undefined;
+      const cached = turnResourceCache.get<TurnReviewPayload>(reviewCacheKey);
+      if (!cached) return undefined;
+      if (cached.status === "ready") {
+        return {
+          kind: "ready",
+          identity,
+          totals: cached.value.totals,
+          unavailable: cached.value.unavailable,
+        };
+      }
+      return { kind: "unavailable", identity, error: cached.errorMessage };
+    };
+    const [review, setReview] = useState<ReviewState | undefined>(readCachedReview);
     useEffect(() => {
-      if (!nativeActions || turn.status !== "completed" || !files.size) return;
+      if (!nativeActions || turn.status !== "completed" || !files.size || !reviewCacheKey) return;
+      const cached = readCachedReview();
+      if (cached) {
+        setReview(cached);
+        return;
+      }
       let active = true;
       setReview({ kind: "loading", identity });
-      void readTurnReview(turn.id)
-        .then((result) => {
-          if (result.turnId !== turn.id || !Array.isArray(result.files))
-            throw Error("本轮文件比较结果不完整");
-          const totals = new Map<string, { additions: number; deletions: number }>();
-          for (const file of result.files) {
-            if (
-              typeof file.path !== "string" ||
-              !Number.isSafeInteger(file.additions) ||
-              file.additions < 0 ||
-              !Number.isSafeInteger(file.deletions) ||
-              file.deletions < 0
-            )
-              throw Error("本轮文件行数无法验证");
-            totals.set(file.path, { additions: file.additions, deletions: file.deletions });
-          }
-          if (active)
-            setReview({
-              kind: "ready",
-              identity,
+      void turnResourceCache
+        .fetch<TurnReviewPayload>(
+          reviewCacheKey,
+          async () => {
+            const result = await readTurnReview(turn.id);
+            if (result.turnId !== turn.id || !Array.isArray(result.files))
+              throw Error("本轮文件比较结果不完整");
+            const totals = new Map<string, { additions: number; deletions: number }>();
+            for (const file of result.files) {
+              if (
+                typeof file.path !== "string" ||
+                !Number.isSafeInteger(file.additions) ||
+                file.additions < 0 ||
+                !Number.isSafeInteger(file.deletions) ||
+                file.deletions < 0
+              )
+                throw Error("本轮文件行数无法验证");
+              totals.set(file.path, { additions: file.additions, deletions: file.deletions });
+            }
+            return {
               totals,
               unavailable: new Map(
                 (result.unavailableFiles ?? []).map((file: { path: string; reason: string }) => [
@@ -155,20 +221,42 @@ export const TurnFileSummary = memo(
                   file.reason,
                 ]),
               ),
+            };
+          },
+          { formatError: (cause) => errorText(t, cause) },
+        )
+        .then((payload) => {
+          if (active) {
+            setReview({
+              kind: "ready",
+              identity,
+              totals: payload.totals,
+              unavailable: payload.unavailable,
             });
+          }
         })
         .catch((cause) => {
-          if (active)
+          if (active && !isStaleTurnResourceError(cause)) {
             setReview({
               kind: "unavailable",
               identity,
               error: errorText(t, cause),
             });
+          }
         });
       return () => {
         active = false;
       };
-    }, [identity, nativeActions, readTurnReview]);
+    }, [
+      identity,
+      nativeActions,
+      readTurnReview,
+      reviewCacheKey,
+      t,
+      turn.id,
+      turn.status,
+      files.size,
+    ]);
     if (turn.status !== "completed" || !files.size) return null;
     const current: ReviewState =
       review?.identity === identity ? review : { kind: "loading", identity };
