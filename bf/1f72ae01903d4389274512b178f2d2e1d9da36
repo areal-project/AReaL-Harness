@@ -1,0 +1,22 @@
+.github/README.md
+  s_86758ff04f3fee::t_2cf9a2e9835a73 112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bf1f72ae01903d4389274512b178f2d2e1d9da36",
+  "prompts": {},
+  "sessions": {
+    "s_86758ff04f3fee": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25b37-a907-7073-b3fc-b7b49fd59f59",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2cf9a2e9835a73": 5
+  }
+}
