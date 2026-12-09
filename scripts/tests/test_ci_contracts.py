@@ -971,13 +971,29 @@ class CiContracts(unittest.TestCase):
         browser_expected = [item["id"] for item in plan["items"] if item["group"] == "gui-browser"]
         self.assertTrue(
             {
-                "smoke:test:conversation-reading",
+                "smoke:test:conversation-reading:cold",
+                "smoke:test:reading-checkpoint",
+                "smoke:test:resize-observer",
                 "smoke:test:ui-audit",
                 "smoke:test:design",
                 "design-conversation",
                 "design-popups",
             }
             <= set(browser_expected)
+        )
+        reading_shard = next(
+            shard
+            for shard in scope.browser_matrix(plan)["include"]
+            if shard["shard"] == "reading-audit"
+        )
+        self.assertEqual(
+            reading_shard["items"].split(","),
+            [
+                "smoke:test:conversation-reading:cold",
+                "smoke:test:reading-checkpoint",
+                "smoke:test:resize-observer",
+                "smoke:test:ui-audit",
+            ],
         )
         browser_assigned = [
             name

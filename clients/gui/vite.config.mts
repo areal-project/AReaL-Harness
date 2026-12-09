@@ -33,6 +33,11 @@ export default defineConfig({
         rules: { "areal/no-smoke-transport-patch": "error" },
       },
       {
+        // 禁止验收脚本把 package.json exports 动态抓取进 Vite optimizeDeps，避免 JSON 与通配符子路径破坏冷启动预构建。
+        files: ["scripts/**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+        rules: { "areal/no-smoke-exports-scrape": "error" },
+      },
+      {
         files: [
           "renderer/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
           "packages/{app,client,remote,remote-client,ui}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",

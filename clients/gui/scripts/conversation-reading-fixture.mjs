@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const projectId = "reading-project";
 const threadId = "reading-thread";
@@ -276,15 +276,9 @@ export async function createReadingFixture({ deferredTools = false, pageCount = 
     }
     throw Error(`Unexpected fixture request ${method}`);
   };
-  const vite = await createServer({
-    root: join(gui, "renderer"),
-    configFile: join(gui, "renderer/vite.config.ts"),
-    mode: "design-system",
-    optimizeDeps: {
-      entries: ["test-fixtures/conversation-reading.tsx"],
-      include: ["@areal/workbench/history-projection"],
-    },
-    server: { host: "127.0.0.1", port: 0 },
+  const vite = await createRendererSmokeServer({
+    entry: "test-fixtures/conversation-reading.tsx",
+    include: ["@areal/workbench/history-projection"],
     plugins: [
       {
         name: "conversation-reading-fixture",

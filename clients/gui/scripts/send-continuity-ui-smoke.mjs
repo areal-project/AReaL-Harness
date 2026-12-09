@@ -3,26 +3,14 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
-const root = fileURLToPath(new URL("../renderer/", import.meta.url));
 const evidence = await makeTempDir("areal-send-continuity-");
-const vite = await createServer({
-  root,
-  configFile: fileURLToPath(new URL("../renderer/vite.config.ts", import.meta.url)),
-  server: { host: "127.0.0.1", port: 0 },
-  optimizeDeps: {
-    include: [
-      "@areal/workbench/history-projection",
-      "@areal/workbench/model-selection",
-      ...Object.keys(require("../packages/workbench/package.json").exports)
-        .filter((name) => name.startsWith("./desktop-contract/") && !name.includes("*"))
-        .map((name) => `@areal/workbench/${name.slice(2)}`),
-    ],
-  },
+const vite = await createRendererSmokeServer({
+  mode: undefined,
 });
 let browser;
 const repository = fileURLToPath(new URL("../../../", import.meta.url));

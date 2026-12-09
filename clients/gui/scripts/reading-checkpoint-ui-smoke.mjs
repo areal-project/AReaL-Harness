@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -32,15 +32,8 @@ const sourceHashes = Object.fromEntries(
   ),
 );
 await writeFile(join(evidence, "readingViews.ts"), await readFile(join(gui, sources[0])));
-const workbench = JSON.parse(await readFile(join(gui, "packages/workbench/package.json"), "utf8"));
-const vite = await createServer({
-  root: join(gui, "renderer"),
-  configFile: join(gui, "renderer/vite.config.ts"),
-  mode: "design-system",
-  optimizeDeps: {
-    include: Object.keys(workbench.exports).map((path) => `@areal/workbench${path.slice(1)}`),
-  },
-  server: { host: "127.0.0.1", port: 0 },
+const vite = await createRendererSmokeServer({
+  entry: "test-fixtures/reading-checkpoint.tsx",
   plugins: [
     {
       name: "reading-checkpoint-fixture",
@@ -105,7 +98,12 @@ const report = {
 };
 try {
   await vite.listen();
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await chromium.launch({
+    headless: true,
+    ...(process.env.AREAL_GUI_TEST_BROWSER
+      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
+      : { channel: "chrome" }),
+  });
   report.browserVersion = browser.version();
   for (const contexts of [1, 32]) {
     const context = await browser.newContext({
@@ -184,6 +182,17 @@ try {
       const raw = sessionStorage.getItem("areal-gui:reading-views:v1");
       return raw && JSON.parse(raw).views[0].position.kind === "reading";
     });
+    // 向上滚入视口后 content-visibility 估算高度收缩可能把 scrollTop 夹紧回底端；确保进入滚轮循环前离底端留足双向滚动余量。
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const fromBottom = await messages.evaluate(
+        (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+      );
+      if (fromBottom >= 240) break;
+      await page.mouse.wheel(0, -300);
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
+    }
     const cdp = await context.newCDPSession(page);
     await cdp.send("Profiler.enable");
     await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
@@ -218,6 +227,23 @@ try {
     });
     assert.ok(scroll.jsonCalls > 0 && scroll.scrollEvents >= report.conditions.scrollInputs);
     assert.ok(scroll.storageWrites > 0, "scrolling must synchronously update its checkpoint");
+    // 等待最后一次滚轮动画停稳及 scheduleSaveReadingViews() 的 300ms 批量落盘窗口刷出，再采样流式更新前的基线检查点。
+    await page.evaluate(
+      () =>
+        new Promise((done) => {
+          const element = document.querySelector(".messages");
+          let last = element.scrollTop;
+          let stable = 0;
+          const tick = () => {
+            const current = element.scrollTop;
+            stable = current === last ? stable + 1 : 0;
+            last = current;
+            if (stable >= 4) setTimeout(done, 350);
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
     const beforeStream = await page.evaluate(() =>
       sessionStorage.getItem("areal-gui:reading-views:v1"),
     );
@@ -254,10 +280,15 @@ try {
         const item = [...container.querySelectorAll("[data-side-item-id]")].find(
           (element) => element.dataset.sideItemId === anchor.itemId,
         );
-        const block =
-          anchor.blockIndex === null
-            ? item
-            : item?.querySelector(".conversation-markdown")?.children[anchor.blockIndex];
+        const markdown = item?.querySelector(".conversation-markdown");
+        const wrapper =
+          markdown &&
+          markdown.children.length === 1 &&
+          markdown.children[0].tagName === "DIV" &&
+          markdown.children[0].children.length > 0
+            ? markdown.children[0]
+            : markdown;
+        const block = anchor.blockIndex === null ? item : wrapper?.children[anchor.blockIndex];
         return (
           block &&
           Math.abs(
@@ -273,10 +304,15 @@ try {
         const item = [...(container?.querySelectorAll("[data-side-item-id]") ?? [])].find(
           (element) => element.dataset.sideItemId === anchor.itemId,
         );
-        const block =
-          anchor.blockIndex === null
-            ? item
-            : item?.querySelector(".conversation-markdown")?.children[anchor.blockIndex];
+        const markdown = item?.querySelector(".conversation-markdown");
+        const wrapper =
+          markdown &&
+          markdown.children.length === 1 &&
+          markdown.children[0].tagName === "DIV" &&
+          markdown.children[0].children.length > 0
+            ? markdown.children[0]
+            : markdown;
+        const block = anchor.blockIndex === null ? item : wrapper?.children[anchor.blockIndex];
         const box = (element) =>
           element
             ? {

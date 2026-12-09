@@ -198,7 +198,12 @@ LINUX_INTEGRATION_SHARDS = [
 BROWSER_SHARDS = [
     {
         "shard": "reading-audit",
-        "items": ["smoke:test:conversation-reading", "smoke:test:ui-audit"],
+        "items": [
+            "smoke:test:conversation-reading:cold",
+            "smoke:test:reading-checkpoint",
+            "smoke:test:resize-observer",
+            "smoke:test:ui-audit",
+        ],
     },
     {
         "shard": "design",

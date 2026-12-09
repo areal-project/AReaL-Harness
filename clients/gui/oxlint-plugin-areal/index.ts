@@ -8,6 +8,7 @@ import noRendererDesktopBridge from "./rules/no-renderer-desktop-bridge.ts";
 import noTransitionAll from "./rules/no-transition-all.ts";
 import noRestyle from "./rules/no-restyle.ts";
 import noSmokeTransportPatch from "./rules/no-smoke-transport-patch.ts";
+import noSmokeExportsScrape from "./rules/no-smoke-exports-scrape.ts";
 import noAsyncWaitForFunction from "./rules/no-async-wait-for-function.ts";
 import noSilentIdbTxAbort from "./rules/no-silent-idb-tx-abort.ts";
 import noFunctionalErrorBoundary from "./rules/no-functional-error-boundary.ts";
@@ -27,6 +28,7 @@ export default definePlugin({
     "no-renderer-desktop-bridge": noRendererDesktopBridge,
     "no-restyle": noRestyle,
     "no-smoke-transport-patch": noSmokeTransportPatch,
+    "no-smoke-exports-scrape": noSmokeExportsScrape,
     "no-async-wait-for-function": noAsyncWaitForFunction,
     "no-silent-idb-tx-abort": noSilentIdbTxAbort,
     "no-functional-error-boundary": noFunctionalErrorBoundary,
