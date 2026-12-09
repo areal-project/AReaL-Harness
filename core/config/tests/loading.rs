@@ -2015,3 +2015,131 @@ fn chat_prompt_cache_is_opt_in_and_requires_chat() {
     i.overrides.model_protocol = Some("responses".into());
     assert_eq!(failure(&i).field, "model.chat_prompt_cache");
 }
+
+#[test]
+fn session_affinity_and_custom_headers_validate_static_config_and_degrade_env_safely() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut i = inputs(temp.path());
+    let baseline = load_config(&i).unwrap();
+    let baseline_json = serde_json::to_value(&baseline.model).unwrap();
+    for omitted in [
+        "session_id",
+        "session_id_env",
+        "session_id_header",
+        "headers_env",
+        "headers",
+    ] {
+        assert!(!baseline_json.as_object().unwrap().contains_key(omitted));
+    }
+
+    // 1. 合法静态 TOML 解析与诊断脱敏（不泄露自定义 Header 值）。
+    write(
+        &mut i,
+        r#"
+schema_version = 2
+[model]
+session_id = "task-42:a1"
+session_id_env = "CUSTOM_TASK_SESSION"
+session_id_header = "X-Router-Session"
+headers_env = "CUSTOM_MODEL_HEADERS"
+
+[model.headers]
+X-Tenant-Id = "secret-tenant-token"
+X-Trace-Route = "{session_id}/{purpose}"
+"#,
+    );
+    let configured = load_config(&i).unwrap();
+    assert_eq!(configured.model.session_id.as_deref(), Some("task-42:a1"));
+    assert_eq!(
+        configured.model.session_id_header.as_deref(),
+        Some("x-router-session")
+    );
+    let diag = configured.diagnostic(false);
+    let diag_text = diag.to_string();
+    assert_eq!(diag["model"]["session_id_configured"], true);
+    assert_eq!(diag["model"]["session_id_header"], "x-router-session");
+    assert_eq!(
+        diag["model"]["custom_header_names"],
+        serde_json::json!(["x-tenant-id", "x-trace-route"])
+    );
+    assert!(
+        !diag_text.contains("secret-tenant-token"),
+        "diagnostic leaked custom header value: {diag_text}"
+    );
+
+    // 2. 静态 TOML 显式错误（受保护头、重复头、控制字符、非法 session_id）在配置阶段明确拦截。
+    for bad_toml in [
+        "schema_version=2\n[model.headers]\nAuthorization='Bearer spoof'\n",
+        "schema_version=2\n[model.headers]\nContent-Type='text/plain'\n",
+        "schema_version=2\n[model.headers]\nHost='evil.example.com'\n",
+        "schema_version=2\n[model.headers]\nConnection='close'\n",
+        "schema_version=2\n[model.headers]\nUpgrade='websocket'\n",
+        "schema_version=2\n[model.headers]\nSec-WebSocket-Key='spoof'\n",
+        "schema_version=2\n[model.headers]\nX-Areal-Thread-Id='spoof'\n",
+        "schema_version=2\n[model.headers]\nX-Dup='a'\nx-dup='b'\n",
+        "schema_version=2\n[model.headers]\nX-Empty='   '\n",
+        "schema_version=2\n[model]\nsession_id='has space'\n",
+        "schema_version=2\n[model]\nsession_id_header='Authorization'\n",
+    ] {
+        write(&mut i, bad_toml);
+        assert!(
+            load_config(&i).is_err(),
+            "accepted invalid TOML: {bad_toml}"
+        );
+    }
+
+    // 3. 运行时环境变量优先级覆盖与异常安全降级（空值、CRLF、损坏 JSON、受保护头绝不阻塞启动）。
+    write(
+        &mut i,
+        r#"
+schema_version = 2
+[model]
+session_id = "toml-fallback"
+session_id_env = "CUSTOM_TASK_SESSION"
+headers_env = "CUSTOM_MODEL_HEADERS"
+
+[model.headers]
+X-Tenant-Id = "from-toml"
+"#,
+    );
+    set(&mut i, "CUSTOM_TASK_SESSION", "from-custom-env");
+    set(&mut i, "AREAL_SESSION_ID", "from-short-env");
+    set(&mut i, "AREAL_HARNESS_SESSION_ID", "   ");
+    set(
+        &mut i,
+        "CUSTOM_MODEL_HEADERS",
+        "X-Cluster=dp8%2Cpool,Authorization=Bearer%20hack,MalformedEntry,X-Bad=%0D%0A",
+    );
+    set(
+        &mut i,
+        "AREAL_MODEL_HEADERS",
+        r#"{"X-Tenant-Id":"from-json","Content-Type":"text/plain","X-Non-Str":123}"#,
+    );
+    set(&mut i, "AREAL_HARNESS_MODEL_HEADERS", "{broken-json");
+    set(&mut i, "AREAL_SESSION_ID_HEADER", "Authorization");
+
+    let degraded = load_config(&i).expect("malformed runtime env must degrade safely");
+    let resolved = degraded.model.transport_headers(&i.env);
+    assert_eq!(resolved.session_id.as_deref(), Some("from-short-env"));
+    assert_eq!(resolved.session_id_header, None);
+    assert_eq!(
+        resolved.headers,
+        vec![
+            ("x-cluster".into(), "dp8,pool".into()),
+            ("x-tenant-id".into(), "from-json".into()),
+        ]
+    );
+    assert!(!degraded.warnings.is_empty());
+    for warning in &degraded.warnings {
+        assert!(!warning.contains("Bearer"));
+        assert!(!warning.contains("broken-json"));
+    }
+
+    // 高优先级环境变量传入含控制字符的非法 session_id 时，告警并回退到下一有效层级。
+    set(&mut i, "AREAL_SESSION_ID", "bad\r\ninjection");
+    let fallback = load_config(&i)
+        .expect("control chars in env session_id must fall back safely")
+        .model
+        .transport_headers(&i.env);
+    assert_eq!(fallback.session_id.as_deref(), Some("from-custom-env"));
+}

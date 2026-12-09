@@ -613,6 +613,8 @@ export OTEL_EXPORTER_OTLP_TIMEOUT=10000
 
 ## 缓存诊断
 
+有归属的模型请求在 `chat-completions` 与 `responses` 协议下默认自动携带会话亲和与线程归属 HTTP 头：`x-session-id`、`session-id`、`thread-id`、`x-areal-thread-id`、`x-areal-turn-id` 与 `x-areal-model-purpose`（Responses WebSocket 求解握手同步携带 `x-session-id`、`session-id` 与 `thread-id`），不向 `chat-completions` 请求体注入额外非标字段。未配置外部任务会话标识时，`x-session-id` 与 `session-id` 取当前线程 ID（同线程跨工具轮次、HTTP 重试、会话恢复与上下文压缩保持稳定，派生的子 Agent 使用各自子线程 ID 独立路由）。当上游通过 `AREAL_HARNESS_SESSION_ID`、`AREAL_SESSION_ID`、`[model] session_id_env` 或 `[model] session_id`（字符集 `[A-Za-z0-9_.:-]`，长度 1–128）传入外部会话前缀时，根线程使用 `<session_id>`，子 Agent 自动派生为 `<session_id>:<child_thread_id>`。可通过 `[model] session_id_header`（或 `AREAL_HARNESS_SESSION_ID_HEADER` / `AREAL_SESSION_ID_HEADER`）追加自定义亲和头名，并通过 `[model.headers]` 表、`[model] headers_env` 或 `AREAL_HARNESS_MODEL_HEADERS` / `AREAL_MODEL_HEADERS`（支持 JSON 对象或逗号分隔 `%XX` 编码 `Key=Value`，最多 32 项，值支持 `{session_id}`、`{thread_id}`、`{turn_id}`、`{purpose}` 占位符）透传上游自定义 HTTP 头。鉴权、传输帧、WebSocket 握手及 `x-areal-*` 内部头受保护不可覆盖；运行时环境变量中的空值、控制字符或受保护头自动降级忽略并记录脱敏告警，审计与诊断仅保留自定义头名而不记录头值原文。
+
 `[model] responses_prompt_cache = true` 或 `AREAL_HARNESS_RESPONSES_PROMPT_CACHE=true` 显式启用实验性 Responses 正文缓存键；默认 false。可信模型装配和目录中的 Responses Provider 均生效，Chat Completions 不发送该字段；选定 Chat 协议时配置为 true 会提前拒绝。键根据 Core 线程、模型、凭据和请求用途派生为不含原文的 64 位十六进制摘要，同线程跨 Turn 与进程重建保持稳定；摘要与求解共享缓存键；更换线程、模型、凭据或其它辅助用途会更换键。HTTP/WebSocket continuation 状态仍按真实请求用途隔离。无有效 Core 所有者的直接调用不设置键。该选项不改变输入、工具、预算、重试或压缩，也不保存服务端响应状态。更改可信启动配置后需按已有服务兼容性流程重启。旧配置和归档省略此字段时仍可读取；旧二进制不能读取记录了 true 的新配置归档，实验与回退使用独立状态目录。
 
 该字段只为公开协议支持的缓存分组提供身份，不能保证命中或降低时延；网关对正文键和会话头的处理可能不同。[OpenAI 缓存指南](https://developers.openai.com/api/docs/guides/prompt-caching)说明 GPT-6 官方 API 的路由不要求此键，其他网关应实测后显式选用。审计仅增加 `promptCacheKeySha256` 摘要，null 表示本请求未发送键，旧记录缺字段保持未知；缓存报告将键变化与输入前缀变化分开。它仍是实验候选，不代表完整制题流水线提速或默认策略晋级。
@@ -631,7 +633,7 @@ HTTP 审计在响应返回规范、长度受限的关联 ID 时保留 `httpReque
 
 审计中的 body/messageBlocks 表示完整逻辑输入，transport=responses-websocket、incremental、wireInputItems 和 wireBodyBytes 表示实际传输。减少传输字节不等于减少供应商计费输入或保证 KV 命中；请同时观察缓存、延迟、失败与任务结果。摘要使用独立连接，不污染同 Turn 的求解连接。
 
-WebSocket 求解连接携带 Core 线程 ID 作为 session-id/thread-id，以便兼容网关维持会话亲和；这不表示供应商一定采用该路由提示，也不保证跨连接缓存保留。摘要与未绑定线程的直接调用不携带求解身份。
+WebSocket 求解连接携带当前分层会话亲和标识与 Core 线程 ID 作为 x-session-id/session-id/thread-id（及已配置的自定义请求头），以便兼容网关维持会话亲和；这不表示供应商一定采用该路由提示，也不保证跨连接缓存保留。摘要与未绑定线程的直接调用不携带求解身份。
 
 模型配置登记表保留与 revision 绑定的原始编码；新增可选默认值不会使历史 revision 失效，也不重写排队 Turn 的引用，摘要不匹配仍拒绝篡改。不要手动格式化或编辑 Core 所有的 `desktop/default-models.json`。
 

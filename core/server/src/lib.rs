@@ -972,13 +972,21 @@ fn configured_models(
         service_tier: value.service_tier.clone(),
         reasoning_summary: None,
     };
+    let transport = config.model.transport_headers(env);
+    let has_custom_transport = config.model.responses_websocket
+        || config.model.chat_prompt_cache
+        || transport.session_id.is_some()
+        || transport.session_id_header.is_some()
+        || !transport.headers.is_empty();
     let mut result = areal_engine::desktop::ConfiguredModels {
         responses_websocket: config.model.responses_websocket,
-        transport_provider: ((config.model.responses_websocket || config.model.chat_prompt_cache)
-            && !config.model.provider.is_empty())
-        .then(|| (config.model.provider.clone(), config.model.endpoint.clone())),
+        transport_provider: (has_custom_transport && !config.model.provider.is_empty())
+            .then(|| (config.model.provider.clone(), config.model.endpoint.clone())),
         responses_prompt_cache: config.model.responses_prompt_cache,
         chat_prompt_cache: config.model.chat_prompt_cache,
+        session_id: transport.session_id,
+        session_id_header: transport.session_id_header,
+        extra_headers: transport.headers,
         history_thinking: config.model.history_thinking,
         summary_reasoning_effort: config.model.summary_reasoning_effort.clone(),
         summary_max_output_tokens: config.model.summary_max_output_tokens,

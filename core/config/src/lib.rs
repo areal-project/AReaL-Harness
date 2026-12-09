@@ -1,6 +1,7 @@
 //! User configuration. All process context is supplied by the caller.
 pub mod cloud;
 mod file;
+pub mod headers;
 pub mod models;
 pub mod proxy;
 mod resolve;
@@ -289,6 +290,16 @@ pub struct SelectedModelConfig {
     pub endpoint: String,
     pub protocol: ModelProtocolConfig,
     pub api_key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id_header: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers_env: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
     pub reasoning_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<String>,
@@ -380,6 +391,14 @@ impl SelectedModelConfig {
                     })
             })
             .transpose()
+    }
+
+    /// 合并静态配置与运行时环境变量中的会话亲和标识及自定义头部；环境变量异常仅产生脱敏告警。
+    pub fn transport_headers(
+        &self,
+        env: &BTreeMap<OsString, OsString>,
+    ) -> headers::ResolvedTransportHeaders {
+        headers::resolve_transport_headers(self, env)
     }
 }
 
@@ -502,6 +521,23 @@ impl ResolvedCoreConfig {
             "logging": { "filter": self.log_filter },
         });
         result["model"]["chat_prompt_cache"] = self.model.chat_prompt_cache.into();
+        if self.model.session_id.is_some() {
+            result["model"]["session_id_configured"] = serde_json::json!(true);
+        }
+        if let Some(env_name) = &self.model.session_id_env {
+            result["model"]["session_id_env"] = serde_json::json!(env_name);
+        }
+        if let Some(header_name) = &self.model.session_id_header {
+            result["model"]["session_id_header"] = serde_json::json!(header_name);
+        }
+        if let Some(env_name) = &self.model.headers_env {
+            result["model"]["headers_env"] = serde_json::json!(env_name);
+        }
+        if !self.model.headers.is_empty() {
+            // 仅报告自定义头部名称，防止私有路由凭据随诊断泄露。
+            let names: Vec<&str> = self.model.headers.keys().map(String::as_str).collect();
+            result["model"]["custom_header_names"] = serde_json::json!(names);
+        }
         result["permission_review"] = serde_json::json!({"model":self.permission_review_model,"failure_policy":self.permission_review_failure_policy});
         result["network"]["model_request_timeout_seconds"] =
             serde_json::json!(self.model_request_timeout_seconds);

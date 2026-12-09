@@ -16,6 +16,7 @@ pub(crate) struct Entry {
 #[derive(Default, Clone)]
 pub(crate) struct FileLayer {
     pub values: BTreeMap<String, Entry>,
+    pub model_headers: BTreeMap<String, Entry>,
     pub providers: BTreeSet<String>,
     pub loaded: bool,
     pub text: String,
@@ -253,6 +254,67 @@ fn walk(
         }
         return Ok(());
     }
+    if names.as_slice() == ["model", "headers"] {
+        let fields = item.as_table_like().ok_or_else(|| {
+            error(
+                Kind::InvalidValue,
+                &key,
+                &at,
+                "model.headers must be a table",
+            )
+        })?;
+        for (raw_name, value) in fields.iter() {
+            let item_at = source(path, text, value.span().map_or(0, |v| v.start));
+            let field_key = format!("model.headers.{raw_name}");
+            let normalized = crate::headers::normalize_custom_header_name(raw_name)
+                .map_err(|msg| error(Kind::InvalidValue, &field_key, &item_at, msg))?;
+            let text_val = value.as_str().ok_or_else(|| {
+                error(
+                    Kind::InvalidValue,
+                    &field_key,
+                    &item_at,
+                    "expected a string",
+                )
+            })?;
+            if !crate::headers::is_valid_header_value(text_val) {
+                return Err(error(
+                    Kind::InvalidValue,
+                    &field_key,
+                    &item_at,
+                    "expected nonempty HTTP header value without control characters",
+                ));
+            }
+            if !layer.model_headers.contains_key(&normalized)
+                && layer.model_headers.len() >= crate::headers::MAX_CUSTOM_HEADERS
+            {
+                return Err(error(
+                    Kind::InvalidValue,
+                    &key,
+                    &item_at,
+                    "at most 32 custom model headers are supported",
+                ));
+            }
+            if layer
+                .model_headers
+                .insert(
+                    normalized,
+                    Entry {
+                        value: text_val.trim().to_owned(),
+                        source: item_at.clone(),
+                    },
+                )
+                .is_some()
+            {
+                return Err(error(
+                    Kind::Conflict,
+                    &field_key,
+                    &item_at,
+                    "duplicate model header",
+                ));
+            }
+        }
+        return Ok(());
+    }
     if names.as_slice() == ["model", "replay_chat_reasoning_content"] {
         let enabled = item
             .as_bool()
@@ -479,6 +541,10 @@ fn walk(
                 "model",
                 "provider"
                     | "name"
+                    | "session_id"
+                    | "session_id_env"
+                    | "session_id_header"
+                    | "headers_env"
                     | "reasoning_effort"
                     | "service_tier"
                     | "history_thinking"

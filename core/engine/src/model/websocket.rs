@@ -1153,4 +1153,82 @@ mod expiry_tests {
         assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 2);
         server.abort();
     }
+
+    #[tokio::test]
+    async fn websocket_handshake_forwards_hierarchical_affinity_and_custom_headers_without_override()
+     {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Router::new().route(
+            "/responses",
+            get(move |headers: axum::http::HeaderMap, ws: WebSocketUpgrade| {
+                let tx = tx.clone();
+                async move {
+                    tx.send(headers).unwrap();
+                    ws.on_upgrade(|mut socket| async move {
+                        if socket.recv().await.is_some() {
+                            let output = json!({"type":"message","id":"msg_ws","status":"completed","role":"assistant","content":[{"type":"output_text","text":"ok","annotations":[]}]});
+                            for event in [
+                                json!({"type":"response.output_text.delta","delta":"ok"}),
+                                json!({"type":"response.completed","response":{"id":"resp_ws","status":"completed","output":[output],"usage":{"input_tokens":5,"output_tokens":1}}}),
+                            ] {
+                                socket
+                                    .send(axum::extract::ws::Message::Text(event.to_string().into()))
+                                    .await
+                                    .unwrap();
+                            }
+                        }
+                    })
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/responses", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let ws_model = HttpModel::with_protocol(
+            endpoint,
+            "fixture".into(),
+            Some("ws-trusted-token".into()),
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            responses_websocket: true,
+            session_id: Some("ws-job-7".into()),
+            session_id_header: Some("X-Ws-Affinity".into()),
+            extra_headers: vec![
+                ("X-Pool".into(), "dp-pool".into()),
+                ("X-Dynamic".into(), "{session_id}".into()),
+                ("Authorization".into(), "Bearer spoof".into()),
+                ("Upgrade".into(), "h2c".into()),
+                ("Connection".into(), "close".into()),
+                ("Sec-WebSocket-Version".into(), "99".into()),
+                ("OpenAI-Beta".into(), "spoof".into()),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+
+        let events =
+            crate::model::scope_request_owner("child-ws".into(), "turn-ws".into(), true, async {
+                ws_model
+                    .chat(vec![Message::text("user", "ws-subagent")], vec![])
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await
+            })
+            .await;
+        assert!(events.iter().all(Result::is_ok));
+        let headers = rx.recv().await.unwrap();
+        assert_eq!(headers["x-session-id"], "ws-job-7:child-ws");
+        assert_eq!(headers["session-id"], "ws-job-7:child-ws");
+        assert_eq!(headers["x-ws-affinity"], "ws-job-7:child-ws");
+        assert_eq!(headers["thread-id"], "child-ws");
+        assert_eq!(headers["x-pool"], "dp-pool");
+        assert_eq!(headers["x-dynamic"], "ws-job-7:child-ws");
+        assert_eq!(headers["authorization"], "Bearer ws-trusted-token");
+        assert_eq!(headers["openai-beta"], "responses_websockets=2026-02-06");
+        server.abort();
+    }
 }

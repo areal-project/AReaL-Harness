@@ -24,6 +24,8 @@ fn prompt_cache_requires_responses_and_a_valid_owner() {
                 "fixture",
                 None,
                 owner,
+                false,
+                None,
                 RequestPurpose::Solve
             )
             .is_none()
@@ -47,7 +49,10 @@ async fn exercise_cache_scope(protocol: ModelProtocol) -> String {
             let events = match protocol {
                 ModelProtocol::Responses => "data: {\"type\":\"response.output_text.delta\",\"delta\":\"done\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
                 ModelProtocol::ChatCompletions => {
-                    assert!(!headers.contains_key("session-id"));
+                    assert_eq!(
+                        headers.contains_key("session-id"),
+                        headers.contains_key("x-session-id")
+                    );
                     assert!(!headers.contains_key("x-codex-turn-state"));
                     "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
                 }

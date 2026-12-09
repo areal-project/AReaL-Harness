@@ -157,6 +157,7 @@ pub async fn run(command: Command, runtime_bin: PathBuf) -> Result<()> {
         },
     };
     let config = load_config(&inputs)?;
+    let transport = config.model.transport_headers(&inputs.env);
     let model = SharedModel::new(
         Arc::new(
             HttpModel::with_protocol(
@@ -181,6 +182,9 @@ pub async fn run(command: Command, runtime_bin: PathBuf) -> Result<()> {
                 responses_websocket: config.model.responses_websocket,
                 responses_prompt_cache: config.model.responses_prompt_cache,
                 chat_prompt_cache: config.model.chat_prompt_cache,
+                session_id: transport.session_id,
+                session_id_header: transport.session_id_header,
+                extra_headers: transport.headers,
                 reasoning_effort: config.model.reasoning_effort.clone(),
                 service_tier: config.model.service_tier.clone(),
                 summary_reasoning_effort: config.model.summary_reasoning_effort.clone(),

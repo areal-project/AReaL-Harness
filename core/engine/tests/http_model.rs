@@ -2980,3 +2980,364 @@ async fn watchdog_disabled_finite_recovery_retries_transient_sse_stream_errors_w
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn chat_and_responses_propagate_hierarchical_session_affinity_and_custom_headers_safely() {
+    use areal_config::NetworkRetryMode;
+    use areal_engine::model::{Message, Model, ModelOptions, RequestPurpose, scope_request_owner};
+    use axum::http::HeaderMap;
+    use futures_util::StreamExt;
+
+    #[derive(Clone, Debug)]
+    struct Captured {
+        headers: HeaderMap,
+        body: Value,
+    }
+
+    for protocol in [ModelProtocol::ChatCompletions, ModelProtocol::Responses] {
+        let records: Arc<std::sync::Mutex<Vec<Captured>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = records.clone();
+        let fail_first_solve = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let fail_flag = fail_first_solve.clone();
+        let parent_step = Arc::new(AtomicUsize::new(0));
+        let step_counter = parent_step.clone();
+
+        let app = Router::new().route(
+            "/",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                let seen = seen.clone();
+                let fail_flag = fail_flag.clone();
+                let step_counter = step_counter.clone();
+                async move {
+                    seen.lock().unwrap().push(Captured {
+                        headers: headers.clone(),
+                        body: body.clone(),
+                    });
+                    let items = body[if protocol == ModelProtocol::Responses {
+                        "input"
+                    } else {
+                        "messages"
+                    }]
+                    .as_array()
+                    .unwrap();
+                    let text_of = |v: &Value| -> String {
+                        v.as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| v.to_string())
+                    };
+                    let is_naming = items.iter().any(|m| {
+                        m["role"] == "system"
+                            && text_of(&m["content"])
+                                .contains("Generate a concise semantic session title")
+                    });
+                    let is_compaction = items.iter().any(|m| {
+                        m["role"] == "system"
+                            && text_of(&m["content"]).contains("dedicated checkpoint writer")
+                    });
+                    let is_child = items.iter().any(|m| {
+                        m["role"] == "user" && text_of(&m["content"]).contains("subagent-probe")
+                    });
+
+                    if !is_naming
+                        && !is_compaction
+                        && !is_child
+                        && fail_flag.swap(false, Ordering::SeqCst)
+                    {
+                        return (
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                            [
+                                ("content-type", "application/json"),
+                                ("x-codex-turn-state", "ignored-on-error"),
+                            ],
+                            json!({"error":{"code":"service_unavailable","type":"server_error"}})
+                                .to_string(),
+                        );
+                    }
+
+                    let mut tool: Option<(&str, Value)> = None;
+                    let reply: &str;
+                    if is_naming {
+                        reply = "Session affinity verification";
+                    } else if is_compaction {
+                        reply = "Checkpoint: retained verified context and tool state.";
+                    } else if is_child {
+                        reply = "child completed independently";
+                    } else {
+                        match step_counter.fetch_add(1, Ordering::SeqCst) {
+                            0 => {
+                                tool = Some(("agent_spawn", json!({"prompt":"subagent-probe"})));
+                                reply = "";
+                            }
+                            1 => {
+                                let spawned = items
+                                    .iter()
+                                    .rev()
+                                    .find(|m| {
+                                        m["role"] == "tool" || m["type"] == "function_call_output"
+                                    })
+                                    .unwrap();
+                                let raw = if protocol == ModelProtocol::Responses {
+                                    spawned["output"].as_str().unwrap()
+                                } else {
+                                    spawned["content"].as_str().unwrap()
+                                };
+                                let parsed: Value = serde_json::from_str(raw).unwrap();
+                                tool = Some((
+                                    "agent_wait",
+                                    json!({"threadId": parsed["threadId"], "timeoutMs": 5000}),
+                                ));
+                                reply = "";
+                            }
+                            _ => {
+                                reply = "parent completed round";
+                            }
+                        }
+                    }
+
+                    let sse = if protocol == ModelProtocol::Responses {
+                        if let Some((name, args)) = tool {
+                            format!(
+                                "data: {{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{{\"type\":\"function_call\",\"id\":\"fc_{name}\",\"call_id\":\"call_{name}\",\"name\":{name:?},\"arguments\":{:?}}}}}\n\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{{\"input_tokens\":12,\"output_tokens\":6,\"total_tokens\":18}}}}}}\n\n",
+                                args.to_string()
+                            )
+                        } else {
+                            format!(
+                                "data: {{\"type\":\"response.output_text.delta\",\"delta\":{reply:?}}}\n\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_2\",\"status\":\"completed\",\"usage\":{{\"input_tokens\":12,\"output_tokens\":6,\"total_tokens\":18}}}}}}\n\n"
+                            )
+                        }
+                    } else if let Some((name, args)) = tool {
+                        format!(
+                            "data: {{\"id\":\"c1\",\"choices\":[{{\"index\":0,\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"call_{name}\",\"type\":\"function\",\"function\":{{\"name\":{name:?},\"arguments\":{:?}}}}}]}},\"finish_reason\":\"tool_calls\"}}],\"usage\":{{\"prompt_tokens\":12,\"completion_tokens\":6,\"total_tokens\":18}}}}\n\ndata: [DONE]\n\n",
+                            args.to_string()
+                        )
+                    } else {
+                        format!(
+                            "data: {{\"id\":\"c2\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":{reply:?}}},\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":12,\"completion_tokens\":6,\"total_tokens\":18}}}}\n\ndata: [DONE]\n\n"
+                        )
+                    };
+
+                    (
+                        axum::http::StatusCode::OK,
+                        [
+                            ("content-type", "text/event-stream"),
+                            ("x-codex-turn-state", "turn-state-token"),
+                        ],
+                        sse,
+                    )
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let audit_dir = dir.path().join("model-requests");
+
+        // 同时注入受保护头覆盖企图与非法控制字符头，验证模型层自动清洗兜底且不破坏鉴权。
+        let http_model = HttpModel::with_protocol(
+            endpoint,
+            "fixture".into(),
+            Some("trusted-secret-key".into()),
+            protocol,
+        )
+        .unwrap()
+        .with_audit_directory(audit_dir.clone())
+        .with_options(ModelOptions {
+            session_id: Some("bench-task-99:a1".into()),
+            session_id_header: Some("X-Custom-Affinity".into()),
+            extra_headers: vec![
+                ("X-Cluster".into(), "router-dp8".into()),
+                ("X-Dynamic-Route".into(), "{session_id}|{purpose}".into()),
+                ("Authorization".into(), "Bearer hijack-attempt".into()),
+                ("Content-Type".into(), "text/plain".into()),
+                ("Host".into(), "hijack.invalid".into()),
+                ("Sec-WebSocket-Key".into(), "hijack".into()),
+                ("X-Bad-Control".into(), "line1\r\nline2".into()),
+            ],
+            max_retries: 2,
+            ..ModelOptions::default()
+        })
+        .unwrap();
+
+        // 非法 REQUEST_OWNER 兜底验证：直接调用不会触发 reqwest builder 错误，且无会话头泄漏。
+        let degraded_events: Vec<_> = scope_request_owner(
+            "bad\r\nthread".into(),
+            "turn-invalid".into(),
+            false,
+            async {
+                http_model
+                    .chat_for(
+                        vec![Message::text("user", "direct-invalid-owner")],
+                        vec![],
+                        RequestPurpose::Solve,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await
+            },
+        )
+        .await;
+        assert!(degraded_events.into_iter().all(|e| e.is_ok()));
+        {
+            let first_capture = records.lock().unwrap().remove(0);
+            assert!(!first_capture.headers.contains_key("x-session-id"));
+            assert!(!first_capture.headers.contains_key("session-id"));
+            assert!(!first_capture.headers.contains_key("session_id"));
+            assert!(!first_capture.headers.contains_key("x-dynamic-route"));
+            assert_eq!(first_capture.headers["x-cluster"], "router-dp8");
+            assert_eq!(
+                first_capture.headers["authorization"],
+                "Bearer trusted-secret-key"
+            );
+            assert_eq!(first_capture.headers["content-type"], "application/json");
+        }
+        fail_first_solve.store(true, Ordering::SeqCst);
+        parent_step.store(0, Ordering::SeqCst);
+
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(http_model),
+            Limits {
+                context_compaction_enabled: true,
+                context_auto_compaction: false,
+                context_recent_bytes: 128,
+                network_retry_mode: NetworkRetryMode::Bounded,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+
+        let thread = engine
+            .create(dir.path().to_string_lossy().into())
+            .await
+            .unwrap();
+        // Turn 1: 含一次 503 重试、派生子 Agent、等待子 Agent 并完成。
+        engine
+            .start(
+                &thread.id,
+                vec![Input::text(format!(
+                    "turn-1 {}",
+                    "context payload ".repeat(20)
+                ))],
+            )
+            .await
+            .unwrap();
+        let settled_t1 = engine.wait(&thread.id).await.unwrap();
+        assert_eq!(
+            settled_t1.turns.last().unwrap().status,
+            TurnStatus::Completed,
+            "turn 1 failed: {:?}",
+            settled_t1.turns.last().unwrap().error
+        );
+
+        // Resume Turn 2 并触发手动 Compact，验证跨 Turn 与压缩阶段会话标识均保持稳定。
+        engine
+            .start(
+                &thread.id,
+                vec![Input::text(format!(
+                    "turn-2 {}",
+                    "more context payload ".repeat(20)
+                ))],
+            )
+            .await
+            .unwrap();
+        let settled_t2 = engine.wait(&thread.id).await.unwrap();
+        assert_eq!(
+            settled_t2.turns.last().unwrap().status,
+            TurnStatus::Completed
+        );
+        engine.context_compact(thread.id.clone()).await.unwrap();
+        engine.shutdown().await;
+        server.abort();
+
+        let captured = records.lock().unwrap().clone();
+        let mut saw_parent_solve = 0usize;
+        let mut saw_child_solve = 0usize;
+        let mut saw_summary = 0usize;
+        let mut child_thread_id: Option<String> = None;
+
+        for entry in &captured {
+            // 任何请求上鉴权与帧类型均不可被自定义头篡改，控制字符头均被剔除。
+            assert_eq!(entry.headers["authorization"], "Bearer trusted-secret-key");
+            assert_eq!(entry.headers["content-type"], "application/json");
+            assert_eq!(entry.headers["x-cluster"], "router-dp8");
+            assert!(!entry.headers.contains_key("x-bad-control"));
+            assert!(!entry.headers.contains_key("sec-websocket-key"));
+
+            if protocol == ModelProtocol::ChatCompletions {
+                let obj = entry.body.as_object().unwrap();
+                assert!(!obj.contains_key("session_id"));
+                assert!(!obj.contains_key("thread_id"));
+                assert!(!obj.contains_key("prompt_cache_key"));
+                assert!(!entry.headers.contains_key("x-codex-turn-state"));
+            }
+
+            let Some(purpose) = entry
+                .headers
+                .get("x-areal-model-purpose")
+                .and_then(|v| v.to_str().ok())
+            else {
+                // 无 REQUEST_OWNER 的后台会话标题请求：不带会话亲和头与依赖会话的动态模板头。
+                assert!(!entry.headers.contains_key("x-session-id"));
+                assert!(!entry.headers.contains_key("session-id"));
+                assert!(!entry.headers.contains_key("session_id"));
+                assert!(!entry.headers.contains_key("x-custom-affinity"));
+                assert!(!entry.headers.contains_key("x-dynamic-route"));
+                continue;
+            };
+
+            let wire_thread = entry.headers["x-areal-thread-id"].to_str().unwrap();
+            assert_eq!(entry.headers["thread-id"], wire_thread);
+            if wire_thread == thread.id {
+                assert_eq!(entry.headers["x-session-id"], "bench-task-99:a1");
+                assert_eq!(entry.headers["session-id"], "bench-task-99:a1");
+                assert_eq!(entry.headers["session_id"], "bench-task-99:a1");
+                assert_eq!(entry.headers["x-custom-affinity"], "bench-task-99:a1");
+                assert_eq!(
+                    entry.headers["x-dynamic-route"],
+                    format!("bench-task-99:a1|{purpose}")
+                );
+                if purpose == "summary" {
+                    saw_summary += 1;
+                } else if purpose == "solve" {
+                    saw_parent_solve += 1;
+                }
+            } else {
+                child_thread_id = Some(wire_thread.to_owned());
+                let expected = format!("bench-task-99:a1:{wire_thread}");
+                assert_eq!(entry.headers["x-session-id"], expected);
+                assert_eq!(entry.headers["session-id"], expected);
+                assert_eq!(entry.headers["session_id"], expected);
+                assert_eq!(entry.headers["x-custom-affinity"], expected);
+                assert_eq!(
+                    entry.headers["x-dynamic-route"],
+                    format!("{expected}|{purpose}")
+                );
+                saw_child_solve += 1;
+            }
+        }
+
+        assert!(
+            saw_parent_solve >= 5,
+            "expected retry + multi-step + resumed turns on parent ({saw_parent_solve})"
+        );
+        assert_eq!(saw_child_solve, 1);
+        assert_eq!(saw_summary, 1);
+        assert_ne!(child_thread_id.as_deref(), Some(thread.id.as_str()));
+
+        // 审计日志不得泄露自定义头部明文值。
+        for item in std::fs::read_dir(&audit_dir).unwrap() {
+            let path = item.unwrap().path();
+            if path.extension().and_then(|s| s.to_str()) == Some("json")
+                || path.extension().and_then(|s| s.to_str()) == Some("jsonl")
+            {
+                let content = std::fs::read_to_string(&path).unwrap();
+                assert!(!content.contains("router-dp8"));
+                assert!(!content.contains("trusted-secret-key"));
+            }
+        }
+    }
+}

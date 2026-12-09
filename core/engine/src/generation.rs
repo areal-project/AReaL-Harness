@@ -1082,15 +1082,14 @@ impl Engine {
                     emit_item(cell, "item/started", &thread_id, &turn_id, &item);
                 }
                 let mut completion_items = HashSet::from([item_id.clone()]);
-                let generation = cell
-                    .state
-                    .lock()
-                    .await
-                    .active
-                    .as_ref()
-                    .unwrap()
-                    .generation
-                    .clone();
+                let (generation, is_subagent) = {
+                    let state = cell.state.lock().await;
+                    (
+                        state.active.as_ref().unwrap().generation.clone(),
+                        state.thread.parent_thread_id.is_some()
+                            || state.thread.session_id != state.thread.id,
+                    )
+                };
                 let mut response_deadline = watchdog::ResponseDeadline::new(
                     crate::effective_model_request_timeout(
                         &self.limits,
@@ -1108,8 +1107,11 @@ impl Engine {
                 let response = {
                     let pending_response = tokio::time::timeout_at(
                         response_deadline.deadline(),
-                        model::REQUEST_OWNER
-                            .scope((thread_id.clone(), turn_id.clone()), async {
+                        model::scope_request_owner(
+                            thread_id.clone(),
+                            turn_id.clone(),
+                            is_subagent,
+                            async {
                                 anyhow::ensure!(
                                     !cancel.is_cancelled(),
                                     crate::outcome::TurnCancelled
@@ -1141,8 +1143,9 @@ impl Engine {
                                     ))
                                     .await
                                     .map(|stream| meter.wrap(stream))
-                            })
-                            .instrument(model_span.clone()),
+                            },
+                        )
+                        .instrument(model_span.clone()),
                     );
                     tokio::pin!(pending_response);
                     tokio::select! {

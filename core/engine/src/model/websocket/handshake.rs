@@ -55,23 +55,34 @@ impl HttpModel {
             builder = builder.tls_built_in_root_certs(false);
         }
         let key = generate_key();
-        let mut request = builder
-            .build()?
-            .get(&self.endpoint)
+        let is_subagent = REQUEST_SUBAGENT.try_with(|v| *v).unwrap_or(false);
+        let affinity_headers = affinity::websocket_affinity_headers(
+            owner,
+            is_subagent,
+            self.options.session_id.as_deref(),
+            self.options.session_id_header.as_deref(),
+            purpose,
+        );
+        let custom_headers = affinity::custom_request_headers(
+            &self.options.extra_headers,
+            owner,
+            is_subagent,
+            self.options.session_id.as_deref(),
+            purpose,
+        );
+        let mut request = builder.build()?.get(&self.endpoint);
+        if !affinity_headers.is_empty() {
+            request = request.headers(affinity_headers);
+        }
+        if !custom_headers.is_empty() {
+            request = request.headers(custom_headers);
+        }
+        request = request
             .header(header::CONNECTION, "Upgrade")
             .header(header::UPGRADE, "websocket")
             .header(header::SEC_WEBSOCKET_KEY, &key)
             .header(header::SEC_WEBSOCKET_VERSION, "13")
             .header("OpenAI-Beta", "responses_websockets=2026-02-06");
-        if purpose == RequestPurpose::Solve
-            && let Some((thread, _)) = owner
-        {
-            let identity = header::HeaderValue::from_str(thread)
-                .map_err(|_| anyhow::anyhow!("invalid thread identity header"))?;
-            request = request
-                .header("session-id", identity.clone())
-                .header("thread-id", identity);
-        }
         if let Some(credential) = &self.key {
             let mut value = header::HeaderValue::from_str(&format!("Bearer {credential}"))
                 .map_err(|_| anyhow::anyhow!("invalid model credential"))?;

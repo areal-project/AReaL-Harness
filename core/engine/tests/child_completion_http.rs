@@ -55,10 +55,11 @@ impl Fixture {
             m["role"] == "system"
                 && content(&m["content"]).starts_with("Generate a concise semantic session title")
         });
-        if self.responses && !naming {
+        if !naming {
             let thread = headers["x-areal-thread-id"].to_str().unwrap().to_owned();
             let turn = headers["x-areal-turn-id"].to_str().unwrap().to_owned();
             assert_eq!(headers["x-areal-model-purpose"], "solve");
+            assert_eq!(headers["x-session-id"].to_str().unwrap(), thread);
             assert_eq!(headers["session-id"].to_str().unwrap(), thread);
             assert_eq!(headers["thread-id"].to_str().unwrap(), thread);
             let previous = if child {
@@ -66,7 +67,7 @@ impl Fixture {
             } else {
                 self.parent_requests.load(Ordering::SeqCst)
             };
-            if previous == 0 {
+            if !self.responses || previous == 0 {
                 assert!(!headers.contains_key("x-codex-turn-state"));
             } else {
                 assert_eq!(headers["x-codex-turn-state"], "wire-route");
@@ -79,6 +80,7 @@ impl Fixture {
         } else {
             assert!(!headers.contains_key("x-areal-thread-id"));
             assert!(!headers.contains_key("x-areal-turn-id"));
+            assert!(!headers.contains_key("x-session-id"));
             assert!(!headers.contains_key("session-id"));
             assert!(!headers.contains_key("x-codex-turn-state"));
         }

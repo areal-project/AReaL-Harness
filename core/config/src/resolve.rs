@@ -276,6 +276,7 @@ const ENV: &[(&str, &str, &str)] = &[
 pub fn is_config_environment_name(name: &str) -> bool {
     name == "ASK_PERMISSIONS"
         || name == crate::proxy::MANAGED_PROXY
+        || crate::headers::is_runtime_header_environment_name(name)
         || ENV
             .iter()
             .any(|(key, alias, _)| name == *key || (!alias.is_empty() && name == *alias))
@@ -432,13 +433,21 @@ pub(crate) fn valid(field: &str, entry: &Entry) -> Result<()> {
                 return Err(reject("expected chat-completions or responses"));
             }
         }
-        "api_key_env" => {
-            if !value
-                .bytes()
-                .enumerate()
-                .all(|(i, b)| b.is_ascii_alphabetic() || b == b'_' || (i > 0 && b.is_ascii_digit()))
-            {
+        "api_key_env" | "session_id_env" | "headers_env" => {
+            if !crate::headers::is_valid_env_var_name(value) {
                 return Err(reject("expected an environment variable name"));
+            }
+        }
+        "session_id" => {
+            if !crate::headers::is_valid_session_id(value) {
+                return Err(reject(
+                    "session_id must be 1..=128 ASCII letters, digits, '_', '-', '.' or ':'",
+                ));
+            }
+        }
+        "session_id_header" => {
+            if let Err(message) = crate::headers::normalize_custom_header_name(value) {
+                return Err(reject(message));
             }
         }
         "history_thinking" => {
@@ -782,6 +791,7 @@ pub(crate) fn load_mode(
     };
     let catalog = file.catalog.clone();
     let catalog_managed = file.values.contains_key("model.catalog_version");
+    let file_model_headers = file.model_headers;
     let mut values = BTreeMap::new();
     for (field, value) in [
         ("delegation.inspection_permissions", "read-only"),
@@ -1126,6 +1136,9 @@ pub(crate) fn load_mode(
         .iter()
         .map(|(key, entry)| (key.clone(), entry.source.clone()))
         .collect();
+    for (header_name, entry) in &file_model_headers {
+        sources.insert(format!("model.headers.{header_name}"), entry.source.clone());
+    }
     sources.insert("home".into(), home_source);
     sources.insert("config_file".into(), selected_source);
     let mut tool_presentation = file.presentation;
@@ -1133,7 +1146,7 @@ pub(crate) fn load_mode(
         tool_presentation.profile = Some(entry.value.clone());
         tool_presentation.validate(&entry.source)?;
     }
-    let result = ResolvedCoreConfig {
+    let mut result = ResolvedCoreConfig {
         tool_presentation,
         inspection_permissions: match values["delegation.inspection_permissions"].value.as_str() {
             "inherit" => InspectionPermissions::Inherit,
@@ -1231,6 +1244,16 @@ pub(crate) fn load_mode(
             api_key_env: values
                 .get(&format!("{prefix}.api_key_env"))
                 .map(|e| e.value.clone()),
+            session_id: values.get("model.session_id").map(|e| e.value.clone()),
+            session_id_env: values.get("model.session_id_env").map(|e| e.value.clone()),
+            session_id_header: values
+                .get("model.session_id_header")
+                .and_then(|e| crate::headers::normalize_custom_header_name(&e.value).ok()),
+            headers_env: values.get("model.headers_env").map(|e| e.value.clone()),
+            headers: file_model_headers
+                .into_iter()
+                .map(|(k, entry)| (k, entry.value))
+                .collect(),
             reasoning_summary: values
                 .get("model.reasoning_summary")
                 .map(|e| e.value.clone()),
@@ -1512,6 +1535,9 @@ pub(crate) fn load_mode(
     if !management {
         result.credential(inputs)?;
     }
+    result
+        .warnings
+        .extend(result.model.transport_headers(&inputs.env).warnings);
     Ok(result)
 }
 

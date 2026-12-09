@@ -33,6 +33,12 @@ history_thinking = "preserve"
 max_retries = 2
 provider = "company"
 name = "your-model-id"
+# 可选：任务级会话亲和前缀（根线程用 <session_id>，子线程用 <session_id>:<child_thread_id>；也可设 AREAL_SESSION_ID）。
+# session_id_env = "AREAL_SESSION_ID"
+# session_id_header = "X-Router-Session"
+# headers_env = "AREAL_MODEL_HEADERS"
+# [model.headers]
+# X-Tenant-Id = "team-a"
 
 [model.providers.company]
 protocol = "chat-completions"

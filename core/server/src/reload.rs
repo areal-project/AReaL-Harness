@@ -38,6 +38,7 @@ pub fn model(
         }
         Err(error) => return Err(error.into()),
     };
+    let transport = config.transport_headers(&inputs.env);
     Ok(Arc::new(
         HttpModel::with_protocol(
             config.endpoint.clone(),
@@ -57,6 +58,9 @@ pub fn model(
             responses_websocket: config.responses_websocket,
             responses_prompt_cache: config.responses_prompt_cache,
             chat_prompt_cache: config.chat_prompt_cache,
+            session_id: transport.session_id,
+            session_id_header: transport.session_id_header,
+            extra_headers: transport.headers,
             reasoning_effort: config.reasoning_effort.clone(),
             service_tier: config.service_tier.clone(),
             summary_reasoning_effort: config.summary_reasoning_effort.clone(),

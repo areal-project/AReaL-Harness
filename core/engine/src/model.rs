@@ -963,6 +963,7 @@ pub(crate) enum SummaryReasoningFallback {
 // 请求归属用于审计；运行状态说明只影响 Chat 编码，不改变用途、路由或计量。
 tokio::task_local! {
     pub(crate) static REQUEST_OWNER: (String, String);
+    pub(crate) static REQUEST_SUBAGENT: bool;
     pub(crate) static CHAT_RUNTIME_POLICY: ChatRuntimePolicy;
     // 在构造 HTTP/WS 解码器时捕获；流后续不依赖执行它的 Tokio 任务。
     pub(crate) static RESPONSE_BUFFER_LIMIT: usize;
@@ -974,6 +975,21 @@ tokio::task_local! {
     pub(crate) static SUMMARY_REASONING_FALLBACK: SummaryReasoningFallback;
     // Responses 高推理模式下，为默认 16 KiB 输出上限提供求解输出保底并在纯思维链耗尽后阶梯抬升（仍受 Goal cap 约束）。
     pub(crate) static SOLVE_OUTPUT_FLOOR: u64;
+}
+
+/// 绑定当前模型请求的线程与轮次归属；`is_subagent` 用于在配置了上游任务会话前缀时隔离并发子线程路由。
+pub async fn scope_request_owner<F: std::future::Future>(
+    thread_id: String,
+    turn_id: String,
+    is_subagent: bool,
+    future: F,
+) -> F::Output {
+    REQUEST_OWNER
+        .scope(
+            (thread_id, turn_id),
+            REQUEST_SUBAGENT.scope(is_subagent, future),
+        )
+        .await
 }
 
 /// Local admission measurements, not provider/GPU utilization or RPM/TPM.
@@ -1455,6 +1471,9 @@ pub struct ModelOptions {
     pub responses_websocket: bool,
     pub responses_prompt_cache: bool,
     pub chat_prompt_cache: bool,
+    pub session_id: Option<String>,
+    pub session_id_header: Option<String>,
+    pub extra_headers: Vec<(String, String)>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
     pub top_k: Option<i64>,
@@ -1483,6 +1502,9 @@ impl Default for ModelOptions {
             responses_websocket: false,
             responses_prompt_cache: false,
             chat_prompt_cache: false,
+            session_id: None,
+            session_id_header: None,
+            extra_headers: Vec::new(),
             temperature: None,
             top_p: None,
             top_k: None,
@@ -1716,6 +1738,28 @@ impl HttpModel {
             options.reasoning_summary.is_none() || self.protocol == ModelProtocol::Responses,
             "reasoning summary requires responses protocol"
         );
+        // 会话亲和与上游自定义头部在模型入口二次清洗：非法或受保护项安全降级跳过，不使模型实例不可用。
+        options.session_id = options
+            .session_id
+            .take()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| areal_config::headers::is_valid_session_id(value));
+        options.session_id_header = options
+            .session_id_header
+            .take()
+            .and_then(|name| areal_config::headers::normalize_custom_header_name(&name).ok());
+        let mut sanitized_headers = std::collections::BTreeMap::new();
+        for (name, value) in options.extra_headers.drain(..) {
+            let trimmed = value.trim();
+            if let Ok(normalized) = areal_config::headers::normalize_custom_header_name(&name)
+                && areal_config::headers::is_valid_header_value(trimmed)
+                && (sanitized_headers.contains_key(&normalized)
+                    || sanitized_headers.len() < areal_config::headers::MAX_CUSTOM_HEADERS)
+            {
+                sanitized_headers.insert(normalized, trimmed.to_owned());
+            }
+        }
+        options.extra_headers = sanitized_headers.into_iter().collect();
         self.options = options;
         Ok(self)
     }
@@ -2171,12 +2215,16 @@ impl Model for HttpModel {
             body["tool_choice"] = json!("required");
             body["parallel_tool_calls"] = json!(false);
         }
+        let owner = REQUEST_OWNER.try_with(Clone::clone).ok();
+        let is_subagent = REQUEST_SUBAGENT.try_with(|v| *v).unwrap_or(false);
         if (self.options.responses_prompt_cache || self.options.chat_prompt_cache)
             && let Some(key) = affinity::prompt_cache_key(
                 self.protocol,
                 &self.name,
                 self.key.as_deref(),
-                REQUEST_OWNER.try_with(Clone::clone).ok(),
+                owner.clone(),
+                is_subagent,
+                self.options.session_id.as_deref(),
                 purpose,
             )
         {
@@ -2210,47 +2258,37 @@ impl Model for HttpModel {
         if let Some(route) = self.network_route {
             audit.value["networkRoute"] = json!(route);
         }
-        let routing = (self.protocol == ModelProtocol::Responses)
-            .then(|| {
-                self.http_affinity.begin(
-                    self.routing_scope,
-                    REQUEST_OWNER.try_with(Clone::clone).ok(),
-                    purpose,
-                )
-            })
-            .flatten();
+        let routing = self.http_affinity.begin(
+            self.routing_scope,
+            self.protocol,
+            owner.clone(),
+            is_subagent,
+            self.options.session_id.as_deref(),
+            self.options.session_id_header.as_deref(),
+            purpose,
+        );
+        let custom_headers = affinity::custom_request_headers(
+            &self.options.extra_headers,
+            owner.as_ref(),
+            is_subagent,
+            self.options.session_id.as_deref(),
+            purpose,
+        );
         let mut attempt = 0;
         let response = loop {
             let routing_headers = routing.as_ref().map(affinity::Lease::headers);
             let turn_state_sent = routing_headers
                 .as_ref()
                 .is_some_and(|headers| headers.contains_key("x-codex-turn-state"));
-            let mut request = self
-                .client
-                .post(&self.endpoint)
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(encoded.clone());
+            // 先写入会话亲和与已过滤的自定义头部，最后锁定传输帧类型与凭据，确保核心头部不可被覆盖。
+            let mut request = self.client.post(&self.endpoint).body(encoded.clone());
             if let Some(headers) = routing_headers {
                 request = request.headers(headers);
             }
-            // 由可信 Core 标识请求所有者；订阅适配器据此隔离短期路由状态。
-            // 不插入模型正文，不在无所有者的探测/标题请求之间共享状态。
-            if self.protocol == ModelProtocol::Responses
-                && let Ok((thread, turn)) = REQUEST_OWNER.try_with(Clone::clone)
-            {
-                request = request
-                    .header("x-areal-thread-id", thread)
-                    .header("x-areal-turn-id", turn)
-                    .header(
-                        "x-areal-model-purpose",
-                        match purpose {
-                            RequestPurpose::Solve => "solve",
-                            RequestPurpose::Summary => "summary",
-                            RequestPurpose::PromptPrediction => "promptPrediction",
-                            RequestPurpose::PermissionReview => "permissionReview",
-                        },
-                    );
+            if !custom_headers.is_empty() {
+                request = request.headers(custom_headers.clone());
             }
+            request = request.header(reqwest::header::CONTENT_TYPE, "application/json");
             if let Some(key) = &self.key {
                 request = request.bearer_auth(key);
             }

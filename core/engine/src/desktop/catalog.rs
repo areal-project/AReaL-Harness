@@ -64,6 +64,9 @@ pub struct ConfiguredModels {
     pub transport_provider: Option<(String, String)>,
     pub responses_prompt_cache: bool,
     pub chat_prompt_cache: bool,
+    pub session_id: Option<String>,
+    pub session_id_header: Option<String>,
+    pub extra_headers: Vec<(String, String)>,
     pub history_thinking: model::HistoryThinking,
     pub summary_reasoning_effort: Option<String>,
     pub summary_max_output_tokens: Option<u64>,
@@ -723,6 +726,9 @@ impl Engine {
             responses_websocket,
             responses_prompt_cache,
             chat_prompt_cache,
+            session_id,
+            session_id_header,
+            extra_headers,
             history_thinking,
             summary_reasoning_effort,
             summary_max_output_tokens,
@@ -758,6 +764,17 @@ impl Engine {
                 protocol == model::ModelProtocol::ChatCompletions
                     && configured.chat_prompt_cache
                     && selected_transport,
+                selected_transport
+                    .then(|| configured.session_id.clone())
+                    .flatten(),
+                selected_transport
+                    .then(|| configured.session_id_header.clone())
+                    .flatten(),
+                if selected_transport {
+                    configured.extra_headers.clone()
+                } else {
+                    Vec::new()
+                },
                 configured.history_thinking,
                 summary_effort,
                 configured.summary_max_output_tokens,
@@ -781,6 +798,9 @@ impl Engine {
                     responses_websocket,
                     responses_prompt_cache,
                     chat_prompt_cache,
+                    &session_id,
+                    &session_id_header,
+                    &extra_headers,
                     history_thinking,
                     &summary_reasoning_effort,
                     summary_max_output_tokens,
@@ -819,6 +839,9 @@ impl Engine {
                     responses_websocket,
                     responses_prompt_cache,
                     chat_prompt_cache,
+                    session_id,
+                    session_id_header,
+                    extra_headers,
                     history_thinking,
                     summary_reasoning_effort,
                     summary_max_output_tokens,
