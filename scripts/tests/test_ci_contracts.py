@@ -1024,9 +1024,11 @@ class CiContracts(unittest.TestCase):
             "host-protocol",
             "host",
             "linux-rust-build",
+            "linux-nextest-build",
             "linux-native-schema-build",
             "rust-tests",
             "linux-integration",
+            "linux-integration-extended",
             "native-macos",
             "container",
             "dependencies",
@@ -2533,20 +2535,29 @@ class CiContracts(unittest.TestCase):
         self.assertIn(
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", producer
         )
-        self.assertIn(
-            "cargo nextest archive --locked -p areal-engine --features test-support --archive-file target/ci/engine-tests.tar.zst",
-            producer,
-        )
-        self.assertIn("--archive-file target/ci/host-runtime-tests.tar.zst", producer)
-        self.assertIn("verify-nextest-partitions", producer)
-        self.assertIn("name: linux-nextest-engine-${{ github.run_id }}", producer)
-        self.assertIn("name: linux-nextest-host-runtime-${{ github.run_id }}", producer)
         self.assertIn("compression-level: 0", producer)
         self.assertIn("actions/cache/save@", producer)
         self.assertIn("sccache --show-stats", producer)
         # 精确键恢复 core-prebuilt-v2 禁止 restore-keys
-        core_restore = producer.split("id: core-cache-restore\n", 1)[1].split("      - name:", 1)[0]
+        core_restore = producer.split("id: core-cache-restore\n", 1)[1].split("      - ", 1)[0]
         self.assertNotIn("restore-keys:", core_restore)
+
+        # 并行 nextest 归档生产者（唯一 Linux sccache 发布者，单次 --workspace 编译切出三份 <350 MB 归档）
+        nextest_producer = job_blocks["linux-nextest-build"]
+        self.assertIn(
+            "cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native",
+            nextest_producer,
+        )
+        self.assertIn("--archive-file target/ci/engine-tests.tar.zst", nextest_producer)
+        self.assertIn("--archive-file target/ci/host-tests.tar.zst", nextest_producer)
+        self.assertIn("--archive-file target/ci/runtime-tests.tar.zst", nextest_producer)
+        self.assertIn("verify-nextest-partitions", nextest_producer)
+        self.assertIn("name: linux-nextest-engine-${{ github.run_id }}", nextest_producer)
+        self.assertIn("name: linux-nextest-host-${{ github.run_id }}", nextest_producer)
+        self.assertIn("name: linux-nextest-runtime-${{ github.run_id }}", nextest_producer)
+        self.assertIn("compression-level: 0", nextest_producer)
+        self.assertIn("actions/cache/save@", nextest_producer)
+        self.assertIn("sccache --show-stats", nextest_producer)
 
         # 并行次级生产者负责预编译 schema、doc-test 与 native/container 测试封包（只读 sccache）
         native_schema_producer = job_blocks["linux-native-schema-build"]
@@ -2561,6 +2572,11 @@ class CiContracts(unittest.TestCase):
         self.assertIn("core-cache.py verify-artifact", rust_tests)
         self.assertIn("sha256sum -c -", rust_tests)
         self.assertNotIn("sccache", rust_tests)
+
+        integration_extended = job_blocks["linux-integration-extended"]
+        self.assertIn("needs: [plan, linux-rust-build]", integration_extended)
+        self.assertIn("--item linux-integration:extended", integration_extended)
+        self.assertNotIn("sccache", integration_extended)
 
         integration = job_blocks["linux-integration"]
         self.assertIn("name: linux-native-tests-${{ github.run_id }}", integration)
@@ -2595,7 +2611,7 @@ class CiContracts(unittest.TestCase):
         )
         self.assertIn("github.ref == 'refs/heads/main'", linux_gate)
 
-        # 4. 计划中 schema/schema-rejection/rust-doc-tests 位于 verify-native-schema，rust-tests 为 6 片双归档 nextest
+        # 4. 计划中 schema/schema-rejection/rust-doc-tests 位于 verify-native-schema，rust-tests 为 6 片三归档 nextest
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))
         by_id = {item["id"]: item for item in plan["items"]}
         self.assertEqual(by_id["schema"]["group"], "verify-native-schema")
@@ -2609,7 +2625,8 @@ class CiContracts(unittest.TestCase):
         self.assertIn("target/ci/engine-tests.tar.zst", by_id["rust-tests:engine-1"]["command"])
         self.assertIn("--partition", by_id["rust-tests:engine-1"]["command"])
         self.assertIn("hash:1/4", by_id["rust-tests:engine-1"]["command"])
-        self.assertIn("target/ci/host-runtime-tests.tar.zst", by_id["rust-tests:host"]["command"])
+        self.assertIn("target/ci/host-tests.tar.zst", by_id["rust-tests:host"]["command"])
+        self.assertIn("target/ci/runtime-tests.tar.zst", by_id["rust-tests:runtime"]["command"])
 
     def test_preflight_prebuilt_native_tests_override_and_fail_closed(self):
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))

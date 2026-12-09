@@ -116,9 +116,11 @@ JOB_GROUPS = {
         "host-protocol": {"host-protocol"},
         "host": {"early", "verify"},
         "linux-rust-build": {"verify-build"},
+        "linux-nextest-build": {"verify-tests"},
         "linux-native-schema-build": {"verify-native-schema"},
         "rust-tests": {"verify-tests"},
         "linux-integration": {"verify-integration"},
+        "linux-integration-extended": {"verify-integration"},
         "native-macos": {"native"},
         "container": {"container"},
         "dependencies": {"audit"},
@@ -185,8 +187,8 @@ RUST_TEST_SHARDS = [
         "shard": "host",
         "id": "rust-tests:host",
         "packages": ["areal-host", "areal-app-server", "areal-server", "areal-cli", "areal-tui"],
-        "archive": "host-runtime",
-        "archive_file": "target/ci/host-runtime-tests.tar.zst",
+        "archive": "host",
+        "archive_file": "target/ci/host-tests.tar.zst",
     },
     {
         "shard": "runtime",
@@ -207,8 +209,8 @@ RUST_TEST_SHARDS = [
             "areal-runtime",
             "areal-runtime-fs",
         ],
-        "archive": "host-runtime",
-        "archive_file": "target/ci/host-runtime-tests.tar.zst",
+        "archive": "runtime",
+        "archive_file": "target/ci/runtime-tests.tar.zst",
     },
 ]
 
@@ -1697,7 +1699,8 @@ if __name__ == "__main__":
                 "items": ",".join(item_id for item_id in shard["items"] if item_id in planned_ids),
             }
             for shard in LINUX_INTEGRATION_SHARDS
-            if any(item_id in planned_ids for item_id in shard["items"])
+            if shard["shard"] != "extended"
+            and any(item_id in planned_ids for item_id in shard["items"])
         ]
     }
     if "verify" in groups:

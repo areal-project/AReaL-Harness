@@ -228,19 +228,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # 唯一 Linux Core & sccache 发布者：负责 Core v2 恢复/构建与按二进制过滤的双 nextest 归档
-  # （engine-tests.tar.zst 与 host-runtime-tests.tar.zst），与 linux-native-schema-build 并行消除关键路径串行阻塞。
+  # 唯一 Linux Core v2 发布者：仅负责 Core v2 恢复/构建并尽快释放 linux-integration-extended，
+  # 与 linux-nextest-build、linux-native-schema-build 三路并行以压低关键路径。
   linux-rust-build:
-    name: Linux Rust build and test archives
+    name: Linux Core build (v2 mold)
     needs: plan
     if: ${{ github.event_name != 'schedule' && needs.plan.outputs.verify_build == 'true' }}
     outputs:
       build_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
-      nextest_ready: ${{ steps.nextest-engine-artifact.outputs.artifact-id != '' && steps.nextest-host-runtime-artifact.outputs.artifact-id != '' && steps.nextest-archive.outputs.engine_archive_sha256 != '' && steps.nextest-archive.outputs.host_runtime_archive_sha256 != '' }}
       linux_core_manifest_sha256: ${{ steps.finalize-linux-core.outputs.manifest_sha256 }}
-      nextest_engine_sha256: ${{ steps.nextest-archive.outputs.engine_archive_sha256 }}
-      nextest_host_runtime_sha256: ${{ steps.nextest-archive.outputs.host_runtime_archive_sha256 }}
-      cache_saved: ${{ steps.core-cache-save.outcome == 'success' || steps.sccache-save.outcome == 'success' }}
+      cache_saved: ${{ steps.core-cache-save.outcome == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -248,10 +245,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24.22.1'
-          cache: npm
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
@@ -279,8 +272,7 @@ jobs:
           cmake --version
       - name: Verify effective clang + mold linking
         run: python3 scripts/ci-rust-tools.py verify-linux-mold
-      - name: Restore sccache
-        id: sccache-restore
+      - name: Restore sccache (read-only)
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ${{ runner.temp }}/sccache
@@ -297,10 +289,6 @@ jobs:
         with:
           path: target/ci/core-prebuilt
           key: ${{ steps.core-key.outputs.cache_key }}
-      - name: Install locked Node dependencies
-        run: |
-          npm ci --ignore-scripts
-          mkdir -p target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ci-plan-${{ github.run_id }}
@@ -329,34 +317,122 @@ jobs:
             --plan-hash "${{ needs.plan.outputs.plan_hash }}" \
             --ci-run-id "${{ github.run_id }}" \
             --github-output "$GITHUB_OUTPUT"
-      - name: Build binary-filtered cargo-nextest archives and verify exact partition parity
-        id: nextest-archive
-        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: core-artifact
+        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
+        with:
+          name: linux-core-build-${{ github.run_id }}
+          path: |
+            target/ci/linux-core-build.tar.gz
+            target/ci/linux-core-manifest.json
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Save prebuilt Linux Core v2 cache on main
+        id: core-cache-save
+        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/ci/core-prebuilt
+          key: ${{ steps.core-key.outputs.cache_key }}
+      - name: Show sccache statistics
+        if: always()
+        run: sccache --show-stats
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-rust-build
+          path: target/ci/checks/linux-rust-build/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # 唯一 Linux sccache 发布者 & 并行 nextest 归档生产者：统一以 --workspace 一次编译全部可移植测试，
+  # 通过 -E 按包过滤拆出 3 份 <350 MB 归档（engine / host / runtime），避免重复特性编译与大归档传输瓶颈。
+  linux-nextest-build:
+    name: Linux nextest test archives
+    needs: plan
+    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.verify_tests == 'true' }}
+    outputs:
+      nextest_ready: ${{ steps.nextest-engine-artifact.outputs.artifact-id != '' && steps.nextest-host-artifact.outputs.artifact-id != '' && steps.nextest-runtime-artifact.outputs.artifact-id != '' && steps.nextest-archive.outputs.engine_archive_sha256 != '' && steps.nextest-archive.outputs.host_archive_sha256 != '' && steps.nextest-archive.outputs.runtime_archive_sha256 != '' }}
+      nextest_engine_sha256: ${{ steps.nextest-archive.outputs.engine_archive_sha256 }}
+      nextest_host_sha256: ${{ steps.nextest-archive.outputs.host_archive_sha256 }}
+      nextest_runtime_sha256: ${{ steps.nextest-archive.outputs.runtime_archive_sha256 }}
+      cache_saved: ${{ steps.sccache-save.outcome == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Restore pinned CI Rust tools
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/ci-rust-tools
+          key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
+      - name: Install CI Rust tools and configure sccache + mold
+        id: rust-env
         run: |
+          python3 scripts/ci-rust-tools.py install --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
+          day="$(date -u +%Y-%m-%d)"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/sccache"
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
+          } >> "$GITHUB_ENV"
+          rustup show
+      - name: Restore sccache
+        id: sccache-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+          restore-keys: |
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Build single-compile binary-filtered cargo-nextest archives and verify exact parity
+        id: nextest-archive
+        run: |
+          mkdir -p target/ci/nextest-parity
+          HOST_FILTER='package(areal-host) | package(areal-app-server) | package(areal-server) | package(areal-cli) | package(areal-tui)'
+          RUNTIME_FILTER='package(areal-config) | package(areal-protocol) | package(areal-client-core) | package(areal-plugins) | package(areal-mcp) | package(areal-trajectory) | package(areal-service-host) | package(areal-local-service) | package(areal-runtime-protocol) | package(areal-runtime-host-tools) | package(areal-runtime-client) | package(areal-runtime-supervisor) | package(areal-runtime) | package(areal-runtime-fs)'
           t0=$(date +%s)
-          cargo nextest archive --locked -p areal-engine --features test-support --archive-file target/ci/engine-tests.tar.zst
+          # 三次归档保持完全相同的 --workspace --exclude 集合以共享一次 Cargo 编译结果，仅通过 -E 过滤入包二进制。
+          cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native \
+            -E 'package(areal-engine)' \
+            --archive-file target/ci/engine-tests.tar.zst
           t1=$(date +%s)
-          cargo nextest archive --locked \
-            -p areal-host -p areal-app-server -p areal-server -p areal-cli -p areal-tui \
-            -p areal-config -p areal-protocol -p areal-client-core -p areal-plugins -p areal-mcp \
-            -p areal-trajectory -p areal-service-host -p areal-local-service \
-            -p areal-runtime-protocol -p areal-runtime-host-tools -p areal-runtime-client \
-            -p areal-runtime-supervisor -p areal-runtime -p areal-runtime-fs \
-            --archive-file target/ci/host-runtime-tests.tar.zst
+          cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native \
+            -E "$HOST_FILTER" \
+            --archive-file target/ci/host-tests.tar.zst
           t2=$(date +%s)
+          cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native \
+            -E "$RUNTIME_FILTER" \
+            --archive-file target/ci/runtime-tests.tar.zst
+          t3=$(date +%s)
           engine_compressed="$(stat -c%s target/ci/engine-tests.tar.zst)"
           engine_raw="$(zstd -dc target/ci/engine-tests.tar.zst | wc -c)"
           engine_members="$(tar --zstd -tf target/ci/engine-tests.tar.zst | wc -l)"
           engine_sha="$(sha256sum target/ci/engine-tests.tar.zst | awk '{print $1}')"
-          hr_compressed="$(stat -c%s target/ci/host-runtime-tests.tar.zst)"
-          hr_raw="$(zstd -dc target/ci/host-runtime-tests.tar.zst | wc -c)"
-          hr_members="$(tar --zstd -tf target/ci/host-runtime-tests.tar.zst | wc -l)"
-          hr_sha="$(sha256sum target/ci/host-runtime-tests.tar.zst | awk '{print $1}')"
+          host_compressed="$(stat -c%s target/ci/host-tests.tar.zst)"
+          host_raw="$(zstd -dc target/ci/host-tests.tar.zst | wc -c)"
+          host_members="$(tar --zstd -tf target/ci/host-tests.tar.zst | wc -l)"
+          host_sha="$(sha256sum target/ci/host-tests.tar.zst | awk '{print $1}')"
+          runtime_compressed="$(stat -c%s target/ci/runtime-tests.tar.zst)"
+          runtime_raw="$(zstd -dc target/ci/runtime-tests.tar.zst | wc -c)"
+          runtime_members="$(tar --zstd -tf target/ci/runtime-tests.tar.zst | wc -l)"
+          runtime_sha="$(sha256sum target/ci/runtime-tests.tar.zst | awk '{print $1}')"
           echo "canary: nextest-engine-archive pack_elapsed=$(( t1 - t0 ))s compressed_bytes=$engine_compressed raw_bytes=$engine_raw members=$engine_members"
-          echo "canary: nextest-host-runtime-archive pack_elapsed=$(( t2 - t1 ))s compressed_bytes=$hr_compressed raw_bytes=$hr_raw members=$hr_members"
-          mkdir -p target/ci/nextest-parity
-          # 直接用已编译目标目录验证未分片全集与 hash:1/4..4/4 / host / runtime 的精确不相交并集，
-          # 并额外核对双归档自身测试清单与全集一致，避免重复全量解压。
+          echo "canary: nextest-host-archive pack_elapsed=$(( t2 - t1 ))s compressed_bytes=$host_compressed raw_bytes=$host_raw members=$host_members"
+          echo "canary: nextest-runtime-archive pack_elapsed=$(( t3 - t2 ))s compressed_bytes=$runtime_compressed raw_bytes=$runtime_raw members=$runtime_members"
           cargo nextest list --locked --workspace --exclude areal-runtime-exec-native --message-format json > target/ci/nextest-parity/workspace-all.json
           cargo nextest list --archive-file target/ci/engine-tests.tar.zst --workspace-remap . --message-format json -E 'package(areal-engine)' > target/ci/nextest-parity/engine-all.json
           for k in 1 2 3 4; do
@@ -370,8 +446,8 @@ jobs:
               target/ci/nextest-parity/engine-2.json \
               target/ci/nextest-parity/engine-3.json \
               target/ci/nextest-parity/engine-4.json
-          cargo nextest list --archive-file target/ci/host-runtime-tests.tar.zst --workspace-remap . --message-format json -E 'package(areal-host) | package(areal-app-server) | package(areal-server) | package(areal-cli) | package(areal-tui)' > target/ci/nextest-parity/host.json
-          cargo nextest list --archive-file target/ci/host-runtime-tests.tar.zst --workspace-remap . --message-format json -E 'package(areal-config) | package(areal-protocol) | package(areal-client-core) | package(areal-plugins) | package(areal-mcp) | package(areal-trajectory) | package(areal-service-host) | package(areal-local-service) | package(areal-runtime-protocol) | package(areal-runtime-host-tools) | package(areal-runtime-client) | package(areal-runtime-supervisor) | package(areal-runtime) | package(areal-runtime-fs)' > target/ci/nextest-parity/runtime.json
+          cargo nextest list --archive-file target/ci/host-tests.tar.zst --workspace-remap . --message-format json -E "$HOST_FILTER" > target/ci/nextest-parity/host.json
+          cargo nextest list --archive-file target/ci/runtime-tests.tar.zst --workspace-remap . --message-format json -E "$RUNTIME_FILTER" > target/ci/nextest-parity/runtime.json
           echo "== Verify full 6-shard workspace disjoint union parity across split archives =="
           python3 scripts/ci-rust-tools.py verify-nextest-partitions \
             --unpartitioned target/ci/nextest-parity/workspace-all.json \
@@ -384,26 +460,15 @@ jobs:
               target/ci/nextest-parity/runtime.json
           {
             echo "engine_archive_sha256=$engine_sha"
-            echo "host_runtime_archive_sha256=$hr_sha"
+            echo "host_archive_sha256=$host_sha"
+            echo "runtime_archive_sha256=$runtime_sha"
           } >> "$GITHUB_OUTPUT"
-          echo "canary: nextest-parity-and-stats elapsed=$(( $(date +%s) - t2 ))s total_elapsed=$(( $(date +%s) - t0 ))s"
+          echo "canary: nextest-parity-and-stats elapsed=$(( $(date +%s) - t3 ))s total_elapsed=$(( $(date +%s) - t0 ))s"
           du -sh target target/ci || true
           df -h . || true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        id: core-artifact
-        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
-        with:
-          name: linux-core-build-${{ github.run_id }}
-          path: |
-            target/ci/linux-core-build.tar.gz
-            target/ci/linux-core-manifest.json
-          compression-level: 0
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: nextest-engine-artifact
-        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' && steps.nextest-archive.outputs.engine_archive_sha256 != '' }}
+        if: ${{ always() && !cancelled() && steps.nextest-archive.outputs.engine_archive_sha256 != '' }}
         with:
           name: linux-nextest-engine-${{ github.run_id }}
           path: target/ci/engine-tests.tar.zst
@@ -412,22 +477,25 @@ jobs:
           overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        id: nextest-host-runtime-artifact
-        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' && steps.nextest-archive.outputs.host_runtime_archive_sha256 != '' }}
+        id: nextest-host-artifact
+        if: ${{ always() && !cancelled() && steps.nextest-archive.outputs.host_archive_sha256 != '' }}
         with:
-          name: linux-nextest-host-runtime-${{ github.run_id }}
-          path: target/ci/host-runtime-tests.tar.zst
+          name: linux-nextest-host-${{ github.run_id }}
+          path: target/ci/host-tests.tar.zst
           compression-level: 0
           if-no-files-found: error
           overwrite: true
           retention-days: 7
-      - name: Save prebuilt Linux Core v2 cache on main
-        id: core-cache-save
-        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: nextest-runtime-artifact
+        if: ${{ always() && !cancelled() && steps.nextest-archive.outputs.runtime_archive_sha256 != '' }}
         with:
-          path: target/ci/core-prebuilt
-          key: ${{ steps.core-key.outputs.cache_key }}
+          name: linux-nextest-runtime-${{ github.run_id }}
+          path: target/ci/runtime-tests.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Save Linux sccache on main
         id: sccache-save
         if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.sccache-restore.outputs.cache-hit != 'true' }}
@@ -438,13 +506,6 @@ jobs:
       - name: Show sccache statistics
         if: always()
         run: sccache --show-stats
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
-        with:
-          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-rust-build
-          path: target/ci/checks/linux-rust-build/
-          if-no-files-found: warn
-          retention-days: 7
 
   # 并行次级 Linux Rust 生产者（只读 sccache + mold）：并行执行预编译 Schema 校验、doc-test 与
   # 原生/容器测试二进制封包，消除对 linux-rust-build 与 rust-tests 的关键路径阻塞。
@@ -548,8 +609,8 @@ jobs:
 
   rust-tests:
     name: Linux Rust tests (${{ matrix.shard }})
-    needs: [plan, linux-rust-build]
-    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_tests == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-rust-build.outputs.nextest_ready == 'true' }}
+    needs: [plan, linux-rust-build, linux-nextest-build]
+    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_tests == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-nextest-build.outputs.nextest_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -587,8 +648,9 @@ jobs:
         env:
           ARCHIVE_KIND: ${{ matrix.archive }}
           ARCHIVE_FILE: ${{ matrix.archive_file }}
-          ENGINE_SHA: ${{ needs.linux-rust-build.outputs.nextest_engine_sha256 }}
-          HOST_RUNTIME_SHA: ${{ needs.linux-rust-build.outputs.nextest_host_runtime_sha256 }}
+          ENGINE_SHA: ${{ needs.linux-nextest-build.outputs.nextest_engine_sha256 }}
+          HOST_SHA: ${{ needs.linux-nextest-build.outputs.nextest_host_sha256 }}
+          RUNTIME_SHA: ${{ needs.linux-nextest-build.outputs.nextest_runtime_sha256 }}
         run: |
           t0=$(date +%s)
           python3 scripts/core-cache.py verify-artifact \
@@ -599,10 +661,12 @@ jobs:
             --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" \
             --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" \
             --expected-ci-run-id "${{ github.run_id }}"
-          expected_sha="$HOST_RUNTIME_SHA"
-          if [ "$ARCHIVE_KIND" = "engine" ]; then
-            expected_sha="$ENGINE_SHA"
-          fi
+          case "$ARCHIVE_KIND" in
+            engine) expected_sha="$ENGINE_SHA" ;;
+            host) expected_sha="$HOST_SHA" ;;
+            runtime) expected_sha="$RUNTIME_SHA" ;;
+            *) echo "unknown archive kind: $ARCHIVE_KIND" >&2; exit 1 ;;
+          esac
           echo "$expected_sha  $ARCHIVE_FILE" | sha256sum -c -
           echo "canary: shard-verify elapsed=$(( $(date +%s) - t0 ))s"
       - name: Run zero-compile Rust test shard ${{ matrix.shard }}
@@ -618,6 +682,73 @@ jobs:
         with:
           name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-rust-tests-${{ matrix.shard }}
           path: target/ci/checks/rust-tests-${{ matrix.shard }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # extended 分片仅依赖 Core 二进制，Core 构建完成后立即启动，不等待 native-tests 或 nextest 归档。
+  linux-integration-extended:
+    name: Linux Harness integration (extended)
+    needs: [plan, linux-rust-build]
+    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_integration == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            runtime/sdk-typescript/package-lock.json
+            core/sdk-typescript/package-lock.json
+      - name: Restore cached bubblewrap packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
+      - name: Prepare native Bubblewrap prerequisites and SDK dependencies
+        run: |
+          bash scripts/ci-bwrap-install.sh
+          make setup-node
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-core-build-${{ github.run_id }}
+          path: target/ci
+      - name: Restore verified Linux Core binaries
+        run: |
+          python3 scripts/core-cache.py verify-artifact \
+            --target-os Linux \
+            --target-arch X64 \
+            --archive target/ci/linux-core-build.tar.gz \
+            --manifest target/ci/linux-core-manifest.json \
+            --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" \
+            --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --expected-ci-run-id "${{ github.run_id }}"
+      - name: Run zero-compile Linux Harness integration shard extended
+        env:
+          NO_PROXY: 127.0.0.1,localhost
+          AREAL_PREBUILT_CORE: '1'
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-integration --item linux-integration:extended --dependencies target/ci/checks/linux-rust-build/core/report.json --output target/ci/checks/linux-integration-extended 2>&1 | tee target/ci/linux-integration-extended.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure()
+        with:
+          name: linux-integration-extended-logs
+          path: target/ci/
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-integration-extended
+          path: target/ci/checks/linux-integration-extended/
           if-no-files-found: warn
           retention-days: 7
 
@@ -985,7 +1116,7 @@ jobs:
   # 保留原检查名；矩阵和容器必须全部成功，不能把跳过或取消视为通过。
   linux:
     name: Linux checks and container Runtime
-    needs: [plan, host-protocol, host, linux-rust-build, linux-native-schema-build, rust-tests, linux-integration, native-macos, container, dependencies]
+    needs: [plan, host-protocol, host, linux-rust-build, linux-nextest-build, linux-native-schema-build, rust-tests, linux-integration, linux-integration-extended, native-macos, container, dependencies]
     if: always() && github.event_name != 'schedule'
     permissions:
       contents: read
@@ -1009,7 +1140,7 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci-gate.py --workflow verify --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}"
       - name: Prune stale main-branch Actions caches after saves
-        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true') }}
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000
