@@ -10,10 +10,10 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue" alt="Apache-2.0 许可证"></a>
     <a href="docs/guides/installation.md"><img src="https://img.shields.io/badge/Status-Developer%20preview-orange" alt="开发预览：查看安装方式"></a>
   </p>
-  <p><a href="docs/guides/quickstart.md">快速开始</a> · <a href="docs/features.md">能力与边界</a> · <a href="docs/README.md">文档</a> · <a href="CONTRIBUTING.md">参与贡献</a></p>
+  <p><a href=".github/README.md">Project README (English)</a> · <a href=".github/README.md#benchmark-results">Benchmark results</a> · <a href="docs/guides/quickstart.md">快速开始</a> · <a href="docs/features.md">能力与边界</a> · <a href="docs/README.md">文档</a> · <a href="CONTRIBUTING.md">参与贡献</a></p>
 </div>
 
-![AReaL-Harness 架构：Clients → Core → Runtime](docs/design/diagrams/architecture.svg)
+![AReaL-Harness 架构：Clients → Host → Core → Runtime](docs/design/diagrams/architecture.svg)
 
 ## 🎯 Focus On
 

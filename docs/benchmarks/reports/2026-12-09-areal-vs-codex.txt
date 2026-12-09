@@ -1,0 +1,50 @@
+AReaL-Harness vs. Codex: Benchmark Results
+AReaL Team, December 9, 2026
+
+Unrounded aggregate data for Tables 1–3 of the comparison report, transcribed
+from its companion Data and Sources notes. Both runners used the same model
+within each suite and maximum reasoning effort on every run.
+
+Table 1. FrontierHarness v1.1 | GPT-6.2-Astra | all 62 tasks
+                                       AReaL-Harness v30     Codex 0.174.0
+Tasks solved                                      46/62             44/62
+Tokens, all attempts                         48,107,605        65,142,352
+Tokens, final attempts                       44,488,208        50,608,240
+Cumulative agent-phase seconds                 42,296.4          47,134.3
+
+The v30.1 summary reuses this v30 run. The Codex denominator includes one
+timeout.
+
+Table 2. Terminal-Bench 4.1 | GPT-6-Astra | 63 executable tasks
+                                     AReaL-Harness v30.1     Codex 0.166.0
+Pass@1                                            34/63             32/63
+
+Three tasks requiring H100 GPUs were excluded. The report gives no token or
+duration totals for this comparison.
+
+Table 3. AReaL-Harness Bench v0.3 | GPT-6.2-Astra | all 95 tasks
+                                     AReaL-Harness v30.1     Codex 0.174.0
+Tasks solved                                      77/95             77/95
+Tokens, all attempts                        126,574,745       194,545,077
+Tokens, final attempts                      126,574,745       178,625,388
+Cumulative final-attempt wall seconds          65,931.8          77,620.0
+Tasks retried                                         0                 3
+
+This suite contains 28 original tasks and 67 from open-source benchmarks:
+16 each from SWE-bench Pro V2, Terminal-Bench 4.1, FrontierHarness v1.1, and
+τ-bench (Retail/Airline combined), plus 3 from SpreadsheetBench 2 Verified.
+The unweighted mean of the five capability-group pass rates was 71.67% for
+AReaL-Harness and 67.50% for Codex.
+
+Measurement and rounding
+  Tokens = evaluated agent input (including cached input) + output. Token
+  counts are not price weighted. The τ-bench user simulator is accounted for
+  separately. Final attempts count only the last attempt at each task.
+
+  Time is summed over tasks, even when they run in parallel. The time basis
+  is given per suite above. No batch elapsed time is reported.
+
+  Percentage-point difference = 100 * (AReaL solved - Codex solved) / tasks.
+  Relative change (%) = 100 * (AReaL total / Codex total - 1).
+  Round after computing the difference. One hour is 3,600 seconds and one
+  million tokens is 1,000,000 tokens.
