@@ -63,7 +63,15 @@ async function inspectScriptGraph(entryFiles, scriptsRoot, root) {
       }
       if (ts.isCallExpression(node)) {
         const firstArg = node.arguments[0];
-        if (firstArg && ts.isStringLiteralLike(firstArg) && firstArg.text === "electron") {
+        const isElectronLoadCall =
+          (ts.isIdentifier(node.expression) && node.expression.text === "require") ||
+          node.expression.kind === ts.SyntaxKind.ImportKeyword;
+        if (
+          isElectronLoadCall &&
+          firstArg &&
+          ts.isStringLiteralLike(firstArg) &&
+          firstArg.text === "electron"
+        ) {
           hit = `${rel}:require("electron")`;
           return;
         }

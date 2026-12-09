@@ -35,9 +35,6 @@ const cliData = join(source.coreHome, cliProject.id, "state");
 const cliScratch = join(root, "cli-scratch");
 for (const path of [home, user, workspace, guiWorkspace, cliScratch, ...Object.values(source)])
   await mkdir(path, { mode: 0o700 });
-await writeFile(join(source.coreHome, "projects.json"), JSON.stringify([cliProject]), {
-  mode: 0o600,
-});
 for (const key of Object.keys(process.env)) {
   if (/^(AREAL_|OPENAI_|ANTHROPIC_)/.test(key) || key === "ELECTRON_RUN_AS_NODE")
     delete process.env[key];
@@ -114,6 +111,10 @@ try {
     },
   });
   await owner.init({ deferCredentials: true });
+  // gui.registerSource 要求干净的 coreHome；注册完成后再写入桌面别名索引供 desktop.core.subscribe 关联既有 CLI 项目。
+  await writeFile(join(source.coreHome, "projects.json"), JSON.stringify([cliProject]), {
+    mode: 0o600,
+  });
   const launch = await owner.prepareNative(
     {
       binary,

@@ -135,7 +135,6 @@ async function prepareHistorySource(owner, projects) {
   const staged = coreHome + "-history-staging";
   await rename(coreHome, staged);
   await mkdir(coreHome, { mode: 0o700 });
-  await writeFile(join(coreHome, "projects.json"), "[]", { mode: 0o600 });
   await owner.init();
   for (const project of projects) {
     const dataDir = join(coreHome, project.id, "state");

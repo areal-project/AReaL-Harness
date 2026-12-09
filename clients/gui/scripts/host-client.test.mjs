@@ -1410,6 +1410,7 @@ test("desktop writes negotiate gui-write-v1, carry the Gateway context and never
     "persistedHistoryV1",
     "sessionOpenAutoV1",
     "activationErrorV1",
+    "conversationTextAppendV1",
   ]);
   assert.equal(client.writable("session.send"), true);
   assert.equal(client.writable("session.create"), false);
@@ -1509,6 +1510,7 @@ test("browser clients never offer gui-write-v1", async (t) => {
     "persistedHistoryV1",
     "sessionOpenAutoV1",
     "activationErrorV1",
+    "conversationTextAppendV1",
   ]);
   assert.equal(client.writable("session.send"), false);
 });

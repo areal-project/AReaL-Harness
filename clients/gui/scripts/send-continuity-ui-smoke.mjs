@@ -19,7 +19,7 @@ const vite = await createServer({
       "@areal/workbench/history-projection",
       "@areal/workbench/model-selection",
       ...Object.keys(require("../packages/workbench/package.json").exports)
-        .filter((name) => name.startsWith("./desktop-contract/"))
+        .filter((name) => name.startsWith("./desktop-contract/") && !name.includes("*"))
         .map((name) => `@areal/workbench/${name.slice(2)}`),
     ],
   },

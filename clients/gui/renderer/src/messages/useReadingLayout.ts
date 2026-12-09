@@ -272,7 +272,7 @@ export function useReadingLayout(
         event.pointerType !== "touch" &&
         event.clientX >= element.getBoundingClientRect().right - 16;
       if (onScrollbar) clearDisclosure();
-      if (hasPendingReading()) readHere();
+      if (hasPendingReading() || !atBottom()) readHere();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (

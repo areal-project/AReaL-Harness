@@ -1266,11 +1266,10 @@ try {
       await agentsPanel.locator(`header [data-agent-avatar="${liveChild.id}"]`).getAttribute("src"),
       liveAvatar,
     );
+    // CONV-PARALLEL-01：父时间线子代理行使用中性图标，不渲染彩色头像。
     assert.equal(
-      await page
-        .locator(`[data-testid=chat-view] [data-agent-avatar="${liveChild.id}"]`)
-        .getAttribute("src"),
-      liveAvatar,
+      await page.locator(`[data-testid=chat-view] [data-agent-avatar="${liveChild.id}"]`).count(),
+      0,
     );
     await shot("02a-agent-running");
     await agentsPanel.getByRole("button", { name: "关闭子代理面板", exact: true }).click();
@@ -1319,13 +1318,13 @@ try {
     await doneTool.waitFor();
     await doneTool.locator("button[aria-expanded]").click();
     await donePane.getByLabel("工具结果", { exact: true }).waitFor();
-    const doneAvatar = await page
-      .locator(`[data-testid=chat-view] [data-agent-avatar="${doneChild.id}"]`)
+    const doneAvatar = await agentsPanel
+      .locator(`header [data-agent-avatar="${doneChild.id}"]`)
       .getAttribute("src");
     assert.ok(doneAvatar.startsWith("data:image/svg+xml"));
     assert.equal(
-      await agentsPanel.locator(`header [data-agent-avatar="${doneChild.id}"]`).getAttribute("src"),
-      doneAvatar,
+      await page.locator(`[data-testid=chat-view] [data-agent-avatar="${doneChild.id}"]`).count(),
+      0,
     );
     await shot("02b-agent-completed");
     await agentsPanel.getByRole("button", { name: "关闭子代理面板", exact: true }).click();
