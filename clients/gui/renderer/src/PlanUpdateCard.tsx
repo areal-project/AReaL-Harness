@@ -96,7 +96,11 @@ export function PlanUpdateCard({
             className="flex min-w-0 items-start gap-2"
           >
             <PlanStepIcon status={step.status} />
-            <span className="sr-only">{t("chat.plan.stepStatus", { status: step.status })}</span>
+            <span className="sr-only">
+              {t("chat.plan.stepStatus", {
+                status: step.status === "cancelled" ? "canceled" : step.status,
+              })}
+            </span>
             <span
               className={
                 step.status === "inProgress"
