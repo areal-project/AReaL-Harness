@@ -9,9 +9,9 @@
   transition-duration: var(--motion-fast);
   transition-timing-function: var(--ease-standard);
 }
-/* 与 observeVisibleAnimation 配合：未登记或屏外时暂停。 */
+/* 与 observeVisibleAnimation 配合：未登记或屏外时暂停；12 步进节拍避免 120Hz 持续 SVG 重绘。 */
 .areal-visible-spin {
-  animation: areal-visible-spin var(--motion-cycle) linear var(--motion-loop);
+  animation: areal-visible-spin var(--motion-cycle) steps(12) var(--motion-loop);
   animation-play-state: var(--visible-animation-state, paused);
 }
 @keyframes areal-visible-spin {
@@ -36,9 +36,9 @@
 @import "./components/empty-state/empty-state.css";
 @import "./components/sheet/sheet.css";
 
-/* Tailwind 自带的 animate-spin 写死 1s 和 infinite，改走动效变量，减少动效时随之停住。 */
+/* Tailwind 自带的 animate-spin 写死 1s linear infinite，改走动效变量与 12 步进节拍，减少 120Hz GPU 合成占用。 */
 @theme {
-  --animate-spin: spin var(--motion-cycle) linear var(--motion-loop);
+  --animate-spin: spin var(--motion-cycle) steps(12) var(--motion-loop);
 }
 
 /* 渐进启用超椭圆圆角：仅在支持的 Chromium/Electron 宿主生效，回退为普通圆角。 */

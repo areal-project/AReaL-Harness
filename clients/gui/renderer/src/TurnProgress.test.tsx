@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { TurnProgress } from "./TurnProgress.js";
+import { TurnProgress, TurnProgressPanelBody } from "./TurnProgress.js";
 import { withHistoryTopology } from "./conversationTurns.js";
 
 const { pageTopology } = createRequire(import.meta.url)("@areal/workbench/history-projection");
@@ -192,5 +193,94 @@ describe("TurnProgress heading", () => {
     expect(markup).toMatch(/<svg[^>]*class="[^"]*\bopen\b/);
     expect(markup).not.toContain("chat.progress.unconfirmed");
     expect(markup).not.toContain("turn-failure-indicator");
+  });
+
+  it("falls back to completed progress wording rather than in-progress defaultLabel when a finished turn lacks durationMs", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TurnProgress, {
+        settled: true,
+        summaryAvailable: true,
+        connected: true,
+        turn: { id: "turn-no-dur", status: "completed" },
+        children: "Activity content",
+      }),
+    );
+    expect(markup).toContain("chat.turn.completedProgress");
+    expect(markup).not.toContain("chat.progress.defaultLabel");
+  });
+
+  it("freezes collapsed panel children from re-rendering during streaming bursts and resumes on expand", () => {
+    const compare = (
+      TurnProgressPanelBody as unknown as {
+        compare: (
+          prev: { expanded: boolean; children: unknown },
+          next: { expanded: boolean; children: unknown },
+        ) => boolean;
+      }
+    ).compare;
+    expect(typeof compare).toBe("function");
+    expect(compare({ expanded: false, children: "v1" }, { expanded: false, children: "v2" })).toBe(
+      true,
+    );
+    expect(compare({ expanded: false, children: "v2" }, { expanded: true, children: "v3" })).toBe(
+      false,
+    );
+    expect(compare({ expanded: true, children: "v3" }, { expanded: true, children: "v4" })).toBe(
+      false,
+    );
+    expect(compare({ expanded: true, children: "v4" }, { expanded: false, children: "v5" })).toBe(
+      false,
+    );
+  });
+
+  it("shows aggregated compaction count in collapsed header and omits it when expanded or zero", () => {
+    const collapsed = renderToStaticMarkup(
+      createElement(TurnProgress, {
+        settled: true,
+        summaryAvailable: true,
+        connected: true,
+        compactionCount: 3,
+        turn: { id: "turn-cmp", status: "completed", durationMs: 72 * 60 * 1000 + 58 * 1000 },
+        children: "Activity content",
+      }),
+    );
+    expect(collapsed).toContain("Worked for 72m 58s");
+    expect(collapsed).toContain("chat.progress.compactionCount");
+    expect(collapsed).not.toContain("conversation-event");
+
+    const expanded = renderToStaticMarkup(
+      createElement(TurnProgress, {
+        settled: false,
+        summaryAvailable: true,
+        connected: true,
+        compactionCount: 3,
+        turn: {
+          id: "turn-cmp-open",
+          status: "interrupted",
+          durationMs: 72 * 60 * 1000 + 58 * 1000,
+        },
+        children: "Activity content",
+      }),
+    );
+    expect(expanded).toContain("Worked for 72m 58s");
+    expect(expanded).not.toContain("chat.progress.compactionCount");
+  });
+
+  it("uses stepped GPU-composited cadence for continuous thinking/spinner animations instead of uncapped linear loops", () => {
+    const thinkingCss = readFileSync(
+      new URL(
+        "../../packages/ui/src/conversation/thinking-status/thinking-status.css",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const uiStylesCss = readFileSync(
+      new URL("../../packages/ui/src/styles.css", import.meta.url),
+      "utf8",
+    );
+    expect(thinkingCss).toMatch(/animation:\s*areal-thinking-sweep[^;]*steps\(/);
+    expect(thinkingCss).toContain("contain: layout style paint;");
+    expect(uiStylesCss).toMatch(/--animate-spin:[^;]*steps\(/);
+    expect(uiStylesCss).toMatch(/animation:\s*areal-visible-spin[^;]*steps\(/);
   });
 });

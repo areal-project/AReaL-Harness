@@ -485,4 +485,45 @@ describe("TurnExecution failures", () => {
     expect(markup).toContain("已应用 · src/a.ts");
     expect(markup).toContain("失败 · src/b.ts（CONFLICT: file already exists）");
   });
+
+  it("memo skips re-rendering TurnExecution when only invisible reasoning items change", () => {
+    const compare = (
+      TurnExecution as unknown as {
+        compare: (
+          prev: {
+            readingKey?: string;
+            threadId: string;
+            renderStamp?: string;
+            items: Data[];
+          },
+          next: {
+            readingKey?: string;
+            threadId: string;
+            renderStamp?: string;
+            items: Data[];
+          },
+        ) => boolean;
+      }
+    ).compare;
+    const toolA = read("a");
+    const toolB = read("b");
+    const prev = {
+      readingKey: "rk",
+      threadId: "thread",
+      renderStamp: "stamp-1",
+      items: [toolA, toolB, { id: "m1:think", type: "reasoning", content: ["step 1"] }],
+    };
+    const next = {
+      readingKey: "rk",
+      threadId: "thread",
+      renderStamp: "stamp-1",
+      items: [toolA, toolB, { id: "m1:think", type: "reasoning", content: ["step 1 + more"] }],
+    };
+    expect(compare(prev, next)).toBe(true);
+    const nextWithNewTool = {
+      ...next,
+      items: [toolA, toolB, read("c")],
+    };
+    expect(compare(prev, nextWithNewTool)).toBe(false);
+  });
 });

@@ -89,7 +89,9 @@ export function turnPresentation(
     finalMessage?.id ??
     // 过渡：到 0.2.0 删；旧快照终态回复标识回退到推断回复。
     legacyReply?.id ??
-    (turn.status !== "inProgress" && !pendingInput ? responseMessage?.id : undefined);
+    (turn.status !== "inProgress" && !pendingInput && responseMessage === tail
+      ? responseMessage?.id
+      : undefined);
   const groups = progressGroups(segments, turn.id, legacyReply?.id, terminalReplyId);
   const firstProgress = groups.findIndex(
     (group) => group.progress && hasVisibleProgressEntries(group.entries),

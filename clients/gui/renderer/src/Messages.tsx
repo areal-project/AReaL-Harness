@@ -38,6 +38,10 @@ import { useReadingLayout, type ReadingHeightBridge } from "./messages/useReadin
 import { useOlderHistory } from "./messages/useOlderHistory.js";
 import { renderTranscriptTurn } from "./messages/renderTranscriptTurn.js";
 import {
+  absorbableTurnTailNotices,
+  turnStartsWithContinuationNotice,
+} from "./messages/turnNoticeCoalescing.js";
+import {
   ANCHOR_EAGER_RADIUS,
   computeIncomingEagerTurnIds,
   TAIL_EAGER_TURNS,
@@ -49,6 +53,33 @@ import {
 } from "./messages/turnHeightCache.js";
 import type { TurnContext } from "./messages/turnContext.js";
 import { useReplyContent } from "./messages/useReplyContent.js";
+
+const turnUnresolvedCache = new WeakMap<object, boolean>();
+
+function isTurnUnresolved(turn: Data): boolean {
+  if (turn && typeof turn === "object") {
+    const cached = turnUnresolvedCache.get(turn);
+    if (cached !== undefined) return cached;
+  }
+  const result = dataItems(turn.items).some(
+    (item: Data) =>
+      item.type === "dynamicToolCall" &&
+      (item.status === "inProgress" ||
+        item.execution?.outcome === "running" ||
+        recordItems(item.execution?.hooks).some((hook: Data) => hook.outcome === "running") ||
+        recordItems(item.execution?.plugin?.operations).some(
+          (op: Data) => op.outcome === "running",
+        ) ||
+        (!item.execution?.inspection &&
+          (item.execution?.outcome === "unknown" ||
+            recordItems(item.execution?.hooks).some((hook: Data) => hook.outcome === "unknown") ||
+            recordItems(item.execution?.plugin?.operations).some(
+              (op: Data) => op.outcome === "unknown",
+            )))),
+  );
+  if (turn && typeof turn === "object") turnUnresolvedCache.set(turn, result);
+  return result;
+}
 
 export function Messages({
   project,
@@ -208,25 +239,8 @@ export function Messages({
     !thread.parentThreadId &&
     !thread.desktop?.archived &&
     (!thread.conversation || thread.conversation.kind === "fork");
-  const unresolved = (turn: Data) =>
-    (turn.items ?? []).some(
-      (item: Data) =>
-        item.type === "dynamicToolCall" &&
-        (item.status === "inProgress" ||
-          item.execution?.outcome === "running" ||
-          recordItems(item.execution?.hooks).some((hook: Data) => hook.outcome === "running") ||
-          recordItems(item.execution?.plugin?.operations).some(
-            (op: Data) => op.outcome === "running",
-          ) ||
-          (!item.execution?.inspection &&
-            (item.execution?.outcome === "unknown" ||
-              recordItems(item.execution?.hooks).some((hook: Data) => hook.outcome === "unknown") ||
-              recordItems(item.execution?.plugin?.operations).some(
-                (op: Data) => op.outcome === "unknown",
-              )))),
-    );
   const prefixIssue = (thread.turns ?? []).map((turn: Data) =>
-    turn.status === "inProgress" || unresolved(turn) ? turn.id : "",
+    turn.status === "inProgress" || isTurnUnresolved(turn) ? turn.id : "",
   );
   const earlierIssues = precedingTurnIssues(prefixIssue);
   const turns = dataItems(thread.turns);
@@ -604,12 +618,38 @@ export function Messages({
             const anchorTurnIndex = anchorTurnId
               ? turns.findIndex((item: Data) => item.id === anchorTurnId)
               : -1;
+            const modelChanges = dataItems(thread.desktop?.modelChanges);
+            const hasModelChangeAfter = (turnId: string) =>
+              modelChanges.some((change) => (change.afterTurnId ?? undefined) === turnId);
             return turns.map((turn: Data, turnIndex: number) => {
               const isInherited = inheritedIds.has(turn.id);
               const forkPreTurnCompaction =
                 isInherited &&
                 turnIndex === inherited.turns.length - 1 &&
                 hasForkPreTurnCompaction(localThread);
+              const nextTurn = turns[turnIndex + 1];
+              const tailNoticesAbsorbed =
+                !!nextTurn &&
+                turn.id !== continuableTurnId &&
+                !hasModelChangeAfter(turn.id) &&
+                turnStartsWithContinuationNotice(nextTurn) &&
+                absorbableTurnTailNotices(turn, t, forkPreTurnCompaction).length > 0;
+              const prevTurn = turnIndex > 0 ? turns[turnIndex - 1] : undefined;
+              const prevInherited = prevTurn ? inheritedIds.has(prevTurn.id) : false;
+              const prevForkPreTurnCompaction =
+                prevInherited &&
+                turnIndex - 1 === inherited.turns.length - 1 &&
+                hasForkPreTurnCompaction(localThread);
+              const leadingExternalNotices =
+                prevTurn &&
+                prevTurn.id !== continuableTurnId &&
+                !hasModelChangeAfter(prevTurn.id) &&
+                turnStartsWithContinuationNotice(turn)
+                  ? absorbableTurnTailNotices(prevTurn, t, prevForkPreTurnCompaction)
+                  : undefined;
+              const leadingNoticesKey = leadingExternalNotices?.length
+                ? leadingExternalNotices.map((entry) => `${entry.id}:${entry.label}`).join("|")
+                : "";
               const firstLocalTurnId = Array.isArray(localThread.turns)
                 ? localThread.turns[0]?.id
                 : undefined;
@@ -636,7 +676,7 @@ export function Messages({
                 <MemoTurn
                   key={JSON.stringify([owner, turn.id])}
                   turn={turn}
-                  stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message])}`} // raw-error-ok: 渲染缓存键
+                  stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message, tailNoticesAbsorbed, leadingNoticesKey])}`} // raw-error-ok: 渲染缓存键
                   render={() =>
                     renderTranscriptTurn(turnContext, {
                       turn,
@@ -649,6 +689,10 @@ export function Messages({
                       anchorTurnIndex,
                       forceEager,
                       measuredHeight,
+                      leadingExternalNotices: leadingExternalNotices?.length
+                        ? leadingExternalNotices
+                        : undefined,
+                      tailNoticesAbsorbed,
                     })
                   }
                 />

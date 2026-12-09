@@ -2,7 +2,7 @@ import { readingDisclosure, rememberDisclosure } from "./conversationReading.js"
 import { messageResponseSettled } from "./conversationReadingDom.js";
 import { Button } from "@areal/ui";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { TurnElapsed } from "./TurnElapsed.js";
@@ -12,6 +12,14 @@ const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEff
 
 /** 过程组因回合完成而自动收起前派发的事件名；冒泡到消息列表。 */
 export const progressAutoCollapse = "areal:progress-auto-collapse";
+
+/** 折叠态下冻结已挂载过程面板的子树重渲染，避免隐藏面板在高频流式增量下重复执行 Markdown 解析与 DOM 对账；展开时立即同步最新内容。 */
+export const TurnProgressPanelBody = memo(
+  function TurnProgressPanelBody({ children }: { expanded: boolean; children: ReactNode }) {
+    return <>{children}</>;
+  },
+  (prev, next) => !prev.expanded && !next.expanded,
+);
 
 /** Local disclosure only. The parent supplies ordered content; children mount on
  * first expansion and stay mounted so collapsing never resets command details. */
@@ -24,6 +32,7 @@ export function TurnProgress({
   connected = false,
   awaiting = false,
   readingKey,
+  compactionCount = 0,
 }: {
   settled: boolean;
   summaryAvailable: boolean;
@@ -33,6 +42,7 @@ export function TurnProgress({
   connected?: boolean;
   awaiting?: boolean;
   readingKey?: string;
+  compactionCount?: number;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(
@@ -78,6 +88,11 @@ export function TurnProgress({
       root.current?.dispatchEvent(new Event(messageResponseSettled, { bubbles: true }));
     }
   }, [autoCollapsed, expanded]);
+  const baseHeadingLabel = label ?? t("chat.progress.defaultLabel");
+  const headingLabel =
+    compactionCount > 0 && !expanded
+      ? `${baseHeadingLabel} · ${t("chat.progress.compactionCount", { count: compactionCount })}`
+      : baseHeadingLabel;
   return (
     <Collapsible.Root ref={root} open={expanded} className="turn-progress">
       {summaryAvailable &&
@@ -86,6 +101,7 @@ export function TurnProgress({
             turn={turn}
             connected={connected}
             awaiting={awaiting}
+            compactionCount={compactionCount}
             disclosure={{
               expanded,
               controls: id,
@@ -100,13 +116,13 @@ export function TurnProgress({
                 size="none"
                 type="button"
                 aria-label={t("chat.progress.accessibleLabel", {
-                  label: label ?? t("chat.progress.defaultLabel"),
+                  label: headingLabel,
                 })}
                 aria-expanded={expanded}
                 aria-controls={id}
                 onClick={toggle}
               >
-                <span>{label ?? t("chat.progress.defaultLabel")}</span>
+                <span>{headingLabel}</span>
                 <ActivityIcon kind="chevron" size={14} className={expanded ? "open" : ""} />
               </Button>
             </div>
@@ -121,7 +137,9 @@ export function TurnProgress({
           autoCollapsed ? "turn-progress-body" : "turn-progress-body conversation-disclosure"
         }
       >
-        {expanded || hasExpanded ? children : null}
+        {expanded || hasExpanded ? (
+          <TurnProgressPanelBody expanded={expanded}>{children}</TurnProgressPanelBody>
+        ) : null}
       </Collapsible.Panel>
     </Collapsible.Root>
   );

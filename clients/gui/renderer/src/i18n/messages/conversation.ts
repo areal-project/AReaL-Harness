@@ -49,6 +49,26 @@ export const conversationMessages = {
   "chat.activity.part.separator": { "zh-CN": "，", en: ", " },
   "chat.progress.working": { "zh-CN": "已工作 {duration}", en: "Working for {duration}" },
   "chat.progress.worked": { "zh-CN": "工作了 {duration}", en: "Worked for {duration}" },
+  "chat.progress.compactionCount": {
+    "zh-CN": "已整理上下文 {count} 次",
+    en: "Compacted {count}×",
+  },
+  "chat.timeline.compaction.repeated": {
+    "zh-CN": "已整理早期上下文 ×{count}",
+    en: "Earlier context organized ×{count}",
+  },
+  "chat.timeline.compaction.freed": {
+    "zh-CN": "释放 {percent}%",
+    en: "freed {percent}%",
+  },
+  "chat.timeline.noticeGroup.summary": {
+    "zh-CN": "{first} · 另有 {count} 项",
+    en: "{first} · +{count} more",
+  },
+  "chat.timeline.continuation": {
+    "zh-CN": "继续执行",
+    en: "Continued",
+  },
   "chat.progress.awaiting": { "zh-CN": "等待你批准", en: "Waiting for your approval" },
   "chat.progress.duration": {
     "zh-CN": "{minutes, plural, =0 {} other {# 分 }}{seconds} 秒",
@@ -179,6 +199,14 @@ export const conversationMessages = {
   "chat.turn.currentProgress": {
     "zh-CN": "本轮过程",
     en: "Turn activity",
+  },
+  "chat.turn.completedProgress": {
+    "zh-CN": "执行过程",
+    en: "Completed activity",
+  },
+  "chat.turn.continuedProgress": {
+    "zh-CN": "后续过程",
+    en: "Continued activity",
   },
   "chat.turn.statusCompleted": {
     "zh-CN": "已完成",

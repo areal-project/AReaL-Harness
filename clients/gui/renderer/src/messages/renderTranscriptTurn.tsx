@@ -2,11 +2,13 @@ import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   MessageTime,
   ModelChanges,
+  SystemNoticeCluster,
   TurnTraceSteps,
   TimelineNotice,
   TurnTimelineNoticeItem,
   hasTraceProgressSteps,
 } from "../ConversationTimeline.js";
+import { dataItems } from "../data-shapes.js";
 import { projectConversationContent, conversationContentToText } from "../conversationContent.js";
 import { TurnUsage } from "../TurnUsage.js";
 import { UnknownToolInspection } from "../UnknownToolInspection.js";
@@ -14,10 +16,15 @@ import { hasUnknownToolOutcome, showTurnStatus } from "../toolInspection.js";
 import { turnIdentity } from "../conversationTurns.js";
 import {
   executionOutcome,
-  hasVisibleProgressEntries,
   turnFailureMessage,
   additionalSettlementMessages,
 } from "../conversationPresentation.js";
+import {
+  buildCoalescedDisplayGroups,
+  collectTurnTailNoticeEntries,
+  sameSystemNoticeCluster,
+  type GroupEntry,
+} from "./turnNoticeCoalescing.js";
 import { TurnProgress } from "../TurnProgress.js";
 import { TurnElapsed } from "../TurnElapsed.js";
 import { ForkIcon } from "../interfaceIcons.js";
@@ -46,19 +53,24 @@ const HISTORY_GAP_SENTINEL_STYLE: CSSProperties = {
   pointerEvents: "none",
 };
 
-type GroupEntry = { item: Data };
-
 function sameEntryItem(a: Data, b: Data): boolean {
   if (a === b) return true;
+  if (sameSystemNoticeCluster(a, b)) return true;
   if (a.type === "executionGroup" && b.type === "executionGroup" && a.id === b.id) {
     const ai = a.items as Data[] | undefined;
     const bi = b.items as Data[] | undefined;
     if (ai === bi) return true;
-    if (!ai || !bi || ai.length !== bi.length) return false;
-    for (let i = 0; i < ai.length; i += 1) {
-      if (ai[i] !== bi[i]) return false;
+    if (!ai || !bi) return false;
+    let ia = 0;
+    let ib = 0;
+    while (true) {
+      while (ia < ai.length && ai[ia]?.type === "reasoning") ia += 1;
+      while (ib < bi.length && bi[ib]?.type === "reasoning") ib += 1;
+      if (ia >= ai.length || ib >= bi.length) return ia >= ai.length && ib >= bi.length;
+      if (ai[ia] !== bi[ib]) return false;
+      ia += 1;
+      ib += 1;
     }
-    return true;
   }
   return false;
 }
@@ -141,6 +153,8 @@ export function renderTranscriptTurn(
     anchorTurnIndex,
     forceEager,
     measuredHeight,
+    leadingExternalNotices,
+    tailNoticesAbsorbed = false,
   }: TurnLocation,
 ) {
   const {
@@ -341,6 +355,43 @@ export function renderTranscriptTurn(
     anchorTurnIndex,
     forceEager,
   });
+  const firstUserId = dataItems(turn.items).find((entry) => entry.type === "userMessage")?.id;
+  const onContinueHandler = live.onContinue ? () => live.onContinue?.() : undefined;
+  const primaryProgressId = firstProgress >= 0 ? groups[firstProgress]?.id : undefined;
+  const displayGroups = buildCoalescedDisplayGroups({
+    groups,
+    leadingExternalNotices,
+    turn,
+    threadCloud: Boolean(thread.cloud),
+    initialUser,
+    t,
+    firstUserId,
+    inlineContinueRetryId,
+    onContinue: onContinueHandler,
+  });
+  const additionalMessages = additionalSettlementMessages(turn);
+  const statusNoticeVisible = showTurnStatus(
+    turn,
+    hasInterruption,
+    hasReadingSummary || hasTailHistoryGap,
+  );
+  const tailNoticeEntries = tailNoticesAbsorbed
+    ? []
+    : collectTurnTailNoticeEntries({
+        turn,
+        t,
+        firstUserId,
+        hasInterruption,
+        settlementMessage,
+        canContinueHere,
+        additionalMessages,
+        trailingNotices,
+        inlineContinueRetryId,
+        forkPreTurnCompaction,
+        statusNoticeVisible,
+        onContinue: onContinueHandler,
+      });
+  const coalesceTailNotices = !tailNoticesAbsorbed && tailNoticeEntries.length >= 2;
   return (
     <section
       data-turn-id={turn.id}
@@ -355,8 +406,7 @@ export function renderTranscriptTurn(
         </TimelineNotice>
       )}
       {resourceLabel && <TimelineNotice role="status">{resourceLabel}</TimelineNotice>}
-      {groups.map((group, groupIndex) => {
-        if (group.progress && !hasVisibleProgressEntries(group.entries)) return null;
+      {displayGroups.map((group) => {
         const outcome = executionOutcome(
           group.entries.flatMap(({ item }) => item.items ?? []),
           turn.status,
@@ -388,24 +438,33 @@ export function renderTranscriptTurn(
             );
           },
         );
+        const settled =
+          turn.status === "completed" && hasReadingSummary && !outcome.unfinished && !pendingInput;
+        const isTerminal = turn.status !== "inProgress";
+        const isPrimaryProgress = group.id === primaryProgressId;
+        // 已结束轮次在展开态（!settled）若因媒体/问答拆成多段，后续段直接沿时间线展示，
+        // 避免嵌套冗余的“本轮过程”折叠头；已收起态（settled）仍保留可展开入口并使用完成态文案。
+        const showProgressHeading = isPrimaryProgress || !isTerminal || settled;
+        const progressLabel =
+          // 过渡：到 0.2.0 删；无 phase 旧快照过程标题沿用早期活动文案。
+          legacyReply
+            ? t("chat.turn.earlierActivity")
+            : !isTerminal
+              ? t("chat.turn.currentProgress")
+              : isPrimaryProgress
+                ? t("chat.turn.completedProgress")
+                : t("chat.turn.continuedProgress");
         return (
           <Fragment key={group.id}>
             {group.progress ? (
               <TurnProgress
                 readingKey={JSON.stringify([project.id, thread.id, turn.id, group.id])}
-                summaryAvailable
-                turn={!thread.cloud && groupIndex === firstProgress ? turn : undefined}
+                summaryAvailable={showProgressHeading}
+                turn={!thread.cloud && isPrimaryProgress ? turn : undefined}
+                compactionCount={group.compactionCount}
                 {...approval.elapsed}
-                label={
-                  // 过渡：到 0.2.0 删；无 phase 旧快照过程标题沿用早期活动文案。
-                  legacyReply ? t("chat.turn.earlierActivity") : t("chat.turn.currentProgress")
-                }
-                settled={
-                  turn.status === "completed" &&
-                  hasReadingSummary &&
-                  !outcome.unfinished &&
-                  !pendingInput
-                }
+                label={progressLabel}
+                settled={settled}
                 {...outcome}
               >
                 {contents}
@@ -413,7 +472,7 @@ export function renderTranscriptTurn(
             ) : (
               contents
             )}
-            {group.entries.some(({ item }) => !thread.cloud && item === initialUser) &&
+            {group.hasInitialUser &&
               firstProgress < 0 &&
               (hasTraceProgressSteps(turn) ? (
                 <TurnProgress
@@ -512,24 +571,30 @@ export function renderTranscriptTurn(
           )}
         </div>
       ) : null}
-      {hasInterruption && stopHeading}
-      {additionalSettlementMessages(turn).map((notice) => (
-        <TimelineNotice key={notice} role="status">
-          {t(notice)}
-        </TimelineNotice>
-      ))}
-      {trailingNotices.map((notice) => (
-        <TurnTimelineNoticeItem
-          key={notice.id}
-          notice={notice}
-          onContinue={notice.id === inlineContinueRetryId ? () => live.onContinue?.() : undefined}
-        />
-      ))}
-      {forkPreTurnCompaction && (
-        <TimelineNotice data-compaction="fork-checkpoint" role="status">
-          {t("chat.timeline.compaction.completed")}
-        </TimelineNotice>
-      )}
+      {coalesceTailNotices ? (
+        <SystemNoticeCluster entries={tailNoticeEntries} />
+      ) : !tailNoticesAbsorbed ? (
+        <>
+          {hasInterruption && stopHeading}
+          {additionalMessages.map((notice) => (
+            <TimelineNotice key={notice} role="status">
+              {t(notice)}
+            </TimelineNotice>
+          ))}
+          {trailingNotices.map((notice) => (
+            <TurnTimelineNoticeItem
+              key={notice.id}
+              notice={notice}
+              onContinue={notice.id === inlineContinueRetryId ? onContinueHandler : undefined}
+            />
+          ))}
+          {forkPreTurnCompaction && (
+            <TimelineNotice data-compaction="fork-checkpoint" role="status">
+              {t("chat.timeline.compaction.completed")}
+            </TimelineNotice>
+          )}
+        </>
+      ) : null}
       <ModelChanges changes={thread.desktop?.modelChanges} afterTurnId={turn.id} />
       {canFork && forkReason && turn.status !== "inProgress" && turn.status !== "failed" && (
         <p id={`fork-reason-${turn.id}`} className="notice">
@@ -541,7 +606,7 @@ export function renderTranscriptTurn(
           {forkError?.message /* raw-error-ok: 已呈现 */}
         </p>
       )}
-      {showTurnStatus(turn, hasInterruption, hasReadingSummary || hasTailHistoryGap) && (
+      {!coalesceTailNotices && !tailNoticesAbsorbed && statusNoticeVisible && (
         <TimelineNotice>
           {(
             {

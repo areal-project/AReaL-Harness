@@ -1,13 +1,119 @@
 import { useId, useState, type ComponentProps } from "react";
 import { Button } from "@areal/ui";
-import { ActivityRow, ActivityRowStatus, ActivityRowText } from "@areal/ui/compositions";
-import { Check, CircleAlert, CircleMinus } from "lucide-react";
+import {
+  ActivityGroup,
+  ActivityRow,
+  ActivityRowStatus,
+  ActivityRowText,
+} from "@areal/ui/compositions";
+import { Check, CircleAlert, CircleMinus, Layers, Minimize2 } from "lucide-react";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import { presentError } from "./errors/errorCopy.js";
-import { useI18n } from "./i18n/IntlProvider.js";
+import { useI18n, type Translate } from "./i18n/IntlProvider.js";
 import type { Data } from "./services.js";
 import type { TurnTimelineNotice } from "./conversationEvents.js";
+
+export type SystemNoticeEntry = {
+  id: string;
+  kind: "compaction" | "retry" | "interruption" | "continuation" | "status";
+  label: string;
+  detail?: string;
+  timestampMs?: number;
+  status?: string;
+  dataCompaction?: string;
+  onContinue?: () => void;
+  continueDisabled?: boolean;
+};
+
+function formatCompactCount(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
+  return String(value);
+}
+
+function formatCompactBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function formatShortTime(timestampMs: unknown, locale: string): string | undefined {
+  if (typeof timestampMs !== "number" || !Number.isFinite(timestampMs) || timestampMs <= 0)
+    return undefined;
+  try {
+    return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(
+      new Date(timestampMs),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+export function compactionLabelKey(status: unknown) {
+  return status === "completed"
+    ? "chat.timeline.compaction.completed"
+    : status === "running"
+      ? "chat.timeline.compaction.running"
+      : status === "unknown"
+        ? "chat.timeline.compaction.unknown"
+        : "chat.timeline.compaction.failed";
+}
+
+export function formatCompactionDetail(activity: Data, t: Translate): string | undefined {
+  const parts: string[] = [];
+  const tokensBefore =
+    typeof activity.tokensBefore === "number" && activity.tokensBefore > 0
+      ? activity.tokensBefore
+      : undefined;
+  const tokensAfter =
+    typeof activity.tokensAfter === "number" && activity.tokensAfter >= 0
+      ? activity.tokensAfter
+      : undefined;
+  if (tokensBefore !== undefined && tokensAfter !== undefined) {
+    const base = `${formatCompactCount(tokensBefore)} → ${formatCompactCount(tokensAfter)}`;
+    const freedPercent =
+      tokensBefore > tokensAfter
+        ? Math.round(((tokensBefore - tokensAfter) / tokensBefore) * 100)
+        : 0;
+    parts.push(
+      freedPercent > 0
+        ? `${base} (${t("chat.timeline.compaction.freed", { percent: freedPercent })})`
+        : base,
+    );
+  } else {
+    const bytesBefore =
+      typeof activity.bytesBefore === "number" && activity.bytesBefore > 0
+        ? activity.bytesBefore
+        : undefined;
+    const bytesAfter =
+      typeof activity.bytesAfter === "number" && activity.bytesAfter >= 0
+        ? activity.bytesAfter
+        : undefined;
+    if (bytesBefore !== undefined && bytesAfter !== undefined) {
+      const base = `${formatCompactBytes(bytesBefore)} → ${formatCompactBytes(bytesAfter)}`;
+      const freedPercent =
+        bytesBefore > bytesAfter ? Math.round(((bytesBefore - bytesAfter) / bytesBefore) * 100) : 0;
+      parts.push(
+        freedPercent > 0
+          ? `${base} (${t("chat.timeline.compaction.freed", { percent: freedPercent })})`
+          : base,
+      );
+    }
+  }
+  const duration = traceStepDuration(
+    typeof activity.durationMs === "number"
+      ? activity.durationMs
+      : typeof activity.startedAtMs === "number" &&
+          typeof activity.completedAtMs === "number" &&
+          activity.completedAtMs > activity.startedAtMs
+        ? activity.completedAtMs - activity.startedAtMs
+        : undefined,
+    t,
+  );
+  if (duration) parts.push(duration);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
 
 export function TimelineNotice({ children, className = "", ...props }: ComponentProps<"div">) {
   return (
@@ -17,31 +123,153 @@ export function TimelineNotice({ children, className = "", ...props }: Component
   );
 }
 
+/** 将 2 条及以上相邻系统事件收口为单个可展开紧凑行，避免连续堆叠多道全宽横线分隔符。 */
+export function SystemNoticeCluster({ entries }: { entries: SystemNoticeEntry[] }) {
+  const { t, locale } = useI18n();
+  const [open, setOpen] = useState(false);
+  if (entries.length === 0) return null;
+  const allCompletedCompactions = entries.every(
+    (entry) => entry.kind === "compaction" && (entry.status ?? "completed") === "completed",
+  );
+  const summaryLabel = allCompletedCompactions
+    ? t("chat.timeline.compaction.repeated", { count: entries.length })
+    : t("chat.timeline.noticeGroup.summary", {
+        first: entries[0].label,
+        count: entries.length - 1,
+      });
+  return (
+    <div
+      className="execution-row"
+      data-testid="system-notice-cluster"
+      data-notice-count={entries.length}
+      role="status"
+    >
+      <ActivityGroup
+        presentation="collapsible"
+        open={open}
+        onOpenChange={setOpen}
+        label={summaryLabel}
+        listLabel={summaryLabel}
+        icon={
+          allCompletedCompactions ? (
+            <Minimize2 size={14} aria-hidden="true" />
+          ) : (
+            <Layers size={14} aria-hidden="true" />
+          )
+        }
+      >
+        {entries.map((entry) => {
+          const timeText = formatShortTime(entry.timestampMs, locale);
+          return (
+            <div
+              key={entry.id}
+              className="execution-row"
+              data-compaction={entry.dataCompaction}
+              data-notice-kind={entry.kind}
+            >
+              <ActivityRow
+                icon={
+                  entry.kind === "compaction" ? (
+                    <Minimize2 size={14} aria-hidden="true" />
+                  ) : (
+                    <CircleMinus size={14} aria-hidden="true" />
+                  )
+                }
+              >
+                <ActivityRowText action={entry.label} detail={entry.detail} />
+                {timeText && <ActivityRowStatus>{timeText}</ActivityRowStatus>}
+                {entry.onContinue && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    disabled={entry.continueDisabled}
+                    data-testid="timeline-continue-button"
+                    onClick={entry.onContinue}
+                  >
+                    {t("chat.timeline.continue")}
+                  </Button>
+                )}
+              </ActivityRow>
+            </div>
+          );
+        })}
+      </ActivityGroup>
+    </div>
+  );
+}
+
 export function TurnTimelineNoticeItem({
   notice,
   onContinue,
   continueDisabled = false,
+  inline = false,
 }: {
   notice: TurnTimelineNotice;
   onContinue?: () => void;
   continueDisabled?: boolean;
+  /** 位于 TurnProgress 过程区内部时以安静行内条目呈现，替代全宽横线分隔符。 */
+  inline?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [detailOpen, setDetailOpen] = useState(false);
   const detailId = useId();
   if (notice.noticeKind === "compaction") {
     const { activity } = notice;
+    const label = t(compactionLabelKey(activity.status));
+    if (inline) {
+      const metricsDetail = formatCompactionDetail(activity, t);
+      const timeText = formatShortTime(activity.completedAtMs ?? activity.startedAtMs, locale);
+      const summaryText =
+        typeof activity.summary === "string" && activity.summary.trim()
+          ? activity.summary.trim()
+          : undefined;
+      const errorText =
+        typeof activity.error === "string" && activity.error.trim()
+          ? activity.error.trim()
+          : undefined;
+      const expandableDetail = summaryText ?? errorText;
+      if (expandableDetail) {
+        return (
+          <div
+            className="execution-row"
+            data-compaction={activity.id}
+            data-compaction-inline="true"
+            role="status"
+          >
+            <ActivityGroup
+              presentation="collapsible"
+              open={detailOpen}
+              onOpenChange={setDetailOpen}
+              label={label}
+              duration={[metricsDetail, timeText].filter(Boolean).join(" · ") || undefined}
+              listLabel={label}
+              icon={<Minimize2 size={14} aria-hidden="true" />}
+            >
+              <ActivityRow>
+                <ActivityRowText detail={expandableDetail} />
+              </ActivityRow>
+            </ActivityGroup>
+          </div>
+        );
+      }
+      return (
+        <div
+          className="execution-row"
+          data-compaction={activity.id}
+          data-compaction-inline="true"
+          role="status"
+        >
+          <ActivityRow icon={<Minimize2 size={14} aria-hidden="true" />}>
+            <ActivityRowText action={label} detail={metricsDetail} />
+            {timeText && <ActivityRowStatus>{timeText}</ActivityRowStatus>}
+          </ActivityRow>
+        </div>
+      );
+    }
     return (
       <TimelineNotice data-compaction={activity.id} role="status">
-        {t(
-          activity.status === "completed"
-            ? "chat.timeline.compaction.completed"
-            : activity.status === "running"
-              ? "chat.timeline.compaction.running"
-              : activity.status === "unknown"
-                ? "chat.timeline.compaction.unknown"
-                : "chat.timeline.compaction.failed",
-        )}
+        {label}
       </TimelineNotice>
     );
   }

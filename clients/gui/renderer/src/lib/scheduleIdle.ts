@@ -62,6 +62,22 @@ export function scheduleIdleTask(task: () => void, options?: IdleTaskOptions): (
   };
 }
 
+/** 调度一次性延迟任务并返回幂等取消函数，集中封装浏览器/Node 定时器生命周期（R-CHECK-023）。 */
+export function scheduleDelayedTask(task: () => void, delayMs: number): () => void {
+  const ms = Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0;
+  let settled = false;
+  const timer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    task();
+  }, ms);
+  return () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+  };
+}
+
 /** 声明式空闲任务原语：当 enabled 为 true 时调度一次空闲任务，卸载或禁用时自动取消；内联回调变更不会重置调度。 */
 export function useIdleTask(task: () => void, options?: UseIdleTaskOptions): void {
   const enabled = options?.enabled ?? true;
