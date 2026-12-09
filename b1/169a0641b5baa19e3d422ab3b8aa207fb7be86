@@ -1,0 +1,56 @@
+core/config/examples/config.toml
+  h_247f0d3940ae9c 36-41
+core/config/src/file.rs
+  h_247f0d3940ae9c 19,257-317,544-547
+core/config/src/headers.rs
+  h_247f0d3940ae9c 1-347
+core/config/src/lib.rs
+  h_247f0d3940ae9c 4,293-302,395-402,524-540
+core/config/src/resolve.rs
+  h_247f0d3940ae9c 279,436-437,441-452,794,1139-1141,1149,1247-1256,1538-1540
+core/config/tests/loading.rs
+  h_247f0d3940ae9c 2018-2145
+core/engine/src/context.rs
+  h_247f0d3940ae9c 1841-1842
+core/engine/src/desktop/catalog.rs
+  h_247f0d3940ae9c 67-69,729-731,767-777,801-803,842-844
+core/engine/src/generation.rs
+  h_247f0d3940ae9c 1085-1092,1110-1114,1146-1148
+core/engine/src/model.rs
+  h_247f0d3940ae9c 966,980-994,1474-1476,1505-1507,1741-1762,2218-2219,2225-2227,2261-2276,2283-2284,2288-2289,2291
+core/engine/src/model/affinity.rs
+  h_247f0d3940ae9c 1-2,4-6,9,48-49,51-94,102-103,110,127,136-247,249-253,257,261,263-265,268-277,280,284,286-288,296-327,330-334,343-344,346-348,350-356,363-365,373,397-398,408-409,441-449,454-568,574-582,586,590-600,616-624,633-645,647-649,666-675,679,681-683,692,694-696,711,713-715
+core/engine/src/model/prompt_cache_tests.rs
+  h_247f0d3940ae9c 27-28,52-55
+core/engine/src/model/websocket.rs
+  h_247f0d3940ae9c 1156-1233
+core/engine/src/model/websocket/handshake.rs
+  h_247f0d3940ae9c 58-80
+core/engine/src/permissions/reviewer.rs
+  h_247f0d3940ae9c 189,207-208,273-274
+core/engine/tests/child_completion_http.rs
+  h_247f0d3940ae9c 58,62,70,83
+core/engine/tests/http_model.rs
+  h_247f0d3940ae9c 2892,2984-3037,3041,3047-3052,3055-3187,3189-3285,3287-3296,3298-3312,3314-3343
+core/server/src/lib.rs
+  h_247f0d3940ae9c 975-980,983-984,987-989
+core/server/src/reload.rs
+  h_247f0d3940ae9c 41,61-63
+core/server/src/workgroup.rs
+  h_247f0d3940ae9c 160,185-187
+docs/guides/configuration.en.md
+  h_247f0d3940ae9c 616-617,636
+docs/guides/configuration.md
+  h_247f0d3940ae9c 616-617,636
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b1169a0641b5baa19e3d422ab3b8aa207fb7be86",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
