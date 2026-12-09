@@ -1,0 +1,14 @@
+clients/gui/scripts/browser-human-smoke.mjs
+  h_6273be3493c652 448-452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0a43a760de556060194346a9cde5666950b13ce1",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

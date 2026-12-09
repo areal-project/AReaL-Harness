@@ -1,0 +1,32 @@
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 36-37,155,159-169,182,383,412
+clients/gui/renderer/src/SentUserMessage.tsx
+  h_6273be3493c652 70,83,104-109,190
+clients/gui/renderer/src/conversationReadingDom.ts
+  h_6273be3493c652 160,176-178
+clients/gui/renderer/src/messages/renderTurnItem.tsx
+  h_6273be3493c652 124
+clients/gui/renderer/src/messages/turnContext.ts
+  h_6273be3493c652 21
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 253,317-325,330,340-344,417
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  h_6273be3493c652 494-535,538
+clients/gui/renderer/src/messages/useReplyContent.tsx
+  h_6273be3493c652 48,72,131,154,163,171-176,300
+clients/gui/scripts/reading-ownership-cache-p1.test.mjs
+  h_6273be3493c652 703-708,710-712
+clients/gui/scripts/reading-stream-p0.test.mjs
+  h_6273be3493c652 198-201,203-219,229-231,234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a8569fc9c0170013e655b181bce2eff1f5715cff",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

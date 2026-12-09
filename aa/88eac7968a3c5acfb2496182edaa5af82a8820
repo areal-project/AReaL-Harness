@@ -1,0 +1,18 @@
+clients/gui/renderer/src/TurnProgress.tsx
+  h_6273be3493c652 120-122
+clients/gui/renderer/src/components/ai-elements/message-code-block.tsx
+  h_6273be3493c652 56,126
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 473
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "aa88eac7968a3c5acfb2496182edaa5af82a8820",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
