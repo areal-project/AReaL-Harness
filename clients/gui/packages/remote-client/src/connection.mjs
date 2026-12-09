@@ -64,7 +64,7 @@ export class RemoteConnection {
       const hello = {
         method: "hello",
         apiVersion: "areal.remote.v2",
-        clientVersion: "0.1.27",
+        clientVersion: "0.1.28",
         ...this.hello,
       };
       this.secure.send(hello);
