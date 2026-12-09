@@ -1383,6 +1383,9 @@ async fn prefix_summary_preserves_http_input_and_schema_but_rejects_tool_emissio
 fn known_context_capacities_preserve_explicit_overrides_and_unknown_models() {
     use areal_engine::model::{Model, ModelOptions};
     for (name, expected) in [
+        ("gpt-6.2-sol", Some(1_050_000)),
+        ("gpt-6.2-terra", Some(1_050_000)),
+        ("gpt-6.2-astra", Some(450_000)),
         ("gpt-6.1-sol", Some(1_050_000)),
         ("gpt-6.1-terra", Some(1_050_000)),
         ("gpt-6-sol", Some(1_050_000)),
@@ -1402,6 +1405,8 @@ fn known_context_capacities_preserve_explicit_overrides_and_unknown_models() {
         ("glm-5.1", Some(200_000)),
         ("qwen3.8-max", Some(1_000_000)),
         ("qwen3.8-flash", Some(1_000_000)),
+        ("qwen38-27b-flywheel", Some(262_144)),
+        ("qwen-3.8-27b-flywheel", Some(262_144)),
         ("qwen3.7-plus", Some(1_000_000)),
         ("qwen-plus", Some(1_000_000)),
         ("qwen3.6-plus", Some(1_000_000)),
@@ -2879,6 +2884,97 @@ async fn unified_error_taxonomy_prioritizes_permanent_codes_recovers_bad_gateway
             let cp = after.context_checkpoint.expect("checkpoint committed");
             assert_eq!(cp.usage.input_tokens, 16);
             assert_eq!(cp.usage.output_tokens, 7);
+        }
+        engine.shutdown().await;
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn watchdog_disabled_finite_recovery_retries_transient_sse_stream_errors_without_prefix_hint()
+{
+    for (max_retries, permanent, expected_reqs, expected_status) in [
+        (2usize, false, 3usize, TurnStatus::Completed),
+        (1usize, false, 2usize, TurnStatus::Failed),
+        (2usize, true, 1usize, TurnStatus::Failed),
+    ] {
+        let requests = Arc::new(AtomicUsize::new(0));
+        let seen_inputs = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let reqs_clone = requests.clone();
+        let inputs_clone = seen_inputs.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |Json(body): Json<Value>| {
+                let reqs_clone = reqs_clone.clone();
+                let inputs_clone = inputs_clone.clone();
+                async move {
+                    inputs_clone.lock().unwrap().push(body["input"].clone());
+                    let attempt = reqs_clone.fetch_add(1, Ordering::SeqCst);
+                    if permanent {
+                        return (
+                            axum::http::StatusCode::OK,
+                            [("content-type", "text/event-stream")],
+                            "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"code\":\"permission_error\",\"message\":\"upstream stream request failed\"}}\n\n".to_owned(),
+                        );
+                    }
+                    if attempt == 0 {
+                        return (
+                            axum::http::StatusCode::OK,
+                            [("content-type", "text/event-stream")],
+                            "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"code\":null,\"message\":\"upstream stream request failed\"}}\n\n".to_owned(),
+                        );
+                    }
+                    if attempt == 1 {
+                        return (
+                            axum::http::StatusCode::OK,
+                            [("content-type", "text/event-stream")],
+                            "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"code\":\"upstream_error\",\"message\":\"upstream stream request failed\"}}\n\n".to_owned(),
+                        );
+                    }
+                    (
+                        axum::http::StatusCode::OK,
+                        [("content-type", "text/event-stream")],
+                        format!(
+                            "data: {}\n\ndata: {}\n\n",
+                            json!({"type":"response.output_text.delta","delta":"recovered"}),
+                            json!({"type":"response.completed","response":{"id":"resp_ok","status":"completed","usage":{"input_tokens":12,"output_tokens":3}}}),
+                        ),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(
+            HttpModel::with_protocol(endpoint, "fixture".into(), None, ModelProtocol::Responses)
+                .unwrap(),
+        );
+        let engine = Engine::open(
+            dir.path(),
+            model,
+            Limits {
+                watchdog_disable: true,
+                max_completion_retries: max_retries,
+                max_empty_completion_retries: 0,
+                network_retry_mode: areal_config::NetworkRetryMode::Bounded,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("Verify stream recovery")])
+            .await
+            .unwrap();
+        let settled = engine.wait(&thread.id).await.unwrap();
+        assert_eq!(settled.turns[0].status, expected_status);
+        assert_eq!(requests.load(Ordering::SeqCst), expected_reqs);
+        let captured = seen_inputs.lock().unwrap().clone();
+        for input in &captured[1..] {
+            assert_eq!(input, &captured[0]);
+            assert!(!input.to_string().contains("split large writes"));
         }
         engine.shutdown().await;
         server.abort();

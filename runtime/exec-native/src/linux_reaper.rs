@@ -60,7 +60,12 @@ pub fn helper_path() -> io::Result<std::path::PathBuf> {
     Ok(helper)
 }
 
-pub fn prepare(argv: &[String], tty: bool, filter: Option<&File>) -> io::Result<(Command, Reaper)> {
+pub fn prepare(
+    argv: &[String],
+    tty: bool,
+    detach: bool,
+    filter: Option<&File>,
+) -> io::Result<(Command, Reaper)> {
     if argv.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -124,11 +129,23 @@ pub fn prepare(argv: &[String], tty: bool, filter: Option<&File>) -> io::Result<
         filter.map_or(-1, AsRawFd::as_raw_fd),
         arguments.as_raw_fd(),
     ];
+    if tty && detach {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "detached execution cannot allocate a PTY",
+        ));
+    }
     let mut command = Command::new(helper_path()?);
     command
         .arg(child_fds[0].to_string())
         .arg(child_fds[1].to_string())
-        .arg(if tty { "1" } else { "0" })
+        .arg(if tty {
+            "1"
+        } else if detach {
+            "2"
+        } else {
+            "0"
+        })
         .arg(child_fds[2].to_string())
         .arg(child_fds[3].to_string())
         .kill_on_drop(false);

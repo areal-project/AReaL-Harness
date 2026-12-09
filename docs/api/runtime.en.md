@@ -74,7 +74,7 @@ The native backend selects admission, command sandbox and syscall policy from th
 | scope.createParticipant | `{authorityScopeId,scope,participation}` |
 | scope.get / revoke / waitClosed | `{scopeId}` |
 | owner.revoke | `{pluginInstanceId}` |
-| process.start / startQueued | `{operationId,scopeId,argv,cwd,env?,tty?,pipeStdin?,requiredReadPath?,limits?}` |
+| process.start / startQueued | `{operationId,scopeId,argv,cwd,env?,tty?,pipeStdin?,detach?,requiredReadPath?,limits?}` |
 | process.get / terminate / wait | `{processId}` |
 | process.write | `{operationId,processId,dataBase64}` |
 | process.resize / closeStdin | `{operationId,processId,cols,rows}` / `{operationId,processId}` |

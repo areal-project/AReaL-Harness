@@ -11,7 +11,8 @@ async fn reaper_does_not_pass_unrelated_inherited_descriptors_to_payload() {
         "-c".into(),
         format!("test ! -e /proc/self/fd/{descriptor}"),
     ];
-    let (mut command, mut reaper) = crate::linux_reaper::prepare(&argv, false, None).unwrap();
+    let (mut command, mut reaper) =
+        crate::linux_reaper::prepare(&argv, false, false, None).unwrap();
     unsafe {
         command.pre_exec(move || {
             if libc::fcntl(descriptor, libc::F_SETFD, 0) < 0 {
@@ -254,6 +255,36 @@ async fn full_access_leader_exit_reaps_detached_grandchildren() {
 }
 
 #[tokio::test]
+async fn full_access_explicit_detach_preserves_daemon_across_leader_exit_and_backend_shutdown() {
+    let backend = full_access().await;
+    let fixture = TreeFixture::new();
+    let mut exec = fixture.execution("detached-service", true);
+    exec.detach = true;
+    exec.network = areal_runtime_protocol::NetworkRequest::Inherit;
+    let mut rx = backend.start(exec).await.unwrap();
+    fixture.ready().await;
+    let (_, code, signal) = completion(&mut rx).await;
+    assert_eq!((code, signal), (Some(23), None));
+    backend.shutdown().await.unwrap();
+
+    let (detached_pid, detached_ticks) = &fixture.identities()[0];
+    assert_eq!(
+        start_ticks(*detached_pid).as_deref(),
+        Some(detached_ticks.as_str()),
+        "explicitly detached unrestricted daemon must survive leader exit and backend shutdown"
+    );
+    let ticks_path = fixture.directory.path().join("ticks");
+    let before = std::fs::metadata(&ticks_path).unwrap().len();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while std::fs::metadata(&ticks_path).unwrap().len() == before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("explicitly detached daemon stopped making progress");
+}
+
+#[tokio::test]
 async fn full_access_cancel_and_shutdown_reap_detached_grandchildren() {
     for shutdown in [false, true] {
         let backend = full_access().await;
@@ -461,7 +492,8 @@ async fn backend_and_receiver_drop_reap_detached_descendants() {
 async fn dropping_reaper_owner_closes_lifetime_and_reaps_descendants() {
     let fixture = TreeFixture::new();
     let exec = fixture.execution("owner-drop", false);
-    let (mut command, mut reaper) = crate::linux_reaper::prepare(&exec.argv, false, None).unwrap();
+    let (mut command, mut reaper) =
+        crate::linux_reaper::prepare(&exec.argv, false, false, None).unwrap();
     command
         .current_dir(fixture.root())
         .stdin(Stdio::null())
@@ -487,7 +519,8 @@ async fn dropping_reaper_owner_closes_lifetime_and_reaps_descendants() {
 async fn linux_reaper_reports_signals_after_leader_exit() {
     for (script, expected) in [("true", false), ("sleep 20 >/dev/null 2>&1 &", true)] {
         let argv = vec!["/bin/sh".into(), "-c".into(), script.into()];
-        let (mut command, mut reaper) = crate::linux_reaper::prepare(&argv, false, None).unwrap();
+        let (mut command, mut reaper) =
+            crate::linux_reaper::prepare(&argv, false, false, None).unwrap();
         let mut child = command.spawn().unwrap();
         reaper.spawned();
         drop(command);

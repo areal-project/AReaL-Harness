@@ -551,3 +551,78 @@ async fn confirmed_http_rejection_can_read_its_body_while_another_turn_uses_the_
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn high_effort_reasoning_expands_default_pre_progress_timeout_unless_explicitly_overridden() {
+    use areal_engine::{
+        effective_model_request_timeout,
+        model::{ModelOptions, ModelProtocol, RequestPurpose},
+    };
+
+    let build_model = |effort: Option<&str>, summary_effort: Option<&str>| {
+        HttpModel::with_protocol(
+            "http://127.0.0.1:9/".into(),
+            "gpt-6-astra".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            reasoning_effort: effort.map(str::to_owned),
+            summary_reasoning_effort: summary_effort.map(str::to_owned),
+            ..ModelOptions::default()
+        })
+        .unwrap()
+    };
+
+    let default_limits = Limits::default();
+    for (effort, expected_secs) in [
+        (None, 300),
+        (Some("low"), 300),
+        (Some("medium"), 300),
+        (Some("high"), 900),
+        (Some("xhigh"), 1200),
+        (Some("max"), 1200),
+    ] {
+        let model = build_model(effort, None);
+        assert_eq!(
+            effective_model_request_timeout(&default_limits, &model, RequestPurpose::Solve),
+            Duration::from_secs(expected_secs),
+            "solve effort={effort:?}"
+        );
+        assert_eq!(
+            effective_model_request_timeout(&default_limits, &model, RequestPurpose::Summary),
+            Duration::from_secs(300),
+            "summary unset effort={effort:?}"
+        );
+    }
+
+    let explicit_high_summary = build_model(Some("max"), Some("high"));
+    assert_eq!(
+        effective_model_request_timeout(
+            &default_limits,
+            &explicit_high_summary,
+            RequestPurpose::Summary
+        ),
+        Duration::from_secs(900)
+    );
+
+    let explicit_300 = Limits {
+        model_request_timeout: Duration::from_secs(300),
+        model_request_timeout_explicit: true,
+        ..Limits::default()
+    };
+    let max_model = build_model(Some("max"), None);
+    assert_eq!(
+        effective_model_request_timeout(&explicit_300, &max_model, RequestPurpose::Solve),
+        Duration::from_secs(300)
+    );
+    let custom_short = Limits {
+        model_request_timeout: Duration::from_secs(5),
+        ..Limits::default()
+    };
+    assert_eq!(
+        effective_model_request_timeout(&custom_short, &max_model, RequestPurpose::Solve),
+        Duration::from_secs(5)
+    );
+}

@@ -1619,3 +1619,281 @@ async fn identical_empty_sse_failures_are_scoped_to_logical_solve_and_summary_re
         let _ = server.await;
     }
 }
+
+#[tokio::test]
+async fn empty_eof_streams_and_zero_http_retry_budgets_settle_retry_disposition_cleanly() {
+    use areal_engine::model::{HttpModel, ModelOptions, ModelProtocol};
+    use axum::{Json, Router, http::HeaderMap, response::IntoResponse, routing::post};
+    use std::collections::HashMap;
+
+    let routes = Arc::new(Mutex::new(HashMap::<String, (&'static str, usize)>::new()));
+    let captured = routes.clone();
+    let app = Router::new().route(
+        "/",
+        post(move |headers: HeaderMap, Json(_body): Json<Value>| {
+            let captured = captured.clone();
+            async move {
+                if headers
+                    .get("x-areal-model-purpose")
+                    .is_none_or(|purpose| purpose != "solve")
+                {
+                    return (
+                        [("content-type", "text/event-stream")],
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"title\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
+                    )
+                        .into_response();
+                }
+                let thread_id = headers["x-areal-thread-id"].to_str().unwrap().to_owned();
+                let (scenario, attempt) = {
+                    let mut guard = captured.lock().unwrap();
+                    let entry = guard.get_mut(&thread_id).unwrap();
+                    entry.1 += 1;
+                    (entry.0, entry.1)
+                };
+                match (scenario, attempt) {
+                    ("http_503_recover", 1) | ("http_503_always", _) => (
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                        [("content-type", "text/plain")],
+                        "secret-503-upstream-body",
+                    )
+                        .into_response(),
+                    ("http_503_quota", _) => (
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                        [("content-type", "application/json")],
+                        json!({"error":{"code":"insufficient_quota","message":"secret-quota-body"}})
+                            .to_string(),
+                    )
+                        .into_response(),
+                    ("http_503_outer_recover", 1..=2) => (
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                        [("content-type", "application/json")],
+                        json!({"error":{"type":"server_error","message":"secret-overload"}})
+                            .to_string(),
+                    )
+                        .into_response(),
+                    ("empty_eof_exhaust", _) => {
+                        ([("content-type", "text/event-stream")], "").into_response()
+                    }
+                    ("partial_eof_recover", 1..=3) => (
+                        [("content-type", "text/event-stream")],
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n",
+                    )
+                        .into_response(),
+                    _ => (
+                        [("content-type", "text/event-stream")],
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
+                    )
+                        .into_response(),
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let shared_dir = tempfile::tempdir().unwrap();
+    let shared_model = Arc::new(
+        HttpModel::with_protocol(
+            endpoint.clone(),
+            "fixture".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            max_retries: 0,
+            ..ModelOptions::default()
+        })
+        .unwrap(),
+    );
+    let shared_engine = Engine::open(
+        shared_dir.path(),
+        shared_model,
+        Limits {
+            max_completion_retries: 0,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+
+    let run_shared = |scenario: &'static str| {
+        let engine = shared_engine.clone();
+        let routes = routes.clone();
+        async move {
+            let thread = engine.create("/workspace".into()).await.unwrap();
+            routes
+                .lock()
+                .unwrap()
+                .insert(thread.id.clone(), (scenario, 0));
+            engine
+                .start(&thread.id, vec![Input::text("probe")])
+                .await
+                .unwrap();
+            let finished = settled(&engine, &thread.id).await;
+            let attempts = routes.lock().unwrap()[&thread.id].1;
+            (finished.turns.into_iter().next().unwrap(), attempts)
+        }
+    };
+
+    let run_custom = |max_retries: usize, watchdog_disable: bool, scenario: &'static str| {
+        let endpoint = endpoint.clone();
+        let routes = routes.clone();
+        async move {
+            let model = HttpModel::with_protocol(
+                endpoint,
+                "fixture".into(),
+                None,
+                ModelProtocol::Responses,
+            )
+            .unwrap()
+            .with_options(ModelOptions {
+                max_retries,
+                ..ModelOptions::default()
+            })
+            .unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let engine = Engine::open(
+                dir.path(),
+                Arc::new(model),
+                Limits {
+                    watchdog_disable,
+                    max_completion_retries: 0,
+                    ..Limits::default()
+                },
+            )
+            .unwrap();
+            let thread = engine.create("/workspace".into()).await.unwrap();
+            let mut events = engine.subscribe(&thread.id).await.unwrap();
+            routes
+                .lock()
+                .unwrap()
+                .insert(thread.id.clone(), (scenario, 0));
+            engine
+                .start(&thread.id, vec![Input::text("probe")])
+                .await
+                .unwrap();
+            let finished = settled(&engine, &thread.id).await;
+            let mut streamed = std::collections::BTreeMap::<String, Value>::new();
+            while let Ok(event) = events.try_recv() {
+                if event["method"] == "areal/turn/traceActivity" {
+                    let act = &event["params"]["activity"];
+                    if let Some(id) = act["id"].as_str() {
+                        streamed.insert(id.to_owned(), act.clone());
+                    }
+                }
+            }
+            let attempts = routes.lock().unwrap()[&thread.id].1;
+            engine.shutdown().await;
+            (
+                finished.turns.into_iter().next().unwrap(),
+                attempts,
+                streamed,
+            )
+        }
+    };
+
+    let (turn, attempts) = run_shared("http_503_recover").await;
+    assert_eq!(attempts, 2);
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert!(
+        turn.trace
+            .activities
+            .iter()
+            .all(|a| a.retry_disposition.is_none()),
+        "outer watchdog recovery must not leave inner exhausted disposition: {:?}",
+        turn.trace.activities
+    );
+    let first_model = turn
+        .trace
+        .activities
+        .iter()
+        .find(|a| a.kind == "model" && a.status == "failed")
+        .unwrap();
+    let err_text = first_model.error.as_deref().unwrap();
+    assert_eq!(err_text, "LLM_RESPONSE_FAILED: unavailable");
+    assert!(!err_text.contains("secret-503-upstream-body"));
+
+    let (quota_turn, quota_attempts) = run_shared("http_503_quota").await;
+    assert_eq!(quota_attempts, 1);
+    let quota_err = quota_turn
+        .trace
+        .activities
+        .iter()
+        .find(|a| a.kind == "model")
+        .unwrap()
+        .error
+        .as_deref()
+        .unwrap();
+    assert_eq!(
+        quota_err,
+        "LLM_RESPONSE_FAILED: HTTP 503 (insufficient_quota)"
+    );
+    assert!(!quota_err.contains("secret-quota-body"));
+
+    let (eof_turn, eof_attempts) = run_shared("empty_eof_exhaust").await;
+    assert_eq!(eof_attempts, 3);
+    assert_eq!(eof_turn.status, TurnStatus::Failed);
+    let last_eof = eof_turn
+        .trace
+        .activities
+        .iter()
+        .rfind(|a| a.kind == "model")
+        .unwrap();
+    assert_eq!(last_eof.retry_disposition.as_deref(), Some("exhausted"));
+    assert_eq!(
+        last_eof.error.as_deref(),
+        Some("LLM_RESPONSE_FAILED: incomplete_stream")
+    );
+
+    let (partial_turn, partial_attempts) = run_shared("partial_eof_recover").await;
+    assert_eq!(partial_attempts, 4);
+    assert_eq!(partial_turn.status, TurnStatus::Completed);
+    shared_engine.shutdown().await;
+
+    let (turn, attempts, streamed) = run_custom(1, false, "http_503_outer_recover").await;
+    assert_eq!(attempts, 3);
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert!(
+        turn.trace
+            .activities
+            .iter()
+            .all(|a| a.retry_disposition.is_none()),
+        "continued outer retry must clear prior inner exhausted disposition: {:?}",
+        turn.trace.activities
+    );
+    assert!(
+        streamed
+            .values()
+            .all(|act| act["retryDisposition"].is_null()),
+        "streamed traceActivity updates must also clear temporary inner exhausted disposition: {streamed:?}"
+    );
+
+    let (zero_budget_turn, zero_attempts, _) = run_custom(0, true, "http_503_always").await;
+    assert_eq!(zero_attempts, 1);
+    assert_eq!(zero_budget_turn.status, TurnStatus::Failed);
+    assert!(
+        zero_budget_turn
+            .trace
+            .activities
+            .iter()
+            .all(|a| a.retry_disposition.is_none()),
+        "single unretried failure with max_retries=0 must not claim retry exhaustion: {:?}",
+        zero_budget_turn.trace.activities
+    );
+    let (inner_exhausted_turn, inner_attempts, _) = run_custom(1, true, "http_503_always").await;
+    assert_eq!(inner_attempts, 2);
+    assert_eq!(inner_exhausted_turn.status, TurnStatus::Failed);
+    assert_eq!(
+        inner_exhausted_turn
+            .trace
+            .activities
+            .iter()
+            .filter(|a| a.retry_disposition.as_deref() == Some("exhausted"))
+            .count(),
+        1
+    );
+
+    server.abort();
+    let _ = server.await;
+}

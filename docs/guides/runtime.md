@@ -13,7 +13,7 @@
 | `--max-processes` | 4，统计后代 Scope 中登记的命令及启动/清理占额，不统计命令内部 fork 数量 |
 | `--wall-time-ms` | 30000，单进程期限，含排队与启动 |
 | `--output-bytes` | 8 MiB，单进程输出上限 |
-| `--cumulative-output-bytes` | 独立 daemon 省略时等于 `--output-bytes`，进程退出后不返还。通过本地服务启动时，`--runtime-output-bytes` 默认取 `max(128 MiB, command_output_bytes)`，显式设为单命令额度可沿用旧限制 |
+| `--cumulative-output-bytes` | 独立 daemon 省略时等于 `--output-bytes`，进程退出后不返还。通过本地服务启动时，`--runtime-output-bytes` 默认取 `max(512 MiB, command_output_bytes)`，显式设为单命令额度可沿用旧限制 |
 | `--output-window-bytes` | 64 KiB/进程，最大 8 MiB；另有 1024 片段限制 |
 | `--sandbox-profile` | 独立 daemon 默认 native；产品 launcher 默认 full-access；Linux 受控容器显式 outer-container-perf |
 

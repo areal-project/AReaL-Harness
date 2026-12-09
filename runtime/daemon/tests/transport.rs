@@ -254,6 +254,7 @@ async fn signal_grace_allows_core_connection_close_while_rejecting_new_work() {
             env: Default::default(),
             tty: false,
             pipe_stdin: false,
+            detach: false,
             limits: LimitRequest::default(),
         })
         .await

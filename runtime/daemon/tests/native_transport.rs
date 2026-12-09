@@ -93,6 +93,7 @@ async fn desktop_path_runs_installed_tools_in_parent_and_read_only_child() {
                         env: Default::default(),
                         tty: false,
                         pipe_stdin: false,
+                        detach: false,
                         limits: LimitRequest {
                             wall_time_ms: Some(10_000),
                             ..Default::default()
@@ -190,6 +191,7 @@ async fn trusted_launch_inherits_only_granted_network_and_child_scopes_can_deny_
                     env: Default::default(),
                     tty: false,
                     pipe_stdin: false,
+                    detach: false,
                     limits: LimitRequest::default(),
                 })
                 .await
@@ -396,6 +398,7 @@ async fn git_identity_and_ssh_agent_follow_effective_scope_permissions() {
                     )]),
                     tty: false,
                     pipe_stdin: false,
+                    detach: false,
                     limits: LimitRequest::default(),
                 })
                 .await
@@ -501,6 +504,7 @@ async fn native_hook_group_allows_progress_without_releasing_foreign_exclusion()
         env: Default::default(),
         tty: false,
         pipe_stdin: false,
+        detach: false,
         limits: LimitRequest::default(),
     };
     let first = client

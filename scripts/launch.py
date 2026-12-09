@@ -13,7 +13,7 @@ import time
 import threading
 from pathlib import Path
 
-DEFAULT_RUNTIME_OUTPUT_BYTES = 128 * 1024 * 1024
+DEFAULT_RUNTIME_OUTPUT_BYTES = 512 * 1024 * 1024
 
 CORE_OPTIONS = (
     "permissions",
@@ -255,7 +255,7 @@ def main():
     parser.add_argument("--read-only-path", action="append", default=[])
     parser.add_argument("--allow-write", action="store_true")
     parser.add_argument("--task-credential-command", action="append", default=[])
-    parser.add_argument("--runtime-max-processes", type=int, default=4)
+    parser.add_argument("--runtime-max-processes", type=int, default=16)
     parser.add_argument("--runtime-max-scopes", type=int, default=256)
     parser.add_argument("--runtime-max-operations", type=int, default=4096)
     parser.add_argument("--workgroup-policy", type=Path)

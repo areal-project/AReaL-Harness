@@ -405,6 +405,7 @@ impl Engine {
         let mut text_output_bytes = 0;
         let mut media_output_bytes = 0;
         let mut completion_retries = 0;
+        let mut solve_output_floor: u64 = 0;
         let mut goal_report_only = false;
         let mut goal_report_rounds = 0;
         let mut recovery_hint: Option<String> = None;
@@ -1091,7 +1092,11 @@ impl Engine {
                     .generation
                     .clone();
                 let mut response_deadline = watchdog::ResponseDeadline::new(
-                    self.limits.model_request_timeout,
+                    crate::effective_model_request_timeout(
+                        &self.limits,
+                        model.as_ref(),
+                        model::RequestPurpose::Solve,
+                    ),
                     self.limits.stream_idle_timeout,
                 );
                 let trace_context = crate::execution_trace::RequestTrace {
@@ -1121,12 +1126,15 @@ impl Engine {
                                                 } else {
                                                     model::ChatRuntimePolicy::AdapterSupplied
                                                 },
-                                                model.chat_with_limits(
-                                                    messages.clone(),
-                                                    tool_definitions.clone(),
-                                                    model::RequestPurpose::Solve,
-                                                    tool_limits,
-                                                    None,
+                                                model::SOLVE_OUTPUT_FLOOR.scope(
+                                                    solve_output_floor,
+                                                    model.chat_with_limits(
+                                                        messages.clone(),
+                                                        tool_definitions.clone(),
+                                                        model::RequestPurpose::Solve,
+                                                        tool_limits,
+                                                        None,
+                                                    ),
                                                 ),
                                             ),
                                         ),
@@ -1348,6 +1356,8 @@ impl Engine {
                         }
                         if calls.is_empty() && !visible_output {
                             drop(state);
+                            let reasoning_exhausted =
+                                !reasoning_items.is_empty() || response_bytes >= 8 * 1024;
                             let error = anyhow::Error::new(model::ModelFailure::EmptyCompletion);
                             if self
                                 .recover_completion(
@@ -1362,7 +1372,12 @@ impl Engine {
                                 completion_retries += 1;
                                 text_output_bytes = output_before.0;
                                 media_output_bytes = output_before.1;
-                                recovery_hint = Some("Your last response contained no visible answer or tool calls. Continue from confirmed results, or provide a concrete final answer with actual verification evidence. Do not replay already confirmed operations.".to_owned());
+                                if reasoning_exhausted {
+                                    solve_output_floor = solve_output_floor.max(64 * 1024);
+                                    recovery_hint = Some("Your last response exhausted its output budget during internal reasoning before emitting any tool call or visible answer. Keep internal reasoning brief and direct—do not mentally simulate exhaustive cases—and immediately emit the next concrete tool call (for example, write and run a focused script) or final answer. Do not replay already confirmed operations.".to_owned());
+                                } else {
+                                    recovery_hint = Some("Your last response contained no visible answer or tool calls. Continue from confirmed results, or provide a concrete final answer with actual verification evidence. Do not replay already confirmed operations.".to_owned());
+                                }
                                 continue 'restart;
                             }
                             return Err(error);
@@ -1791,6 +1806,13 @@ impl Engine {
                                             Some(&logical_request_id),
                                         )
                                         .await?;
+                                    self.trace_retry(
+                                        cell,
+                                        &logical_request_id,
+                                        Some(delay.as_millis() as u64),
+                                        None,
+                                    )
+                                    .await?;
 
                                     tokio::select! { biased;
                                         _ = cancel.cancelled() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; anyhow::bail!(crate::outcome::TurnCancelled); },
@@ -2047,10 +2069,65 @@ impl Engine {
                                 )
                                 .await?
                             {
+                                let retry_index = completion_retries;
                                 completion_retries += 1;
                                 text_output_bytes = output_before.0;
                                 media_output_bytes = output_before.1;
-                                recovery_hint = Some("The previous model completion was discarded because its stream or tool format was incomplete. None of its requested tools executed. Continue from confirmed results; keep reasoning concise and split large writes into smaller, complete tool calls within the output limit. Do not replay earlier confirmed mutations.".to_owned());
+                                // 纯暂态传输或上游流中断只做有界退避并重发同一前缀，不注入伪造的截断提示破坏前缀缓存。
+                                if model::is_network_error(&error)
+                                    && !matches!(
+                                        error.downcast_ref::<model::ModelFailure>(),
+                                        Some(model::ModelFailure::Incomplete)
+                                    )
+                                {
+                                    let delay_ms = if model::is_overload_stream_error(&error) {
+                                        (2_000u64 << retry_index.min(4)).min(30_000)
+                                    } else {
+                                        (250u64 << retry_index.min(7)).min(30_000)
+                                    };
+                                    let delay = Duration::from_millis(delay_ms);
+                                    let mut retry_trace = self
+                                        .trace_begin(
+                                            cell,
+                                            "retryWait",
+                                            "模型重试等待",
+                                            None,
+                                            Some(&logical_request_id),
+                                        )
+                                        .await?;
+                                    self.trace_retry(
+                                        cell,
+                                        &logical_request_id,
+                                        Some(delay_ms),
+                                        None,
+                                    )
+                                    .await?;
+                                    tokio::select! { biased;
+                                        _ = cancel.cancelled() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; anyhow::bail!(crate::outcome::TurnCancelled); },
+                                        _ = steer.recv() => { self.trace_finish(cell, &mut retry_trace, Some("cancelled")).await?; continue 'restart; },
+                                        _ = tokio::time::sleep(delay) => {},
+                                    }
+                                    self.trace_finish(cell, &mut retry_trace, None).await?;
+                                    continue 'request;
+                                }
+                                let output_limit_exceeded = matches!(
+                                    error.downcast_ref::<model::ModelFailure>(),
+                                    Some(model::ModelFailure::Truncated)
+                                ) || model::terminal_outcome(&error)
+                                    .is_some_and(|outcome| {
+                                        outcome.code == "LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED"
+                                    });
+                                if output_limit_exceeded {
+                                    solve_output_floor = solve_output_floor.max(64 * 1024);
+                                }
+                                if output_limit_exceeded
+                                    && calls.is_empty()
+                                    && visible_response_bytes == 0
+                                {
+                                    recovery_hint = Some("The previous model completion hit the output token limit before finishing a complete tool call or visible answer (any partial tool call was discarded and did not execute). Keep internal reasoning brief and direct—do not mentally simulate exhaustive cases—and split large writes into smaller, complete tool calls or emit a concise final answer within the output limit. Do not replay earlier confirmed mutations.".to_owned());
+                                } else {
+                                    recovery_hint = Some("The previous model completion was discarded because its stream or tool format was incomplete. None of its requested tools executed. Continue from confirmed results; keep reasoning concise and split large writes into smaller, complete tool calls within the output limit. Do not replay earlier confirmed mutations.".to_owned());
+                                }
                                 continue 'restart;
                             }
                             return Err(error);
@@ -2440,6 +2517,7 @@ impl Engine {
         };
         if retries >= limit
             || (error.downcast_ref::<model::ModelFailure>().is_none()
+                && !model::is_network_error(error)
                 && error.downcast_ref::<model::ToolCallIndexError>().is_none()
                 && model::terminal_outcome(error)
                     .is_none_or(|outcome| outcome.code != "LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED"))

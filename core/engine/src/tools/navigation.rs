@@ -70,6 +70,7 @@ pub(super) async fn invoke(
             env: BTreeMap::new(),
             tty: false,
             pipe_stdin: false,
+            detach: false,
             limits: rt::LimitRequest {
                 wall_time_ms: Some(15_000),
                 ..Default::default()

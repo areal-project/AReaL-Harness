@@ -25,6 +25,12 @@ impl Model for SolveOnlyHttpModel {
     fn history_thinking(&self) -> areal_engine::model::HistoryThinking {
         self.0.history_thinking()
     }
+    fn minimum_silent_reasoning_timeout(
+        &self,
+        purpose: RequestPurpose,
+    ) -> Option<std::time::Duration> {
+        self.0.minimum_silent_reasoning_timeout(purpose)
+    }
     async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<ModelStream> {
         self.0.stream(messages).await
     }

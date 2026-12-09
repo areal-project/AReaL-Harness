@@ -218,3 +218,58 @@ async fn admitted_stop_keeps_a_structured_error_received_during_header_or_stream
         engine.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn stream_limit_early_exit_settles_model_trace_activity_as_failed() {
+    use areal_engine::model::ModelEvent;
+    struct OversizedStreamModel;
+    #[async_trait]
+    impl Model for OversizedStreamModel {
+        fn name(&self) -> &str {
+            "oversized-stream-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            Ok(Box::pin(futures_util::stream::iter([
+                Ok(ModelEvent::TextDelta("0123456789abcdef".into())),
+                Ok(ModelEvent::TextDelta("0123456789abcdef0123456789".into())),
+            ])))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        root.path(),
+        Arc::new(OversizedStreamModel),
+        Limits {
+            max_response_bytes: 32,
+            max_output_bytes: 16,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    engine
+        .start(&thread.id, vec![Input::text("trigger limit")])
+        .await
+        .unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    let turn = &ended.turns[0];
+    assert_eq!(turn.status, TurnStatus::Failed);
+    let model_activity = turn
+        .trace
+        .activities
+        .iter()
+        .find(|activity| activity.kind == "model")
+        .expect("model trace activity recorded");
+    assert_eq!(
+        model_activity.status, "failed",
+        "in-stream limit failure must settle trace activity as failed rather than unknown: {model_activity:?}"
+    );
+    assert!(model_activity.completed_at_ms.is_some());
+    assert!(model_activity.duration_ms.is_some());
+    assert!(model_activity.error.is_some());
+    engine.shutdown().await;
+}

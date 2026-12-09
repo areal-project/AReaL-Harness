@@ -752,6 +752,7 @@ mod policy_tests {
             toolchain_roots: Vec::new(),
             tty: false,
             pipe_stdin: false,
+            detach: false,
             network: areal_runtime_protocol::NetworkRequest::Deny,
         };
         let argv = linux_command(&execution).unwrap();
@@ -807,6 +808,7 @@ mod policy_tests {
             toolchain_roots: Vec::new(),
             tty: false,
             pipe_stdin: false,
+            detach: false,
             network: areal_runtime_protocol::NetworkRequest::Inherit,
         };
 

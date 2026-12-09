@@ -25,6 +25,7 @@ fn execution(root: &Path, code: &str) -> Execution {
         toolchain_roots: Vec::new(),
         tty: false,
         pipe_stdin: false,
+        detach: false,
         network: areal_runtime_protocol::NetworkRequest::Deny,
     }
 }

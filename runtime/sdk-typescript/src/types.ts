@@ -49,6 +49,7 @@ export interface StartProcess {
   env?: Record<string, string>;
   tty?: boolean;
   pipeStdin?: boolean;
+  detach?: boolean;
   limits?: Partial<Pick<Limits, "wallTimeMs" | "outputBytes">>;
 }
 export interface ProcessRef {

@@ -31,15 +31,24 @@ pub(super) struct Audit {
 }
 impl Audit {
     pub(super) fn bind_stream_error(&self, error: &mut anyhow::Error) {
+        let body_sha256 = self
+            .value
+            .get("wireBodySha256")
+            .unwrap_or(&self.value["bodySha256"])
+            .as_str()
+            .map(str::to_owned);
+        let after_transport_retry = self.value["httpAttempts"].as_u64().is_some_and(|n| n > 1);
         if let Some(detail) = error.downcast_mut::<StreamError>() {
-            detail.body_sha256 = self
-                .value
-                .get("wireBodySha256")
-                .unwrap_or(&self.value["bodySha256"])
-                .as_str()
-                .map(str::to_owned);
-            detail.after_transport_retry =
-                self.value["httpAttempts"].as_u64().is_some_and(|n| n > 1);
+            detail.body_sha256 = body_sha256;
+            detail.after_transport_retry = after_transport_retry;
+        } else if error.downcast_ref::<ModelFailure>() == Some(&ModelFailure::Incomplete)
+            && let Some(body_sha256) = body_sha256
+        {
+            let taken = std::mem::replace(error, anyhow::Error::msg(""));
+            *error = taken.context(IncompleteStreamAttempt {
+                body_sha256,
+                after_transport_retry,
+            });
         }
     }
 

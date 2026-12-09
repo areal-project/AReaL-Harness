@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-pub const DEFAULT_RUNTIME_OUTPUT_BYTES: u64 = 128 * 1024 * 1024;
+pub const DEFAULT_RUNTIME_OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
 
 pub fn effective_runtime_output_bytes(command: u64, cumulative: Option<u64>) -> u64 {
     cumulative.unwrap_or_else(|| command.max(DEFAULT_RUNTIME_OUTPUT_BYTES))
@@ -454,7 +454,7 @@ impl LaunchSpec {
                 json!({"timeout":args.command_timeout_ms.unwrap_or(300000),
                 "desktopTimeout":args.desktop_process_timeout_ms,
                 "output":args.command_output_bytes.unwrap_or(8*1024*1024),
-                "maxProcesses":args.runtime_max_processes.unwrap_or(4),
+                "maxProcesses":args.runtime_max_processes.unwrap_or(16),
                 "maxScopes":args.runtime_max_scopes.unwrap_or(256),
                 "maxOperations":args.runtime_max_operations.unwrap_or(4096),
                 "cumulativeOutput":effective_runtime_output_bytes(args.command_output_bytes.unwrap_or(8*1024*1024), args.runtime_output_bytes),"toolchain":resolved.workgroup_toolchain}),
@@ -607,12 +607,12 @@ mod tests {
                 ..args.clone()
             })
         };
-        assert_eq!(cold.fingerprint, explicit(128 << 20).fingerprint);
+        assert_eq!(cold.fingerprint, explicit(512 << 20).fingerprint);
         assert_ne!(
             cold.components["runtime"],
             explicit(8 << 20).components["runtime"]
         );
-        assert_eq!(effective_runtime_output_bytes(256 << 20, None), 256 << 20);
+        assert_eq!(effective_runtime_output_bytes(1024 << 20, None), 1024 << 20);
     }
 
     #[test]

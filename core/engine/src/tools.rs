@@ -186,8 +186,19 @@ impl Handles {
     }
 
     fn resolve(&self, name: &str, args: &mut Value, runtime: &RuntimeConfig) -> anyhow::Result<()> {
-        if matches!(name, "fs_list" | "search_files") && args.get("path").is_none() {
+        if matches!(name, "fs_list" | "search_files")
+            && args
+                .get("path")
+                .is_none_or(|v| v.is_null() || v.as_str() == Some(""))
+        {
             args["path"] = json!(".");
+        }
+        if matches!(name, "run_command" | "verify_command")
+            && args
+                .get("cwd")
+                .is_some_and(|v| v.is_null() || v.as_str() == Some(""))
+        {
+            args["cwd"] = json!(".");
         }
         for field in ["path", "cwd"] {
             if let Some(path) = args[field].as_str() {
@@ -635,10 +646,10 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         tool(
             "run_command",
             &format!(
-                "Run command text with bash -o pipefail -c, or pass argv for a direct executable. Supply exactly one of command/argv; argv does not interpret shell operators. Collects output until completion or the wait budget, up to yieldMs (default {}, or {} for PTY). If only waiting/collection follows, use collect(await tools.run_command(...)) inside tool_program. Early yield outside collect is for independent work or interactive judgment. Inspect commandStatus and outputReadComplete. Non-PTY stdin is closed by default (legacy configurations may keep it open); stdinOpen explicitly selects open/closed. Use stdinOpen=true only when intending to write input, then write_process(close=true) to send EOF. Shell redirection still works. A running silent process is not proof it needs input; inspect its command and input contract before waiting or terminating. Shell-backgrounded processes (& or nohup) are reclaimed when the shell exits. For long-running work, start the executable directly with yieldMs, then poll its processId with read_process in this Turn. Turn completion reclaims commands.",
+                "Run command text with bash -o pipefail -c, or pass argv for a direct executable. Supply exactly one of command/argv; argv does not interpret shell operators. Collects output until completion or the wait budget, up to yieldMs (default {}, or {} for PTY). If only waiting/collection follows, use collect(await tools.run_command(...)) inside tool_program. Early yield outside collect is for independent work or interactive judgment. Inspect commandStatus and outputReadComplete. Non-PTY stdin is closed by default (legacy configurations may keep it open); stdinOpen explicitly selects open/closed. Use stdinOpen=true only when intending to write input, then write_process(close=true) to send EOF. Shell redirection still works. A running silent process is not proof it needs input; inspect its command and input contract before waiting or terminating. Shell-backgrounded processes (& or nohup) are reclaimed when the shell exits unless detach=true. For long-running work, start the executable directly with yieldMs, then poll its processId with read_process in this Turn. Turn completion reclaims ordinary commands (detach=false). Set detach=true (unrestricted full-access only, incompatible with tty/stdinOpen) only when the user task explicitly requires starting a persistent background daemon or server that must remain running after this command and session exit; launch the daemon in the background with trailing '&' and stdio redirected to a persistent path outside scratchPath/TMPDIR (e.g. 'nohup cmd >/tmp/service.log 2>&1 </dev/null &') so the shell exits immediately while the daemon stays alive, then verify readiness in a subsequent check.",
                 policy.command_wait_ms, policy.pty_wait_ms
             ),
-            json!({"command":{"type":"string","minLength":1},"argv":{"type":"array","items":{"type":"string"},"minItems":1},"cwd":path,"timeoutMs":{"type":"integer","minimum":1},"yieldMs":{"type":"integer","minimum":0},"tty":{"type":"boolean","default":false},"stdinOpen":{"type":"boolean","default":false}}),
+            json!({"command":{"type":"string","minLength":1},"argv":{"type":"array","items":{"type":"string"},"minItems":1},"cwd":path,"timeoutMs":{"type":"integer","minimum":1},"yieldMs":{"type":"integer","minimum":0},"tty":{"type":"boolean","default":false},"stdinOpen":{"type":"boolean","default":false},"detach":{"type":"boolean","default":false}}),
             &[],
         ),
         tool(
@@ -719,6 +730,8 @@ struct Command {
     tty: bool,
     #[serde(default)]
     stdin_open: bool,
+    #[serde(default)]
+    detach: bool,
 }
 // Optional means the field may be absent; an explicit null is not an integer.
 fn present_wait<'de, D: serde::Deserializer<'de>>(
@@ -787,6 +800,20 @@ fn request_with_policy(
     );
     if crate::permissions::read_permission_tool(&call.name) {
         args.as_object_mut().unwrap().remove("permissionRequest");
+    }
+    if matches!(call.name.as_str(), "fs_list" | "search_files")
+        && args
+            .get("path")
+            .is_some_and(|v| v.is_null() || v.as_str() == Some(""))
+    {
+        args["path"] = json!(".");
+    }
+    if matches!(call.name.as_str(), "run_command" | "verify_command")
+        && args
+            .get("cwd")
+            .is_some_and(|v| v.is_null() || v.as_str() == Some(""))
+    {
+        args["cwd"] = json!(".");
     }
     for field in ["path", "cwd"] {
         if let Some(path) = args.get(field).and_then(Value::as_str) {
@@ -868,6 +895,14 @@ fn request_with_policy(
             "argv must contain at least one argument"
         );
         anyhow::ensure!(command.timeout_ms > 0, "invalid command time budget");
+        anyhow::ensure!(
+            !(call.name == "verify_command" && command.detach),
+            "verify_command cannot use detach=true"
+        );
+        anyhow::ensure!(
+            !(command.detach && (command.tty || command.stdin_open)),
+            "detach=true cannot be combined with tty=true or stdinOpen=true"
+        );
         return Ok(Request::Command(command));
     }
     if call.name == "read_process" {
@@ -1618,6 +1653,10 @@ impl Engine {
                 );
             }
         }
+        if parent_call_id.is_none() && matches!(call.name.as_str(), "run_command" | "read_process")
+        {
+            compact_settled_command_metadata(&mut result);
+        }
         // 原生结果附带本轮真实已用时间；不插入额外用户消息或改变回执版本。
         // 协调回执不装饰该字段，避免把动态计时误判为新的交接结论。
         if runtime.is_some() && native_metadata {
@@ -1951,6 +1990,7 @@ async fn execute(
                     env: command.environment,
                     tty: command.tty,
                     pipe_stdin: !command.tty && command.stdin_open,
+                    detach: command.detach,
                     limits: rt::LimitRequest {
                         wall_time_ms: Some(command.timeout_ms),
                         output_bytes: None,
@@ -2056,6 +2096,7 @@ pub(crate) async fn verify_command(
             env: BTreeMap::new(),
             tty: false,
             pipe_stdin: false,
+            detach: false,
             limits: rt::LimitRequest::default(),
         })
         .await?;
@@ -2176,11 +2217,31 @@ pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Resul
         );
     }
     if runtime.client.info().capabilities["fullAccess"] == true
-        && Path::new(path).is_absolute()
-        && !Path::new(path).starts_with(&runtime.workspace)
+        && (path_has_parent_traversal(path)
+            || (Path::new(path).is_absolute() && !Path::new(path).starts_with(&runtime.workspace)))
     {
+        let base = if Path::new(path).is_absolute() {
+            PathBuf::from(path)
+        } else {
+            runtime.workspace.join(path)
+        };
+        let mut cleaned = PathBuf::new();
+        for comp in base.components() {
+            match comp {
+                std::path::Component::Prefix(p) => cleaned.push(p.as_os_str()),
+                std::path::Component::RootDir => cleaned.push(comp.as_os_str()),
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    cleaned.pop();
+                    if cleaned.as_os_str().is_empty() {
+                        cleaned.push(std::path::MAIN_SEPARATOR_STR);
+                    }
+                }
+                std::path::Component::Normal(part) => cleaned.push(part),
+            }
+        }
         // 宿主模式解析已存在的父目录，使 /tmp 等系统别名绑定到实际目标。
-        let mut parent = Path::new(path);
+        let mut parent = cleaned.as_path();
         let mut tail = Vec::new();
         let root = loop {
             if let Ok(root) = parent.canonicalize() {
@@ -2197,6 +2258,15 @@ pub(crate) fn resource_uri(path: &str, runtime: &RuntimeConfig) -> anyhow::Resul
         return resource_uri(&format!("workspace://host{}", canonical.display()), runtime);
     }
     workspace_uri(path, &runtime.workspace)
+}
+
+fn path_has_parent_traversal(path: &str) -> bool {
+    if path.is_empty() || path.contains('\0') || path.contains("://") {
+        return false;
+    }
+    Path::new(path)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
 async fn owned_process(client: &Client, scope: &str, process: &str) -> rt::Result<rt::ProcessInfo> {
@@ -2409,10 +2479,11 @@ async fn process_output(
 }
 
 fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
-    if !can_request || value.get("guidance").is_some() {
+    if value.get("guidance").is_some() {
         return;
     }
-    if crate::permissions::read_permission_tool(name)
+    if can_request
+        && crate::permissions::read_permission_tool(name)
         && value["error"]["code"] == "PERMISSION_DENIED"
         && value["error"]["details"]["reason"] == "OUTSIDE_READ_ROOTS"
     {
@@ -2427,13 +2498,47 @@ fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
         let stderr = value["stderr"].as_str().unwrap_or("");
         if extensions::developer_shim_error(stdout, stderr) {
             value["guidance"] = json!(extensions::DEVELOPER_SHIM_GUIDANCE);
-        } else if [stdout, stderr].into_iter().any(|output| {
-            output.contains("Operation not permitted") || output.contains("Permission denied")
-        }) {
+        } else if can_request
+            && [stdout, stderr].into_iter().any(|output| {
+                output.contains("Operation not permitted") || output.contains("Permission denied")
+            })
+        {
             value["guidance"] = json!(
                 "Check the target path and current grants. Ordinary file permissions can also cause this error. If external access is needed, use a new run_command with minimal permissionRequest.readRoots or writeRoots and a justification. Inspect possible partial effects before deciding whether to retry."
             );
         }
+    }
+}
+
+fn compact_settled_command_metadata(result: &mut Value) {
+    let clean_settled = result["state"] == "exited"
+        && result["outputClosed"] == true
+        && result["outputReadComplete"] == true
+        && result["gap"] == false
+        && result["truncated"] == false
+        && result["cleanupConfirmed"] == true
+        && result.get("cleanupError").is_none()
+        && result["stdout"].as_str().map_or(0, str::len)
+            + result["stderr"].as_str().map_or(0, str::len)
+            <= result["outputPageBytes"].as_u64().unwrap_or(8192) as usize;
+    if !clean_settled {
+        return;
+    }
+    let Some(obj) = result.as_object_mut() else {
+        return;
+    };
+    for key in [
+        "collectedFromCursor",
+        "collectionLimitBytes",
+        "collectionPages",
+        "outputPageBytes",
+        "evidenceStatus",
+        "nextAction",
+        "effectiveTimeoutMs",
+        "stdoutBytes",
+        "stderrBytes",
+    ] {
+        obj.remove(key);
     }
 }
 
@@ -2592,5 +2697,120 @@ mod request_tests {
             Request::File(rt::FileCommand::ApplyPatches { path, patches, .. })
                 if path == "workspace://repo/src/lib.rs" && patches.len() == 1
         ));
+    }
+
+    #[test]
+    fn empty_optional_directory_defaults_and_settled_command_metadata_compacts_safely() {
+        for (name, args) in [
+            ("fs_list", json!({"path": ""})),
+            ("fs_list", json!({"path": null})),
+            ("search_files", json!({"pattern": "todo", "path": ""})),
+        ] {
+            let call = ToolCall {
+                id: "opt".into(),
+                name: name.into(),
+                arguments: args.to_string(),
+            };
+            let parsed = request(&call).unwrap();
+            assert!(matches!(
+                parsed,
+                Request::File(rt::FileCommand::List { path, .. } | rt::FileCommand::Search { path, .. })
+                    if path == "workspace://repo"
+            ));
+        }
+        let cmd = ToolCall {
+            id: "cmd".into(),
+            name: "run_command".into(),
+            arguments: json!({"command": "pwd", "cwd": ""}).to_string(),
+        };
+        assert!(matches!(
+            request(&cmd).unwrap(),
+            Request::Command(Command { cwd, .. }) if cwd == "workspace://repo"
+        ));
+
+        let mut settled = json!({
+            "processId": "p1",
+            "state": "exited",
+            "returnReason": "completed",
+            "exitCode": 0,
+            "signal": null,
+            "sandboxDenied": false,
+            "stopReason": null,
+            "stdout": "ok\n",
+            "stderr": "",
+            "stdoutBytes": 3,
+            "stderrBytes": 0,
+            "outputPageBytes": 8192,
+            "nextCursor": "c1",
+            "outputClosed": true,
+            "gap": false,
+            "truncated": false,
+            "commandStatus": "succeeded",
+            "cleanupConfirmed": true,
+            "processComplete": true,
+            "outputReadComplete": true,
+            "collectedFromCursor": null,
+            "collectionLimitBytes": 1048576,
+            "collectionPages": 1,
+            "evidenceStatus": "collected",
+            "outputIntegrity": "retained",
+            "nextAction": "Retained output has been read to its end.",
+            "requestedOutputView": "auto",
+            "effectiveTimeoutMs": 600000,
+            "stdinMode": "closed"
+        });
+        let before_len = settled.to_string().len();
+        compact_settled_command_metadata(&mut settled);
+        assert!(settled.to_string().len() + 200 < before_len);
+        assert_eq!(settled["gap"], false);
+        assert_eq!(settled["truncated"], false);
+        assert_eq!(settled["outputReadComplete"], true);
+        assert_eq!(settled["exitCode"], 0);
+        assert_eq!(settled["stdinMode"], "closed");
+        assert_eq!(settled["sandboxDenied"], false);
+        assert!(settled["signal"].is_null());
+        assert!(settled["stopReason"].is_null());
+        assert_eq!(settled["requestedOutputView"], "auto");
+        assert!(settled.get("collectionLimitBytes").is_none());
+        assert!(settled.get("nextAction").is_none());
+
+        let mut unfinished = json!({
+            "state": "running",
+            "outputClosed": false,
+            "outputReadComplete": false,
+            "gap": false,
+            "truncated": false,
+            "cleanupConfirmed": false,
+            "stdout": "still running",
+            "stderr": "",
+            "outputPageBytes": 8192,
+            "nextAction": "Continue"
+        });
+        let expected = unfinished.clone();
+        compact_settled_command_metadata(&mut unfinished);
+        assert_eq!(unfinished, expected);
+
+        let mut shim_readonly = json!({
+            "processComplete": true,
+            "exitCode": 1,
+            "stdout": "",
+            "stderr": "xcrun: error: unable to load libxcrun"
+        });
+        permission_guidance("read_process", &mut shim_readonly, false);
+        assert!(
+            shim_readonly["guidance"]
+                .as_str()
+                .is_some_and(|s| s.contains("Runtime PATH")),
+            "developer shim guidance must apply even when can_request=false: {shim_readonly}"
+        );
+
+        let mut perm_readonly = json!({
+            "processComplete": true,
+            "exitCode": 1,
+            "stdout": "",
+            "stderr": "Permission denied"
+        });
+        permission_guidance("read_process", &mut perm_readonly, false);
+        assert!(perm_readonly.get("guidance").is_none());
     }
 }

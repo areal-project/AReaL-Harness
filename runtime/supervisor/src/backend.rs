@@ -30,6 +30,7 @@ pub struct Execution {
     pub toolchain_roots: Vec<PathBuf>,
     pub tty: bool,
     pub pipe_stdin: bool,
+    pub detach: bool,
     pub network: areal_runtime_protocol::NetworkRequest,
 }
 

@@ -209,12 +209,15 @@ Optional model catalog field `reportedContextWindowTokens` (per-model `reported_
 
 | Exact model | Built-in API window (tokens) | GPT subscription without a report |
 | --- | ---: | ---: |
+| `gpt-6.2-sol`, `gpt-6.2-terra`, `gpt-6.2-luna` | 1050000 | 500000 |
+| `gpt-6.2-astra` | 450000 | 500000 |
 | `gpt-6.1-sol`, `gpt-6.1-terra` | 1050000 | 500000 |
 | `gpt-5.4-mini` / `gpt-5.4-nano` / `gpt-5.3-codex` | 400000 | — |
 | `gpt-6-sol`, `gpt-6-astra`, `gpt-6-luna` | 1050000 | 272000 |
 | `claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` | 1000000 | — |
 | `deepseek-flash`, `deepseek-v4-pro` | 1000000 | — |
 | `qwen3.8-max` / `qwen3.8-flash` / `qwen3.7-max` / `qwen3.7-plus` / `qwen3.7-flash` / `qwen-plus` | 1000000 | — |
+| `qwen3.8-27b`, `qwen38-27b-flywheel`, `qwen-3.8-27b-flywheel` | 262144 | — |
 | `qwen3.6-plus`, `qwen3.6-plus-2026-04-02` | 1000000 | — |
 | `kimi-k3`, `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed` | 1048576 | — |
 | `kimi-k2.5`, `kimi-k2.6`, `kimi-k2-0905-preview`, `kimi-k2-turbo-preview` | 262144 | — |

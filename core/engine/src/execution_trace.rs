@@ -331,6 +331,21 @@ impl Engine {
                 "model retry exhausted"
             );
         }
+        let mut cleared_events = Vec::new();
+        if disposition.is_none() {
+            // 外层看门狗接管同一逻辑请求继续退避重试时，清除前序内层尝试暂标的 exhausted。
+            for prior in turn
+                .trace
+                .activities
+                .iter_mut()
+                .filter(|activity| activity.logical_id.as_deref() == Some(logical_id))
+            {
+                if prior.retry_disposition.take().is_some() {
+                    cleared_events
+                        .push(json!({"threadId":candidate.id,"turnId":turn.id,"activity":prior}));
+                }
+            }
+        }
         let Some(activity) = turn
             .trace
             .activities
@@ -345,6 +360,9 @@ impl Engine {
         let event = json!({"threadId":candidate.id,"turnId":turn.id,"activity":activity});
         self.persist(&candidate).await?;
         state.thread = candidate;
+        for cleared in cleared_events {
+            cell.emit("areal/turn/traceActivity", cleared);
+        }
         cell.emit("areal/turn/traceActivity", event);
         Ok(())
     }

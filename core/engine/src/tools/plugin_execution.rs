@@ -242,6 +242,7 @@ impl FileBroker for Broker<'_, '_> {
                             env: BTreeMap::new(),
                             tty,
                             pipe_stdin: !tty,
+                            detach: false,
                             limits: rt::LimitRequest {
                                 wall_time_ms: Some(timeout_ms),
                                 ..Default::default()

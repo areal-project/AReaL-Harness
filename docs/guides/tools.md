@@ -73,7 +73,7 @@ areal exec --config ./config.toml --workspace ./artifact-workspace \
 
 ## 等待与状态
 
-`run_command` 的非 PTY stdin 默认关闭；显式 `stdinOpen:true` 保持管道以供后续写入，`stdinOpen:false` 明确关闭，PTY 行为不变。`write_process {processId,text?,close?}` 可写入非空文本、用 `close:true` 单独发送 EOF，或先写入再关闭；不能同时省略文本与关闭动作。不重启命令，仍要求当前 Turn 所有权和 Runtime 权限。`stdinMode` 报告 closed/pipe/pty；旧配置可显式选择默认开放管道，见配置指南。
+`run_command` 的非 PTY stdin 默认关闭；显式 `stdinOpen:true` 保持管道以供后续写入，`stdinOpen:false` 明确关闭，PTY 行为不变。仅在无限制全权限环境且未开启 `tty`/`stdinOpen`/`verifyCommand` 时，显式 `detach:true` 允许启动器正常退出后保留已脱离的后台守护进程或服务；受限 Scope 与默认命令仍完整回收子孙进程。`write_process {processId,text?,close?}` 可写入非空文本、用 `close:true` 单独发送 EOF，或先写入再关闭；不能同时省略文本与关闭动作。不重启命令，仍要求当前 Turn 所有权和 Runtime 权限。`stdinMode` 报告 closed/pipe/pty；旧配置可显式选择默认开放管道，见配置指南。
 
 命令 timeoutMs 默认 600000，受 Runtime 授权截断并返回 effectiveTimeoutMs。普通命令/续读默认等 120 秒，PTY 1 秒；`yieldMs` / `waitMs` 接受非负 u64，0 不等待新输出，但会在收集上限内读取已保留字节。等待不改变进程期限或持有模型许可；`tools.policy.outputPageBytes`（默认 8192）限制展示量和 raw 页，auto 的收集上限独立。JSON 转义也计入展示预算。Jest、Karma、Mocha、Cargo test、Pytest 和 Go test 的成功进度行可折叠，完整保留其他行和 stdout/stderr 边界；只在包含元数据的序列化结果更小时启用视图。未知命令和复合 shell 命令不做格式猜测；大结果仍有显式的有界预览，输出丢失不会被隐藏。无输出或早期输出默认都继续等待；显式设置 outputQuietMs>0 才按静默窗口提前返回，底层轮询每次最多 1 秒。
 

@@ -35,7 +35,7 @@ struct Args {
     allow_write: bool,
     #[arg(long)]
     task_credential_command: Vec<PathBuf>,
-    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
     runtime_max_processes: u32,
     #[arg(long, default_value_t = 256)]
     runtime_max_scopes: u32,
@@ -374,8 +374,11 @@ fn runtime_env(
     }
     // SSH agent 是宿主认证能力；只交给完整授权部署，Runtime 再按有效 Scope 收窄。
     // 不透传 token、私钥或 askpass 程序，也不把该能力放入普通工具链发现环境。
-    if full_access && let Some(socket) = std::env::var_os("SSH_AUTH_SOCK") {
-        command.env("SSH_AUTH_SOCK", socket);
+    if full_access {
+        command.envs(areal_runtime_host_tools::unrestricted_runtime_environment());
+        if let Some(socket) = std::env::var_os("SSH_AUTH_SOCK") {
+            command.env("SSH_AUTH_SOCK", socket);
+        }
     }
     if credentials {
         for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {
@@ -1462,7 +1465,7 @@ mod tests {
     #[test]
     fn runtime_args_separate_process_and_cumulative_output() {
         let mut args = Args::try_parse_from(["areal launcher", "--workspace", "/tmp"]).unwrap();
-        for (explicit, expected) in [(None, "134217728"), (Some(8388608), "8388608")] {
+        for (explicit, expected) in [(None, "536870912"), (Some(8388608), "8388608")] {
             args.runtime_output_bytes = explicit;
             args.validate().unwrap();
             let argv = args.runtime_args(
@@ -1474,6 +1477,7 @@ mod tests {
                 ("--cumulative-output-bytes", expected),
                 ("--output-bytes", "8388608"),
                 ("--output-window-bytes", "8388608"),
+                ("--max-processes", "16"),
             ] {
                 assert!(
                     argv.windows(2)

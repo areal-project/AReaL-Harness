@@ -52,13 +52,72 @@ fn uncertain(error: &rt::Error) -> bool {
     )
 }
 
+fn normalize_edit_files_shorthand(args: &Value) -> Option<Value> {
+    let files = args.as_object()?.get("files")?.as_array()?;
+    if args.as_object()?.len() != 1 || files.is_empty() {
+        return None;
+    }
+    let mut changed = false;
+    let mut normalized_files = Vec::with_capacity(files.len());
+    for item in files {
+        let Some(obj) = item.as_object() else {
+            normalized_files.push(item.clone());
+            continue;
+        };
+        let is_flat_patch = obj.get("path").is_some_and(Value::is_string)
+            && obj.get("oldText").is_some_and(Value::is_string)
+            && obj.get("newText").is_some_and(Value::is_string)
+            && !obj.contains_key("patches")
+            && !obj.contains_key("text")
+            && !obj.contains_key("replace")
+            && obj.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "path"
+                        | "oldText"
+                        | "newText"
+                        | "fileVersion"
+                        | "expectedSha256"
+                        | "permissionRequest"
+                )
+            });
+        if is_flat_patch {
+            let mut next = obj.clone();
+            let old_text = next.remove("oldText").unwrap();
+            let new_text = next.remove("newText").unwrap();
+            next.insert(
+                "patches".into(),
+                json!([{"oldText": old_text, "newText": new_text}]),
+            );
+            normalized_files.push(Value::Object(next));
+            changed = true;
+        } else {
+            normalized_files.push(item.clone());
+        }
+    }
+    changed.then(|| json!({"files": normalized_files}))
+}
+
 impl Invocation<'_> {
     pub async fn run(
         mut self,
         post_hook_failure: &mut Option<rt::Error>,
     ) -> rt::Result<(bool, Value)> {
         let mut arguments: Value = serde_json::from_str(&self.call.arguments).map_err(invalid)?;
+        let shorthand = if self.call.name == "edit_files" {
+            normalize_edit_files_shorthand(&arguments)
+                .map(|normalized| std::mem::replace(&mut arguments, normalized))
+        } else {
+            None
+        };
         self.validate(&arguments)?;
+        if let Some(raw_model_arguments) = shorthand {
+            self.edit(|execution, _| {
+                execution.model_arguments = Some(raw_model_arguments);
+                execution.effective_arguments = Some(arguments.clone());
+            })
+            .await?;
+        }
         {
             let state = self.cell.state.lock().await;
             if matches!(self.entry.backend, Backend::Mcp(_))
@@ -165,8 +224,11 @@ impl Invocation<'_> {
             arguments = crate::plugin_hooks::updated_input(&self.call.name, &arguments, updated)
                 .map_err(invalid)?;
             self.validate(&arguments)?;
-            self.edit(|execution, _| execution.effective_arguments = Some(arguments.clone()))
-                .await?;
+            self.edit(|execution, _| {
+                execution.model_arguments = None;
+                execution.effective_arguments = Some(arguments.clone());
+            })
+            .await?;
         }
         if !container_hooks && matches!(self.entry.backend, Backend::Coordination | Backend::Core) {
             self.engine
@@ -206,8 +268,11 @@ impl Invocation<'_> {
             if let Some(updated) = response.updated_arguments {
                 self.validate(&updated)?;
                 arguments = updated;
-                self.edit(|execution, _| execution.effective_arguments = Some(arguments.clone()))
-                    .await?;
+                self.edit(|execution, _| {
+                    execution.model_arguments = None;
+                    execution.effective_arguments = Some(arguments.clone());
+                })
+                .await?;
             }
         }
         let hook_arguments = arguments.clone();
@@ -903,13 +968,21 @@ impl Invocation<'_> {
                 } else {
                     invocation.await?
                 };
+                let mut read_process_meta = None;
                 if let Some(process) = result["processId"].as_str().map(str::to_owned) {
                     let receipt = {
                         let mut state = self.cell.state.lock().await;
                         let handles = &mut state.active.as_mut().unwrap().handles;
-                        handles
-                            .process_scopes
-                            .insert(process.clone(), self.execution_scope().to_owned());
+                        if self.call.name == "read_process" {
+                            read_process_meta = Some((
+                                handles.process_scopes.get(&process).cloned(),
+                                handles.process_commands.get(&process).cloned(),
+                            ));
+                        } else {
+                            handles
+                                .process_scopes
+                                .insert(process.clone(), self.execution_scope().to_owned());
+                        }
                         if self.call.name == "run_command"
                             && let Some(argv) = &command_argv
                         {
@@ -945,6 +1018,23 @@ impl Invocation<'_> {
                         restricted_command_scope,
                         can_request && self.call.name == "run_command",
                         command_argv.as_deref().unwrap_or_default(),
+                    );
+                } else if !success
+                    && self.call.name == "read_process"
+                    && result["processComplete"] == true
+                {
+                    let (stored_scope, stored_argv) = read_process_meta.unwrap_or((None, None));
+                    let scope_id = stored_scope.as_deref().unwrap_or(self.execution_scope());
+                    let restricted = runtime
+                        .client
+                        .call::<_, rt::ScopeInfo>("scope.get", json!({"scopeId": scope_id}))
+                        .await
+                        .is_ok_and(|scope| restricted_process_scope(&scope));
+                    add_command_sandbox_guidance(
+                        &mut result,
+                        restricted,
+                        can_request,
+                        stored_argv.as_deref().unwrap_or_default(),
                     );
                 }
                 return Ok((success, result));
@@ -1339,6 +1429,7 @@ impl Invocation<'_> {
                 env: BTreeMap::new(),
                 tty: false,
                 pipe_stdin: true,
+                detach: false,
                 limits: rt::LimitRequest {
                     wall_time_ms: Some(timeout_ms.min(scope.limits.wall_time_ms)),
                     output_bytes: Some(
@@ -1685,6 +1776,33 @@ mod guidance_tests {
                 let hint = guidance.as_ref().unwrap().as_str().unwrap();
                 assert!(hint.contains(signal) && hint.contains("browser_v1"));
             }
+        }
+    }
+
+    #[test]
+    fn edit_files_flat_patch_shorthand_normalizes_without_accepting_ambiguous_entries() {
+        let shorthand = json!({
+            "files": [
+                {"path": "src/db.cc", "oldText": "int a = 1;", "newText": "int a = 2;", "fileVersion": "v1"},
+                {"path": "src/new.cc", "text": "// created"}
+            ]
+        });
+        assert_eq!(
+            normalize_edit_files_shorthand(&shorthand),
+            Some(json!({
+                "files": [
+                    {"path": "src/db.cc", "patches": [{"oldText": "int a = 1;", "newText": "int a = 2;"}], "fileVersion": "v1"},
+                    {"path": "src/new.cc", "text": "// created"}
+                ]
+            }))
+        );
+        for untouched in [
+            json!({"files": [{"path": "src/db.cc", "patches": [{"oldText": "a", "newText": "b"}]}]}),
+            json!({"files": [{"path": "src/db.cc", "oldText": "a", "newText": "b", "text": "conflict"}]}),
+            json!({"files": [{"path": "src/db.cc", "oldText": "a", "newText": "b", "replace": true}]}),
+            json!({"files": [{"path": "src/db.cc", "oldText": "a", "newText": "b", "unknown": 1}]}),
+        ] {
+            assert_eq!(normalize_edit_files_shorthand(&untouched), None);
         }
     }
 }

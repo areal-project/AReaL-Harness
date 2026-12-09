@@ -441,13 +441,19 @@ impl Backend for NativeBackend {
         // launches the unchanged sandbox command. It shares our process group
         // and pipes, waits for its child, and preserves signal exit facts.
         // Isolated Python cannot import code from the writable working directory.
+        let detach = execution.detach
+            && effective == SandboxProfile::FullAccess
+            && execution.scope_access == ScopeAccess::Unrestricted
+            && execution.network == areal_runtime_protocol::NetworkRequest::Inherit
+            && !execution.tty;
         #[cfg(target_os = "macos")]
         let mut command = macos_command(&execution, &argv[0]);
         #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
         let mut command = Command::new(&argv[0]);
         #[cfg(target_os = "linux")]
         let (mut command, mut reaper) =
-            linux_reaper::prepare(&argv, execution.tty, filter.as_ref()).map_err(spawn_error)?;
+            linux_reaper::prepare(&argv, execution.tty, detach, filter.as_ref())
+                .map_err(spawn_error)?;
         #[cfg(not(target_os = "linux"))]
         {
             let _ = filter;
@@ -539,6 +545,7 @@ impl Backend for NativeBackend {
                 &process,
                 outputs,
                 tx.clone(),
+                detach,
                 #[cfg(target_os = "linux")]
                 reaper,
                 #[cfg(target_os = "linux")]
@@ -735,6 +742,7 @@ async fn monitor(
     process: &Process,
     outputs: Vec<(OutputStream, Box<dyn AsyncRead + Unpin + Send>)>,
     tx: mpsc::Sender<Event>,
+    detach: bool,
     #[cfg(target_os = "linux")] mut reaper: linux_reaper::Reaper,
     #[cfg(target_os = "linux")] started: tokio::sync::oneshot::Sender<Result<()>>,
 ) -> MonitorResult {
@@ -798,6 +806,7 @@ async fn monitor(
             result
         });
     }
+    let mut cancelled = false;
     #[cfg(target_os = "linux")]
     let (status, background_descendants_signalled): (ExitStatus, bool) = {
         let result = tokio::select! {
@@ -808,6 +817,7 @@ async fn monitor(
         let result = match result {
             Some(result) => result,
             None => {
+                cancelled = true;
                 reaper.terminate();
                 reaper.finish(&mut child).await
             }
@@ -825,16 +835,21 @@ async fn monitor(
     let (status, background_descendants_signalled): (ExitStatus, bool) = {
         let status = loop {
             #[cfg(target_os = "macos")]
-            descendants
-                .observe()
-                .map_err(|error| cleanup_error(&error.to_string()))?;
+            if !detach {
+                descendants
+                    .observe()
+                    .map_err(|error| cleanup_error(&error.to_string()))?;
+            }
             tokio::select! {
                 status = child.wait() => break Some(status),
                 _ = process.stop.cancelled() => break None,
                 _ = tx.closed() => break None,
-                _ = tokio::time::sleep(Duration::from_millis(10)), if cfg!(target_os = "macos") => {},
+                _ = tokio::time::sleep(Duration::from_millis(10)), if cfg!(target_os = "macos") && !detach => {},
             }
         };
+        if status.is_none() {
+            cancelled = true;
+        }
         let status = match status {
             Some(status) => status,
             None => match group.kill() {
@@ -859,38 +874,56 @@ async fn monitor(
             },
         }
         .map_err(|e| cleanup_error(&format!("wait failed: {e}")))?;
-        // Close descendants' inherited pipes before reporting completion. A reaped
-        // leader plus stream EOF is the managed-process guarantee, not a claim of
-        // complete descendant-tree cleanup.
-        let group_signalled = match group.kill() {
-            Ok(delivered) => delivered,
-            Err(error) if exited_group_error(&error) => {
-                group.signalled = true;
-                false
-            }
-            Err(error) => {
-                return Err(cleanup_error(&format!("group cleanup failed: {error}")).into());
-            }
-        };
-        #[cfg(target_os = "macos")]
-        let group_signalled = descendants
-            .finish()
-            .await
-            .map_err(|error| cleanup_error(&error.to_string()))?
-            || group_signalled;
-        (status, group_signalled)
+        if detach && !cancelled {
+            group.signalled = true;
+            (status, false)
+        } else {
+            // Close descendants' inherited pipes before reporting completion. A reaped
+            // leader plus stream EOF is the managed-process guarantee, not a claim of
+            // complete descendant-tree cleanup.
+            let group_signalled = match group.kill() {
+                Ok(delivered) => delivered,
+                Err(error) if exited_group_error(&error) => {
+                    group.signalled = true;
+                    false
+                }
+                Err(error) => {
+                    return Err(cleanup_error(&format!("group cleanup failed: {error}")).into());
+                }
+            };
+            #[cfg(target_os = "macos")]
+            let group_signalled = descendants
+                .finish()
+                .await
+                .map_err(|error| cleanup_error(&error.to_string()))?
+                || group_signalled;
+            (status, group_signalled)
+        }
     };
     process.stop.cancel();
     process.input.lock().await.take();
-    tokio::time::timeout(IO_TIMEOUT, async {
-        while let Some(result) = readers.join_next().await {
-            result.map_err(|e| cleanup_error(&format!("output task failed: {e}")))??;
-        }
-        Ok::<_, Error>(())
-    })
-    .await
-    .map_err(|_| MonitorFailure::cleaned(cleanup_error("output did not close after process exit")))?
-    .map_err(MonitorFailure::cleaned)?;
+    if detach && !cancelled {
+        let _ = tokio::time::timeout(Duration::from_millis(200), async {
+            while let Some(result) = readers.join_next().await {
+                let _ = result;
+            }
+        })
+        .await;
+        readers.abort_all();
+        while readers.join_next().await.is_some() {}
+    } else {
+        tokio::time::timeout(IO_TIMEOUT, async {
+            while let Some(result) = readers.join_next().await {
+                result.map_err(|e| cleanup_error(&format!("output task failed: {e}")))??;
+            }
+            Ok::<_, Error>(())
+        })
+        .await
+        .map_err(|_| {
+            MonitorFailure::cleaned(cleanup_error("output did not close after process exit"))
+        })?
+        .map_err(MonitorFailure::cleaned)?;
+    }
     send(
         &tx,
         Event::Exited {

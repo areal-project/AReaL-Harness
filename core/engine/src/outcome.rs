@@ -106,14 +106,38 @@ pub(super) fn observed_failure(error: anyhow::Error) -> Option<anyhow::Error> {
         .then_some(error)
 }
 
+fn format_activity_outcome(outcome: &TurnOutcome) -> String {
+    if outcome.code != "LLM_RESPONSE_FAILED" {
+        return outcome.code.clone();
+    }
+    // 仅拼接已由模型层白名单过滤的结构化字段，绝不读取未过滤的供应商原始文本。
+    let Some(details) = outcome.details.as_ref() else {
+        return outcome.code.clone();
+    };
+    let http_status = details.get("httpStatus").and_then(Value::as_u64);
+    let label = ["code", "errorType", "reason", "messageSummary"]
+        .into_iter()
+        .find_map(|field| details.get(field).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !(value.is_empty() || http_status.is_some() && *value == "http_error"));
+    match (http_status, label) {
+        (Some(status), Some(label)) => format!("{}: HTTP {status} ({label})", outcome.code),
+        (Some(status), None) => format!("{}: HTTP {status}", outcome.code),
+        (None, Some(label)) => format!("{}: {label}", outcome.code),
+        (None, None) => outcome.code.clone(),
+    }
+}
+
 pub(super) fn activity_error(error: &anyhow::Error) -> String {
     if error.is::<TurnCancelled>() {
         return "cancelled".into();
     }
     error
         .downcast_ref::<TerminalFailure>()
-        .map(|failure| failure.outcome.code.clone())
-        .or_else(|| crate::model::terminal_outcome(error).map(|outcome| outcome.code))
+        .map(|failure| format_activity_outcome(&failure.outcome))
+        .or_else(|| {
+            crate::model::terminal_outcome(error).map(|outcome| format_activity_outcome(&outcome))
+        })
         .unwrap_or_else(|| "model_request_failed".into())
 }
 
@@ -437,5 +461,42 @@ mod tests {
             converted.outcome.unwrap().code,
             "LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED"
         );
+    }
+
+    #[test]
+    fn activity_error_qualifies_only_generic_model_failure_with_whitelisted_details() {
+        assert_eq!(
+            activity_error(&anyhow::Error::new(TurnCancelled)),
+            "cancelled"
+        );
+        assert_eq!(
+            activity_error(&anyhow::Error::new(
+                crate::model::ModelFailure::ResponseTimeout
+            )),
+            "LLM_RESPONSE_TIMEOUT"
+        );
+        assert_eq!(
+            activity_error(&anyhow::Error::new(crate::model::ModelFailure::Incomplete)),
+            "LLM_RESPONSE_FAILED: incomplete_stream"
+        );
+        assert_eq!(
+            activity_error(&anyhow::Error::new(crate::model::ModelFailure::Transport)),
+            "LLM_RESPONSE_FAILED: transport"
+        );
+        let http_404 = TerminalFailure::new(
+            "secret-raw-404-body",
+            outcome(
+                "LLM_RESPONSE_FAILED",
+                "infrastructure",
+                "provider_http",
+                json!({"httpStatus": 404, "reason": "http_error"}),
+            ),
+        );
+        assert_eq!(
+            activity_error(&anyhow::Error::new(http_404)),
+            "LLM_RESPONSE_FAILED: HTTP 404"
+        );
+        let untrusted = anyhow::anyhow!("secret-credential-or-url");
+        assert_eq!(activity_error(&untrusted), "model_request_failed");
     }
 }

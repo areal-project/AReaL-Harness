@@ -704,6 +704,7 @@ async fn command_with_policy(
             yield_ms,
             tty,
             stdin_open: false,
+            detach: false,
         }),
         "scope",
         "operation",

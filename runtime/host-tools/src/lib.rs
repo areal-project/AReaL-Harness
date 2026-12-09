@@ -18,6 +18,62 @@ pub const TASK_CREDENTIAL_ENVIRONMENT: [&str; 6] = [
     "MULTICA_RUNTIME_PROVIDER",
 ];
 
+/// Non-secret language runtime, library search, and offline package-index variables
+/// forwarded only in explicitly unrestricted full-access host execution.
+pub const UNRESTRICTED_RUNTIME_ENVIRONMENT: &[&str] = &[
+    "PYTHONPATH",
+    "PYTHONDONTWRITEBYTECODE",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "CONDA_DEFAULT_ENV",
+    "LD_LIBRARY_PATH",
+    "LIBRARY_PATH",
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "PKG_CONFIG_PATH",
+    "CMAKE_PREFIX_PATH",
+    "JAVA_HOME",
+    "GOPATH",
+    "GOROOT",
+    "OPAMROOT",
+    "OPAM_SWITCH_PREFIX",
+    "CAML_LD_LIBRARY_PATH",
+    "OCAML_TOPLEVEL_PATH",
+    "FREECAD_LIB",
+    "MANPATH",
+    "PIP_FIND_LINKS",
+    "PIP_NO_INDEX",
+    "PIP_CERT",
+    "UV_FIND_LINKS",
+    "UV_NO_INDEX",
+    "UV_NATIVE_TLS",
+    "HF_HOME",
+    "HF_HUB_OFFLINE",
+    "TRANSFORMERS_OFFLINE",
+    "TORCH_HOME",
+];
+
+/// Non-secret toolchain and package-index environment for unrestricted full-access execution.
+pub fn unrestricted_runtime_environment() -> std::collections::BTreeMap<String, std::ffi::OsString>
+{
+    UNRESTRICTED_RUNTIME_ENVIRONMENT
+        .iter()
+        .filter_map(|key| {
+            let value = std::env::var_os(key)?;
+            value
+                .to_str()
+                .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))?;
+            Some(((*key).to_owned(), value))
+        })
+        .collect()
+}
+
+/// True for non-secret unrestricted full-access runtime environment variable names.
+pub fn is_unrestricted_runtime_variable(name: &str) -> bool {
+    UNRESTRICTED_RUNTIME_ENVIRONMENT.contains(&name)
+}
+
 /// Network configuration for explicitly authorized host network access.
 pub fn network_environment() -> std::collections::BTreeMap<String, std::ffi::OsString> {
     [

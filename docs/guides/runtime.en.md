@@ -13,7 +13,7 @@
 | `--max-processes` | 4 registered commands across descendant Scopes, including startup/cleanup; not internal fork counts |
 | `--wall-time-ms` | 30000 per process, including queuing and startup |
 | `--output-bytes` | 8 MiB per process |
-| `--cumulative-output-bytes` | The standalone daemon defaults to `--output-bytes`. Process exit does not refund usage. The local service defaults `--runtime-output-bytes` to `max(128 MiB, command_output_bytes)`. Set it to the single-command limit to retain the previous behavior. |
+| `--cumulative-output-bytes` | The standalone daemon defaults to `--output-bytes`. Process exit does not refund usage. The local service defaults `--runtime-output-bytes` to `max(512 MiB, command_output_bytes)`. Set it to the single-command limit to retain the previous behavior. |
 | `--output-window-bytes` | 64 KiB/process, maximum 8 MiB, also bounded to 1024 chunks |
 | `--sandbox-profile` | Standalone daemon: native; product launcher: full-access; controlled Linux containers: outer-container-perf |
 

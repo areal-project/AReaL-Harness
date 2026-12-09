@@ -92,6 +92,14 @@ pub enum ModelFailure {
 #[error("provider terminal response includes final usage")]
 pub(crate) struct FinalUsageError;
 
+// 透明保留 ModelFailure::Incomplete 的公开错误文本与链路类型，仅关联本次流请求摘要供连续空流熔断比对。
+#[derive(Debug, thiserror::Error)]
+#[error("{}", ModelFailure::Incomplete)]
+pub(super) struct IncompleteStreamAttempt {
+    pub(super) body_sha256: String,
+    pub(super) after_transport_retry: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub(super) struct ProviderProtocolError {
@@ -104,8 +112,16 @@ pub(super) fn is_transient_error_label(label: &str) -> bool {
         label,
         "rate_limit_exceeded"
             | "rate_limit_error"
+            | "rate_limited"
+            | "rate_limit"
+            | "tpm_limit_exceeded"
+            | "rpm_limit_exceeded"
+            | "concurrency_limit_exceeded"
             | "too_many_requests"
             | "server_error"
+            | "internal_error"
+            | "internal_server_error"
+            | "upstream_error"
             | "server_is_overloaded"
             | "service_unavailable_error"
             | "service_unavailable"
@@ -115,6 +131,8 @@ pub(super) fn is_transient_error_label(label: &str) -> bool {
             | "overloaded"
             | "bad_gateway"
             | "gateway_timeout"
+            | "request_timeout"
+            | "timeout"
             | "upstream_timeout"
             | "upstream_unavailable"
     )
@@ -132,6 +150,7 @@ pub(super) fn is_permanent_error_label(label: &str) -> bool {
             | "invalid_request_error"
             | "invalid_request"
             | "bad_request"
+            | "bad_request_error"
             | "invalid_argument"
             | "unsupported_parameter"
             | "unsupported_value"
@@ -164,10 +183,10 @@ fn numeric_status_label(status: u64) -> Option<&'static str> {
         401 => Some("unauthorized"),
         403 => Some("forbidden"),
         404 => Some("not_found_error"),
-        408 | 504 => Some("gateway_timeout"),
+        408 | 504 | 524 => Some("gateway_timeout"),
+        409 | 425 | 500 | 520 | 521 | 522 | 523 => Some("server_error"),
         413 => Some("request_too_large"),
         429 => Some("too_many_requests"),
-        500 => Some("server_error"),
         502 => Some("bad_gateway"),
         503 => Some("service_unavailable"),
         529 => Some("overloaded"),
@@ -263,6 +282,10 @@ fn known_error_label(label: &str) -> Option<&str> {
 
 fn context_limit_message_prefix(message: &str) -> bool {
     let trimmed = message.trim_start();
+    let trimmed = trimmed
+        .strip_prefix("BadRequestError:")
+        .or_else(|| trimmed.strip_prefix("InvalidRequestError:"))
+        .map_or(trimmed, str::trim_start);
     trimmed.starts_with("This model's maximum context length is ")
         || trimmed.starts_with("Requested token count exceeds the model's maximum context length")
         || trimmed.starts_with("prompt is too long:")
@@ -515,6 +538,7 @@ impl StreamError {
                 matches!(
                     v.as_str(),
                     "bad_request"
+                        | "bad_request_error"
                         | "invalid_request_error"
                         | "invalid_request"
                         | "invalid_argument"
@@ -609,7 +633,7 @@ fn audit_http_error(audit: &mut audit::Audit, error: &anyhow::Error) {
 async fn http_failure(
     mut response: reqwest::Response,
     outer_deadline: Option<tokio::time::Instant>,
-    sent_chat_cache_key: bool,
+    sent_cache_key_protocol: Option<ModelProtocol>,
 ) -> anyhow::Error {
     let status = response.status();
     let request_id = correlation_id(response.headers(), "x-request-id");
@@ -629,7 +653,8 @@ async fn http_failure(
                     _ => return None,
                 }
             }
-            let check_cache_key = sent_chat_cache_key && status == reqwest::StatusCode::BAD_REQUEST;
+            let check_cache_key =
+                sent_cache_key_protocol.is_some() && status == reqwest::StatusCode::BAD_REQUEST;
             let value: Value = match serde_json::from_slice(&bytes) {
                 Ok(value) => value,
                 Err(_) if check_cache_key => {
@@ -671,9 +696,14 @@ async fn http_failure(
         .filter(|detail| unsupported_parameter(detail))
         .and_then(|detail| detail.parameter)
     {
-        Some("prompt_cache_key") => {
-            "; endpoint rejected prompt_cache_key: disable model.chat_prompt_cache for this endpoint"
-        }
+        Some("prompt_cache_key") => match sent_cache_key_protocol {
+            Some(ModelProtocol::Responses) => {
+                "; endpoint rejected prompt_cache_key: disable model.responses_prompt_cache for this endpoint"
+            }
+            _ => {
+                "; endpoint rejected prompt_cache_key: disable model.chat_prompt_cache for this endpoint"
+            }
+        },
         Some("reasoning.effort") => {
             "; reasoning effort was rejected: choose a supported effort or service default in the model menu, or edit the provider/model configuration"
         }
@@ -833,6 +863,15 @@ pub(crate) struct StreamRetryKey {
 }
 
 pub(crate) fn stream_retry_key(error: &anyhow::Error) -> Option<(StreamRetryKey, bool)> {
+    if let Some(attempt) = error.downcast_ref::<IncompleteStreamAttempt>() {
+        return Some((
+            StreamRetryKey {
+                body_sha256: attempt.body_sha256.clone(),
+                labels: [Some("incomplete_stream".into()), None, None],
+            },
+            attempt.after_transport_retry,
+        ));
+    }
     let detail = error.downcast_ref::<StreamError>()?;
     if detail.blocks_network_retry() || !detail.has_transient {
         return None;
@@ -857,6 +896,9 @@ pub(crate) fn is_overload_stream_error(error: &anyhow::Error) -> bool {
     if detail.blocks_network_retry() || !detail.has_transient {
         return false;
     }
+    if detail.message_summary == Some("upstream stream request failed") {
+        return true;
+    }
     [
         detail.code.as_deref(),
         detail.error_type.as_deref(),
@@ -876,6 +918,11 @@ pub(crate) fn is_overload_stream_error(error: &anyhow::Error) -> bool {
                 | "rate_limit_exceeded"
                 | "rate_limit_error"
                 | "too_many_requests"
+                | "bad_gateway"
+                | "gateway_timeout"
+                | "upstream_timeout"
+                | "upstream_unavailable"
+                | "upstream_error"
         )
     })
 }
@@ -907,6 +954,12 @@ pub(crate) enum ChatRuntimePolicy {
     Standalone,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SummaryReasoningFallback {
+    LowWhenUnset,
+    OmitWhenUnset,
+}
+
 // 请求归属用于审计；运行状态说明只影响 Chat 编码，不改变用途、路由或计量。
 tokio::task_local! {
     pub(crate) static REQUEST_OWNER: (String, String);
@@ -917,6 +970,10 @@ tokio::task_local! {
     pub(crate) static GOAL_REQUEST: Arc<std::sync::atomic::AtomicBool>;
     // 摘要首次尝试已观测到输出截断时，允许第二次重试继承模型配置的更大 max_output_tokens（仍受 Goal cap 约束）。
     pub(crate) static SUMMARY_TRUNCATION_RETRY: ();
+    // 未显式配置 summary_reasoning_effort 时，上下文压缩默认降为低推理档位，网关拒绝时自动省去推理参数。
+    pub(crate) static SUMMARY_REASONING_FALLBACK: SummaryReasoningFallback;
+    // Responses 高推理模式下，为默认 16 KiB 输出上限提供求解输出保底并在纯思维链耗尽后阶梯抬升（仍受 Goal cap 约束）。
+    pub(crate) static SOLVE_OUTPUT_FLOOR: u64;
 }
 
 /// Local admission measurements, not provider/GPU utilization or RPM/TPM.
@@ -1228,6 +1285,14 @@ pub trait Model: Send + Sync {
     /// 引用证据重试可能改变摘要语义，只能显式启用；不增加摘要次数。
     fn supports_quoted_summary_retry(&self) -> bool {
         false
+    }
+    /// 仅当摘要默认将未显式设置的推理档位降为 low（或附带 reasoning_summary）时，参数拒绝才允许回退为省略 reasoning。
+    fn uses_unset_summary_reasoning_fallback(&self) -> bool {
+        false
+    }
+    /// 高档位静默推理（high/xhigh/max）在服务端生成万级加密思考 token 时，首帧实质输出等待下限。
+    fn minimum_silent_reasoning_timeout(&self, _purpose: RequestPurpose) -> Option<Duration> {
+        None
     }
     async fn stream(&self, messages: Vec<Message>) -> Result<ModelStream>;
     async fn chat(
@@ -1744,6 +1809,37 @@ impl Model for HttpModel {
     fn history_thinking(&self) -> HistoryThinking {
         self.options.history_thinking
     }
+    fn uses_unset_summary_reasoning_fallback(&self) -> bool {
+        self.options.summary_reasoning_effort.is_none()
+            && (self.options.reasoning_summary.is_some() || self.options.reasoning_effort.is_some())
+    }
+    fn minimum_silent_reasoning_timeout(&self, purpose: RequestPurpose) -> Option<Duration> {
+        let effort = match purpose {
+            RequestPurpose::Solve | RequestPurpose::PermissionReview => {
+                self.options.reasoning_effort.as_deref()
+            }
+            RequestPurpose::Summary => {
+                self.options
+                    .summary_reasoning_effort
+                    .as_deref()
+                    .or_else(|| {
+                        (!self.uses_unset_summary_reasoning_fallback())
+                            .then_some(self.options.reasoning_effort.as_deref())
+                            .flatten()
+                    })
+            }
+            RequestPurpose::PromptPrediction => self
+                .options
+                .summary_reasoning_effort
+                .as_deref()
+                .or(self.options.reasoning_effort.as_deref()),
+        };
+        match effort {
+            Some("xhigh" | "max") => Some(Duration::from_secs(1200)),
+            Some("high") => Some(Duration::from_secs(900)),
+            _ => None,
+        }
+    }
     async fn chat_limited(
         &self,
         messages: Vec<Message>,
@@ -1922,12 +2018,58 @@ impl Model for HttpModel {
         if let Some(value) = self.options.top_k {
             body["top_k"] = json!(value);
         }
-        if let Some(summary) = &self.options.reasoning_summary {
+        let summary_fallback = if purpose == RequestPurpose::Summary
+            && self.options.summary_reasoning_effort.is_none()
+        {
+            SUMMARY_REASONING_FALLBACK.try_with(|mode| *mode).ok()
+        } else {
+            None
+        };
+        if let Some(summary) = &self.options.reasoning_summary
+            && !matches!(
+                summary_fallback,
+                Some(SummaryReasoningFallback::OmitWhenUnset)
+            )
+        {
             body["reasoning"] = json!({"summary":summary});
         }
         let solve_effort = self.options.reasoning_effort.as_deref();
         let effort = match purpose {
-            RequestPurpose::Summary | RequestPurpose::PromptPrediction => self
+            RequestPurpose::Summary => {
+                if let Some(explicit) = self.options.summary_reasoning_effort.as_deref() {
+                    Some(explicit)
+                } else {
+                    match summary_fallback {
+                        Some(SummaryReasoningFallback::OmitWhenUnset) => None,
+                        Some(SummaryReasoningFallback::LowWhenUnset)
+                            if matches!(
+                                solve_effort,
+                                Some("medium" | "high" | "xhigh" | "max")
+                            ) =>
+                        {
+                            let capabilities = resolved_capabilities(
+                                &self.endpoint,
+                                &self.name,
+                                self.options.capabilities.as_ref(),
+                            );
+                            match capabilities
+                                .as_ref()
+                                .filter(|c| c.reasoning)
+                                .and_then(|c| c.reasoning_effort_options.as_ref())
+                            {
+                                None => Some("low"),
+                                Some(opts) if opts.iter().any(|e| e == "low") => Some("low"),
+                                Some(opts) if opts.iter().any(|e| e == "minimal") => {
+                                    Some("minimal")
+                                }
+                                Some(_) => solve_effort,
+                            }
+                        }
+                        _ => solve_effort,
+                    }
+                }
+            }
+            RequestPurpose::PromptPrediction => self
                 .options
                 .summary_reasoning_effort
                 .as_deref()
@@ -1960,7 +2102,22 @@ impl Model for HttpModel {
                 ModelProtocol::Responses => body["reasoning"]["effort"] = json!(effort),
             }
         }
-        let output_tokens = match (self.options.max_output_tokens, cap) {
+        let configured_output = if purpose == RequestPurpose::Solve
+            && self.protocol == ModelProtocol::Responses
+            && self.options.max_output_tokens == Some(16 * 1024)
+            && matches!(solve_effort, Some("high" | "xhigh" | "max"))
+            && let Ok(escalated_floor) = SOLVE_OUTPUT_FLOOR.try_with(|v| *v)
+            && let Some(window) = self
+                .capabilities()
+                .context_window_tokens
+                .filter(|w| *w >= 131_072)
+        {
+            let floor = escalated_floor.max(32 * 1024).min((window / 3) as u64);
+            Some((16 * 1024).max(floor))
+        } else {
+            self.options.max_output_tokens
+        };
+        let output_tokens = match (configured_output, cap) {
             (Some(configured), Some(cap)) => Some(configured.min(cap)),
             (configured, cap) => configured.or(cap),
         };
@@ -2128,7 +2285,9 @@ impl Model for HttpModel {
                 Ok(response) => Err(http_failure(
                     response,
                     None,
-                    self.options.chat_prompt_cache && body.get("prompt_cache_key").is_some(),
+                    ((self.options.chat_prompt_cache || self.options.responses_prompt_cache)
+                        && body.get("prompt_cache_key").is_some())
+                    .then_some(self.protocol),
                 )
                 .await),
                 Err(error) => Err(error.without_url().into()),
@@ -2213,6 +2372,7 @@ impl Model for HttpModel {
                 continue;
             }
             if transient
+                && self.options.max_retries > 0
                 && attempt >= self.options.max_retries
                 && GOAL_REQUEST.try_with(|_| ()).is_err()
                 && let Ok(context) = crate::execution_trace::REQUEST_TRACE.try_with(Clone::clone)
@@ -2877,7 +3037,7 @@ mod outcome_tests {
                 .send()
                 .await
                 .unwrap();
-            let error = http_failure(response, None, false).await;
+            let error = http_failure(response, None, None).await;
             let outcome = terminal_outcome(&error).unwrap();
             assert_eq!(outcome.code, code);
             if let Some(reason) = expected_reason {
@@ -3024,6 +3184,210 @@ mod reasoning_parameter_tests {
             let err = anyhow::Error::new(detail);
             assert!(!is_network_error(&err), "must not retry: {payload}");
             assert_eq!(terminal_outcome(&err).unwrap().code, "LLM_RESPONSE_FAILED");
+        }
+    }
+
+    #[test]
+    fn structured_vllm_context_length_response_failed_maps_without_leaking_message() {
+        let detail = StreamError::from_value(
+            &json!({
+                "type": "response.failed",
+                "response": {
+                    "error": {
+                        "code": "invalid_request_error",
+                        "message": "BadRequestError: The input (270056 tokens) is longer than the model's context length (262144 tokens). secret-prompt"
+                    }
+                }
+            }),
+            "response.failed",
+        );
+        let error = anyhow::Error::new(detail);
+        assert!(!is_network_error(&error));
+        let outcome = terminal_outcome(&error).unwrap();
+        assert_eq!(outcome.code, "LLM_CONTEXT_WINDOW_EXCEEDED");
+        assert!(
+            !serde_json::to_string(&outcome)
+                .unwrap()
+                .contains("secret-prompt")
+        );
+    }
+
+    #[tokio::test]
+    async fn responses_solve_output_floor_and_summary_reasoning_fallback_respect_explicit_caps() {
+        use axum::{Router, routing::post};
+        use futures_util::StreamExt;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Router::new().route(
+            "/v1/responses",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let tx = tx.clone();
+                async move {
+                    tx.send(body).unwrap();
+                    (
+                        [("content-type", "text/event-stream")],
+                        "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"m\",\"output_index\":0,\"content_index\":0,\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut model = HttpModel::with_protocol(
+            endpoint,
+            "qwen38-27b-flywheel".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap()
+        .with_options(ModelOptions {
+            reasoning_effort: Some("xhigh".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        model.client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        SOLVE_OUTPUT_FLOOR
+            .scope(0, async {
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "solve")],
+                        vec![],
+                        RequestPurpose::Solve,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+            })
+            .await;
+        let solve_default = rx.recv().await.unwrap();
+        assert_eq!(solve_default["max_output_tokens"], 32768);
+        assert_eq!(solve_default["reasoning"]["effort"], "xhigh");
+
+        SOLVE_OUTPUT_FLOOR
+            .scope(64 * 1024, async {
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "solve")],
+                        vec![],
+                        RequestPurpose::Solve,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "solve")],
+                        vec![],
+                        RequestPurpose::Solve,
+                        Some(4096),
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+            })
+            .await;
+        assert_eq!(rx.recv().await.unwrap()["max_output_tokens"], 65536);
+        assert_eq!(rx.recv().await.unwrap()["max_output_tokens"], 4096);
+
+        SUMMARY_REASONING_FALLBACK
+            .scope(SummaryReasoningFallback::LowWhenUnset, async {
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "sum")],
+                        vec![],
+                        RequestPurpose::Summary,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+            })
+            .await;
+        assert_eq!(rx.recv().await.unwrap()["reasoning"]["effort"], "low");
+
+        SUMMARY_REASONING_FALLBACK
+            .scope(SummaryReasoningFallback::OmitWhenUnset, async {
+                let _ = model
+                    .chat_limited(
+                        vec![Message::text("user", "sum")],
+                        vec![],
+                        RequestPurpose::Summary,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .await;
+            })
+            .await;
+        assert!(rx.recv().await.unwrap().get("reasoning").is_none());
+
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn numeric_http_status_code_in_error_envelope_preserves_transient_retryability() {
+        use axum::{Router, http::StatusCode, routing::post};
+        for (status, body, expected_retryable) in [
+            (
+                502,
+                json!({"error":{"type":"server_error","code":502}}).to_string(),
+                true,
+            ),
+            (
+                503,
+                json!({"error":{"type":"service_unavailable","code":503,"message":"overloaded"}})
+                    .to_string(),
+                true,
+            ),
+            (
+                429,
+                json!({"error":{"type":"insufficient_quota","code":429}}).to_string(),
+                false,
+            ),
+            (
+                502,
+                json!({"error":{"type":"server_error","code":73}}).to_string(),
+                false,
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                axum::serve(
+                    listener,
+                    Router::new().route(
+                        "/",
+                        post(move || async move { (StatusCode::from_u16(status).unwrap(), body) }),
+                    ),
+                )
+                .await
+                .unwrap();
+            });
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .post(format!("http://{address}/"))
+                .send()
+                .await
+                .unwrap();
+            let err = http_failure(response, None, None).await;
+            assert_eq!(
+                is_network_error(&err),
+                expected_retryable,
+                "status={status}"
+            );
+            server.abort();
+            let _ = server.await;
         }
     }
 }
