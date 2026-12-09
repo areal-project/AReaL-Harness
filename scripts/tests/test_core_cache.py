@@ -865,6 +865,10 @@ class CoreCacheFixtureBase(unittest.TestCase):
         env = dict(os.environ)
         for key in (
             "AREAL_DEFAULT_BOT_GATEWAY_URL",
+            "AREAL_VERIFICATION_PLAN_HASH",
+            "AREAL_VERIFICATION_CI_RUN_ID",
+            "GITHUB_RUN_ID",
+            "GITHUB_RUN_ATTEMPT",
             "RUSTFLAGS",
             "CARGO_ENCODED_RUSTFLAGS",
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
