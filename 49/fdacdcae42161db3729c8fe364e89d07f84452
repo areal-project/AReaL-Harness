@@ -1,0 +1,20 @@
+clients/gui/renderer/src/conversationTurns.test.ts
+  h_6273be3493c652 535-619
+clients/gui/renderer/src/conversationTurns.ts
+  h_6273be3493c652 96-105,130-134,136-143,149-153,161-164,168-174
+clients/gui/renderer/src/host-history-cache.test.ts
+  h_6273be3493c652 1-308
+clients/gui/renderer/src/host-history-cache.ts
+  h_6273be3493c652 155,169-226,234-248,251,259,300-306,418,444-445,465-467,469,471-527,537-553,555-556,560-564
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "49fdacdcae42161db3729c8fe364e89d07f84452",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
