@@ -145,30 +145,52 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
+      - name: Install pinned pnpm
+        run: npm install --global pnpm@11.7.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           shared-key: host-debug-${{ runner.os }}
-      - name: Install pinned pnpm and prepare Linux sandbox + Chromium
+      - name: Prepare native Linux sandbox and headless GUI dependencies
         run: |
-          npm install --global pnpm@11.7.0
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          apt_pkgs=(bubblewrap)
+          if ! command -v cmake >/dev/null 2>&1; then
+            apt_pkgs+=(cmake)
+          fi
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
+          for attempt in 1 2 3; do
+            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends "${apt_pkgs[@]}"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          # Ubuntu 24.04 的 userns 限制需要显式允许 Bubblewrap；与 gui.yml 保持一致，不修改全局 sysctl。
           sudo apparmor_parser --replace <<'APPARMOR'
           abi <abi/4.0>,
           profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
             userns,
           }
           APPARMOR
+          mkdir -p "$TMPDIR"
           npm ci --ignore-scripts
           pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
-          pnpm --dir clients/gui exec playwright-core install chromium
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"
+          echo "AREAL_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version
       - name: Build Core, Runtime, and GUI web inputs
         run: |
           make build
-          make gui-build
+          pnpm --dir clients/gui build
       - name: Run Linux Web+Core long-task soak patrol
         timeout-minutes: 25
         env:
