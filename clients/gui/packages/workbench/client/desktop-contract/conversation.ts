@@ -257,6 +257,8 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
         ) &&
         (value.operation !== "loadItem" || identifier(value.itemId)) &&
         (value.pageId === undefined || identifier(value.pageId)) &&
+        (value.viewIntentEpoch === undefined || count(value.viewIntentEpoch)) &&
+        (value.reason === undefined || value.reason === "user" || value.reason === "disjoint") &&
         (!["retain", "ensureAnchor"].includes(String(value.operation)) ||
           (count(value.revision) &&
             ((value.operation === "retain" && value.anchor === null) ||
@@ -270,9 +272,9 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
           "viewId",
           "operation",
           ...(value.operation === "loadItem" ? ["itemId"] : []),
-          ...(value.operation === "loadOlder" ? ["pageId"] : []),
+          ...(value.operation === "loadOlder" ? ["pageId", "viewIntentEpoch", "reason"] : []),
           ...(["retain", "ensureAnchor"].includes(String(value.operation))
-            ? ["revision", "anchor"]
+            ? ["revision", "anchor", "viewIntentEpoch"]
             : []),
         ])
       );

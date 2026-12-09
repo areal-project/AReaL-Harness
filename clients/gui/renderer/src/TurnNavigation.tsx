@@ -5,7 +5,11 @@ import { splitInlineThinking } from "./conversationPresentation.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Data } from "./services.js";
 import { goalContinuationLabel } from "./conversationPresentation.js";
-import { lastTurnAbove, turnSections } from "./conversationReadingDom.js";
+import {
+  lastTurnAbove,
+  turnSections,
+  type SmoothNavigateDetail,
+} from "./conversationReadingDom.js";
 import { observeResize } from "@areal/ui/observe-resize";
 
 type Preview = { turnId: string; source: "pointer" | "keyboard" };
@@ -20,7 +24,7 @@ export function TurnNavigation({
 }: {
   turns: Data[];
   container: RefObject<HTMLDivElement | null>;
-  onNavigate: () => void;
+  onNavigate: (request?: SmoothNavigateDetail) => void;
 }) {
   const reducedMotion = useReducedMotion();
   const [activeId, setActiveId] = useState<string>();
@@ -413,15 +417,13 @@ export function TurnNavigation({
                 ].find((item) => item.dataset.turnId === turn.id);
                 if (!parent || !section) return;
                 const anchor = section.querySelector<HTMLElement>(".user-message") ?? section;
-                onNavigate();
-                parent.scrollTo({
-                  top:
-                    anchor.getBoundingClientRect().top -
-                    parent.getBoundingClientRect().top +
-                    parent.scrollTop -
-                    24,
-                  behavior: reducedMotion ? "instant" : "smooth",
-                });
+                const top =
+                  anchor.getBoundingClientRect().top -
+                  parent.getBoundingClientRect().top +
+                  parent.scrollTop -
+                  24;
+                const behavior: ScrollBehavior = reducedMotion ? "instant" : "smooth";
+                onNavigate({ top, behavior });
               }}
             >
               <span

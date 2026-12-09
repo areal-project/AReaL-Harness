@@ -137,11 +137,18 @@ function createHarness(options: {
   const reading = {
     current:
       options.readingKind === "following"
-        ? { owner: "owner-1", generation: "gen-1", revision: 1, kind: "following" as const }
+        ? {
+            owner: "owner-1",
+            generation: "gen-1",
+            revision: 1,
+            viewIntentEpoch: 0,
+            kind: "following" as const,
+          }
         : {
             owner: "owner-1",
             generation: "gen-1",
             revision: 1,
+            viewIntentEpoch: 0,
             kind: "holding" as const,
             anchor: { turnId: "t1", itemId: "s0", blockIndex: null, offset: 10 },
           },
@@ -155,6 +162,14 @@ function createHarness(options: {
     readHere,
     updateReading,
     returnToBottom: vi.fn(),
+    paginationHandlers: {
+      current: {
+        requestOlderFromInput: () => {},
+        requestGapFromDownwardInput: () => {},
+        cancelOlderIntent: () => {},
+      },
+    },
+    scrollbarReading: { current: undefined },
   } as unknown as ReadingPosition;
 
   const localThread: Data = {
@@ -212,7 +227,10 @@ describe("useOlderHistory silent gap sentinel reloading", () => {
     await vi.waitFor(() => {
       expect(h.load).toHaveBeenCalledTimes(1);
     });
-    expect(h.load).toHaveBeenCalledWith(undefined, "gap-disjoint");
+    expect(h.load).toHaveBeenCalledWith(undefined, "gap-disjoint", {
+      viewIntentEpoch: 0,
+      reason: "disjoint",
+    });
     // 跟随底部期间补读 disjoint 缺口不打断 following 状态。
     expect(h.readHere).not.toHaveBeenCalled();
     expect(h.reading.current.kind).toBe("following");
@@ -231,13 +249,16 @@ describe("useOlderHistory silent gap sentinel reloading", () => {
     // 非 disjoint 驱逐缺口不会在无用户输入时自行触发，避免驱逐/重读振荡。
     expect(h.load).not.toHaveBeenCalled();
 
-    // 用户向下滚动（wheel deltaY > 0）授权一次接近缺口的自动补读。
-    api.inputHandlers.onWheelCapture?.({ deltaY: 120 } as never);
+    // 用户向下滚动授权一次接近缺口的自动补读（经统一捕获输入所有者调度）。
+    api.requestGapFromDownwardInput();
     h.flushRaf();
     await vi.waitFor(() => {
       expect(h.load).toHaveBeenCalledTimes(1);
     });
-    expect(h.load).toHaveBeenCalledWith(undefined, "gap-evicted");
+    expect(h.load).toHaveBeenCalledWith(undefined, "gap-evicted", {
+      viewIntentEpoch: 0,
+      reason: "user",
+    });
     expect(h.readHere).toHaveBeenCalledTimes(1);
 
     // 单次输入最多补读一页；后续无新输入时不自动再次触发。
@@ -253,9 +274,37 @@ describe("useOlderHistory silent gap sentinel reloading", () => {
       sentinelRect: makeRect(0, 0, 0),
     });
     const api = h.render();
-    api.inputHandlers.onWheelCapture?.({ deltaY: 120 } as never);
+    api.requestGapFromDownwardInput();
     h.flushRaf();
     await Promise.resolve();
+    expect(h.load).not.toHaveBeenCalled();
+  });
+
+  it("aborts loadOlder after retain await if viewIntentEpoch advanced via End key", async () => {
+    let releaseRetain!: () => void;
+    const h = createHarness({
+      gaps: [],
+      readingKind: "holding",
+    });
+    h.retain.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseRetain = resolve;
+        }),
+    );
+    const api = h.render();
+    const loading = api.loadOlder();
+    await Promise.resolve();
+    // 模拟用户在 retain 等待期间按下 End 键（切换回 following 且递增 viewIntentEpoch）。
+    h.reading.current = {
+      owner: "owner-1",
+      generation: "gen-1",
+      revision: 2,
+      viewIntentEpoch: 1,
+      kind: "following",
+    };
+    releaseRetain();
+    await loading;
     expect(h.load).not.toHaveBeenCalled();
   });
 });

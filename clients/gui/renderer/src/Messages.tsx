@@ -2,7 +2,8 @@ import { ConversationDiagramDialog } from "./ConversationDiagramDialog.js";
 import { scheduledRunTask } from "./scheduleText.js";
 import { useTranscriptSelection } from "./useTranscriptSelection.js";
 import { ModelChanges } from "./ConversationTimeline.js";
-import { changeReadingIntent } from "./conversationReading.js";
+import { detachToHolding } from "./conversationReading.js";
+import * as readingDom from "./conversationReadingDom.js";
 import { DelayedVisible } from "@areal/ui";
 import { PendingMessageView } from "./UserMessageBody.js";
 import { hydrateReadingViews, readingViews } from "./readingViews.js";
@@ -25,7 +26,7 @@ import {
   useLiveFunctions,
   withHistoryTopology,
 } from "./conversationTurns.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { TimelineBottomButton } from "./TimelineBottomButton.js";
 import { Button } from "./components/ui/button.js";
 import { Popover, PopoverContent } from "./components/ui/popover.js";
@@ -35,7 +36,16 @@ import { useReadingPosition } from "./messages/useReadingPosition.js";
 import { useReadingLayout } from "./messages/useReadingLayout.js";
 import { useOlderHistory } from "./messages/useOlderHistory.js";
 import { renderTranscriptTurn } from "./messages/renderTranscriptTurn.js";
-import { ANCHOR_EAGER_RADIUS, TAIL_EAGER_TURNS } from "./turnVisibility.js";
+import {
+  ANCHOR_EAGER_RADIUS,
+  computeIncomingEagerTurnIds,
+  TAIL_EAGER_TURNS,
+} from "./turnVisibility.js";
+import {
+  measureProseWidthBucket,
+  sharedTurnHeightCache,
+  turnGeometrySignature,
+} from "./messages/turnHeightCache.js";
 import type { TurnContext } from "./messages/turnContext.js";
 import { useReplyContent } from "./messages/useReplyContent.js";
 
@@ -205,52 +215,168 @@ export function Messages({
     turn.status === "inProgress" || unresolved(turn) ? turn.id : "",
   );
   const earlierIssues = precedingTurnIssues(prefixIssue);
+  const turns = dataItems(thread.turns);
+  const restoreAnchorTurnId = useMemo(() => {
+    // 锚点邻域仅固定于本次进入/恢复会话时的初始锚点，不随滚动实时追逐，避免反复剥离/重挂
+    // content-visibility:auto 擦除 Chromium 记忆高度导致离屏轮次批量坍缩回 240px。
+    const rememberedView = readingViews.get(owner);
+    return rememberedView?.following === false ? rememberedView.anchor?.turnId : undefined;
+  }, [owner]);
+  const committedSnapshotRef = useRef<{ owner: string; ids: Set<string> }>({
+    owner: "",
+    ids: new Set(),
+  });
+  const pendingInvalidationRef = useRef(false);
+  const latestTurnsRef = useRef<Data[]>(turns);
+  latestTurnsRef.current = turns;
+  const latestSignaturesRef = useRef<Map<string, string>>(new Map());
+  const metricsVersion = sharedTurnHeightCache.getMetricsVersion(owner);
+  const activeWidthBucket = sharedTurnHeightCache.getActiveWidthBucket(owner);
+  const committedIds =
+    committedSnapshotRef.current.owner === owner ? committedSnapshotRef.current.ids : undefined;
+  const turnIds = turns.map((turn: Data) => String(turn.id ?? ""));
+  const incomingEagerIds = computeIncomingEagerTurnIds(turnIds, committedIds);
+  const currentSignatures = new Map<string, string>();
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i];
+    const id = turnIds[i];
+    if (!id) continue;
+    currentSignatures.set(
+      id,
+      turnGeometrySignature(
+        turn,
+        sharedTurnHeightCache.getInvalidationVersion(owner, id),
+        metricsVersion,
+      ),
+    );
+  }
+  latestSignaturesRef.current = currentSignatures;
+
+  const measureVisibleLaidOutTurns = (element: HTMLElement) => {
+    if (embedded) return;
+    const widthBucket =
+      measureProseWidthBucket(element) || sharedTurnHeightCache.getActiveWidthBucket(owner) || 0;
+    if (widthBucket <= 0) return;
+    const sections = readingDom.turnSections(element);
+    if (!sections.length) return;
+    const viewport = element.getBoundingClientRect();
+    if (viewport.height <= 0) return;
+    const first = readingDom.firstTurnBelow(sections, viewport.top);
+    const last = readingDom.lastTurnAbove(sections, viewport.bottom);
+    for (let i = first; i <= last && i < sections.length; i++) {
+      const section = sections[i];
+      const turnId = section.dataset.turnId;
+      if (!turnId) continue;
+      const rect = section.getBoundingClientRect();
+      // 仅采样确实与视口相交（已被 Chromium 真实排版而非离屏跳过）的轮次高度。
+      if (rect.height <= 0 || rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+      if (section.querySelector("[data-reading-pending]")) continue;
+      const sig = latestSignaturesRef.current.get(turnId);
+      if (sig) sharedTurnHeightCache.setHeight(owner, widthBucket, turnId, rect.height, sig);
+    }
+  };
+
+  const heightBridge = {
+    hasPendingInvalidation(element: HTMLElement) {
+      if (embedded) return false;
+      if (pendingInvalidationRef.current) return true;
+      const nextBucket = measureProseWidthBucket(element);
+      const prevBucket = sharedTurnHeightCache.getActiveWidthBucket(owner);
+      return nextBucket > 0 && prevBucket !== undefined && nextBucket !== prevBucket;
+    },
+    beforeLayout(element: HTMLElement) {
+      if (embedded) return false;
+      const nextBucket = measureProseWidthBucket(element);
+      const widthChanged =
+        nextBucket > 0 && sharedTurnHeightCache.setActiveWidthBucket(owner, nextBucket);
+      const hadInvalidation = pendingInvalidationRef.current;
+      pendingInvalidationRef.current = false;
+      if (!widthChanged && !hadInvalidation) return false;
+      if (nextBucket <= 0) return widthChanged || hadInvalidation;
+      // 正文列宽度变化或几何失效时，在锚点恢复与绘制前立刻把精确/临时固有高度同步到离屏虚拟化轮次，
+      // 避免宽度往返（如 1280->440->1280）或未见宽度等待无关尾增量才更新而产生断崖跳动。
+      for (const section of readingDom.turnSections(element)) {
+        const turnId = section.dataset.turnId;
+        if (!turnId || !section.classList.contains("[content-visibility:auto]")) continue;
+        const sig = latestSignaturesRef.current.get(turnId);
+        if (!sig) continue;
+        const cached = sharedTurnHeightCache.getHeight(owner, nextBucket, turnId, sig);
+        if (cached && cached.height > 0) {
+          const nextIntrinsic = `auto ${Math.round(cached.height)}px`;
+          if (section.style.containIntrinsicBlockSize !== nextIntrinsic) {
+            section.style.containIntrinsicBlockSize = nextIntrinsic;
+          }
+        }
+      }
+      return true;
+    },
+    afterLayout(element: HTMLElement) {
+      if (embedded) return;
+      const widthBucket = measureProseWidthBucket(element);
+      if (widthBucket > 0) {
+        sharedTurnHeightCache.setActiveWidthBucket(owner, widthBucket);
+        const sections = readingDom.turnSections(element);
+        const viewport = element.getBoundingClientRect();
+        const firstVisible =
+          viewport.height > 0 ? readingDom.firstTurnBelow(sections, viewport.top) : 0;
+        const lastVisible =
+          viewport.height > 0 ? readingDom.lastTurnAbove(sections, viewport.bottom) : -1;
+        for (let i = 0; i < sections.length; i++) {
+          const section = sections[i];
+          const turnId = section.dataset.turnId;
+          if (!turnId) continue;
+          const isVirtualized = section.classList.contains("[content-visibility:auto]");
+          if (isVirtualized && (i < firstVisible || i > lastVisible)) continue;
+          const rect = section.getBoundingClientRect();
+          if (rect.height <= 0) continue;
+          if (isVirtualized && (rect.bottom <= viewport.top || rect.top >= viewport.bottom))
+            continue;
+          const sig = latestSignaturesRef.current.get(turnId);
+          if (!sig) continue;
+          if (section.querySelector("[data-reading-pending]")) {
+            // 惰性 Markdown 尚未就绪时不覆盖已有的同宽精确测量值。
+            if (sharedTurnHeightCache.getHeight(owner, widthBucket, turnId, sig)?.exact) continue;
+          }
+          sharedTurnHeightCache.setHeight(owner, widthBucket, turnId, rect.height, sig);
+        }
+      }
+      // 在 layout effect 中更新已提交轮次快照，杜绝渲染期修改 ref。
+      committedSnapshotRef.current = {
+        owner,
+        ids: new Set(latestTurnsRef.current.map((turn: Data) => String(turn.id ?? ""))),
+      };
+    },
+    remeasureTurn(element: HTMLElement, turnId: string) {
+      if (!turnId || embedded) return;
+      pendingInvalidationRef.current = true;
+      const widthBucket = measureProseWidthBucket(element);
+      if (widthBucket <= 0) return;
+      const section = readingDom
+        .turnSections(element)
+        .find((node) => node.dataset.turnId === turnId);
+      if (!section || section.classList.contains("[content-visibility:auto]")) return;
+      const rect = section.getBoundingClientRect();
+      const sig = latestSignaturesRef.current.get(turnId);
+      if (rect.height > 0 && sig) {
+        sharedTurnHeightCache.setHeight(owner, widthBucket, turnId, rect.height, sig);
+      }
+    },
+    invalidateMetrics() {
+      sharedTurnHeightCache.invalidateMetrics(owner);
+      pendingInvalidationRef.current = true;
+    },
+  };
+
   const { olderSentinel, inputHandlers, loadOlder, reloadGap, returnToBottom } = useOlderHistory(
     owner,
     embedded,
     localThread,
     history,
     position,
+    () => {
+      if (container.current) measureVisibleLaidOutTurns(container.current);
+    },
   );
-  const visibilityOwner = useRef<string | undefined>(undefined);
-  const restoreAnchorTurnId = useRef<string | undefined>(undefined);
-  const measuredTurnHeights = useRef(new Map<string, number>());
-  const measuredTurnWidth = useRef<number | undefined>(undefined);
-  const previousTurnIds = useRef(new Set<string>());
-  const recentLoadedTurnIds = useRef<string[]>([]);
-  if (visibilityOwner.current !== owner) {
-    visibilityOwner.current = owner;
-    // 锚点邻域仅固定于本次进入/恢复会话时的初始锚点，不随滚动实时追逐，避免反复剥离/重挂
-    // content-visibility:auto 擦除 Chromium 记忆高度导致离屏轮次批量坍缩回 240px。
-    const rememberedView = readingViews.get(owner);
-    restoreAnchorTurnId.current =
-      rememberedView?.following === false ? rememberedView.anchor?.turnId : undefined;
-    measuredTurnHeights.current.clear();
-    measuredTurnWidth.current = undefined;
-    previousTurnIds.current.clear();
-    recentLoadedTurnIds.current = [];
-  }
-  const measureEagerTurnHeights = () => {
-    const element = container.current;
-    if (embedded || !element) return;
-    const width = element.clientWidth;
-    if (
-      width > 0 &&
-      measuredTurnWidth.current !== undefined &&
-      measuredTurnWidth.current !== width
-    ) {
-      measuredTurnHeights.current.clear();
-    }
-    if (width > 0) measuredTurnWidth.current = width;
-    for (const section of element.querySelectorAll<HTMLElement>(
-      ":scope > .message-column > section[data-turn-id]",
-    )) {
-      const turnId = section.dataset.turnId;
-      if (!turnId || section.classList.contains("[content-visibility:auto]")) continue;
-      const height = Math.round(section.getBoundingClientRect().height);
-      if (height > 0) measuredTurnHeights.current.set(turnId, height);
-    }
-  };
   useReadingLayout(
     owner,
     embedded,
@@ -259,11 +385,8 @@ export function Messages({
     localThread,
     history,
     position,
-    measureEagerTurnHeights,
+    heightBridge,
   );
-  useLayoutEffect(() => {
-    measureEagerTurnHeights();
-  });
   const live = useLiveFunctions({
     loadOlder,
     reloadGap,
@@ -356,10 +479,10 @@ export function Messages({
     matchesFailedGap,
     retryHistory,
     onExpandUserMessage: () => {
-      if (reading.current.kind === "following")
-        reading.current = changeReadingIntent(reading.current, {
-          kind: "holding",
-        });
+      if (reading.current.kind === "following") {
+        const anchor = container.current ? readingDom.readingAnchor(container.current) : undefined;
+        reading.current = detachToHolding(reading.current, anchor);
+      }
       live.releaseResponseSpace?.();
       live.rememberReading?.();
     },
@@ -377,9 +500,13 @@ export function Messages({
           key={owner}
           turns={thread.turns ?? []}
           container={container}
-          onNavigate={() => {
-            readHere();
-            releaseResponseSpace();
+          onNavigate={(request) => {
+            if (request) {
+              position.beginSmoothNavigation(request);
+            } else {
+              readHere();
+              releaseResponseSpace();
+            }
           }}
         />
       )}
@@ -403,8 +530,11 @@ export function Messages({
             control &&
             event.currentTarget.contains(control) &&
             control.closest(".turn-progress, .turn-execution")
-          )
+          ) {
+            const turnId = control.closest<HTMLElement>("section[data-turn-id]")?.dataset.turnId;
+            if (turnId && container.current) heightBridge.remeasureTurn(container.current, turnId);
             readHere(control);
+          }
         }}
       >
         <div className={embedded ? "message-column message-embedded-column" : "message-column"}>
@@ -454,28 +584,7 @@ export function Messages({
             </p>
           )}
           {(() => {
-            const turns = dataItems(thread.turns);
-            if (turns.length > 0) {
-              if (previousTurnIds.current.size === 0) {
-                for (const item of turns) previousTurnIds.current.add(item.id);
-              } else {
-                const added: string[] = [];
-                for (const item of turns) {
-                  if (!previousTurnIds.current.has(item.id)) added.push(item.id);
-                }
-                previousTurnIds.current = new Set(turns.map((item: Data) => item.id));
-                // 仅对分页补读/缺口回读的小批量新增轮次（<=12）临时同步排版，避免新插入页先按 240px 占位再二次展开。
-                if (added.length > 0 && added.length <= 12) {
-                  const next = recentLoadedTurnIds.current.filter((id) => !added.includes(id));
-                  next.push(...added);
-                  recentLoadedTurnIds.current = next.slice(-TAIL_EAGER_TURNS);
-                }
-              }
-            } else {
-              previousTurnIds.current.clear();
-            }
-            const recentLoadedSet = new Set(recentLoadedTurnIds.current);
-            const anchorTurnId = restoreAnchorTurnId.current;
+            const anchorTurnId = restoreAnchorTurnId;
             const anchorTurnIndex = anchorTurnId
               ? turns.findIndex((item: Data) => item.id === anchorTurnId)
               : -1;
@@ -496,15 +605,17 @@ export function Messages({
               const currentIssue = prefixIssue[turnIndex];
               const inspectTurn =
                 earlierIssue || (turn.status === "inProgress" ? "" : currentIssue);
-              const forceEager = recentLoadedSet.has(turn.id);
+              const forceEager = incomingEagerIds.has(turn.id);
               const eagerVisibility =
                 forceEager ||
                 turnIndex >= turns.length - TAIL_EAGER_TURNS ||
                 (anchorTurnIndex >= 0 &&
                   Math.abs(turnIndex - anchorTurnIndex) <= ANCHOR_EAGER_RADIUS);
+              const turnSignature = currentSignatures.get(turn.id) ?? "";
               const measuredHeight = eagerVisibility
                 ? undefined
-                : measuredTurnHeights.current.get(turn.id);
+                : sharedTurnHeightCache.getHeight(owner, activeWidthBucket, turn.id, turnSignature)
+                    ?.height;
               return (
                 <MemoTurn
                   key={JSON.stringify([owner, turn.id])}

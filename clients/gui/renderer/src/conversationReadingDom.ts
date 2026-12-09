@@ -3,6 +3,31 @@ import type { ReadingAnchor } from "./readingViews.js";
 export const pendingTurnTarget = "pending-turn-start";
 /** 懒加载 Markdown 正文首次提交到 DOM 时冒泡通知阅读容器，在绘制前同步重算贴底/阅读锚点。 */
 export const messageResponseSettled = "areal:message-response-settled";
+/** 轮次导览条或会话内查找发起平滑滚动时，向阅读容器申请手势归属，避免流式增量中途打断动画。 */
+export const readingSmoothNavigate = "areal:reading-smooth-navigate";
+export type SmoothNavigateDetail = {
+  top?: number;
+  target?: HTMLElement;
+  block?: ScrollLogicalPosition;
+  behavior: ScrollBehavior;
+};
+export function navigateToReadingTarget(
+  target: HTMLElement | undefined | null,
+  options: { block?: ScrollLogicalPosition; behavior?: ScrollBehavior } = {},
+) {
+  if (!target) return;
+  const behavior = options.behavior ?? "smooth";
+  const block = options.block ?? "center";
+  const detail: SmoothNavigateDetail = { target, block, behavior };
+  const handled = !target.dispatchEvent(
+    new CustomEvent<SmoothNavigateDetail>(readingSmoothNavigate, {
+      bubbles: true,
+      cancelable: true,
+      detail,
+    }),
+  );
+  if (!handled) target.scrollIntoView({ block, behavior });
+}
 /** 发送目标所在分区：待发消息或最新轮次；其他轮次不再是发送目标。 */
 export function responseSection(element: HTMLElement, turnId?: string, latestTurnId?: string) {
   if (turnId === pendingTurnTarget)
@@ -25,7 +50,12 @@ export function responseTrackHeight(element: HTMLElement, section: HTMLElement) 
  * 把发送目标的用户消息放到阅读区上沿。已受理轮次的回复写满阅读区时返回 "tail"：
  * 此后跟随最新内容（同 T3 Code），预留空间保留，过程收起后用户消息回到上沿。
  */
-export function positionTurnStart(element: HTMLElement, turnId?: string, latestTurnId?: string) {
+export function positionTurnStart(
+  element: HTMLElement,
+  turnId?: string,
+  latestTurnId?: string,
+  writeScrollTop?: (nextTop: number) => void,
+) {
   const section = responseSection(element, turnId, latestTurnId);
   const user = section?.querySelector<HTMLElement>(".user-message");
   if (!section || !user) return "missing";
@@ -36,7 +66,12 @@ export function positionTurnStart(element: HTMLElement, turnId?: string, latestT
   )
     return "tail";
   const inset = parseFloat(getComputedStyle(section.parentElement!).paddingTop);
-  element.scrollTop += top - element.getBoundingClientRect().top - inset;
+  const delta = top - element.getBoundingClientRect().top - inset;
+  if (Math.abs(delta) > 0.5) {
+    const nextTop = element.scrollTop + delta;
+    if (writeScrollTop) writeScrollTop(nextTop);
+    else element.scrollTop = nextTop;
+  }
   return "placed";
 }
 function readingBlocks(item: HTMLElement) {
@@ -118,7 +153,11 @@ export function readingAnchor(element: HTMLElement): ReadingAnchor | undefined {
       };
   }
 }
-export function restoreReadingAnchor(element: HTMLElement, anchor: ReadingAnchor) {
+export function restoreReadingAnchor(
+  element: HTMLElement,
+  anchor: ReadingAnchor,
+  writeScrollTop?: (nextTop: number) => void,
+) {
   const turn = [...element.querySelectorAll<HTMLElement>("[data-turn-id]")].find(
     (turn) => turn.dataset.turnId === anchor.turnId,
   );
@@ -136,7 +175,11 @@ export function restoreReadingAnchor(element: HTMLElement, anchor: ReadingAnchor
   const offset = Math.max(1 - box.height, anchor.offset);
   const delta = box.top - element.getBoundingClientRect().top - offset;
   // 忽略 <=0.5px 的亚像素误差，避免无实际位移时反复写 scrollTop 打断触控板惯性滚动或造成 ±1px 取整抖动。
-  if (Math.abs(delta) > 0.5) element.scrollTop += delta;
+  if (Math.abs(delta) > 0.5) {
+    const nextTop = element.scrollTop + delta;
+    if (writeScrollTop) writeScrollTop(nextTop);
+    else element.scrollTop = nextTop;
+  }
   return (
     Math.abs(block.getBoundingClientRect().top - element.getBoundingClientRect().top - offset) <= 1
   );

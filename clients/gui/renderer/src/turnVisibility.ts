@@ -15,6 +15,32 @@ export const TAIL_EAGER_TURNS = 8;
 /** 锚点恢复模式下，目标锚点 Turn 及其前后同步排版的邻域半径。 */
 export const ANCHOR_EAGER_RADIUS = 3;
 
+/** 单次分页/缺口补读插入提交中，允许同步排版并实测高度的最大新增轮次预算（覆盖 >12 批）。 */
+export const MAX_BATCH_EAGER_TURNS = 32;
+
+/**
+ * 纯函数派生本次插入提交的新增同步排版轮次集合，避免在渲染期内就地修改已提交 ref，
+ * 并保证 8/9/12/13 等分页批次在降级为 `content-visibility: auto` 前完成完整实测。
+ */
+export function computeIncomingEagerTurnIds(
+  turnIds: readonly string[],
+  committedIds: ReadonlySet<string> | undefined,
+  budget = MAX_BATCH_EAGER_TURNS,
+): ReadonlySet<string> {
+  if (!committedIds || committedIds.size === 0 || turnIds.length === 0 || budget <= 0) {
+    return new Set<string>();
+  }
+  const added: string[] = [];
+  for (let i = 0; i < turnIds.length; i++) {
+    const id = turnIds[i];
+    if (!committedIds.has(id)) added.push(id);
+  }
+  if (added.length === 0) return new Set<string>();
+  if (added.length <= budget) return new Set(added);
+  // 超过单批预算时优先保留最贴近当前已提交边界的末尾段，防止超大批次拖慢主线程。
+  return new Set(added.slice(-budget));
+}
+
 export type TurnVisibilityWindow = {
   turnIndex?: number;
   totalTurns?: number;
