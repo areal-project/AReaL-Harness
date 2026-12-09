@@ -334,7 +334,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
         run: |
           t0=$(date +%s)
-          cargo nextest archive --locked -p areal-engine --archive-file target/ci/engine-tests.tar.zst
+          cargo nextest archive --locked -p areal-engine --features test-support --archive-file target/ci/engine-tests.tar.zst
           t1=$(date +%s)
           cargo nextest archive --locked \
             -p areal-host -p areal-app-server -p areal-server -p areal-cli -p areal-tui \
@@ -344,9 +344,19 @@ jobs:
             -p areal-runtime-supervisor -p areal-runtime -p areal-runtime-fs \
             --archive-file target/ci/host-runtime-tests.tar.zst
           t2=$(date +%s)
+          engine_compressed="$(stat -c%s target/ci/engine-tests.tar.zst)"
+          engine_raw="$(zstd -dc target/ci/engine-tests.tar.zst | wc -c)"
+          engine_members="$(tar --zstd -tf target/ci/engine-tests.tar.zst | wc -l)"
+          engine_sha="$(sha256sum target/ci/engine-tests.tar.zst | awk '{print $1}')"
+          hr_compressed="$(stat -c%s target/ci/host-runtime-tests.tar.zst)"
+          hr_raw="$(zstd -dc target/ci/host-runtime-tests.tar.zst | wc -c)"
+          hr_members="$(tar --zstd -tf target/ci/host-runtime-tests.tar.zst | wc -l)"
+          hr_sha="$(sha256sum target/ci/host-runtime-tests.tar.zst | awk '{print $1}')"
+          echo "canary: nextest-engine-archive pack_elapsed=$(( t1 - t0 ))s compressed_bytes=$engine_compressed raw_bytes=$engine_raw members=$engine_members"
+          echo "canary: nextest-host-runtime-archive pack_elapsed=$(( t2 - t1 ))s compressed_bytes=$hr_compressed raw_bytes=$hr_raw members=$hr_members"
           mkdir -p target/ci/nextest-parity
           # 直接用已编译目标目录验证未分片全集与 hash:1/4..4/4 / host / runtime 的精确不相交并集，
-          # 并额外核对双归档自身测试清单与全集一致，避免重复 8 次全量解压归档。
+          # 并额外核对双归档自身测试清单与全集一致，避免重复全量解压。
           cargo nextest list --locked --workspace --exclude areal-runtime-exec-native --message-format json > target/ci/nextest-parity/workspace-all.json
           cargo nextest list --archive-file target/ci/engine-tests.tar.zst --workspace-remap . --message-format json -E 'package(areal-engine)' > target/ci/nextest-parity/engine-all.json
           for k in 1 2 3 4; do
@@ -372,20 +382,10 @@ jobs:
               target/ci/nextest-parity/engine-4.json \
               target/ci/nextest-parity/host.json \
               target/ci/nextest-parity/runtime.json
-          engine_compressed="$(stat -c%s target/ci/engine-tests.tar.zst)"
-          engine_raw="$(zstd -dc target/ci/engine-tests.tar.zst | wc -c)"
-          engine_members="$(tar --zstd -tf target/ci/engine-tests.tar.zst | wc -l)"
-          engine_sha="$(sha256sum target/ci/engine-tests.tar.zst | awk '{print $1}')"
-          hr_compressed="$(stat -c%s target/ci/host-runtime-tests.tar.zst)"
-          hr_raw="$(zstd -dc target/ci/host-runtime-tests.tar.zst | wc -c)"
-          hr_members="$(tar --zstd -tf target/ci/host-runtime-tests.tar.zst | wc -l)"
-          hr_sha="$(sha256sum target/ci/host-runtime-tests.tar.zst | awk '{print $1}')"
           {
             echo "engine_archive_sha256=$engine_sha"
             echo "host_runtime_archive_sha256=$hr_sha"
           } >> "$GITHUB_OUTPUT"
-          echo "canary: nextest-engine-archive pack_elapsed=$(( t1 - t0 ))s compressed_bytes=$engine_compressed raw_bytes=$engine_raw members=$engine_members"
-          echo "canary: nextest-host-runtime-archive pack_elapsed=$(( t2 - t1 ))s compressed_bytes=$hr_compressed raw_bytes=$hr_raw members=$hr_members"
           echo "canary: nextest-parity-and-stats elapsed=$(( $(date +%s) - t2 ))s total_elapsed=$(( $(date +%s) - t0 ))s"
           du -sh target target/ci || true
           df -h . || true

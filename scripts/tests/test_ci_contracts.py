@@ -2534,7 +2534,7 @@ class CiContracts(unittest.TestCase):
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", producer
         )
         self.assertIn(
-            "cargo nextest archive --locked -p areal-engine --archive-file target/ci/engine-tests.tar.zst",
+            "cargo nextest archive --locked -p areal-engine --features test-support --archive-file target/ci/engine-tests.tar.zst",
             producer,
         )
         self.assertIn("--archive-file target/ci/host-runtime-tests.tar.zst", producer)
