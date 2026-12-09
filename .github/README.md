@@ -1,8 +1,8 @@
 <div align="center">
   <img src="../docs/assets/milk-tea-logo.svg" alt="AReaL-Harness milk tea logo" width="80" height="90">
   <h1>AReaL-Harness</h1>
-  <p><strong>A Rust agent harness for long-horizon tasks</strong></p>
-  <p><a href="#quickstart">Quickstart</a> · <a href="#benchmark-results">Benchmarks</a> · <a href="#architecture">Architecture</a> · <a href="../docs/README.en.md">Documentation</a> · <a href="https://github.com/areal-project/AReaL-Harness/releases">Releases</a> · <a href="../README.md">Chinese guide</a></p>
+  <p><strong>A token-efficient, low-latency agent runtime framework built for peak performance on long-horizon tasks</strong></p>
+  <p><a href="#quickstart">Quickstart</a> · <a href="#benchmark-results">Benchmarks</a> · <a href="#architecture">Architecture</a> · <a href="#roadmap">Roadmap</a> · <a href="../docs/README.en.md">Documentation</a> · <a href="https://github.com/areal-project/AReaL-Harness/releases">Releases</a> · <a href="../README.md">Chinese guide</a></p>
 </div>
 
 AReaL-Harness gives a language model a workspace, tools, and a durable record of its work. From the terminal, browser, or desktop, you can follow the model’s tool calls and return to the conversation later. For larger jobs, agents can work in separate copies of the workspace and return changes for review.
@@ -86,6 +86,12 @@ GPT-6.2-Astra, all 95 tasks. AReaL-Harness retried no tasks; Codex retried three
 - **Split work across agents.** Use [delegation](../docs/design/multi-agent.en.md) for individual assignments or a [Workgroup](../docs/guides/workgroups.en.md) for tasks with dependencies. Isolated workers can produce changes for review before they enter the shared workspace.
 - **Inspect a run.** Export model requests, tool calls, and compaction events through [OpenTelemetry](../docs/guides/configuration.en.md#opentelemetry-trajectory-reporting) to see where a run spent time and tokens.
 - **Bring your tools.** Connect an [MCP server](../docs/guides/mcp.en.md), add [hooks](../docs/guides/tools.en.md), or package reusable instructions as a [Skill](../docs/guides/skills.en.md).
+
+## Roadmap
+
+- **October 2026 — Runtime foundations.** [v0.1.0](https://github.com/areal-project/AReaL-Harness/releases/tag/v0.1.0) shipped with resumable terminal sessions and agents that could work in isolated workspaces. Later that month, we [used execution traces](../docs/benchmarks/reports/child-result-consumption.en.md) to find and fix a case where delivering a child agent’s result triggered an unnecessary model call.
+- **December 2026 — Measuring long runs.** We [compared AReaL-Harness and Codex on three benchmarks](#benchmark-results) with the same model within each suite. Two suites measured token use and cumulative task time alongside solve rates.
+- **Next — An open ecosystem for recursive self-improvement (RSI).** We plan to share examples of failures that others can replay and open our evaluation workflow to community-built tasks, verifiers, and trace analysis tools. Contributors could test a runtime patch on held-out tasks, then use the same process to improve how agents diagnose failures and propose fixes.
 
 ## Contributing
 
