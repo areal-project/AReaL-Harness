@@ -55,12 +55,53 @@ type TableFocusTarget =
   | { kind: "toolbar-button"; ariaLabel: string }
   | { kind: "preview-button" };
 
-type TableContinuityState = {
+export type TableContinuityState = {
   virtualScrollLeft: number;
   expandedScrollEnabled: boolean;
   restoreFocus?: TableFocusTarget;
   focusLostAt?: number;
 };
+
+/** 虚拟化消息流中按字符串 continuityScope 缓存表格横向滚动与展开态的 LRU 上限。 */
+export const MAX_SCOPED_TABLE_CONTINUITY = 128;
+
+/** 有界字符串键表格连续性缓存（LRU），用于在虚拟化卸载/重挂载期间保留横向滚动与展开态。 */
+export class ScopedTableContinuityStore {
+  private readonly maxEntries: number;
+  private readonly entries = new Map<string, TableContinuityState>();
+
+  constructor(maxEntries = MAX_SCOPED_TABLE_CONTINUITY) {
+    this.maxEntries = maxEntries;
+  }
+
+  get(key: string): TableContinuityState | undefined {
+    const existing = this.entries.get(key);
+    if (!existing) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, existing);
+    return existing;
+  }
+
+  set(key: string, value: TableContinuityState): void {
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+const tableContinuityByScope = new ScopedTableContinuityStore(MAX_SCOPED_TABLE_CONTINUITY);
 
 // Streamdown 2.6.0 在流式→静态切换时会替换内部 Block 树，按所属 MessageResponse 根节点
 // 与表格序位缓存横向滚动偏移、展开态和焦点目标，在同一提交绘制前无缝恢复。
@@ -174,6 +215,8 @@ const ignoreNotice = (_message: string, _tone: "success" | "error") => {};
 export type MarkdownTableProps = ComponentProps<"table"> &
   MarkdownTableNodeProp & {
     sourceMarkdown?: string;
+    /** 可选字符串连续性作用域键；提供时使用有界 128 条 LRU Map 跨越虚拟化卸载保留滚动与展开态，省略时回退 DOM WeakMap。 */
+    continuityScope?: string;
     labels?: MarkdownTableLabels;
     onNotify?: (message: string, tone: "success" | "error") => void;
   };
@@ -183,6 +226,7 @@ export const MarkdownTable = memo(function MarkdownTable({
   children,
   node: _node,
   sourceMarkdown,
+  continuityScope,
   labels = defaultLabels,
   onNotify = ignoreNotice,
   ...props
@@ -223,7 +267,19 @@ export const MarkdownTable = memo(function MarkdownTable({
   const tableRef = useRef<HTMLTableElement | null>(null);
   const previewButtonRef = useRef<HTMLButtonElement | null>(null);
   const continuitySlotRef = useRef<{ responseRoot: HTMLElement; index: number } | null>(null);
+  const continuityKeyRef = useRef<string | null>(null);
   const persistContinuity = useCallback(() => {
+    const scopedKey = continuityKeyRef.current;
+    if (scopedKey) {
+      const existing = tableContinuityByScope.get(scopedKey);
+      tableContinuityByScope.set(scopedKey, {
+        virtualScrollLeft: virtualScrollLeftRef.current,
+        expandedScrollEnabled: expandedScrollEnabledRef.current,
+        restoreFocus: existing?.restoreFocus,
+        focusLostAt: existing?.focusLostAt,
+      });
+      return;
+    }
     const slot = continuitySlotRef.current;
     if (!slot) return;
     const map = getResponseContinuityMap(slot.responseRoot);
@@ -788,9 +844,18 @@ export const MarkdownTable = memo(function MarkdownTable({
     if (!rootElement || !viewport || !table) return;
     const slot = resolveTableContinuitySlot(table);
     continuitySlotRef.current = slot;
-    if (!slot) return;
-    const map = getResponseContinuityMap(slot.responseRoot);
-    const saved = map.get(slot.index);
+    const scopedKey = continuityScope
+      ? slot
+        ? `${continuityScope}::${slot.index}`
+        : continuityScope
+      : null;
+    continuityKeyRef.current = scopedKey;
+    if (!scopedKey && !slot) return;
+    const saved = scopedKey
+      ? tableContinuityByScope.get(scopedKey)
+      : slot
+        ? getResponseContinuityMap(slot.responseRoot).get(slot.index)
+        : undefined;
     if (saved) {
       if (saved.expandedScrollEnabled !== expandedScrollEnabledRef.current) {
         commitExpandedScrollEnabled(saved.expandedScrollEnabled);
@@ -818,7 +883,6 @@ export const MarkdownTable = memo(function MarkdownTable({
       persistContinuity();
     }
     return () => {
-      const currentMap = getResponseContinuityMap(slot.responseRoot);
       const focusTarget =
         typeof document !== "undefined"
           ? describeTableFocusTarget(
@@ -828,16 +892,22 @@ export const MarkdownTable = memo(function MarkdownTable({
               previewButtonRef.current,
             )
           : undefined;
-      currentMap.set(slot.index, {
+      const nextState: TableContinuityState = {
         virtualScrollLeft: virtualScrollLeftRef.current,
         expandedScrollEnabled: expandedScrollEnabledRef.current,
         restoreFocus: focusTarget,
         focusLostAt: focusTarget ? performance.now() : undefined,
-      });
+      };
+      if (scopedKey) {
+        tableContinuityByScope.set(scopedKey, nextState);
+      } else if (slot) {
+        getResponseContinuityMap(slot.responseRoot).set(slot.index, nextState);
+      }
     };
   }, [
     commitExpandedScrollEnabled,
     commitVirtualScrollLeft,
+    continuityScope,
     measureViewportMaxWidth,
     persistContinuity,
     syncVirtualScrollMetrics,

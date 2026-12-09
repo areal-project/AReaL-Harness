@@ -6,6 +6,8 @@ export type ImageDisclosureProps = {
   label: string;
   indicator?: ReactNode;
   unavailableNote?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 } & (
   | { state: "available"; children: ReactNode; message?: never }
   | { state: "unavailable"; message: string; children?: never }
@@ -19,6 +21,8 @@ export function ImageDisclosure(props: ImageDisclosureProps) {
         label={props.label}
         indicator={props.indicator ?? <ActivityIcon kind="chevron" size={14} />}
         icon={<ActivityIcon kind="image" />}
+        open={props.open}
+        onOpenChange={props.onOpenChange}
         keepMounted
       >
         <div className="areal-image-content">

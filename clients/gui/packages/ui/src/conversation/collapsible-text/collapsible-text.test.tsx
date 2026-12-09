@@ -30,4 +30,31 @@ describe("CollapsibleText contract (R-COLLAPSIBLETEXT-002, R-COLLAPSIBLETEXT-005
     expect(inactiveHtml).not.toContain("data-expanded=");
     expect(inactiveHtml).not.toContain("collapsible-text-toggle");
   });
+
+  it("supports optional controlled expanded and defaultExpanded props without breaking uncontrolled defaults", () => {
+    const controlledExpanded = renderToStaticMarkup(
+      createElement(CollapsibleText, {
+        expanded: true,
+        children: createElement("p", null, "Controlled expanded message"),
+      }),
+    );
+    expect(controlledExpanded).toContain('data-expanded="true"');
+
+    const defaultExpanded = renderToStaticMarkup(
+      createElement(CollapsibleText, {
+        defaultExpanded: true,
+        children: createElement("p", null, "Default expanded message"),
+      }),
+    );
+    expect(defaultExpanded).toContain('data-expanded="true"');
+
+    const controlledCollapsed = renderToStaticMarkup(
+      createElement(CollapsibleText, {
+        expanded: false,
+        defaultExpanded: true,
+        children: createElement("p", null, "Controlled wins over default"),
+      }),
+    );
+    expect(controlledCollapsed).toContain('data-expanded="false"');
+  });
 });
