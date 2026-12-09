@@ -865,6 +865,10 @@ class CoreCacheFixtureBase(unittest.TestCase):
         env = dict(os.environ)
         for key in (
             "AREAL_DEFAULT_BOT_GATEWAY_URL",
+            "AREAL_VERIFICATION_PLAN_HASH",
+            "AREAL_VERIFICATION_CI_RUN_ID",
+            "GITHUB_RUN_ID",
+            "GITHUB_RUN_ATTEMPT",
             "RUSTFLAGS",
             "CARGO_ENCODED_RUSTFLAGS",
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
@@ -1315,6 +1319,207 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
             self.assertEqual(hit_manifest["coreSource"], "cache")
             self.assertEqual(hit_manifest["cachedFromRevision"], rev)
             self.assertEqual(hit_manifest["planHash"], "plan-hit")
+
+    def test_darwin_core_artifact_finalization_cache_hit_distinct_revision_and_fail_closed_tamper(
+        self,
+    ):
+        repo, rev_old = self._create_fixture_repo("darwin-artifact-flow")
+        env = self._clean_env()
+
+        # 先在旧提交 rev_old 上构建并打包 macOS prebuilt 缓存
+        self._populate_target_debug(repo, "macOS", "ARM64")
+        cached_prebuilt_dir = Path(self.temp.name) / "darwin-prebuilt-cache"
+        real_run = subprocess.run
+        with (
+            patch.object(
+                core_cache,
+                "observe_rustc",
+                return_value=self._mock_rustc("aarch64-apple-darwin"),
+            ),
+            patch.object(core_cache, "private_shell_info", return_value={"ok": True}),
+            patch.object(
+                core_cache.subprocess,
+                "run",
+                side_effect=lambda cmd, **kwargs: (
+                    subprocess.CompletedProcess(cmd, 0, "", "")
+                    if cmd[:2] == ["/usr/bin/codesign", "--verify"]
+                    else real_run(cmd, **kwargs)
+                ),
+            ),
+        ):
+            core_cache.pack(repo, "macOS", "ARM64", cached_prebuilt_dir, env=env)
+
+        # 创建一个仅改文档的新提交 rev_new（不改变 Core source_input_hash，因此缓存键相同但 revision 不同！）
+        (repo / "README.md").write_text("docs-only change\n", encoding="utf-8")
+        subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "docs bump",
+            ],
+            cwd=repo,
+            check=True,
+        )
+        rev_new = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+        self.assertNotEqual(rev_old, rev_new)
+
+        manifest_path = repo / "target/ci/gui/macos-core-manifest.json"
+        archive_path = repo / "target/ci/gui/macos-core-build.tar.gz"
+        pack_out = repo / "target/ci/core-prebuilt-pack"
+        make_build_calls = []
+
+        def mock_darwin_run(cmd, **kwargs):
+            if cmd[:2] == ["/usr/bin/codesign", "--verify"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd == ["make", "build"]:
+                make_build_calls.append(cmd)
+                self._populate_target_debug(repo, "macOS", "ARM64")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return real_run(cmd, **kwargs)
+
+        core_cache.wipe_core_outputs(repo / "target/debug")
+        with (
+            patch.object(
+                core_cache,
+                "observe_rustc",
+                return_value=self._mock_rustc("aarch64-apple-darwin"),
+            ),
+            patch.object(core_cache, "private_shell_info", return_value={"ok": True}),
+            patch.object(core_cache.subprocess, "run", side_effect=mock_darwin_run),
+        ):
+            # 1. 命中缓存：跳过 make build，且 manifest 区分当前 rev_new 与 cachedFromRevision=rev_old
+            hit = core_cache.restore_or_build(
+                repo,
+                "macOS",
+                "ARM64",
+                cache_dir=cached_prebuilt_dir,
+                manifest_out=manifest_path,
+                pack_out=pack_out,
+                env={
+                    **env,
+                    "AREAL_VERIFICATION_PLAN_HASH": "plan-darwin-1",
+                    "GITHUB_RUN_ID": "777",
+                },
+            )
+            self.assertTrue(hit["cacheHit"])
+            self.assertEqual(make_build_calls, [])
+            self.assertEqual(hit["sourceRevision"], rev_new)
+            self.assertEqual(hit["cachedFromRevision"], rev_old)
+
+            report_file = repo / "target/ci/checks/gui-build/report.json"
+            report_file.parent.mkdir(parents=True, exist_ok=True)
+            report_file.write_text('{"status":"passed"}\n', encoding="utf-8")
+
+            finalized = core_cache.finalize_core_artifact(
+                repo,
+                "macOS",
+                "ARM64",
+                manifest_in=manifest_path,
+                manifest_out=manifest_path,
+                archive_out=archive_path,
+                report_path=report_file,
+                pack_dir=pack_out,
+                plan_hash="plan-darwin-1",
+                ci_run_id="777",
+                env=env,
+            )
+            self.assertFalse(finalized["packedReady"])
+            self.assertEqual(finalized["coreSource"], "cache")
+            self.assertEqual(finalized["cachedFromRevision"], rev_old)
+            self.assertIn("target/debug/areal-runtime-reaper", finalized["manifest"]["members"])
+            self.assertIn("target/debug/shells/bash", finalized["manifest"]["members"])
+
+        # 2. 消费端验证 macos-core-manifest.json 与归档并解包
+        core_cache.wipe_core_outputs(repo / "target/debug")
+        verified = core_cache.verify_core_artifact(
+            repo,
+            "macOS",
+            "ARM64",
+            manifest_path=manifest_path,
+            archive_path=archive_path,
+            expected_manifest_sha256=finalized["manifestSha256"],
+            expected_plan_hash="plan-darwin-1",
+            expected_ci_run_id="777",
+        )
+        self.assertTrue(verified["passed"])
+        self.assertEqual(verified["cachedFromRevision"], rev_old)
+        self.assertTrue((repo / "target/debug/areal-runtime-reaper").is_file())
+        self.assertTrue(os.access(repo / "target/debug/areal-runtime-reaper", os.X_OK))
+
+        # 3. 篡改 macos-core-manifest.json 必须被 expected_manifest_sha256 拒绝
+        bad_manifest = Path(self.temp.name) / "tampered-macos-core-manifest.json"
+        bad_manifest.write_text(manifest_path.read_text(encoding="utf-8") + " ", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "core manifest SHA-256 mismatch"):
+            core_cache.verify_core_artifact(
+                repo,
+                "macOS",
+                "ARM64",
+                manifest_path=bad_manifest,
+                archive_path=archive_path,
+                expected_manifest_sha256=finalized["manifestSha256"],
+                expected_plan_hash="plan-darwin-1",
+                expected_ci_run_id="777",
+            )
+
+        # 4. 缓存缺失 Darwin areal-runtime-reaper 或二进制损坏时 fail-closed 并回退 make build
+        broken_cache = Path(self.temp.name) / "broken-darwin-cache"
+        shutil.copytree(cached_prebuilt_dir, broken_cache)
+        broken_receipt_path = broken_cache / core_cache.RECEIPT_NAME
+        broken_receipt = json.loads(broken_receipt_path.read_text(encoding="utf-8"))
+        del broken_receipt["files"]["areal-runtime-reaper"]
+        broken_receipt_path.write_text(
+            json.dumps(broken_receipt, indent=2) + "\n", encoding="utf-8"
+        )
+
+        sync_cache_dir = repo / "target/ci/core-prebuilt-sync"
+        with (
+            patch.object(
+                core_cache,
+                "observe_rustc",
+                return_value=self._mock_rustc("aarch64-apple-darwin"),
+            ),
+            patch.object(core_cache, "private_shell_info", return_value={"ok": True}),
+            patch.object(core_cache.subprocess, "run", side_effect=mock_darwin_run),
+        ):
+            rebuilt = core_cache.restore_or_build(
+                repo,
+                "macOS",
+                "ARM64",
+                cache_dir=broken_cache,
+                manifest_out=manifest_path,
+                pack_out=pack_out,
+                plan_hash="plan-darwin-2",
+                ci_run_id="778",
+                env=env,
+            )
+            self.assertFalse(rebuilt["cacheHit"])
+            self.assertEqual(rebuilt["coreSource"], "fresh-build")
+            self.assertIsNone(rebuilt["cachedFromRevision"])
+            self.assertEqual(len(make_build_calls), 1)
+
+            finalized_rebuilt = core_cache.finalize_core_artifact(
+                repo,
+                "macOS",
+                "ARM64",
+                manifest_in=manifest_path,
+                manifest_out=manifest_path,
+                archive_out=archive_path,
+                report_path=report_file,
+                pack_dir=pack_out,
+                sync_cache_dir=sync_cache_dir,
+                plan_hash="plan-darwin-2",
+                ci_run_id="778",
+                env=env,
+            )
+            self.assertTrue(finalized_rebuilt["packedReady"])
+            self.assertTrue((sync_cache_dir / core_cache.RECEIPT_NAME).is_file())
+            self.assertTrue((sync_cache_dir / core_cache.ARCHIVE_NAME).is_file())
 
 
 if __name__ == "__main__":

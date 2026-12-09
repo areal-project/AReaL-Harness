@@ -244,6 +244,20 @@ SMOKE_DURATION_ESTIMATES_S = {
     "smoke:test:history-compat": 40,
 }
 
+# 6 次连续运行均值（秒），用于 LPT 装桶将 7 套 Linux Web+Core 必选旅程均衡压缩为 3 片：
+# web-core-1: model-selection-core + connection-recovery
+# web-core-2: model-selection-defaults + conversation-derivation
+# web-core-3: web-journeys + queue + ux-journeys
+WEB_CORE_DURATION_ESTIMATES_S = {
+    "smoke:test:model-selection-core": 77.8,
+    "smoke:test:model-selection-defaults": 67.5,
+    "smoke:test:web-journeys": 48.2,
+    "smoke:test:queue": 39.8,
+    "smoke:test:conversation-derivation": 35.5,
+    "smoke:test:connection-recovery": 35.4,
+    "smoke:test:ux-journeys": 26.8,
+}
+
 # 跨平台 Core 合同已迁入 Linux Core contracts；macOS 仅保留单条原生工具链合同 lane。
 CORE_LANES = [
     {"lane": "native", "group": "core-contracts", "item": "core-contracts", "native": True},
@@ -1181,8 +1195,28 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
         )
 
     if affected["gui"]:
-        desktop, ui, renderer = gui_builds("macos:", "gui-build", ("darwin",))
-        add("gui-core-build", ["make", "build"], "gui-build", platforms=("darwin",))
+        # JS/TS 生产产物统一由 Linux gui-linux-build（portable:*）单次构建并跨平台复用，
+        # macOS 生产者仅负责 Core/Runtime 二进制恢复或构建，不再重复编译前端与桌面脚本。
+        add(
+            "gui-core-build",
+            [
+                "python3",
+                "scripts/core-cache.py",
+                "restore-or-build",
+                "--target-os",
+                "macOS",
+                "--target-arch",
+                "ARM64",
+                "--cache-dir",
+                "target/ci/core-prebuilt",
+                "--manifest-out",
+                "target/ci/gui/macos-core-manifest.json",
+                "--pack-out",
+                "target/ci/core-prebuilt-pack",
+            ],
+            "gui-build",
+            platforms=("darwin",),
+        )
         for entry in manifest:
             if (
                 entry["layer"] != "e2e"
@@ -1193,7 +1227,7 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                     "native-contract:" + entry["script"],
                     ["pnpm", "--dir", "clients/gui", "run", entry["script"]],
                     "gui-native-checks",
-                    (desktop, renderer),
+                    ("gui-core-build", "portable:renderer", "portable:desktop"),
                     tuple(sorted(set(entry["requires"]) - {"gui-build"})),
                     platforms=("darwin",),
                 )
@@ -1202,7 +1236,7 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
             "macos-process",
             ["pnpm", "--dir", "clients/gui", "test:core-process"],
             "gui-native-checks",
-            ("gui-core-build", renderer, desktop),
+            ("gui-core-build", "portable:renderer", "portable:desktop"),
             platforms=("darwin",),
         )
         for name, command in (
@@ -1225,7 +1259,21 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
             )
         add(
             "gui-linux-core-build",
-            ["make", "build"],
+            [
+                "python3",
+                "scripts/core-cache.py",
+                "restore-or-build",
+                "--target-os",
+                "Linux",
+                "--target-arch",
+                "X64",
+                "--cache-dir",
+                "target/ci/core-prebuilt",
+                "--manifest-out",
+                "target/ci/gui/linux-core-manifest.json",
+                "--pack-out",
+                "target/ci/core-prebuilt-pack",
+            ],
             "gui-web-core-build",
             platforms=("linux",),
         )
@@ -1259,7 +1307,7 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 "core-contracts",
                 ["node", "clients/gui/scripts/run-portable-tests.mjs", "--core-contracts"],
                 "core-contracts",
-                ("gui-core-build", renderer, desktop),
+                ("gui-core-build", "portable:renderer", "portable:desktop"),
                 ("node-24.22.1", "native-runtime"),
                 platforms=("darwin",),
                 expected={"darwin": darwin_only_core_tests},
@@ -1301,7 +1349,7 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                         "smoke:" + entry["script"],
                         ["pnpm", "--dir", "clients/gui", "run", entry["script"]],
                         "smoke",
-                        ("gui-core-build", renderer, desktop),
+                        ("gui-core-build", "portable:renderer", "portable:desktop"),
                         tuple(sorted(reqs - {"core-binary", "gui-build"})) + ("node-24.22.1",),
                         platforms=tuple(p for p in entry["platforms"] if p == "darwin"),
                     )
@@ -1315,9 +1363,9 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
             "terminalFacts": contract["terminalFacts"],
         }
     production_tasks = {
-        "macos:desktop": "desktop-build",
-        "macos:ui": "ui-build",
-        "macos:renderer": "build-suite",
+        "portable:desktop": "desktop-build",
+        "portable:ui": "ui-build",
+        "portable:renderer": "build-suite",
     }
     for item in items:
         if item["id"] in production_tasks:
@@ -1379,6 +1427,42 @@ def smoke_shards(plan, manifest, buckets=3):
         "include": [
             {
                 "shard": f"shard-{index + 1}",
+                "items": ",".join(bucket["items"]),
+                "scenarios": ",".join(bucket["scenarios"]),
+            }
+            for index, bucket in enumerate(bins)
+            if bucket["items"]
+        ]
+    }
+
+
+def web_core_shards(plan, manifest, buckets=3):
+    """按实测时长 LPT 装桶，将 Linux 必选 Web+Core 旅程均衡装入 3 片，降低安装税与并发占用。"""
+    entries = {entry["script"]: entry for entry in manifest}
+    web_core_items = [
+        item
+        for item in plan["items"]
+        if item["group"] == "gui-web-core" and item["id"].startswith("smoke:")
+    ]
+    if not web_core_items:
+        return {"include": []}
+    count = max(1, min(buckets, len(web_core_items)))
+    ordered = sorted(
+        web_core_items,
+        key=lambda item: (-WEB_CORE_DURATION_ESTIMATES_S.get(item["id"], 45.0), item["id"]),
+    )
+    bins = [{"weight": 0.0, "items": [], "scenarios": []} for _ in range(count)]
+    for item in ordered:
+        target = min(bins, key=lambda bucket: (bucket["weight"], len(bucket["items"])))
+        target["weight"] += WEB_CORE_DURATION_ESTIMATES_S.get(item["id"], 45.0)
+        target["items"].append(item["id"])
+        script = item["id"].removeprefix("smoke:")
+        entry = entries.get(script, {})
+        target["scenarios"].append(entry.get("ciSmoke") or script.removeprefix("test:"))
+    return {
+        "include": [
+            {
+                "shard": f"web-core-{index + 1}",
                 "items": ",".join(bucket["items"]),
                 "scenarios": ",".join(bucket["scenarios"]),
             }
@@ -1509,6 +1593,7 @@ if __name__ == "__main__":
     shards = smoke_shards(plan, manifest)
     browsers = browser_matrix(plan)
     web_core_required = linux_web_core_required_matrix(plan, manifest)
+    web_core_required_shards = web_core_shards(plan, manifest)
     web_core = linux_web_core_matrix(plan, manifest)
     rust_test_matrix = {
         "include": [
@@ -1588,6 +1673,7 @@ if __name__ == "__main__":
         smoke_shards=json.dumps(shards, separators=(",", ":")),
         browser_matrix=json.dumps(browsers, separators=(",", ":")),
         web_core_required_matrix=json.dumps(web_core_required, separators=(",", ":")),
+        web_core_shards=json.dumps(web_core_required_shards, separators=(",", ":")),
         web_core_matrix=json.dumps(web_core, separators=(",", ":")),
         rust_test_matrix=json.dumps(rust_test_matrix, separators=(",", ":")),
         linux_integration_matrix=json.dumps(linux_integration_matrix, separators=(",", ":")),

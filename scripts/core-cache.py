@@ -504,6 +504,111 @@ def _build_manifest(
     }
 
 
+def _normalize_file_records(
+    file_records: dict[str, dict[str, str]],
+    target_os: str,
+    target_arch: str,
+) -> dict[str, dict[str, str]]:
+    execs = set(required_executables(target_os, target_arch))
+    req_files = required_files(target_os, target_arch)
+    # 归档固定可执行位为 0755、数据文件为 0644，保持 receipt、manifest 与归档内权限精确一致。
+    return {
+        rel: {
+            "sha256": file_records[rel]["sha256"],
+            "mode": "0755" if rel in execs else "0644",
+        }
+        for rel in req_files
+    }
+
+
+def _resolve_plan_hash(plan_hash: str | None, env: dict[str, str]) -> str | None:
+    if plan_hash is not None:
+        return plan_hash
+    return env.get("AREAL_VERIFICATION_PLAN_HASH") or None
+
+
+def _resolve_ci_run_id(ci_run_id: str | None, env: dict[str, str]) -> str | None:
+    if ci_run_id is not None:
+        return ci_run_id
+    return env.get("AREAL_VERIFICATION_CI_RUN_ID") or env.get("GITHUB_RUN_ID") or None
+
+
+def _pack_root_members_archive(
+    root: Path,
+    archive_path: Path,
+    member_modes: dict[str, int],
+) -> str:
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".core-artifact.", suffix=".tar.gz", dir=archive_path.parent
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with tarfile.open(tmp_path, "w:gz", compresslevel=6) as archive:
+            for rel in sorted(member_modes):
+                src = root / rel
+                data = src.read_bytes()
+                info = tarfile.TarInfo(name=rel)
+                info.size = len(data)
+                info.mode = member_modes[rel]
+                info.mtime = 0
+                info.uid = 0
+                info.gid = 0
+                info.uname = ""
+                info.gname = ""
+                with src.open("rb") as handle:
+                    archive.addfile(info, handle)
+        os.replace(tmp_path, archive_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return file_sha256(archive_path)
+
+
+def _safe_extract_root_members(
+    archive_path: Path,
+    staging_dir: Path,
+    expected_members: set[str],
+) -> None:
+    staging_resolved = staging_dir.resolve()
+    seen_files: set[str] = set()
+    with tarfile.open(archive_path, "r:gz") as archive:
+        members = archive.getmembers()
+        for member in members:
+            if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                raise ValueError(f"unsafe tar member type for {member.name!r}")
+            if not (member.isfile() or member.isdir()):
+                raise ValueError(f"unsupported tar member type for {member.name!r}")
+            rel = _validate_tar_member_name(member.name)
+            if member.isdir():
+                continue
+            if rel not in expected_members:
+                raise ValueError(f"unexpected file in archive: {rel!r}")
+            if rel in seen_files:
+                raise ValueError(f"duplicate file in archive: {rel!r}")
+            seen_files.add(rel)
+
+        missing = sorted(expected_members - seen_files)
+        if missing:
+            raise ValueError(f"archive missing required files: {missing}")
+
+        for member in members:
+            if not member.isfile():
+                continue
+            rel = _validate_tar_member_name(member.name)
+            dest = (staging_dir / rel).resolve()
+            if not dest.is_relative_to(staging_resolved):
+                raise ValueError(f"tar extraction escaped staging dir: {rel!r}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            extracted = archive.extractfile(member)
+            if extracted is None:
+                raise ValueError(f"unable to read tar member: {rel!r}")
+            with extracted, dest.open("wb") as out_stream:
+                shutil.copyfileobj(extracted, out_stream)
+            dest.chmod(member.mode & 0o777)
+
+
 def _pack_archive(
     target_dir: Path,
     archive_path: Path,
@@ -641,14 +746,7 @@ def pack(
 
     execs = set(required_executables(target_os, target_arch))
     req_files = required_files(target_os, target_arch)
-    # 归档固定可执行位为 0755、数据文件为 0644，保持 receipt 与归档内权限精确一致。
-    normalized_records = {
-        rel: {
-            "sha256": file_records[rel]["sha256"],
-            "mode": "0755" if rel in execs else "0644",
-        }
-        for rel in req_files
-    }
+    normalized_records = _normalize_file_records(file_records, target_os, target_arch)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     archive_path = out_dir / ARCHIVE_NAME
@@ -681,8 +779,8 @@ def pack(
             core_source="fresh-build",
             source_revision=revision,
             cached_from_revision=None,
-            plan_hash=plan_hash,
-            ci_run_id=ci_run_id if ci_run_id is not None else active_env.get("GITHUB_RUN_ID"),
+            plan_hash=_resolve_plan_hash(plan_hash, active_env),
+            ci_run_id=_resolve_ci_run_id(ci_run_id, active_env),
             effective_rustflags=observed_flags,
             effective_linker=observed_linker,
             rustc_version=rustc_info["rustcVersion"],
@@ -823,8 +921,8 @@ def verify(
             core_source="cache",
             source_revision=revision,
             cached_from_revision=str(receipt.get("builtFromRevision") or ""),
-            plan_hash=plan_hash,
-            ci_run_id=ci_run_id if ci_run_id is not None else active_env.get("GITHUB_RUN_ID"),
+            plan_hash=_resolve_plan_hash(plan_hash, active_env),
+            ci_run_id=_resolve_ci_run_id(ci_run_id, active_env),
             effective_rustflags=exp_flags,
             effective_linker=exp_linker,
             rustc_version=rustc_info["rustcVersion"],
@@ -866,18 +964,25 @@ def restore_or_build(
     profile = resolved_profile(root, target_os, target_arch)
     target_dir = root / "target" / profile["cargoProfile"]
 
-    if cache_dir is not None and (Path(cache_dir).resolve() / RECEIPT_NAME).is_file():
+    resolved_cache_dir = Path(cache_dir).resolve() if cache_dir is not None else None
+    resolved_pack_out = Path(pack_out).resolve() if pack_out is not None else None
+    if resolved_cache_dir is not None and (resolved_cache_dir / RECEIPT_NAME).is_file():
         try:
-            return verify(
+            verified = verify(
                 root,
                 target_os,
                 target_arch,
-                Path(cache_dir),
+                resolved_cache_dir,
                 manifest_out=manifest_out,
                 plan_hash=plan_hash,
                 ci_run_id=ci_run_id,
                 env=active_env,
             )
+            # 命中缓存时清理独立的 pack_out 目录，避免旧残留误触发后续缓存上传。
+            if resolved_pack_out is not None and resolved_pack_out != resolved_cache_dir:
+                for stale_name in (RECEIPT_NAME, ARCHIVE_NAME):
+                    (resolved_pack_out / stale_name).unlink(missing_ok=True)
+            return verified
         except (
             OSError,
             ValueError,
@@ -906,6 +1011,7 @@ def restore_or_build(
         key_info["sourceInputHash"],
         env=build_env,
     )
+    normalized_records = _normalize_file_records(file_records, target_os, target_arch)
     revision = git_head_revision(root)
     exp_flags = expected_effective_rustflags(profile)
     exp_linker = expected_effective_linker(profile)
@@ -914,23 +1020,25 @@ def restore_or_build(
         core_source="fresh-build",
         source_revision=revision,
         cached_from_revision=None,
-        plan_hash=plan_hash,
-        ci_run_id=ci_run_id if ci_run_id is not None else active_env.get("GITHUB_RUN_ID"),
+        plan_hash=_resolve_plan_hash(plan_hash, active_env),
+        ci_run_id=_resolve_ci_run_id(ci_run_id, active_env),
         effective_rustflags=exp_flags,
         effective_linker=exp_linker,
         rustc_version=rustc_info["rustcVersion"],
-        file_records=file_records,
+        file_records=normalized_records,
     )
     if manifest_out is not None:
         write_json_atomic(Path(manifest_out).resolve(), manifest)
 
     packed_receipt = None
-    if pack_out is not None:
+    if resolved_pack_out is not None:
+        for stale_name in (RECEIPT_NAME, ARCHIVE_NAME):
+            (resolved_pack_out / stale_name).unlink(missing_ok=True)
         packed_receipt = pack(
             root,
             target_os,
             target_arch,
-            Path(pack_out),
+            resolved_pack_out,
             manifest_out=None,
             plan_hash=plan_hash,
             ci_run_id=ci_run_id,
@@ -947,6 +1055,319 @@ def restore_or_build(
         "cachedFromRevision": None,
         "manifest": manifest,
         "packed": packed_receipt is not None,
+    }
+
+
+def finalize_core_artifact(
+    root: Path,
+    target_os: str,
+    target_arch: str,
+    *,
+    manifest_in: Path,
+    manifest_out: Path,
+    archive_out: Path,
+    report_path: Path | None = None,
+    pack_dir: Path | None = None,
+    sync_cache_dir: Path | None = None,
+    plan_hash: str | None = None,
+    ci_run_id: str | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """在 Core 生产者作业完成后封包可复用的运行期产物并写入带归档/成员摘要的权威清单。"""
+    root = Path(root).resolve()
+    manifest_in = Path(manifest_in).resolve()
+    manifest_out = Path(manifest_out).resolve()
+    archive_out = Path(archive_out).resolve()
+    active_env = dict(os.environ if env is None else env)
+    check_bot_gateway_policy(active_env)
+
+    if manifest_in.is_symlink() or not manifest_in.is_file():
+        raise ValueError(f"missing core producer manifest: {manifest_in}")
+    manifest = json.loads(manifest_in.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("core producer manifest must be a JSON object")
+
+    profile = resolved_profile(root, target_os, target_arch)
+    key_info = compute_target_cache_key(root, target_os, target_arch)
+    revision = git_head_revision(root)
+    target_dir = root / "target" / profile["cargoProfile"]
+
+    if manifest.get("schemaVersion") != SCHEMA_VERSION:
+        raise ValueError(
+            f"unsupported core manifest schemaVersion: {manifest.get('schemaVersion')!r}"
+        )
+    if manifest.get("targetOs") != target_os or manifest.get("targetArch") != target_arch:
+        raise ValueError("core manifest targetOs/targetArch mismatch")
+    if manifest.get("targetTriple") != profile["targetTriple"]:
+        raise ValueError("core manifest targetTriple mismatch")
+    if manifest.get("targetCacheKey") != key_info["targetCacheKey"]:
+        raise ValueError("core manifest targetCacheKey mismatch")
+    if manifest.get("sourceInputHash") != key_info["sourceInputHash"]:
+        raise ValueError("core manifest sourceInputHash mismatch")
+    if manifest.get("sourceRevision") != revision:
+        raise ValueError("core manifest sourceRevision mismatch")
+
+    core_source = manifest.get("coreSource")
+    if core_source not in ("cache", "fresh-build"):
+        raise ValueError(f"invalid coreSource in core manifest: {core_source!r}")
+    if core_source == "cache" and not manifest.get("cachedFromRevision"):
+        raise ValueError("cached core manifest must record cachedFromRevision")
+    if core_source == "fresh-build" and manifest.get("cachedFromRevision") is not None:
+        raise ValueError("fresh-build core manifest must record cachedFromRevision=null")
+
+    resolved_plan_hash = _resolve_plan_hash(plan_hash, active_env) or manifest.get("planHash")
+    resolved_ci_run_id = _resolve_ci_run_id(ci_run_id, active_env) or manifest.get("ciRunId")
+    if plan_hash is not None and manifest.get("planHash") not in (None, plan_hash):
+        raise ValueError("core manifest planHash mismatch")
+    if ci_run_id is not None and manifest.get("ciRunId") not in (None, ci_run_id):
+        raise ValueError("core manifest ciRunId mismatch")
+
+    file_records = _inspect_core_directory(
+        root,
+        target_dir,
+        target_os,
+        target_arch,
+        key_info["sourceInputHash"],
+        env=active_env,
+    )
+    normalized_files = _normalize_file_records(file_records, target_os, target_arch)
+    manifest_files = manifest.get("files")
+    if not isinstance(manifest_files, dict) or set(manifest_files) != set(normalized_files):
+        raise ValueError("core manifest files inventory mismatch")
+    for rel, expected in normalized_files.items():
+        if manifest_files[rel].get("sha256") != expected["sha256"]:
+            raise ValueError(f"core output mutated after build/restore: {rel}")
+
+    execs = set(required_executables(target_os, target_arch))
+    member_modes: dict[str, int] = {}
+    members: dict[str, dict[str, str]] = {}
+    for rel in sorted(normalized_files):
+        member_rel = f"target/{profile['cargoProfile']}/{rel}"
+        member_modes[member_rel] = 0o755 if rel in execs else 0o644
+        members[member_rel] = dict(normalized_files[rel])
+
+    if report_path is not None:
+        resolved_report = Path(report_path).resolve()
+        if resolved_report.is_symlink():
+            raise ValueError(f"refusing symlink report path: {report_path}")
+        if resolved_report.is_file():
+            if not resolved_report.is_relative_to(root):
+                raise ValueError(f"report path escapes repository root: {report_path}")
+            report_rel = resolved_report.relative_to(root).as_posix()
+            member_modes[report_rel] = 0o644
+            members[report_rel] = {
+                "sha256": file_sha256(resolved_report),
+                "mode": "0644",
+            }
+
+    archive_sha = _pack_root_members_archive(root, archive_out, member_modes)
+    finalized = {
+        **manifest,
+        "planHash": resolved_plan_hash,
+        "ciRunId": resolved_ci_run_id,
+        "files": normalized_files,
+        "archiveName": archive_out.name,
+        "archiveSha256": archive_sha,
+        "members": members,
+    }
+    write_json_atomic(manifest_out, finalized)
+    manifest_sha = file_sha256(manifest_out)
+
+    packed_ready = False
+    if core_source == "fresh-build" and pack_dir is not None:
+        resolved_pack = Path(pack_dir).resolve()
+        receipt_src = resolved_pack / RECEIPT_NAME
+        archive_src = resolved_pack / ARCHIVE_NAME
+        if (
+            receipt_src.is_file()
+            and not receipt_src.is_symlink()
+            and archive_src.is_file()
+            and not archive_src.is_symlink()
+        ):
+            pack_receipt = json.loads(receipt_src.read_text(encoding="utf-8"))
+            if pack_receipt.get("targetCacheKey") == key_info["targetCacheKey"] and file_sha256(
+                archive_src
+            ) == pack_receipt.get("archiveSha256"):
+                packed_ready = True
+                if sync_cache_dir is not None:
+                    resolved_sync = Path(sync_cache_dir).resolve()
+                    if resolved_sync != resolved_pack:
+                        resolved_sync.mkdir(parents=True, exist_ok=True)
+                        for name in (ARCHIVE_NAME, RECEIPT_NAME):
+                            src = resolved_pack / name
+                            dst = resolved_sync / name
+                            tmp_dst = resolved_sync / f".{name}.{os.getpid()}.tmp"
+                            shutil.copyfile(src, tmp_dst)
+                            os.replace(tmp_dst, dst)
+
+    return {
+        "passed": True,
+        "coreSource": core_source,
+        "cachedFromRevision": finalized["cachedFromRevision"],
+        "manifestSha256": manifest_sha,
+        "archiveSha256": archive_sha,
+        "packedReady": packed_ready,
+        "memberCount": len(members),
+        "manifest": finalized,
+    }
+
+
+def verify_core_artifact(
+    root: Path,
+    target_os: str,
+    target_arch: str,
+    *,
+    manifest_path: Path,
+    archive_path: Path,
+    expected_manifest_sha256: str,
+    expected_plan_hash: str | None = None,
+    expected_ci_run_id: str | None = None,
+    extract: bool = True,
+) -> dict[str, Any]:
+    """消费者在解包前校验 Core 运行期清单与归档摘要，解包后核验每个成员的摘要与权限。"""
+    root = Path(root).resolve()
+    manifest_path = Path(manifest_path).resolve()
+    archive_path = Path(archive_path).resolve()
+    profile = resolved_profile(root, target_os, target_arch)
+    target_dir = root / "target" / profile["cargoProfile"]
+
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError(f"missing core artifact manifest: {manifest_path}")
+    actual_manifest_sha = file_sha256(manifest_path)
+    if actual_manifest_sha != expected_manifest_sha256:
+        raise ValueError(
+            f"core manifest SHA-256 mismatch: expected {expected_manifest_sha256}, got {actual_manifest_sha}"
+        )
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("core artifact manifest must be a JSON object")
+
+    key_info = compute_target_cache_key(root, target_os, target_arch)
+    revision = git_head_revision(root)
+    if manifest.get("schemaVersion") != SCHEMA_VERSION:
+        raise ValueError(
+            f"unsupported core manifest schemaVersion: {manifest.get('schemaVersion')!r}"
+        )
+    if manifest.get("targetOs") != target_os or manifest.get("targetArch") != target_arch:
+        raise ValueError("core manifest targetOs/targetArch mismatch")
+    if manifest.get("targetTriple") != profile["targetTriple"]:
+        raise ValueError("core manifest targetTriple mismatch")
+    if manifest.get("targetCacheKey") != key_info["targetCacheKey"]:
+        raise ValueError("core manifest targetCacheKey mismatch")
+    if manifest.get("sourceInputHash") != key_info["sourceInputHash"]:
+        raise ValueError("core manifest sourceInputHash mismatch")
+    if manifest.get("sourceRevision") != revision:
+        raise ValueError(
+            f"core manifest sourceRevision mismatch: expected {revision}, got {manifest.get('sourceRevision')!r}"
+        )
+    if expected_plan_hash is not None and manifest.get("planHash") != expected_plan_hash:
+        raise ValueError(
+            f"core manifest planHash mismatch: expected {expected_plan_hash}, got {manifest.get('planHash')!r}"
+        )
+    if expected_ci_run_id is not None and manifest.get("ciRunId") != expected_ci_run_id:
+        raise ValueError(
+            f"core manifest ciRunId mismatch: expected {expected_ci_run_id}, got {manifest.get('ciRunId')!r}"
+        )
+    core_source = manifest.get("coreSource")
+    if core_source not in ("cache", "fresh-build"):
+        raise ValueError(f"invalid coreSource: {core_source!r}")
+    if core_source == "cache" and not manifest.get("cachedFromRevision"):
+        raise ValueError("cached core manifest missing cachedFromRevision")
+    if core_source == "fresh-build" and manifest.get("cachedFromRevision") is not None:
+        raise ValueError("fresh-build core manifest must have cachedFromRevision=null")
+
+    expected_req = set(required_files(target_os, target_arch))
+    manifest_files = manifest.get("files")
+    if not isinstance(manifest_files, dict) or set(manifest_files) != expected_req:
+        raise ValueError("core manifest files do not match required target artifacts")
+
+    members = manifest.get("members")
+    if not isinstance(members, dict) or not members:
+        raise ValueError("core manifest missing members map")
+    prefix = f"target/{profile['cargoProfile']}/"
+    for rel in sorted(expected_req):
+        member_rel = prefix + rel
+        if member_rel not in members:
+            raise ValueError(f"core manifest members missing required target file: {member_rel}")
+        if members[member_rel] != manifest_files[rel]:
+            raise ValueError(f"core manifest member entry diverges from files for {member_rel}")
+
+    for member_rel, meta in members.items():
+        _validate_tar_member_name(member_rel)
+        if not isinstance(meta, dict):
+            raise ValueError(f"invalid member metadata for {member_rel}")
+        sha = meta.get("sha256")
+        mode = meta.get("mode")
+        if not isinstance(sha, str) or not _HEX64_RE.fullmatch(sha):
+            raise ValueError(f"invalid member sha256 for {member_rel}")
+        if mode not in ("0644", "0755"):
+            raise ValueError(f"invalid member mode for {member_rel}: {mode!r}")
+
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise ValueError(f"missing core artifact archive: {archive_path}")
+    if manifest.get("archiveName") != archive_path.name:
+        raise ValueError(
+            f"core archive filename mismatch: expected {manifest.get('archiveName')!r}, got {archive_path.name!r}"
+        )
+    actual_archive_sha = file_sha256(archive_path)
+    if actual_archive_sha != manifest.get("archiveSha256"):
+        raise ValueError(
+            f"core archive SHA-256 mismatch: expected {manifest.get('archiveSha256')}, got {actual_archive_sha}"
+        )
+
+    exec_members = {prefix + rel for rel in required_executables(target_os, target_arch)}
+    if extract:
+        stage_parent = root / "target/ci"
+        stage_parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(
+                prefix=".core-artifact-stage-", dir=stage_parent
+            ) as stage_str:
+                stage_dir = Path(stage_str)
+                _safe_extract_root_members(archive_path, stage_dir, set(members))
+                for member_rel, meta in sorted(members.items()):
+                    staged_file = stage_dir / member_rel
+                    if file_sha256(staged_file) != meta["sha256"]:
+                        raise ValueError(f"staged core member SHA-256 mismatch: {member_rel}")
+                    actual_mode = _format_mode(stat.S_IMODE(staged_file.stat().st_mode))
+                    if actual_mode != meta["mode"]:
+                        raise ValueError(
+                            f"staged core member mode mismatch for {member_rel}: expected {meta['mode']}, got {actual_mode}"
+                        )
+                wipe_core_outputs(target_dir)
+                for member_rel, meta in sorted(members.items()):
+                    dest = (root / member_rel).resolve()
+                    if not dest.is_relative_to(root):
+                        raise ValueError(f"core member escapes repository root: {member_rel}")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(stage_dir / member_rel, dest)
+                    dest.chmod(int(meta["mode"], 8))
+        except Exception:
+            wipe_core_outputs(target_dir)
+            raise
+
+    for member_rel, meta in sorted(members.items()):
+        dest = root / member_rel
+        if dest.is_symlink() or not dest.is_file():
+            raise ValueError(f"missing extracted core member: {member_rel}")
+        if file_sha256(dest) != meta["sha256"]:
+            raise ValueError(f"extracted core member SHA-256 mismatch: {member_rel}")
+        actual_mode = _format_mode(stat.S_IMODE(dest.stat().st_mode))
+        if actual_mode != meta["mode"]:
+            raise ValueError(
+                f"extracted core member mode mismatch for {member_rel}: expected {meta['mode']}, got {actual_mode}"
+            )
+        if member_rel in exec_members and not os.access(dest, os.X_OK):
+            raise ValueError(f"extracted core executable lacks execute bit: {member_rel}")
+
+    return {
+        "passed": True,
+        "manifestSha256": actual_manifest_sha,
+        "archiveSha256": actual_archive_sha,
+        "coreSource": core_source,
+        "cachedFromRevision": manifest["cachedFromRevision"],
+        "memberCount": len(members),
     }
 
 
@@ -1004,6 +1425,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_rob.add_argument("--plan-hash")
     p_rob.add_argument("--ci-run-id")
 
+    p_fin = sub.add_parser(
+        "finalize-artifact",
+        help="Finalize durable run Core artifact archive and manifest with member digests",
+    )
+    _add_target_args(p_fin, required=True)
+    p_fin.add_argument("--manifest-in", type=Path, required=True)
+    p_fin.add_argument("--manifest-out", type=Path, required=True)
+    p_fin.add_argument("--archive-out", type=Path, required=True)
+    p_fin.add_argument("--report", type=Path)
+    p_fin.add_argument("--pack-dir", type=Path)
+    p_fin.add_argument("--sync-cache-dir", type=Path)
+    p_fin.add_argument("--plan-hash")
+    p_fin.add_argument("--ci-run-id")
+    p_fin.add_argument("--github-output", type=Path)
+
+    p_vart = sub.add_parser(
+        "verify-artifact",
+        help="Verify durable run Core manifest/archive SHA-256 and extract verified members",
+    )
+    _add_target_args(p_vart, required=True)
+    p_vart.add_argument("--manifest", type=Path, required=True)
+    p_vart.add_argument("--archive", type=Path, required=True)
+    p_vart.add_argument("--expected-manifest-sha256", required=True)
+    p_vart.add_argument("--expected-plan-hash")
+    p_vart.add_argument("--expected-ci-run-id")
+    p_vart.add_argument("--no-extract", action="store_true")
+
     return parser
 
 
@@ -1051,6 +1499,42 @@ def main(argv: list[str] | None = None) -> int:
                 manifest_out=args.manifest_out,
                 plan_hash=args.plan_hash,
                 ci_run_id=args.ci_run_id,
+            )
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
+        if args.command == "finalize-artifact":
+            result = finalize_core_artifact(
+                root,
+                args.target_os,
+                args.target_arch,
+                manifest_in=args.manifest_in,
+                manifest_out=args.manifest_out,
+                archive_out=args.archive_out,
+                report_path=args.report,
+                pack_dir=args.pack_dir,
+                sync_cache_dir=args.sync_cache_dir,
+                plan_hash=args.plan_hash,
+                ci_run_id=args.ci_run_id,
+            )
+            if args.github_output is not None:
+                with args.github_output.open("a", encoding="utf-8") as handle:
+                    handle.write(f"manifest_sha256={result['manifestSha256']}\n")
+                    handle.write(f"archive_sha256={result['archiveSha256']}\n")
+                    handle.write(f"core_source={result['coreSource']}\n")
+                    handle.write(f"packed_ready={str(result['packedReady']).lower()}\n")
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
+        if args.command == "verify-artifact":
+            result = verify_core_artifact(
+                root,
+                args.target_os,
+                args.target_arch,
+                manifest_path=args.manifest,
+                archive_path=args.archive,
+                expected_manifest_sha256=args.expected_manifest_sha256,
+                expected_plan_hash=args.expected_plan_hash,
+                expected_ci_run_id=args.expected_ci_run_id,
+                extract=not args.no_extract,
             )
             print(json.dumps(result, indent=2, ensure_ascii=False))
             return 0

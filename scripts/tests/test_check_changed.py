@@ -478,10 +478,12 @@ class ChangedChecks(unittest.TestCase):
                 "portable:bundle",
                 "smoke:test:composer",
                 "gui-core-build",
-                "macos:renderer",
+                "portable:renderer",
+                "portable:desktop",
             }
             <= names
         )
+        self.assertNotIn("macos:renderer", names)
         self.assertNotIn("smoke:test:model-selection-core", names)
         self.assertNotIn("core-contracts", names)
         for item in selected:
