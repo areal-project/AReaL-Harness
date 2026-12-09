@@ -1023,7 +1023,7 @@ class CiContracts(unittest.TestCase):
             "plan",
             "host-protocol",
             "host",
-            "linux-build",
+            "linux-rust-build",
             "rust-tests",
             "linux-integration",
             "native-macos",
@@ -1050,9 +1050,25 @@ class CiContracts(unittest.TestCase):
             name = tomllib.loads((ROOT / member / "Cargo.toml").read_text())["package"]["name"]
             if name != "areal-runtime-exec-native":
                 portable_crates.append(name)
-        sharded = [pkg for shard in scope.RUST_TEST_SHARDS for pkg in shard["packages"]]
-        self.assertEqual(len(sharded), len(set(sharded)))
-        self.assertCountEqual(sharded, portable_crates)
+        partitioned_groups: dict[tuple[str, ...], list[str]] = {}
+        unpartitioned_crates: list[str] = []
+        for shard in scope.RUST_TEST_SHARDS:
+            pkgs = tuple(shard["packages"])
+            if "partition" in shard:
+                partitioned_groups.setdefault(pkgs, []).append(shard["partition"])
+            else:
+                unpartitioned_crates.extend(pkgs)
+        self.assertEqual(len(unpartitioned_crates), len(set(unpartitioned_crates)))
+        all_crates = list(unpartitioned_crates)
+        for pkgs, parts in partitioned_groups.items():
+            # 同一分片包集合必须精确覆盖 count:1/N..N/N 且互不重叠。
+            self.assertEqual(
+                sorted(parts),
+                [f"count:{i}/{len(parts)}" for i in range(1, len(parts) + 1)],
+            )
+            all_crates.extend(pkgs)
+        self.assertEqual(len(all_crates), len(set(all_crates)))
+        self.assertCountEqual(all_crates, portable_crates)
 
     def test_browser_and_smoke_shards_partition_every_planned_item_once(self):
         plan, reports = self.gate_fixture(
@@ -2392,30 +2408,38 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("portable-source.sha", gui_text)
         self.assertNotIn("linux-source.sha", gui_text)
 
-        # 2. 薄 macOS Core 生产者不含任何 JS/Node/pnpm/Vite 构建步骤，且仅精确键恢复、仅 main 保存缓存
+        # 2. 薄 macOS Core 生产者不含任何 JS/Node/pnpm/Vite 构建步骤，Core 缓存仅精确键恢复、仅 main 保存
         gui_job = gui_text.split("  gui:\n", 1)[1].split("  core-contract-shards:\n", 1)[0]
         self.assertNotIn("pnpm/action-setup@", gui_job)
         self.assertNotIn("actions/setup-node@", gui_job)
         self.assertNotIn("gui-store-", gui_job)
         self.assertNotIn("vp build", gui_job)
+        self.assertNotIn("Swatinem/rust-cache@", gui_job)
         self.assertIn("core-cache.py key --target-os macOS --target-arch ARM64", gui_job)
         self.assertIn("actions/cache/restore@", gui_job)
-        self.assertNotIn("restore-keys:", gui_job)
+        mac_core_restore = gui_job.split("id: core-cache-restore\n", 1)[1].split(
+            "      - name:", 1
+        )[0]
+        self.assertNotIn("restore-keys:", mac_core_restore)
         self.assertIn("macos-core-build-${{ github.run_id }}", gui_job)
         self.assertIn("macos-core-manifest.json", gui_job)
         self.assertIn("macos_core_manifest_sha256:", gui_job)
         self.assertIn("actions/cache/save@", gui_job)
         self.assertIn("github.ref == 'refs/heads/main'", gui_job)
 
-        # 3. Linux Core 生产者同样精确键恢复、仅 main 保存缓存，并输出 linux_core_manifest_sha256
+        # 3. PR-3 后 gui.yml 的 Linux Core 作业切换为只读恢复（无 actions/cache/save），
+        # 唯一 Linux core-prebuilt-v2 发布权已原子移交 ci.yml 的 linux-rust-build。
         linux_core_build = gui_text.split("  gui-linux-core-build:\n", 1)[1].split(
             "  # 已在 main 分支通过", 1
         )[0]
         self.assertIn("core-cache.py key --target-os Linux --target-arch X64", linux_core_build)
         self.assertIn("actions/cache/restore@", linux_core_build)
-        self.assertNotIn("restore-keys:", linux_core_build)
-        self.assertIn("actions/cache/save@", linux_core_build)
-        self.assertIn("github.ref == 'refs/heads/main'", linux_core_build)
+        linux_core_restore = linux_core_build.split("id: core-cache-restore\n", 1)[1].split(
+            "      - name:", 1
+        )[0]
+        self.assertNotIn("restore-keys:", linux_core_restore)
+        self.assertNotIn("actions/cache/save@", linux_core_build)
+        self.assertNotIn("Swatinem/rust-cache@", linux_core_build)
         self.assertIn("linux_core_manifest_sha256:", linux_core_build)
 
         # 4. 所有下载 linux-gui-browser-inputs 的消费作业必须校验 portable_manifest_sha256
@@ -2473,6 +2497,173 @@ class CiContracts(unittest.TestCase):
             "python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000", gate_block
         )
         self.assertIn("github.ref == 'refs/heads/main'", gate_block)
+
+    def test_pr3_rust_verify_consolidation_sccache_mold_nextest_and_single_publisher(self):
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+        gui_text = (ROOT / ".github/workflows/gui.yml").read_text()
+        release_text = (ROOT / ".github/workflows/release.yml").read_text()
+
+        # 1. Swatinem/rust-cache 已从 ci.yml 与 gui.yml 退役，仅保留于 release.yml
+        self.assertNotIn("Swatinem/rust-cache@", ci_text)
+        self.assertNotIn("Swatinem/rust-cache@", gui_text)
+        self.assertIn("Swatinem/rust-cache@", release_text)
+
+        # 2. 不得在仓库 .cargo/config.toml 写死 mold；mold 仅限 CI Linux 作业配置
+        self.assertFalse((ROOT / ".cargo/config.toml").exists())
+        self.assertFalse((ROOT / ".cargo/config").exists())
+
+        # 3. 切分 ci.yml 作业块核验单发布者、零编译下游与门禁裁剪
+        job_blocks = {}
+        matches = list(re.finditer(r"^  ([a-z0-9-]+):\n", ci_text, re.MULTILINE))
+        for idx, match in enumerate(matches):
+            start = match.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(ci_text)
+            job_blocks[match.group(1)] = ci_text[start:end]
+
+        producer = job_blocks["linux-rust-build"]
+        self.assertIn("python3 scripts/ci-rust-tools.py verify-linux-mold", producer)
+        self.assertIn("SCCACHE_DIR=$RUNNER_TEMP/sccache", producer)
+        self.assertIn("SCCACHE_CACHE_SIZE=1200M", producer)
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang", producer)
+        self.assertIn(
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", producer
+        )
+        self.assertIn("AREAL_SCHEMA_BIN_DIR=", producer)
+        self.assertIn("schema,schema-rejection,rust-doc-tests", producer)
+        self.assertIn(
+            "cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native",
+            producer,
+        )
+        self.assertIn("verify-nextest-partitions", producer)
+        self.assertIn("stage-native-tests", producer)
+        self.assertIn("name: linux-nextest-archive-${{ github.run_id }}", producer)
+        self.assertIn("compression-level: 0", producer)
+        self.assertIn("actions/cache/save@", producer)
+        self.assertIn("sccache --show-stats", producer)
+        # 精确键恢复 core-prebuilt-v2 禁止 restore-keys
+        core_restore = producer.split("id: core-cache-restore\n", 1)[1].split("      - name:", 1)[0]
+        self.assertNotIn("restore-keys:", core_restore)
+
+        # 下游零编译消费者
+        rust_tests = job_blocks["rust-tests"]
+        self.assertIn("name: linux-nextest-archive-${{ github.run_id }}", rust_tests)
+        self.assertIn("core-cache.py verify-artifact", rust_tests)
+        self.assertIn("sha256sum -c -", rust_tests)
+        self.assertNotIn("sccache", rust_tests)
+
+        integration = job_blocks["linux-integration"]
+        self.assertIn("name: linux-native-tests-${{ github.run_id }}", integration)
+        self.assertIn("verify-native-tests", integration)
+        self.assertIn("AREAL_WORKGROUP_TEST_BIN:", integration)
+        self.assertIn("AREAL_PREBUILT_NATIVE_TESTS_DIR:", integration)
+        self.assertNotIn("sccache", integration)
+
+        container = job_blocks["container"]
+        self.assertIn("name: linux-native-tests-${{ github.run_id }}", container)
+        self.assertIn("--prebuilt-tests-dir target/ci/native-tests", container)
+        self.assertIn("--manifest target/ci/native-tests/container-manifest.json", container)
+        self.assertNotIn("sccache", container)
+
+        # macOS native 保持原生 Apple 链接器与严格 codesign 校验
+        native_macos = job_blocks["native-macos"]
+        self.assertIn("SCCACHE_CACHE_SIZE=800M", native_macos)
+        self.assertNotIn("fuse-ld=mold", native_macos)
+        self.assertIn("/usr/bin/codesign --verify --strict", native_macos)
+        self.assertIn("sccache --show-stats", native_macos)
+
+        # Verify gate 在 refs/heads/main 裁剪受管前缀缓存
+        linux_gate = job_blocks["linux"]
+        self.assertIn(
+            "python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000", linux_gate
+        )
+        self.assertIn("github.ref == 'refs/heads/main'", linux_gate)
+
+        # 4. 计划中 schema/schema-rejection/rust-doc-tests 位于 verify-build，rust-tests 为 6 片 nextest
+        plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))
+        by_id = {item["id"]: item for item in plan["items"]}
+        self.assertEqual(by_id["schema"]["group"], "verify-build")
+        self.assertEqual(by_id["schema-rejection"]["group"], "verify-build")
+        self.assertEqual(by_id["rust-doc-tests"]["group"], "verify-build")
+        self.assertEqual(
+            by_id["verify-core-build"]["command"][:3],
+            ["python3", "scripts/core-cache.py", "restore-or-build"],
+        )
+        self.assertEqual(by_id["rust-tests:engine-1"]["command"][:3], ["cargo", "nextest", "run"])
+        self.assertIn("--partition", by_id["rust-tests:engine-1"]["command"])
+        self.assertIn("count:1/4", by_id["rust-tests:engine-1"]["command"])
+
+    def test_preflight_prebuilt_native_tests_override_and_fail_closed(self):
+        plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))
+        selected = [
+            item
+            for item in plan["items"]
+            if item["id"] in {"native-replay", "legacy-native-access"}
+        ]
+        dep_report = {
+            "status": "passed",
+            "identity": preflight.verification_evidence.current_identity(plan),
+            "results": [{"id": "verify-core-build", "status": "passed", "exitCode": 0}],
+        }
+        with tempfile.TemporaryDirectory(prefix="areal-prebuilt-native-") as tmp_str:
+            tmp = Path(tmp_str)
+            native_dir = tmp / "native"
+            native_dir.mkdir()
+            for name in ("provider_replay", "side_workspace_read"):
+                p = native_dir / name
+                p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                p.chmod(0o755)
+
+            seen_cmds: list[list[str]] = []
+
+            def fake_runner(cmd, **kwargs):
+                seen_cmds.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with patch.dict(
+                os.environ, {"AREAL_PREBUILT_NATIVE_TESTS_DIR": str(native_dir)}, clear=False
+            ):
+                report = preflight.run_plan(
+                    plan,
+                    ROOT,
+                    selected,
+                    tmp / "out-ok",
+                    runner=fake_runner,
+                    capability_probe=lambda *a, **k: {"native-runtime", "python3"},
+                    input_probe=lambda: plan["source"]["inputHash"],
+                    dependencies=[dep_report],
+                    platform="linux",
+                )
+            self.assertEqual(report["status"], "passed")
+            self.assertEqual(
+                seen_cmds,
+                [
+                    [str((native_dir / "provider_replay").resolve())],
+                    [str((native_dir / "side_workspace_read").resolve()), "--ignored"],
+                ],
+            )
+
+            # 缺失预编译二进制时必须 fail-closed
+            (native_dir / "side_workspace_read").unlink()
+            with patch.dict(
+                os.environ, {"AREAL_PREBUILT_NATIVE_TESTS_DIR": str(native_dir)}, clear=False
+            ):
+                report_bad = preflight.run_plan(
+                    plan,
+                    ROOT,
+                    selected,
+                    tmp / "out-bad",
+                    runner=fake_runner,
+                    capability_probe=lambda *a, **k: {"native-runtime", "python3"},
+                    input_probe=lambda: plan["source"]["inputHash"],
+                    dependencies=[dep_report],
+                    platform="linux",
+                )
+            self.assertEqual(report_bad["status"], "failed")
+            failed = {r["id"]: r for r in report_bad["results"]}
+            self.assertEqual(failed["legacy-native-access"]["status"], "failed")
+            self.assertIn(
+                "prebuilt native test binary missing", failed["legacy-native-access"]["reason"]
+            )
 
 
 class PreflightExecution(unittest.TestCase):
@@ -2607,6 +2798,46 @@ class PreflightExecution(unittest.TestCase):
                 {"id": "gui-portable", "group": "gui-portable", "requires": []}, self.root
             )
         self.assertNotIn("AREAL_CORE_BIN", env)
+
+    def test_workgroup_smoke_supports_optional_prebuilt_binary(self):
+        prebuilt = self.bin / "workgroup-prebuilt"
+        prebuilt.symlink_to(self.bin / "tool")
+        result = self.make(
+            "workgroup-smoke",
+            AREAL_PREBUILT_CORE="1",
+            AREAL_WORKGROUP_TEST_BIN=str(prebuilt),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(row["tool"] == "workgroup-prebuilt" for row in calls))
+        self.assertEqual(
+            [row["args"] for row in calls],
+            [
+                [
+                    "real_core_workers_use_private_runtimes_and_final_combination_is_verified",
+                    "--ignored",
+                    "--exact",
+                ],
+                [
+                    "real_verification_inherits_the_configured_runtime_command_deadline",
+                    "--ignored",
+                    "--exact",
+                ],
+                [
+                    "real_runtime_checkpoint_settles_writers_and_requires_independent_checks",
+                    "--ignored",
+                    "--exact",
+                ],
+            ],
+        )
+        # 默认未设 AREAL_WORKGROUP_TEST_BIN 时仍保持本地 cargo test 行为。
+        self.log.unlink()
+        result_default = self.make("workgroup-smoke", AREAL_PREBUILT_CORE="1")
+        self.assertEqual(result_default.returncode, 0, result_default.stderr)
+        default_calls = self.calls()
+        self.assertEqual(len(default_calls), 3)
+        self.assertTrue(all(row["tool"] == "cargo" for row in default_calls))
 
 
 if __name__ == "__main__":

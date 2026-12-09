@@ -145,7 +145,10 @@ class ChangedChecks(unittest.TestCase):
                 self.assertTrue(
                     {
                         "rust-lint",
-                        "rust-tests:engine",
+                        "rust-tests:engine-1",
+                        "rust-tests:engine-2",
+                        "rust-tests:engine-3",
+                        "rust-tests:engine-4",
                         "rust-tests:host",
                         "rust-tests:runtime",
                         "portable:bundle",
@@ -516,7 +519,8 @@ class ChangedChecks(unittest.TestCase):
             self.assertEqual(checks.main(["--base", self.base, "--phase", "push", "--plan"]), 0)
         printed = json.loads(output.getvalue())
         self.assertIn("rust-lint", printed["selected"])
-        self.assertIn("rust-tests:engine", printed["pendingFull"])
+        self.assertIn("rust-tests:engine-1", printed["pendingFull"])
+        self.assertIn("rust-tests:engine-4", printed["pendingFull"])
         self.assertNotIn("rust-types", printed["selected"])
         self.assertNotIn("rust-types", printed["pendingFull"])
         self.assertEqual(printed["failureChecks"], {"smoke:test:composer": ["failed"]})

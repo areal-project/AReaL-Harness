@@ -135,25 +135,60 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - if: matrix.setup != 'setup-node'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}
           restore-keys: |
             uv-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore pinned CI Rust tools
+        if: matrix.rust_cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/ci-rust-tools
+          key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
+      - name: Configure sccache and Linux mold for lint
+        id: rust-env
+        if: matrix.rust_cache
+        run: |
+          python3 scripts/ci-rust-tools.py install --tools sccache mold --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
+          day="$(date -u +%Y-%m-%d)"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/sccache"
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
+          } >> "$GITHUB_ENV"
+      - name: Restore sccache (read-only)
+        if: matrix.rust_cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+          restore-keys: |
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Prepare toolchain
         run: |
-          rustup show
-          cmake --version
-          python3 -m pip install uv==0.12.2
-      - if: matrix.rust_cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: host-debug-${{ runner.os }}
+          if [ "${{ matrix.rust_cache }}" = true ]; then
+            rustup show
+            clang --version
+            cmake --version
+          fi
+          if [ "${{ matrix.setup }}" != "setup-node" ]; then
+            python3 -m pip install uv==0.12.2
+          fi
       - name: Install locked dependencies
         run: |
           if [ "${{ matrix.rust_cache }}" = true ]; then
             make "${{ matrix.setup }}"
+          elif [ "${{ matrix.setup }}" = "setup-node" ]; then
+            # 纯 SDK 与 Python 脚本单测不依赖 Rust 缓存、uv 或 cargo fetch。
+            make setup-node
           else
             # 轻量文档门禁只需格式工具，既不下载 Cargo 依赖也不安装 SDK。
             npm ci --ignore-scripts
@@ -174,6 +209,9 @@ jobs:
           args=()
           if [ -n "$HOST_ITEMS" ]; then args+=(--item "$HOST_ITEMS"); fi
           python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups "${{ matrix.target }}" "${args[@]}" --output "target/ci/checks/host-${{ matrix.log }}" 2>&1 | tee "target/ci/${{ matrix.log }}.log"
+      - name: Show sccache statistics
+        if: ${{ always() && matrix.rust_cache }}
+        run: sccache --show-stats
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
@@ -189,14 +227,22 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  linux-build:
-    name: Linux Core build and smoke
+  # 唯一 Linux Rust 生产者与缓存发布者：合并 Core 构建/恢复、预编译 Schema 校验、doc-test、
+  # cargo-nextest 归档打包与原生/容器测试二进制预编译，供全部下游分片零编译消费。
+  linux-rust-build:
+    name: Linux Rust build and test archives
     needs: plan
     if: ${{ github.event_name != 'schedule' && needs.plan.outputs.verify_build == 'true' }}
     outputs:
-      build_ready: ${{ steps.core-artifact.outputs.artifact-id != '' }}
+      build_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
+      nextest_ready: ${{ steps.nextest-artifact.outputs.artifact-id != '' && steps.nextest-archive.outputs.archive_sha256 != '' }}
+      native_tests_ready: ${{ steps.native-tests-artifact.outputs.artifact-id != '' && steps.stage-native-tests.outputs.manifest_sha256 != '' }}
+      linux_core_manifest_sha256: ${{ steps.finalize-linux-core.outputs.manifest_sha256 }}
+      nextest_archive_sha256: ${{ steps.nextest-archive.outputs.archive_sha256 }}
+      native_tests_manifest_sha256: ${{ steps.stage-native-tests.outputs.manifest_sha256 }}
+      cache_saved: ${{ steps.core-cache-save.outcome == 'success' || steps.sccache-save.outcome == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -209,59 +255,213 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Restore or cache pinned CI Rust tools
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          shared-key: host-debug-${{ runner.os }}
+          path: ${{ runner.temp }}/ci-rust-tools
+          key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
+      - name: Install CI Rust tools and configure sccache + mold
+        id: rust-env
+        run: |
+          python3 scripts/ci-rust-tools.py install --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
+          day="$(date -u +%Y-%m-%d)"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/sccache"
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
+          } >> "$GITHUB_ENV"
+          rustup show
+          clang --version
+          cmake --version
+      - name: Verify effective clang + mold linking
+        run: python3 scripts/ci-rust-tools.py verify-linux-mold
+      - name: Restore sccache
+        id: sccache-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+          restore-keys: |
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Compute canonical Linux Core v2 cache key
+        id: core-key
+        run: python3 scripts/core-cache.py key --target-os Linux --target-arch X64 --github-output "$GITHUB_OUTPUT"
+      - name: Restore prebuilt Linux Core v2 cache (exact key only)
+        id: core-cache-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/ci/core-prebuilt
+          key: ${{ steps.core-key.outputs.cache_key }}
       - name: Install locked Node dependencies
         run: |
-          rustup show
           npm ci --ignore-scripts
           mkdir -p target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ci-plan-${{ github.run_id }}
           path: target/ci
-      - name: Build Linux Core and run fast smoke
+      - name: Restore or build Linux Core (v2 mold recipe)
         id: build
         env:
           NO_PROXY: 127.0.0.1,localhost
-        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-build --output target/ci/checks/linux-build 2>&1 | tee target/ci/linux-build.log
-      - name: Archive Linux Core build outputs for downstream shards
+        run: |
+          t0=$(date +%s)
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-build --item verify-core-build --output target/ci/checks/linux-rust-build/core 2>&1 | tee target/ci/linux-rust-build-core.log
+          echo "canary: verify-core-build elapsed=$(( $(date +%s) - t0 ))s"
+      - name: Finalize Linux Core build outputs and manifest
+        id: finalize-linux-core
         if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
         run: |
-          git rev-parse HEAD > target/ci/linux-source.sha
-          tar -czf target/ci/linux-core-build.tar.gz \
-            target/ci/linux-source.sha \
-            target/debug/verification-build.json \
-            target/debug/areal \
-            target/debug/areal-runtime \
-            target/debug/areal-runtime-fs \
-            target/debug/areal-runtime-reaper \
-            target/ci/checks/linux-build/report.json
+          python3 scripts/core-cache.py finalize-artifact \
+            --target-os Linux \
+            --target-arch X64 \
+            --manifest-in target/ci/linux-core-manifest.json \
+            --manifest-out target/ci/linux-core-manifest.json \
+            --archive-out target/ci/linux-core-build.tar.gz \
+            --report target/ci/checks/linux-rust-build/core/report.json \
+            --pack-dir target/ci/core-prebuilt-pack \
+            --sync-cache-dir target/ci/core-prebuilt \
+            --plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --ci-run-id "${{ github.run_id }}" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Build prebuilt schema examples and execute schema + doc-test checks
+        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
+        env:
+          NO_PROXY: 127.0.0.1,localhost
+        run: |
+          t0=$(date +%s)
+          cargo build --locked -p areal-engine --example desktop-schema -p areal-protocol --example service-schema
+          t1=$(date +%s)
+          echo "canary: schema-examples-build elapsed=$(( t1 - t0 ))s"
+          AREAL_SCHEMA_BIN_DIR="$PWD/target/debug/examples" python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-build --item schema,schema-rejection,rust-doc-tests --dependencies target/ci/checks/linux-rust-build/core/report.json --output target/ci/checks/linux-rust-build/checks 2>&1 | tee target/ci/linux-rust-build-checks.log
+          echo "canary: schema-and-doctests elapsed=$(( $(date +%s) - t1 ))s"
+      - name: Build cargo-nextest archive and verify exact partition parity
+        id: nextest-archive
+        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
+        run: |
+          t0=$(date +%s)
+          cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native --archive-file target/ci/rust-tests.tar.zst
+          t1=$(date +%s)
+          mkdir -p target/ci/nextest-parity
+          cargo nextest list --archive-file target/ci/rust-tests.tar.zst --workspace-remap . --message-format json -E 'package(areal-engine)' > target/ci/nextest-parity/engine-all.json
+          for k in 1 2 3 4; do
+            cargo nextest list --archive-file target/ci/rust-tests.tar.zst --workspace-remap . --message-format json -E 'package(areal-engine)' --partition "count:${k}/4" > "target/ci/nextest-parity/engine-${k}.json"
+          done
+          echo "== Verify engine 4-way disjoint union parity =="
+          python3 scripts/ci-rust-tools.py verify-nextest-partitions \
+            --unpartitioned target/ci/nextest-parity/engine-all.json \
+            --partitions \
+              target/ci/nextest-parity/engine-1.json \
+              target/ci/nextest-parity/engine-2.json \
+              target/ci/nextest-parity/engine-3.json \
+              target/ci/nextest-parity/engine-4.json
+          cargo nextest list --archive-file target/ci/rust-tests.tar.zst --workspace-remap . --message-format json > target/ci/nextest-parity/workspace-all.json
+          cargo nextest list --archive-file target/ci/rust-tests.tar.zst --workspace-remap . --message-format json -E 'package(areal-host) | package(areal-app-server) | package(areal-server) | package(areal-cli) | package(areal-tui)' > target/ci/nextest-parity/host.json
+          cargo nextest list --archive-file target/ci/rust-tests.tar.zst --workspace-remap . --message-format json -E 'package(areal-config) | package(areal-protocol) | package(areal-client-core) | package(areal-plugins) | package(areal-mcp) | package(areal-trajectory) | package(areal-service-host) | package(areal-local-service) | package(areal-runtime-protocol) | package(areal-runtime-host-tools) | package(areal-runtime-client) | package(areal-runtime-supervisor) | package(areal-runtime) | package(areal-runtime-fs)' > target/ci/nextest-parity/runtime.json
+          echo "== Verify full 6-shard workspace disjoint union parity =="
+          python3 scripts/ci-rust-tools.py verify-nextest-partitions \
+            --unpartitioned target/ci/nextest-parity/workspace-all.json \
+            --partitions \
+              target/ci/nextest-parity/engine-1.json \
+              target/ci/nextest-parity/engine-2.json \
+              target/ci/nextest-parity/engine-3.json \
+              target/ci/nextest-parity/engine-4.json \
+              target/ci/nextest-parity/host.json \
+              target/ci/nextest-parity/runtime.json
+          compressed_bytes="$(stat -c%s target/ci/rust-tests.tar.zst)"
+          raw_bytes="$(zstd -dc target/ci/rust-tests.tar.zst | wc -c)"
+          member_count="$(tar --zstd -tf target/ci/rust-tests.tar.zst | wc -l)"
+          archive_sha="$(sha256sum target/ci/rust-tests.tar.zst | awk '{print $1}')"
+          echo "archive_sha256=$archive_sha" >> "$GITHUB_OUTPUT"
+          echo "compressed_bytes=$compressed_bytes" >> "$GITHUB_OUTPUT"
+          echo "raw_bytes=$raw_bytes" >> "$GITHUB_OUTPUT"
+          echo "canary: nextest-archive pack_elapsed=$(( t1 - t0 ))s total_elapsed=$(( $(date +%s) - t0 ))s compressed_bytes=$compressed_bytes raw_bytes=$raw_bytes members=$member_count"
+          du -sh target target/ci || true
+          df -h . || true
+      - name: Build and stage native integration and container test binaries
+        id: stage-native-tests
+        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
+        run: |
+          t0=$(date +%s)
+          python3 scripts/ci-rust-tools.py stage-native-tests \
+            --out-dir target/ci/native-tests \
+            --archive-out target/ci/linux-native-tests.tar.gz \
+            --manifest-out target/ci/native-tests-manifest.json \
+            --plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --ci-run-id "${{ github.run_id }}" \
+            --github-output "$GITHUB_OUTPUT"
+          echo "canary: stage-native-tests elapsed=$(( $(date +%s) - t0 ))s"
+          df -h . || true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: core-artifact
-        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
+        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
         with:
           name: linux-core-build-${{ github.run_id }}
-          path: target/ci/linux-core-build.tar.gz
+          path: |
+            target/ci/linux-core-build.tar.gz
+            target/ci/linux-core-manifest.json
           compression-level: 0
           if-no-files-found: error
           overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: nextest-artifact
+        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' && steps.nextest-archive.outputs.archive_sha256 != '' }}
+        with:
+          name: linux-nextest-archive-${{ github.run_id }}
+          path: target/ci/rust-tests.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: native-tests-artifact
+        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' && steps.stage-native-tests.outputs.manifest_sha256 != '' }}
+        with:
+          name: linux-native-tests-${{ github.run_id }}
+          path: |
+            target/ci/linux-native-tests.tar.gz
+            target/ci/native-tests-manifest.json
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Save prebuilt Linux Core v2 cache on main
+        id: core-cache-save
+        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/ci/core-prebuilt
+          key: ${{ steps.core-key.outputs.cache_key }}
+      - name: Save Linux sccache on main
+        id: sccache-save
+        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.sccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+      - name: Show sccache statistics
+        if: always()
+        run: sccache --show-stats
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-build
-          path: target/ci/checks/linux-build/
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-rust-build
+          path: target/ci/checks/linux-rust-build/
           if-no-files-found: warn
           retention-days: 7
 
   rust-tests:
     name: Linux Rust tests (${{ matrix.shard }})
-    needs: [plan, linux-build]
-    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_tests == 'true' && needs.linux-build.outputs.build_ready == 'true' }}
+    needs: [plan, linux-rust-build]
+    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_tests == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-rust-build.outputs.nextest_ready == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.rust_test_matrix) }}
@@ -273,10 +473,13 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      - name: Restore pinned cargo-nextest tool
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
-          shared-key: host-debug-${{ runner.os }}
-          save-if: false
+          path: ${{ runner.temp }}/ci-rust-tools
+          key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
+      - name: Install verified cargo-nextest on PATH
+        run: python3 scripts/ci-rust-tools.py install --tools cargo-nextest --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ci-plan-${{ github.run_id }}
@@ -285,18 +488,32 @@ jobs:
         with:
           name: linux-core-build-${{ github.run_id }}
           path: target/ci
-      - name: Restore matching Linux Core binaries
+      - name: Download prebuilt nextest archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-nextest-archive-${{ github.run_id }}
+          path: target/ci
+      - name: Verify Linux Core manifest and nextest archive SHA-256
         run: |
-          tar -xzf target/ci/linux-core-build.tar.gz
-          test "$(cat target/ci/linux-source.sha)" = "$(git rev-parse HEAD)"
-          test -x target/debug/areal
-          test -x target/debug/areal-runtime
-          test -x target/debug/areal-runtime-fs
-          test -x target/debug/areal-runtime-reaper
-      - name: Run Rust test shard ${{ matrix.shard }}
+          t0=$(date +%s)
+          python3 scripts/core-cache.py verify-artifact \
+            --target-os Linux \
+            --target-arch X64 \
+            --archive target/ci/linux-core-build.tar.gz \
+            --manifest target/ci/linux-core-manifest.json \
+            --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" \
+            --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --expected-ci-run-id "${{ github.run_id }}"
+          echo "${{ needs.linux-rust-build.outputs.nextest_archive_sha256 }}  target/ci/rust-tests.tar.zst" | sha256sum -c -
+          echo "canary: shard-verify elapsed=$(( $(date +%s) - t0 ))s"
+      - name: Run zero-compile Rust test shard ${{ matrix.shard }}
         env:
           NO_PROXY: 127.0.0.1,localhost
-        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-tests --item "${{ matrix.item }}" --dependencies target/ci/checks/linux-build/report.json --output "target/ci/checks/rust-tests-${{ matrix.shard }}" 2>&1 | tee "target/ci/rust-tests-${{ matrix.shard }}.log"
+        run: |
+          t0=$(date +%s)
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-tests --item "${{ matrix.item }}" --dependencies target/ci/checks/linux-rust-build/core/report.json --output "target/ci/checks/rust-tests-${{ matrix.shard }}" 2>&1 | tee "target/ci/rust-tests-${{ matrix.shard }}.log"
+          echo "canary: shard-run shard=${{ matrix.shard }} elapsed=$(( $(date +%s) - t0 ))s"
+          df -h . || true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -307,8 +524,8 @@ jobs:
 
   linux-integration:
     name: Linux Harness integration (${{ matrix.shard }})
-    needs: [plan, linux-build]
-    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_integration == 'true' && needs.linux-build.outputs.build_ready == 'true' }}
+    needs: [plan, linux-rust-build]
+    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_integration == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-rust-build.outputs.native_tests_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -328,10 +545,6 @@ jobs:
             runtime/sdk-typescript/package-lock.json
             core/sdk-typescript/package-lock.json
       # 保持系统 /usr/bin/python3 在 PATH 首位，避免 Bubblewrap 只挂载 /usr 时无法 exec /opt/hostedtoolcache Python。
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          shared-key: host-debug-${{ runner.os }}
-          save-if: false
       - name: Restore cached bubblewrap packages
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
@@ -349,24 +562,39 @@ jobs:
         with:
           name: linux-core-build-${{ github.run_id }}
           path: target/ci
-      - name: Restore matching Linux Core binaries
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-native-tests-${{ github.run_id }}
+          path: target/ci
+      - name: Restore verified Linux Core and prebuilt native test binaries
         run: |
-          tar -xzf target/ci/linux-core-build.tar.gz
-          test "$(cat target/ci/linux-source.sha)" = "$(git rev-parse HEAD)"
-          test -r target/debug/verification-build.json
-          test -x target/debug/areal
-          test -x target/debug/areal-runtime
-          test -x target/debug/areal-runtime-fs
-          test -x target/debug/areal-runtime-reaper
-          # 集成测试（如 side_workspace_read）把 Runtime 嵌入 target/debug/deps 宿主，Linux reaper 必须位于宿主同目录。
+          python3 scripts/core-cache.py verify-artifact \
+            --target-os Linux \
+            --target-arch X64 \
+            --archive target/ci/linux-core-build.tar.gz \
+            --manifest target/ci/linux-core-manifest.json \
+            --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" \
+            --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-rust-tools.py verify-native-tests \
+            --archive target/ci/linux-native-tests.tar.gz \
+            --manifest target/ci/native-tests-manifest.json \
+            --dest target/ci/native-tests \
+            --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.native_tests_manifest_sha256 }}" \
+            --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --expected-ci-run-id "${{ github.run_id }}" \
+            --reaper-src target/debug/areal-runtime-reaper
+          # 兼容直接从 target/debug/deps 查找 reaper 的路径。
           mkdir -p target/debug/deps
           install -m 755 target/debug/areal-runtime-reaper target/debug/deps/areal-runtime-reaper
-      - name: Run Linux Harness integration shard ${{ matrix.shard }}
+      - name: Run zero-compile Linux Harness integration shard ${{ matrix.shard }}
         env:
           NO_PROXY: 127.0.0.1,localhost
           AREAL_PREBUILT_CORE: '1'
+          AREAL_WORKGROUP_TEST_BIN: ${{ github.workspace }}/target/ci/native-tests/workgroup
+          AREAL_PREBUILT_NATIVE_TESTS_DIR: ${{ github.workspace }}/target/ci/native-tests
           INTEGRATION_ITEMS: ${{ matrix.items }}
-        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-integration --item "$INTEGRATION_ITEMS" --dependencies target/ci/checks/linux-build/report.json --output "target/ci/checks/linux-integration-${{ matrix.shard }}" 2>&1 | tee "target/ci/linux-integration-${{ matrix.shard }}.log"
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-integration --item "$INTEGRATION_ITEMS" --dependencies target/ci/checks/linux-rust-build/core/report.json --output "target/ci/checks/linux-integration-${{ matrix.shard }}" 2>&1 | tee "target/ci/linux-integration-${{ matrix.shard }}.log"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: failure()
         with:
@@ -386,6 +614,8 @@ jobs:
     name: macOS native Harness
     needs: plan
     if: ${{ github.event_name != 'schedule' && needs.plan.outputs.native == 'true' }}
+    outputs:
+      cache_saved: ${{ steps.sccache-save.outcome == 'success' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -400,14 +630,37 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
+      - name: Restore or cache pinned CI Rust tools
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/ci-rust-tools
+          key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
+      - name: Install sccache and preserve native Apple linker
+        id: rust-env
+        run: |
+          python3 scripts/ci-rust-tools.py install --tools sccache --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
+          day="$(date -u +%Y-%m-%d)"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/sccache"
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+            echo "SCCACHE_CACHE_SIZE=800M"
+          } >> "$GITHUB_ENV"
+      - name: Restore macOS sccache
+        id: sccache-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+          restore-keys: |
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Prepare toolchain
         run: |
           rustup show
           if ! command -v cmake; then brew install cmake; fi
           cmake --version
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: host-debug-${{ runner.os }}
       - name: Identify private Bash cache
         id: runtime-shell
         run: |
@@ -435,6 +688,23 @@ jobs:
           AREAL_UNIFIED_EVIDENCE_DIR: target/ci/unified
           AREAL_TEST_EVIDENCE: target/ci/local-service.json
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups native --output target/ci/checks/host-macOS 2>&1 | tee target/ci/verify-native.log
+      - name: Verify strict macOS codesign signatures (timed separately)
+        run: |
+          t0=$(date +%s)
+          for bin in target/debug/areal target/debug/areal-runtime target/debug/areal-runtime-fs target/debug/areal-runtime-reaper target/debug/shells/bash target/debug/shells/sh; do
+            /usr/bin/codesign --verify --strict "$bin"
+          done
+          echo "canary: macos-codesign-verify elapsed=$(( $(date +%s) - t0 ))s"
+      - name: Save macOS sccache on main
+        id: sccache-save
+        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.sccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+      - name: Show macOS sccache statistics
+        if: always()
+        run: sccache --show-stats
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
@@ -452,8 +722,8 @@ jobs:
 
   container:
     name: Linux container Runtime
-    needs: [plan, linux-build]
-    if: ${{ always() && !cancelled() && needs.plan.outputs.container == 'true' && (needs.plan.outputs.container_full == 'true' || needs.linux-build.outputs.build_ready == 'true') }}
+    needs: [plan, linux-rust-build]
+    if: ${{ always() && !cancelled() && needs.plan.outputs.container == 'true' && (needs.plan.outputs.container_full == 'true' || (needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-rust-build.outputs.native_tests_ready == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -487,24 +757,40 @@ jobs:
                 --ro-bind / / --proc /proc --dev /dev -- /bin/true
             '
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # 普通 PR 复用宿主同 glibc 构建与 rust-cache，避免容器内 16 分钟重复编译 Rust；
+      # 普通 PR 零编译复用 linux-rust-build 产出的同 glibc Core 与原生测试二进制；
       # Dockerfile / runtime/exec-native 变更或 main / 手动运行仍执行完整 Alpine 构建。
-      - if: needs.plan.outputs.container_full != 'true'
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: host-debug-${{ runner.os }}
-          save-if: false
       - if: needs.plan.outputs.container_full != 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-core-build-${{ github.run_id }}
           path: target/ci
-      - name: Stage host binaries and native test executables for fast container verification
+      - if: needs.plan.outputs.container_full != 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-native-tests-${{ github.run_id }}
+          path: target/ci
+      - name: Stage verified host binaries and prebuilt native test executables for fast container verification
         if: needs.plan.outputs.container_full != 'true'
         run: |
-          tar -xzf target/ci/linux-core-build.tar.gz
-          test "$(cat target/ci/linux-source.sha)" = "$(git rev-parse HEAD)"
-          python3 scripts/prepare-fast-container.py --bin-dir target/debug
+          python3 scripts/core-cache.py verify-artifact \
+            --target-os Linux \
+            --target-arch X64 \
+            --archive target/ci/linux-core-build.tar.gz \
+            --manifest target/ci/linux-core-manifest.json \
+            --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" \
+            --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-rust-tools.py verify-native-tests \
+            --archive target/ci/linux-native-tests.tar.gz \
+            --manifest target/ci/native-tests-manifest.json \
+            --dest target/ci/native-tests \
+            --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.native_tests_manifest_sha256 }}" \
+            --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/prepare-fast-container.py \
+            --bin-dir target/debug \
+            --prebuilt-tests-dir target/ci/native-tests \
+            --manifest target/ci/native-tests/container-manifest.json
       - name: Assemble fast PR container runtime profile
         if: needs.plan.outputs.container_full != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -597,8 +883,11 @@ jobs:
   # 保留原检查名；矩阵和容器必须全部成功，不能把跳过或取消视为通过。
   linux:
     name: Linux checks and container Runtime
-    needs: [plan, host-protocol, host, linux-build, rust-tests, linux-integration, native-macos, container, dependencies]
+    needs: [plan, host-protocol, host, linux-rust-build, rust-tests, linux-integration, native-macos, container, dependencies]
     if: always() && github.event_name != 'schedule'
+    permissions:
+      contents: read
+      actions: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -606,6 +895,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: ci-checks-${{ github.run_id }}-*
@@ -614,6 +906,11 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci-gate.py --workflow verify --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}"
+      - name: Prune stale main-branch Actions caches after saves
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000
 
   dependencies:
     name: Dependency advisories

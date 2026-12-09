@@ -34,7 +34,7 @@ BOT_GATEWAY_ENV = "AREAL_DEFAULT_BOT_GATEWAY_URL"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # 按 (target_os, target_arch) 声明唯一规范构建配方，避免由宿主环境隐式决定缓存键。
-# PR-3 引入 Linux mold 时，仅需将 ("Linux", "X64") 原子升级到 cacheGeneration="v2" 并写入 linker/targetRustflags。
+# Linux X64 已在 PR-3 原子升级到 cacheGeneration="v2" 并绑定 clang + mold 链接配方，与 PR-2 的 v1 非 mold 产物隔离。
 TARGET_PROFILES: dict[tuple[str, str], dict[str, Any]] = {
     ("Linux", "X64"): {
         "targetOs": "Linux",
@@ -45,13 +45,13 @@ TARGET_PROFILES: dict[tuple[str, str], dict[str, Any]] = {
         "CARGO_INCREMENTAL": "0",
         "RUSTFLAGS": "",
         "CARGO_ENCODED_RUSTFLAGS": "",
-        "targetRustflags": "",
+        "targetRustflags": "-C link-arg=-fuse-ld=mold",
         "targetRustflagsEnv": "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
-        "linker": "",
+        "linker": "clang",
         "targetLinkerEnv": "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER",
         "features": (),
         "deploymentTarget": "",
-        "cacheGeneration": "v1",
+        "cacheGeneration": "v2",
         "botGatewayUrlPolicy": "unset",
     },
     ("macOS", "ARM64"): {

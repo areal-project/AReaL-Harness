@@ -114,7 +114,7 @@ JOB_GROUPS = {
         "plan": None,
         "host-protocol": {"host-protocol"},
         "host": {"early", "verify"},
-        "linux-build": {"verify-build"},
+        "linux-rust-build": {"verify-build"},
         "rust-tests": {"verify-tests"},
         "linux-integration": {"verify-integration"},
         "native-macos": {"native"},
@@ -144,12 +144,32 @@ CI_PLATFORMS = {
     for group in set().union(*WORKFLOW_GROUPS.values())
 }
 
-# 按实测时长把 Linux workspace 行为测试拆成 3 片并行执行（覆盖除 areal-runtime-exec-native 外的全部成员）。
+# 按实测时长把 Linux workspace 行为测试通过 nextest archive 拆成 6 片零编译并行执行
+# （areal-engine 按 count:1/4..4/4 均分，覆盖除 areal-runtime-exec-native 外的全部 20 个可移植 crate）。
 RUST_TEST_SHARDS = [
     {
-        "shard": "engine",
-        "id": "rust-tests:engine",
+        "shard": "engine-1",
+        "id": "rust-tests:engine-1",
         "packages": ["areal-engine"],
+        "partition": "count:1/4",
+    },
+    {
+        "shard": "engine-2",
+        "id": "rust-tests:engine-2",
+        "packages": ["areal-engine"],
+        "partition": "count:2/4",
+    },
+    {
+        "shard": "engine-3",
+        "id": "rust-tests:engine-3",
+        "packages": ["areal-engine"],
+        "partition": "count:3/4",
+    },
+    {
+        "shard": "engine-4",
+        "id": "rust-tests:engine-4",
+        "packages": ["areal-engine"],
+        "partition": "count:4/4",
     },
     {
         "shard": "host",
@@ -866,11 +886,13 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
             requires_comparison_base=True,
         )
     if affected["verify"]:
-        add("schema", ["make", "desktop-schema-check"], "verify", phase="commit")
+        # CI 中由 linux-rust-build 复用预编译 desktop-schema / service-schema 二进制执行（AREAL_SCHEMA_BIN_DIR），
+        # 本地 push 检查仍通过默认 make desktop-schema-check 编译校验。
+        add("schema", ["make", "desktop-schema-check"], "verify-build", phase="commit")
         add(
             "schema-rejection",
             ["python3", "scripts/desktop-schemas.py", "--counterexample"],
-            "verify",
+            "verify-build",
             ("schema",),
         )
     if affected["health"]:
@@ -992,7 +1014,41 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 "verify",
                 phase="commit" if name == "rust-lint" else "full",
             )
-        add("verify-core-build", ["make", "build"], "verify-build")
+        add(
+            "verify-core-build",
+            [
+                "python3",
+                "scripts/core-cache.py",
+                "restore-or-build",
+                "--target-os",
+                "Linux",
+                "--target-arch",
+                "X64",
+                "--cache-dir",
+                "target/ci/core-prebuilt",
+                "--manifest-out",
+                "target/ci/linux-core-manifest.json",
+                "--pack-out",
+                "target/ci/core-prebuilt-pack",
+            ],
+            "verify-build",
+            platforms=("linux",),
+        )
+        add(
+            "rust-doc-tests",
+            [
+                "cargo",
+                "test",
+                "--doc",
+                "--locked",
+                "--workspace",
+                "--exclude",
+                "areal-runtime-exec-native",
+            ],
+            "verify-build",
+            ("verify-core-build",),
+            platforms=("linux",),
+        )
         for name, target in (
             ("launcher", "launcher-test"),
             ("core-smoke", "smoke"),
@@ -1005,12 +1061,27 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 platforms=("linux",),
             )
         for shard in RUST_TEST_SHARDS:
-            package_args = [arg for package in shard["packages"] for arg in ("-p", package)]
+            filter_expr = " | ".join(f"package({package})" for package in shard["packages"])
+            command = [
+                "cargo",
+                "nextest",
+                "run",
+                "--archive-file",
+                "target/ci/rust-tests.tar.zst",
+                "--workspace-remap",
+                ".",
+                "--no-fail-fast",
+                "-E",
+                filter_expr,
+            ]
+            if "partition" in shard:
+                command.extend(["--partition", shard["partition"]])
             add(
                 shard["id"],
-                ["cargo", "test", "--locked", "--no-fail-fast", *package_args],
+                command,
                 "verify-tests",
                 ("verify-core-build",),
+                platforms=("linux",),
             )
         for shard in LINUX_INTEGRATION_SHARDS:
             if "command" in shard:
@@ -1271,8 +1342,6 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 "target/ci/core-prebuilt",
                 "--manifest-out",
                 "target/ci/gui/linux-core-manifest.json",
-                "--pack-out",
-                "target/ci/core-prebuilt-pack",
             ],
             "gui-web-core-build",
             platforms=("linux",),
@@ -1636,12 +1705,12 @@ if __name__ == "__main__":
             },
             {
                 "os": "ubuntu-24.04",
-                "name": "Linux schema and scripts",
+                "name": "Linux SDK and scripts",
                 "target": "verify",
                 "items": ",".join(script_items),
-                "setup": "setup",
+                "setup": "setup-node",
                 "log": "scripts",
-                "rust_cache": True,
+                "rust_cache": False,
             },
         ]
     else:
@@ -1651,7 +1720,7 @@ if __name__ == "__main__":
                 "name": "Linux static and lint",
                 "target": "early",
                 "items": "",
-                "setup": "setup",
+                "setup": "early-docs",
                 "log": "verify",
                 "rust_cache": False,
             }
