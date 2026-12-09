@@ -1,0 +1,23 @@
+deliverables/.presentation-master.json
+  s_a666e476595f8c::t_b6da0b80e0b8c5 1-203
+deliverables/AGENTS.md
+  s_a666e476595f8c::t_710f8340eb8b91 1-15
+deliverables/当前主文件.txt
+  s_a666e476595f8c::t_be2e430636675e 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8ee59a8f59b95ae93459b62459e528499030b352",
+  "prompts": {},
+  "sessions": {
+    "s_a666e476595f8c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259d9-cc14-7252-a228-47e3007358f5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
