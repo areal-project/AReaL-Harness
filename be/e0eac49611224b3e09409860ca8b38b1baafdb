@@ -1,0 +1,60 @@
+clients/gui/packages/ui/src/conversation/thinking-status/thinking-status.css
+  h_6273be3493c652 17-18,23,37-38,70,83,92-94
+clients/gui/packages/ui/src/styles.css
+  h_6273be3493c652 12,14,39,41
+clients/gui/renderer/src/ConversationTimeline.tsx
+  h_6273be3493c652 3-9,13,17-117,126-201,206,211-212,214,219-269,272
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 40-43,57-83,243,621-623,630-652,679,692-695
+clients/gui/renderer/src/TurnElapsed.tsx
+  h_6273be3493c652 33,39,51,53-73,94-102,112,118
+clients/gui/renderer/src/TurnExecution.test.tsx
+  h_6273be3493c652 488-528
+clients/gui/renderer/src/TurnExecution.tsx
+  h_6273be3493c652 149,151-159,260,267
+clients/gui/renderer/src/TurnProgress.test.tsx
+  h_6273be3493c652 1,6,197-285
+clients/gui/renderer/src/TurnProgress.tsx
+  h_6273be3493c652 5,16-23,35,45,91-95,104,119,125,140-142
+clients/gui/renderer/src/host-services-coalescing.test.ts
+  h_6273be3493c652 201-223
+clients/gui/renderer/src/host-services.ts
+  h_6273be3493c652 3-4,130,355,357-371,480-484,492-516,540-541,547-550,565-590,599
+clients/gui/renderer/src/i18n/messages/common.ts
+  h_6273be3493c652 781-784
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  h_6273be3493c652 52-71,203-210
+clients/gui/renderer/src/lib/scheduleIdle.ts
+  h_6273be3493c652 65-80
+clients/gui/renderer/src/lib/streamingFrameCoalescer.test.ts
+  h_6273be3493c652 6,150-232
+clients/gui/renderer/src/lib/streamingFrameCoalescer.ts
+  h_6273be3493c652 3,93-213,248,262-269,273-274,279-288,299-300,308-325,327-331,336,339,341-347,351,354
+clients/gui/renderer/src/messages/renderTranscriptTurn.test.tsx
+  h_6273be3493c652 155-477
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  h_6273be3493c652 5,11,22-27,58,63-72,156-157,358-394,409,441-456,462-464,466-467,475,574-597,609
+clients/gui/renderer/src/messages/renderTurnItem.tsx
+  h_6273be3493c652 2-7,54-55,61,99-101
+clients/gui/renderer/src/messages/turnContext.ts
+  h_6273be3493c652 2,67-70
+clients/gui/renderer/src/messages/turnHeightCache.ts
+  h_6273be3493c652 38-39,46-58,60-61,63-65,67
+clients/gui/renderer/src/messages/turnNoticeCoalescing.ts
+  h_6273be3493c652 1-403
+clients/gui/renderer/src/messages/turnPresentation.test.ts
+  h_6273be3493c652 61-124
+clients/gui/renderer/src/messages/turnPresentation.ts
+  h_6273be3493c652 92-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bee0eac49611224b3e09409860ca8b38b1baafdb",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
