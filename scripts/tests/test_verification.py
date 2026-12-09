@@ -47,6 +47,11 @@ class VerificationTests(unittest.TestCase):
         gui = self.root / "clients/gui"
         (gui / "renderer/dist").mkdir(parents=True)
         (gui / "renderer/input.ts").write_text("source")
+        if verification.platform.system() == "Darwin":
+            for name in ["runtime/host-tools/bash.lock.json", "scripts/prepare-runtime-shell.py"]:
+                destination = self.root / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / name, destination)
         self.expected = verification.source_input_hash(self.root)
         for name in verification.components():
             text = "{}"
@@ -55,10 +60,6 @@ class VerificationTests(unittest.TestCase):
             (self.source / name).write_text(f"#!{sys.executable}\nprint({text!r})\n")
             (self.source / name).chmod(0o755)
         if verification.platform.system() == "Darwin":
-            for name in ["runtime/host-tools/bash.lock.json", "scripts/prepare-runtime-shell.py"]:
-                destination = self.root / name
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ROOT / name, destination)
             shells = self.source / "shells"
             shells.mkdir()
             for name in ["bash", "sh"]:
