@@ -87,6 +87,7 @@ WORKFLOW_GROUPS = {
         "host-protocol",
         "verify",
         "verify-build",
+        "verify-native-schema",
         "verify-tests",
         "verify-integration",
         "native",
@@ -115,6 +116,7 @@ JOB_GROUPS = {
         "host-protocol": {"host-protocol"},
         "host": {"early", "verify"},
         "linux-rust-build": {"verify-build"},
+        "linux-native-schema-build": {"verify-native-schema"},
         "rust-tests": {"verify-tests"},
         "linux-integration": {"verify-integration"},
         "native-macos": {"native"},
@@ -144,37 +146,47 @@ CI_PLATFORMS = {
     for group in set().union(*WORKFLOW_GROUPS.values())
 }
 
-# 按实测时长把 Linux workspace 行为测试通过 nextest archive 拆成 6 片零编译并行执行
-# （areal-engine 按 count:1/4..4/4 均分，覆盖除 areal-runtime-exec-native 外的全部 20 个可移植 crate）。
+# 按金丝雀实测结果拆分按二进制过滤的双 nextest 归档（控制单包体积 < 350 MB），
+# 并对 areal-engine 采用 hash:1/4..4/4 均匀打散慢测试，覆盖除 areal-runtime-exec-native 外的全部 20 个可移植 crate。
 RUST_TEST_SHARDS = [
     {
         "shard": "engine-1",
         "id": "rust-tests:engine-1",
         "packages": ["areal-engine"],
-        "partition": "count:1/4",
+        "partition": "hash:1/4",
+        "archive": "engine",
+        "archive_file": "target/ci/engine-tests.tar.zst",
     },
     {
         "shard": "engine-2",
         "id": "rust-tests:engine-2",
         "packages": ["areal-engine"],
-        "partition": "count:2/4",
+        "partition": "hash:2/4",
+        "archive": "engine",
+        "archive_file": "target/ci/engine-tests.tar.zst",
     },
     {
         "shard": "engine-3",
         "id": "rust-tests:engine-3",
         "packages": ["areal-engine"],
-        "partition": "count:3/4",
+        "partition": "hash:3/4",
+        "archive": "engine",
+        "archive_file": "target/ci/engine-tests.tar.zst",
     },
     {
         "shard": "engine-4",
         "id": "rust-tests:engine-4",
         "packages": ["areal-engine"],
-        "partition": "count:4/4",
+        "partition": "hash:4/4",
+        "archive": "engine",
+        "archive_file": "target/ci/engine-tests.tar.zst",
     },
     {
         "shard": "host",
         "id": "rust-tests:host",
         "packages": ["areal-host", "areal-app-server", "areal-server", "areal-cli", "areal-tui"],
+        "archive": "host-runtime",
+        "archive_file": "target/ci/host-runtime-tests.tar.zst",
     },
     {
         "shard": "runtime",
@@ -195,6 +207,8 @@ RUST_TEST_SHARDS = [
             "areal-runtime",
             "areal-runtime-fs",
         ],
+        "archive": "host-runtime",
+        "archive_file": "target/ci/host-runtime-tests.tar.zst",
     },
 ]
 
@@ -886,13 +900,13 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
             requires_comparison_base=True,
         )
     if affected["verify"]:
-        # CI 中由 linux-rust-build 复用预编译 desktop-schema / service-schema 二进制执行（AREAL_SCHEMA_BIN_DIR），
-        # 本地 push 检查仍通过默认 make desktop-schema-check 编译校验。
-        add("schema", ["make", "desktop-schema-check"], "verify-build", phase="commit")
+        # CI 中由并行生产者 linux-native-schema-build 复用预编译 desktop-schema / service-schema 二进制执行（AREAL_SCHEMA_BIN_DIR），
+        # 避免阻塞 linux-rust-build 关键路径；本地 push 检查仍通过默认 make desktop-schema-check 编译校验。
+        add("schema", ["make", "desktop-schema-check"], "verify-native-schema", phase="commit")
         add(
             "schema-rejection",
             ["python3", "scripts/desktop-schemas.py", "--counterexample"],
-            "verify-build",
+            "verify-native-schema",
             ("schema",),
         )
     if affected["health"]:
@@ -1045,8 +1059,7 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 "--exclude",
                 "areal-runtime-exec-native",
             ],
-            "verify-build",
-            ("verify-core-build",),
+            "verify-native-schema",
             platforms=("linux",),
         )
         for name, target in (
@@ -1067,7 +1080,7 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 "nextest",
                 "run",
                 "--archive-file",
-                "target/ci/rust-tests.tar.zst",
+                shard["archive_file"],
                 "--workspace-remap",
                 ".",
                 "--no-fail-fast",
@@ -1666,7 +1679,12 @@ if __name__ == "__main__":
     web_core = linux_web_core_matrix(plan, manifest)
     rust_test_matrix = {
         "include": [
-            {"shard": shard["shard"], "item": shard["id"]}
+            {
+                "shard": shard["shard"],
+                "item": shard["id"],
+                "archive": shard["archive"],
+                "archive_file": shard["archive_file"],
+            }
             for shard in RUST_TEST_SHARDS
             if any(item["id"] == shard["id"] for item in plan["items"])
         ]

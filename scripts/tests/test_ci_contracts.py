@@ -1024,6 +1024,7 @@ class CiContracts(unittest.TestCase):
             "host-protocol",
             "host",
             "linux-rust-build",
+            "linux-native-schema-build",
             "rust-tests",
             "linux-integration",
             "native-macos",
@@ -1061,10 +1062,14 @@ class CiContracts(unittest.TestCase):
         self.assertEqual(len(unpartitioned_crates), len(set(unpartitioned_crates)))
         all_crates = list(unpartitioned_crates)
         for pkgs, parts in partitioned_groups.items():
-            # 同一分片包集合必须精确覆盖 count:1/N..N/N 且互不重叠。
+            # 同一分片包集合必须精确覆盖同一策略的 1/N..N/N（count 或 hash）且互不重叠。
+            schemes = {part.split(":", 1)[0] for part in parts}
+            self.assertEqual(len(schemes), 1)
+            scheme = next(iter(schemes))
+            self.assertIn(scheme, {"count", "hash"})
             self.assertEqual(
                 sorted(parts),
-                [f"count:{i}/{len(parts)}" for i in range(1, len(parts) + 1)],
+                [f"{scheme}:{i}/{len(parts)}" for i in range(1, len(parts) + 1)],
             )
             all_crates.extend(pkgs)
         self.assertEqual(len(all_crates), len(set(all_crates)))
@@ -2528,15 +2533,14 @@ class CiContracts(unittest.TestCase):
         self.assertIn(
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", producer
         )
-        self.assertIn("AREAL_SCHEMA_BIN_DIR=", producer)
-        self.assertIn("schema,schema-rejection,rust-doc-tests", producer)
         self.assertIn(
-            "cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native",
+            "cargo nextest archive --locked -p areal-engine --archive-file target/ci/engine-tests.tar.zst",
             producer,
         )
+        self.assertIn("--archive-file target/ci/host-runtime-tests.tar.zst", producer)
         self.assertIn("verify-nextest-partitions", producer)
-        self.assertIn("stage-native-tests", producer)
-        self.assertIn("name: linux-nextest-archive-${{ github.run_id }}", producer)
+        self.assertIn("name: linux-nextest-engine-${{ github.run_id }}", producer)
+        self.assertIn("name: linux-nextest-host-runtime-${{ github.run_id }}", producer)
         self.assertIn("compression-level: 0", producer)
         self.assertIn("actions/cache/save@", producer)
         self.assertIn("sccache --show-stats", producer)
@@ -2544,9 +2548,16 @@ class CiContracts(unittest.TestCase):
         core_restore = producer.split("id: core-cache-restore\n", 1)[1].split("      - name:", 1)[0]
         self.assertNotIn("restore-keys:", core_restore)
 
+        # 并行次级生产者负责预编译 schema、doc-test 与 native/container 测试封包（只读 sccache）
+        native_schema_producer = job_blocks["linux-native-schema-build"]
+        self.assertIn("AREAL_SCHEMA_BIN_DIR=", native_schema_producer)
+        self.assertIn("--groups verify-native-schema", native_schema_producer)
+        self.assertIn("stage-native-tests", native_schema_producer)
+        self.assertNotIn("actions/cache/save@", native_schema_producer)
+
         # 下游零编译消费者
         rust_tests = job_blocks["rust-tests"]
-        self.assertIn("name: linux-nextest-archive-${{ github.run_id }}", rust_tests)
+        self.assertIn("name: linux-nextest-${{ matrix.archive }}-${{ github.run_id }}", rust_tests)
         self.assertIn("core-cache.py verify-artifact", rust_tests)
         self.assertIn("sha256sum -c -", rust_tests)
         self.assertNotIn("sccache", rust_tests)
@@ -2554,8 +2565,14 @@ class CiContracts(unittest.TestCase):
         integration = job_blocks["linux-integration"]
         self.assertIn("name: linux-native-tests-${{ github.run_id }}", integration)
         self.assertIn("verify-native-tests", integration)
-        self.assertIn("AREAL_WORKGROUP_TEST_BIN:", integration)
-        self.assertIn("AREAL_PREBUILT_NATIVE_TESTS_DIR:", integration)
+        self.assertIn(
+            "AREAL_WORKGROUP_TEST_BIN: ${{ github.workspace }}/target/debug/deps/workgroup",
+            integration,
+        )
+        self.assertIn(
+            "AREAL_PREBUILT_NATIVE_TESTS_DIR: ${{ github.workspace }}/target/debug/deps",
+            integration,
+        )
         self.assertNotIn("sccache", integration)
 
         container = job_blocks["container"]
@@ -2578,19 +2595,21 @@ class CiContracts(unittest.TestCase):
         )
         self.assertIn("github.ref == 'refs/heads/main'", linux_gate)
 
-        # 4. 计划中 schema/schema-rejection/rust-doc-tests 位于 verify-build，rust-tests 为 6 片 nextest
+        # 4. 计划中 schema/schema-rejection/rust-doc-tests 位于 verify-native-schema，rust-tests 为 6 片双归档 nextest
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))
         by_id = {item["id"]: item for item in plan["items"]}
-        self.assertEqual(by_id["schema"]["group"], "verify-build")
-        self.assertEqual(by_id["schema-rejection"]["group"], "verify-build")
-        self.assertEqual(by_id["rust-doc-tests"]["group"], "verify-build")
+        self.assertEqual(by_id["schema"]["group"], "verify-native-schema")
+        self.assertEqual(by_id["schema-rejection"]["group"], "verify-native-schema")
+        self.assertEqual(by_id["rust-doc-tests"]["group"], "verify-native-schema")
         self.assertEqual(
             by_id["verify-core-build"]["command"][:3],
             ["python3", "scripts/core-cache.py", "restore-or-build"],
         )
         self.assertEqual(by_id["rust-tests:engine-1"]["command"][:3], ["cargo", "nextest", "run"])
+        self.assertIn("target/ci/engine-tests.tar.zst", by_id["rust-tests:engine-1"]["command"])
         self.assertIn("--partition", by_id["rust-tests:engine-1"]["command"])
-        self.assertIn("count:1/4", by_id["rust-tests:engine-1"]["command"])
+        self.assertIn("hash:1/4", by_id["rust-tests:engine-1"]["command"])
+        self.assertIn("target/ci/host-runtime-tests.tar.zst", by_id["rust-tests:host"]["command"])
 
     def test_preflight_prebuilt_native_tests_override_and_fail_closed(self):
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))
