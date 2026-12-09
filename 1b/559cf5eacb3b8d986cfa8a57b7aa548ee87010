@@ -1,0 +1,14 @@
+.github/workflows/ci.yml
+  h_6273be3493c652 122,126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1b559cf5eacb3b8d986cfa8a57b7aa548ee87010",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
