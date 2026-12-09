@@ -1,0 +1,28 @@
+deliverables/review/2026-12-09-rsi-definition/中文演讲稿.md
+  s_f237a10abc4fd1::t_2f320129c2a252 1-5
+deliverables/.presentation-master.json
+  s_f237a10abc4fd1::t_c754613a7e3bad 3,6,8-9,89-91,94-99,231-250,252,263,265,267-271,334-385
+deliverables/AGENTS.md
+  s_f237a10abc4fd1::t_bc8844b3420fbd 15
+deliverables/当前主文件.txt
+  s_f237a10abc4fd1::t_1280db43b57b05 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "730c35b781575188e33f103aca8690620134f3a6",
+  "prompts": {},
+  "sessions": {
+    "s_f237a10abc4fd1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25ada-b3bd-7753-a7f3-c25cd680acb3",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2f320129c2a252": 1
+  }
+}
