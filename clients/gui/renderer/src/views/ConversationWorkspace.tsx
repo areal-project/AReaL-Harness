@@ -489,7 +489,7 @@ function ActiveConversation() {
         .then((result) => {
           if (findIntentEpochRef.current !== epoch) return;
           if (result === "evicted" || result === "missing") {
-            setFindNotice("该匹配所在历史已移出当前常驻窗口，暂不可定位。");
+            setFindNotice(t("chat.find.matchUnavailable"));
             return;
           }
           setFindNotice(null);
@@ -592,8 +592,8 @@ function ActiveConversation() {
               {findNotice
                 ? findNotice
                 : findResult.capped
-                  ? `仅搜索当前已加载历史 · 命中已达上限（${MAX_FIND_MATCHES}+）`
-                  : "仅搜索当前已加载历史"}
+                  ? t("chat.find.residentScopeCapped", { max: MAX_FIND_MATCHES })
+                  : t("chat.find.residentScope")}
             </p>
           )}
         </div>

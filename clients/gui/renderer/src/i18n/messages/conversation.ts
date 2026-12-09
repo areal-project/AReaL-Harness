@@ -192,6 +192,18 @@ export const conversationMessages = {
     "zh-CN": "显示置顶摘要 · {summary}",
     en: "Show pinned summary · {summary}",
   },
+  "chat.find.residentScope": {
+    "zh-CN": "仅搜索当前已加载历史",
+    en: "Searching loaded history only",
+  },
+  "chat.find.residentScopeCapped": {
+    "zh-CN": "仅搜索当前已加载历史 · 命中已达上限（{max}+）",
+    en: "Searching loaded history only · match limit reached ({max}+)",
+  },
+  "chat.find.matchUnavailable": {
+    "zh-CN": "该匹配所在历史已移出当前常驻窗口，暂不可定位。",
+    en: "This match is outside the currently loaded history window.",
+  },
   "chat.history.loadingInherited": {
     "zh-CN": "正在加载继承历史…",
     en: "Loading inherited history…",
