@@ -45,6 +45,7 @@ type AgentMessageViewProps = {
   renderFileCard: (path: string, label: string) => ReactNode;
   onExpandDiagram: (selection: DiagramSelection) => void;
   onReadHere: () => void;
+  onRevealCollapsed: (element: HTMLElement) => void;
 };
 
 /**
@@ -68,6 +69,7 @@ const AgentMessageView = memo(function AgentMessageView({
   renderFileCard,
   onExpandDiagram,
   onReadHere,
+  onRevealCollapsed,
 }: AgentMessageViewProps) {
   const blocks = useMemo(
     () => projectConversationContent(entry.text, turnCompleted, turnInProgress),
@@ -126,7 +128,7 @@ const AgentMessageView = memo(function AgentMessageView({
           key={`${owner}:${entry.id}`}
           active={!streaming}
           onExpandedChange={onReadHere}
-          onRequestReveal={revealCollapsedInChat}
+          onRequestReveal={onRevealCollapsed}
         >
           {content}
         </CollapsibleText>
@@ -149,6 +151,7 @@ export function useReplyContent({
   t,
   mediaGeneration,
   readHere,
+  onRevealCollapsed,
 }: Pick<
   ComponentProps<typeof Messages>,
   "project" | "thread" | "action" | "dark" | "fileOpen" | "onFile" | "onLink"
@@ -157,6 +160,7 @@ export function useReplyContent({
   t: Translate;
   mediaGeneration?: string;
   readHere: () => void;
+  onRevealCollapsed?: (element: HTMLElement) => void;
 }) {
   // 历史投影可能重挂消息，阅读器由对话按消息身份持有。
   const [diagram, setDiagram] = useState<(DiagramSelection & { owner: string }) | null>(null);
@@ -164,6 +168,12 @@ export function useReplyContent({
   const readHereRef = useRef(readHere);
   readHereRef.current = readHere;
   const stableReadHere = useCallback(() => readHereRef.current(), []);
+  const onRevealCollapsedRef = useRef(onRevealCollapsed);
+  onRevealCollapsedRef.current = onRevealCollapsed;
+  const stableOnRevealCollapsed = useCallback(
+    (element: HTMLElement) => (onRevealCollapsedRef.current ?? revealCollapsedInChat)(element),
+    [],
+  );
   const onLinkRef = useRef(onLink);
   onLinkRef.current = onLink;
   const stableOnLink = useCallback((url: string) => onLinkRef.current(url), []);
@@ -287,6 +297,7 @@ export function useReplyContent({
         renderFileCard={renderFileCard}
         onExpandDiagram={expandDiagram}
         onReadHere={stableReadHere}
+        onRevealCollapsed={stableOnRevealCollapsed}
       />
     );
   };

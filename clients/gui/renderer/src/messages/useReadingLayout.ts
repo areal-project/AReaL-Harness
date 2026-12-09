@@ -250,7 +250,7 @@ export function useReadingLayout(
         attributes: true,
         attributeFilter: GEOMETRY_ATTRIBUTES,
       });
-    const layout = () => {
+    const layout = (fromCommit = false) => {
       // 宽度变化或几何失效时，先在锚点恢复之前同步更新/临时桥接离屏轮次固有高度，避免先恢复后偏移。
       heightBridgeRef.current?.beforeLayout(element);
       const space = reservation.current;
@@ -314,10 +314,20 @@ export function useReadingLayout(
             prevMax !== undefined &&
             curMax < prevMax - 0.5 &&
             Math.abs(element.scrollTop - curMax) <= 1.5;
+          // React 提交期先卸载旧子树再挂载新子树（如 Streamdown streaming->static）可能瞬时压低 scrollHeight
+          // 触发原生 scrollTop 钳制，即便挂载后 scrollHeight 恢复导致 |scrollTop - curMax| > 1.5；
+          // 在同步提交对账中，若无向上用户手势或滚动条拖拽，绝不能把该瞬时钳制误判为用户向上滚动。
+          const isTransientCommitShrinkClamp =
+            fromCommit &&
+            !!prevView &&
+            element.scrollTop < prevView.top - 0.5 &&
+            !position.hasActiveUserUpwardGesture() &&
+            scrollbarReading.current === undefined;
           const userScrollDelta =
             sameViewportSize &&
             prevView &&
             !position.hasPendingProgrammaticScroll() &&
+            !isTransientCommitShrinkClamp &&
             (!isShrinkClamped || position.hasActiveUserUpwardGesture())
               ? element.scrollTop - prevView.top
               : 0;
@@ -327,8 +337,11 @@ export function useReadingLayout(
               offset: state.anchor.offset - userScrollDelta,
             };
           }
-          readingDom.restoreReadingAnchor(element, effectiveAnchor, (nextTop) =>
-            writeScrollTop(element, nextTop),
+          readingDom.restoreReadingAnchor(
+            element,
+            effectiveAnchor,
+            (nextTop) => writeScrollTop(element, nextTop),
+            { clampOffset: Math.abs(userScrollDelta) <= 0.5 },
           );
           if (Math.abs(userScrollDelta) > 0.5) {
             const recaptured = readingDom.readingAnchor(element);
@@ -401,7 +414,7 @@ export function useReadingLayout(
         reconciledState = state;
         return;
       }
-      if (reconciledState !== state || hasDomChanges || hasHeightInvalidation) layout();
+      if (reconciledState !== state || hasDomChanges || hasHeightInvalidation) layout(true);
     };
     const hasPendingReading = () =>
       reading.current.kind === "restoring" ||

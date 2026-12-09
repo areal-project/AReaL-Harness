@@ -67,6 +67,7 @@ export const SentUserMessage = memo(
     onLink,
     onFile,
     onExpand,
+    onRequestReveal,
     mediaSource,
   }: {
     item: Data;
@@ -79,6 +80,7 @@ export const SentUserMessage = memo(
     onLink?: (url: string) => void;
     onFile?: (path: string, line?: number) => void;
     onExpand: () => void;
+    onRequestReveal?: (element: HTMLElement) => void;
     mediaSource?: MediaOwner;
   }) {
     const { t } = useI18n();
@@ -99,6 +101,12 @@ export const SentUserMessage = memo(
     const onExpandRef = useRef(onExpand);
     onExpandRef.current = onExpand;
     const stableOnExpand = useCallback(() => onExpandRef.current(), []);
+    const onRequestRevealRef = useRef(onRequestReveal);
+    onRequestRevealRef.current = onRequestReveal;
+    const stableOnRequestReveal = useCallback(
+      (element: HTMLElement) => (onRequestRevealRef.current ?? revealCollapsedInChat)(element),
+      [],
+    );
     const content = item.content ?? [];
     const imageParts = content.filter((part: Data) => part.type === "image");
     const decorations = content
@@ -179,7 +187,7 @@ export const SentUserMessage = memo(
               <CollapsibleText
                 key={`${owner}:${item.id}`}
                 onExpandedChange={stableOnExpand}
-                onRequestReveal={revealCollapsedInChat}
+                onRequestReveal={stableOnRequestReveal}
               >
                 <UserMessageBody
                   fileReferenceRoot={localThread.worktree?.directory ?? project.root}

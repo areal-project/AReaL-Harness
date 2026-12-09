@@ -491,8 +491,51 @@ export function useReadingPosition(
     setReadingHistory(false);
     setOverflowBelow(false);
   };
+  /**
+   * 聊天时间线内手动收起长正文时，经由单一阅读滚动所有者同步揭示预览区：
+   * 通过 writeScrollTop 记录 post-clamp 程序化印记并同步更新持锚与视口快照，
+   * 避免随后的 layout() 对账或异步 scroll 事件把视口拉回折叠前偏移。
+   */
+  const revealElement = (target: HTMLElement) => {
+    const element = container.current;
+    if (!element || !element.contains(target) || element.scrollHeight <= element.clientHeight + 1) {
+      target.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    endSmoothNavigation({ recapture: false });
+    clearDisclosure();
+    const targetRect = target.getBoundingClientRect();
+    const scrollerRect = element.getBoundingClientRect();
+    let delta = 0;
+    if (targetRect.top < scrollerRect.top) {
+      delta = targetRect.top - scrollerRect.top;
+    } else if (targetRect.bottom > scrollerRect.bottom) {
+      delta = targetRect.bottom - scrollerRect.bottom;
+    }
+    if (Math.abs(delta) > 0.5) {
+      writeScrollTop(element, element.scrollTop + delta);
+    }
+    const nextAnchor = readingDom.readingAnchor(element);
+    if (reading.current.kind === "holding") {
+      reading.current = nextAnchor
+        ? attachHoldingAnchor(reading.current, nextAnchor)
+        : reading.current;
+    } else {
+      reading.current = detachToHolding(reading.current, nextAnchor);
+    }
+    readingViewport.current = {
+      width: element.clientWidth,
+      height: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    };
+    const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
+    setOverflowBelow(remainingBelow > 2);
+    setReadingHistory(remainingBelow >= 120);
+    rememberReading({ preserveAnchor: true });
+  };
   return {
     returnToBottom,
+    revealElement,
     container,
     responseSpace,
     activeOwner,

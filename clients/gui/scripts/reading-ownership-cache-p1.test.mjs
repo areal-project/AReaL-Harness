@@ -700,10 +700,16 @@ test("P1-C: zero-net prepend+evict without React commit, combined same-frame ges
   await page.keyboard.press("End");
   await postControl(page, { operation: "release" });
   await waitFrames(page, 6);
+  const turnsAfterReobserveEnd = await page.locator("section[data-turn-id]").count();
+  // reobserve 轮换 viewGeneration 后再按 End 会释放未锚定旧页，且挂起的旧分页不得提交。
+  assert.ok(
+    turnsAfterReobserveEnd <= turnCountBeforeEnd,
+    `reobserved + Ended olderRead must not commit (before=${turnCountBeforeEnd}, after=${turnsAfterReobserveEnd})`,
+  );
   assert.equal(
-    await page.locator("section[data-turn-id]").count(),
-    turnCountBeforeEnd,
-    "reobserved + Ended olderRead must not commit",
+    await page.locator('[data-side-item-id="answer-1"]').count(),
+    0,
+    "reobserved + Ended held older page must not attach",
   );
   assert.equal(
     await page.locator('[role="alert"]').count(),

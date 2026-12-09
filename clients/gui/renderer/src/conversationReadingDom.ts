@@ -157,6 +157,7 @@ export function restoreReadingAnchor(
   element: HTMLElement,
   anchor: ReadingAnchor,
   writeScrollTop?: (nextTop: number) => void,
+  { clampOffset = true } = {},
 ) {
   const turn = [...element.querySelectorAll<HTMLElement>("[data-turn-id]")].find(
     (turn) => turn.dataset.turnId === anchor.turnId,
@@ -172,7 +173,9 @@ export function restoreReadingAnchor(
   if (!block) return false;
   const box = block.getBoundingClientRect();
   if (box.height <= 0 || element.clientHeight <= 0) return false;
-  const offset = Math.max(1 - box.height, anchor.offset);
+  // 同帧已有真实用户滚动位移时，旧锚点可能已滚出视口上方多屏；此时禁止按 1 - box.height 钳制，
+  // 否则会把已滚离旧段落的视口强行拉回旧段落。
+  const offset = clampOffset ? Math.max(1 - box.height, anchor.offset) : anchor.offset;
   const delta = box.top - element.getBoundingClientRect().top - offset;
   // 忽略 <=0.5px 的亚像素误差，避免无实际位移时反复写 scrollTop 打断触控板惯性滚动或造成 ±1px 取整抖动。
   if (Math.abs(delta) > 0.5) {

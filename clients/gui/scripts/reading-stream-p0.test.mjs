@@ -195,9 +195,28 @@ test("P0-C (End before release): active End navigation wins over held older hist
   await messages.focus();
   await page.keyboard.press("End");
   await waitFrames(page, 10);
+  const frameBeforeRelease = await page.evaluate(
+    () => document.querySelector(".messages").scrollTop,
+  );
+  assert.ok(frameBeforeRelease > 0, "P0-C: expected non-zero scrollTop at tail after End");
   await control(fixture, "release");
-  await page.locator('[data-side-item-id="answer-0"]').waitFor({ state: "attached" });
-  await waitFrames(page, 6);
+  await waitFrames(page, 8);
+  assert.deepEqual(
+    fixture.snapshot().held,
+    [],
+    "P0-C: held olderRead RPC must settle after release",
+  );
+  // 单视图按 End 推进 viewIntentEpoch 后，在途旧分页在缓存提交前被跳过（不挂载旧页、不弹出失败提示）。
+  assert.equal(
+    await page.locator('[data-side-item-id="answer-0"]').count(),
+    0,
+    "P0-C: sole-demand olderRead must not commit to DOM after End",
+  );
+  assert.equal(
+    await page.locator('[role="alert"]').count(),
+    0,
+    "P0-C: cancelled olderRead must not display an error alert",
+  );
   for (let i = 0; i < 25; i += 1) await control(fixture, "delta");
   await page.waitForFunction(
     () =>
@@ -207,12 +226,12 @@ test("P0-C (End before release): active End navigation wins over held older hist
   await page.waitForTimeout(350);
 
   const probe = await stopFrameProbe(page);
-  const afterOlderFrames = probe.frames.filter((frame) => frame.olderLanded);
-  assert.ok(afterOlderFrames.length > 0, "P0-C: expected frames after held older page released");
-  for (const frame of afterOlderFrames) {
+  const tailFrames = probe.frames.filter((frame) => frame.deltaLanded);
+  assert.ok(tailFrames.length > 0, "P0-C: expected frames after release and tail deltas");
+  for (const frame of tailFrames) {
     assert.ok(
       frame.remaining <= 1,
-      `P0-C: viewport pulled away from tail after release: ${JSON.stringify(frame)}`,
+      `P0-C: viewport pulled away from tail after release/delta: ${JSON.stringify(frame)}`,
     );
   }
   const stabilized = probe.frames.at(-1);

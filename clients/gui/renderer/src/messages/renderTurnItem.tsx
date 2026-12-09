@@ -121,6 +121,7 @@ export function renderTurnItem(
           onLink={live.onLink}
           onFile={readOnly ? undefined : live.onFile}
           onExpand={onExpandUserMessage}
+          onRequestReveal={live.onRevealCollapsed}
         />
         {turn.id === creationAnchor && item.id === initialUser?.id && (
           <WorktreeStatus events={localThread.worktreeEvents} current={localThread.worktree} />

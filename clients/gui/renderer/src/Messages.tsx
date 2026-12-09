@@ -33,7 +33,8 @@ import { Popover, PopoverContent } from "./components/ui/popover.js";
 import { latestScheduleItems } from "./ScheduledTasks.js";
 import type { Data, Action, PlatformServices } from "./services.js";
 import { useReadingPosition } from "./messages/useReadingPosition.js";
-import { useReadingLayout } from "./messages/useReadingLayout.js";
+import { revealCollapsedInChat } from "./CollapsibleText.js";
+import { useReadingLayout, type ReadingHeightBridge } from "./messages/useReadingLayout.js";
 import { useOlderHistory } from "./messages/useOlderHistory.js";
 import { renderTranscriptTurn } from "./messages/renderTranscriptTurn.js";
 import {
@@ -151,9 +152,21 @@ export function Messages({
     reading,
     releaseResponseSpace,
     rememberReading,
+    revealElement,
     readingHistory,
     overflowBelow,
   } = position;
+  const heightBridgeRef = useRef<ReadingHeightBridge | undefined>(undefined);
+  const onRevealCollapsed = (target: HTMLElement) => {
+    if (embedded) {
+      revealCollapsedInChat(target);
+      return;
+    }
+    const turnId = target.closest<HTMLElement>("section[data-turn-id]")?.dataset.turnId;
+    if (turnId && container.current)
+      heightBridgeRef.current?.remeasureTurn(container.current, turnId);
+    revealElement(target);
+  };
   const { diagram, setDiagram, renderAgentMessage } = useReplyContent({
     project,
     thread,
@@ -166,6 +179,7 @@ export function Messages({
     t,
     mediaGeneration,
     readHere,
+    onRevealCollapsed,
   });
   const latestSchedules = useMemo(() => latestScheduleItems(thread.turns ?? []), [thread.turns]);
   const [forking, setForking] = useState(false);
@@ -366,6 +380,7 @@ export function Messages({
       pendingInvalidationRef.current = true;
     },
   };
+  heightBridgeRef.current = heightBridge;
 
   const { olderSentinel, inputHandlers, loadOlder, reloadGap, returnToBottom } = useOlderHistory(
     owner,
@@ -394,6 +409,7 @@ export function Messages({
     releaseResponseSpace,
     rememberReading,
     renderAgentMessage,
+    onRevealCollapsed,
     loadHistory: history.load,
     onFork,
     onContinue,
