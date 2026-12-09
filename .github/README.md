@@ -40,6 +40,14 @@ For release bundles and the macOS desktop app, see [Installation](../docs/guides
 
 The AReaL Team compared the two harnesses with the same model within each benchmark and maximum reasoning effort throughout. The tables follow the December 9, 2026 report, *AReaL-Harness vs. Codex: Benchmark Results*. [Unrounded counts and durations](../docs/benchmarks/reports/2026-12-09-areal-vs-codex.txt) are available for recalculation. Differences are relative to Codex; pass-rate differences are in percentage points (pp).
 
+### Evaluation environment and budgets
+
+| Sandbox | CPU and memory | Reference solver budget |
+|:---|:---|---:|
+| ARCA | 4 vCPUs, 8 GiB RAM | 60 min per attempt |
+
+The published runs used each task’s own deadline for both harnesses, with at most one retry on Terminal-Bench and three on the other suites. The suites did not share a per-task token cap.
+
 ### FrontierHarness v1.1
 
 GPT-6.2-Astra, all 62 tasks. One Codex timeout counts in the denominator. The v30.1 summary carries forward the v30 run shown here.
@@ -89,9 +97,23 @@ GPT-6.2-Astra, all 95 tasks. AReaL-Harness retried no tasks; Codex retried three
 
 ## Roadmap
 
-- **October 2026 — Runtime foundations.** [v0.1.0](https://github.com/areal-project/AReaL-Harness/releases/tag/v0.1.0) shipped with resumable terminal sessions and agents that could work in isolated workspaces. Later that month, we [used execution traces](../docs/benchmarks/reports/child-result-consumption.en.md) to find and fix a case where delivering a child agent’s result triggered an unnecessary model call.
-- **December 2026 — Measuring long runs.** We [compared AReaL-Harness and Codex on three benchmarks](#benchmark-results) with the same model within each suite. Two suites measured token use and cumulative task time alongside solve rates.
-- **Next — An open ecosystem for recursive self-improvement (RSI).** We plan to share examples of failures that others can replay and open our evaluation workflow to community-built tasks, verifiers, and trace analysis tools. Contributors could test a runtime patch on held-out tasks, then use the same process to improve how agents diagnose failures and propose fixes.
+### October 2026 — Runtime foundations
+
+[v0.1.0](https://github.com/areal-project/AReaL-Harness/releases/tag/v0.1.0) shipped with resumable terminal sessions and agents that could work in isolated workspaces. Later that month, we [used execution traces](../docs/benchmarks/reports/child-result-consumption.en.md) to find and fix a case where delivering a child agent’s result triggered an unnecessary model call.
+
+### November 2026 — Using RSI to improve the harness
+
+We began using an in-house recursive self-improvement (RSI) system to develop AReaL-Harness. By the [November 14 release of CLI/TUI v0.1.19](https://github.com/areal-project/AReaL-Harness/releases/tag/v0.1.19), the system could diagnose failures from run traces, propose patches, and use independent evaluations to decide which changes to keep.
+
+In a separate [75-task study](https://github.com/areal-project/AReaL-Harness/blob/f7e0fb1b18281f9f7e6437f0e6f9df4c7e66d978/docs/benchmarks/reports/long-horizon75-execution-focus.en.md), we tested an optional execution policy with the model and budgets held fixed. Across 70 matched tasks, the median reductions were **about 10% in wall time** and **20% in total tokens**. Both settings earned full marks on all five repository tasks, and the mean score on 18 paired 3D modeling tasks rose from 69.72 to 72.22.
+
+### December 2026 — Measuring long runs
+
+With the model, task environment, and budget matched within each comparison, AReaL-Harness showed clear advantages in [long-task efficiency against Codex](#benchmark-results), [resource use against Claude Code](../docs/benchmarks/reports/perf-pro-five-report.en.md#all-attempts), and [browser-task scores against DeepSeek Harness](../docs/benchmarks/reports/standard122-execution-gap.en.md#platform-scores-with-equally-weighted-domains).
+
+### Next — Open the RSI toolkit to everyone
+
+We plan to release more RSI plugins and open the interfaces for trace analysis, patch generation, and evaluation. We want anyone to be able to build a self-improving agent: you choose the tasks, verifiers, and budget, and your agent learns from its own runs and tests each change on held-out tasks before adopting it.
 
 ## Contributing
 
