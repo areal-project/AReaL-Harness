@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
 import {
   startContinuousScrollAudit,
@@ -10,17 +10,36 @@ import {
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 
-test("stable conversation commits leave scrollTop alone and a shifted reading anchor is restored", async (t) => {
-  const fixture = await createReadingFixture();
-  t.after(() => fixture.close());
-  const browser = await chromium.launch({
+let fixture;
+let browser;
+
+before(async () => {
+  fixture = await createReadingFixture({ pageCount: 12 });
+  browser = await chromium.launch({
     headless: true,
     ...(process.env.AREAL_GUI_TEST_BROWSER
       ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
       : { channel: "chrome" }),
   });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+});
+
+after(async () => {
+  await browser?.close();
+  await fixture?.close();
+});
+
+async function openIsolatedPage(
+  t,
+  { viewport = { width: 1100, height: 800 }, pageCount = 12 } = {},
+) {
+  fixture.reset({ pageCount });
+  const context = await browser.newContext({ viewport });
+  t.after(() => context.close());
+  return context.newPage();
+}
+
+test("stable conversation commits leave scrollTop alone and a shifted reading anchor is restored", async (t) => {
+  const page = await openIsolatedPage(t);
   await page.goto(fixture.url);
   await page.getByText("Live output.", { exact: true }).waitFor();
   const messages = page.locator(".messages");
@@ -82,16 +101,7 @@ test("stable conversation commits leave scrollTop alone and a shifted reading an
 });
 
 test("scrolling down past the bottom stays pinned to the tail and never jumps back up", async (t) => {
-  const fixture = await createReadingFixture();
-  t.after(() => fixture.close());
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const page = await openIsolatedPage(t);
   await page.goto(fixture.url);
   await page.getByText("Live output.", { exact: true }).waitFor();
   const messages = page.locator(".messages");
@@ -137,16 +147,7 @@ test("scrolling down past the bottom stays pinned to the tail and never jumps ba
 });
 
 test("opening a multi-turn session does not suffer post-paint content-visibility jump on near-tail turns", async (t) => {
-  const fixture = await createReadingFixture();
-  t.after(() => fixture.close());
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const page = await openIsolatedPage(t);
   await page.addInitScript(() => {
     window.__turnShifts = [];
     window.__scrollHeights = [];
@@ -213,16 +214,7 @@ test("opening a multi-turn session does not suffer post-paint content-visibility
 });
 
 test("slow downward scroll across the 120px bottom threshold does not snap scrollTop to the tail", async (t) => {
-  const fixture = await createReadingFixture();
-  t.after(() => fixture.close());
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const page = await openIsolatedPage(t);
   await page.goto(fixture.url);
   await page.getByText("Live output.", { exact: true }).waitFor();
   const messages = page.locator(".messages");
@@ -295,16 +287,7 @@ test("slow downward scroll across the 120px bottom threshold does not snap scrol
 });
 
 test("continuous up/down scroll across paginated history and eviction keeps visual continuity without 240px collapse", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 25 });
-  t.after(() => fixture.close());
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  const page = await openIsolatedPage(t, { viewport: { width: 1280, height: 860 }, pageCount: 25 });
   await page.goto(fixture.url);
   await page.getByText("Live output.", { exact: true }).waitFor();
   await page.waitForFunction(() => {

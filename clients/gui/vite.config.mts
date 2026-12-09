@@ -38,6 +38,12 @@ export default defineConfig({
         rules: { "areal/no-smoke-exports-scrape": "error" },
       },
       {
+        // 禁止验收脚本直接从 vite / vite-plus 导入 createServer，统一经 createRendererSmokeServer 管理预构建与冷缓存隔离。
+        files: ["scripts/**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+        excludeFiles: ["scripts/support/vite-smoke-server.mjs"],
+        rules: { "areal/no-direct-vite-smoke-server": "error" },
+      },
+      {
         files: [
           "renderer/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
           "packages/{app,client,remote,remote-client,ui}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",

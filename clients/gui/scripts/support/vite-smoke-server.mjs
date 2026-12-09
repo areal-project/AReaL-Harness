@@ -84,6 +84,8 @@ export async function createRendererSmokeServer({
   entries,
   include,
   extraOptimizeInclude = [],
+  noDiscovery = false,
+  oxc,
   plugins = [],
   mode = "design-system",
   cold,
@@ -93,7 +95,7 @@ export async function createRendererSmokeServer({
   configFile = join(gui, "renderer/vite.config.ts"),
   root = join(gui, "renderer"),
 } = {}) {
-  const useColdCache = isColdSmokeRun(cold);
+  const useColdCache = !noDiscovery && isColdSmokeRun(cold);
   const coldCacheDir = useColdCache ? await makeTempDir("areal-vite-smoke-cache-") : null;
   const optimizeEntries =
     entries !== undefined
@@ -106,10 +108,13 @@ export async function createRendererSmokeServer({
   const optimizeInclude =
     include !== undefined
       ? resolveWorkbenchOptimizeDeps([...include, ...extraOptimizeInclude], { base: [] })
-      : resolveWorkbenchOptimizeDeps(extraOptimizeInclude);
+      : noDiscovery
+        ? []
+        : resolveWorkbenchOptimizeDeps(extraOptimizeInclude);
 
   const optimizeDeps = {
     ...(optimizeEntries !== undefined ? { entries: optimizeEntries } : {}),
+    ...(noDiscovery ? { noDiscovery: true } : {}),
     include: optimizeInclude,
     ...(useColdCache ? { force: true } : {}),
   };
@@ -121,6 +126,7 @@ export async function createRendererSmokeServer({
       ...(mode !== undefined ? { mode } : {}),
       ...(appType !== undefined ? { appType } : {}),
       ...(resolveConfig !== undefined ? { resolve: resolveConfig } : {}),
+      ...(oxc !== undefined ? { oxc } : {}),
       ...(coldCacheDir ? { cacheDir: coldCacheDir } : {}),
       optimizeDeps,
       server: { host: "127.0.0.1", port: 0, ...serverConfig },

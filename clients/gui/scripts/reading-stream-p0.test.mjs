@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
 import {
   assertHoldingDriftContract,
@@ -21,6 +21,19 @@ async function launchBrowser() {
   });
 }
 
+let fixture;
+let browser;
+
+before(async () => {
+  fixture = await createReadingFixture({ pageCount: 25 });
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+  await fixture?.close();
+});
+
 async function control(fixture, operation) {
   const response = await fetch(new URL("/__reading/control", fixture.url), {
     method: "POST",
@@ -40,15 +53,18 @@ async function waitFrames(page, count = 6) {
   }, count);
 }
 
-async function openReadyPage(browser, fixture, viewport = { width: 1100, height: 800 }) {
-  const page = await browser.newPage({ viewport, serviceWorkers: "block" });
+async function openReadyPage(t, currentFixture, viewport = { width: 1100, height: 800 }) {
+  currentFixture.reset({ pageCount: 25 });
+  const context = await browser.newContext({ viewport, serviceWorkers: "block" });
+  t.after(() => context.close());
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const origin = new URL(fixture.url).origin;
+  const origin = new URL(currentFixture.url).origin;
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
   );
-  await page.goto(fixture.url);
+  await page.goto(currentFixture.url);
   await page.getByText("Live output.", { exact: true }).waitFor();
   await page.waitForFunction(() => {
     const reader = document.querySelector(".messages");
@@ -116,12 +132,7 @@ async function stopFrameProbe(page) {
 }
 
 test("P0-A (delta -> release): tail streaming while older history is held preserves holding anchor within 2px", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 25 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openReadyPage(browser, fixture);
+  const { page, errors } = await openReadyPage(t, fixture);
   const anchor = await enterHoldingWithHeldOlderPage(fixture, page);
   await startFrameProbe(page, anchor);
 
@@ -149,12 +160,7 @@ test("P0-A (delta -> release): tail streaming while older history is held preser
 });
 
 test("P0-B (release -> delta): older page release immediately followed by tail streaming preserves holding anchor within 2px", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 25 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openReadyPage(browser, fixture);
+  const { page, errors } = await openReadyPage(t, fixture);
   const anchor = await enterHoldingWithHeldOlderPage(fixture, page);
   await startFrameProbe(page, anchor);
 
@@ -181,12 +187,7 @@ test("P0-B (release -> delta): older page release immediately followed by tail s
 });
 
 test("P0-C (End before release): active End navigation wins over held older history and stays following on new tail deltas", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 25 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openReadyPage(browser, fixture);
+  const { page, errors } = await openReadyPage(t, fixture);
   const anchor = await enterHoldingWithHeldOlderPage(fixture, page);
   const messages = page.locator(".messages");
   await startFrameProbe(page, anchor);
@@ -246,12 +247,7 @@ test("P0-C (End before release): active End navigation wins over held older hist
 });
 
 test("P0-C (End before restore release): active End cancels held ensureAnchor restore and stays following on new tail deltas", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 25 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openReadyPage(browser, fixture);
+  const { page, errors } = await openReadyPage(t, fixture);
   const messages = page.locator(".messages");
   for (let i = 0; i < 2; i += 1) {
     await messages.evaluate((reader) => {

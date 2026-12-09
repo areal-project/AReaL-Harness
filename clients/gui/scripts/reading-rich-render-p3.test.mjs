@@ -1,24 +1,15 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
+import { after, before, test } from "node:test";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 
-const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 
 async function createP3Server() {
-  const vite = await createServer({
-    root: join(gui, "renderer"),
-    configFile: join(gui, "renderer/vite.config.ts"),
-    mode: "design-system",
-    optimizeDeps: {
-      entries: ["test-fixtures/rich-render-p3.tsx"],
-      include: ["@areal/workbench/history-projection"],
-    },
-    server: { host: "127.0.0.1", port: 0 },
+  const vite = await createRendererSmokeServer({
+    entry: "test-fixtures/rich-render-p3.tsx",
+    include: ["@areal/workbench/history-projection"],
     plugins: [
       {
         name: "rich-render-p3-fixture",
@@ -55,15 +46,30 @@ function launchBrowser() {
   });
 }
 
+let server;
+let browser;
+
+before(async () => {
+  server = await createP3Server();
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+async function openIsolatedPage(t, viewport) {
+  const context = await browser.newContext({ viewport });
+  t.after(() => context.close());
+  return context.newPage();
+}
+
 // =============================================================================
 // 1. Markdown recovery DOM test (same-length valid text + bounded identical retry)
 // =============================================================================
 test("PR3-1: MarkdownBoundary recovers on same-length valid text and bounds identical failing retries", async (t) => {
-  const server = await createP3Server();
-  t.after(() => server.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const page = await openIsolatedPage(t, { width: 1100, height: 800 });
   await page.goto(server.url("markdown-recovery"));
   await page.waitForFunction(() => Boolean(window.__p3));
 
@@ -106,11 +112,7 @@ test("PR3-1: MarkdownBoundary recovers on same-length valid text and bounds iden
 // 2. 8→9 entry progress group chunk stability (zero remount, expanded & focus survive)
 // =============================================================================
 test("PR3-2: 8→9 entry growth preserves DOM identity, expanded tool details, and keyboard focus", async (t) => {
-  const server = await createP3Server();
-  t.after(() => server.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const page = await openIsolatedPage(t, { width: 1100, height: 800 });
   await page.goto(server.url("chunk-8-to-9"));
   await page.getByText("Commentary step 4.").waitFor();
 
@@ -173,13 +175,8 @@ test("PR3-2: 8→9 entry growth preserves DOM identity, expanded tool details, a
 // 3. Rich-turn streaming→static + >8-line commentary + TurnProgress auto-collapse (4 reader modes)
 // =============================================================================
 test("PR3-3: Rich-turn streaming→static continuity (code, Mermaid, WorkspaceImage, wide table, commentary, TurnProgress)", async (t) => {
-  const server = await createP3Server();
-  t.after(() => server.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
   async function setupRichTurnPage() {
-    const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+    const page = await openIsolatedPage(t, { width: 1100, height: 800 });
     await page.goto(server.url("rich-turn"));
     await page.getByText("Long commentary analysis line 12:", { exact: false }).waitFor();
     await page.waitForFunction(
@@ -595,12 +592,7 @@ test("PR3-3: Rich-turn streaming→static continuity (code, Mermaid, WorkspaceIm
 // =============================================================================
 // 4. Cold lazy MessageResponse hold/release fixture (cold reported separately from warm)
 // =============================================================================
-test("PR3-4: Cold lazy MessageResponse hold/release settles cleanly in following and holding (blockIndex)", async (t) => {
-  const server = await createP3Server();
-  t.after(() => server.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
+test("PR3-4: Cold lazy MessageResponse hold/release settles cleanly in following and holding (blockIndex)", async () => {
   async function runColdLazyMode({ holdBlockIndex }) {
     const context = await browser.newContext({ viewport: { width: 1100, height: 800 } });
     const page = await context.newPage();
@@ -764,11 +756,7 @@ test("PR3-4: Cold lazy MessageResponse hold/release settles cleanly in following
 // 5. Table dock test (absent -> mounted -> replaced, same-size toggle, 0 wakeups during streaming)
 // =============================================================================
 test("PR3-5: Scoped table dock handles absent→mounted→replaced, same-size button toggle, and 0 streaming wakeups", async (t) => {
-  const server = await createP3Server();
-  t.after(() => server.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
+  const page = await openIsolatedPage(t, { width: 1000, height: 640 });
   await page.goto(server.url("table-dock", "&tables=3"));
   await page.waitForFunction(() => {
     const wrappers = document.querySelectorAll(
@@ -879,11 +867,7 @@ test("PR3-5: Scoped table dock handles absent→mounted→replaced, same-size bu
 // 6. CollapsibleText (tall sent-user, commentary, keyboard focus, embedded natural-flow, standalone)
 // =============================================================================
 test("PR3-6: CollapsibleText handles manual tall collapse reveal, commentary hold, focus expansion, embedded & standalone", async (t) => {
-  const server = await createP3Server();
-  t.after(() => server.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  const page = await openIsolatedPage(t, { width: 1200, height: 800 });
   await page.goto(server.url("collapsible-text"));
   await page.waitForFunction(
     () =>
@@ -1013,11 +997,7 @@ test("PR3-6: CollapsibleText handles manual tall collapse reveal, commentary hol
 // 7. Profiled before/after check: callback duration, layout reads, React commits on wide tables
 // =============================================================================
 test("PR3-7: Profiled streaming with 10 wide tables shows major reduction vs per-table global observer", async (t) => {
-  const server = await createP3Server();
-  t.after(() => server.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
+  const page = await openIsolatedPage(t, { width: 1000, height: 640 });
   await page.goto(server.url("profile-tables", "&tables=10"));
   await page.waitForFunction(
     () =>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
@@ -28,11 +28,27 @@ function launchBrowser() {
   });
 }
 
-async function openFixturePage(browser, url, viewport = { width: 1280, height: 860 }) {
-  const page = await browser.newPage({ viewport, serviceWorkers: "block" });
+let fixture;
+let browser;
+
+before(async () => {
+  fixture = await createReadingFixture({ pageCount: 2 });
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+  await fixture?.close();
+});
+
+async function openFixturePage(t, viewport = { width: 1280, height: 860 }, { pageCount = 2 } = {}) {
+  fixture.reset({ pageCount });
+  const context = await browser.newContext({ viewport, serviceWorkers: "block" });
+  t.after(() => context.close());
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(url);
+  await page.goto(fixture.url);
   await page.getByText("Live output.", { exact: true }).waitFor();
   await waitFrames(page, 6);
   return { page, errors };
@@ -91,12 +107,7 @@ function buildSilentWavBase64(durationSec = 0.6, sampleRate = 8000) {
 }
 
 test("G1: 1,000-turn sweeps enforce <=40 mounted budget, 3-sweep after-GC plateau, and 0 ResizeObserver/Blob leaks", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url);
+  const { page, errors } = await openFixturePage(t);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("HeapProfiler.enable");
 
@@ -213,12 +224,7 @@ test("G1: 1,000-turn sweeps enforce <=40 mounted budget, 3-sweep after-GC platea
 });
 
 test("G2: continuous 420 <-> 960px width drag preserves same word within <=2px at intermediate frames and endpoints plus <=4px media fallback", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url);
+  const { page, errors } = await openFixturePage(t);
   const denseBody = (idx) =>
     Array.from(
       { length: 12 },
@@ -349,12 +355,7 @@ test("G2: continuous 420 <-> 960px width drag preserves same word within <=2px a
 });
 
 test("G3: cross-turn drag selection and copy work upward, downward, and deterministically beyond 120 turns without silent truncation", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 4 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url);
+  const { page, errors } = await openFixturePage(t, undefined, { pageCount: 4 });
   const turns = Array.from({ length: 140 }, (_, i) =>
     completedTurn(`g3-${i}`, [
       userItem(`g3-u-${i}`, `G3_USER_${i}`),
@@ -425,12 +426,7 @@ test("G3: cross-turn drag selection and copy work upward, downward, and determin
 });
 
 test("G4: ThreadFindBar searches Markdown, questionAnswer, never-opened TurnProgress, concurrent views, and capped indicator with 0 DOM mutation", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url);
+  const { page, errors } = await openFixturePage(t);
   const turns = [
     completedTurn("g4-0", [
       userItem("g4-u-0", "Ask about amber"),
@@ -540,12 +536,7 @@ test("G4: ThreadFindBar searches Markdown, questionAnswer, never-opened TurnProg
 });
 
 test("G5: navigation jumps, interrupted A->B intentEpoch fencing, and evicted/missing statuses behave deterministically", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url);
+  const { page, errors } = await openFixturePage(t);
   const turns = Array.from({ length: 60 }, (_, i) =>
     completedTurn(`g5-${i}`, [
       userItem(`g5-u-${i}`, `G5 navigation user ${i}`),
@@ -598,12 +589,7 @@ test("G5: navigation jumps, interrupted A->B intentEpoch fencing, and evicted/mi
 });
 
 test("G6: stable-window scroll ticks incur 0 Messages parent commits and 0 child commits with bounded range-change cost", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url);
+  const { page, errors } = await openFixturePage(t);
   const turns = Array.from({ length: 80 }, (_, i) =>
     completedTurn(`g6-${i}`, [
       userItem(`g6-u-${i}`, `G6 user ${i}`),
@@ -669,12 +655,7 @@ test("G6: stable-window scroll ticks incur 0 Messages parent commits and 0 child
 });
 
 test("G7: unmount/remount preserves ToolEvent/TurnFileSummary expansion (0 redundant RPCs), real <audio> position, and releases focus before unmount", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url);
+  const { page, errors } = await openFixturePage(t);
   const wavBase64 = buildSilentWavBase64(0.8);
 
   await page.evaluate((audioB64) => {
@@ -788,13 +769,8 @@ test("G7: unmount/remount preserves ToolEvent/TurnFileSummary expansion (0 redun
 });
 
 test("G8: near-bottom shrink-clamp with active 250ms upward-gesture flag absorbs residual (-10px) at 0 scroll writes, then flushes atomically to 1830 with word at Y=60", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
   // 按 Round 3 决议：400px 视口高驱动真实阅读所有者，复现 Codex Astra 的 Chromium 贴底收缩夹断探针。
-  const { page, errors } = await openFixturePage(browser, fixture.url, { width: 960, height: 480 });
+  const { page, errors } = await openFixturePage(t, { width: 960, height: 480 });
   const turns = Array.from({ length: 40 }, (_, i) =>
     completedTurn(`g8-${i}`, [
       userItem(`g8-u-${i}`, `G8 prompt ${i}`),
@@ -1006,12 +982,7 @@ test("G8: near-bottom shrink-clamp with active 250ms upward-gesture flag absorbs
 });
 
 test("G8-matrix: positive +440px growth, mid-list -440px shrink, row-0 pin flush, and top-edge flush preserve anchor cleanly", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url, { width: 960, height: 480 });
+  const { page, errors } = await openFixturePage(t, { width: 960, height: 480 });
   const turns = Array.from({ length: 40 }, (_, i) =>
     completedTurn(`g8m-${i}`, [
       userItem(`g8m-u-${i}`, `G8 matrix prompt ${i}`),
@@ -1092,12 +1063,7 @@ test("G8-matrix: positive +440px growth, mid-list -440px shrink, row-0 pin flush
 });
 
 test("G8-stream-upward: continuous upward wheel while Turn 1 streams incurs 0 reverse pull-back scrollTop writes", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 2 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-
-  const { page, errors } = await openFixturePage(browser, fixture.url, {
+  const { page, errors } = await openFixturePage(t, {
     width: 1280,
     height: 840,
   });

@@ -476,7 +476,7 @@ export function useReadingLayout(
         const userScrollDelta =
           sameViewportSize &&
           prevView &&
-          !position.hasPendingProgrammaticScroll() &&
+          !position.hasPendingProgrammaticScroll(element.scrollTop) &&
           !isTransientCommitShrinkClamp &&
           !isShrinkClamped
             ? element.scrollTop - prevView.top
@@ -518,7 +518,7 @@ export function useReadingLayout(
           const provenanceProven =
             !!measuredAnchor &&
             sameViewportSize &&
-            !position.hasPendingProgrammaticScroll() &&
+            !position.hasPendingProgrammaticScroll(element.scrollTop) &&
             !ambiguousClampProvenance;
           const decision = evaluateResidualHold({
             holding: true,
@@ -582,6 +582,7 @@ export function useReadingLayout(
           if (recaptured) {
             reading.current = attachHoldingAnchor(state, recaptured);
           }
+          invalidateProgrammaticScroll();
           position.consumeUserGesture();
         }
         if (!position.isWheelMomentumActive() && !widthReflow?.isActive()) {
@@ -672,7 +673,7 @@ export function useReadingLayout(
       const prevView = readingViews.get(activeOwner.current ?? owner);
       if (
         prevView &&
-        !position.hasPendingProgrammaticScroll() &&
+        !position.hasPendingProgrammaticScroll(element.scrollTop) &&
         Math.abs(element.scrollTop - prevView.top) > 0.5
       ) {
         position.updateReading();

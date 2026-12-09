@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 const require = createRequire(new URL("../renderer/package.json", import.meta.url));
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { IntlProvider } = require("react-intl");
 
 const createTestServer = () =>
-  createServer({
+  createRendererSmokeServer({
     root: fileURLToPath(new URL("../renderer/", import.meta.url)),
     configFile: false,
+    mode: undefined,
     plugins: [
       {
         name: "static-locale-preferences",
@@ -30,7 +31,8 @@ const createTestServer = () =>
       },
     ],
     resolve: { alias: { "@": fileURLToPath(new URL("../renderer/src/", import.meta.url)) } },
-    optimizeDeps: { noDiscovery: true, include: [] },
+    noDiscovery: true,
+    include: [],
     server: { middlewareMode: true, watch: null },
     appType: "custom",
     oxc: { jsx: { runtime: "automatic" } },

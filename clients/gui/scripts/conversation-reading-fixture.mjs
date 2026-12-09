@@ -79,6 +79,7 @@ const baseline = () => ({
 });
 
 export async function createReadingFixture({ deferredTools = false, pageCount = 12 } = {}) {
+  let activePageCount = pageCount;
   const detailItems = new Map();
   const defer = (turn, item, { oversized = false } = {}) => {
     const { items: _items, ...turnHead } = turn;
@@ -218,8 +219,8 @@ export async function createReadingFixture({ deferredTools = false, pageCount = 
         turn: { id: value.id, status: value.status, durationMs: value.durationMs },
         item,
       })),
-      nextCursor: n < pageCount - 1 ? `page:${n + 1}` : null,
-      complete: n === pageCount - 1,
+      nextCursor: n < activePageCount - 1 ? `page:${n + 1}` : null,
+      complete: n === activePageCount - 1,
     };
   };
   const rpc = async (client, { method, params }) => {
@@ -365,6 +366,17 @@ export async function createReadingFixture({ deferredTools = false, pageCount = 
       await vite.close();
     },
     snapshot,
+    reset({ pageCount: nextPageCount = pageCount } = {}) {
+      activePageCount = nextPageCount;
+      calls.length = 0;
+      observation = structuredClone(initial);
+      concisePages = false;
+      observationRevision = 0;
+      failNext = false;
+      failures = 0;
+      hold = false;
+      for (const entry of held.splice(0)) entry.resolve();
+    },
     replaceObservation(next, { concise = false } = {}) {
       concisePages = concise;
       observation = structuredClone(next);

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer, transformWithOxc } from "vite-plus";
+import { transformWithOxc } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { chromium } = createRequire(join(gui, "app/package.json"))("playwright-core");
@@ -40,11 +41,8 @@ function Fixture() {
 createRoot(document.getElementById('root')).render(<Fixture />);
 `;
 const virtual = "\0provider-startup-recovery.tsx";
-const vite = await createServer({
-  root: join(gui, "renderer"),
-  configFile: join(gui, "renderer/vite.config.ts"),
-  mode: "design-system",
-  server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+const vite = await createRendererSmokeServer({
+  server: { hmr: false, watch: null },
   plugins: [
     {
       name: "provider-startup-recovery-fixture",

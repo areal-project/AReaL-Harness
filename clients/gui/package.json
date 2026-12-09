@@ -185,6 +185,7 @@
     "test:conversation-reading:cold": "AREAL_SMOKE_COLD=1 pnpm run test:conversation-reading",
     "test:reading-ownership-cache": "node --test scripts/reading-ownership-cache-p1.test.mjs",
     "test:reading-virtual": "node --test scripts/reading-virtual-p2.test.mjs",
+    "test:reading-long-active-turn": "node --test scripts/reading-long-active-turn-replay.test.mjs",
     "test:rich-render": "node --test scripts/reading-rich-render-p3.test.mjs",
     "test:tool-detail-ui": "node scripts/tool-detail-ui-smoke.mjs",
     "test:snapshots": "AREAL_SNAPSHOTS_REGRESSION=1 node scripts/composer-smoke.mjs",
