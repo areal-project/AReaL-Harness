@@ -109,7 +109,7 @@ In a separate [75-task study](https://github.com/areal-project/AReaL-Harness/blo
 
 ### December 2026 — Measuring long runs
 
-With the model, task environment, and budget matched within each comparison, AReaL-Harness showed clear advantages in [long-task efficiency against Codex](#benchmark-results), [resource use against Claude Code](../docs/benchmarks/reports/perf-pro-five-report.en.md#all-attempts), and [browser-task scores against DeepSeek Harness](../docs/benchmarks/reports/standard122-execution-gap.en.md#platform-scores-with-equally-weighted-domains).
+AReaL-Harness made substantial gains in this release, pairing strong solve rates with efficient token use on long, complex tasks. The [three benchmarks reported above](#benchmark-results) and separate evaluations on widely used open-source suites showed clear advantages in comparisons with leading agents such as Codex, Claude Code, and DeepSeek Harness.
 
 ### Next — Open the RSI toolkit to everyone
 
