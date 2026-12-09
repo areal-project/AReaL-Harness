@@ -63,13 +63,53 @@ def load_reports(reports_dir, ci_run=None):
     return reports, failures
 
 
-def validate(plan, reports, groups, ci_run=None, platform=None):
+def tiering_permitted(plan, event_name=None):
+    tiering = plan.get("tiering") or {}
+    return (
+        bool(tiering.get("enabled"))
+        and tiering.get("tier") == "pr-fast-renderer"
+        and not plan.get("selectionFallback")
+        and plan.get("selectionMode", "diff") == "diff"
+        and not plan.get("fallbackPaths")
+        and (event_name is None or event_name == "pull_request")
+    )
+
+
+def deferred_items_for_workflow(plan, groups, platform=None):
+    return [
+        {
+            "id": item["id"],
+            "group": item["group"],
+            "status": "deferred-to-merge-queue",
+            "executionTier": "merge-queue",
+        }
+        for item in plan["items"]
+        if item["group"] in groups
+        and (platform is None or platform in item["platforms"])
+        and item.get("executionTier") == "merge-queue"
+    ]
+
+
+def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=None):
     expected = {
         item["id"]: item
         for item in plan["items"]
         if item["group"] in groups and (platform is None or platform in item["platforms"])
     }
+    pr_push_expected = {
+        name: item
+        for name, item in expected.items()
+        if item.get("executionTier", "pr-push") != "merge-queue"
+    }
+    deferred_expected = {
+        name: item for name, item in expected.items() if item.get("executionTier") == "merge-queue"
+    }
+    allow_deferred = tiering_permitted(plan, event_name=event_name)
     failures = []
+    if deferred_expected and not allow_deferred:
+        failures.append(
+            "deferred merge-queue checks are forbidden: " + ", ".join(sorted(deferred_expected))
+        )
     actual = {}
     for report in reports:
         try:
@@ -109,6 +149,12 @@ def validate(plan, reports, groups, ci_run=None, platform=None):
                 failures.append("wrong platform for " + name)
             if ci_run and report.get("platform") != scope.CI_PLATFORMS[item["group"]]:
                 failures.append("wrong CI execution lane for " + name)
+            if name in deferred_expected and allow_deferred:
+                if result.get("status") != "deferred-to-merge-queue":
+                    failures.append(
+                        f"deferred check {name} reported unexpected status {result.get('status')!r}"
+                    )
+                continue
             if result.get("status") == "blocked":
                 reason = result.get("reason")
                 suffix = f" (blocked: {reason})" if reason else " (blocked)"
@@ -128,23 +174,79 @@ def validate(plan, reports, groups, ci_run=None, platform=None):
                     for test in tests
                 ):
                     failures.append("runner contains unfinished tests: " + name)
+    required_for_run = pr_push_expected if allow_deferred else expected
     failures.extend(
-        "missing required check " + name for name in sorted(set(expected) - set(actual))
+        "missing required check " + name for name in sorted(set(required_for_run) - set(actual))
     )
     return failures
 
 
-def validate_jobs(plan, workflow, needs):
+def validate_jobs(plan, workflow, needs, *, event_name=None):
     failures = []
+    allow_deferred = tiering_permitted(plan, event_name=event_name)
     for job, groups in scope.JOB_GROUPS[workflow].items():
         if job not in needs:
             failures.append("missing required job " + job)
             continue
-        needed = groups is None or any(item["group"] in groups for item in plan["items"])
+        if groups is None:
+            needed = True
+            deferred = False
+        else:
+            matching_items = [item for item in plan["items"] if item["group"] in groups]
+            active_items = [
+                item
+                for item in matching_items
+                if item.get("executionTier", "pr-push") != "merge-queue"
+            ]
+            deferred_items = [
+                item for item in matching_items if item.get("executionTier") == "merge-queue"
+            ]
+            needed = bool(active_items)
+            deferred = bool(deferred_items) and not active_items
         value = needs[job].get("result")
-        if value != "success" and (needed or value != "skipped"):
+        if deferred:
+            if not allow_deferred:
+                failures.append(f"job {job}: deferred to merge-queue is forbidden (result={value})")
+            elif value != "skipped":
+                failures.append(
+                    f"job {job}: {value}; expected skipped because deferred to merge-queue"
+                )
+        elif value != "success" and (needed or value != "skipped"):
             failures.append(f"job {job}: {value}; applicable={needed}")
     return failures
+
+
+def write_step_summary(workflow, payload):
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+    tiering = payload.get("tiering") or {}
+    deferred = payload.get("deferredToMergeQueue") or []
+    lines = [
+        f"## {workflow.upper()} gate summary",
+        "",
+        f"- **Status**: `{'passed' if payload['passed'] else 'failed'}`",
+        f"- **Plan hash**: `{payload['planHash']}`",
+        f"- **Tier**: `{tiering.get('tier', 'full-native')}` (`enabled={str(bool(tiering.get('enabled'))).lower()}`)",
+        "",
+        "### deferredToMergeQueue",
+        "",
+    ]
+    if deferred:
+        lines.append(
+            "Deferred macOS checks are **not** marked `passed`; they execute mandatorily on `merge_group`:"
+        )
+        lines.append("")
+        for entry in deferred:
+            lines.append(f"- `{entry['id']}` (group `{entry['group']}`): `{entry['status']}`")
+    else:
+        lines.append("- None (`[]`)")
+    if payload["failures"]:
+        lines.extend(["", "### Failures", ""])
+        for message in payload["failures"]:
+            lines.append(f"- {message}")
+    with open(summary_path, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
 
 
 def main():
@@ -153,7 +255,13 @@ def main():
         "--workflow", choices=("gui", "verify", "release"), default=os.environ.get("GATE_KIND")
     )
     parser.add_argument("--base")
+    parser.add_argument("--plan-file", type=Path)
     parser.add_argument("--expected-plan-hash")
+    parser.add_argument(
+        "--merge-queue-tiering",
+        action="store_true",
+        help="Use recorded pull_request tiering flag when independently recomputing the plan",
+    )
     parser.add_argument("--reports", type=Path, default=ROOT / "target/ci/checks")
     args = parser.parse_args()
     if args.workflow == "release":
@@ -172,23 +280,58 @@ def main():
         return 0 if passed else 1
     if args.workflow not in scope.WORKFLOW_GROUPS:
         raise ValueError("a declared workflow gate is required")
-    plan = scope.repository_plan(ROOT, args.base)
+    event_name = os.environ.get("GITHUB_EVENT_NAME") or ""
+    extra_failures = []
+    if args.merge_queue_tiering and event_name != "pull_request":
+        extra_failures.append(
+            f"merge-queue tiering is forbidden on {event_name or 'non-pull_request'} event"
+        )
+    effective_tiering = bool(args.merge_queue_tiering) and event_name == "pull_request"
+    plan = scope.repository_plan(ROOT, args.base, merge_queue_tiering=effective_tiering)
     identity = evidence.current_identity(plan)
     ci_run = (identity["ciRunId"], identity["ciAttempt"])
     reports, failures = load_reports(args.reports, ci_run)
-    if args.expected_plan_hash:
+    failures = extra_failures + failures
+    if args.plan_file or args.expected_plan_hash:
         recomputed = scope.canonical_plan_hash(plan)
-        if plan["planHash"] != recomputed or recomputed != args.expected_plan_hash:
+        if plan["planHash"] != recomputed:
+            failures.append(
+                f"recomputed planHash ({plan['planHash']}) differs from canonical hash ({recomputed})"
+            )
+        if args.plan_file:
+            try:
+                embedded_plan = json.loads(args.plan_file.read_text())
+            except (OSError, json.JSONDecodeError) as error:
+                failures.append(f"failed to read plan file {args.plan_file}: {error}")
+            else:
+                embedded_hash = embedded_plan.get("planHash")
+                embedded_canonical = scope.canonical_plan_hash(embedded_plan)
+                if embedded_hash != embedded_canonical:
+                    failures.append(
+                        f"embedded planHash ({embedded_hash}) differs from canonical hash ({embedded_canonical})"
+                    )
+                elif embedded_hash != recomputed:
+                    failures.append(
+                        f"embedded planHash ({embedded_hash}) differs from recomputed planHash ({recomputed})"
+                    )
+        if args.expected_plan_hash and recomputed != args.expected_plan_hash:
             failures.append(
                 f"recomputed planHash ({plan['planHash']}) differs from expected plan_hash ({args.expected_plan_hash})"
             )
+    gate_event_name = event_name if event_name else None
     failures += validate(
         plan,
         reports,
         scope.WORKFLOW_GROUPS[args.workflow],
         ci_run,
+        event_name=gate_event_name,
     )
-    failures += validate_jobs(plan, args.workflow, json.loads(os.environ.get("NEEDS_JSON", "{}")))
+    failures += validate_jobs(
+        plan,
+        args.workflow,
+        json.loads(os.environ.get("NEEDS_JSON", "{}")),
+        event_name=gate_event_name,
+    )
     try:
         journeys = evidence.summarize(
             plan,
@@ -200,18 +343,18 @@ def main():
     except ValueError as error:
         failures.append(str(error))
         journeys = []
-    print(
-        json.dumps(
-            {
-                "planHash": plan["planHash"],
-                "failures": failures,
-                "passed": not failures,
-                "journeys": journeys,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
+    deferred_items = deferred_items_for_workflow(plan, scope.WORKFLOW_GROUPS[args.workflow])
+    payload = {
+        "planHash": plan["planHash"],
+        "tiering": plan.get("tiering")
+        or {"enabled": False, "tier": "full-native", "deferredGroups": []},
+        "deferredToMergeQueue": deferred_items,
+        "failures": failures,
+        "passed": not failures,
+        "journeys": journeys,
+    }
+    write_step_summary(args.workflow, payload)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 1 if failures else 0
 
 

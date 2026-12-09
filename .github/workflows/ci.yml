@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   schedule:
     # 每日 UTC 18:30 执行完整 Alpine musl 容器构建与验收，防止非容器 PR 走快路径后累积 musl 漂移。
@@ -1133,12 +1135,16 @@ jobs:
           python-version: '3.13'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           pattern: ci-checks-${{ github.run_id }}-*
           path: target/ci/checks
       - name: Require every planned host, native, container and audit check
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-gate.py --workflow verify --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}"
+        run: python3 scripts/ci-gate.py --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}"
       - name: Prune stale main-branch Actions caches after saves
         if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true') }}
         env:

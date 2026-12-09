@@ -108,6 +108,7 @@ JOB_GROUPS = {
         "linux-core-contracts": {"linux-core-contracts"},
         "relay-contracts": {"relay"},
         "gui": {"gui-build"},
+        "core-contract-shards": {"core-contracts", "gui-native-checks"},
         "core-contracts": {"core-contracts", "gui-native-checks"},
         "smoke": {"smoke"},
     },
@@ -374,7 +375,38 @@ HOST_PROTOCOL_EXACT_PATHS = frozenset(
 )
 # test:unit 已拆入独立并行 job gui-unit，test:regressions 已由 gui-regressions 在 commit phase 单独执行。
 PORTABLE_SPLIT_SCRIPTS = frozenset({"test:unit", "test:regressions"})
+# 两层门禁（pr-fast-renderer）仅允许推迟这 4 个 macOS 组到 merge_group；所有 Linux 组在 PR push 必跑。
+DEFERRED_MACOS_GROUPS = frozenset({"gui-build", "core-contracts", "gui-native-checks", "smoke"})
+# 仅纯前端/设计系统/渲染基线路径可命中 pr-fast-renderer；其余任意改动（含 app/、非 ui 包、脚本、锁文件、Core 等）闭环回落 full-native。
+FAST_RENDERER_PREFIXES = (
+    "clients/gui/renderer/",
+    "clients/gui/packages/ui/",
+    "clients/gui/design-system/",
+)
+FAST_RENDERER_EXACT_PATHS = frozenset(
+    {
+        "clients/gui/bundle-budget.json",
+        "clients/gui/health-baseline.json",
+        "clients/gui/design-system-baseline.json",
+    }
+)
 _UNSET = object()
+
+
+def _normalize_posix_path(path):
+    if not isinstance(path, str):
+        return ""
+    normalized = path.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def is_fast_renderer_path(path):
+    normalized = _normalize_posix_path(path)
+    if not normalized or normalized.startswith("/") or ".." in Path(normalized).parts:
+        return False
+    return normalized in FAST_RENDERER_EXACT_PATHS or normalized.startswith(FAST_RENDERER_PREFIXES)
 
 
 def impact(paths):
@@ -611,7 +643,7 @@ def resolve_trusted_ancestor(root, revision):
     return None
 
 
-def repository_plan(root, base=None):
+def repository_plan(root, base=None, *, merge_queue_tiering=False):
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text()) if event_path else {}
     event_name = os.environ.get("GITHUB_EVENT_NAME") or ""
@@ -713,12 +745,15 @@ def repository_plan(root, base=None):
         "inputHash": input_key(root, comparison),
     }
     manifest = json.loads((root / "clients/gui/scripts/test-manifest.json").read_text())
+    # 两层门禁仅允许在 pull_request 事件且显式开启时生效；merge_group / push / workflow_dispatch 一律强制全量。
+    effective_tiering = bool(merge_queue_tiering) and event_name == "pull_request" and not fallback
     plan = build_plan(
         sorted(set(paths)),
         source,
         manifest,
         selection_mode=selection_mode,
         comparison_base=comparison_base,
+        merge_queue_tiering=effective_tiering,
     )
     if fallback:
         plan["selectionFallback"] = "comparison unavailable; every tracked input selected"
@@ -726,7 +761,15 @@ def repository_plan(root, base=None):
     return plan
 
 
-def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_base=_UNSET):
+def build_plan(
+    paths,
+    source,
+    manifest,
+    *,
+    selection_mode="diff",
+    comparison_base=_UNSET,
+    merge_queue_tiering=False,
+):
     """计划不接收环境能力；缺少前提只能产生 blocked，不能删项。"""
     if comparison_base is _UNSET:
         comparison_base = source.get("baseRevision")
@@ -1454,6 +1497,27 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
     for item in items:
         if item["id"] in production_tasks:
             item["productionTask"] = production_tasks[item["id"]]
+    tiering_requested = bool(merge_queue_tiering)
+    fast_renderer_eligible = (
+        tiering_requested
+        and selection_mode == "diff"
+        and not affected["unknown"]
+        and bool(affected["code"])
+        and all(is_fast_renderer_path(path) for path in affected["code"])
+    )
+    selected_tier = "pr-fast-renderer" if fast_renderer_eligible else "full-native"
+    deferred_groups = sorted(DEFERRED_MACOS_GROUPS) if selected_tier == "pr-fast-renderer" else []
+    tiering = {
+        "enabled": tiering_requested,
+        "tier": selected_tier,
+        "deferredGroups": deferred_groups,
+    }
+    for item in items:
+        item["executionTier"] = (
+            "merge-queue"
+            if selected_tier == "pr-fast-renderer" and item["group"] in DEFERRED_MACOS_GROUPS
+            else "pr-push"
+        )
     items.sort(
         key=lambda item: 1 if item["id"] == "schema" else 0 if item["phase"] == "commit" else 2
     )
@@ -1462,6 +1526,7 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
         "source": source,
         "selectionMode": selection_mode,
         "comparisonBase": comparison_base,
+        "tiering": tiering,
         "paths": paths,
         "fallbackPaths": affected["unknown"],
         "affectedJourneys": affected_journeys,
@@ -1667,11 +1732,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base")
     parser.add_argument("--output", type=Path, default=ROOT / "target/ci/plan.json")
+    parser.add_argument(
+        "--merge-queue-tiering",
+        action="store_true",
+        help="Enable opt-in pr-fast-renderer tiering on pull_request events",
+    )
     args = parser.parse_args()
-    plan = repository_plan(ROOT, args.base)
+    plan = repository_plan(ROOT, args.base, merge_queue_tiering=args.merge_queue_tiering)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n")
     groups = {item["group"] for item in plan["items"]}
+    active_groups = {
+        item["group"]
+        for item in plan["items"]
+        if item.get("executionTier", "pr-push") != "merge-queue"
+    }
     manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
     matrix = smoke_matrix(plan, manifest)
     shards = smoke_shards(plan, manifest)
@@ -1753,11 +1828,11 @@ if __name__ == "__main__":
         selection_mode=plan.get("selectionMode"),
     )
     outputs = {
-        name.replace("-", "_"): str(name in groups).lower()
+        name.replace("-", "_"): str(name in active_groups).lower()
         for name in set().union(*WORKFLOW_GROUPS.values())
     }
     outputs.update(
-        gui=str(bool(groups & WORKFLOW_GROUPS["gui"])).lower(),
+        gui=str(bool(active_groups & WORKFLOW_GROUPS["gui"])).lower(),
         release=str(applicable("release", plan["paths"])).lower(),
         smoke_matrix=json.dumps(matrix, separators=(",", ":")),
         smoke_shards=json.dumps(shards, separators=(",", ":")),
@@ -1777,6 +1852,9 @@ if __name__ == "__main__":
         input_hash=plan["source"]["inputHash"],
         comparison_base=plan.get("comparisonBase") or "",
         selection_mode=plan.get("selectionMode", "diff"),
+        tiering_enabled=str(bool(plan["tiering"]["enabled"])).lower(),
+        selected_tier=plan["tiering"]["tier"],
+        deferred_groups=",".join(plan["tiering"]["deferredGroups"]),
     )
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -1786,6 +1864,7 @@ if __name__ == "__main__":
         json.dumps(
             {
                 "source": plan["source"],
+                "tiering": plan["tiering"],
                 "required": [item["id"] for item in plan["items"]],
                 "fallbackPaths": plan["fallbackPaths"],
             },

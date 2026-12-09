@@ -466,5 +466,122 @@ class VerificationTests(unittest.TestCase):
         self.assertFalse((destination / verification.LOCK).exists())
 
 
+class VerificationEvidenceTieringTests(unittest.TestCase):
+    def _load_evidence(self):
+        ev_spec = importlib.util.spec_from_file_location(
+            "verification_evidence_test", ROOT / "scripts/verification-evidence.py"
+        )
+        ev = importlib.util.module_from_spec(ev_spec)
+        ev_spec.loader.exec_module(ev)
+        return ev
+
+    def _plan(self, *, macos_tier="merge-queue"):
+        return {
+            "schemaVersion": 1,
+            "planHash": "plan-hash",
+            "source": {
+                "baseRevision": "base",
+                "sourceRevision": "head",
+                "headRevision": "head",
+                "inputHash": "inputs",
+            },
+            "affectedJourneys": ["unknown-receipt-recovery"],
+            "journeyAuthorities": {"unknown-receipt-recovery": ["host", "core", "runtime"]},
+            "journeyChecks": {
+                "unknown-receipt-recovery": [
+                    "smoke:test:conversation-reading:cold",
+                    "smoke:test:history-compat",
+                    "smoke:test:service-reopen",
+                ]
+            },
+            "journeyEvidence": {
+                "unknown-receipt-recovery": {
+                    "journeyId": "unknown-receipt-recovery",
+                    "check": "smoke:test:service-reopen",
+                    "terminalFacts": [
+                        "originalRequestRetained",
+                        "receiptReconciled",
+                        "noReplay",
+                        "cleanupSettled",
+                    ],
+                }
+            },
+            "items": [
+                {
+                    "id": "smoke:test:conversation-reading:cold",
+                    "group": "gui-browser",
+                    "platforms": ["linux", "darwin"],
+                    "executionTier": "pr-push",
+                },
+                {
+                    "id": "smoke:test:history-compat",
+                    "group": "smoke",
+                    "platforms": ["darwin"],
+                    "executionTier": macos_tier,
+                },
+                {
+                    "id": "smoke:test:service-reopen",
+                    "group": "smoke",
+                    "platforms": ["darwin"],
+                    "executionTier": macos_tier,
+                },
+            ],
+        }
+
+    def test_deferred_to_merge_queue_is_never_passed_and_respects_error_precedence(self):
+        ev = self._load_evidence()
+        self.assertIn("deferred-to-merge-queue", ev.STATUSES)
+        plan = self._plan(macos_tier="merge-queue")
+        identity = {"planHash": "plan-hash", **plan["source"], "ciRunId": "r1", "ciAttempt": "1"}
+
+        # 1. PR 侧 Linux 检查通过、macOS 检查推迟 -> 旅程与未完成事实均显式为 deferred-to-merge-queue，绝不报 passed。
+        linux_pass = [
+            {"id": "smoke:test:conversation-reading:cold", "status": "passed", "exitCode": 0}
+        ]
+        deferred_summary = ev.summarize(plan, linux_pass, "passed", identity)[0]
+        self.assertEqual(deferred_summary["status"], "deferred-to-merge-queue")
+        self.assertEqual(deferred_summary["missingChecks"], [])
+        self.assertEqual(
+            deferred_summary["deferredChecks"],
+            ["smoke:test:history-compat", "smoke:test:service-reopen"],
+        )
+        self.assertTrue(
+            all(fact["status"] == "deferred-to-merge-queue" for fact in deferred_summary["facts"])
+        )
+
+        # 2. 失败/阻断/取消/失效/运行中/缺失非推迟检查均严格优先于 deferred-to-merge-queue。
+        for higher_status in ("invalidated", "failed", "blocked", "cancelled", "running"):
+            with self.subTest(higher_status=higher_status):
+                row = {
+                    "id": "smoke:test:conversation-reading:cold",
+                    "status": higher_status,
+                    "exitCode": 1 if higher_status == "failed" else None,
+                }
+                summary = ev.summarize(plan, [row], None, identity)[0]
+                self.assertEqual(summary["status"], higher_status)
+
+        # 缺失 pr-push 必选检查 -> pending 严格优先于 deferred-to-merge-queue。
+        missing_pr_push = ev.summarize(plan, [], None, identity)[0]
+        self.assertEqual(missing_pr_push["status"], "pending")
+        self.assertEqual(missing_pr_push["missingChecks"], ["smoke:test:conversation-reading:cold"])
+
+        # report_status 为 cancelled / invalidated 同样严格优先于 deferred-to-merge-queue。
+        for report_status in ("cancelled", "invalidated"):
+            with self.subTest(report_status=report_status):
+                summary = ev.summarize(plan, linux_pass, report_status, identity)[0]
+                self.assertEqual(summary["status"], report_status)
+
+        # 3. merge_group 全量计划（无 merge-queue 推迟项）：缺 macOS 检查报 pending，绝不报 deferred-to-merge-queue。
+        full_plan = self._plan(macos_tier="pr-push")
+        full_missing = ev.summarize(full_plan, linux_pass, "passed", identity)[0]
+        self.assertEqual(full_missing["status"], "pending")
+        self.assertNotIn("deferredChecks", full_missing)
+        self.assertEqual(
+            full_missing["missingChecks"],
+            ["smoke:test:history-compat", "smoke:test:service-reopen"],
+        )
+        self.assertTrue(all(fact["status"] == "pending" for fact in full_missing["facts"]))
+
+
 if __name__ == "__main__":
     unittest.main()

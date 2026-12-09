@@ -60,18 +60,20 @@ def digest(path):
 
 
 def progress(plan, report):
-    states = {
-        name: []
-        for name in (
-            "passed",
-            "failed",
-            "blocked",
-            "pending",
-            "running",
-            "invalidated",
-            "cancelled",
-        )
-    }
+    has_deferred = any(item.get("executionTier") == "merge-queue" for item in plan["items"]) or any(
+        result.get("status") == "deferred-to-merge-queue" for result in report["results"]
+    )
+    state_names = (
+        "passed",
+        "failed",
+        "blocked",
+        "pending",
+        "running",
+        "invalidated",
+        "cancelled",
+        *(("deferred-to-merge-queue",) if has_deferred else ()),
+    )
+    states = {name: [] for name in state_names}
     results = {result["id"]: result for result in report["results"]}
     required = {item["id"] for item in plan["items"]}
     if len(results) != len(report["results"]) or set(results) - required:
@@ -83,6 +85,8 @@ def progress(plan, report):
             if name in results
             else "running"
             if report.get("activeItem") == name
+            else "deferred-to-merge-queue"
+            if item.get("executionTier") == "merge-queue"
             else "pending"
         )
         if status == "passed" and report["status"] == "invalidated":
@@ -94,7 +98,15 @@ def progress(plan, report):
         "status": next(
             (
                 name
-                for name in ("failed", "invalidated", "blocked", "cancelled", "running", "pending")
+                for name in (
+                    "failed",
+                    "invalidated",
+                    "blocked",
+                    "cancelled",
+                    "running",
+                    "pending",
+                    *(("deferred-to-merge-queue",) if has_deferred else ()),
+                )
                 if states[name] or report["status"] == name
             ),
             "passed" if required else "not-applicable",
