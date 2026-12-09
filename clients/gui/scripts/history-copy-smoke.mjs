@@ -365,9 +365,18 @@ try {
     },
   });
   await prepareHistorySource(historyOwner, isolatedProjects);
-  hostPid = JSON.parse(
+  const setupHostPid = JSON.parse(
     await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
   ).pid;
+  const setupStop = await historyOwner.client.stop(
+    randomUUID(),
+    historyOwner.client.generation,
+    "ifIdle",
+  );
+  assert.equal(setupStop.state, "completed", "setup Host stop is not settled");
+  historyOwner.close();
+  historyOwner = null;
+  await assertApplicationStopped(binary, env, { pid: setupHostPid });
   assert.equal(await unchanged(join(scratch, "core"), copyHashes), true);
   app = await electron.launch({
     ...(executablePath ? { executablePath, args: [] } : { args: [join(gui, "app")] }),
@@ -377,6 +386,14 @@ try {
   page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
+  await until(
+    async () => (await readHostSnapshot(page)).connection?.state === "ready",
+    "desktop Host ready",
+    { timeout: 120000 },
+  );
+  hostPid = JSON.parse(
+    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
+  ).pid;
   for (const project of isolatedProjects) {
     await call("connect", { projectId: project.id });
     // 历史视图有界缓存；逐个确认打开结果，避免后续打开淘汰已验证的会话。
@@ -781,7 +798,7 @@ try {
   } catch (error) {
     cleanup.errors.push(`Electron close: ${error.message}`);
   }
-  // GUI 退出保留 Host；显式停止同一代际后才核对后台库存。
+  // 桌面退出会随拥有它的 Main 停止本代 Host；仅在 setup 阶段提前失败时补停临时 setup Host。
   try {
     if (historyOwner?.client.generation) {
       const receipt = await historyOwner.client.stop(
@@ -802,7 +819,7 @@ try {
       await assertApplicationStopped(binary, env, meta);
       if (hostPid) await assertApplicationStopped(binary, env, { pid: hostPid });
       cleanup.applicationStopped = serviceMetadataVerified;
-      if (cleanup.hostStop?.state === "completed")
+      if (cleanup.applicationStopped)
         cleanup.keychain = await cleanupSyntheticHostKeychain(
           env.AREAL_HARNESS_SERVICE_HOME,
           scratch,

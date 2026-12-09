@@ -11,7 +11,7 @@ import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { GuiSourceSession } = require("@areal/client/gui-source");
+const { GuiSourceAdapter, GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
 const { HostClient } = require("@areal/client/node");
 const {
   createNativeShellTransport,
@@ -110,11 +110,19 @@ try {
       sandbox_profile: "native",
     },
   });
-  await owner.init({ deferCredentials: true });
-  // gui.registerSource 要求干净的 coreHome；注册完成后再写入桌面别名索引供 desktop.core.subscribe 关联既有 CLI 项目。
   await writeFile(join(source.coreHome, "projects.json"), JSON.stringify([cliProject]), {
     mode: 0o600,
   });
+  const imported = await new GuiSourceAdapter({
+    source,
+    hostHome: home,
+    singletonHeld: true,
+  }).import(requestIdFor(JSON.stringify(source)), { publishOnly: true });
+  assert.ok(
+    imported.kind === "ready" || imported.sourcePublished === true,
+    `unexpected import result: ${JSON.stringify(imported)}`,
+  );
+  await owner.init({ deferCredentials: true });
   const launch = await owner.prepareNative(
     {
       binary,
