@@ -1,0 +1,22 @@
+Cargo.lock
+  h_6273be3493c652 4104,4106
+Cargo.toml
+  h_6273be3493c652 37
+scripts/ci-scope.py
+  h_6273be3493c652 161,1140-1152,1290
+scripts/tests/test_ci_contracts.py
+  h_6273be3493c652 774-775,799,801-811,823-826,833-840,889-895
+scripts/tests/test_sync_vault_in_async.py
+  h_6273be3493c652 23,52-104,106,125,181-211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "974beb4bd5a8ad023f0082a8e9fb872b73302f85",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

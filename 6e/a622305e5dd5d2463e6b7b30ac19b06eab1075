@@ -1,0 +1,30 @@
+.github/workflows/gui.yml
+  h_6273be3493c652 214-215,943
+clients/gui/bundle-budget.json
+  h_6273be3493c652 421,426,431,433,446
+clients/gui/design-system/rule-registry.json
+  h_6273be3493c652 1742,1763,1819,1834,1855
+clients/gui/packages/workbench/client/desktop-contract/generated/management-processes-protocol.ts
+  h_6273be3493c652 25-26
+clients/gui/renderer/src/host-history-cache.ts
+  h_6273be3493c652 41-58,71-76
+clients/gui/renderer/src/host-services.test.ts
+  h_6273be3493c652 2163-2250
+clients/gui/renderer/src/views/ConversationWorkspace.test.tsx
+  h_6273be3493c652 514,622-623
+clients/gui/scripts/design-system-conversation-demo.mjs
+  h_6273be3493c652 51-52,56,179-180
+clients/gui/scripts/design-system-smoke.mjs
+  h_6273be3493c652 942-948,1097-1099
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6ea622305e5dd5d2463e6b7b30ac19b06eab1075",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

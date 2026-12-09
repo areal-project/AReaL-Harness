@@ -1,0 +1,24 @@
+core/app-server/tests/side_executable.rs
+  h_6273be3493c652 459-467,470,474,495,502-512,551-568,657-663,669,671-675,677-678,680,693,709-720
+runtime/exec-native/src/lib.rs
+  h_6273be3493c652 62-113,131-136
+runtime/exec-native/src/sandbox.rs
+  h_6273be3493c652 86-90,92,338-349
+runtime/exec-native/src/sandbox/tests.rs
+  h_6273be3493c652 284,291-301
+scripts/local-service-smoke.mjs
+  h_6273be3493c652 613,615,638-660,662-666,674-676,680,699-704
+tests/e2e/docker/Dockerfile
+  h_6273be3493c652 25,42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "acea75daffec3a90570567480c598121c5eeb1fd",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

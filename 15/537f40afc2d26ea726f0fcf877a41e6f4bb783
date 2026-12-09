@@ -1,0 +1,58 @@
+clients/gui/package.json
+  h_6273be3493c652 186
+clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.test.tsx
+  h_6273be3493c652 20-32
+clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.tsx
+  h_6273be3493c652 1,6-41,46-47,53-55,65-70,72-78,80-81,87-89,91-97,104-140,142,147-149,153,155-156,160,163,166,170
+clients/gui/packages/ui/src/conversation/markdown-surface/markdown-surface.test.tsx
+  h_6273be3493c652 1-107
+clients/gui/packages/ui/src/conversation/markdown-surface/markdown-surface.tsx
+  h_6273be3493c652 1,4-38,40-66,68-71,74,87
+clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.tsx
+  h_6273be3493c652 46-131,225-237,372,374,403,665-668,764-766,784-845,860-861,866-870,875-876,888-896,908,1062,1079-1084
+clients/gui/packages/ui/src/conversation/markdown-table/table-dock-observer.ts
+  h_6273be3493c652 1-292
+clients/gui/packages/ui/src/lib/observe-resize.test.ts
+  h_6273be3493c652 1-93
+clients/gui/packages/ui/src/lib/observe-resize.ts
+  h_6273be3493c652 3-11,16,18,20-23,27-31
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.tsx
+  h_6273be3493c652 104-110
+clients/gui/renderer/src/CollapsibleText.tsx
+  h_6273be3493c652 3-21
+clients/gui/renderer/src/SentUserMessage.tsx
+  h_6273be3493c652 13,179-183
+clients/gui/renderer/src/TurnProgress.layout.css
+  h_6273be3493c652 1-4
+clients/gui/renderer/src/TurnProgress.tsx
+  h_6273be3493c652 2,5,10-12,42,44,47,52-54,56-67,75-81,117-122
+clients/gui/renderer/src/WorkspaceMedia.tsx
+  h_6273be3493c652 79-160,174-183,187-197,202-210,217,248-266
+clients/gui/renderer/src/components/ai-elements/message-code-block.tsx
+  h_6273be3493c652 2,4,9-43,48,56-59,61-87,93-131
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  h_6273be3493c652 621
+clients/gui/renderer/src/components/ai-elements/message.tsx
+  h_6273be3493c652 1,26-40,42-43,45-55,57-80,84-91,98-102
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  h_6273be3493c652 266,364-390
+clients/gui/renderer/src/messages/useReplyContent.tsx
+  h_6273be3493c652 5,124-130
+clients/gui/renderer/test-fixtures/rich-render-p3.tsx
+  h_6273be3493c652 1-809
+clients/gui/scripts/reading-rich-render-p3.test.mjs
+  h_6273be3493c652 1-1099
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 500-507
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "15537f40afc2d26ea726f0fcf877a41e6f4bb783",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

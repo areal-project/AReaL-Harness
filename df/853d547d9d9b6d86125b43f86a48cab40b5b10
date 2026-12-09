@@ -1,0 +1,30 @@
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 275
+clients/gui/scripts/host-client.test.mjs
+  h_6273be3493c652 1413,1513
+clients/gui/scripts/migration-smoke.mjs
+  h_6273be3493c652 1269,1271-1272,1321-1322,1326-1327
+clients/gui/scripts/send-continuity-ui-smoke.mjs
+  h_6273be3493c652 22
+clients/gui/scripts/shared-host-consumers-smoke.mjs
+  h_6273be3493c652 114-117
+clients/gui/scripts/support/manifest-requirements.mts
+  h_6273be3493c652 66-74
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 1107
+clients/gui/scripts/test-manifest.test.mjs
+  h_6273be3493c652 150-161
+clients/gui/scripts/update.test.cjs
+  h_6273be3493c652 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "df853d547d9d9b6d86125b43f86a48cab40b5b10",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

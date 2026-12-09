@@ -1,0 +1,20 @@
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 55-65,68-101,103-118,120,129-134,137-146,285,331-334,356,361,364-367,379,383-386,397,491-493,518
+clients/gui/renderer/src/state/useSessionNavigation.test.tsx
+  h_6273be3493c652 5,1114,1125,1143,1154
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  h_6273be3493c652 22-27,835-836,868
+clients/gui/scripts/reading-layout.test.mjs
+  h_6273be3493c652 418-551
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6ba45973e416d643c5dd050b70158b8f5726422b",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
