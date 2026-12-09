@@ -1,0 +1,16 @@
+.github/workflows/ci-red-main.yml
+  h_6273be3493c652 3,33-35,67-83
+scripts/tests/test_ci_contracts.py
+  h_6273be3493c652 76-83,146-207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4bf9ed0db89a2da2e6e7f31a8e3e1a51ec1167aa",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
