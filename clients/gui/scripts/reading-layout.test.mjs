@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
+import {
+  startContinuousScrollAudit,
+  stopContinuousScrollAudit,
+} from "./support/reading-frame-probe.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
@@ -307,96 +311,7 @@ test("continuous up/down scroll across paginated history and eviction keeps visu
     for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
   });
 
-  await page.evaluate(() => {
-    const el = document.querySelector(".messages");
-    const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
-    window.__scrollAudit = { jumps: [], collapses: [], progDelta: 0 };
-    Object.defineProperty(el, "scrollTop", {
-      configurable: true,
-      get: () => desc.get.call(el),
-      set: (value) => {
-        const before = desc.get.call(el);
-        desc.set.call(el, value);
-        const after = desc.get.call(el);
-        window.__scrollAudit.progDelta += after - before;
-      },
-    });
-    const pickCenter = () => {
-      const box = el.getBoundingClientRect();
-      const mid = box.top + box.height * 0.5;
-      let best = null;
-      let bestDist = Infinity;
-      for (const node of el.querySelectorAll("[data-side-item-id]")) {
-        const r = node.getBoundingClientRect();
-        if (r.height <= 0 || r.bottom <= box.top + 8 || r.top >= box.bottom - 8) continue;
-        const dist = Math.abs((r.top + r.bottom) / 2 - mid);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = node;
-        }
-      }
-      return best;
-    };
-    let tracked = pickCenter();
-    let prevTop = tracked
-      ? tracked.getBoundingClientRect().top - el.getBoundingClientRect().top
-      : null;
-    let prevScrollTop = el.scrollTop;
-    let prevHeights = new Map(
-      [...el.querySelectorAll("section[data-turn-id]")].map((s) => [
-        s.dataset.turnId,
-        Math.round(s.getBoundingClientRect().height),
-      ]),
-    );
-    let active = true;
-    window.__stopScrollAudit = () => {
-      active = false;
-      delete el.scrollTop;
-      return window.__scrollAudit;
-    };
-    const tick = () => {
-      if (!active) return;
-      const box = el.getBoundingClientRect();
-      const curScrollTop = el.scrollTop;
-      const dScrollTop = curScrollTop - prevScrollTop;
-      const progDelta = window.__scrollAudit.progDelta;
-      window.__scrollAudit.progDelta = 0;
-
-      if (tracked && tracked.isConnected) {
-        const r = tracked.getBoundingClientRect();
-        if (r.height > 0 && prevTop !== null) {
-          const actualVisDy = r.top - box.top - prevTop;
-          const docShift = actualVisDy + dScrollTop;
-          const netVisJump = docShift - progDelta;
-          if (Math.abs(netVisJump) > 4) {
-            window.__scrollAudit.jumps.push({
-              id: tracked.dataset.sideItemId,
-              netVisJump: Math.round(netVisJump),
-              docShift: Math.round(docShift),
-              progDelta: Math.round(progDelta),
-            });
-          }
-        }
-      }
-
-      const nextHeights = new Map();
-      for (const s of el.querySelectorAll("section[data-turn-id]")) {
-        const id = s.dataset.turnId;
-        const h = Math.round(s.getBoundingClientRect().height);
-        nextHeights.set(id, h);
-        const old = prevHeights.get(id);
-        if (old !== undefined && old > 500 && h <= 260) {
-          window.__scrollAudit.collapses.push({ id, from: old, to: h });
-        }
-      }
-      prevHeights = nextHeights;
-      tracked = pickCenter();
-      prevTop = tracked ? tracked.getBoundingClientRect().top - box.top : null;
-      prevScrollTop = curScrollTop;
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
+  await startContinuousScrollAudit(page);
 
   const box = await page.locator(".messages").boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -412,11 +327,21 @@ test("continuous up/down scroll across paginated history and eviction keeps visu
   }
   await page.waitForTimeout(200);
 
-  const audit = await page.evaluate(() => window.__stopScrollAudit());
+  const audit = await stopContinuousScrollAudit(page);
   assert.deepEqual(
     audit.collapses,
     [],
     `measured turns collapsed back to 240px placeholder during scroll: ${JSON.stringify(audit.collapses)}`,
+  );
+  assert.deepEqual(
+    audit.selectorMisses,
+    [],
+    `tracked logical anchor disappeared during paginated up/down scroll: ${JSON.stringify(audit.selectorMisses)}`,
+  );
+  assert.deepEqual(
+    audit.disconnections,
+    [],
+    `tracked anchor DOM node disconnected during paginated up/down scroll: ${JSON.stringify(audit.disconnections)}`,
   );
   assert.deepEqual(
     audit.jumps,

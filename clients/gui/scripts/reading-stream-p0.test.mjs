@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
+import {
+  assertHoldingDriftContract,
+  countStableScrollWrites,
+  startReadingFrameProbe,
+  stopReadingFrameProbe,
+} from "./support/reading-frame-probe.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
@@ -100,192 +106,13 @@ async function enterHoldingWithHeldOlderPage(fixture, page) {
   return anchor;
 }
 
-/** 安装逐帧锚点漂移与 `scrollTop` 写入（含等值写入）探针。 */
+/** 使用共享探针安装逐帧逻辑锚点与全部滚动 API（scrollTop/scrollTo/scrollBy/scrollIntoView）监听。 */
 async function startFrameProbe(page, anchor, olderItemId = "answer-0") {
-  return page.evaluate(
-    ({ anchor, olderItemId }) => {
-      const reader = document.querySelector(".messages");
-      const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
-      const origScrollTo = reader.scrollTo.bind(reader);
-
-      const resolveAnchorNode = () => {
-        if (!anchor) return null;
-        const item = reader.querySelector(`[data-side-item-id="${anchor.itemId}"]`);
-        if (!item) return null;
-        if (anchor.blockIndex == null) return item;
-        const root = item.querySelector(".conversation-markdown");
-        if (!root) return null;
-        const children = [...root.children].filter((el) => el instanceof HTMLElement);
-        const container =
-          children.length === 1 && children[0].tagName === "DIV" && children[0].children.length > 0
-            ? children[0]
-            : root;
-        return container.children[anchor.blockIndex] ?? null;
-      };
-
-      const measureAnchorTop = () => {
-        const node = resolveAnchorNode();
-        if (!node || !node.isConnected) return null;
-        return node.getBoundingClientRect().top - reader.getBoundingClientRect().top;
-      };
-
-      const baselineTop = measureAnchorTop();
-      const baselineScrollHeight = reader.scrollHeight;
-      const baselineLiveText =
-        reader.querySelector('[data-side-item-id="live-answer"]')?.textContent ?? "";
-
-      const probe = {
-        baselineTop,
-        baselineScrollHeight,
-        writes: [],
-        frames: [],
-        frame: 0,
-        active: true,
-      };
-
-      Object.defineProperty(reader, "scrollTop", {
-        configurable: true,
-        get: () => desc.get.call(reader),
-        set: (value) => {
-          const before = desc.get.call(reader);
-          desc.set.call(reader, value);
-          const after = desc.get.call(reader);
-          probe.writes.push({
-            kind: "scrollTop",
-            frame: probe.frame,
-            before,
-            requested: value,
-            after,
-            delta: after - before,
-            equalWrite: after === before,
-          });
-        },
-      });
-
-      reader.scrollTo = (...args) => {
-        const before = desc.get.call(reader);
-        origScrollTo(...args);
-        const after = desc.get.call(reader);
-        probe.writes.push({
-          kind: "scrollTo",
-          frame: probe.frame,
-          before,
-          after,
-          delta: after - before,
-          equalWrite: after === before,
-        });
-      };
-
-      const sample = () => {
-        if (!probe.active) return;
-        probe.frame += 1;
-        const anchorTop = measureAnchorTop();
-        const scrollTop = desc.get.call(reader);
-        const scrollHeight = reader.scrollHeight;
-        const clientHeight = reader.clientHeight;
-        const remaining = scrollHeight - clientHeight - scrollTop;
-        const olderLanded = Boolean(reader.querySelector(`[data-side-item-id="${olderItemId}"]`));
-        const liveNode = reader.querySelector('[data-side-item-id="live-answer"]');
-        const liveText = liveNode?.textContent ?? "";
-        const deltaLanded = liveText !== baselineLiveText;
-        const readerRect = reader.getBoundingClientRect();
-        const liveRect = liveNode?.getBoundingClientRect();
-        const liveBottomVisible =
-          Boolean(liveRect) &&
-          liveRect.bottom > readerRect.top &&
-          liveRect.bottom <= readerRect.bottom + 2;
-        const savedKind =
-          JSON.parse(sessionStorage.getItem("areal-gui:reading-views:v1") ?? "null")?.views?.[0]
-            ?.position?.kind ?? null;
-
-        probe.frames.push({
-          frame: probe.frame,
-          anchorTop,
-          drift: anchorTop != null && baselineTop != null ? anchorTop - baselineTop : null,
-          scrollTop,
-          scrollHeight,
-          remaining,
-          olderLanded,
-          deltaLanded,
-          liveLen: liveText.length,
-          liveBottomVisible,
-          savedKind,
-        });
-        requestAnimationFrame(sample);
-      };
-      requestAnimationFrame(sample);
-
-      window.__stopStreamP0Probe = () => {
-        probe.active = false;
-        delete reader.scrollTop;
-        reader.scrollTo = origScrollTo;
-        return probe;
-      };
-    },
-    { anchor, olderItemId },
-  );
+  return startReadingFrameProbe(page, { anchor, olderItemId });
 }
 
 async function stopFrameProbe(page) {
-  return page.evaluate(() => window.__stopStreamP0Probe());
-}
-
-async function countStableScrollWrites(page, commits = 10) {
-  return page.locator(".messages").evaluate((reader, count) => {
-    const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
-    let writes = 0;
-    Object.defineProperty(reader, "scrollTop", {
-      configurable: true,
-      get: () => desc.get.call(reader),
-      set: (value) => {
-        writes += 1;
-        desc.set.call(reader, value);
-      },
-    });
-    try {
-      for (let i = 0; i < count; i += 1) window.rerenderReadingFixture();
-      return writes;
-    } finally {
-      delete reader.scrollTop;
-    }
-  }, commits);
-}
-
-function assertHoldingDriftContract(probe, label) {
-  const firstUpdateFrame = probe.frames.find(
-    (frame) =>
-      frame.olderLanded ||
-      frame.deltaLanded ||
-      Math.abs(frame.scrollHeight - probe.baselineScrollHeight) > 0.5,
-  );
-  assert.ok(firstUpdateFrame, `${label}: expected at least one update frame`);
-  assert.ok(
-    Math.abs(firstUpdateFrame.drift) <= 2,
-    `${label}: first-update-frame drift exceeded 2px: ${JSON.stringify(firstUpdateFrame)}`,
-  );
-
-  const maxAbsDrift = Math.max(
-    ...probe.frames.filter((frame) => frame.drift != null).map((frame) => Math.abs(frame.drift)),
-  );
-  assert.ok(maxAbsDrift <= 2, `${label}: max single-frame drift exceeded 2px (${maxAbsDrift}px)`);
-
-  const stabilized = probe.frames.at(-1);
-  assert.ok(stabilized?.olderLanded, `${label}: older page prepend did not land in DOM`);
-  assert.ok(stabilized?.deltaLanded, `${label}: tail streaming delta did not land in DOM`);
-  assert.ok(
-    Math.abs(stabilized.drift) <= 2,
-    `${label}: stabilized drift exceeded 2px: ${JSON.stringify(stabilized)}`,
-  );
-  assert.deepEqual(
-    [...new Set(probe.frames.map((frame) => frame.savedKind))],
-    ["reading"],
-    `${label}: holding mode unexpectedly flipped during pagination/streaming`,
-  );
-  assert.equal(
-    probe.writes.filter((write) => write.equalWrite).length,
-    0,
-    `${label}: unexpected equal-value scrollTop writes: ${JSON.stringify(probe.writes)}`,
-  );
+  return stopReadingFrameProbe(page);
 }
 
 test("P0-A (delta -> release): tail streaming while older history is held preserves holding anchor within 2px", async (t) => {

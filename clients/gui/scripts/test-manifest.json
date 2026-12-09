@@ -482,6 +482,7 @@
   },
   {
     "script": "test:conversation-reading",
+    "testFiles": ["scripts/support/reading-frame-probe.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["conversation", "history", "design"],
