@@ -22,7 +22,7 @@ endif
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native integration-boundaries ci-preflight ci-gui-static ci-gui-health \
 	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-fault-isolation-gates lazy-mcp-compare release-acceptance-summary \
-	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static
+	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static core-cache-key
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
 	@test -n "$(REPORT)" || { echo 'REPORT is required' >&2; exit 2; }
@@ -401,3 +401,6 @@ gui-smoke: ## 隔离目录中验证真实 Electron/Core 和本地模型
 .PHONY: artifact-cleanup
 artifact-cleanup: ## 预览旧 GUI/Rust 产物和中间缓存；默认保留最近 5 轮
 	python3 scripts/artifact-cleanup.py $(ARGS)
+
+core-cache-key: ## 计算规范预编译 Core 缓存键；ARGS 可传 --target-os/--target-arch
+	python3 scripts/core-cache.py key $(ARGS)

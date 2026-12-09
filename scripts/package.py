@@ -4,11 +4,60 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
 import subprocess
 from pathlib import Path
+
+UNKNOWN_NOGIT_HASH = "unknown-nogit"
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_CORE_RUNTIME_EXTENSIONS = (".py", ".js", ".md", ".txt", ".json")
+_EXACT_SOURCE_INPUTS = frozenset(
+    {
+        "rust-toolchain.toml",
+        "Makefile",
+        ".cargo/config",
+        ".cargo/config.toml",
+        "scripts/install.py",
+        "scripts/prepare-runtime-shell.py",
+        "scripts/verification.py",
+        "scripts/core-cache.py",
+    }
+)
+
+
+def is_source_input_path(path: str) -> bool:
+    """判断相对仓库根的路径是否属于 Core/CLI/Runtime/Server 编译期输入。
+
+    与 core/server/build.rs 中的 is_source_input_path 保持严格一致。
+    """
+    if not path:
+        return False
+    if (
+        path.endswith((".rs", "Cargo.toml", "Cargo.lock"))
+        or path in _EXACT_SOURCE_INPUTS
+        or (path.startswith("schemas/") and path.endswith(".json"))
+        or (path.startswith("upstream/schemas/") and path.endswith(".json"))
+        or path.startswith(("clients/cli/", "clients/tui/", "clients/client-core/"))
+        or path.startswith("clients/gui/packages/workbench/assets/")
+    ):
+        return True
+    if (
+        path.startswith(("core/", "runtime/"))
+        and not (path == "AGENTS.md" or path.endswith("/AGENTS.md"))
+        and path.endswith(_CORE_RUNTIME_EXTENSIONS)
+    ):
+        return True
+    return False
+
+
+def _gitless_input_hash() -> str:
+    candidate = os.environ.get("AREAL_SOURCE_INPUT_HASH", "")
+    if _HEX64_RE.fullmatch(candidate):
+        return candidate
+    return UNKNOWN_NOGIT_HASH
 
 
 def bundle_info(root):
@@ -24,20 +73,25 @@ def bundle_info(root):
     return {"apiVersion": schema["apiVersion"], "stateVersion": int(versions[0])}
 
 
-def source_input_hash(root):
-    paths = subprocess.check_output(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=root, text=True
-    ).splitlines()
-    selected = sorted(
-        set(
-            path
-            for path in paths
-            if path.endswith((".rs", "Cargo.toml", "Cargo.lock"))
-            or path == "rust-toolchain.toml"
-            or path.startswith("schemas/")
-            and path.endswith(".json")
-        )
+def source_input_paths(root):
+    root = Path(root)
+    raw = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        cwd=root,
+        text=True,
     )
+    paths = [path for path in raw.split("\0") if path]
+    return sorted(
+        {path for path in paths if is_source_input_path(path) and (root / path).is_file()}
+    )
+
+
+def source_input_hash(root):
+    root = Path(root)
+    try:
+        selected = source_input_paths(root)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return _gitless_input_hash()
     value = hashlib.sha256()
     for path in selected:
         value.update(path.encode())
@@ -50,6 +104,8 @@ def source_input_hash(root):
 def validate_build_info(info, revision, fingerprint, metadata, reuse_core=False):
     if (
         not isinstance(info, dict)
+        or fingerprint == UNKNOWN_NOGIT_HASH
+        or info.get("inputHash") == UNKNOWN_NOGIT_HASH
         or (not reuse_core and info.get("sourceRevision") != revision)
         or info.get("inputHash") != fingerprint
         or any(info.get(key) != value for key, value in metadata.items())
