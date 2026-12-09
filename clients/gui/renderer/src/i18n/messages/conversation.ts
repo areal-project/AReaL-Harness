@@ -16,8 +16,8 @@ export const conversationMessages = {
   "chat.activity.thinking": { "zh-CN": "正在思考…", en: "Thinking…" },
   "chat.activity.action": {
     "zh-CN":
-      "{tense, select, running {正在} done {已} other {}}{verb, select, stat {检查文件状态} environment {查看运行环境} read {读取} edit {编辑} create {创建} search {搜索} list {列出} command {运行} wait {等待} skillRead {读取 Skills} planRead {读取计划} readProcess {读取进程输出} terminateProcess {停止进程} browser {使用浏览器} agentSpawn {创建子代理} agentWait {等待子代理} program {批量执行操作} toolSearch {查找工具} devServiceStart {启动预览服务} devServiceInspect {检查预览服务} image {查看图片} other {调用 {name}}}",
-    en: "{tense, select, running {{verb, select, stat {Checking file status} environment {Inspecting environment} read {Reading} edit {Editing} create {Creating} search {Searching} list {Listing} command {Running} wait {Waiting} skillRead {Reading skill} planRead {Reading plan} readProcess {Reading process output} terminateProcess {Stopping process} browser {Using browser} agentSpawn {Creating subagent} agentWait {Waiting for subagent} program {Running batch actions} toolSearch {Searching tools} devServiceStart {Starting preview service} devServiceInspect {Inspecting preview service} image {Viewing image} other {Calling {name}}}} plain {{verb, select, stat {Check file status} environment {Inspect environment} read {Read} edit {Edit} create {Create} search {Search} list {List} command {Run} wait {Wait} skillRead {Read skill} planRead {Read plan} readProcess {Read process output} terminateProcess {Stop process} browser {Use browser} agentSpawn {Create subagent} agentWait {Wait for subagent} program {Run batch actions} toolSearch {Search tools} devServiceStart {Start preview service} devServiceInspect {Inspect preview service} image {View image} other {Call {name}}}} other {{verb, select, stat {Checked file status} environment {Inspected environment} read {Read} edit {Edited} create {Created} search {Searched} list {Listed} command {Ran} wait {Waited} skillRead {Read skill} planRead {Read plan} readProcess {Read process output} terminateProcess {Stopped process} browser {Used browser} agentSpawn {Created subagent} agentWait {Waited for subagent} program {Ran batch actions} toolSearch {Searched tools} devServiceStart {Started preview service} devServiceInspect {Inspected preview service} image {Viewed image} other {Called {name}}}}}",
+      "{tense, select, running {正在} done {已} other {}}{verb, select, stat {检查文件状态} environment {查看运行环境} read {读取} edit {编辑} create {创建} search {搜索} list {列出} command {运行} wait {等待} skillRead {读取 Skills} planRead {读取计划} planUpdate {更新计划} readProcess {读取进程输出} terminateProcess {停止进程} browser {使用浏览器} agentSpawn {创建子代理} agentWait {等待子代理} program {批量执行操作} toolSearch {查找工具} devServiceStart {启动预览服务} devServiceInspect {检查预览服务} image {查看图片} other {调用 {name}}}",
+    en: "{tense, select, running {{verb, select, stat {Checking file status} environment {Inspecting environment} read {Reading} edit {Editing} create {Creating} search {Searching} list {Listing} command {Running} wait {Waiting} skillRead {Reading skill} planRead {Reading plan} planUpdate {Updating plan} readProcess {Reading process output} terminateProcess {Stopping process} browser {Using browser} agentSpawn {Creating subagent} agentWait {Waiting for subagent} program {Running batch actions} toolSearch {Searching tools} devServiceStart {Starting preview service} devServiceInspect {Inspecting preview service} image {Viewing image} other {Calling {name}}}} plain {{verb, select, stat {Check file status} environment {Inspect environment} read {Read} edit {Edit} create {Create} search {Search} list {List} command {Run} wait {Wait} skillRead {Read skill} planRead {Read plan} planUpdate {Update plan} readProcess {Read process output} terminateProcess {Stop process} browser {Use browser} agentSpawn {Create subagent} agentWait {Wait for subagent} program {Run batch actions} toolSearch {Search tools} devServiceStart {Start preview service} devServiceInspect {Inspect preview service} image {View image} other {Call {name}}}} other {{verb, select, stat {Checked file status} environment {Inspected environment} read {Read} edit {Edited} create {Created} search {Searched} list {Listed} command {Ran} wait {Waited} skillRead {Read skill} planRead {Read plan} planUpdate {Updated plan} readProcess {Read process output} terminateProcess {Stopped process} browser {Used browser} agentSpawn {Created subagent} agentWait {Waited for subagent} program {Ran batch actions} toolSearch {Searched tools} devServiceStart {Started preview service} devServiceInspect {Inspected preview service} image {Viewed image} other {Called {name}}}}}",
   },
   "chat.activity.run.explore": {
     "zh-CN": "{tense, select, running {正在探索} other {已探索}}",
@@ -49,6 +49,26 @@ export const conversationMessages = {
   "chat.activity.part.separator": { "zh-CN": "，", en: ", " },
   "chat.progress.working": { "zh-CN": "已工作 {duration}", en: "Working for {duration}" },
   "chat.progress.worked": { "zh-CN": "工作了 {duration}", en: "Worked for {duration}" },
+  "chat.progress.compactionCount": {
+    "zh-CN": "已整理上下文 {count} 次",
+    en: "Compacted {count}×",
+  },
+  "chat.timeline.compaction.repeated": {
+    "zh-CN": "已整理早期上下文 ×{count}",
+    en: "Earlier context organized ×{count}",
+  },
+  "chat.timeline.compaction.freed": {
+    "zh-CN": "释放 {percent}%",
+    en: "freed {percent}%",
+  },
+  "chat.timeline.noticeGroup.summary": {
+    "zh-CN": "{first} · 另有 {count} 项",
+    en: "{first} · +{count} more",
+  },
+  "chat.timeline.continuation": {
+    "zh-CN": "继续执行",
+    en: "Continued",
+  },
   "chat.progress.awaiting": { "zh-CN": "等待你批准", en: "Waiting for your approval" },
   "chat.progress.duration": {
     "zh-CN": "{minutes, plural, =0 {} other {# 分 }}{seconds} 秒",
@@ -66,6 +86,26 @@ export const conversationMessages = {
     en: "End this turn. The workspace will recover automatically once all work has settled.",
   },
   "chat.activity.rawRecord": { "zh-CN": "查看工具原始记录", en: "View raw tool record" },
+  "chat.plan.region": { "zh-CN": "执行计划状态", en: "Plan status" },
+  "chat.plan.title": { "zh-CN": "执行计划", en: "Plan" },
+  "chat.plan.progress": {
+    "zh-CN": "{completed} / {total} 已完成",
+    en: "{completed} / {total} completed",
+  },
+  "chat.plan.updating": { "zh-CN": "更新中", en: "Updating" },
+  "chat.plan.stepStatus": {
+    "zh-CN":
+      "{status, select, completed {已完成} inProgress {进行中} cancelled {已取消} other {待开始}}",
+    en: "{status, select, completed {Completed} inProgress {In progress} cancelled {Cancelled} other {Pending}}",
+  },
+  "chat.plan.showAll": {
+    "zh-CN": "显示全部 {count} 个步骤",
+    en: "Show all {count} steps",
+  },
+  "chat.plan.showLess": {
+    "zh-CN": "收起部分步骤",
+    en: "Show fewer steps",
+  },
   "chat.activity.openFile": { "zh-CN": "打开 {path}", en: "Open {path}" },
   "chat.command.exitCode": { "zh-CN": "退出码 {code}", en: "exit code {code}" },
   "chat.composer.uploadFiles": { "zh-CN": "上传文件", en: "Upload files" },
@@ -179,6 +219,14 @@ export const conversationMessages = {
   "chat.turn.currentProgress": {
     "zh-CN": "本轮过程",
     en: "Turn activity",
+  },
+  "chat.turn.completedProgress": {
+    "zh-CN": "执行过程",
+    en: "Completed activity",
+  },
+  "chat.turn.continuedProgress": {
+    "zh-CN": "后续过程",
+    en: "Continued activity",
   },
   "chat.turn.statusCompleted": {
     "zh-CN": "已完成",

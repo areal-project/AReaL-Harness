@@ -33,6 +33,25 @@ export type TaskListItemLabels = {
   archiveAction?: (title: string) => string;
 };
 
+const ACCESSIBLE_ACTION_TITLE_MAX_CHARS = 48;
+
+/** 压缩行内操作按钮的可访问标题，避免长标题或原始 Prompt 膨胀进无障碍树。 */
+function compactAccessibleTitle(raw: string, maxChars = ACCESSIBLE_ACTION_TITLE_MAX_CHARS): string {
+  const normalized = raw.replace(/`+/g, "").replace(/\s+/g, " ").trim();
+  const segments =
+    typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+      ? Array.from(
+          new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(normalized),
+          (segment) => segment.segment,
+        )
+      : Array.from(normalized);
+  if (segments.length <= maxChars) return normalized;
+  return `${segments
+    .slice(0, maxChars - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+
 export const MemoTaskItem = memo(function TaskListItem({
   id,
   title,
@@ -94,6 +113,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   const unpinLabel = labels?.unpin ?? "取消置顶";
   const archiveLabel = labels?.archive ?? "归档";
   const renameLabel = labels?.rename ?? "重命名";
+  const actionTitle = compactAccessibleTitle(title);
   const surface = (
     <li
       data-task-item-key={instanceId ? undefined : id}
@@ -194,8 +214,8 @@ export const MemoTaskItem = memo(function TaskListItem({
             size="icon-xs"
             aria-label={
               labels?.pinAction
-                ? labels.pinAction(title, pinned)
-                : `${pinned ? unpinLabel : pinLabel} ${title}`
+                ? labels.pinAction(actionTitle, pinned)
+                : `${pinned ? unpinLabel : pinLabel} ${actionTitle}`
             }
             disabled={disabled}
             onClick={onPin}
@@ -208,7 +228,9 @@ export const MemoTaskItem = memo(function TaskListItem({
               variant="ghost"
               size="icon-xs"
               aria-label={
-                labels?.archiveAction ? labels.archiveAction(title) : `${archiveLabel} ${title}`
+                labels?.archiveAction
+                  ? labels.archiveAction(actionTitle)
+                  : `${archiveLabel} ${actionTitle}`
               }
               disabled={disabled || archived}
               onClick={onArchive}
@@ -222,7 +244,11 @@ export const MemoTaskItem = memo(function TaskListItem({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={labels?.moreActions ? labels.moreActions(title) : `任务操作 ${title}`}
+                  aria-label={
+                    labels?.moreActions
+                      ? labels.moreActions(actionTitle)
+                      : `任务操作 ${actionTitle}`
+                  }
                 >
                   <MoreHorizontal className="size-4" />
                 </Button>

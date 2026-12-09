@@ -198,6 +198,29 @@ test("snapshot() flushes a pending coalesced streaming frame with accumulated te
   expect(latestTurn?.items[0].text).toBe("x".repeat(10));
 });
 
+test("throttles high-frequency hidden <think> deltas without flooding onState, then flushes visible reply immediately", async () => {
+  const s = await openStreamingSession();
+  // 进入 <think>：首次思考片段应正常在下一帧通知 UI 显示“正在思考…”。
+  s.update({ items: [{ id: "item", textAppend: "<think>analyzing" }] });
+  expect(s.frames.size).toBe(1);
+  s.paint();
+  expect(s.seen).toHaveLength(1);
+
+  // 随后连续到达 100 条纯 <think> 增量：在思考未闭合期间不应每帧触发整树 React 提交。
+  for (let i = 0; i < 100; i += 1) {
+    s.update({ items: [{ id: "item", textAppend: ` token-${i}` }] });
+  }
+  expect(s.frames.size).toBe(0);
+  expect(s.seen).toHaveLength(1);
+
+  // 一旦 </think> 闭合并输出可见正文，立刻抢占回下一动画帧，零感知延迟。
+  s.update({ items: [{ id: "item", textAppend: "</think>\nHello user!" }] });
+  expect(s.frames.size).toBe(1);
+  s.paint();
+  expect(s.seen).toHaveLength(2);
+  expect(s.latest()?.items[0].text).toContain("</think>\nHello user!");
+});
+
 test("applyConversationPatch textAppend fast path preserves unchanged turns/items and marks continuation", () => {
   const settledTurn = {
     id: "turn-0",

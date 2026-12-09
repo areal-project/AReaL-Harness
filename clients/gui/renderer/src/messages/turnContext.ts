@@ -1,4 +1,5 @@
 import type { useConversationHistory } from "../ConversationHistory.js";
+import type { SystemNoticeEntry } from "../ConversationTimeline.js";
 import type { ComponentProps, ReactNode } from "react";
 import type { Data } from "../services.js";
 import type { Translate } from "../i18n/IntlProvider.js";
@@ -63,4 +64,8 @@ export type TurnLocation = {
   anchorTurnIndex?: number;
   forceEager?: boolean;
   measuredHeight?: number;
+  /** 上一轮尾部被合并到本轮开头紧凑通知组里的系统事件，避免跨轮堆叠多道全宽横线分隔符。 */
+  leadingExternalNotices?: SystemNoticeEntry[];
+  /** 本轮尾部系统事件已由紧邻下一轮开头合并展示，此处不再重复渲染。 */
+  tailNoticesAbsorbed?: boolean;
 };

@@ -1,5 +1,10 @@
 import { scheduledRunTask, scheduledTaskName } from "../scheduleText.js";
-import { TimelineNotice, TurnTimelineNoticeItem } from "../ConversationTimeline.js";
+import {
+  SystemNoticeCluster,
+  TimelineNotice,
+  TurnTimelineNoticeItem,
+  type SystemNoticeEntry,
+} from "../ConversationTimeline.js";
 import { isTurnTimelineNotice } from "../conversationEvents.js";
 import { WorktreeStatus } from "../WorktreeStatus.js";
 import { DeferredHistoryItem } from "../ConversationHistory.js";
@@ -46,11 +51,14 @@ export function renderTurnItem(
   const { inlineContinueRetryId, initialUser, finalMessage, approval } = view;
   const mediaGeneration = localThread.displayHistory?.viewGeneration;
   if (item.historyOmitted) return null;
+  if (item.type === "systemNoticeCluster")
+    return <SystemNoticeCluster key={item.id} entries={item.entries as SystemNoticeEntry[]} />;
   if (isTurnTimelineNotice(item))
     return (
       <TurnTimelineNoticeItem
         key={item.id}
         notice={item}
+        inline={progress}
         onContinue={item.id === inlineContinueRetryId ? () => live.onContinue?.() : undefined}
       />
     );
@@ -88,7 +96,9 @@ export function renderTurnItem(
       </div>
     );
   if (item.type === "userMessage") {
-    const continuation = turn.continuedFromTurnId ? "继续执行" : goalContinuationLabel(turn);
+    const continuation = turn.continuedFromTurnId
+      ? t("chat.timeline.continuation")
+      : goalContinuationLabel(turn);
     if (
       continuation &&
       item.id === turn.items?.find((entry: Data) => entry.type === "userMessage")?.id

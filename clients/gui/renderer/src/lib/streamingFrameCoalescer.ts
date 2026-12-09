@@ -1,5 +1,6 @@
 import { isTextAppendContinuation, type SessionRead } from "@areal/client";
 import type { Observation } from "../host-services.js";
+import { scheduleDelayedTask } from "./scheduleIdle.js";
 
 function samePrefixEntries(
   previous: ReadonlyArray<{ id?: unknown; status?: unknown; error?: unknown }>,
@@ -89,6 +90,127 @@ export function isStreamingContinuation(
   );
 }
 
+const OPEN_THINK_TAG = "<think>";
+const CLOSE_THINK_TAG = "</think>";
+
+/** 不可见思考增量（未闭合 `<think>` 或无摘要变化的 `reasoning.content`）的慢节流窗口（ms）。 */
+export const HIDDEN_THINKING_COALESCE_MS = 1000;
+
+type OpenThinkState = { bodyStart: number; hasContent: boolean } | null;
+const openThinkStates = new WeakMap<object, OpenThinkState>();
+
+function isAsciiWhitespace(code: number): boolean {
+  return code === 32 || code === 10 || code === 13 || code === 9 || code === 12 || code === 11;
+}
+
+function hasNonWhitespaceSlice(text: string, from: number): boolean {
+  for (let i = from; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (isAsciiWhitespace(code)) continue;
+    if (code > 127) return text.slice(i).trim().length > 0;
+    return true;
+  }
+  return false;
+}
+
+function sameStringArray(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function computeOpenThinkState(text: string): OpenThinkState {
+  let cursor = 0;
+  while (cursor < text.length && isAsciiWhitespace(text.charCodeAt(cursor))) cursor += 1;
+  if (cursor < text.length && text.charCodeAt(cursor) > 127) {
+    const trimmed = text.trimStart();
+    cursor = text.length - trimmed.length;
+  }
+  if (!text.startsWith(OPEN_THINK_TAG, cursor)) return null;
+  const bodyStart = cursor + OPEN_THINK_TAG.length;
+  if (text.indexOf(CLOSE_THINK_TAG, bodyStart) >= 0) return null;
+  return { bodyStart, hasContent: hasNonWhitespaceSlice(text, bodyStart) };
+}
+
+/**
+ * O(delta) 判断单条尾项增量是否完全处于不可见的思考态延续中：
+ * - `agentMessage`：前驱已处于含非空内容的未闭合开头 `<think>` 块，且新追加后缀未出现 `</think>`；
+ * - `reasoning`：前驱已有思考内容、`summary` 未变化且仅 `content` 追加。
+ * 首次进入思考态或 `</think>` 闭合时一律返回 `false`，确保“正在思考…”与可见回复零延迟呈现。
+ */
+export function isHiddenThinkingAppendContinuation(
+  previousItem:
+    | {
+        id?: unknown;
+        type?: unknown;
+        phase?: unknown;
+        text?: unknown;
+        summary?: unknown;
+        content?: unknown;
+        error?: unknown;
+      }
+    | null
+    | undefined,
+  nextItem:
+    | {
+        id?: unknown;
+        type?: unknown;
+        phase?: unknown;
+        text?: unknown;
+        summary?: unknown;
+        content?: unknown;
+        error?: unknown;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!previousItem || !nextItem || previousItem.id !== nextItem.id || nextItem.error) return false;
+  if (previousItem.type === "agentMessage" && nextItem.type === "agentMessage") {
+    if (previousItem.phase !== nextItem.phase) return false;
+    const prevText = previousItem.text;
+    const nextText = nextItem.text;
+    if (typeof prevText !== "string" || typeof nextText !== "string") return false;
+    if (
+      !isTextAppendContinuation(previousItem, nextItem) &&
+      !(nextText.length > prevText.length && nextText.startsWith(prevText))
+    ) {
+      return false;
+    }
+    let prevState = openThinkStates.get(previousItem);
+    if (prevState === undefined) {
+      prevState = computeOpenThinkState(prevText);
+      openThinkStates.set(previousItem, prevState);
+    }
+    if (!prevState) {
+      // 前驱尚未进入 <think> 时，nextItem 可能正好开启 <think>，不提前写入 null，留待下一次延续再判定。
+      return false;
+    }
+    // 仅扫描新追加后缀及其跨边界前 7 字节，避免对 50KB–500KB 思考文本执行 O(N) 全串重扫。
+    const scanFrom = Math.max(prevState.bodyStart, prevText.length - (CLOSE_THINK_TAG.length - 1));
+    if (nextText.indexOf(CLOSE_THINK_TAG, scanFrom) >= 0) {
+      openThinkStates.set(nextItem, null);
+      return false;
+    }
+    const nextHasContent = prevState.hasContent || hasNonWhitespaceSlice(nextText, prevText.length);
+    openThinkStates.set(nextItem, { bodyStart: prevState.bodyStart, hasContent: nextHasContent });
+    return prevState.hasContent && nextHasContent;
+  }
+  if (previousItem.type === "reasoning" && nextItem.type === "reasoning") {
+    if (!sameStringArray(previousItem.summary, nextItem.summary)) return false;
+    if (!isStrictTextExtension(previousItem.content, nextItem.content)) return false;
+    const prevContent = Array.isArray(previousItem.content) ? previousItem.content : [];
+    const prevSummary = Array.isArray(previousItem.summary) ? previousItem.summary : [];
+    const prevVisible =
+      prevSummary.some((part) => typeof part === "string" && part.trim().length > 0) ||
+      prevContent.some((part) => typeof part === "string" && part.trim().length > 0);
+    return prevVisible;
+  }
+  return false;
+}
+
 /**
  * 流式渲染帧合批器：在同一帧内到达的多条高频 `session.updated` 快照合并为单次刷新，
  * 终态（完成/中断/切会话）可调用 `flush()` 立即通知订阅者，避免 120Hz 高频流式推送造成多余 React 提交。
@@ -123,7 +245,7 @@ const defaultScheduler: FrameScheduler = {
 };
 
 export type StreamingFrameCoalescer<T> = {
-  push(value: T): void;
+  push(value: T, options?: { minIntervalMs?: number }): void;
   flush(): void;
   cancel(): void;
   hasPending(): boolean;
@@ -137,14 +259,33 @@ export function createStreamingFrameCoalescer<T>(
     typeof globalThis.requestAnimationFrame === "function"
       ? 32
       : 0,
+    now = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
+    scheduleDelay,
+    cancelDelay,
+  }: {
+    minIntervalMs?: number;
+    now?: () => number;
+    scheduleDelay?: (callback: () => void, ms: number) => number;
+    cancelDelay?: (handle: number) => void;
   } = {},
 ): StreamingFrameCoalescer<T> {
   let scheduledHandle: number | null = null;
+  let cancelPendingDelay: (() => void) | null = null;
+  let activeIntervalMs = minIntervalMs;
   let hasValue = false;
   let latestValue: T | undefined;
   let lastCommitAt = -Infinity;
 
-  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  const clearScheduled = () => {
+    if (scheduledHandle !== null) {
+      scheduler.cancel(scheduledHandle);
+      scheduledHandle = null;
+    }
+    if (cancelPendingDelay !== null) {
+      cancelPendingDelay();
+      cancelPendingDelay = null;
+    }
+  };
 
   const runCommit = () => {
     if (!hasValue) return;
@@ -155,42 +296,62 @@ export function createStreamingFrameCoalescer<T>(
     commit(next);
   };
 
-  const scheduleTick = () => {
+  const scheduleFrame = () => {
+    if (scheduledHandle !== null) return;
     scheduledHandle = scheduler.schedule(() => {
       scheduledHandle = null;
       if (!hasValue) return;
-      if (minIntervalMs > 0 && now() - lastCommitAt < minIntervalMs) {
-        // 高刷屏（60–120Hz）下将流式合批收敛到 ~30fps，避免连续多帧重绘；终态仍经 flush() 立即送达。
-        scheduleTick();
-        return;
-      }
       runCommit();
     });
   };
 
-  const flush = () => {
-    if (scheduledHandle !== null) {
-      scheduler.cancel(scheduledHandle);
-      scheduledHandle = null;
+  const scheduleWithInterval = (targetIntervalMs: number) => {
+    activeIntervalMs = targetIntervalMs;
+    const remaining = targetIntervalMs > 0 ? targetIntervalMs - (now() - lastCommitAt) : 0;
+    if (remaining > 0) {
+      // 使用单次定时器等待节流窗口，避免在 60–120Hz 刷新率下通过 rAF 空转唤醒主线程与合成器。
+      if (cancelPendingDelay !== null) return;
+      const fire = () => {
+        cancelPendingDelay = null;
+        if (!hasValue) return;
+        scheduleFrame();
+      };
+      if (scheduleDelay) {
+        const handle = scheduleDelay(fire, remaining);
+        cancelPendingDelay = () => cancelDelay?.(handle);
+      } else {
+        cancelPendingDelay = scheduleDelayedTask(fire, remaining);
+      }
+      return;
     }
+    scheduleFrame();
+  };
+
+  const flush = () => {
+    clearScheduled();
     runCommit();
   };
 
   return {
-    push(value: T) {
+    push(value: T, options?: { minIntervalMs?: number }) {
       latestValue = value;
       hasValue = true;
+      const targetIntervalMs = options?.minIntervalMs ?? minIntervalMs;
       if (scheduledHandle !== null) return;
-      scheduleTick();
+      if (cancelPendingDelay !== null) {
+        if (targetIntervalMs >= activeIntervalMs) return;
+        // 可见文本到达时立即抢占更慢的思考节流定时器，保证正常流式正文零感知延迟。
+        cancelPendingDelay();
+        cancelPendingDelay = null;
+      }
+      scheduleWithInterval(targetIntervalMs);
     },
     flush,
     cancel() {
-      if (scheduledHandle !== null) {
-        scheduler.cancel(scheduledHandle);
-        scheduledHandle = null;
-      }
+      clearScheduled();
       hasValue = false;
       latestValue = undefined;
+      lastCommitAt = -Infinity;
     },
     hasPending() {
       return hasValue;

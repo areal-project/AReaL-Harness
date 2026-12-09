@@ -3,6 +3,7 @@ import type { MessageId } from "./i18n/messages.js";
 export type PermissionPreset = "ask" | "autoReview" | "fullAccess";
 export type PermissionMode =
   | PermissionPreset
+  | "bypassPermissions"
   | "plan"
   | "auto"
   | "custom"
@@ -65,6 +66,13 @@ export function permissionMode(configuration: Data): PermissionMode {
   if (configuration.readOnly || configuration.profile?.readOnly || options.readOnly) {
     return options.appendInstructions?.endsWith(planInstructions) ? "plan" : "readOnly";
   }
+  if (
+    configuration.permissionMode === "bypassPermissions" ||
+    options.permissionMode === "bypassPermissions" ||
+    options.permissionPreset === "bypassPermissions"
+  ) {
+    return "bypassPermissions";
+  }
   if (["ask", "autoReview", "fullAccess"].includes(options.permissionPreset)) {
     const effective = configuration.permissions;
     if (!effective) return "unsupported";
@@ -85,7 +93,8 @@ export function permissionMode(configuration: Data): PermissionMode {
     readTools.every((name) => approved.includes(name))
   )
     return "ask";
-  return approvals.length || approved.length ? "custom" : "auto";
+  // 未声明 permissionPreset 且审批列表均为空的非只读会话（如 CLI --permission-mode bypassPermissions）在 Core 侧享有无审批完全访问。
+  return approvals.length || approved.length ? "custom" : "bypassPermissions";
 }
 export function canExecutePlan(config: Data, thread: Data, queue: Data = {}) {
   const last = thread.turns?.at(-1);

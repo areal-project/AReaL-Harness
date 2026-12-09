@@ -336,6 +336,15 @@ export const commonMessages = {
   },
   "common.navigation.showMore": { "zh-CN": "显示更多", en: "Show more" },
   "common.navigation.pinned": { "zh-CN": "置顶", en: "Pinned" },
+  "common.navigation.pinTask": { "zh-CN": "置顶", en: "Pin" },
+  "common.navigation.unpinTask": { "zh-CN": "取消置顶", en: "Unpin" },
+  "common.navigation.pinTaskAction": { "zh-CN": "置顶 {title}", en: "Pin {title}" },
+  "common.navigation.unpinTaskAction": { "zh-CN": "取消置顶 {title}", en: "Unpin {title}" },
+  "common.navigation.archiveTaskAction": { "zh-CN": "归档 {title}", en: "Archive {title}" },
+  "common.navigation.taskActionsFor": {
+    "zh-CN": "任务操作 {title}",
+    en: "Task actions for {title}",
+  },
   "common.navigation.pinnedSection": { "zh-CN": "置顶分类", en: "Pinned section" },
   "common.navigation.archived": { "zh-CN": "已归档任务", en: "Archived tasks" },
   "common.navigation.projectSection": { "zh-CN": "项目分类", en: "Project section" },
@@ -778,7 +787,10 @@ export const commonMessages = {
   "chat.history.loadingLatest": { "zh-CN": "正在恢复本轮消息…", en: "Restoring current turn…" },
   "chat.history.loadingOlder": { "zh-CN": "正在加载更早的消息…", en: "Loading older messages…" },
   "chat.history.loadFull": { "zh-CN": "加载完整内容", en: "Load full content" },
-  "chat.timeline.compaction.completed": { "zh-CN": "上下文已压缩", en: "Context compacted" },
+  "chat.timeline.compaction.completed": {
+    "zh-CN": "已整理早期上下文",
+    en: "Earlier context organized",
+  },
   "chat.timeline.compaction.running": { "zh-CN": "正在压缩上下文…", en: "Compacting context…" },
   "chat.timeline.compaction.unknown": {
     "zh-CN": "上下文压缩结果待确认",

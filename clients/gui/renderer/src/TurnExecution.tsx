@@ -15,6 +15,7 @@ import {
   activityRuns,
   agentSettlements,
   executionOutcome,
+  planUpdateSummary,
   processItems,
   statusTarget,
   timelineItems,
@@ -146,13 +147,18 @@ export function TurnActivity({
   );
 }
 
-function sameItemRefs(a: Data[], b: Data[]): boolean {
+function sameVisibleItemRefs(a: Data[], b: Data[]): boolean {
   if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
+  let ia = 0;
+  let ib = 0;
+  while (true) {
+    while (ia < a.length && a[ia]?.type === "reasoning") ia += 1;
+    while (ib < b.length && b[ib]?.type === "reasoning") ib += 1;
+    if (ia >= a.length || ib >= b.length) return ia >= a.length && ib >= b.length;
+    if (a[ia] !== b[ib]) return false;
+    ia += 1;
+    ib += 1;
   }
-  return true;
 }
 
 /**
@@ -198,7 +204,8 @@ export const TurnExecution = memo(
       ) : null;
     const runs = activityRuns(
       rows,
-      (item) => !!spawnedAgent(item) || agentSettlements(item).length > 0,
+      (item) =>
+        !!spawnedAgent(item) || agentSettlements(item).length > 0 || !!planUpdateSummary(item),
     )
       .map((run) => ({
         ...run,
@@ -252,14 +259,14 @@ export const TurnExecution = memo(
         prev.turn === next.turn &&
         prev.project === next.project &&
         prev.renderItem === next.renderItem &&
-        sameItemRefs(prev.items, next.items)
+        sameVisibleItemRefs(prev.items, next.items)
       );
     }
     return (
       prev.readingKey === next.readingKey &&
       prev.threadId === next.threadId &&
       prev.renderStamp === next.renderStamp &&
-      sameItemRefs(prev.items, next.items)
+      sameVisibleItemRefs(prev.items, next.items)
     );
   },
 );

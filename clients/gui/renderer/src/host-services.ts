@@ -1,5 +1,7 @@
 import {
   createStreamingFrameCoalescer,
+  HIDDEN_THINKING_COALESCE_MS,
+  isHiddenThinkingAppendContinuation,
   isStreamingContinuation,
 } from "./lib/streamingFrameCoalescer.js";
 import { blockedActivationMessage } from "./recoveryPresentation.js";
@@ -125,6 +127,7 @@ export function createHostReadServices(
     for (const listener of listeners) listener(value);
   }
   const frame = createStreamingFrameCoalescer<() => void>((commit) => commit());
+  let lastPushWasHiddenThinking = false;
   let auxRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   let lastShell: ReturnType<HostClient["readsSnapshot"]>["shell"] extends infer S
     ? S extends { value: infer V }
@@ -349,16 +352,23 @@ export function createHostReadServices(
     }
     const prevItem = prevTurn.items[lastItemIdx];
     const nextItem = nextTurn.items[lastItemIdx] as Record<string, unknown> | undefined;
-    if (
-      !nextItem ||
-      nextItem.id !== prevItem.id ||
-      nextItem.type !== "agentMessage" ||
-      prevItem.type !== "agentMessage" ||
-      nextItem.phase !== prevItem.phase ||
-      nextItem.error !== prevItem.error ||
-      !isTextAppendContinuation(prevItem, nextItem)
-    )
+    if (!nextItem || nextItem.id !== prevItem.id || nextItem.error !== prevItem.error)
       return undefined;
+    const isAgentAppend =
+      nextItem.type === "agentMessage" &&
+      prevItem.type === "agentMessage" &&
+      nextItem.phase === prevItem.phase &&
+      isTextAppendContinuation(prevItem, nextItem);
+    const isReasoningAppend =
+      nextItem.type === "reasoning" &&
+      prevItem.type === "reasoning" &&
+      (nextItem.summary === undefined ||
+        (Array.isArray(nextItem.summary) &&
+          nextItem.summary.every((part) => typeof part === "string"))) &&
+      (nextItem.content === undefined ||
+        (Array.isArray(nextItem.content) &&
+          nextItem.content.every((part) => typeof part === "string")));
+    if (!isAgentAppend && !isReasoningAppend) return undefined;
     return candidate as Observation;
   }
 
@@ -467,6 +477,11 @@ export function createHostReadServices(
         !fastTailObs.thread.error &&
         fastTailObs.thread.activity !== "failed"
       ) {
+        const prevTailItem = observation?.thread.turns.at(-1)?.items.at(-1);
+        const nextTailItem = fastTailObs.thread.turns.at(-1)?.items.at(-1);
+        const hiddenThinking = isHiddenThinkingAppendContinuation(prevTailItem, nextTailItem);
+        const exitingHiddenThinking = !hiddenThinking && lastPushWasHiddenThinking;
+        lastPushWasHiddenThinking = hiddenThinking;
         if (readingWindow) {
           readingWindow.session = currentSession;
           readingWindow.observation = fastTailObs;
@@ -474,23 +489,31 @@ export function createHostReadServices(
         }
         observation = fastTailObs;
         session = currentSession;
-        // 流式增量仅更新内存态，把整窗投影与订阅者通知一并合批到下一渲染帧。
-        frame.push(() => {
-          const latestReads = client.readsSnapshot();
-          const latestShell =
-            "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
-          const latestSession =
-            "value" in latestReads.session
-              ? latestReads.session.value
-              : latestReads.session.previous;
-          materializeSnapshot(
-            latestShell,
-            latestReads.shell.state === "fresh",
-            latestSession,
-            undefined,
-          );
-          notify(snapshot);
-        });
+        // 流式增量仅更新内存态，把整窗投影与订阅者通知一并合批到下一渲染帧；
+        // 未闭合 <think> 或无摘要变化的 reasoning 增量改走慢节流，避免不可见思考刷爆主线程。
+        frame.push(
+          () => {
+            const latestReads = client.readsSnapshot();
+            const latestShell =
+              "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
+            const latestSession =
+              "value" in latestReads.session
+                ? latestReads.session.value
+                : latestReads.session.previous;
+            materializeSnapshot(
+              latestShell,
+              latestReads.shell.state === "fresh",
+              latestSession,
+              undefined,
+            );
+            notify(snapshot);
+          },
+          hiddenThinking
+            ? { minIntervalMs: HIDDEN_THINKING_COALESCE_MS }
+            : exitingHiddenThinking
+              ? { minIntervalMs: 0 }
+              : undefined,
+        );
         return;
       }
       let nextObservation: Observation | undefined;
@@ -514,11 +537,17 @@ export function createHostReadServices(
         session = undefined;
       }
       if (nextObservation) {
+        const prevTailItem = observation?.thread.turns.at(-1)?.items.at(-1);
+        const nextTailItem = nextObservation.thread.turns.at(-1)?.items.at(-1);
         streaming =
           fromHostRead &&
           !shellChanged &&
           reads.session.state === "fresh" &&
           isStreamingContinuation(session, currentSession, observation, nextObservation);
+        const hiddenThinking =
+          streaming && isHiddenThinkingAppendContinuation(prevTailItem, nextTailItem);
+        const exitingHiddenThinking = streaming && !hiddenThinking && lastPushWasHiddenThinking;
+        lastPushWasHiddenThinking = hiddenThinking;
         const connection = client.snapshot();
         if (connection.connection === "ready") {
           pruneWindows();
@@ -533,6 +562,32 @@ export function createHostReadServices(
         }
         observation = nextObservation;
         session = currentSession;
+        if (streaming) {
+          frame.push(
+            () => {
+              const latestReads = client.readsSnapshot();
+              const latestShell =
+                "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
+              const latestSession =
+                "value" in latestReads.session
+                  ? latestReads.session.value
+                  : latestReads.session.previous;
+              materializeSnapshot(
+                latestShell,
+                latestReads.shell.state === "fresh",
+                latestSession,
+                undefined,
+              );
+              notify(snapshot);
+            },
+            hiddenThinking
+              ? { minIntervalMs: HIDDEN_THINKING_COALESCE_MS }
+              : exitingHiddenThinking
+                ? { minIntervalMs: 0 }
+                : undefined,
+          );
+          return;
+        }
       }
     } else if (!currentSession && readingWindow) {
       readingWindow.expires = Date.now() + SESSION_READ_CACHE_MS;
@@ -541,23 +596,7 @@ export function createHostReadServices(
       observation = undefined;
       pruneWindows();
     }
-    if (streaming) {
-      frame.push(() => {
-        const latestReads = client.readsSnapshot();
-        const latestShell =
-          "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
-        const latestSession =
-          "value" in latestReads.session ? latestReads.session.value : latestReads.session.previous;
-        materializeSnapshot(
-          latestShell,
-          latestReads.shell.state === "fresh",
-          latestSession,
-          undefined,
-        );
-        notify(snapshot);
-      });
-      return;
-    }
+    lastPushWasHiddenThinking = false;
     frame.cancel();
     materializeSnapshot(shell, shellState.state === "fresh", currentSession, degradedSession);
     notify(snapshot);

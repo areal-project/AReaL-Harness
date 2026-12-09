@@ -52,7 +52,7 @@ export function ComposerPermissionMenu({
       : fullAccessAvailable === true);
   const explicitPreset = configuration ? configuration.options?.permissionPreset != null : true;
   const effectiveValue =
-    value === "readOnly"
+    value === "readOnly" || value === "bypassPermissions"
       ? value
       : capabilitiesPending
         ? value
@@ -62,7 +62,10 @@ export function ComposerPermissionMenu({
             ? "restricted"
             : value;
   const selected = permissionChoices.find((option) => option.id === effectiveValue);
-  const requested = configuration?.options?.permissionPreset ?? value;
+  const requested =
+    configuration?.options?.permissionPreset ??
+    (value === "bypassPermissions" ? "fullAccess" : value);
+  const selectedInline = value === "bypassPermissions" ? "fullAccess" : value;
   const Icon = effectiveValue === "ask" ? AskPermissionIcon : AutoPermissionIcon;
   const choices = permissionChoices.map((option) => {
     const ChoiceIcon = option.id === "ask" ? AskPermissionIcon : AutoPermissionIcon;
@@ -100,10 +103,10 @@ export function ComposerPermissionMenu({
         {choices.map(({ option, disabled, content }) => (
           <Button
             key={option.id}
-            variant={value === option.id ? "secondary" : "ghost"}
+            variant={selectedInline === option.id ? "secondary" : "ghost"}
             size="auto"
             align="start"
-            aria-pressed={value === option.id}
+            aria-pressed={selectedInline === option.id}
             data-permission-preset={option.id}
             disabled={disabled}
             onClick={() => onChange(option.id)}
@@ -122,17 +125,19 @@ export function ComposerPermissionMenu({
   const permissionLabel = selected
     ? t(selected.labelId)
     : t(
-        effectiveValue === "readOnly"
-          ? "chat.permissions.readOnly"
-          : effectiveValue === "plan"
-            ? "chat.permissions.plan"
-            : effectiveValue === "auto"
-              ? "chat.permissions.auto"
-              : effectiveValue === "restricted"
-                ? "chat.permissions.restricted"
-                : effectiveValue === "unsupported"
-                  ? "chat.permissions.unsupported"
-                  : "chat.permissions.custom",
+        effectiveValue === "bypassPermissions"
+          ? "chat.permissions.fullAccess"
+          : effectiveValue === "readOnly"
+            ? "chat.permissions.readOnly"
+            : effectiveValue === "plan"
+              ? "chat.permissions.plan"
+              : effectiveValue === "auto"
+                ? "chat.permissions.auto"
+                : effectiveValue === "restricted"
+                  ? "chat.permissions.restricted"
+                  : effectiveValue === "unsupported"
+                    ? "chat.permissions.unsupported"
+                    : "chat.permissions.custom",
       );
   return (
     <DropdownMenu>

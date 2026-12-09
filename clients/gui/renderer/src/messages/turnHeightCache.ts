@@ -35,29 +35,36 @@ function touchMap<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
   }
 }
 
+const turnBaseGeometryCache = new WeakMap<object, string>();
+
 /** 计算单轮的轻量级几何签名：内容长度、条目数量、状态或显式几何失效变化时自动失效旧高度。 */
 export function turnGeometrySignature(
   turn: Data,
   invalidationVersion = 0,
   metricsVersion = 0,
 ): string {
-  const items = Array.isArray(turn.items) ? (turn.items as Data[]) : [];
-  let textBytes = 0;
-  let lastItemId = "";
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (typeof item.id === "string") lastItemId = item.id;
-    if (typeof item.text === "string") textBytes += item.text.length;
-    if (Array.isArray(item.content)) {
-      for (const part of item.content as Data[]) {
-        if (typeof part?.text === "string") textBytes += part.text.length;
+  let base = turn && typeof turn === "object" ? turnBaseGeometryCache.get(turn) : undefined;
+  if (base === undefined) {
+    const items = Array.isArray(turn.items) ? (turn.items as Data[]) : [];
+    let textBytes = 0;
+    let lastItemId = "";
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (typeof item.id === "string") lastItemId = item.id;
+      if (typeof item.text === "string") textBytes += item.text.length;
+      if (Array.isArray(item.content)) {
+        for (const part of item.content as Data[]) {
+          if (typeof part?.text === "string") textBytes += part.text.length;
+        }
       }
+      if (Array.isArray(item.summary)) textBytes += item.summary.length * 16;
+      if (Array.isArray(item.contentItems)) textBytes += item.contentItems.length * 24;
     }
-    if (Array.isArray(item.summary)) textBytes += item.summary.length * 16;
-    if (Array.isArray(item.contentItems)) textBytes += item.contentItems.length * 24;
+    const files = Array.isArray(turn.files) ? turn.files.length : 0;
+    base = `${String(turn.status ?? "")}|${items.length}|${lastItemId}|${textBytes}|${files}`;
+    if (turn && typeof turn === "object") turnBaseGeometryCache.set(turn, base);
   }
-  const files = Array.isArray(turn.files) ? turn.files.length : 0;
-  return `${String(turn.status ?? "")}|${items.length}|${lastItemId}|${textBytes}|${files}|${invalidationVersion}|${metricsVersion}`;
+  return `${base}|${invalidationVersion}|${metricsVersion}`;
 }
 
 /** 量化正文列内容盒宽度到固定步长桶。 */

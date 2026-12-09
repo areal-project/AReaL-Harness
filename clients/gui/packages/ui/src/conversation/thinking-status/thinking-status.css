@@ -14,11 +14,13 @@
 .areal-thinking-message > span {
   grid-area: 1 / 1;
 }
-/* 只动 transform：光带窗口与其中文字反向等速平移，文字留在原位，整个过程不重画。 */
+/* 只动 transform：光带窗口与其中文字反向等速平移，文字留在原位，整个过程不重画。
+   采用步进节拍 + 独立合成边界，避免 120Hz ProMotion 下遮罩层每帧触发全窗口 GPU 合成。 */
 .areal-thinking-sweep {
   color: var(--color-foreground);
   opacity: 0;
   overflow: clip;
+  contain: layout style paint;
 }
 .areal-thinking-band {
   display: block;
@@ -32,7 +34,8 @@
 }
 .areal-thinking[data-animating="true"] .areal-thinking-band,
 .areal-thinking[data-animating="true"] .areal-thinking-band > span {
-  animation: areal-thinking-sweep var(--motion-cycle-slow) linear var(--motion-loop);
+  will-change: transform;
+  animation: areal-thinking-sweep var(--motion-cycle-slow) steps(20, jump-none) var(--motion-loop);
 }
 .areal-thinking[data-animating="true"] .areal-thinking-band > span {
   animation-direction: reverse;
@@ -64,6 +67,7 @@
   }
   .areal-thinking[data-animating] :is(.areal-thinking-band, .areal-thinking-band > span) {
     animation: none;
+    will-change: auto;
   }
 }
 :root[data-reduced-motion="true"] .areal-thinking-message {
@@ -76,6 +80,7 @@
   .areal-thinking[data-animating]
   :is(.areal-thinking-band, .areal-thinking-band > span) {
   animation: none;
+  will-change: auto;
 }
 /* 宿主可在容器标记 data-thinking-static="true"（如移动端 WebKit），仅绘制一层静态状态文字避免重影。 */
 [data-thinking-static="true"] .areal-thinking-message {
@@ -83,6 +88,9 @@
 }
 [data-thinking-static="true"] .areal-thinking-sweep {
   display: none;
+}
+[data-thinking-static="true"] :is(.areal-thinking-band, .areal-thinking-band > span) {
+  will-change: auto;
 }
 /* 单行：状态变化只换文字不换高度；底层文字与扫光层同宽省略。 */
 .areal-thinking[data-lines="single"] {
