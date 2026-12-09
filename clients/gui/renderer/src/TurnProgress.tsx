@@ -7,7 +7,6 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { TurnElapsed } from "./TurnElapsed.js";
 import type { Data } from "./services.js";
-import "./TurnProgress.layout.css";
 
 const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -118,7 +117,9 @@ export function TurnProgress({
         keepMounted
         id={id}
         data-auto-collapse={autoCollapsed ? "true" : undefined}
-        className="turn-progress-body conversation-disclosure"
+        className={
+          autoCollapsed ? "turn-progress-body" : "turn-progress-body conversation-disclosure"
+        }
       >
         {expanded || hasExpanded ? children : null}
       </Collapsible.Panel>

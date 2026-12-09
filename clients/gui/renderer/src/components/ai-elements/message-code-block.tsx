@@ -53,6 +53,7 @@ export const DiagramPreview = memo(function DiagramPreview({
   code: string;
   theme: "light" | "dark";
 }) {
+  const { t } = useI18n();
   const instanceId = useId();
   const safeInstanceBaseId = useMemo(
     () => `mermaid-preview-${instanceId.replace(/[^a-zA-Z0-9]/g, "")}`,
@@ -122,7 +123,7 @@ export const DiagramPreview = memo(function DiagramPreview({
       <div aria-hidden="true" />
       <div className="size-full" data-streamdown="mermaid">
         <div
-          aria-label="Mermaid chart"
+          aria-label={t("content.diagramCanvas")}
           className="flex justify-center"
           dangerouslySetInnerHTML={{ __html: activeSvg }}
           role="img"

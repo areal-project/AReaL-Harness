@@ -470,12 +470,7 @@ export function useReadingLayout(
       }
       const upward =
         ["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey);
-      if (
-        target &&
-        event.key !== "End" &&
-        hasScrollableNestedAncestor(target, element, upward ? "up" : "down")
-      )
-        return;
+      if (target && hasScrollableNestedAncestor(target, element, upward ? "up" : "down")) return;
 
       // End 键：直接阻止默认滚动画、同步贴底、取消待发定位与分页意图、推进 viewIntentEpoch（即便 readingHistory === false）。
       if (event.key === "End") {

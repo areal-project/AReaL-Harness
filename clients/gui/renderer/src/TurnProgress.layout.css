@@ -1,4 +1,0 @@
-/* 回合完成自动收起过程组时跳过多帧高度过渡，避免收起动画逐帧拖移阅读锚点。 */
-.turn-progress-body.conversation-disclosure[data-auto-collapse="true"] {
-  transition: none;
-}
