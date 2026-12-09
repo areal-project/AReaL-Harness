@@ -18,6 +18,7 @@ type TurnCallbacks = Pick<
 > & {
   reloadGap: (gap: Data, trigger: HTMLElement | null) => void;
   readHere: () => void;
+  onRevealCollapsed?: (element: HTMLElement) => void;
   loadHistory: ReturnType<typeof useConversationHistory>["load"];
   renderAgentMessage: (
     entry: Data,

@@ -22,6 +22,7 @@ import {
 import { CloudComposer } from "../CloudComposer.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { Composer } from "../Composer.js";
+import { navigateToReadingTarget } from "../conversationReadingDom.js";
 import { ComposerWorkspaceContext } from "../ComposerWorkspaceContext.js";
 import { ConversationDraftEmptyState } from "../ConversationDraftEmptyState.js";
 import { DraftComposer } from "../DraftComposer.js";
@@ -373,13 +374,13 @@ function ActiveConversation() {
     ).filter((node) => node.textContent?.toLowerCase().includes(needle));
     setFindMatches(candidates);
     setFindMatchIndex(0);
-    candidates[0]?.scrollIntoView({ block: "center", behavior: "smooth" });
+    navigateToReadingTarget(candidates[0], { block: "center", behavior: "smooth" });
   }, [findOpen, findQuery, mainPane, threadId]);
   const jumpFindMatch = (delta: number) => {
     if (!findMatches.length) return;
     const next = (findMatchIndex + delta + findMatches.length) % findMatches.length;
     setFindMatchIndex(next);
-    findMatches[next]?.scrollIntoView({ block: "center", behavior: "smooth" });
+    navigateToReadingTarget(findMatches[next], { block: "center", behavior: "smooth" });
   };
   const pendingSide =
     project && thread ? sideChats.pendingCreation(project.id, thread.id) : undefined;

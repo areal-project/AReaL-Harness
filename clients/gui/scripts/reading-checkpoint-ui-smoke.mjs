@@ -174,6 +174,15 @@ try {
     );
     const messages = page.locator(".messages");
     await messages.waitFor();
+    await page.waitForFunction(() => {
+      const reader = document.querySelector(".messages");
+      return (
+        reader &&
+        !reader.querySelector("[data-reading-pending]") &&
+        reader.querySelectorAll('[data-side-item-id="history-message"] .conversation-markdown p')
+          .length >= 48
+      );
+    });
     await page.evaluate(() => document.fonts.ready);
     await messages.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
     await messages.hover();
@@ -224,6 +233,30 @@ try {
           previous,
         );
       }
+      await messages.evaluate(
+        (element) =>
+          new Promise((resolve) => {
+            let last = element.scrollTop;
+            let stable = 0;
+            const check = () => {
+              const current = element.scrollTop;
+              if (current === last) {
+                stable += 1;
+                if (stable >= 8) {
+                  resolve();
+                  return;
+                }
+              } else {
+                last = current;
+                stable = 0;
+              }
+              requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          }),
+      );
+      // readingViews.ts 将滚动持久化合并为 300ms 定时器；等待本次滚动末尾的合并写入落盘后再进入 stream 阶段。
+      await page.waitForTimeout(350);
     });
     assert.ok(scroll.jsonCalls > 0 && scroll.scrollEvents >= report.conditions.scrollInputs);
     assert.ok(scroll.storageWrites > 0, "scrolling must synchronously update its checkpoint");

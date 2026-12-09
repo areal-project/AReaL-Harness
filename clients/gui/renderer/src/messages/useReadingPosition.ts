@@ -1,8 +1,15 @@
 import * as readingDom from "../conversationReadingDom.js";
 import {
+  attachHoldingAnchor,
   changeReadingIntent,
+  classifyScrollEvent,
   createReadingState,
+  detachToHolding,
   isLayoutGrowthWhileFollowing,
+  navigateToTail,
+  navigateToTurn,
+  recordProgrammaticScrollWrite,
+  type PendingProgrammaticScroll,
   type ReadingViewport,
 } from "../conversationReading.js";
 import {
@@ -13,6 +20,21 @@ import {
 } from "../readingViews.js";
 import type { useConversationHistory } from "../ConversationHistory.js";
 import { useRef, useState } from "react";
+
+export type PaginationIntentHandlers = {
+  requestOlderFromInput: () => void;
+  requestGapFromDownwardInput: () => void;
+  cancelOlderIntent: () => void;
+  onScrollFrame?: () => void;
+};
+
+type SmoothNavigationState = {
+  active: boolean;
+  targetTop?: number;
+  lastScrollAt: number;
+  rafId?: number;
+  cleanup?: () => void;
+};
 
 export function useReadingPosition(
   owner: string,
@@ -29,8 +51,80 @@ export function useReadingPosition(
   const retainedReading = useRef("");
   const activeOwner = useRef<string | undefined>(undefined);
   const reservation = useRef<ResponseSpace | undefined>(readingViews.get(owner)?.responseSpace);
+  const pendingProgrammatic = useRef<PendingProgrammaticScroll | undefined>(undefined);
+  const lastClampedTail = useRef<
+    { scrollHeight: number; clientHeight: number; scrollTop: number } | undefined
+  >(undefined);
+  const recentUserGesture = useRef<{ direction: "up" | "down"; expiresAt: number } | undefined>(
+    undefined,
+  );
+  const smoothNav = useRef<SmoothNavigationState | undefined>(undefined);
+  const scrollbarReading = useRef<number | undefined>(undefined);
+  const paginationHandlers = useRef<PaginationIntentHandlers>({
+    requestOlderFromInput: () => {},
+    requestGapFromDownwardInput: () => {},
+    cancelOlderIntent: () => {},
+  });
   const [readingHistory, setReadingHistory] = useState(false);
   const [overflowBelow, setOverflowBelow] = useState(false);
+
+  const writeScrollTop = (element: HTMLElement, nextTop: number) => {
+    const beforeTop = element.scrollTop;
+    element.scrollTop = nextTop;
+    const afterTop = element.scrollTop;
+    const maxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
+    pendingProgrammatic.current = recordProgrammaticScrollWrite(pendingProgrammatic.current, {
+      beforeTop,
+      afterTop,
+      maxScrollTop,
+      owner: reading.current.owner,
+      generation: reading.current.generation,
+    });
+    return afterTop;
+  };
+
+  const scrollToTail = (element: HTMLElement, { force = false } = {}) => {
+    const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
+    if (remaining <= 0.5) return;
+    const clamped = lastClampedTail.current;
+    if (
+      !force &&
+      clamped &&
+      clamped.scrollHeight === element.scrollHeight &&
+      clamped.clientHeight === element.clientHeight &&
+      Math.abs(clamped.scrollTop - element.scrollTop) <= 0.5
+    ) {
+      return;
+    }
+    const after = writeScrollTop(element, element.scrollHeight);
+    if (element.scrollHeight - after - element.clientHeight > 0.5) {
+      lastClampedTail.current = {
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+        scrollTop: after,
+      };
+    } else {
+      lastClampedTail.current = undefined;
+    }
+  };
+
+  const invalidateProgrammaticScroll = (direction?: "up" | "down") => {
+    pendingProgrammatic.current = undefined;
+    if (direction) {
+      recentUserGesture.current = { direction, expiresAt: Date.now() + 250 };
+    }
+  };
+
+  const activeUserGesture = () => {
+    const gesture = recentUserGesture.current;
+    if (!gesture) return undefined;
+    if (Date.now() > gesture.expiresAt) {
+      recentUserGesture.current = undefined;
+      return undefined;
+    }
+    return gesture.direction;
+  };
+
   const rememberReading = ({ preserveAnchor = false } = {}) => {
     const element = container.current;
     const currentOwner = activeOwner.current;
@@ -42,7 +136,7 @@ export function useReadingPosition(
     )
       return;
     const isFollowing = reading.current.kind === "following";
-    const atTail = element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+    const atTail = element.scrollHeight - element.scrollTop - element.clientHeight <= 2;
     const existing = readingViews.get(currentOwner);
     const generation = historyCurrent.current.generation;
     // 流式跟随尾部期间每帧都会触发 layout() -> rememberReading()：若状态仍为跟随且无预留区变化，
@@ -78,6 +172,7 @@ export function useReadingPosition(
     const identity = `${generation}\0${anchor?.turnId ?? ""}\0${anchor?.itemId ?? ""}`;
     if (identity !== retainedReading.current) {
       retainedReading.current = identity;
+      // 普通跨项滚动仅递增 revision，不推进 viewIntentEpoch，避免正在进行的分页被误判取消。
       reading.current = changeReadingIntent(
         reading.current,
         reading.current.kind === "following"
@@ -89,8 +184,14 @@ export function useReadingPosition(
                 reading.current.kind === "holding" ? reading.current.disclosure : undefined,
             },
       );
-      void historyCurrent.current.retain(reading.current.revision, anchor ?? null).catch(() => {});
-    } else if (reading.current.kind === "holding") reading.current = { ...reading.current, anchor };
+      void historyCurrent.current
+        .retain(reading.current.revision, anchor ?? null, reading.current.viewIntentEpoch)
+        .catch(() => {});
+    } else if (reading.current.kind === "holding") {
+      reading.current = anchor
+        ? attachHoldingAnchor(reading.current, anchor)
+        : { ...reading.current, anchor };
+    }
     scheduleSaveReadingViews();
   };
   const releaseResponseSpace = () => {
@@ -110,36 +211,130 @@ export function useReadingPosition(
       anchor: reading.current.anchor,
     });
   };
+  const endSmoothNavigation = ({ recapture = true } = {}) => {
+    const nav = smoothNav.current;
+    if (!nav) return;
+    smoothNav.current = undefined;
+    if (nav.rafId !== undefined) cancelAnimationFrame(nav.rafId);
+    nav.cleanup?.();
+    if (!recapture) return;
+    const element = container.current;
+    if (!element || reading.current.kind !== "holding") return;
+    const anchor = readingDom.readingAnchor(element);
+    if (anchor) {
+      reading.current = attachHoldingAnchor(reading.current, anchor);
+    }
+    void historyCurrent.current
+      .retain(reading.current.revision, anchor ?? null, reading.current.viewIntentEpoch)
+      .catch(() => {});
+    rememberReading();
+  };
+  const isSmoothNavigating = () => smoothNav.current?.active === true;
+  const beginSmoothNavigation = (detail: readingDom.SmoothNavigateDetail) => {
+    const element = container.current;
+    if (!element) return;
+    endSmoothNavigation({ recapture: false });
+    cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+    paginationHandlers.current.cancelOlderIntent();
+    releaseResponseSpace();
+    pendingProgrammatic.current = undefined;
+    // 显式轮次/查找跳转推进 viewIntentEpoch，先置为 pendingCapture，待平滑到达或被打断后再重新捕获锚点。
+    reading.current = navigateToTurn(reading.current, undefined);
+    if (detail.behavior === "instant") {
+      if (detail.target) {
+        detail.target.scrollIntoView({ block: detail.block ?? "center", behavior: "instant" });
+      } else if (typeof detail.top === "number") {
+        writeScrollTop(element, detail.top);
+      }
+      const anchor = readingDom.readingAnchor(element);
+      if (anchor) reading.current = attachHoldingAnchor(reading.current, anchor);
+      void historyCurrent.current
+        .retain(reading.current.revision, anchor ?? null, reading.current.viewIntentEpoch)
+        .catch(() => {});
+      rememberReading();
+      readingViewport.current = {
+        width: element.clientWidth,
+        height: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      };
+      const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
+      setOverflowBelow(remainingBelow > 2);
+      setReadingHistory(remainingBelow >= 120);
+      return;
+    }
+    const startedAt = performance.now();
+    const nav: SmoothNavigationState = {
+      active: true,
+      targetTop: detail.top,
+      lastScrollAt: startedAt,
+    };
+    const settle = () => endSmoothNavigation({ recapture: true });
+    const onScrollEnd = () => settle();
+    element.addEventListener("scrollend", onScrollEnd, { once: true });
+    nav.cleanup = () => element.removeEventListener("scrollend", onScrollEnd);
+    const checkSettled = (now: number) => {
+      if (smoothNav.current !== nav) return;
+      if (now - nav.lastScrollAt >= 150 || now - startedAt >= 1200) {
+        settle();
+        return;
+      }
+      nav.rafId = requestAnimationFrame(checkSettled);
+    };
+    nav.rafId = requestAnimationFrame(checkSettled);
+    smoothNav.current = nav;
+    if (detail.target) {
+      detail.target.scrollIntoView({ block: detail.block ?? "center", behavior: "smooth" });
+    } else if (typeof detail.top === "number") {
+      element.scrollTo({ top: detail.top, behavior: "smooth" });
+    }
+  };
   const resumeFollowing = () => {
+    endSmoothNavigation({ recapture: false });
     cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
     releaseResponseSpace();
     if (reading.current.kind === "following" && !reading.current.target) return;
     reading.current = changeReadingIntent(reading.current, { kind: "following" });
-    void historyCurrent.current.retain(reading.current.revision, null).catch(() => {});
+    void historyCurrent.current
+      .retain(reading.current.revision, null, reading.current.viewIntentEpoch)
+      .catch(() => {});
     rememberReading();
     setReadingHistory(false);
   };
   const readHere = (control?: HTMLElement) => {
+    endSmoothNavigation({ recapture: false });
     cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
     const element = container.current;
     const anchor = element ? readingDom.readingAnchor(element) : undefined;
-    reading.current = changeReadingIntent(reading.current, {
-      kind: "holding",
+    reading.current = detachToHolding(
+      reading.current,
       anchor,
-      disclosure:
-        control && element
-          ? {
-              control,
-              offset: control.getBoundingClientRect().top - element.getBoundingClientRect().top,
-            }
-          : undefined,
-    });
-    void historyCurrent.current.retain(reading.current.revision, anchor ?? null).catch(() => {});
+      control && element
+        ? {
+            control,
+            offset: control.getBoundingClientRect().top - element.getBoundingClientRect().top,
+          }
+        : undefined,
+    );
+    void historyCurrent.current
+      .retain(reading.current.revision, anchor ?? null, reading.current.viewIntentEpoch)
+      .catch(() => {});
     rememberReading();
   };
-  const updateReading = () => {
+  const updateReading = (options?: { fromUserGesture?: "up" | "down" }) => {
     const element = container.current;
     if (!element || reading.current.kind === "restoring") return;
+    if (smoothNav.current?.active) {
+      smoothNav.current.lastScrollAt = performance.now();
+      readingViewport.current = {
+        width: element.clientWidth,
+        height: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      };
+      const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
+      setOverflowBelow(remainingBelow > 2);
+      setReadingHistory(remainingBelow >= 120);
+      return;
+    }
     const space = reservation.current;
     const section = space && readingDom.responseSection(element, space.turnId, latestTurnId);
     const viewport = readingViewport.current;
@@ -161,6 +356,40 @@ export function useReadingPosition(
     )
       return;
     const previous = readingViews.get(activeOwner.current ?? owner);
+    const curMaxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
+    const prevMaxScrollTop = viewport
+      ? Math.max(0, viewport.scrollHeight - viewport.height)
+      : undefined;
+    const gestureDirection = options?.fromUserGesture ?? activeUserGesture();
+    const { provenance, nextPending } = classifyScrollEvent({
+      pending: pendingProgrammatic.current,
+      owner: reading.current.owner,
+      generation: reading.current.generation,
+      curTop: element.scrollTop,
+      curMaxScrollTop,
+      prevTop: previous?.top,
+      prevMaxScrollTop,
+      hasUserUpwardIntent: gestureDirection === "up",
+    });
+    pendingProgrammatic.current = nextPending;
+
+    // 程序化滚动写入与内容收缩触发的原生夹紧绝不改变 following/holding 归属，也不覆盖既有锚点。
+    if (provenance === "programmatic" || provenance === "shrinkClamp") {
+      rememberReading({ preserveAnchor: true });
+      readingViewport.current = {
+        width: element.clientWidth,
+        height: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      };
+      const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
+      setOverflowBelow(remainingBelow > 2);
+      setReadingHistory(
+        (reading.current.kind !== "following" || reading.current.target?.kind === "turnStart") &&
+          remainingBelow >= 120,
+      );
+      return;
+    }
+
     if (
       isLayoutGrowthWhileFollowing(
         viewport,
@@ -179,30 +408,47 @@ export function useReadingPosition(
       Math.abs(element.scrollHeight - viewport.scrollHeight) > 0.5
     )
       return;
+
     const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
+    const movedUp = !!previous && element.scrollTop < previous.top - 0.5;
+    const movedDown = !!previous && element.scrollTop > previous.top + 0.05;
     // Scrollbar, keyboard and turn navigation can leave the tail without a
     // wheel event. Release only on departure, not on layout-driven growth.
-    const departed =
-      !!reservation.current && !!previous && remaining > 1 && element.scrollTop < previous.top - 1;
+    const departed = !!reservation.current && remaining > 1 && movedUp;
     if (departed) releaseResponseSpace();
     // Releasing space can clamp this same navigation frame to the new tail.
     // Preserve its departure intent instead of immediately resuming following.
-    // 从 holding 向下滚动时仅在真正贴底（remaining <= 2）才恢复 following，避免距底 120px 时触发吸底瞬移；
-    // 120px 阈值仅用于保持已在 following 态的迟滞与“回到底部”按钮显隐。
     const remainingAfterRelease = element.scrollHeight - element.scrollTop - element.clientHeight;
-    const following =
-      !(reading.current.kind === "holding" && reading.current.disclosure) &&
-      !departed &&
-      ((reading.current.kind === "following" && reading.current.target?.kind === "turnStart") ||
-        (reading.current.kind === "following" && remainingAfterRelease < 120) ||
-        (remainingAfterRelease <= 2 && !!previous && element.scrollTop > previous.top + 1));
+    const scrollHeightUnchanged =
+      !viewport || Math.abs(element.scrollHeight - viewport.scrollHeight) <= 0.5;
+    const wasFollowing = reading.current.kind === "following";
+    const isTurnStart =
+      reading.current.kind === "following" && reading.current.target?.kind === "turnStart";
+
+    let following: boolean;
+    if (reading.current.kind === "holding" && reading.current.disclosure) {
+      following = false;
+    } else if (departed) {
+      following = false;
+    } else if (wasFollowing) {
+      // 任何真实的非程序化、非夹紧向上离开（超过 2px 贴底容差，即便在 120px 内）立即进入 holding；
+      // 120px 阈值仅用于 TimelineBottomButton 显隐，不再允许将向上滚动的用户拉回尾部。
+      const genuineUpwardDeparture = movedUp && remainingAfterRelease > 2;
+      const unexpectedNonTail = !isTurnStart && !previous && remainingAfterRelease > 2;
+      following = !genuineUpwardDeparture && !unexpectedNonTail;
+    } else {
+      // holding -> following 仅由真实用户向下抵达底部（remaining <= 2，兼容 0.5px/1px 慢滑与分数 DPR）
+      // 或已在底部且收到明确向下手势触发，绝不因布局增长/收缩、预留释放、前置插页或原生夹紧触发。
+      following =
+        scrollHeightUnchanged &&
+        remainingAfterRelease <= 2 &&
+        (movedDown || gestureDirection === "down");
+    }
+
     if (following && reading.current.kind !== "following")
       reading.current = changeReadingIntent(reading.current, { kind: "following" });
     if (!following && reading.current.kind === "following")
-      reading.current = changeReadingIntent(reading.current, {
-        kind: "holding",
-        anchor: readingDom.readingAnchor(element),
-      });
+      reading.current = detachToHolding(reading.current, readingDom.readingAnchor(element));
     // 程序化恢复 scrollTop 派发的异步 scroll 不会改变与上次记录的差值，保留既有锚点不被占位高度覆盖。
     const unchangedHoldingPosition =
       reading.current.kind === "holding" &&
@@ -223,18 +469,73 @@ export function useReadingPosition(
     );
   };
   const returnToBottom = () => {
-    reading.current = changeReadingIntent(reading.current, { kind: "following" });
-    void historyCurrent.current.retain(reading.current.revision, null).catch(() => {});
+    endSmoothNavigation({ recapture: false });
+    cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+    paginationHandlers.current.cancelOlderIntent();
     releaseResponseSpace();
-    // Instant scrolling avoids interpreting smooth-scroll frames as a reader
-    // leaving the tail. Reading navigation never submits or restores execution.
-    container.current?.scrollTo({ top: container.current.scrollHeight });
+    // 显式 End / 回到底部：推进 viewIntentEpoch，使在途旧分页失效并跳过过期缓存提交。
+    reading.current = navigateToTail(reading.current);
+    void historyCurrent.current
+      .retain(reading.current.revision, null, reading.current.viewIntentEpoch)
+      .catch(() => {});
+    const element = container.current;
+    if (element) {
+      scrollToTail(element, { force: true });
+      readingViewport.current = {
+        width: element.clientWidth,
+        height: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      };
+    }
     rememberReading();
     setReadingHistory(false);
-    updateReading();
+    setOverflowBelow(false);
+  };
+  /**
+   * 聊天时间线内手动收起长正文时，经由单一阅读滚动所有者同步揭示预览区：
+   * 通过 writeScrollTop 记录 post-clamp 程序化印记并同步更新持锚与视口快照，
+   * 避免随后的 layout() 对账或异步 scroll 事件把视口拉回折叠前偏移。
+   */
+  const revealElement = (target: HTMLElement) => {
+    const element = container.current;
+    if (!element || !element.contains(target) || element.scrollHeight <= element.clientHeight + 1) {
+      target.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    endSmoothNavigation({ recapture: false });
+    clearDisclosure();
+    const targetRect = target.getBoundingClientRect();
+    const scrollerRect = element.getBoundingClientRect();
+    let delta = 0;
+    if (targetRect.top < scrollerRect.top) {
+      delta = targetRect.top - scrollerRect.top;
+    } else if (targetRect.bottom > scrollerRect.bottom) {
+      delta = targetRect.bottom - scrollerRect.bottom;
+    }
+    if (Math.abs(delta) > 0.5) {
+      writeScrollTop(element, element.scrollTop + delta);
+    }
+    const nextAnchor = readingDom.readingAnchor(element);
+    if (reading.current.kind === "holding") {
+      reading.current = nextAnchor
+        ? attachHoldingAnchor(reading.current, nextAnchor)
+        : reading.current;
+    } else {
+      reading.current = detachToHolding(reading.current, nextAnchor);
+    }
+    readingViewport.current = {
+      width: element.clientWidth,
+      height: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    };
+    const remainingBelow = element.scrollHeight - element.scrollTop - element.clientHeight;
+    setOverflowBelow(remainingBelow > 2);
+    setReadingHistory(remainingBelow >= 120);
+    rememberReading({ preserveAnchor: true });
   };
   return {
     returnToBottom,
+    revealElement,
     container,
     responseSpace,
     activeOwner,
@@ -252,6 +553,16 @@ export function useReadingPosition(
     releaseResponseSpace,
     rememberReading,
     updateReading,
+    writeScrollTop,
+    scrollToTail,
+    invalidateProgrammaticScroll,
+    hasPendingProgrammaticScroll: () => pendingProgrammatic.current !== undefined,
+    hasActiveUserUpwardGesture: () => activeUserGesture() === "up",
+    beginSmoothNavigation,
+    endSmoothNavigation,
+    isSmoothNavigating,
+    paginationHandlers,
+    scrollbarReading,
   };
 }
 export type ReadingPosition = ReturnType<typeof useReadingPosition>;

@@ -76,6 +76,88 @@ function errorText(cause: unknown) {
   return currentErrorText(cause).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
 }
 
+const MAX_WORKSPACE_IMAGE_CACHE = 64;
+
+type CachedWorkspaceImage = {
+  url: string;
+  width?: number;
+  height?: number;
+  refs: number;
+  evicted: boolean;
+};
+
+// 按 fileOpen 实例隔离并带引用计数的有界 LRU 缓存：Streamdown 流式→静态重挂时同步命中原 Blob URL
+// 与已知自然尺寸，避免回退到“正在加载图片...”或 0px 跳动，且不同测试夹具之间互不串扰。
+const workspaceImageCacheByReader = new WeakMap<FileOpen, Map<string, CachedWorkspaceImage>>();
+
+function getWorkspaceImageCache(fileOpen: FileOpen): Map<string, CachedWorkspaceImage> {
+  let cache = workspaceImageCacheByReader.get(fileOpen);
+  if (!cache) {
+    cache = new Map();
+    workspaceImageCacheByReader.set(fileOpen, cache);
+  }
+  return cache;
+}
+
+function workspaceImageCacheKey(projectId: string, path: string) {
+  return `${projectId}\0${path}`;
+}
+
+function readCachedWorkspaceImage(
+  fileOpen: FileOpen,
+  projectId: string,
+  path: string,
+): CachedWorkspaceImage | undefined {
+  const cache = workspaceImageCacheByReader.get(fileOpen);
+  if (!cache) return undefined;
+  const key = workspaceImageCacheKey(projectId, path);
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+}
+
+function storeCachedWorkspaceImage(
+  fileOpen: FileOpen,
+  projectId: string,
+  path: string,
+  url: string,
+): CachedWorkspaceImage {
+  const cache = getWorkspaceImageCache(fileOpen);
+  const key = workspaceImageCacheKey(projectId, path);
+  const existing = cache.get(key);
+  if (existing) {
+    existing.evicted = true;
+    if (existing.refs <= 0) URL.revokeObjectURL(existing.url);
+    cache.delete(key);
+  }
+  const entry: CachedWorkspaceImage = { url, refs: 0, evicted: false };
+  cache.set(key, entry);
+  while (cache.size > MAX_WORKSPACE_IMAGE_CACHE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = cache.get(oldestKey);
+    cache.delete(oldestKey);
+    if (oldest) {
+      oldest.evicted = true;
+      if (oldest.refs <= 0) URL.revokeObjectURL(oldest.url);
+    }
+  }
+  return entry;
+}
+
+function retainWorkspaceImage(entry: CachedWorkspaceImage) {
+  entry.refs += 1;
+}
+
+function releaseWorkspaceImage(entry: CachedWorkspaceImage) {
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (entry.evicted && entry.refs === 0) {
+    URL.revokeObjectURL(entry.url);
+  }
+}
+
 /** A workspace image read through the desktop host, never by a renderer file URL. */
 export function WorkspaceImage({
   path,
@@ -89,25 +171,50 @@ export function WorkspaceImage({
   fileOpen: FileOpen;
 }) {
   const { t } = useI18n();
-  const [image, setImage] = useState<{ url: string } | { error: string }>();
+  const [image, setImage] = useState<
+    | { url: string; width?: number; height?: number; entry: CachedWorkspaceImage }
+    | { error: string }
+    | undefined
+  >(() => {
+    const cached = readCachedWorkspaceImage(fileOpen, projectId, path);
+    return cached
+      ? { url: cached.url, width: cached.width, height: cached.height, entry: cached }
+      : undefined;
+  });
   const [previewOpen, setPreviewOpen] = useState(false);
   useEffect(() => {
     let active = true;
-    let objectUrl = "";
+    let retained: CachedWorkspaceImage | undefined;
+    const cached = readCachedWorkspaceImage(fileOpen, projectId, path);
+    if (cached) {
+      retainWorkspaceImage(cached);
+      retained = cached;
+      setImage({ url: cached.url, width: cached.width, height: cached.height, entry: cached });
+      return () => {
+        active = false;
+        releaseWorkspaceImage(cached);
+      };
+    }
     setImage(undefined);
     void fileOpen({ operation: "readImage", projectId, path })
       .then((value) => {
         const { bytes, mimeType } = value as ImageBytes;
-        objectUrl = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeType }));
-        if (active) setImage({ url: objectUrl });
-        else URL.revokeObjectURL(objectUrl);
+        const objectUrl = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeType }));
+        if (!active) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        const entry = storeCachedWorkspaceImage(fileOpen, projectId, path, objectUrl);
+        retainWorkspaceImage(entry);
+        retained = entry;
+        setImage({ url: entry.url, width: entry.width, height: entry.height, entry });
       })
       .catch((cause) => {
         if (active) setImage({ error: errorText(cause) });
       });
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (retained) releaseWorkspaceImage(retained);
     };
   }, [fileOpen, projectId, path]);
   const name = alt || fileName(path);
@@ -138,7 +245,25 @@ export function WorkspaceImage({
         title={path.replace(/^\.\//, "")}
         onClick={() => setPreviewOpen(true)}
       >
-        <img className="block max-h-90 max-w-full object-contain" src={image.url} alt={name} />
+        <img
+          className="block h-auto w-auto max-h-90 max-w-full object-contain"
+          src={image.url}
+          alt={name}
+          width={image.width}
+          height={image.height}
+          style={
+            image.width && image.height
+              ? { aspectRatio: `${image.width} / ${image.height}` }
+              : undefined
+          }
+          onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              image.entry.width = naturalWidth;
+              image.entry.height = naturalHeight;
+            }
+          }}
+        />
       </Button>
       {previewOpen && (
         <ImagePreview name={name} url={image.url} onClose={() => setPreviewOpen(false)} />

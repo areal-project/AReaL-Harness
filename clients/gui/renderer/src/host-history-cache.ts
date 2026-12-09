@@ -38,21 +38,86 @@ function liveEntries({ thread }: Observation): HistoryEntry[] {
   );
 }
 
-function deepEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null)
-    return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-    return left.every((value, index) => deepEqual(value, right[index]));
+function sameSemanticValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameSemanticValue(a[i], b[i])) return false;
+    }
+    return true;
   }
-  const leftObj = left as Record<string, unknown>;
-  const rightObj = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftObj);
-  if (leftKeys.length !== Object.keys(rightObj).length) return false;
-  return leftKeys.every(
-    (key) =>
-      Object.prototype.hasOwnProperty.call(rightObj, key) && deepEqual(leftObj[key], rightObj[key]),
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const leftKeys = Object.keys(left).filter((key) => left[key] !== undefined);
+  const rightKeys = Object.keys(right).filter((key) => right[key] !== undefined);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    if (!sameSemanticValue(left[key], right[key])) return false;
+  }
+  return true;
+}
+
+function sameSemanticItem(
+  a: Observation["thread"]["turns"][number]["items"][number],
+  b: Observation["thread"]["turns"][number]["items"][number],
+): boolean {
+  if (a === b) return true;
+  if (a.type === "historyDeferred" && b.type === "historyDeferred") {
+    // 快照轮换时 Core 会为延迟项现签新的 ephemeral cursor；比较内容进展时排除 cursor，但保留 version/totalBytes/preview 等实质字段。
+    const left = a as Record<string, unknown>;
+    const right = b as Record<string, unknown>;
+    const leftKeys = Object.keys(left).filter((key) => key !== "cursor" && left[key] !== undefined);
+    const rightKeys = Object.keys(right).filter(
+      (key) => key !== "cursor" && right[key] !== undefined,
+    );
+    if (leftKeys.length !== rightKeys.length) return false;
+    for (const key of leftKeys) {
+      if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+      if (!sameSemanticValue(left[key], right[key])) return false;
+    }
+    return true;
+  }
+  return sameSemanticValue(a, b);
+}
+
+function sameSemanticTurns(
+  previous: Observation["thread"]["turns"],
+  next: Observation["thread"]["turns"],
+): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  for (let i = 0; i < previous.length; i += 1) {
+    const prevTurn = previous[i];
+    const nextTurn = next[i];
+    if (prevTurn === nextTurn) continue;
+    const prevRecord = prevTurn as Record<string, unknown>;
+    const nextRecord = nextTurn as Record<string, unknown>;
+    const prevKeys = Object.keys(prevRecord).filter(
+      (key) => key !== "items" && prevRecord[key] !== undefined,
+    );
+    const nextKeys = Object.keys(nextRecord).filter(
+      (key) => key !== "items" && nextRecord[key] !== undefined,
+    );
+    if (prevKeys.length !== nextKeys.length) return false;
+    for (const key of prevKeys) {
+      if (!Object.prototype.hasOwnProperty.call(nextRecord, key)) return false;
+      if (!sameSemanticValue(prevRecord[key], nextRecord[key])) return false;
+    }
+    if (prevTurn.items.length !== nextTurn.items.length) return false;
+    for (let j = 0; j < prevTurn.items.length; j += 1) {
+      if (!sameSemanticItem(prevTurn.items[j], nextTurn.items[j])) return false;
+    }
+  }
+  return true;
+}
+
+function isMetadataOnlyReplacement(previous: Observation, next: Observation): boolean {
+  return (
+    previous.history?.snapshotId !== next.history?.snapshotId &&
+    sameSemanticTurns(previous.thread.turns, next.thread.turns)
   );
 }
 
@@ -66,17 +131,19 @@ function liveAdvance(owner: ReadingWindow, observation: Observation) {
     a.sourceTurnId === b?.sourceTurnId && a.sourceItemId === b.sourceItemId;
   const active = owner.observation.thread.turns.some((turn) => turn.status === "inProgress");
   const start = previous.findIndex((entry) => matches(entry, first));
-  if (
-    start >= 0 &&
-    (start > 0 ||
-      next.length > previous.length ||
-      (active &&
-        // 仅当实时回合内容实际更新（例如进行中的工具就地完成）时视为连续推进；
-        // 若仅 snapshotId 变化而回合内容未变，则属于真正的重新观察，应轮换 viewGeneration。
-        !deepEqual(owner.observation.thread.turns, observation.thread.turns))) &&
-    previous.slice(start).every((entry, index) => matches(entry, next[index]))
-  )
+  if (start >= 0 && previous.slice(start).every((entry, index) => matches(entry, next[index]))) {
+    const sameOrderedLiveIds = start === 0 && next.length === previous.length;
+    if (sameOrderedLiveIds) {
+      // 仅在“同订阅、相同有序实时条目 ID”的歧义分支上区分纯元数据替换与实时进展：
+      // 快照 ID 变化且轮次/条目语义内容与状态未变时，不视为进展（返回 undefined 以轮换 viewGeneration 并重绑游标），
+      // 且不依赖 wire nextCursor 相等性作为进展或非进展依据。
+      if (active && !isMetadataOnlyReplacement(owner.observation, observation)) {
+        return { kind: "forward" as const, slid: [], first };
+      }
+      return;
+    }
     return { kind: "forward" as const, slid: previous.slice(0, start), first };
+  }
   const expanded = next.findIndex((entry) => matches(entry, previous[0]));
   const resident = (entry: HistoryEntry) =>
     owner.pages.some((page) => page.data.some((value) => matches(entry, value)));

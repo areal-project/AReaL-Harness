@@ -445,8 +445,11 @@ try {
     "the app uses its expected bundled or source Core",
   );
   events.loadedCoreBinary = loadedCoreBinary;
-  assert.ok(
-    project.models.some((model) => model.available),
+  await until(
+    async () =>
+      (await snapshot()).projects
+        .find((item) => item.id === project.id)
+        ?.models?.some((model) => model.available),
     "the isolated fixture configuration provides an executable model",
   );
   await until(

@@ -147,6 +147,38 @@ export function createHostReadServices(
   let observation: Observation | undefined;
   let readingWindow: ReadingWindow | undefined;
   const windows = new Map<string, ReadingWindow>();
+  type ActiveOlderRead = {
+    generation: string;
+    requestKey: string;
+    promise: Promise<void>;
+    anonymousDemand: boolean;
+    disjointBackfill: boolean;
+    consumers: Map<string, number>;
+  };
+  type WindowDemand = {
+    viewEpochs: Map<string, number>;
+    releasedViews: Set<string>;
+    activeRead?: ActiveOlderRead;
+  };
+  const windowDemands = new WeakMap<ReadingWindow, WindowDemand>();
+  function getWindowDemand(owner: ReadingWindow): WindowDemand {
+    let demand = windowDemands.get(owner);
+    if (!demand) {
+      demand = { viewEpochs: new Map(), releasedViews: new Set() };
+      windowDemands.set(owner, demand);
+    }
+    return demand;
+  }
+  function hasActiveOlderReadDemand(demand: WindowDemand, active: ActiveOlderRead): boolean {
+    if (active.anonymousDemand || active.disjointBackfill) return true;
+    for (const [viewId, capturedEpoch] of active.consumers) {
+      if (demand.releasedViews.has(viewId)) continue;
+      const latestEpoch = demand.viewEpochs.get(viewId);
+      if (latestEpoch !== undefined && latestEpoch !== capturedEpoch) continue;
+      return true;
+    }
+    return false;
+  }
   let cacheTimer: ReturnType<typeof setTimeout> | undefined;
   let historyVersion = 0;
   const ids = new Map<string, string>();
@@ -587,9 +619,8 @@ export function createHostReadServices(
       const { watchedTarget } = resolveWatched(target, session, ids, threadTargets);
       return client.media(source, signal, watchedTarget);
     },
-    async loadOlder(pageId, generation) {
+    async loadOlder(pageId, generation, demandOptions) {
       const owner = requireWindow(generation);
-      if (owner.olderRead) return owner.olderRead;
       const oldest = Math.max(
         -1,
         ...owner.pages.map((page) =>
@@ -602,46 +633,121 @@ export function createHostReadServices(
       if (pageId && !revisit) throw new Error("History gap changed");
       const cursor = revisit?.cursor ?? owner.nextCursor;
       if (!cursor) return;
+      const readGeneration = owner.viewGeneration;
+      const requestKey = `${readGeneration}\0${cursor}\0${revisit?.id ?? ""}`;
+      const demand = getWindowDemand(owner);
+      const viewId = demandOptions?.viewId;
+      const viewIntentEpoch = demandOptions?.viewIntentEpoch;
+      const isDisjoint = demandOptions?.reason === "disjoint" || revisit?.disjoint === true;
+      if (viewId && viewIntentEpoch !== undefined) {
+        demand.releasedViews.delete(viewId);
+        const latestEpoch = demand.viewEpochs.get(viewId);
+        if (latestEpoch !== undefined && latestEpoch > viewIntentEpoch) {
+          // 视图在请求到达前已发生更新的显式导航（如 End），静默放弃且不报错。
+          return;
+        }
+        if (latestEpoch === undefined || viewIntentEpoch > latestEpoch) {
+          demand.viewEpochs.set(viewId, viewIntentEpoch);
+        }
+      }
+      if (owner.olderRead) {
+        // 仅当共享在途请求与本次 (generation, cursor, pageId) 匹配时才将该视图登记为消费者；
+        // 仅挂载或持有其他页的视图不成为本请求的消费者。
+        const active = demand.activeRead;
+        if (active && active.promise === owner.olderRead && active.requestKey === requestKey) {
+          if (isDisjoint) active.disjointBackfill = true;
+          if (viewId && viewIntentEpoch !== undefined) {
+            active.consumers.set(viewId, viewIntentEpoch);
+          } else if (!isDisjoint) {
+            active.anonymousDemand = true;
+          }
+        }
+        return owner.olderRead;
+      }
       const expectedSnapshotId =
         revisit?.snapshotId ?? owner.nextCursorSnapshotId ?? owner.observation.history?.snapshotId;
-      const readGeneration = owner.viewGeneration;
+      const activeRead: ActiveOlderRead = {
+        generation: readGeneration,
+        requestKey,
+        promise: Promise.resolve(),
+        anonymousDemand: (!viewId || viewIntentEpoch === undefined) && !isDisjoint,
+        disjointBackfill: isDisjoint,
+        consumers:
+          viewId && viewIntentEpoch !== undefined
+            ? new Map([[viewId, viewIntentEpoch]])
+            : new Map(),
+      };
       const read = Promise.resolve().then(async () => {
         try {
           if (owner.viewGeneration !== readGeneration) throw new Error("History read cancelled");
-          const page = await readOwnPage(owner, cursor, expectedSnapshotId, revisit?.id);
+          // 经过 retain/注册微任务后先核对是否仍有有效消费者或独立 disjoint 补齐需求。
+          if (!hasActiveOlderReadDemand(demand, activeRead)) return;
+          let page: HistoryPage;
+          try {
+            page = await readOwnPage(owner, cursor, expectedSnapshotId, revisit?.id);
+          } catch (cause) {
+            if (!hasActiveOlderReadDemand(demand, activeRead)) return;
+            throw cause;
+          }
+          // 紧邻写入缓存前再次核对：若等待期间全部消费者均已 End/释放且无独立 disjoint 原因，
+          // 跳过本次提交、保持 pages/cursor 不变且不触发失败提示。
+          if (!hasActiveOlderReadDemand(demand, activeRead)) return;
           if (!cachePages(owner, [page], cursor))
             throw new Error("History pages pinned by other reading views");
         } finally {
           if (owner.olderRead === read) owner.olderRead = undefined;
+          if (demand.activeRead === activeRead) demand.activeRead = undefined;
           if (windowCurrent(owner)) {
             ++historyVersion;
             publish();
           }
         }
       });
+      activeRead.promise = read;
       owner.olderRead = read;
+      demand.activeRead = activeRead;
       ++historyVersion;
       publish();
       return read;
     },
-    async acquire(_viewId, generation) {
-      requireWindow(generation);
+    async acquire(viewId, generation) {
+      const owner = requireWindow(generation);
+      getWindowDemand(owner).releasedViews.delete(viewId);
     },
     async release(viewId, generation) {
       const owner =
         [...windows.values()].find((value) => value.viewGeneration === generation) ??
         findWatched(generation);
       if (!owner) return;
+      const demand = getWindowDemand(owner);
+      demand.releasedViews.add(viewId);
+      demand.viewEpochs.delete(viewId);
       owner.targets.delete(viewId);
       pruneStalePages(owner);
     },
-    async retain(viewId, revision, anchor, generation) {
+    async retain(viewId, revision, anchor, generation, viewIntentEpoch) {
       const owner = requireWindow(generation);
+      if (typeof viewIntentEpoch === "number") {
+        const demand = getWindowDemand(owner);
+        demand.releasedViews.delete(viewId);
+        const latestEpoch = demand.viewEpochs.get(viewId);
+        if (latestEpoch === undefined || viewIntentEpoch > latestEpoch) {
+          demand.viewEpochs.set(viewId, viewIntentEpoch);
+        }
+      }
       retainTarget(owner, viewId, revision, anchor);
       pruneStalePages(owner);
     },
-    async ensureAnchor(viewId, revision, anchor, generation) {
+    async ensureAnchor(viewId, revision, anchor, generation, viewIntentEpoch) {
       const owner = requireWindow(generation);
+      if (typeof viewIntentEpoch === "number") {
+        const demand = getWindowDemand(owner);
+        demand.releasedViews.delete(viewId);
+        const latestEpoch = demand.viewEpochs.get(viewId);
+        if (latestEpoch === undefined || viewIntentEpoch > latestEpoch) {
+          demand.viewEpochs.set(viewId, viewIntentEpoch);
+        }
+      }
       const intent = retainTarget(owner, viewId, revision, anchor);
       if (!intent) return "cancelled";
       const subscription = owner.session.subscriptionId;

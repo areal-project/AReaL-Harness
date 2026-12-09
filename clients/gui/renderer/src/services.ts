@@ -203,14 +203,24 @@ export interface PlatformReadServices {
     revision: number,
     anchor: Pick<import("./readingViews.js").ReadingAnchor, "turnId" | "itemId"> | null,
     generation: string,
+    viewIntentEpoch?: number,
   ): Promise<void>;
   ensureAnchor(
     viewId: string,
     revision: number,
     anchor: Pick<import("./readingViews.js").ReadingAnchor, "turnId" | "itemId">,
     generation: string,
+    viewIntentEpoch?: number,
   ): Promise<"ready" | import("./conversationReading.js").ReadingBlock>;
-  loadOlder(pageId?: string, generation?: string): Promise<void>;
+  loadOlder(
+    pageId?: string,
+    generation?: string,
+    demand?: {
+      viewId?: string;
+      viewIntentEpoch?: number;
+      reason?: "user" | "disjoint";
+    },
+  ): Promise<void>;
   loadItem(itemId: string, target?: { projectId: string; threadId: string }): Promise<void>;
   readInteractionDetail?(target: {
     projectId: string;

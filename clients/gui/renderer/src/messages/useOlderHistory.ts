@@ -1,6 +1,6 @@
 import * as readingDom from "../conversationReadingDom.js";
 import { dataItems } from "../data-shapes.js";
-import { changeReadingIntent } from "../conversationReading.js";
+import { canAcceptOlderReadResult } from "../conversationReading.js";
 import type { useConversationHistory } from "../ConversationHistory.js";
 import { useEffect, useLayoutEffect, useRef, type HTMLAttributes } from "react";
 import type { Data } from "../services.js";
@@ -12,16 +12,26 @@ export function useOlderHistory(
   localThread: Data,
   history: ReturnType<typeof useConversationHistory>,
   position: ReadingPosition,
+  onScrollFrame?: () => void,
 ) {
-  const { activeOwner, container, reading, clearDisclosure, readHere, updateReading } = position;
+  const {
+    activeOwner,
+    container,
+    reading,
+    clearDisclosure,
+    readHere,
+    updateReading,
+    paginationHandlers,
+    scrollbarReading,
+  } = position;
   const olderSentinel = useRef<HTMLDivElement>(null);
   const autoOlderIntent = useRef(false);
   const autoGapIntent = useRef(false);
   const autoFilledDisjointGaps = useRef(new Set<string>());
   const olderInFlight = useRef<object | undefined>(undefined);
-  const scrollbarReading = useRef<number | undefined>(undefined);
-  const touchReading = useRef<{ y: number; requested: boolean } | undefined>(undefined);
   const readingFrame = useRef<number | undefined>(undefined);
+  const onScrollFrameRef = useRef(onScrollFrame);
+  onScrollFrameRef.current = onScrollFrame;
   const internalGapIds = dataItems(localThread.displayHistory?.gaps)
     .filter((gap: Data) => !gap.atTop)
     .map((gap: Data) => `${gap.id}:${gap.disjoint === true ? "d" : "e"}`)
@@ -30,21 +40,35 @@ export function useOlderHistory(
     if (olderInFlight.current || localThread.displayHistory?.loadingOlder) return;
     autoOlderIntent.current = false;
     if (!preserveFollowing || reading.current.kind !== "following") readHere();
+    const captured = {
+      owner: reading.current.owner,
+      generation: reading.current.generation,
+      viewIntentEpoch: reading.current.viewIntentEpoch,
+      preserveFollowing,
+    };
     const request = {};
     olderInFlight.current = request;
     try {
       const state = reading.current;
       await history
-        .retain(state.revision, state.kind === "holding" ? (state.anchor ?? null) : null)
+        .retain(
+          state.revision,
+          state.kind === "holding" ? (state.anchor ?? null) : null,
+          captured.viewIntentEpoch,
+        )
         .catch(() => {});
-      if (reading.current.owner !== owner) return;
-      await history.load(undefined, pageId);
+      // retain / 注册等待后再次核对视图归属与 viewIntentEpoch；若用户已按 End 或切会话则静默放弃。
+      if (!canAcceptOlderReadResult(reading.current, captured)) return;
+      await history.load(undefined, pageId, {
+        viewIntentEpoch: captured.viewIntentEpoch,
+        reason: preserveFollowing ? "disjoint" : "user",
+      });
     } finally {
       if (olderInFlight.current === request) {
         olderInFlight.current = undefined;
-        // 读取期间继续上滑或接近缺口的意图留到投影提交后检查，不要求用户再滑一次。
+        // 仅当本次读取仍对应当前视图 epoch 时，才在投影提交后继续检查残留分页意图。
         requestAnimationFrame(() => {
-          if (reading.current.owner === owner) autoLoadCurrent.current();
+          if (canAcceptOlderReadResult(reading.current, captured)) autoLoadCurrent.current();
         });
       }
     }
@@ -136,12 +160,47 @@ export function useOlderHistory(
   };
   const autoLoadCurrent = useRef(autoLoadOlder);
   autoLoadCurrent.current = autoLoadOlder;
+  const scheduleReading = (options?: { fromUserGesture?: "up" | "down" }) => {
+    // 在分页或流式更新改变 DOM 前记录用户位置；下一帧只调度历史读取与可见行高度采样。
+    updateReading(options);
+    if (readingFrame.current !== undefined) return;
+    readingFrame.current = requestAnimationFrame(() => {
+      readingFrame.current = undefined;
+      if (activeOwner.current !== owner) return;
+      onScrollFrameRef.current?.();
+      autoLoadCurrent.current();
+    });
+  };
+  const requestOlderFromInput = () => {
+    if (history.failure) return;
+    autoOlderIntent.current = true;
+    autoGapIntent.current = true;
+    scheduleReading({ fromUserGesture: "up" });
+  };
+  const requestGapFromDownwardInput = () => {
+    autoOlderIntent.current = false;
+    if (history.failure || reading.current.kind === "following") return;
+    autoGapIntent.current = true;
+    scheduleReading({ fromUserGesture: "down" });
+  };
+  const cancelOlderIntent = () => {
+    autoOlderIntent.current = false;
+    autoGapIntent.current = false;
+  };
+  // 把分页意图调度回调交给单一捕获阶段输入意图所有者，不再在 useOlderHistory 重复绑定捕获监听。
+  if (paginationHandlers) {
+    paginationHandlers.current = {
+      requestOlderFromInput,
+      requestGapFromDownwardInput,
+      cancelOlderIntent,
+      onScrollFrame: () => onScrollFrameRef.current?.(),
+    };
+  }
   useEffect(() => {
     autoOlderIntent.current = false;
     autoGapIntent.current = false;
     autoFilledDisjointGaps.current.clear();
     olderInFlight.current = undefined;
-    touchReading.current = undefined;
     const element = container.current;
     const sentinel = olderSentinel.current;
     if (embedded || !element || !sentinel) return;
@@ -151,7 +210,7 @@ export function useOlderHistory(
     });
     observer.observe(sentinel);
     const releaseScrollbar = () => {
-      scrollbarReading.current = undefined;
+      if (scrollbarReading) scrollbarReading.current = undefined;
     };
     window.addEventListener("pointerup", releaseScrollbar);
     window.addEventListener("pointercancel", releaseScrollbar);
@@ -185,33 +244,8 @@ export function useOlderHistory(
     localThread.displayHistory?.viewGeneration,
     internalGapIds,
   ]);
-  const scheduleReading = () => {
-    // 在分页或流式更新改变 DOM 前记录用户位置；下一帧只调度历史读取。
-    updateReading();
-    if (readingFrame.current !== undefined) return;
-    readingFrame.current = requestAnimationFrame(() => {
-      readingFrame.current = undefined;
-      if (activeOwner.current !== owner) return;
-      autoLoadCurrent.current();
-    });
-  };
-  const requestOlderFromInput = () => {
-    if (history.failure) return;
-    autoOlderIntent.current = true;
-    autoGapIntent.current = true;
-    if (reading.current.kind === "following")
-      reading.current = changeReadingIntent(reading.current, { kind: "holding" });
-    scheduleReading();
-  };
-  const requestGapFromDownwardInput = () => {
-    autoOlderIntent.current = false;
-    if (history.failure || reading.current.kind === "following") return;
-    autoGapIntent.current = true;
-    scheduleReading();
-  };
   const returnToBottom = () => {
-    autoOlderIntent.current = false;
-    autoGapIntent.current = false;
+    cancelOlderIntent();
     position.returnToBottom();
   };
   const inputHandlers: HTMLAttributes<HTMLDivElement> = {
@@ -219,7 +253,7 @@ export function useOlderHistory(
       ? undefined
       : () => {
           const element = container.current;
-          if (element && scrollbarReading.current !== undefined) {
+          if (element && scrollbarReading?.current !== undefined) {
             if (element.scrollTop !== scrollbarReading.current) clearDisclosure();
             if (element.scrollTop < scrollbarReading.current) requestOlderFromInput();
             else if (element.scrollTop > scrollbarReading.current) requestGapFromDownwardInput();
@@ -227,72 +261,6 @@ export function useOlderHistory(
           }
           scheduleReading();
         },
-    onWheelCapture: embedded
-      ? undefined
-      : (event) => {
-          if (event.deltaY < 0) requestOlderFromInput();
-          if (event.deltaY > 0) requestGapFromDownwardInput();
-        },
-    onKeyDownCapture: embedded
-      ? undefined
-      : (event) => {
-          if (
-            ["ArrowUp", "PageUp", "Home"].includes(event.key) ||
-            (event.key === " " && event.shiftKey)
-          ) {
-            if (
-              event.target instanceof Element &&
-              event.target.closest("input, textarea, [contenteditable=true]")
-            )
-              return;
-            requestOlderFromInput();
-          } else if (["ArrowDown", "PageDown", "End", " "].includes(event.key)) {
-            if (
-              event.target instanceof Element &&
-              event.target.closest("input, textarea, [contenteditable=true]")
-            )
-              return;
-            requestGapFromDownwardInput();
-          }
-        },
-    onPointerDownCapture: embedded
-      ? undefined
-      : (event) => {
-          if (
-            event.pointerType !== "touch" &&
-            event.clientX >= event.currentTarget.getBoundingClientRect().right - 16
-          )
-            scrollbarReading.current = event.currentTarget.scrollTop;
-        },
-    onTouchStartCapture: embedded
-      ? undefined
-      : (event) => {
-          const touch = event.touches[0];
-          touchReading.current = touch ? { y: touch.clientY, requested: false } : undefined;
-        },
-    onTouchMoveCapture: embedded
-      ? undefined
-      : (event) => {
-          const gesture = touchReading.current;
-          const touch = event.touches[0];
-          if (!gesture || !touch) return;
-          const delta = touch.clientY - gesture.y;
-          if (delta !== 0) clearDisclosure();
-          if (delta < 0) requestGapFromDownwardInput();
-          if (delta > 0 && !gesture.requested) {
-            gesture.requested = true;
-            requestOlderFromInput();
-          }
-          gesture.y = touch.clientY;
-        },
-    onTouchEndCapture: () => {
-      touchReading.current = undefined;
-    },
-    onTouchCancelCapture: () => {
-      touchReading.current = undefined;
-      autoOlderIntent.current = false;
-      autoGapIntent.current = false;
-    },
   };
   useLayoutEffect(
     () => () => {
@@ -301,5 +269,14 @@ export function useOlderHistory(
     },
     [owner],
   );
-  return { olderSentinel, inputHandlers, loadOlder, reloadGap, returnToBottom };
+  return {
+    olderSentinel,
+    inputHandlers,
+    loadOlder,
+    reloadGap,
+    returnToBottom,
+    requestOlderFromInput,
+    requestGapFromDownwardInput,
+    cancelOlderIntent,
+  };
 }

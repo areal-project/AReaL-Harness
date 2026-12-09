@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
+  computeIncomingEagerTurnIds,
   isSettledHistoricalTurn,
+  MAX_BATCH_EAGER_TURNS,
   SETTLED_HISTORICAL_TURN_CLASS,
   settledTurnClassName,
   settledTurnStyle,
@@ -83,5 +85,27 @@ describe("turnVisibility offscreen rendering optimization", () => {
     expect(settledTurnStyle(undefined, 1096)).toBeUndefined();
     expect(settledTurnStyle(SETTLED_HISTORICAL_TURN_CLASS, 0)).toBeUndefined();
     expect(settledTurnStyle(SETTLED_HISTORICAL_TURN_CLASS, undefined)).toBeUndefined();
+  });
+
+  test("derives incoming eager batches cleanly for 8/9/12/13 turns and caps oversize batches", () => {
+    const committed = new Set(["base", "live"]);
+    // 初次挂载无 committed 快照时不强行同步排版历史。
+    expect(computeIncomingEagerTurnIds(["a", "b", "c"], undefined).size).toBe(0);
+    expect(computeIncomingEagerTurnIds(["a", "b", "c"], new Set()).size).toBe(0);
+
+    for (const batchSize of [8, 9, 12, 13]) {
+      const added = Array.from({ length: batchSize }, (_, i) => `p-${i}`);
+      const eager = computeIncomingEagerTurnIds([...added, "base", "live"], committed);
+      expect(eager.size).toBe(batchSize);
+      for (const id of added) expect(eager.has(id)).toBe(true);
+      expect(eager.has("base")).toBe(false);
+    }
+
+    // 超过单批预算时保留最贴近边界的 MAX_BATCH_EAGER_TURNS 个轮次。
+    const huge = Array.from({ length: MAX_BATCH_EAGER_TURNS + 10 }, (_, i) => `h-${i}`);
+    const capped = computeIncomingEagerTurnIds([...huge, "base", "live"], committed);
+    expect(capped.size).toBe(MAX_BATCH_EAGER_TURNS);
+    expect(capped.has("h-0")).toBe(false);
+    expect(capped.has(`h-${MAX_BATCH_EAGER_TURNS + 9}`)).toBe(true);
   });
 });

@@ -263,7 +263,7 @@ export function renderTranscriptTurn(
       if (loadingItems[key]) loadingItemsStamp += `${key},`;
     }
   }
-  const executionStamp = `${turn.status ?? ""}|${turn.interruption ?? ""}|${turn.modelRetry?.retry ?? ""}|${turn.modelRetry?.delayMs ?? ""}|${executionConnected ? 1 : 0}|${pendingInteraction}|${readOnly ? 1 : 0}|${isInherited ? 1 : 0}|${context.localThread.displayHistory?.viewGeneration ?? ""}|${loadingItemsStamp}|${turnIdentity(context.history.failure)}|${view.approval.elapsed.awaiting ? 1 : 0}|${otherThreadsStamp}|${turnIdentity(t)}`;
+  const executionStamp = `${turn.status ?? ""}|${turn.interruption ?? ""}|${turn.modelRetry?.retry ?? ""}|${turn.modelRetry?.delayMs ?? ""}|${executionConnected ? 1 : 0}|${pendingInteraction}|${turnIdentity(project.state?.interactions?.[thread.id]?.data)}|${turnIdentity(project.state?.tasks)}|${readOnly ? 1 : 0}|${isInherited ? 1 : 0}|${context.localThread.displayHistory?.viewGeneration ?? ""}|${loadingItemsStamp}|${turnIdentity(context.history.failure)}|${view.approval.elapsed.awaiting ? 1 : 0}|${otherThreadsStamp}|${turnIdentity(t)}`;
   const {
     groups,
     firstProgress,
@@ -361,48 +361,33 @@ export function renderTranscriptTurn(
           group.entries.flatMap(({ item }) => item.items ?? []),
           turn.status,
         );
-        const contents =
-          group.entries.length > PROGRESS_CHUNK_SIZE
-            ? Array.from(
-                { length: Math.ceil(group.entries.length / PROGRESS_CHUNK_SIZE) },
-                (_, chunkIndex) => {
-                  const start = chunkIndex * PROGRESS_CHUNK_SIZE;
-                  const slice = group.entries.slice(start, start + PROGRESS_CHUNK_SIZE);
-                  const chunkLastInteractiveId =
-                    lastInteractiveItemId &&
-                    slice.some(({ item }) => item.id === lastInteractiveItemId)
-                      ? lastInteractiveItemId
-                      : undefined;
-                  return (
-                    <ProgressEntryChunk
-                      key={`chunk:${chunkIndex}`}
-                      entries={slice}
-                      progress={group.progress}
-                      context={context}
-                      turn={turn}
-                      isInherited={isInherited}
-                      view={view}
-                      renderGap={renderGap}
-                      lastInteractiveItemId={chunkLastInteractiveId}
-                      executionStamp={executionStamp}
-                      chunkStamp={chunkStamp}
-                    />
-                  );
-                },
-              )
-            : group.entries.map(({ item }) =>
-                renderTurnItem(
-                  item,
-                  group.progress,
-                  context,
-                  turn,
-                  isInherited,
-                  view,
-                  renderGap,
-                  lastInteractiveItemId,
-                  executionStamp,
-                ),
-              );
+        // 从第 1 条起统一走固定 8 项分块包装，避免第 8→9 条越界时把已有 1–8 条整体卸载重建并丢失展开态或键盘焦点。
+        const contents = Array.from(
+          { length: Math.ceil(group.entries.length / PROGRESS_CHUNK_SIZE) },
+          (_, chunkIndex) => {
+            const start = chunkIndex * PROGRESS_CHUNK_SIZE;
+            const slice = group.entries.slice(start, start + PROGRESS_CHUNK_SIZE);
+            const chunkLastInteractiveId =
+              lastInteractiveItemId && slice.some(({ item }) => item.id === lastInteractiveItemId)
+                ? lastInteractiveItemId
+                : undefined;
+            return (
+              <ProgressEntryChunk
+                key={`chunk:${chunkIndex}`}
+                entries={slice}
+                progress={group.progress}
+                context={context}
+                turn={turn}
+                isInherited={isInherited}
+                view={view}
+                renderGap={renderGap}
+                lastInteractiveItemId={chunkLastInteractiveId}
+                executionStamp={executionStamp}
+                chunkStamp={chunkStamp}
+              />
+            );
+          },
+        );
         return (
           <Fragment key={group.id}>
             {group.progress ? (

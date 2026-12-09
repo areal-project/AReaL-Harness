@@ -79,11 +79,20 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
     };
   }, [generation, supported, refreshing, register, t]);
   const load = useCallback(
-    async (itemId?: string, pageId?: string) => {
+    async (
+      itemId?: string,
+      pageId?: string,
+      demand?: { viewIntentEpoch?: number; reason?: "user" | "disjoint" },
+    ) => {
       setFailure(undefined);
       try {
         if (reads) {
           if (itemId) await reads.loadItem(itemId, { projectId, threadId: thread.id });
+          else if (demand)
+            await reads.loadOlder(pageId, String(thread.displayHistory?.viewGeneration), {
+              viewId,
+              ...demand,
+            });
           else await reads.loadOlder(pageId, String(thread.displayHistory?.viewGeneration));
           return true;
         }
@@ -93,7 +102,14 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
           viewId,
           ...(itemId
             ? { operation: "loadItem", itemId }
-            : { operation: "loadOlder", ...(pageId ? { pageId } : {}) }),
+            : {
+                operation: "loadOlder",
+                ...(pageId ? { pageId } : {}),
+                ...(demand?.viewIntentEpoch !== undefined
+                  ? { viewIntentEpoch: demand.viewIntentEpoch }
+                  : {}),
+                ...(demand?.reason ? { reason: demand.reason } : {}),
+              }),
         });
         return true;
       } catch {
@@ -110,17 +126,22 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
     [action, reads, generation, projectId, thread.id, viewId, t],
   );
   const retain = useCallback(
-    async (revision: number, anchor: ReadingAnchor | null) => {
+    async (revision: number, anchor: ReadingAnchor | null, viewIntentEpoch?: number) => {
       if (!supported) return;
-      await register();
-      if (current.current !== generation) return;
-      if (reads)
+      if (reads) {
+        // 同代已登记的 Host 窗口跳过多余微任务，确保 End 等显式导航同步更新 viewIntentEpoch。
+        if (registration.current?.generation !== generation) await register();
+        if (current.current !== generation) return;
         return reads.retain(
           viewId,
           revision,
           anchor,
           String(thread.displayHistory?.viewGeneration),
+          viewIntentEpoch,
         );
+      }
+      await register();
+      if (current.current !== generation) return;
       await action("history", {
         projectId,
         threadId: thread.id,
@@ -128,12 +149,17 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
         operation: "retain",
         revision,
         anchor: anchor && { turnId: anchor.turnId, itemId: anchor.itemId },
+        ...(viewIntentEpoch !== undefined ? { viewIntentEpoch } : {}),
       });
     },
     [action, reads, generation, projectId, thread.id, viewId, supported, register],
   );
   const ensure = useCallback(
-    async (revision: number, anchor: ReadingAnchor): Promise<"ready" | ReadingBlock> => {
+    async (
+      revision: number,
+      anchor: ReadingAnchor,
+      viewIntentEpoch?: number,
+    ): Promise<"ready" | ReadingBlock> => {
       if (!supported) return "unsupported";
       try {
         await register().catch(() => {});
@@ -144,6 +170,7 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
             revision,
             anchor,
             String(thread.displayHistory?.viewGeneration),
+            viewIntentEpoch,
           );
           return current.current === generation ? result : "cancelled";
         }
@@ -154,6 +181,7 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
           operation: "ensureAnchor",
           revision,
           anchor: { turnId: anchor.turnId, itemId: anchor.itemId },
+          ...(viewIntentEpoch !== undefined ? { viewIntentEpoch } : {}),
         });
         if (current.current !== generation) return "cancelled";
         if (result.supported && result.viewGeneration !== thread.displayHistory?.viewGeneration)

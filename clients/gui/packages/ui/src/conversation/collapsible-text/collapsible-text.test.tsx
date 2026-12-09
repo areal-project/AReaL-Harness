@@ -17,4 +17,17 @@ describe("CollapsibleText contract (R-COLLAPSIBLETEXT-002, R-COLLAPSIBLETEXT-005
     expect(html).toContain('data-expandable="false"');
     expect(html).not.toContain("collapsible-text-toggle");
   });
+
+  it("keeps the same wrapper depth without activating collapsible styles when active is false", () => {
+    const inactiveHtml = renderToStaticMarkup(
+      createElement(CollapsibleText, {
+        active: false,
+        children: createElement("p", null, "Streaming commentary"),
+      }),
+    );
+    expect(inactiveHtml).toContain("Streaming commentary");
+    expect(inactiveHtml).not.toContain("collapsible-text");
+    expect(inactiveHtml).not.toContain("data-expanded=");
+    expect(inactiveHtml).not.toContain("collapsible-text-toggle");
+  });
 });

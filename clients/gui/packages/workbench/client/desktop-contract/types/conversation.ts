@@ -181,11 +181,26 @@ export type AnchorResult = { supported: true; revision: number; viewGeneration: 
 
 export type HistoryRequest = ThreadRequest & { viewId: string } & (
     | { operation: "acquire" }
-    | { operation: "loadOlder"; pageId?: string }
+    | {
+        operation: "loadOlder";
+        pageId?: string;
+        viewIntentEpoch?: number;
+        reason?: "user" | "disjoint";
+      }
     | { operation: "release" }
     | { operation: "loadItem"; itemId: string }
-    | { operation: "retain"; revision: number; anchor: HistoryAnchor | null }
-    | { operation: "ensureAnchor"; revision: number; anchor: HistoryAnchor }
+    | {
+        operation: "retain";
+        revision: number;
+        anchor: HistoryAnchor | null;
+        viewIntentEpoch?: number;
+      }
+    | {
+        operation: "ensureAnchor";
+        revision: number;
+        anchor: HistoryAnchor;
+        viewIntentEpoch?: number;
+      }
   );
 
 export type QueueRequest = ThreadRequest &

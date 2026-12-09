@@ -101,9 +101,13 @@ export function WorkSurface({
   useLayoutEffect(() => {
     const element = surface.current;
     if (!element) return;
-    const stop = observeResize(element, () => {
-      if (previous.current) previous.current.width = element.getBoundingClientRect().width;
-    });
+    const stop = observeResize(
+      element,
+      () => {
+        if (previous.current) previous.current.width = element.getBoundingClientRect().width;
+      },
+      { flush: "none" },
+    );
     return () => {
       stop();
       clearTransition();

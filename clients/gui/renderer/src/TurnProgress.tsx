@@ -1,11 +1,14 @@
 import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
+import { messageResponseSettled } from "./conversationReadingDom.js";
 import { Button } from "@areal/ui";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { TurnElapsed } from "./TurnElapsed.js";
 import type { Data } from "./services.js";
+
+const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 /** 过程组因回合完成而自动收起前派发的事件名；冒泡到消息列表。 */
 export const progressAutoCollapse = "areal:progress-auto-collapse";
@@ -35,19 +38,32 @@ export function TurnProgress({
   const [open, setOpen] = useState(
     () => (readingKey ? readingDisclosure(readingKey) : undefined) ?? !settled,
   );
+  const [autoCollapsed, setAutoCollapsed] = useState(false);
   const manual = useRef(readingKey ? readingDisclosure(readingKey) !== undefined : false);
+  const prevSettled = useRef(settled);
   const toggle = () => {
     manual.current = true;
+    setAutoCollapsed(false);
     if (readingKey) rememberDisclosure(readingKey, !open);
     setOpen(!open);
   };
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
+    const wasSettled = prevSettled.current;
+    prevSettled.current = settled;
     if (manual.current) return;
-    // 完成时自动收起前先通知阅读宿主，由它决定是否以本标题为锚保持阅读位置（S-4）。
-    if (settled)
-      root.current?.dispatchEvent(new CustomEvent(progressAutoCollapse, { bubbles: true }));
-    setOpen(!settled);
+    if (settled) {
+      // 完成时自动收起前在绘制前同步通知阅读宿主（此时子项仍展开可测量），由其决定是否以本标题为锚；
+      // 同时标记自动瞬时收起，避免多帧高度过渡动画造成阅读锚点逐帧漂移（S-4）。
+      if (!wasSettled) {
+        root.current?.dispatchEvent(new CustomEvent(progressAutoCollapse, { bubbles: true }));
+      }
+      setAutoCollapsed(true);
+      setOpen(false);
+    } else {
+      setAutoCollapsed(false);
+      setOpen(true);
+    }
   }, [settled]);
   const id = useId();
   const expanded = !summaryAvailable || open;
@@ -55,6 +71,13 @@ export function TurnProgress({
   useEffect(() => {
     if (expanded) setHasExpanded(true);
   }, [expanded]);
+  useIsomorphicLayoutEffect(() => {
+    // setOpen(false) 是局部状态提交，父级 Messages 的 layoutAfterCommit 不会再跑一次；
+    // 自动收起后的真实高度（含 sticky 标题脱黏位移）落到 DOM 后，通知阅读宿主在绘制前微任务完成最终对账。
+    if (autoCollapsed && !expanded) {
+      root.current?.dispatchEvent(new Event(messageResponseSettled, { bubbles: true }));
+    }
+  }, [autoCollapsed, expanded]);
   return (
     <Collapsible.Root ref={root} open={expanded} className="turn-progress">
       {summaryAvailable &&
@@ -90,7 +113,14 @@ export function TurnProgress({
             <div className="turn-progress-divider" />
           </div>
         ))}
-      <Collapsible.Panel keepMounted id={id} className="turn-progress-body conversation-disclosure">
+      <Collapsible.Panel
+        keepMounted
+        id={id}
+        data-auto-collapse={autoCollapsed ? "true" : undefined}
+        className={
+          autoCollapsed ? "turn-progress-body" : "turn-progress-body conversation-disclosure"
+        }
+      >
         {expanded || hasExpanded ? children : null}
       </Collapsible.Panel>
     </Collapsible.Root>
