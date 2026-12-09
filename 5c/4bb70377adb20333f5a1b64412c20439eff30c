@@ -1,0 +1,20 @@
+clients/gui/renderer/src/messages/useReadingLayout.test.ts
+  h_6273be3493c652 1-409
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 474,690
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  h_6273be3493c652 562-563
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  h_6273be3493c652 1093-1283
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5c4bb70377adb20333f5a1b64412c20439eff30c",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
