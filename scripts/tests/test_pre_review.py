@@ -1,6 +1,8 @@
 import importlib.util
 from pathlib import Path
+import subprocess
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("pre_review", ROOT / "scripts/pre-review.py")
@@ -32,6 +34,9 @@ class PreReviewRoutingTests(unittest.TestCase):
                 "gui-vp-check",
                 "gui-copy-budget",
                 "gui-ui-honesty",
+                "gui-verify-i18n",
+                "gui-design-system-audit",
+                "gui-terms-lint",
                 "python-ruff-check",
                 "python-ruff-format",
                 "docs-check",
@@ -88,6 +93,68 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertIn("areal-client-core", clippy["cmd"])
         self.assertNotIn("areal-nsh-native", clippy["cmd"])
         self.assertIn("nsh-smoke", [step["id"] for step in steps])
+
+    def test_gui_ui_changes_schedule_i18n_design_audit_and_terms_lint_with_design_base(self):
+        expected_base = pre_review.resolve_design_base(ROOT, "HEAD")
+        self.assertIsNotNone(expected_base)
+        for path in (
+            "clients/gui/renderer/src/Composer.tsx",
+            "clients/gui/packages/ui/src/theme.ts",
+        ):
+            with self.subTest(path=path):
+                steps = pre_review.build_steps(ROOT, [path], base="HEAD")
+                by_id = {step["id"]: step for step in steps}
+                self.assertIn("gui-verify-i18n", by_id)
+                self.assertEqual(
+                    by_id["gui-verify-i18n"]["cmd"],
+                    ["node", "clients/gui/scripts/verify-i18n.mjs"],
+                )
+                self.assertIn("gui-design-system-audit", by_id)
+                self.assertEqual(
+                    by_id["gui-design-system-audit"]["cmd"],
+                    ["node", "clients/gui/scripts/design-system-audit.mjs"],
+                )
+                self.assertEqual(
+                    by_id["gui-design-system-audit"].get("env"),
+                    {"AREAL_DESIGN_BASE": expected_base},
+                )
+                self.assertIn("gui-terms-lint", by_id)
+                self.assertEqual(
+                    by_id["gui-terms-lint"]["cmd"],
+                    ["node", "clients/gui/scripts/terms-lint.mjs"],
+                )
+
+    def test_gui_scripts_only_changes_skip_ui_only_parity_checks(self):
+        steps = pre_review.build_steps(ROOT, ["clients/gui/scripts/check.mjs"])
+        ids = [step["id"] for step in steps]
+        self.assertIn("gui-vp-check", ids)
+        self.assertNotIn("gui-verify-i18n", ids)
+        self.assertNotIn("gui-design-system-audit", ids)
+        self.assertNotIn("gui-terms-lint", ids)
+
+    def test_main_passes_step_env_with_areal_design_base_to_subprocess(self):
+        expected_base = pre_review.resolve_design_base(ROOT, "HEAD")
+        self.assertIsNotNone(expected_base)
+        calls: list[tuple[list[str], dict[str, str] | None]] = []
+
+        def fake_run(cmd, cwd=None, env=None, check=False, **kwargs):
+            calls.append((list(cmd), env))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(pre_review, "resolve_design_base", return_value=expected_base):
+            with patch.object(pre_review.subprocess, "run", side_effect=fake_run):
+                rc = pre_review.main(
+                    ["--base", "HEAD", "--files", "clients/gui/renderer/src/Composer.tsx"]
+                )
+        self.assertEqual(rc, 0)
+        audit_calls = [
+            env
+            for cmd, env in calls
+            if cmd == ["node", "clients/gui/scripts/design-system-audit.mjs"]
+        ]
+        self.assertEqual(len(audit_calls), 1)
+        self.assertIsNotNone(audit_calls[0])
+        self.assertEqual(audit_calls[0]["AREAL_DESIGN_BASE"], expected_base)
 
 
 if __name__ == "__main__":

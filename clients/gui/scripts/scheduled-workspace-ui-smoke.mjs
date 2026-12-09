@@ -3,17 +3,14 @@ import { createRequire } from "node:module";
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
 import { makeTempDir } from "./support/temp.mjs";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
 const { chromium } = require("playwright-core");
 const evidence = await makeTempDir("areal-scheduled-ui-");
-const vite = await createServer({
-  root: join(gui, "renderer"),
-  configFile: join(gui, "renderer/vite.config.ts"),
-  mode: "design-system",
-  server: { host: "127.0.0.1", port: 0 },
+const vite = await createRendererSmokeServer({
+  entry: "test-fixtures/scheduled-workspace.tsx",
   plugins: [
     {
       name: "scheduled-fixture",

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
@@ -43,11 +43,7 @@ const action=async(name,p)=>{calls.push({name,...p}); if(name==='manage'&&!p.cur
 window.traceFixture={calls,releaseInitial,releaseRecovery,enableRecovery:()=>{failRoot=false;}};
 createRoot(document.getElementById('root')).render(React.createElement(ApplicationIntlProvider,null,React.createElement(TooltipProvider,null,React.createElement(ModelTrajectoryPane,{thread:{id:'root',turns:[partialFallbackTurn]},title:'Trace fixture',projectId:'project',action,refresh:async()=>{},onClose:()=>{}}))));
 `;
-const vite = await createServer({
-  root: join(gui, "renderer"),
-  configFile: join(gui, "renderer/vite.config.ts"),
-  mode: "design-system",
-  server: { host: "127.0.0.1", port: 0 },
+const vite = await createRendererSmokeServer({
   plugins: [
     {
       name: "trace-fixture",

@@ -975,6 +975,10 @@ class CiContracts(unittest.TestCase):
                 "smoke:test:reading-checkpoint",
                 "smoke:test:resize-observer",
                 "smoke:test:ui-audit",
+                "smoke:test:reading-ownership-cache",
+                "smoke:test:rich-render",
+                "smoke:test:reading-virtual",
+                "smoke:test:reading-long-active-turn",
                 "smoke:test:design",
                 "design-conversation",
                 "design-popups",
@@ -993,6 +997,20 @@ class CiContracts(unittest.TestCase):
                 "smoke:test:reading-checkpoint",
                 "smoke:test:resize-observer",
                 "smoke:test:ui-audit",
+            ],
+        )
+        virtual_shard = next(
+            shard
+            for shard in scope.browser_matrix(plan)["include"]
+            if shard["shard"] == "reading-virtual"
+        )
+        self.assertEqual(
+            virtual_shard["items"].split(","),
+            [
+                "smoke:test:reading-ownership-cache",
+                "smoke:test:rich-render",
+                "smoke:test:reading-virtual",
+                "smoke:test:reading-long-active-turn",
             ],
         )
         browser_assigned = [

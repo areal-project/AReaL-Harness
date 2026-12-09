@@ -508,6 +508,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["conversation", "history"],
     "requires": ["browser", "gui-build", "git"],
+    "ciSmoke": "reading-ownership-cache",
     "notes": "Browser falsifying suite for unified scroll ownership, view-scoped olderRead cancellation, bounded width-aware turn height bridge, fractional DPR and smooth-navigation handoff."
   },
   {
@@ -516,7 +517,22 @@
     "platforms": ["darwin", "linux"],
     "areas": ["conversation", "history"],
     "requires": ["browser", "gui-build", "git"],
+    "ciSmoke": "reading-virtual",
     "notes": "Phase 2 virtualized transcript falsifying suite (G1-G8): 1,000-turn sweeps & GC/leak plateau, 420-960px continuous word-anchor reflow, cross-turn & >120-turn deterministic copy, ThreadFindBar CSS.highlights & collapsed reveal, navigation intentEpoch fencing, 0-commit scroll budget, unmount/remount state & audio restoration, and near-bottom shrink-clamp residual hold."
+  },
+  {
+    "script": "test:reading-long-active-turn",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["conversation", "history", "design"],
+    "requires": ["browser", "gui-build", "git"],
+    "ciSmoke": "reading-long-active-turn",
+    "testFiles": [
+      "scripts/reading-long-active-turn-replay.test.mjs",
+      "scripts/support/vite-smoke-server.mjs",
+      "scripts/support/reading-frame-probe.mjs"
+    ],
+    "notes": "Production-shape long active turn replay (bench-20261209-monkey-moon): Turn 0 >16 rolled-page eviction & 4 overlapping archive pages across compactions, <think> bursts + commentary split, and Turn 1 30ms streaming with upward wheel & scrollbar-thumb grab invariants."
   },
   {
     "script": "test:rich-render",
@@ -524,6 +540,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["conversation", "design"],
     "requires": ["browser", "gui-build"],
+    "ciSmoke": "rich-render",
     "notes": "Production Messages, MarkdownSurface, MarkdownTable, CollapsibleText and TurnProgress in headless Chromium: covers failure-only Markdown recovery, 8→9 progress entry chunking, rich-turn streaming-to-static continuity, cold lazy MessageResponse settlement, scoped table-dock observation, and streaming wide-table profiling."
   },
   {

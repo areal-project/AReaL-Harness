@@ -194,7 +194,7 @@ LINUX_INTEGRATION_SHARDS = [
     },
 ]
 
-# 纯 Chromium 前端验收按实测时长分两片在 Linux 并行执行，不占用 macOS 配额，也不等待 Rust 编译。
+# 纯 Chromium 前端验收按实测时长分三片在 Linux 并行执行，不占用 macOS 配额，也不等待 Rust 编译。
 BROWSER_SHARDS = [
     {
         "shard": "reading-audit",
@@ -203,6 +203,15 @@ BROWSER_SHARDS = [
             "smoke:test:reading-checkpoint",
             "smoke:test:resize-observer",
             "smoke:test:ui-audit",
+        ],
+    },
+    {
+        "shard": "reading-virtual",
+        "items": [
+            "smoke:test:reading-ownership-cache",
+            "smoke:test:rich-render",
+            "smoke:test:reading-virtual",
+            "smoke:test:reading-long-active-turn",
         ],
     },
     {

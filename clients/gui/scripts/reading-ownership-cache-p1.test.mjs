@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
@@ -14,6 +14,19 @@ function launchBrowser() {
       : { channel: "chrome" }),
   });
 }
+
+let fixture;
+let browser;
+
+before(async () => {
+  fixture = await createReadingFixture({ pageCount: 22 });
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+  await fixture?.close();
+});
 
 async function waitReady(page) {
   await page.getByText("Live output.", { exact: true }).waitFor();
@@ -186,10 +199,10 @@ function makeBatchTurn(turnId) {
 test("P1-A: 8 / 9 / 12 / 13 turn pagination batches measure before demotion with 0 240px collapses and <=2px drift", async () => {
   const batchSizes = [8, 9, 12, 13];
   for (const batchSize of batchSizes) {
-    const fixture = await createReadingFixture({ pageCount: 4 });
-    const browser = await launchBrowser();
+    fixture.reset({ pageCount: 4 });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     try {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+      const page = await context.newPage();
       await page.route("**/__reading/host", async (route) => {
         const payload = route.request().postDataJSON();
         if (payload?.method === "session.history" && payload?.params?.cursor === "page:0") {
@@ -330,18 +343,16 @@ test("P1-A: 8 / 9 / 12 / 13 turn pagination batches measure before demotion with
       );
       assert.equal(probe.anchorLoss, 0, `batch ${batchSize}: anchor lost`);
     } finally {
-      await browser.close();
-      await fixture.close();
+      await context.close();
     }
   }
 });
 
 test("P1-B: 1280 -> 440 -> 620 -> 1280 round trip + tail delta + eviction/reload retains heights with <=2px drift", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 22 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  fixture.reset({ pageCount: 22 });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
   await page.goto(fixture.url);
   await waitReady(page);
   await installReadingProbe(page);
@@ -494,13 +505,12 @@ test("P1-B: 1280 -> 440 -> 620 -> 1280 round trip + tail delta + eviction/reload
 
 test("P1-C: slow 0.5px/1px downward arrival, non-wheel <120px up-scroll, DPR 1.25/1.5, coalesced writes & native shrink clamp", async () => {
   for (const dpr of [1.25, 1.5]) {
-    const fixture = await createReadingFixture({ pageCount: 6 });
-    const browser = await launchBrowser();
+    fixture.reset({ pageCount: 6 });
+    const context = await browser.newContext({
+      viewport: { width: 1100, height: 800 },
+      deviceScaleFactor: dpr,
+    });
     try {
-      const context = await browser.newContext({
-        viewport: { width: 1100, height: 800 },
-        deviceScaleFactor: dpr,
-      });
       const page = await context.newPage();
       await page.goto(fixture.url);
       await waitReady(page);
@@ -619,21 +629,17 @@ test("P1-C: slow 0.5px/1px downward arrival, non-wheel <120px up-scroll, DPR 1.2
         "reading",
         `DPR ${dpr}: native shrink clamp falsely reattached holding to following`,
       );
-
-      await context.close();
     } finally {
-      await browser.close();
-      await fixture.close();
+      await context.close();
     }
   }
 });
 
 test("P1-C: zero-net prepend+evict without React commit, combined same-frame gesture+height+mark, End within 120px, Space/Shift+Space & smooth nav during streaming", async (t) => {
-  const fixture = await createReadingFixture({ pageCount: 10 });
-  t.after(() => fixture.close());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  fixture.reset({ pageCount: 10 });
+  const context = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
   await page.goto(fixture.url);
   await waitReady(page);
   const messages = page.locator(".messages");

@@ -669,3 +669,60 @@ describe("no-smoke-exports-scrape", () => {
     expect(rejected.stdout + rejected.stderr).toContain("no-smoke-exports-scrape");
   });
 });
+
+describe("no-direct-vite-smoke-server", () => {
+  test.each([
+    'import { createServer } from "vite";',
+    'import { createServer } from "vite-plus";',
+    'import { createServer as startVite, transformWithOxc } from "vite-plus";',
+    'import * as vite from "vite-plus"; vite.createServer({});',
+    'const { createServer } = require("vite");',
+    'const { createServer } = await import("vite-plus");',
+    'const { createServer } = await import(pathToFileURL(rendererRequire.resolve("vite")).href);',
+  ])("rejects direct vite createServer imports in scripts: %s", (source) => {
+    const result = lint("no-direct-vite-smoke-server", source, "scripts/sample-smoke.mjs");
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("areal(no-direct-vite-smoke-server)");
+    expect(result.output).toContain("createRendererSmokeServer");
+  });
+
+  test.each([
+    'import { createServer } from "node:http";',
+    'import { createServer } from "node:net";',
+    'import { build, transformWithOxc } from "vite-plus";',
+    'import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";',
+  ])("accepts non-vite createServer or shared smoke helper: %s", (source) => {
+    expect(lint("no-direct-vite-smoke-server", source, "scripts/sample-smoke.mjs").status).toBe(0);
+  });
+
+  test("project vite.config.mts enforces rule on scripts and exempts vite-smoke-server.mjs", () => {
+    const vp = join(root, "node_modules/vite-plus/bin/vp");
+    const helperCheck = spawnSync(
+      process.execPath,
+      [vp, "lint", "scripts/support/vite-smoke-server.mjs"],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(helperCheck.status, helperCheck.stdout + helperCheck.stderr).toBe(0);
+
+    const project = join(scratch, "direct-vite-server-config");
+    mkdirSync(join(project, "scripts"), { recursive: true });
+    writeFileSync(
+      join(project, "package.json"),
+      '{"name":"direct-vite-fixture","private":true,"type":"module"}',
+    );
+    copyFileSync(join(root, "vite.config.mts"), join(project, "vite.config.mts"));
+    symlinkSync(join(root, "node_modules"), join(project, "node_modules"));
+    symlinkSync(join(root, "oxlint-plugin-areal"), join(project, "oxlint-plugin-areal"));
+    writeFileSync(
+      join(project, "scripts/bad-vite-smoke.mjs"),
+      'import { createServer } from "vite-plus";\nexport const server = createServer({});\n',
+    );
+    const rejected = spawnSync(process.execPath, [vp, "lint", "scripts/bad-vite-smoke.mjs"], {
+      cwd: project,
+      encoding: "utf8",
+    });
+    expect(rejected.status, rejected.stdout + rejected.stderr).toBe(1);
+    expect(rejected.stdout + rejected.stderr).toContain("no-direct-vite-smoke-server");
+    expect(rejected.stdout + rejected.stderr).toContain("createRendererSmokeServer");
+  });
+});

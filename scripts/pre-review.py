@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -64,6 +65,17 @@ def detect_default_base(root: Path) -> str | None:
     return None
 
 
+def resolve_design_base(root: Path, base: str | None = None) -> str | None:
+    resolved_base = base if base is not None else detect_default_base(root)
+    if not resolved_base:
+        return None
+    try:
+        lines = _git_lines(root, "merge-base", resolved_base, "HEAD")
+    except RuntimeError:
+        return None
+    return lines[0] if lines else None
+
+
 def collect_changed_files(root: Path, base: str | None = None) -> list[str]:
     changed: set[str] = set()
     # 未暂存、已暂存与未跟踪的新文件
@@ -106,7 +118,11 @@ def crate_name_for_path(root: Path, rel_path: str) -> str | None:
 
 
 def build_steps(
-    root: Path, changed: list[str], *, scoped_files: bool = False
+    root: Path,
+    changed: list[str],
+    *,
+    scoped_files: bool = False,
+    base: str | None = None,
 ) -> list[dict[str, object]]:
     steps: list[dict[str, object]] = [
         {
@@ -176,6 +192,31 @@ def build_steps(
         steps.append(
             {"id": "gui-ui-honesty", "cmd": ["node", "clients/gui/scripts/ui-honesty-lint.mjs"]}
         )
+        gui_ui_touched = any(
+            p.startswith("clients/gui/renderer/src/") or p.startswith("clients/gui/packages/ui/")
+            for p in gui_files
+        )
+        if gui_ui_touched:
+            steps.append(
+                {
+                    "id": "gui-verify-i18n",
+                    "cmd": ["node", "clients/gui/scripts/verify-i18n.mjs"],
+                }
+            )
+            design_audit_step: dict[str, object] = {
+                "id": "gui-design-system-audit",
+                "cmd": ["node", "clients/gui/scripts/design-system-audit.mjs"],
+            }
+            design_base = resolve_design_base(root, base)
+            if design_base:
+                design_audit_step["env"] = {"AREAL_DESIGN_BASE": design_base}
+            steps.append(design_audit_step)
+            steps.append(
+                {
+                    "id": "gui-terms-lint",
+                    "cmd": ["node", "clients/gui/scripts/terms-lint.mjs"],
+                }
+            )
 
     if nsh_files and (root / "clients/nsh/scripts/smoke.sh").is_file():
         steps.append({"id": "nsh-smoke", "cmd": ["bash", "clients/nsh/scripts/smoke.sh"]})
@@ -226,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     except RuntimeError as error:
         print(f"[pre-review] ERROR: {error}", file=sys.stderr)
         return 2
-    steps = build_steps(ROOT, changed, scoped_files=args.files is not None)
+    steps = build_steps(ROOT, changed, scoped_files=args.files is not None, base=args.base)
 
     if args.plan:
         print(json.dumps({"changed": changed, "steps": steps}, ensure_ascii=False, indent=2))
@@ -234,8 +275,14 @@ def main(argv: list[str] | None = None) -> int:
 
     for step in steps:
         cmd = [str(part) for part in step["cmd"]]
+        extra_env = step.get("env")
+        env = (
+            {**os.environ, **{str(k): str(v) for k, v in extra_env.items()}}
+            if isinstance(extra_env, dict) and extra_env
+            else None
+        )
         print(f"[pre-review] {step['id']}: {' '.join(cmd)}", flush=True)
-        result = subprocess.run(cmd, cwd=ROOT, check=False)
+        result = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
         if result.returncode != 0:
             print(
                 f"[pre-review] FAILED at {step['id']} (exit {result.returncode})", file=sys.stderr

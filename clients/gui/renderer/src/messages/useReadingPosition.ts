@@ -672,7 +672,20 @@ export function useReadingPosition(
     writeScrollTop,
     scrollToTail,
     invalidateProgrammaticScroll,
-    hasPendingProgrammaticScroll: () => pendingProgrammatic.current !== undefined,
+    hasPendingProgrammaticScroll: (curTop?: number) => {
+      const pending = pendingProgrammatic.current;
+      if (!pending) return false;
+      if (
+        pending.owner !== reading.current.owner ||
+        pending.generation !== reading.current.generation
+      ) {
+        return false;
+      }
+      if (curTop !== undefined && Math.abs(curTop - pending.targetTop) > 1.5) {
+        return false;
+      }
+      return true;
+    },
     hasActiveUserUpwardGesture: () => activeUserGesture() === "up",
     hasUnconsumedUserUpwardInput,
     consumeUserGesture,

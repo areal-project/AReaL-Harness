@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 
 const gui = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(new URL("../app/package.json", import.meta.url));
@@ -48,11 +48,13 @@ window.runResizeProbe = (mode) => new Promise(resolve => {
   flushSync(() => root.render(React.createElement(Probe)));
 });
 `;
-const server = await createServer({
+const server = await createRendererSmokeServer({
   configFile: false,
+  mode: undefined,
   root: `${gui}renderer`,
-  optimizeDeps: { entries: [], include: ["react", "react-dom", "react-dom/client"] },
-  server: { host: "127.0.0.1", port: 0, fs: { allow: [gui] } },
+  entries: [],
+  include: ["react", "react-dom", "react-dom/client"],
+  server: { fs: { allow: [gui] } },
   plugins: [
     {
       name: "resize-observer-probe",
