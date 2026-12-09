@@ -315,9 +315,10 @@ export function useReadingLayout(
       }
       if (decision.action === "flush") {
         holdActivationRef.current = null;
-        virt.setHoldOffset(0, preFlushNativeTop, false);
+        // 先静默清零 holdOffset 并恢复 topSpacer，再同步写入 targetNativeScrollTop 并广播一致的逻辑坐标，
+        // 避免先广播陈旧 preFlushNativeTop 引起虚拟窗口错切与多余的测量写入。
+        virt.clearHoldOffsetSilently();
         writeScrollTop(targetElement, decision.targetNativeScrollTop);
-        virt.emitLogicalOffset(targetElement.scrollTop, false);
         return true;
       }
       return false;
@@ -328,10 +329,18 @@ export function useReadingLayout(
     position.afterProgrammaticScrollRef.current = (nextTop) => {
       virtualOptionsRef.current?.virtualizer?.emitLogicalOffset(nextTop, false);
     };
+    position.onGenuineScrollRef.current = () => {
+      virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
+    };
     const reconcileGeometryTransaction = (fromCommit = false) => {
       const virt = virtualOptionsRef.current?.virtualizer;
       const widthReflow = virtualOptionsRef.current?.widthReflow;
       const changedRows = virtualOptionsRef.current?.changedRowIndicesRef?.current;
+      // 先于行级 ResizeObserver（flush: none）与段落锚点对账检测实际像素宽度变动，
+      // 避免子行先触发对账吞掉宽度变化并跳过宽度重排 Range/媒体回退锚点。
+      if (widthReflow) {
+        widthReflow.observeWidth(element, measureExactProseWidthPx(element));
+      }
       // 宽度变化或几何失效时，先在锚点恢复之前同步更新/临时桥接离屏轮次固有高度，避免先恢复后偏移。
       heightBridgeRef.current?.beforeLayout(element);
       const space = reservation.current;
@@ -540,18 +549,16 @@ export function useReadingLayout(
             virt.setHoldOffset(decision.nextHoldOffset, preFlushNativeTop, true);
           } else if (decision.action === "flush") {
             holdActivationRef.current = null;
-            virt.setHoldOffset(0, preFlushNativeTop, false);
+            virt.clearHoldOffsetSilently();
             writeScrollTop(element, decision.targetNativeScrollTop);
-            virt.emitLogicalOffset(element.scrollTop, false);
           } else if (decision.action === "fallback-reconcile") {
             if (
               decision.mustFlushExistingHold &&
               decision.flushTargetNativeScrollTop !== undefined
             ) {
               holdActivationRef.current = null;
-              virt.setHoldOffset(0, preFlushNativeTop, false);
+              virt.clearHoldOffsetSilently();
               writeScrollTop(element, decision.flushTargetNativeScrollTop);
-              virt.emitLogicalOffset(element.scrollTop, false);
             }
             readingDom.restoreReadingAnchor(
               element,
@@ -659,11 +666,21 @@ export function useReadingLayout(
     };
     let touchReading: { y: number; requested: boolean } | undefined;
     const onPointerDownCapture = (event: PointerEvent) => {
+      // 浏览器/自动化在 pointerdown 前可能同步执行 scrollIntoViewIfNeeded（scroll 事件要到下一帧才派发）；
+      // 若此时 scrollTop 已相对上次记录发生真实位移，先同步落账，避免随后的 focusin 固定租约提交把它误判为暂态收缩夹紧并拉回旧位置。
+      const prevView = readingViews.get(activeOwner.current ?? owner);
+      if (
+        prevView &&
+        !position.hasPendingProgrammaticScroll() &&
+        Math.abs(element.scrollTop - prevView.top) > 0.5
+      ) {
+        position.updateReading();
+      }
       const onScrollbar =
         event.pointerType !== "touch" &&
         event.clientX >= element.getBoundingClientRect().right - 16;
       if (onScrollbar) {
-        virtualOptionsRef.current?.widthReflow?.cancel();
+        virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
         endSmoothNavigation({ recapture: true });
         invalidateProgrammaticScroll();
         clearDisclosure();
@@ -697,14 +714,14 @@ export function useReadingLayout(
       // End 键：直接阻止默认滚动画、同步贴底、取消待发定位与分页意图、推进 viewIntentEpoch（即便 readingHistory === false）。
       if (event.key === "End") {
         event.preventDefault();
-        virtualOptionsRef.current?.widthReflow?.cancel();
+        virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
         clearDisclosure();
         invalidateProgrammaticScroll("down");
         returnToBottom();
         return;
       }
 
-      virtualOptionsRef.current?.widthReflow?.cancel();
+      virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
       endSmoothNavigation({ recapture: true });
       clearDisclosure();
       if (upward) {
@@ -727,7 +744,7 @@ export function useReadingLayout(
     };
     const onWheelCapture = (event: WheelEvent) => {
       if (event.deltaY === 0) return;
-      virtualOptionsRef.current?.widthReflow?.cancel();
+      virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
       position.markWheelMomentumActive(() => {
         if (effectActive && activeOwner.current === owner) {
           flushActiveHold(element);
@@ -936,6 +953,7 @@ export function useReadingLayout(
       effectActive = false;
       position.beforeProgrammaticScrollRef.current = undefined;
       position.afterProgrammaticScrollRef.current = undefined;
+      position.onGenuineScrollRef.current = undefined;
       if (virtualOptionsRef.current?.reconcileTriggerRef) {
         virtualOptionsRef.current.reconcileTriggerRef.current = null;
       }

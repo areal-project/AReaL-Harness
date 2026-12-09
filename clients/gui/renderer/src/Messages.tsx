@@ -11,7 +11,7 @@ import { attachHoldingAnchor, detachToHolding, navigateToTurn } from "./conversa
 import * as readingDom from "./conversationReadingDom.js";
 import { DelayedVisible } from "@areal/ui";
 import { PendingMessageView } from "./UserMessageBody.js";
-import { hydrateReadingViews, readingViews } from "./readingViews.js";
+import { cancelTurnStart, hydrateReadingViews, readingViews } from "./readingViews.js";
 import { pendingMessageProjected, setPendingMessage, usePendingMessage } from "./pendingMessage.js";
 import type { ConversationSelectionReference } from "./conversationSelectionReference.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -78,6 +78,13 @@ import {
   type VirtualTranscriptHandle,
 } from "./messages/transcriptHandle.js";
 import { turnUiStateStore } from "./messages/turnUiStateStore.js";
+import {
+  resolveConnectionId,
+  TurnTranscriptProvider,
+  type TurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
+import { sentMediaCache } from "./messages/sentMediaCache.js";
+import { disposeWorkspaceMediaForReader } from "./WorkspaceMedia.js";
 import { useConversationVirtualizer } from "./messages/useConversationVirtualizer.js";
 import {
   createWidthReflowController,
@@ -348,6 +355,53 @@ export function Messages({
     () => turnUiStateStore.getDisclosureRevealStore(viewId, owner),
     [viewId, owner],
   );
+  const connectionId = useMemo(
+    () =>
+      resolveConnectionId(undefined, {
+        projectId: project.id,
+        connectionGeneration: project.core?.connectionGeneration,
+        fallbackObject: action,
+      }),
+    [project.id, project.core?.connectionGeneration, action],
+  );
+  const transcriptGeneration = String(history.generation ?? mediaGeneration ?? "");
+  const transcriptScope = useMemo<Partial<TurnTranscriptScope>>(
+    () => ({
+      viewId,
+      ownerKey: owner,
+      connectionId,
+      generation: transcriptGeneration,
+      virtualized: !embedded,
+      pinRegistry: !embedded ? pinRegistry : undefined,
+      revealStore: disclosureRevealStore,
+      uiStateStore: turnUiStateStore,
+    }),
+    [
+      viewId,
+      owner,
+      connectionId,
+      transcriptGeneration,
+      embedded,
+      pinRegistry,
+      disclosureRevealStore,
+    ],
+  );
+
+  // 会话卸载或切换 owner/连接时显式清理本会话名下的媒体缓存与 Blob URL，保证 revoked === created 零泄漏。
+  useEffect(() => {
+    const connId = connectionId;
+    const ownerAtMount = owner;
+    const threadIdAtMount = localThread.id;
+    const parentThreadIdAtMount =
+      typeof localThread.parentThreadId === "string" ? localThread.parentThreadId : undefined;
+    const currentFileOpen = fileOpen;
+    return () => {
+      sentMediaCache.disposeThread(connId, ownerAtMount);
+      if (threadIdAtMount) sentMediaCache.disposeThread(connId, threadIdAtMount);
+      if (parentThreadIdAtMount) sentMediaCache.disposeThread(connId, parentThreadIdAtMount);
+      if (currentFileOpen) disposeWorkspaceMediaForReader(currentFileOpen);
+    };
+  }, [connectionId, owner, localThread.id, localThread.parentThreadId, fileOpen]);
 
   const heightBridgeRef = useRef<ReadingHeightBridge | undefined>(undefined);
   const onRevealCollapsed = (target: HTMLElement) => {
@@ -652,7 +706,12 @@ export function Messages({
     history,
     position,
     () => {
-      if (container.current) measureVisibleLaidOutTurns(container.current);
+      if (container.current) {
+        measureVisibleLaidOutTurns(container.current);
+        if (virtualEnabled && reading.current.kind === "holding" && !widthReflow.isActive()) {
+          widthReflow.captureProactive(container.current);
+        }
+      }
     },
     virtualEnabled
       ? {
@@ -685,8 +744,12 @@ export function Messages({
 
   // --- 事件驱动的 VirtualTranscriptHandle 实现（ID 寻址，支持已就绪即时返回与未挂载两阶段定位） ---
   const locateCommandEpochRef = useRef(0);
+  const maxExternalIntentEpochRef = useRef(0);
   const localThreadRef = useRef(localThread);
   localThreadRef.current = localThread;
+  useEffect(() => {
+    maxExternalIntentEpochRef.current = 0;
+  }, [owner]);
 
   const buildResidentSnapshot = useCallback((): ResidentPageSnapshot => {
     const display = localThreadRef.current.displayHistory;
@@ -717,10 +780,17 @@ export function Messages({
     onExposeResidentPages(buildResidentSnapshot());
   }, [onExposeResidentPages, buildResidentSnapshot, virtualMounted.key, turns]);
 
+  const activeLocateCancelRef = useRef<(() => void) | null>(null);
   const scrollToTurn = useCallback(
     async (turnId: string, options?: TranscriptScrollOptions): Promise<LocateTurnResult> => {
       if (!turnId) return "missing";
       if (options?.signal?.aborted) return "cancelled";
+      if (options?.intentEpoch !== undefined) {
+        if (options.intentEpoch < maxExternalIntentEpochRef.current) {
+          return "cancelled";
+        }
+        maxExternalIntentEpochRef.current = options.intentEpoch;
+      }
       const element = container.current;
       if (!element) return "missing";
 
@@ -736,6 +806,9 @@ export function Messages({
 
       locateCommandEpochRef.current += 1;
       const commandEpoch = locateCommandEpochRef.current;
+      // 新命令生效时立即取消在途旧定位并同步释放其固定租约，避免旧目标轮次与内部 gap 残留到下一帧。
+      activeLocateCancelRef.current?.();
+      activeLocateCancelRef.current = null;
       const startOwner = owner;
       const startGeneration = history.generation;
       const align = options?.align ?? "start";
@@ -745,6 +818,8 @@ export function Messages({
       const isCancelled = () =>
         options?.signal?.aborted === true ||
         locateCommandEpochRef.current !== commandEpoch ||
+        (options?.intentEpoch !== undefined &&
+          options.intentEpoch < maxExternalIntentEpochRef.current) ||
         reading.current.owner !== startOwner ||
         reading.current.generation !== startGeneration ||
         !element.isConnected;
@@ -770,7 +845,9 @@ export function Messages({
       const alignTarget = (target: HTMLElement) => {
         position.beforeProgrammaticScrollRef.current?.();
         position.clearWheelMomentum();
-        widthReflow.cancel();
+        widthReflow.cancel({ clearAnchor: true });
+        cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+        releaseResponseSpace();
         if (behavior === "smooth") {
           position.beginSmoothNavigation({
             target,
@@ -779,6 +856,8 @@ export function Messages({
           });
           return;
         }
+        // 在写入 scrollTop 之前先退出 following 态，防止同步提交触发 scrollToTail 拉回尾轮。
+        reading.current = navigateToTurn(reading.current, undefined);
         const targetRect = target.getBoundingClientRect();
         const scrollerRect = element.getBoundingClientRect();
         let nextTop = element.scrollTop;
@@ -797,12 +876,26 @@ export function Messages({
           Math.min(Math.max(0, element.scrollHeight - element.clientHeight), nextTop),
         );
         position.writeScrollTop(element, clamped);
-        if (virtualEnabled) virtualizer.emitLogicalOffset(element.scrollTop, false);
-        const nextAnchor = readingDom.readingAnchor(element);
-        reading.current = navigateToTurn(reading.current, nextAnchor);
-        if (nextAnchor) {
-          reading.current = attachHoldingAnchor(reading.current, nextAnchor);
+        // 锚定到目标轮次自身的可见条目，避免同帧尚未卸载的尾部固定轮次误占锚点把视口拉回底部。
+        const targetItem = target.matches("[data-side-item-id]")
+          ? target
+          : target.querySelector<HTMLElement>("[data-side-item-id]");
+        const targetAnchor = targetItem?.dataset.sideItemId
+          ? {
+              turnId,
+              itemId: targetItem.dataset.sideItemId,
+              blockIndex: null,
+              offset: targetItem.getBoundingClientRect().top - element.getBoundingClientRect().top,
+            }
+          : readingDom.readingAnchor(element);
+        if (targetAnchor) {
+          reading.current = attachHoldingAnchor(reading.current, targetAnchor);
         }
+        position.readingViewport.current = {
+          width: element.clientWidth,
+          height: element.clientHeight,
+          scrollHeight: element.scrollHeight,
+        };
         rememberReading({ preserveAnchor: true });
       };
 
@@ -813,18 +906,26 @@ export function Messages({
         return "located";
       }
 
-      // 目标尚未挂载：租约固定 turnId，先跳粗偏移触发挂载，再等待真实提交/就绪信号。
+      // 目标尚未挂载：先切离 following 态并租约固定 turnId，跳粗偏移触发挂载后等待真实提交/就绪信号。
       const lease = pinRegistry.acquirePinLease("navigation", turnId);
+      let leaseReleased = false;
+      const releaseLeaseOnce = () => {
+        if (leaseReleased) return;
+        leaseReleased = true;
+        lease.release();
+      };
       try {
         position.beforeProgrammaticScrollRef.current?.();
         position.clearWheelMomentum();
-        widthReflow.cancel();
+        widthReflow.cancel({ clearAnchor: true });
+        cancelTurnStart(readingViews.get(owner)?.pendingTurnStart);
+        releaseResponseSpace();
+        reading.current = navigateToTurn(reading.current, undefined);
 
         if (virtualEnabled) {
           const coarseOffset = virtualizer.getOffsetForTurnId(turnId, align);
           if (coarseOffset !== undefined) {
             position.writeScrollTop(element, Math.max(0, coarseOffset - insetPx));
-            virtualizer.emitLogicalOffset(element.scrollTop, false);
           }
         }
 
@@ -836,14 +937,20 @@ export function Messages({
           const finish = (result: LocateTurnResult) => {
             if (finished) return;
             finished = true;
+            if (activeLocateCancelRef.current === cancelImmediately) {
+              activeLocateCancelRef.current = null;
+            }
             if (rafId !== undefined) cancelAnimationFrame(rafId);
             element.removeEventListener(readingDom.messageResponseSettled, checkReady);
             element.removeEventListener("wheel", cancelOnUserInput, { capture: true });
             element.removeEventListener("pointerdown", cancelOnUserInput, { capture: true });
             options?.signal?.removeEventListener("abort", cancelOnAbort);
+            releaseLeaseOnce();
             resolve(result);
           };
 
+          const cancelImmediately = () => finish("cancelled");
+          activeLocateCancelRef.current = cancelImmediately;
           const cancelOnUserInput = () => finish("cancelled");
           const cancelOnAbort = () => finish("cancelled");
 
@@ -860,8 +967,28 @@ export function Messages({
             if (target && !target.querySelector("[data-reading-pending]")) {
               if (virtualEnabled) virtualizer.measureTurnNow(turnId);
               alignTarget(target);
-              finish("located");
-              return;
+              const scrollerRect = element.getBoundingClientRect();
+              const targetRect = target.getBoundingClientRect();
+              const desiredTop =
+                align === "center"
+                  ? (element.clientHeight - targetRect.height) / 2
+                  : align === "end"
+                    ? element.clientHeight - targetRect.height - insetPx
+                    : insetPx;
+              const atBottomLimit =
+                element.scrollHeight - element.scrollTop - element.clientHeight <= 1 &&
+                targetRect.top - scrollerRect.top > desiredTop;
+              const atTopLimit =
+                element.scrollTop <= 1 && targetRect.top - scrollerRect.top < desiredTop;
+              if (
+                Math.abs(targetRect.top - scrollerRect.top - desiredTop) <= 4 ||
+                atBottomLimit ||
+                atTopLimit ||
+                performance.now() - startedAt >= LOCATE_TURN_TIMEOUT_MS
+              ) {
+                finish("located");
+                return;
+              }
             }
             if (performance.now() - startedAt >= LOCATE_TURN_TIMEOUT_MS) {
               if (target) {
@@ -886,7 +1013,7 @@ export function Messages({
         });
         return settled;
       } finally {
-        lease.release();
+        releaseLeaseOnce();
       }
     },
     [
@@ -967,7 +1094,11 @@ export function Messages({
     ],
   );
 
+  const internalTranscriptHandleRef = useRef<VirtualTranscriptHandle | null>(null);
+  internalTranscriptHandleRef.current = transcriptHandle;
+
   useLayoutEffect(() => {
+    internalTranscriptHandleRef.current = transcriptHandle;
     if (!transcriptHandleRef) return;
     if (typeof transcriptHandleRef === "function") {
       transcriptHandleRef(transcriptHandle);
@@ -1149,29 +1280,30 @@ export function Messages({
       ? undefined
       : sharedTurnHeightCache.getHeight(owner, activeWidthBucket, turn.id, turnSignature)?.height;
     return (
-      <MemoTurn
-        key={JSON.stringify([owner, turn.id])}
-        turn={turn}
-        stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message, tailNoticesAbsorbed, leadingNoticesKey])}`} // raw-error-ok: 渲染缓存键
-        render={() =>
-          renderTranscriptTurn(turnContext, {
-            turn,
-            inspectTurn,
-            isInherited,
-            forkPreTurnCompaction,
-            turnStartIncomplete,
-            turnIndex,
-            totalTurns: turns.length,
-            anchorTurnIndex,
-            forceEager,
-            measuredHeight,
-            leadingExternalNotices: leadingExternalNotices?.length
-              ? leadingExternalNotices
-              : undefined,
-            tailNoticesAbsorbed,
-          })
-        }
-      />
+      <TurnTranscriptProvider key={JSON.stringify([owner, turn.id])} value={{ turnId: turn.id }}>
+        <MemoTurn
+          turn={turn}
+          stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message, tailNoticesAbsorbed, leadingNoticesKey])}`} // raw-error-ok: 渲染缓存键
+          render={() =>
+            renderTranscriptTurn(turnContext, {
+              turn,
+              inspectTurn,
+              isInherited,
+              forkPreTurnCompaction,
+              turnStartIncomplete,
+              turnIndex,
+              totalTurns: turns.length,
+              anchorTurnIndex,
+              forceEager,
+              measuredHeight,
+              leadingExternalNotices: leadingExternalNotices?.length
+                ? leadingExternalNotices
+                : undefined,
+              tailNoticesAbsorbed,
+            })
+          }
+        />
+      </TurnTranscriptProvider>
     );
   };
 
@@ -1203,175 +1335,179 @@ export function Messages({
   );
 
   return (
-    <PinTurnProvider registry={virtualEnabled ? pinRegistry : null}>
-      <div className={embedded ? "messages-embedded" : "messages-shell"}>
-        <ConversationDiagramDialog
-          diagram={diagram?.owner === owner ? diagram : null}
-          dark={dark}
-          container={container}
-          onClose={() => setDiagram(null)}
-        />
-        {!embedded && showTurnNavigation && (
-          <TurnNavigation
-            key={owner}
-            turns={turns}
+    <TurnTranscriptProvider value={transcriptScope}>
+      <PinTurnProvider registry={virtualEnabled ? pinRegistry : null}>
+        <div className={embedded ? "messages-embedded" : "messages-shell"}>
+          <ConversationDiagramDialog
+            diagram={diagram?.owner === owner ? diagram : null}
+            dark={dark}
             container={container}
-            onNavigate={(request) => {
-              if (request) {
-                position.beginSmoothNavigation(request);
-              } else {
-                readHere();
-                releaseResponseSpace();
+            onClose={() => setDiagram(null)}
+          />
+          {!embedded && showTurnNavigation && (
+            <TurnNavigation
+              key={owner}
+              turns={turns}
+              container={container}
+              transcriptHandleRef={internalTranscriptHandleRef}
+              onNavigate={(request) => {
+                if (request) {
+                  position.beginSmoothNavigation(request);
+                } else {
+                  readHere();
+                  releaseResponseSpace();
+                }
+              }}
+            />
+          )}
+          <div
+            role="presentation"
+            className={embedded ? "messages-embedded-content" : "messages"}
+            ref={container}
+            tabIndex={embedded ? undefined : 0}
+            {...inputHandlers}
+            onMouseUp={captureSideSelection}
+            onKeyUp={(event) => {
+              if (event.key !== "Escape" && event.key !== "Tab" && event.key !== "Enter")
+                captureSideSelection();
+            }}
+            onClickCapture={(event) => {
+              const control =
+                event.target instanceof Element
+                  ? event.target.closest<HTMLElement>("button[aria-expanded], summary")
+                  : null;
+              if (
+                control &&
+                event.currentTarget.contains(control) &&
+                control.closest(".turn-progress, .turn-execution")
+              ) {
+                const turnId =
+                  control.closest<HTMLElement>("section[data-turn-id]")?.dataset.turnId;
+                if (turnId && container.current)
+                  heightBridge.remeasureTurn(container.current, turnId);
+                readHere(control);
               }
             }}
-          />
-        )}
-        <div
-          role="presentation"
-          className={embedded ? "messages-embedded-content" : "messages"}
-          ref={container}
-          tabIndex={embedded ? undefined : 0}
-          {...inputHandlers}
-          onMouseUp={captureSideSelection}
-          onKeyUp={(event) => {
-            if (event.key !== "Escape" && event.key !== "Tab" && event.key !== "Enter")
-              captureSideSelection();
-          }}
-          onClickCapture={(event) => {
-            const control =
-              event.target instanceof Element
-                ? event.target.closest<HTMLElement>("button[aria-expanded], summary")
-                : null;
-            if (
-              control &&
-              event.currentTarget.contains(control) &&
-              control.closest(".turn-progress, .turn-execution")
-            ) {
-              const turnId = control.closest<HTMLElement>("section[data-turn-id]")?.dataset.turnId;
-              if (turnId && container.current)
-                heightBridge.remeasureTurn(container.current, turnId);
-              readHere(control);
-            }
-          }}
-        >
-          <div className={embedded ? "message-column message-embedded-column" : "message-column"}>
-            {localThread.displayHistory?.complete !== false &&
-              !(localThread.turns ?? []).some((turn: Data) =>
-                (turn.items ?? []).some((item: Data) => item.type === "userMessage"),
-              ) && (
-                <WorktreeStatus
-                  events={localThread.worktreeEvents}
-                  current={localThread.worktree}
+          >
+            <div className={embedded ? "message-column message-embedded-column" : "message-column"}>
+              {localThread.displayHistory?.complete !== false &&
+                !(localThread.turns ?? []).some((turn: Data) =>
+                  (turn.items ?? []).some((item: Data) => item.type === "userMessage"),
+                ) && (
+                  <WorktreeStatus
+                    events={localThread.worktreeEvents}
+                    current={localThread.worktree}
+                  />
+                )}
+              {beforeTurns}
+              <ModelChanges changes={thread.desktop?.modelChanges} />
+              <DelayedVisible key={`inherited:${owner}`} active={inherited.loading}>
+                <p role="status">{t("chat.history.loadingInherited")}</p>
+              </DelayedVisible>
+              {inherited.error && (
+                <FeedbackNotice
+                  tone="error"
+                  message={t("chat.history.inheritedFailed")}
+                  detail={inherited.error}
+                  actions={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={inherited.loading}
+                      onClick={() => inherited.retry()}
+                    >
+                      {t("recovery.retryView")}
+                    </Button>
+                  }
                 />
               )}
-            {beforeTurns}
-            <ModelChanges changes={thread.desktop?.modelChanges} />
-            <DelayedVisible key={`inherited:${owner}`} active={inherited.loading}>
-              <p role="status">{t("chat.history.loadingInherited")}</p>
-            </DelayedVisible>
-            {inherited.error && (
-              <FeedbackNotice
-                tone="error"
-                message={t("chat.history.inheritedFailed")}
-                detail={inherited.error}
-                actions={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={inherited.loading}
-                    onClick={() => inherited.retry()}
+              {localThread.displayHistory?.supported && (
+                <div ref={olderSentinel} className="message-history-controls" aria-live="polite">
+                  <DelayedVisible
+                    key={`latest:${owner}`}
+                    active={!!localThread.displayHistory.loadingLatest}
                   >
-                    {t("recovery.retryView")}
-                  </Button>
-                }
-              />
-            )}
-            {localThread.displayHistory?.supported && (
-              <div ref={olderSentinel} className="message-history-controls" aria-live="polite">
-                <DelayedVisible
-                  key={`latest:${owner}`}
-                  active={!!localThread.displayHistory.loadingLatest}
-                >
-                  <span role="status">{t("chat.history.loadingLatest")}</span>
-                </DelayedVisible>
-              </div>
-            )}
-            {!matchedGap && retryHistory && <div>{retryHistory}</div>}
-            {thread.desktop?.archived && (
-              <p role="status" className="notice">
-                {t("chat.archived.readonlyNotice")}
-              </p>
-            )}
-            {virtualEnabled ? (
-              <>
-                <div ref={setOriginRef} data-virtual-origin="" aria-hidden="true" />
-                <div
-                  ref={setTopSpacerRef}
-                  data-virtual-spacer="top"
-                  aria-hidden="true"
-                  style={{ height: `${virtualMounted.spacers.renderedTopSpacerPx}px` }}
+                    <span role="status">{t("chat.history.loadingLatest")}</span>
+                  </DelayedVisible>
+                </div>
+              )}
+              {!matchedGap && retryHistory && <div>{retryHistory}</div>}
+              {thread.desktop?.archived && (
+                <p role="status" className="notice">
+                  {t("chat.archived.readonlyNotice")}
+                </p>
+              )}
+              {virtualEnabled ? (
+                <>
+                  <div ref={setOriginRef} data-virtual-origin="" aria-hidden="true" />
+                  <div
+                    ref={setTopSpacerRef}
+                    data-virtual-spacer="top"
+                    aria-hidden="true"
+                    style={{ height: `${virtualMounted.spacers.renderedTopSpacerPx}px` }}
+                  />
+                  {virtualMounted.items.map((virtualItem, mountedPos) => {
+                    const turnAtItem = turns[virtualItem.index];
+                    if (!turnAtItem) return null;
+                    const nextItem = virtualMounted.items[mountedPos + 1];
+                    const gapHeight =
+                      nextItem && nextItem.index > virtualItem.index + 1
+                        ? (gapHeightByAfterIndex.get(virtualItem.index) ?? 0)
+                        : undefined;
+                    return (
+                      <Fragment key={JSON.stringify([owner, turnAtItem.id])}>
+                        {renderTurnAtIndex(virtualItem.index)}
+                        {gapHeight !== undefined && (
+                          <div
+                            ref={(node) => virtualizer.setGapElement(virtualItem.index, node)}
+                            data-virtual-spacer="gap"
+                            data-gap-after-index={virtualItem.index}
+                            aria-hidden="true"
+                            style={{ height: `${gapHeight}px` }}
+                          />
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                  <div
+                    ref={setBottomSpacerRef}
+                    data-virtual-spacer="bottom"
+                    aria-hidden="true"
+                    style={{ height: `${virtualMounted.spacers.layoutBottomSpacerPx}px` }}
+                  />
+                </>
+              ) : (
+                turns.map((_turn: Data, turnIndex: number) => renderTurnAtIndex(turnIndex))
+              )}
+              {outgoingVisible && (
+                <PendingMessageView
+                  message={outgoing}
+                  fileReferenceRoot={localThread.worktree?.directory ?? project.root}
+                  theme={dark ? "dark" : "light"}
                 />
-                {virtualMounted.items.map((virtualItem, mountedPos) => {
-                  const turnAtItem = turns[virtualItem.index];
-                  if (!turnAtItem) return null;
-                  const nextItem = virtualMounted.items[mountedPos + 1];
-                  const gapHeight =
-                    nextItem && nextItem.index > virtualItem.index + 1
-                      ? (gapHeightByAfterIndex.get(virtualItem.index) ?? 0)
-                      : undefined;
-                  return (
-                    <Fragment key={JSON.stringify([owner, turnAtItem.id])}>
-                      {renderTurnAtIndex(virtualItem.index)}
-                      {gapHeight !== undefined && (
-                        <div
-                          ref={(node) => virtualizer.setGapElement(virtualItem.index, node)}
-                          data-virtual-spacer="gap"
-                          data-gap-after-index={virtualItem.index}
-                          aria-hidden="true"
-                          style={{ height: `${gapHeight}px` }}
-                        />
-                      )}
-                    </Fragment>
-                  );
-                })}
-                <div
-                  ref={setBottomSpacerRef}
-                  data-virtual-spacer="bottom"
-                  aria-hidden="true"
-                  style={{ height: `${virtualMounted.spacers.layoutBottomSpacerPx}px` }}
-                />
-              </>
-            ) : (
-              turns.map((_turn: Data, turnIndex: number) => renderTurnAtIndex(turnIndex))
+              )}
+              {afterTurns}
+            </div>
+            {!embedded && (
+              <div ref={responseSpace} className="message-response-space" aria-hidden="true" />
             )}
-            {outgoingVisible && (
-              <PendingMessageView
-                message={outgoing}
-                fileReferenceRoot={localThread.worktree?.directory ?? project.root}
-                theme={dark ? "dark" : "light"}
-              />
-            )}
-            {afterTurns}
           </div>
-          {!embedded && (
-            <div ref={responseSpace} className="message-response-space" aria-hidden="true" />
-          )}
+          <TranscriptSelectionPopover
+            store={selectionStore}
+            selectionOwner={selectionOwner}
+            selectionSnapshot={selectionSnapshot}
+            selectionIsCurrent={selectionIsCurrent}
+            referenceFor={referenceFor}
+            askAboutSelection={askAboutSelection}
+            onAddSelection={onAddSelection}
+            onSideSelection={onSideSelection}
+            setSelectedSideText={setSelectedSideText}
+            labels={selectionLabels}
+          />
+          {!embedded && <TimelineChrome store={chromeStore} onReturnToBottom={returnToBottom} />}
         </div>
-        <TranscriptSelectionPopover
-          store={selectionStore}
-          selectionOwner={selectionOwner}
-          selectionSnapshot={selectionSnapshot}
-          selectionIsCurrent={selectionIsCurrent}
-          referenceFor={referenceFor}
-          askAboutSelection={askAboutSelection}
-          onAddSelection={onAddSelection}
-          onSideSelection={onSideSelection}
-          setSelectedSideText={setSelectedSideText}
-          labels={selectionLabels}
-        />
-        {!embedded && <TimelineChrome store={chromeStore} onReturnToBottom={returnToBottom} />}
-      </div>
-    </PinTurnProvider>
+      </PinTurnProvider>
+    </TurnTranscriptProvider>
   );
 }

@@ -1,10 +1,4 @@
-import {
-  Virtualizer,
-  defaultRangeExtractor,
-  type Range,
-  type Rect,
-  type VirtualItem,
-} from "@tanstack/react-virtual";
+import { Virtualizer, type Range, type Rect, type VirtualItem } from "@tanstack/react-virtual";
 import { observeResize } from "@areal/ui/observe-resize";
 import {
   useCallback,
@@ -15,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import type { Data } from "../services.js";
+import * as readingDom from "../conversationReadingDom.js";
 import type { TurnPinRegistry } from "./transcriptHandle.js";
 import {
   measureProseWidthBucket,
@@ -73,6 +68,7 @@ export type ConversationVirtualizerController = {
   getLayoutTopSpacerPx: () => number;
   getHoldOffset: () => number;
   setHoldOffset: (nextHoldOffset: number, nativeScrollTop?: number, isScrolling?: boolean) => void;
+  clearHoldOffsetSilently: () => void;
   emitLogicalOffset: (nativeScrollTop?: number, isScrolling?: boolean) => void;
   setSpacerElements: (elements: {
     origin?: HTMLDivElement | null;
@@ -84,6 +80,7 @@ export type ConversationVirtualizerController = {
   measureTurnNow: (turnId: string) => number | undefined;
   measureScrollMargin: () => number;
   invalidateMeasurements: (options?: { reseedMounted?: boolean; widthBucket?: number }) => void;
+  markCommitted: (key: string) => FlowSpacersResult;
   applySpacersImperatively: (overrideRenderedTopPx?: number) => FlowSpacersResult;
   getMountedTurnIds: () => readonly string[];
 };
@@ -159,6 +156,7 @@ export function createConversationVirtualizerController(
   let measurementBatchQueued = false;
 
   let emitOffsetCb: ((offset: number, isScrolling: boolean) => void) | undefined;
+  let suppressOnChangeNotify = false;
   const listeners = new Set<() => void>();
 
   const rebuildIndexMap = (ids: readonly string[]) => {
@@ -181,12 +179,41 @@ export function createConversationVirtualizerController(
     return DEFAULT_ESTIMATED_TURN_HEIGHT_PX;
   };
 
+  // 迟滞挂载窗口：只要可视区距离当前窗口边缘仍保留足够 overscan 缓冲，就维持原挂载集合，
+  // 避免贴近轮次边界的小幅滚动或原生 shrink-clamp 触发多余挂载与父级 commit。
+  let activeWindow: { start: number; end: number; count: number } | null = null;
+
   const makeRangeExtractor = () => {
     // 每次 pin 集合或必挂集合更新时生成全新函数引用，以失效 virtual-core 的 memoized rangeExtractor。
     return (range: Range): number[] => {
-      if (range.count <= 0) return [];
-      const base = defaultRangeExtractor(range);
-      const merged = new Set<number>(base);
+      if (range.count <= 0) {
+        activeWindow = null;
+        return [];
+      }
+      const pad = Math.max(0, range.overscan);
+      const cushion = pad >= 2 ? Math.max(1, Math.floor(pad / 2)) : 0;
+      let start: number;
+      let end: number;
+      if (
+        cushion > 0 &&
+        activeWindow !== null &&
+        activeWindow.count === range.count &&
+        range.startIndex >= activeWindow.start + (activeWindow.start === 0 ? 0 : cushion) &&
+        range.endIndex <= activeWindow.end - (activeWindow.end === range.count - 1 ? 0 : cushion) &&
+        activeWindow.end - activeWindow.start <= range.endIndex - range.startIndex + pad * 2 + 2
+      ) {
+        start = activeWindow.start;
+        end = activeWindow.end;
+      } else {
+        start = Math.max(0, range.startIndex - pad);
+        end = Math.min(range.count - 1, range.endIndex + pad);
+        activeWindow = { start, end, count: range.count };
+      }
+
+      const merged = new Set<number>();
+      for (let i = start; i <= end; i += 1) {
+        merged.add(i);
+      }
 
       const addTurnId = (id: string) => {
         const idx = turnIdToIndex.get(id);
@@ -271,7 +298,7 @@ export function createConversationVirtualizerController(
       };
     },
     onChange: () => {
-      syncMountedAndSpacers();
+      syncMountedAndSpacers(!suppressOnChangeNotify);
     },
   });
 
@@ -311,6 +338,8 @@ export function createConversationVirtualizerController(
   };
 
   let snapshot: MountedVirtualSnapshot = computeCurrentSnapshot();
+  // 记录 React 最近一次真正提交到 DOM 的挂载快照 key；未提交前禁止用新挂载集合的占位高度覆盖旧 DOM。
+  let committedSnapshotKey: string | null = null;
 
   const applySpacersImperatively = (overrideRenderedTopPx?: number): FlowSpacersResult => {
     const items = config.enabled ? virtualizer.getVirtualItems() : [];
@@ -321,6 +350,10 @@ export function createConversationVirtualizerController(
       totalSize,
       holdOffset,
     });
+    const currentKey = buildSnapshotKey(items, config.turnIds);
+    if (committedSnapshotKey !== null && currentKey !== committedSnapshotKey) {
+      return spacers;
+    }
     const topPx =
       overrideRenderedTopPx !== undefined ? overrideRenderedTopPx : spacers.renderedTopSpacerPx;
     setElementHeightIdempotent(topSpacerEl, topPx);
@@ -342,14 +375,23 @@ export function createConversationVirtualizerController(
 
   const syncMountedAndSpacers = (notify = true) => {
     const next = computeCurrentSnapshot();
-    setElementHeightIdempotent(topSpacerEl, next.spacers.renderedTopSpacerPx);
-    setElementHeightIdempotent(bottomSpacerEl, next.spacers.layoutBottomSpacerPx);
-    for (const gap of next.spacers.internalGaps) {
-      setElementHeightIdempotent(gapElements.get(gap.afterIndex), gap.heightPx);
+    const sameMountedSet = next.key === snapshot.key;
+    const domMatchesNext = committedSnapshotKey === null || next.key === committedSnapshotKey;
+    // RFC v2 §2.1：仅对已提交的挂载轮次集合命令式写入占位高度；
+    // 当挂载集合变化或尚未提交到 DOM 时交由 React 同一次提交原子切换 DOM 行与占位，防止新占位叠加在旧行上造成瞬时高度错乱。
+    if (sameMountedSet) {
+      if (domMatchesNext) {
+        setElementHeightIdempotent(topSpacerEl, next.spacers.renderedTopSpacerPx);
+        setElementHeightIdempotent(bottomSpacerEl, next.spacers.layoutBottomSpacerPx);
+        for (const gap of next.spacers.internalGaps) {
+          setElementHeightIdempotent(gapElements.get(gap.afterIndex), gap.heightPx);
+        }
+      }
+      return;
     }
     if (notify) {
       publishSnapshotIfChanged(next);
-    } else if (next.key !== snapshot.key) {
+    } else {
       snapshot = next;
     }
   };
@@ -462,6 +504,7 @@ export function createConversationVirtualizerController(
       heightCache.setActiveWidthBucket(config.owner, options.widthBucket);
     }
     heightCache.pruneStaleSignatures(config.owner, config.signatures);
+    activeWindow = null;
     virtualizer.measure();
     if (options?.reseedMounted !== false) {
       reseedMountedRowHeights();
@@ -528,20 +571,29 @@ export function createConversationVirtualizerController(
         ? heightCache.pruneStaleSignatures(config.owner, config.signatures)
         : new Set<string>();
       if (mandatoryChanged || ownerChanged || orderShifted || countChanged) {
+        if (ownerChanged || orderShifted || countChanged) {
+          activeWindow = null;
+        }
         currentRangeExtractor = makeRangeExtractor();
       }
-      virtualizer.setOptions(buildVirtualizerOptions());
+      const prevSuppress = suppressOnChangeNotify;
+      suppressOnChangeNotify = !notify;
+      try {
+        virtualizer.setOptions(buildVirtualizerOptions());
 
-      // 前置插页或淘汰会导致已有轮次下标整体平移；必须显式 measure() 并同步回填在场节点高度，
-      // 防止 virtual-core 的 index 级 measurementsCache 残留旧 key 与旧高度。
-      if (ownerChanged || orderShifted || staleIds.size > 0) {
-        virtualizer.measure();
-        if (notify) {
-          reseedMountedRowHeights();
+        // 前置插页或淘汰会导致已有轮次下标整体平移；必须显式 measure() 并同步回填在场节点高度，
+        // 防止 virtual-core 的 index 级 measurementsCache 残留旧 key 与旧高度。
+        if (ownerChanged || orderShifted || staleIds.size > 0) {
+          virtualizer.measure();
+          if (notify) {
+            reseedMountedRowHeights();
+          }
         }
+        virtualizer._willUpdate();
+        syncMountedAndSpacers(notify);
+      } finally {
+        suppressOnChangeNotify = prevSuppress;
       }
-      virtualizer._willUpdate();
-      syncMountedAndSpacers(notify);
     },
 
     mount() {
@@ -591,6 +643,21 @@ export function createConversationVirtualizerController(
       if (!el) return config.turnIds[count - 1];
       const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
       if (remaining <= 2) return config.turnIds[count - 1];
+      // 非 hold 偏移态下优先对照在场真实 DOM 轮次二分查找（O(log K)），避免异步测量微任务前的估算偏移滞后。
+      if (holdOffset === 0 && typeof el.querySelectorAll === "function") {
+        const sections = readingDom.turnSections(el);
+        if (sections.length > 0) {
+          const threshold = el.getBoundingClientRect().top + insetPx;
+          const idx = readingDom.lastTurnAbove(sections, threshold);
+          if (idx >= 0) {
+            const matched = sections[idx]!;
+            const rect = matched.getBoundingClientRect();
+            if (rect.bottom > el.getBoundingClientRect().top && matched.dataset.turnId) {
+              return matched.dataset.turnId;
+            }
+          }
+        }
+      }
       const logicalOffset = toLogicalScrollOffset(el.scrollTop, holdOffset) + insetPx;
       const hit = virtualizer.getVirtualItemForOffset(logicalOffset);
       if (hit && hit.index >= 0 && hit.index < count) {
@@ -645,6 +712,12 @@ export function createConversationVirtualizerController(
       const top = nativeScrollTop !== undefined ? nativeScrollTop : (scrollEl?.scrollTop ?? 0);
       emitOffsetCb?.(toLogicalScrollOffset(top, holdOffset), isScrolling);
       syncMountedAndSpacers();
+    },
+
+    clearHoldOffsetSilently() {
+      if (holdOffset === 0) return;
+      holdOffset = 0;
+      applySpacersImperatively();
     },
 
     emitLogicalOffset(nativeScrollTop, isScrolling = false) {
@@ -726,6 +799,10 @@ export function createConversationVirtualizerController(
 
     measureScrollMargin,
     invalidateMeasurements,
+    markCommitted(key) {
+      committedSnapshotKey = key;
+      return applySpacersImperatively();
+    },
     applySpacersImperatively,
 
     getMountedTurnIds() {
@@ -791,20 +868,21 @@ export function useConversationVirtualizer(params: {
     { notify: false },
   );
 
-  useLayoutEffect(() => {
-    controller.applySpacersImperatively();
-  }, [controller, params.turnIds, params.owner, params.enabled]);
-
-  useLayoutEffect(() => {
-    if (!params.enabled) return;
-    return controller.mount();
-  }, [controller, params.enabled, params.owner]);
-
   const mounted = useSyncExternalStore(
     controller.subscribeMounted,
     controller.getMountedSnapshot,
     controller.getMountedSnapshot,
   );
+
+  // 每次挂载集合或输入提交后标记 DOM 已提交并同步对齐 top/bottom/gap 占位高度，防止此前命令式写入与 React Fiber 缓存的 style.height 脱节。
+  useLayoutEffect(() => {
+    controller.markCommitted(mounted.key);
+  }, [controller, mounted.key, params.turnIds, params.owner, params.enabled]);
+
+  useLayoutEffect(() => {
+    if (!params.enabled) return;
+    return controller.mount();
+  }, [controller, params.enabled, params.owner]);
 
   // 确保卸载时清理任何残余观察器。
   useEffect(() => () => {}, []);

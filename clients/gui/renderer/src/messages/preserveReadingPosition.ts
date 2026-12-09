@@ -10,6 +10,7 @@ export type TextRangeReadingAnchor = {
   readonly itemId?: string;
   readonly textNode: Text;
   readonly textOffset: number;
+  readonly textNodeIndex?: number;
   readonly snippet: string;
   readonly viewportTop: number;
 };
@@ -154,8 +155,38 @@ function captureBlockFallbackAnchor(
   return undefined;
 }
 
+function captureCenteredStandaloneMediaAnchor(
+  container: HTMLElement,
+  viewport: DOMRect,
+): BlockFallbackReadingAnchor | undefined {
+  const centerY = viewport.top + viewport.height * 0.5;
+  const mediaNodes = container.querySelectorAll<HTMLElement>(
+    "section[data-turn-id] .assistant-media",
+  );
+  for (const media of mediaNodes) {
+    if (media.closest("[data-side-item-id]")) continue;
+    const rect = media.getBoundingClientRect();
+    if (rect.height <= 0 || rect.top < viewport.top || rect.bottom > viewport.bottom) continue;
+    const midY = (rect.top + rect.bottom) * 0.5;
+    if (Math.abs(midY - centerY) > viewport.height * 0.25) continue;
+    const section = media.closest<HTMLElement>("section[data-turn-id]");
+    const turnId = section?.dataset.turnId;
+    if (!section || !turnId) continue;
+    const children = Array.from(section.children).filter(isHtmlElement);
+    const childIdx = children.findIndex((child) => child === media || child.contains(media));
+    return {
+      kind: "block-fallback",
+      turnId,
+      childElementIndex: childIdx,
+      element: media,
+      viewportTop: rect.top - viewport.top,
+    };
+  }
+  return undefined;
+}
+
 /**
- * 主动捕获阅读区内的单词级 Range 锚点；若命中交互控件、媒体或 Shadow DOM 宿主，
+ * 主动捕获阅读区内的单词级 Range 锚点；若视口居中聚焦于独立代理媒体块，或命中交互控件/媒体/Shadow DOM 宿主，
  * 自动回退到稳定的块级/轮次相对锚点（兼容无 data-side-item-id 的独立代理媒体）。
  */
 export function captureReflowReadingAnchor(
@@ -165,21 +196,28 @@ export function captureReflowReadingAnchor(
   const viewport = container.getBoundingClientRect();
   if (viewport.height <= 0 || viewport.width <= 0) return undefined;
 
+  if (options?.probeY === undefined) {
+    const mediaAnchor = captureCenteredStandaloneMediaAnchor(container, viewport);
+    if (mediaAnchor) return mediaAnchor;
+  }
+
   const column = container.querySelector<HTMLElement>(":scope > .message-column") ?? container;
   const columnRect = column.getBoundingClientRect();
   const baseY =
     options?.probeY !== undefined
       ? viewport.top + options.probeY
-      : viewport.top + Math.min(72, Math.max(16, viewport.height * 0.18));
+      : viewport.top + Math.min(100, Math.max(24, viewport.height * 0.14));
 
   const yProbes = [
     baseY,
     viewport.top + viewport.height * 0.35,
     viewport.top + viewport.height * 0.5,
   ];
+  // 优先探测阅读行中段（0.55 / 0.45），避免锁在最左端导致中后段词折行时出现整行偏移。
   const xProbes = [
+    columnRect.left + columnRect.width * 0.55,
+    columnRect.left + columnRect.width * 0.45,
     columnRect.left + columnRect.width * 0.25,
-    columnRect.left + columnRect.width * 0.5,
     columnRect.left + columnRect.width * 0.72,
   ];
 
@@ -199,13 +237,32 @@ export function captureReflowReadingAnchor(
       if (measured.top + measured.height < viewport.top - 4 || measured.top > viewport.bottom + 4) {
         continue;
       }
-      const itemId = parent?.closest<HTMLElement>("[data-side-item-id]")?.dataset.sideItemId;
+      const itemEl = parent?.closest<HTMLElement>("[data-side-item-id]");
+      const itemId = itemEl?.dataset.sideItemId;
+      let textNodeIndex: number | undefined;
+      if (typeof document !== "undefined" && typeof document.createTreeWalker === "function") {
+        const scope = itemEl ?? section;
+        const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+        let ordinal = 0;
+        let cursor = walker.nextNode();
+        while (cursor) {
+          if (isRejectedTextTarget(cursor, container)) {
+            if (cursor === caret.node) {
+              textNodeIndex = ordinal;
+              break;
+            }
+            ordinal += 1;
+          }
+          cursor = walker.nextNode();
+        }
+      }
       return {
         kind: "text-range",
         turnId,
         itemId: itemId || undefined,
         textNode: caret.node,
         textOffset: caret.offset,
+        textNodeIndex,
         snippet: extractSnippet(caret.node.data, caret.offset),
         viewportTop: measured.top - viewport.top,
       };
@@ -222,6 +279,7 @@ function findTurnSection(container: HTMLElement, turnId: string): HTMLElement | 
 function relocateTextNode(
   container: HTMLElement,
   anchor: TextRangeReadingAnchor,
+  viewport: DOMRect,
 ): { node: Text; offset: number } | null {
   const section = findTurnSection(container, anchor.turnId);
   if (!section) return null;
@@ -238,18 +296,32 @@ function relocateTextNode(
     return null;
   }
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+  let ordinal = 0;
+  let bestCandidate: { node: Text; offset: number; distance: number } | null = null;
   let current = walker.nextNode();
   while (current) {
     if (isRejectedTextTarget(current, container)) {
       const idx = current.data.indexOf(anchor.snippet);
       if (idx >= 0) {
         const prefixLen = Math.min(8, anchor.textOffset);
-        return { node: current, offset: Math.min(current.data.length - 1, idx + prefixLen) };
+        const offset = Math.min(current.data.length - 1, idx + prefixLen);
+        // 优先匹配同序号文本节点，防止重复句式（如多段落相同文案）在主题切换重渲染后错跳回首段。
+        if (anchor.textNodeIndex !== undefined && ordinal === anchor.textNodeIndex) {
+          return { node: current, offset };
+        }
+        const measured = measureTextOffsetTop(current, offset);
+        const distance = measured
+          ? Math.abs(measured.top - viewport.top - anchor.viewportTop)
+          : Number.POSITIVE_INFINITY;
+        if (!bestCandidate || distance < bestCandidate.distance) {
+          bestCandidate = { node: current, offset, distance };
+        }
       }
+      ordinal += 1;
     }
     current = walker.nextNode();
   }
-  return null;
+  return bestCandidate ? { node: bestCandidate.node, offset: bestCandidate.offset } : null;
 }
 
 /** 计算宽度重排后当前锚点相对捕获位置的视口位移 Δpx（正值表示内容下移，需要增大 scrollTop）。 */
@@ -282,7 +354,7 @@ export function resolveReflowAnchorDelta(
     }
 
     if (!targetNode) {
-      const relocated = relocateTextNode(container, anchor);
+      const relocated = relocateTextNode(container, anchor, viewport);
       if (relocated) {
         targetNode = relocated.node;
         targetOffset = relocated.offset;
@@ -505,8 +577,8 @@ export function createWidthReflowController(options?: {
       stopFineAlign();
       burstActive = false;
       if (cancelOptions?.clearAnchor) {
+        // 仅清除失效的旧词锚点，保留 lastWidthPx，确保下一次宽度拖拽首帧即可触发词级重排。
         activeAnchor = undefined;
-        lastWidthPx = undefined;
       }
     },
 

@@ -1008,12 +1008,14 @@ test("G8-matrix: positive +440px growth, mid-list -440px shrink, row-0 pin flush
     const el = document.querySelector(".messages");
     const cBox = el.getBoundingClientRect();
     const sections = [...el.querySelectorAll("section[data-turn-id]")];
+    // 选取真正位于视口上方（bottom <= cBox.top）的已挂载行与视口内当前锚定行，真实验证上方行增缩补偿。
+    const aboveIdx = sections.findLastIndex((s) => s.getBoundingClientRect().bottom <= cBox.top);
     const visibleIdx = sections.findIndex((s) => {
       const r = s.getBoundingClientRect();
-      return r.top >= cBox.top + 20 && r.top < cBox.bottom - 60;
+      return r.bottom > cBox.top + 20 && r.top < cBox.bottom - 20;
     });
-    if (visibleIdx <= 0) return null;
-    const upper = sections[visibleIdx - 1];
+    if (aboveIdx < 0 || visibleIdx <= aboveIdx) return null;
+    const upper = sections[aboveIdx];
     const target = sections[visibleIdx];
     const baseY = target.getBoundingClientRect().top - cBox.top;
     const origH = upper.getBoundingClientRect().height;

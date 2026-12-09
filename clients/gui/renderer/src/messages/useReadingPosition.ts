@@ -77,6 +77,7 @@ export function useReadingPosition(
   }>({ active: false, lastWheelAt: 0 });
   const beforeProgrammaticScrollRef = useRef<(() => void) | undefined>(undefined);
   const afterProgrammaticScrollRef = useRef<((scrollTop: number) => void) | undefined>(undefined);
+  const onGenuineScrollRef = useRef<(() => void) | undefined>(undefined);
   const smoothNav = useRef<SmoothNavigationState | undefined>(undefined);
   const scrollbarReading = useRef<number | undefined>(undefined);
   const paginationHandlers = useRef<PaginationIntentHandlers>({
@@ -490,14 +491,20 @@ export function useReadingPosition(
     )
       return;
     // holding 态下若分页插入、驱逐或懒加载正文改变了 scrollHeight 且 layout() 尚未对账，
-    // 保留变动前的锚点，避免同帧 scroll 事件用错位 DOM 覆盖原锚点导致漏补偿跳动。
+    // 必须保留变动前的锚点供 layout() 补偿 docShift，避免同帧 scroll 事件用错位 DOM 覆盖原锚点；
+    // 若同时伴随真实非程序化滚动位移（如 scrollIntoView），仅取消旧的宽度重排/折叠锚点，仍由 layout() 统一接管位移与新锚点。
     if (
       viewport &&
       reading.current.kind === "holding" &&
       !!reading.current.anchor &&
       Math.abs(element.scrollHeight - viewport.scrollHeight) > 0.5
-    )
+    ) {
+      if (previous && Math.abs(element.scrollTop - previous.top) > 0.5) {
+        if (reading.current.disclosure) clearDisclosure();
+        onGenuineScrollRef.current?.();
+      }
       return;
+    }
 
     const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
     const movedUp = !!previous && element.scrollTop < previous.top - 0.5;
@@ -545,6 +552,12 @@ export function useReadingPosition(
       !!reading.current.anchor &&
       !!previous &&
       Math.abs(element.scrollTop - previous.top) <= 0.5;
+    if (!unchangedHoldingPosition) {
+      if (reading.current.kind === "holding" && reading.current.disclosure) {
+        clearDisclosure();
+      }
+      onGenuineScrollRef.current?.();
+    }
     rememberReading({ preserveAnchor: unchangedHoldingPosition });
     // 本次真实滚动位移已落账到阅读锚点与 previous.top；标记当前输入序号已消费，避免后续原生夹紧重复计数。
     if (!unchangedHoldingPosition || options?.fromUserGesture !== undefined) {
@@ -668,6 +681,7 @@ export function useReadingPosition(
     isWheelMomentumActive,
     beforeProgrammaticScrollRef,
     afterProgrammaticScrollRef,
+    onGenuineScrollRef,
     beginSmoothNavigation,
     endSmoothNavigation,
     isSmoothNavigating,

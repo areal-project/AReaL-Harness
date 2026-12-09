@@ -234,7 +234,21 @@ test("P1-A: 8 / 9 / 12 / 13 turn pagination batches measure before demotion with
         await page.mouse.wheel(0, -180);
         await page.waitForTimeout(20);
       }
-      await page.locator(`[data-turn-id="batch-${batchSize}-0"]`).waitFor({ state: "attached" });
+      // 虚拟化场景下前置批量加载的整批轮次都会进入常驻窗口，但距视口最远的 batch-*-0 在继续上滑前不必挂进 DOM；
+      // 先等待整批轮次落入常驻窗口且至少有批内轮次挂载，再校验几何高度并上滑穿过整批轮次。
+      await page.waitForFunction((size) => {
+        const raw = document.querySelector("[data-fixture-resident-window]")?.dataset
+          .fixtureResidentWindow;
+        if (!raw) return false;
+        const residentIds = JSON.parse(raw).residentTurnIds ?? [];
+        if (!residentIds.includes(`batch-${size}-0`)) return false;
+        for (let idx = 0; idx < size; idx += 1) {
+          if (document.querySelector(`section[data-turn-id="batch-${size}-${idx}"]`)) {
+            return true;
+          }
+        }
+        return false;
+      }, batchSize);
       await waitFrames(page, 6);
 
       // 触发后续尾部增量重渲染，验证该批所有常驻轮次几何高度保持 >400px（无 240px 坍缩），再上滑穿过整批轮次。
