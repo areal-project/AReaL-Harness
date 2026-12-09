@@ -1,4 +1,4 @@
-import { Component, lazy, memo, Suspense, type ReactNode } from "react";
+import { Component, Fragment, lazy, memo, Suspense, type ReactNode } from "react";
 import { useI18n } from "../../i18n/IntlProvider.js";
 import { cn } from "../lib/utils.js";
 import type { MessageResponseProps } from "./message-response-renderer.js";
@@ -23,35 +23,83 @@ export function preloadMessageResponse() {
 
 const MarkdownResponse = lazy(loadMessageResponse);
 
-class MessageResponseBoundary extends Component<
-  {
-    children: ReactNode;
-    text: string;
-    className?: string;
-  },
-  { failed: boolean }
-> {
-  state = { failed: false };
+type MessageResponseBoundaryProps = {
+  children: ReactNode;
+  text: string;
+  streaming: boolean;
+  className?: string;
+};
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+type MessageResponseBoundaryState = {
+  failed: boolean;
+  pendingFailureCapture: boolean;
+  failedText: string | null;
+  failedStreaming: boolean | null;
+  recoveryAttempt: number;
+};
+
+class MessageResponseBoundary extends Component<
+  MessageResponseBoundaryProps,
+  MessageResponseBoundaryState
+> {
+  state: MessageResponseBoundaryState = {
+    failed: false,
+    pendingFailureCapture: false,
+    failedText: null,
+    failedStreaming: null,
+    recoveryAttempt: 0,
+  };
+
+  static getDerivedStateFromError(): Partial<MessageResponseBoundaryState> {
+    return { failed: true, pendingFailureCapture: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: MessageResponseBoundaryProps,
+    state: MessageResponseBoundaryState,
+  ): Partial<MessageResponseBoundaryState> | null {
+    if (state.pendingFailureCapture) {
+      return {
+        pendingFailureCapture: false,
+        failedText: props.text,
+        failedStreaming: props.streaming,
+      };
+    }
+    if (
+      state.failed &&
+      (props.text !== state.failedText || props.streaming !== state.failedStreaming)
+    ) {
+      return {
+        failed: false,
+        pendingFailureCapture: false,
+        failedText: null,
+        failedStreaming: null,
+        recoveryAttempt: state.recoveryAttempt + 1,
+      };
+    }
+    return null;
   }
 
   render() {
-    return this.state.failed ? (
-      <div className={cn("whitespace-pre-wrap break-words", this.props.className)}>
-        {this.props.text}
-      </div>
-    ) : (
-      this.props.children
-    );
+    if (this.state.failed) {
+      return (
+        <div className={cn("whitespace-pre-wrap break-words", this.props.className)}>
+          {this.props.text}
+        </div>
+      );
+    }
+    return <Fragment key={this.state.recoveryAttempt}>{this.props.children}</Fragment>;
   }
 }
 
 export const MessageResponse = memo(function MessageResponse(props: MessageResponseProps) {
   const { t } = useI18n();
   return (
-    <MessageResponseBoundary text={props.children} className={props.className}>
+    <MessageResponseBoundary
+      text={props.children}
+      streaming={Boolean(props.streaming)}
+      className={props.className}
+    >
       <Suspense
         fallback={
           props.preserveLineBreaks ? (

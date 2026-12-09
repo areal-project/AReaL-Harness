@@ -618,7 +618,7 @@ export const MessageResponse = memo(function MessageResponse({
   const normalizedMarkdown = useMemo(() => normalizeMessageSingleDollarMath(children), [children]);
   return (
     <>
-      <div ref={rootRef} className={className}>
+      <div ref={rootRef} className={className} data-markdown-response-root="true">
         <MarkdownSurface
           streaming={streaming}
           theme={theme}

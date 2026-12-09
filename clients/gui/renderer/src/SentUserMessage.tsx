@@ -10,7 +10,7 @@ import { sentBrowserAnnotations } from "./browserAnnotations.js";
 import { sentImageAnnotations } from "./imageAnnotations.js";
 import { ImageAnnotationList } from "./ImageAnnotationViews.js";
 import { SentAttachment } from "./MessageAttachment.js";
-import { CollapsibleText } from "./CollapsibleText.js";
+import { CollapsibleText, revealCollapsedInChat } from "./CollapsibleText.js";
 import { UserMessageBody } from "./UserMessageBody.js";
 import { MessageTime } from "./ConversationTimeline.js";
 import { MessageActions } from "./MessageActions.js";
@@ -176,7 +176,11 @@ export const SentUserMessage = memo(
           ) : null}
           {imageFeedback.text.trim() ? (
             <div className="user-bubble">
-              <CollapsibleText key={`${owner}:${item.id}`} onExpandedChange={stableOnExpand}>
+              <CollapsibleText
+                key={`${owner}:${item.id}`}
+                onExpandedChange={stableOnExpand}
+                onRequestReveal={revealCollapsedInChat}
+              >
                 <UserMessageBody
                   fileReferenceRoot={localThread.worktree?.directory ?? project.root}
                   theme={dark ? "dark" : "light"}

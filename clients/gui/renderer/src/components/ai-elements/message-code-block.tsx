@@ -1,16 +1,51 @@
 import { useI18n } from "../../i18n/IntlProvider.js";
-import { Streamdown, useIsCodeFenceIncomplete } from "streamdown";
+import { useIsCodeFenceIncomplete } from "streamdown";
 import { mermaid } from "@streamdown/mermaid";
-import { memo, type ComponentProps } from "react";
+import { memo, useEffect, useId, useMemo, useState, type ComponentProps } from "react";
 import { Maximize2 } from "lucide-react";
 import { MessageCodeBlock as View } from "@areal/ui/compositions";
 import { CodeViewer } from "../ui/code-viewer.js";
 import { Button } from "../ui/button.js";
-const diagramPlugins = { mermaid };
+
+const MAX_MERMAID_SVG_CACHE = 64;
+
+type CachedMermaidSvg = {
+  svg: string;
+  baseId: string;
+};
+
+// Streamdown 2.6.0 流式→静态切换会重挂子树；按 (theme, code) 缓存已渲染 SVG，
+// 保证重挂首帧同步绘制原尺寸图形，不闪现 loading 占位或 200px 跳动。
+const mermaidSvgCache = new Map<string, CachedMermaidSvg>();
+
+function mermaidCacheKey(theme: "light" | "dark", code: string) {
+  return `${theme}\0${code}`;
+}
+
+function readCachedMermaidSvg(key: string): CachedMermaidSvg | undefined {
+  const cached = mermaidSvgCache.get(key);
+  if (!cached) return undefined;
+  // 刷新 LRU 序位
+  mermaidSvgCache.delete(key);
+  mermaidSvgCache.set(key, cached);
+  return cached;
+}
+
+function writeCachedMermaidSvg(key: string, entry: CachedMermaidSvg) {
+  if (mermaidSvgCache.has(key)) mermaidSvgCache.delete(key);
+  mermaidSvgCache.set(key, entry);
+  while (mermaidSvgCache.size > MAX_MERMAID_SVG_CACHE) {
+    const oldest = mermaidSvgCache.keys().next().value;
+    if (oldest === undefined) break;
+    mermaidSvgCache.delete(oldest);
+  }
+}
+
 function DiagramError() {
   const { t } = useI18n();
   return <p role="status">{t("content.diagramUnavailable")}</p>;
 }
+
 export const DiagramPreview = memo(function DiagramPreview({
   code,
   theme,
@@ -18,31 +53,82 @@ export const DiagramPreview = memo(function DiagramPreview({
   code: string;
   theme: "light" | "dark";
 }) {
-  // 通过公开Streamdown入口使用既有图形渲染；围栏长度避免源代码意外闭合外层。
-  const fence = "`".repeat(
-    Math.max(3, ...(code.match(/^`+/gm) ?? []).map((run) => run.length + 1)),
+  const instanceId = useId();
+  const safeInstanceBaseId = useMemo(
+    () => `mermaid-preview-${instanceId.replace(/[^a-zA-Z0-9]/g, "")}`,
+    [instanceId],
   );
-  const source = [fence + "mermaid", code, fence].join("\n");
-  return (
-    <Streamdown
-      key={theme}
-      mode="static"
-      parseIncompleteMarkdown={false}
-      plugins={diagramPlugins}
-      controls={false}
-      mermaid={{
-        config: {
+  const key = mermaidCacheKey(theme, code);
+  const [rendered, setRendered] = useState<{
+    key: string;
+    svg?: string;
+    failed?: boolean;
+  }>(() => {
+    const cached = readCachedMermaidSvg(key);
+    if (!cached) return { key };
+    return {
+      key,
+      svg: cached.svg.replaceAll(cached.baseId, safeInstanceBaseId),
+    };
+  });
+
+  useEffect(() => {
+    const cached = readCachedMermaidSvg(key);
+    if (cached) {
+      setRendered({
+        key,
+        svg: cached.svg.replaceAll(cached.baseId, safeInstanceBaseId),
+      });
+      return;
+    }
+    let cancelled = false;
+    const render = async () => {
+      try {
+        const instance = mermaid.getMermaid({
           theme: theme === "dark" ? "dark" : "default",
           securityLevel: "strict",
           flowchart: { htmlLabels: false, useMaxWidth: false },
           themeVariables: { fontSize: "15px" },
           fontFamily: "var(--font-sans)",
-        },
-        errorComponent: DiagramError,
-      }}
-    >
-      {source}
-    </Streamdown>
+        });
+        const { svg } = await instance.render(safeInstanceBaseId, code);
+        if (cancelled) return;
+        writeCachedMermaidSvg(key, { svg, baseId: safeInstanceBaseId });
+        setRendered({ key, svg });
+      } catch {
+        if (!cancelled) setRendered({ key, failed: true });
+      }
+    };
+    void render();
+    return () => {
+      cancelled = true;
+    };
+  }, [code, key, safeInstanceBaseId, theme]);
+
+  const activeSvg =
+    rendered.key === key
+      ? rendered.svg
+      : readCachedMermaidSvg(key)?.svg.replaceAll(
+          readCachedMermaidSvg(key)!.baseId,
+          safeInstanceBaseId,
+        );
+  const failed = rendered.key === key && rendered.failed;
+
+  if (failed) return <DiagramError />;
+  if (!activeSvg) return null;
+
+  return (
+    <div data-streamdown="mermaid-block">
+      <div aria-hidden="true" />
+      <div className="size-full" data-streamdown="mermaid">
+        <div
+          aria-label="Mermaid chart"
+          className="flex justify-center"
+          dangerouslySetInnerHTML={{ __html: activeSvg }}
+          role="img"
+        />
+      </div>
+    </div>
   );
 });
 export const MessageCodeBlock = memo(function MessageCodeBlock({

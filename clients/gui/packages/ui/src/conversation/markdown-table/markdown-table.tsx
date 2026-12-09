@@ -29,7 +29,6 @@ import { ControlHintTooltip } from "../../components/control-hint-tooltip/contro
 
 import {
   type MarkdownTableEdgeShadowState,
-  MARKDOWN_TABLE_V4_COMPOSER_DOCK_SELECTOR,
   buildMarkdownTableText,
   buildCsvTableText,
   readRowsFromTable,
@@ -37,8 +36,6 @@ import {
   getMarkdownTableRootInlineInsets,
   readMarkdownTableObservedRect,
   isMarkdownTableObservedRectEqual,
-  readMarkdownTableDockHeight,
-  readMarkdownTableBackToBottomClearance,
   resolveMarkdownTableVerticalViewport,
   resolveMarkdownTableStickyScrollbarOffset,
   shouldUseMarkdownTableStickyScrollbar,
@@ -46,6 +43,92 @@ import {
   resolveMarkdownTableVirtualScrollbarMetrics,
   resolveMarkdownTableVirtualScrollMax,
 } from "./table-layout.js";
+import {
+  subscribeMarkdownTableDock,
+  type MarkdownTableDockMetrics,
+} from "./table-dock-observer.js";
+
+const MARKDOWN_RESPONSE_ROOT_SELECTOR = '[data-markdown-response-root="true"]';
+
+type TableFocusTarget =
+  | { kind: "viewport" }
+  | { kind: "toolbar-button"; ariaLabel: string }
+  | { kind: "preview-button" };
+
+type TableContinuityState = {
+  virtualScrollLeft: number;
+  expandedScrollEnabled: boolean;
+  restoreFocus?: TableFocusTarget;
+  focusLostAt?: number;
+};
+
+// Streamdown 2.6.0 在流式→静态切换时会替换内部 Block 树，按所属 MessageResponse 根节点
+// 与表格序位缓存横向滚动偏移、展开态和焦点目标，在同一提交绘制前无缝恢复。
+const tableContinuityByResponse = new WeakMap<HTMLElement, Map<number, TableContinuityState>>();
+
+function getResponseContinuityMap(responseRoot: HTMLElement): Map<number, TableContinuityState> {
+  let map = tableContinuityByResponse.get(responseRoot);
+  if (!map) {
+    map = new Map();
+    tableContinuityByResponse.set(responseRoot, map);
+  }
+  return map;
+}
+
+function resolveTableContinuitySlot(
+  table: HTMLTableElement | null,
+): { responseRoot: HTMLElement; index: number } | null {
+  if (!table) return null;
+  const responseRoot = table.closest<HTMLElement>(MARKDOWN_RESPONSE_ROOT_SELECTOR);
+  if (!responseRoot) return null;
+  const tables = responseRoot.querySelectorAll<HTMLTableElement>('table[data-streamdown="table"]');
+  const index = Array.prototype.indexOf.call(tables, table);
+  if (index < 0) return null;
+  return { responseRoot, index };
+}
+
+function describeTableFocusTarget(
+  active: Element | null,
+  rootElement: HTMLElement,
+  scrollViewport: HTMLDivElement | null,
+  previewButton: HTMLButtonElement | null,
+): TableFocusTarget | undefined {
+  if (!(active instanceof HTMLElement) || !rootElement.contains(active)) return undefined;
+  if (active === scrollViewport) return { kind: "viewport" };
+  if (active === previewButton) return { kind: "preview-button" };
+  const ariaLabel = active.getAttribute("aria-label");
+  if (ariaLabel && active.closest("[data-markdown-table-toolbar]")) {
+    return { kind: "toolbar-button", ariaLabel };
+  }
+  return undefined;
+}
+
+function applyTableFocusTarget(
+  target: TableFocusTarget,
+  rootElement: HTMLElement,
+  scrollViewport: HTMLDivElement | null,
+  previewButton: HTMLButtonElement | null,
+) {
+  let control: HTMLElement | null = null;
+  if (target.kind === "viewport") {
+    control = scrollViewport;
+  } else if (target.kind === "preview-button") {
+    control = previewButton;
+  } else if (target.kind === "toolbar-button") {
+    const toolbar = rootElement.querySelector("[data-markdown-table-toolbar]");
+    if (toolbar) {
+      for (const button of Array.from(
+        toolbar.querySelectorAll<HTMLElement>("button[aria-label]"),
+      )) {
+        if (button.getAttribute("aria-label") === target.ariaLabel) {
+          control = button;
+          break;
+        }
+      }
+    }
+  }
+  control?.focus({ preventScroll: true });
+}
 export {
   MarkdownTableRows,
   buildMarkdownTableText,
@@ -139,6 +222,19 @@ export const MarkdownTable = memo(function MarkdownTable({
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const previewButtonRef = useRef<HTMLButtonElement | null>(null);
+  const continuitySlotRef = useRef<{ responseRoot: HTMLElement; index: number } | null>(null);
+  const persistContinuity = useCallback(() => {
+    const slot = continuitySlotRef.current;
+    if (!slot) return;
+    const map = getResponseContinuityMap(slot.responseRoot);
+    const existing = map.get(slot.index);
+    map.set(slot.index, {
+      virtualScrollLeft: virtualScrollLeftRef.current,
+      expandedScrollEnabled: expandedScrollEnabledRef.current,
+      restoreFocus: existing?.restoreFocus,
+      focusLostAt: existing?.focusLostAt,
+    });
+  }, []);
   const setNextEdgeShadowState = useCallback(
     (nextEdgeShadowState: MarkdownTableEdgeShadowState) => {
       if (edgeShadowStateRef.current === nextEdgeShadowState) {
@@ -273,8 +369,9 @@ export const MarkdownTable = memo(function MarkdownTable({
       virtualScrollLeftRef.current = clampedVirtualScrollLeft;
       commitViewportLeftOffset(nextViewportLeftOffset);
       viewport.scrollLeft = nextViewportScrollLeft;
+      persistContinuity();
     },
-    [commitViewportLeftOffset, resolveVirtualScrollMax],
+    [commitViewportLeftOffset, persistContinuity, resolveVirtualScrollMax],
   );
   const syncVirtualScrollMetrics = useCallback(() => {
     const viewport = scrollViewportRef.current;
@@ -303,6 +400,7 @@ export const MarkdownTable = memo(function MarkdownTable({
     }
 
     virtualScrollLeftRef.current = clampedVirtualScrollLeft;
+    persistContinuity();
     // 已渲染 track 的实际宽度只用于 thumb 比例和位置，不能反向决定 track 是否挂载。
     const virtualScrollViewportWidth = resolveRenderedVirtualScrollTrackWidth(viewport);
     const metrics = resolveMarkdownTableVirtualScrollbarMetrics({
@@ -564,8 +662,10 @@ export const MarkdownTable = memo(function MarkdownTable({
       lastTableWidth = nextTableWidth;
       scheduleMeasure();
     };
-    const stopObservingRoot = observeResize(root, onRootResize);
-    const stopObservingTable = observeResize([frame, viewport, table], onTableResize);
+    const stopObservingRoot = observeResize(root, onRootResize, { flush: "none" });
+    const stopObservingTable = observeResize([frame, viewport, table], onTableResize, {
+      flush: "none",
+    });
     const stopObserving = () => {
       stopObservingRoot();
       stopObservingTable();
@@ -661,7 +761,9 @@ export const MarkdownTable = memo(function MarkdownTable({
       lastScrollTableWidth = nextTableWidth;
       debouncedUpdate();
     };
-    const stopObserving = observeResize([viewport, table], onScrollTargetResize);
+    const stopObserving = observeResize([viewport, table], onScrollTargetResize, {
+      flush: "none",
+    });
     window.addEventListener("resize", debouncedUpdate);
 
     return () => {
@@ -680,6 +782,68 @@ export const MarkdownTable = memo(function MarkdownTable({
   ]);
 
   useLayoutEffect(() => {
+    const rootElement = rootRef.current;
+    const viewport = scrollViewportRef.current;
+    const table = tableRef.current;
+    if (!rootElement || !viewport || !table) return;
+    const slot = resolveTableContinuitySlot(table);
+    continuitySlotRef.current = slot;
+    if (!slot) return;
+    const map = getResponseContinuityMap(slot.responseRoot);
+    const saved = map.get(slot.index);
+    if (saved) {
+      if (saved.expandedScrollEnabled !== expandedScrollEnabledRef.current) {
+        commitExpandedScrollEnabled(saved.expandedScrollEnabled);
+      }
+      if (saved.virtualScrollLeft > 0) {
+        virtualScrollLeftRef.current = saved.virtualScrollLeft;
+      }
+      measureViewportMaxWidth();
+      if (saved.virtualScrollLeft > 0) {
+        commitVirtualScrollLeft(saved.virtualScrollLeft);
+        syncVirtualScrollMetrics();
+      }
+      latestMeasureEdgeShadowStateRef.current();
+      if (
+        saved.restoreFocus &&
+        saved.focusLostAt !== undefined &&
+        performance.now() - saved.focusLostAt < 150
+      ) {
+        const focusTarget = saved.restoreFocus;
+        saved.restoreFocus = undefined;
+        saved.focusLostAt = undefined;
+        applyTableFocusTarget(focusTarget, rootElement, viewport, previewButtonRef.current);
+      }
+    } else {
+      persistContinuity();
+    }
+    return () => {
+      const currentMap = getResponseContinuityMap(slot.responseRoot);
+      const focusTarget =
+        typeof document !== "undefined"
+          ? describeTableFocusTarget(
+              document.activeElement,
+              rootElement,
+              viewport,
+              previewButtonRef.current,
+            )
+          : undefined;
+      currentMap.set(slot.index, {
+        virtualScrollLeft: virtualScrollLeftRef.current,
+        expandedScrollEnabled: expandedScrollEnabledRef.current,
+        restoreFocus: focusTarget,
+        focusLostAt: focusTarget ? performance.now() : undefined,
+      });
+    };
+  }, [
+    commitExpandedScrollEnabled,
+    commitVirtualScrollLeft,
+    measureViewportMaxWidth,
+    persistContinuity,
+    syncVirtualScrollMetrics,
+  ]);
+
+  useLayoutEffect(() => {
     const frame = frameRef.current;
     const table = tableRef.current;
     const wrapper = virtualScrollbarWrapperRef.current;
@@ -693,20 +857,23 @@ export const MarkdownTable = memo(function MarkdownTable({
     if (!verticalViewport) return;
 
     let rafId: number | null = null;
-    let observedDock: HTMLElement | null = null;
+    let cachedDockMetrics: MarkdownTableDockMetrics | null = null;
+    let readDockMetrics: (() => MarkdownTableDockMetrics) | undefined;
     const updateStickyOffset = () => {
       rafId = null;
       const frameRect = frame.getBoundingClientRect();
       const viewportRect = verticalViewport.getBoundingClientRect();
-      const dockHeight = readMarkdownTableDockHeight(root);
-      // 离底时“回到底部”按钮位于 composer dock 上方；只扣 dock 会让长表
-      // sticky 滚动条与按钮占用同一条水平带，导致按钮被宽滚动槽遮挡。
-      const backToBottomClearance = readMarkdownTableBackToBottomClearance(root);
+      const dockMetrics = cachedDockMetrics ??
+        readDockMetrics?.() ?? {
+          dockHeight: 0,
+          backToBottomClearance: 0,
+        };
       const offset = resolveMarkdownTableStickyScrollbarOffset({
         frameTop: frameRect.top,
         frameBottom: frameRect.bottom,
         scrollbarHeight: wrapper.getBoundingClientRect().height,
-        viewportBottom: viewportRect.bottom - dockHeight - backToBottomClearance,
+        viewportBottom:
+          viewportRect.bottom - dockMetrics.dockHeight - dockMetrics.backToBottomClearance,
       });
       wrapper.style.transform = offset === 0 ? "" : `translateY(${Math.round(offset)}px)`;
     };
@@ -718,48 +885,27 @@ export const MarkdownTable = memo(function MarkdownTable({
     const stopObserving =
       typeof ResizeObserver === "undefined"
         ? undefined
-        : observeResize([frame, verticalViewport], scheduleStickyOffset);
-    let stopObservingDock: (() => void) | undefined;
-    const syncDockObservation = () => {
-      const nextDock =
-        root?.querySelector<HTMLElement>(MARKDOWN_TABLE_V4_COMPOSER_DOCK_SELECTOR) ?? null;
-      // MutationObserver 也负责感知 dock 内回到底部按钮的挂载/卸载；即使 dock
-      // 节点本身未变化也必须安排一次几何更新。
-      if (nextDock === observedDock) {
-        scheduleStickyOffset();
-        return;
-      }
-      stopObservingDock?.();
-      observedDock = nextDock;
-      stopObservingDock =
-        observedDock && typeof ResizeObserver !== "undefined"
-          ? observeResize(observedDock, scheduleStickyOffset)
-          : undefined;
-      scheduleStickyOffset();
-    };
+        : observeResize([frame, verticalViewport], scheduleStickyOffset, { flush: "none" });
+    const dockSubscription = root
+      ? subscribeMarkdownTableDock(root, verticalViewport, (metrics) => {
+          cachedDockMetrics = metrics;
+          scheduleStickyOffset();
+        })
+      : undefined;
+    readDockMetrics = dockSubscription?.readMetrics;
+    cachedDockMetrics = readDockMetrics?.() ?? null;
 
     // V4 virtual row 使用 transform 定位，原生 sticky 会被 transformed ancestor
     // 限制在自然位置。改为跟随 timeline scroll 计算纵向补偿，且仍受当前表格上下边界约束。
     updateStickyOffset();
     verticalViewport.addEventListener("scroll", scheduleStickyOffset, { passive: true });
     window.addEventListener("resize", scheduleStickyOffset);
-    syncDockObservation();
-    // draft/空态切换会条件挂载或替换 V4 composer dock；只观察初始节点会让
-    // 新 dock 的输入增高不再触发吸底重算，因此同时跟踪根节点的子树变化并重新绑定。
-    const dockMutationObserver =
-      typeof MutationObserver === "undefined" || !root
-        ? null
-        : new MutationObserver(syncDockObservation);
-    if (dockMutationObserver && root) {
-      dockMutationObserver.observe(root, { childList: true, subtree: true });
-    }
 
     return () => {
       verticalViewport.removeEventListener("scroll", scheduleStickyOffset);
       window.removeEventListener("resize", scheduleStickyOffset);
       stopObserving?.();
-      stopObservingDock?.();
-      dockMutationObserver?.disconnect();
+      dockSubscription?.unsubscribe();
       if (rafId !== null) cancelAnimationFrame(rafId);
       wrapper.style.transform = "";
     };
@@ -913,6 +1059,7 @@ export const MarkdownTable = memo(function MarkdownTable({
   const handleToggleExpandedScroll = useCallback(() => {
     const nextExpandedScrollEnabled = !expandedScrollEnabledRef.current;
     commitExpandedScrollEnabled(nextExpandedScrollEnabled);
+    persistContinuity();
 
     if (!nextExpandedScrollEnabled) {
       maxViewportLeftOffsetRef.current = 0;
@@ -929,7 +1076,12 @@ export const MarkdownTable = memo(function MarkdownTable({
       measureViewportMaxWidth();
       latestMeasureEdgeShadowStateRef.current();
     });
-  }, [commitExpandedScrollEnabled, commitViewportLeftOffset, measureViewportMaxWidth]);
+  }, [
+    commitExpandedScrollEnabled,
+    commitViewportLeftOffset,
+    measureViewportMaxWidth,
+    persistContinuity,
+  ]);
 
   const copyLabel = labels.copyMarkdown;
   const downloadLabel = labels.downloadCsv;

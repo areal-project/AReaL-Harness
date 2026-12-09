@@ -184,6 +184,7 @@
     "test:conversation-reading": "node --test scripts/reading-layout.test.mjs scripts/reading-stream-p0.test.mjs && node scripts/conversation-reading-ui-smoke.mjs && node scripts/send-continuity-ui-smoke.mjs",
     "test:conversation-reading:cold": "AREAL_SMOKE_COLD=1 pnpm run test:conversation-reading",
     "test:reading-ownership-cache": "node --test scripts/reading-ownership-cache-p1.test.mjs",
+    "test:rich-render": "node --test scripts/reading-rich-render-p3.test.mjs",
     "test:tool-detail-ui": "node scripts/tool-detail-ui-smoke.mjs",
     "test:snapshots": "AREAL_SNAPSHOTS_REGRESSION=1 node scripts/composer-smoke.mjs",
     "test:snapshots-native": "vp run workbench-build && node --test scripts/snapshots-native.test.mjs",

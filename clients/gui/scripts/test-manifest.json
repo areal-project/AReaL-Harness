@@ -511,6 +511,14 @@
     "notes": "Browser falsifying suite for unified scroll ownership, view-scoped olderRead cancellation, bounded width-aware turn height bridge, fractional DPR and smooth-navigation handoff."
   },
   {
+    "script": "test:rich-render",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["conversation", "design"],
+    "requires": ["browser", "gui-build"],
+    "notes": "Production Messages, MarkdownSurface, MarkdownTable, CollapsibleText and TurnProgress in headless Chromium: covers failure-only Markdown recovery, 8→9 progress entry chunking, rich-turn streaming-to-static continuity, cold lazy MessageResponse settlement, scoped table-dock observation, and streaming wide-table profiling."
+  },
+  {
     "script": "test:content-reading",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],

@@ -2,7 +2,7 @@ import type { MediaOwner } from "../PlatformReadContext.js";
 import { projectConversationContent } from "../conversationContent.js";
 import { ConversationContentView } from "../ConversationContentView.js";
 import { errorText } from "../errors/errorCopy.js";
-import { CollapsibleText } from "../CollapsibleText.js";
+import { CollapsibleText, revealCollapsedInChat } from "../CollapsibleText.js";
 import {
   memo,
   useCallback,
@@ -121,8 +121,13 @@ const AgentMessageView = memo(function AgentMessageView({
       data-message-phase={entry.phase ?? "legacy"}
       data-side-item-id={entry.id}
     >
-      {collapsible && !streaming ? (
-        <CollapsibleText key={`${owner}:${entry.id}`} onExpandedChange={onReadHere}>
+      {collapsible ? (
+        <CollapsibleText
+          key={`${owner}:${entry.id}`}
+          active={!streaming}
+          onExpandedChange={onReadHere}
+          onRequestReveal={revealCollapsedInChat}
+        >
           {content}
         </CollapsibleText>
       ) : (
