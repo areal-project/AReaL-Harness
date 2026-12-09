@@ -2248,6 +2248,363 @@ describe("Host renderer read authority", () => {
       disposeHostReadServices(services);
     }
   });
+
+  it("rotates viewGeneration and retains pinned u0 on metadata-only active-turn snapshot rotation with equal wire nextCursor", async () => {
+    const turnId = "active-turn";
+    const turnHead = { id: turnId, status: "inProgress" };
+    const mkEntry = (id: string, text: string) => ({
+      ...entry,
+      sourceTurnId: turnId,
+      sourceItemId: id,
+      sourceTurnStatus: "inProgress",
+      turn: turnHead,
+      item: { id, type: "agentMessage", text },
+    });
+    const initialObs = {
+      thread: {
+        id: "thread",
+        turns: [{ ...turnHead, items: [{ id: "tail-1", type: "agentMessage", text: "live" }] }],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "page:0", complete: false },
+    };
+    let currentSnap = "snap-1";
+    const wire = transport(initialObs, (params) => {
+      if (params.cursor === "page:0") {
+        return {
+          snapshotId: currentSnap,
+          complete: false,
+          nextCursor: "page:1",
+          data: [mkEntry("mid-1", "middle")],
+        };
+      }
+      return {
+        snapshotId: currentSnap,
+        complete: true,
+        nextCursor: null,
+        data: [mkEntry("u0", "top")],
+      };
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    try {
+      await until(services);
+      const reads = services.reads!;
+      await reads.selectSession({ projectId: "alias", threadId: "thread" });
+      await reads.loadOlder();
+      await reads.loadOlder();
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const gen1 = (await getThread()).displayHistory.viewGeneration;
+      await reads.acquire("viewport", gen1);
+      await reads.retain("viewport", 1, { turnId, itemId: "u0" }, gen1);
+
+      currentSnap = "snap-2";
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 1,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-2", nextCursor: "page:0", complete: false },
+          },
+          turns: [],
+        },
+      });
+      const replaced = await getThread();
+      expect(replaced.displayHistory.viewGeneration).not.toBe(gen1);
+      expect(replaced.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "u0",
+        "mid-1",
+        "tail-1",
+      ]);
+      expect(
+        await reads.ensureAnchor(
+          "viewport",
+          2,
+          { turnId, itemId: "u0" },
+          replaced.displayHistory.viewGeneration,
+        ),
+      ).toBe("ready");
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
+
+  it("rotates viewGeneration on metadata-only active-turn snapshot rotation even when wire nextCursor and deferred cursor reissue", async () => {
+    const turnId = "active-deferred-turn";
+    const turnHead = { id: turnId, status: "inProgress" };
+    const mkEntry = (id: string, text: string) => ({
+      ...entry,
+      sourceTurnId: turnId,
+      sourceItemId: id,
+      sourceTurnStatus: "inProgress",
+      turn: turnHead,
+      item: { id, type: "agentMessage", text },
+    });
+    const deferredItem = (cursor: string, version = "v1") => ({
+      id: "deferred-1",
+      type: "historyDeferred",
+      originalType: "dynamicToolCall",
+      cursor,
+      version,
+      totalBytes: 128,
+      preview: { id: "deferred-1", type: "dynamicToolCall", tool: "fs_read", status: "completed" },
+    });
+    const initialObs = {
+      thread: {
+        id: "thread",
+        turns: [
+          {
+            ...turnHead,
+            items: [
+              deferredItem("snap-1:item:deferred-1"),
+              { id: "tail-1", type: "agentMessage", text: "live" },
+            ],
+          },
+        ],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "snap-1:p1", complete: false },
+    };
+    const wire = transport(initialObs, (params) => {
+      const [snap] = String(params.cursor).split(":");
+      return {
+        snapshotId: snap,
+        complete: true,
+        nextCursor: null,
+        data: [mkEntry("u0", "top")],
+      };
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    try {
+      await until(services);
+      const reads = services.reads!;
+      await reads.selectSession({ projectId: "alias", threadId: "thread" });
+      await reads.loadOlder();
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const gen1 = (await getThread()).displayHistory.viewGeneration;
+      await reads.acquire("viewport", gen1);
+      await reads.retain("viewport", 1, { turnId, itemId: "u0" }, gen1);
+
+      // 快照换代同时重签了 wire nextCursor 与 historyDeferred.cursor，但语义内容/版本/状态不变：仍必须轮换代际并保留锚定的 u0。
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 1,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-2", nextCursor: "snap-2:p1", complete: false },
+          },
+          turns: [
+            {
+              id: turnId,
+              head: turnHead,
+              order: ["deferred-1", "tail-1"],
+              items: [{ id: "deferred-1", value: deferredItem("snap-2:item:deferred-1", "v1") }],
+            },
+          ],
+        },
+      });
+      const replaced = await getThread();
+      expect(replaced.displayHistory.viewGeneration).not.toBe(gen1);
+      expect(replaced.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "u0",
+        "deferred-1",
+        "tail-1",
+      ]);
+
+      // 若延迟项实质 version 发生变化，则属于真实内容进展，应保留当前代际。
+      const gen2 = replaced.displayHistory.viewGeneration;
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 2,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-3", nextCursor: "snap-3:p1", complete: false },
+          },
+          turns: [
+            {
+              id: turnId,
+              head: turnHead,
+              order: ["deferred-1", "tail-1"],
+              items: [{ id: "deferred-1", value: deferredItem("snap-3:item:deferred-1", "v2") }],
+            },
+          ],
+        },
+      });
+      const progressed = await getThread();
+      expect(progressed.displayHistory.viewGeneration).toBe(gen2);
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
+
+  it("preserves viewGeneration when an active turn receives an in-place body delta alongside a changed snapshotId", async () => {
+    const turnId = "active-delta-turn";
+    const turnHead = { id: turnId, status: "inProgress" };
+    const mkEntry = (id: string, text: string) => ({
+      ...entry,
+      sourceTurnId: turnId,
+      sourceItemId: id,
+      sourceTurnStatus: "inProgress",
+      turn: turnHead,
+      item: { id, type: "agentMessage", text },
+    });
+    const initialObs = {
+      thread: {
+        id: "thread",
+        turns: [{ ...turnHead, items: [{ id: "tail-1", type: "agentMessage", text: "live" }] }],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "snap-1:p1", complete: false },
+    };
+    const wire = transport(initialObs, (params) => {
+      const [snap] = String(params.cursor).split(":");
+      return {
+        snapshotId: snap,
+        complete: true,
+        nextCursor: null,
+        data: [mkEntry("u0", "top")],
+      };
+    });
+    const services = createHostReadServices(undefined, options(wire.factory));
+    try {
+      await until(services);
+      const reads = services.reads!;
+      await reads.selectSession({ projectId: "alias", threadId: "thread" });
+      await reads.loadOlder();
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const gen1 = (await getThread()).displayHistory.viewGeneration;
+      const historyCallsBefore = wire.requests.filter((r) => r.method === "session.history").length;
+
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 1,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-2", nextCursor: "snap-2:p1", complete: false },
+          },
+          turns: [
+            {
+              id: turnId,
+              head: turnHead,
+              order: ["tail-1"],
+              items: [
+                {
+                  id: "tail-1",
+                  value: { id: "tail-1", type: "agentMessage", text: "live + delta" },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const updated = await getThread();
+      expect(updated.displayHistory.viewGeneration).toBe(gen1);
+      expect(updated.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "u0",
+        "tail-1",
+      ]);
+      expect(updated.turns[0].items[1].text).toBe("live + delta");
+      expect(wire.requests.filter((r) => r.method === "session.history").length).toBe(
+        historyCallsBefore,
+      );
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
+
+  it("rotates viewGeneration on real subscription rebind independently of same-subscription metadata classification", async () => {
+    const turnId = "rebind-turn";
+    const turnHead = { id: turnId, status: "inProgress" };
+    let openCount = 0;
+    let currentObs = {
+      thread: {
+        id: "thread",
+        turns: [{ ...turnHead, items: [{ id: "tail-1", type: "agentMessage", text: "live" }] }],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "snap-1:p1", complete: false },
+    };
+    const wire = transport(currentObs);
+    const services = createHostReadServices(
+      undefined,
+      options(async (lifecycle) => {
+        const base = await wire.factory(lifecycle);
+        return {
+          ...base,
+          transport: {
+            ...base.transport,
+            async request(method, params, context) {
+              if (method === "session.open") {
+                openCount += 1;
+                return {
+                  ...identity,
+                  ...context,
+                  subscriptionId: `sub-${openCount}`,
+                  threadId: params.threadId,
+                  snapshot: structuredClone(currentObs),
+                };
+              }
+              return base.transport.request(method, params, context);
+            },
+          },
+        };
+      }),
+    );
+    try {
+      await until(services);
+      const reads = services.reads!;
+      await reads.selectSession({ projectId: "alias", threadId: "thread" });
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const gen1 = (await getThread()).displayHistory.viewGeneration;
+      expect(openCount).toBe(1);
+
+      // 真实重订（新 subscriptionId）即使在相同 snapshotId 下，也必须轮换 viewGeneration。
+      wire.send({
+        ...identity,
+        subscriptionId: "sub-1",
+        sequence: 1,
+        event: "session.invalidated",
+        reason: "resubscribe",
+      });
+      await vi.waitFor(async () => {
+        expect(openCount).toBe(2);
+        expect((await getThread()).displayHistory.viewGeneration).not.toBe(gen1);
+      });
+
+      // 真实重订伴随正文增量与新 snapshotId 时，因订阅所有权已更换，同样必须轮换 viewGeneration。
+      const gen2 = (await getThread()).displayHistory.viewGeneration;
+      currentObs = {
+        thread: {
+          id: "thread",
+          turns: [
+            {
+              ...turnHead,
+              items: [{ id: "tail-1", type: "agentMessage", text: "live + rebind delta" }],
+            },
+          ],
+        },
+        history: { snapshotId: "snap-2", nextCursor: "snap-2:p1", complete: false },
+      };
+      wire.send({
+        ...identity,
+        subscriptionId: "sub-2",
+        sequence: 1,
+        event: "session.invalidated",
+        reason: "resubscribe",
+      });
+      await vi.waitFor(async () => {
+        expect(openCount).toBe(3);
+        const thread = await getThread();
+        expect(thread.displayHistory.viewGeneration).not.toBe(gen2);
+        expect(thread.turns[0].items[0].text).toBe("live + rebind delta");
+      });
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
   it("takes only shell state from the desktop; projects, settings, tasks and side chats come from Host", async () => {
     const page = new EventTarget();
     vi.stubGlobal("window", page);
