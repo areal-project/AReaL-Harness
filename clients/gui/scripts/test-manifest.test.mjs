@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -238,4 +239,557 @@ test("runner reports preserve failed attempts and separate Core from portable ev
   assert.equal(coreReport.status, "passed");
   assert.deepEqual(coreReport.scripts, ["test:core"]);
   assert.equal(coreReport.coreSha256.length, 64);
+});
+
+async function createPortableRunnerFixture(t, { packageScripts, manifestEntries, pnpmBody }) {
+  const root = await mkdtemp(join(tmpdir(), "areal-portable-runner-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const gui = join(root, "clients/gui");
+  const scripts = join(gui, "scripts");
+  const bin = join(root, "bin");
+  await mkdir(scripts, { recursive: true });
+  await mkdir(bin, { recursive: true });
+  for (const name of ["run-portable-tests.mjs", "test-manifest.mjs", "agent-capabilities.mjs"]) {
+    await copyFile(new URL(name, import.meta.url), join(scripts, name));
+  }
+  await writeFile(join(gui, "package.json"), JSON.stringify({ scripts: packageScripts }, null, 2));
+  await writeFile(join(scripts, "test-manifest.json"), JSON.stringify(manifestEntries, null, 2));
+  await writeFile(join(bin, "pnpm"), `#!${process.execPath}\n${pnpmBody}\n`, { mode: 0o755 });
+  const core = join(bin, "core");
+  await writeFile(core, `#!${process.execPath}\nconsole.log("{}");\n`, { mode: 0o755 });
+  for (const args of [
+    ["init", "-q"],
+    [
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "user.name=fixture",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "fixture",
+    ],
+  ]) {
+    assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
+  }
+  const runnerPath = join(scripts, "run-portable-tests.mjs");
+  const makeEnv = (extraEnv = {}) => {
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      ...extraEnv,
+    };
+    if (!("AREAL_PORTABLE_CONCURRENCY" in extraEnv)) {
+      delete env.AREAL_PORTABLE_CONCURRENCY;
+    }
+    if (!("AREAL_PORTABLE_TEST_REPORT" in extraEnv)) {
+      delete env.AREAL_PORTABLE_TEST_REPORT;
+    }
+    if (!("AREAL_CORE_BIN" in extraEnv)) {
+      delete env.AREAL_CORE_BIN;
+    }
+    if (!("NODE_TEST_CONCURRENCY" in extraEnv)) {
+      delete env.NODE_TEST_CONCURRENCY;
+    }
+    return env;
+  };
+  return {
+    root,
+    gui,
+    core,
+    runSync: (args = [], extraEnv = {}) =>
+      spawnSync(process.execPath, [runnerPath, ...args], {
+        cwd: gui,
+        env: makeEnv(extraEnv),
+        encoding: "utf8",
+      }),
+    runAsync: (args = [], extraEnv = {}) =>
+      spawn(process.execPath, [runnerPath, ...args], {
+        cwd: gui,
+        env: makeEnv(extraEnv),
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+  };
+}
+
+function makeContractEntry(script, requires = []) {
+  return {
+    script,
+    layer: "contract",
+    platforms: ["darwin", "linux"],
+    areas: ["testing"],
+    requires,
+  };
+}
+
+test("two-phase runner enforces Phase 1 serial barrier before Phase 2 parallel pool and isolates child temp dirs", async (t) => {
+  const packageScripts = {
+    "test:worktree": "node scripts/worktree.mjs",
+    "test:ci-budget-counterexample": "node scripts/budget.mjs",
+    "test:dynamic-build": "vp run custom-build && node scripts/dynamic.mjs",
+    "test:vite-build": "vite build && node scripts/vite.mjs",
+    "test:read-a": "node --test scripts/read-a.test.mjs",
+    "test:read-b": "node --test scripts/read-b.test.mjs",
+    "test:read-c": "node --test scripts/read-c.test.mjs",
+    "test:read-d": "node --test scripts/read-d.test.mjs",
+  };
+  const manifestEntries = Object.keys(packageScripts).map((script) => makeContractEntry(script));
+  const fixtureEnv = await createPortableRunnerFixture(t, {
+    packageScripts,
+    manifestEntries,
+    pnpmBody: `
+import { appendFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const script = process.argv[3];
+const traceLog = process.env.TRACE_LOG;
+const barrierDir = process.env.PHASE2_BARRIER_DIR;
+const isPhase2 = script.startsWith("test:read-");
+const record = (event) => {
+  appendFileSync(
+    traceLog,
+    JSON.stringify({
+      event,
+      script,
+      ts: Date.now(),
+      tmpdir: process.env.TMPDIR,
+      arealTestTmpdir: process.env.AREAL_TEST_TMPDIR,
+      arealScratchDir: process.env.AREAL_TEST_SCRATCH_DIR,
+      arealHome: process.env.AREAL_HOME,
+      nodeTestConcurrency: process.env.NODE_TEST_CONCURRENCY ?? null,
+    }) + "\\n",
+  );
+};
+record("start");
+writeFileSync(join(process.env.TMPDIR, "marker.txt"), script);
+writeFileSync(join(process.env.AREAL_TEST_SCRATCH_DIR, "scratch.txt"), script);
+process.stdout.write("BEGIN " + script + "\\n");
+if (isPhase2) {
+  writeFileSync(join(barrierDir, script), "ready");
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && readdirSync(barrierDir).length < 2) {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+} else {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+}
+process.stdout.write("END " + script + "\\n");
+record("end");
+`,
+  });
+
+  const traceLog = join(fixtureEnv.root, "trace.jsonl");
+  const barrierDir = join(fixtureEnv.root, "phase2-barrier");
+  await mkdir(barrierDir, { recursive: true });
+  const reportPath = join(fixtureEnv.root, "reports/barrier/report.json");
+  const run = fixtureEnv.runSync(["--concurrency=4"], {
+    TRACE_LOG: traceLog,
+    PHASE2_BARRIER_DIR: barrierDir,
+    AREAL_PORTABLE_TEST_REPORT: reportPath,
+  });
+  assert.equal(run.status, 0, run.stderr);
+
+  const report = JSON.parse(await readFile(reportPath, "utf8"));
+  assert.equal(report.status, "passed");
+  assert.equal(report.passed, true);
+  assert.equal(report.concurrency, 4);
+  assert.deepEqual(report.phases.phase1, [
+    "test:worktree",
+    "test:ci-budget-counterexample",
+    "test:dynamic-build",
+    "test:vite-build",
+  ]);
+  assert.deepEqual(report.phases.phase2, [
+    "test:read-a",
+    "test:read-b",
+    "test:read-c",
+    "test:read-d",
+  ]);
+
+  const events = (await readFile(traceLog, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(events.length, 16);
+
+  const phase1Set = new Set(report.phases.phase1);
+  let activePhase1 = 0;
+  let activePhase2 = 0;
+  let peakPhase1 = 0;
+  let peakPhase2 = 0;
+  let lastPhase1EndIndex = -1;
+  let firstPhase2StartIndex = Number.POSITIVE_INFINITY;
+  const starts = [];
+
+  for (let index = 0; index < events.length; index += 1) {
+    const entry = events[index];
+    const inPhase1 = phase1Set.has(entry.script);
+    if (entry.event === "start") {
+      starts.push(entry);
+      if (inPhase1) {
+        activePhase1 += 1;
+        peakPhase1 = Math.max(peakPhase1, activePhase1);
+      } else {
+        firstPhase2StartIndex = Math.min(firstPhase2StartIndex, index);
+        activePhase2 += 1;
+        peakPhase2 = Math.max(peakPhase2, activePhase2);
+      }
+    } else if (entry.event === "end") {
+      if (inPhase1) {
+        activePhase1 -= 1;
+        lastPhase1EndIndex = Math.max(lastPhase1EndIndex, index);
+      } else {
+        activePhase2 -= 1;
+      }
+    }
+  }
+
+  assert.equal(peakPhase1, 1, "Phase 1 must execute strictly serially");
+  assert.ok(
+    lastPhase1EndIndex < firstPhase2StartIndex,
+    `Expected all Phase 1 scripts to end (index ${lastPhase1EndIndex}) before any Phase 2 script starts (index ${firstPhase2StartIndex})`,
+  );
+  assert.ok(peakPhase2 >= 2, `Expected Phase 2 to execute in parallel, saw peak ${peakPhase2}`);
+
+  assert.equal(new Set(starts.map((entry) => entry.tmpdir)).size, 8);
+  assert.equal(new Set(starts.map((entry) => entry.arealScratchDir)).size, 8);
+  assert.equal(new Set(starts.map((entry) => entry.arealHome)).size, 8);
+  for (const entry of starts) {
+    assert.equal(entry.tmpdir, entry.arealTestTmpdir);
+    assert.equal(existsSync(entry.tmpdir), false, `Expected temp dir cleaned up: ${entry.tmpdir}`);
+    assert.equal(
+      existsSync(dirname(entry.tmpdir)),
+      false,
+      `Expected worker temp root cleaned up: ${dirname(entry.tmpdir)}`,
+    );
+    if (phase1Set.has(entry.script)) {
+      assert.equal(entry.nodeTestConcurrency, null);
+    } else {
+      assert.equal(entry.nodeTestConcurrency, "1");
+    }
+  }
+
+  assert.equal(report.cleanup.status, "passed");
+  assert.deepEqual(report.cleanup.errors, []);
+  assert.equal(report.cleanup.removedDirs.length, 8);
+
+  const lines = run.stdout.split("\n").filter((line) => /^(?:BEGIN|END) test:/.test(line));
+  assert.equal(lines.length, 16);
+  for (let index = 0; index < lines.length; index += 2) {
+    const scriptName = lines[index].slice("BEGIN ".length);
+    assert.equal(
+      lines[index + 1],
+      `END ${scriptName}`,
+      "Buffered child stdout must not interleave",
+    );
+  }
+});
+
+test("two-phase runner produces exact-once deterministic results at concurrency 1 and 4 and honors defaults", async (t) => {
+  const packageScripts = {
+    "test:worktree": "node scripts/worktree.mjs",
+    "test:read-1": "node --test scripts/read-1.test.mjs",
+    "test:read-2": "node --test scripts/read-2.test.mjs",
+    "test:read-3": "node --test scripts/read-3.test.mjs",
+    "test:read-4": "node --test scripts/read-4.test.mjs",
+    "test:core-one": "node scripts/core-one.mjs",
+  };
+  const manifestEntries = [
+    makeContractEntry("test:worktree"),
+    makeContractEntry("test:read-1"),
+    makeContractEntry("test:read-2"),
+    makeContractEntry("test:read-3"),
+    makeContractEntry("test:read-4"),
+    makeContractEntry("test:core-one", ["core-binary"]),
+  ];
+  const fixtureEnv = await createPortableRunnerFixture(t, {
+    packageScripts,
+    manifestEntries,
+    pnpmBody: `
+const script = process.argv[3];
+const delays = {
+  "test:worktree": 20,
+  "test:read-1": 180,
+  "test:read-2": 110,
+  "test:read-3": 50,
+  "test:read-4": 10,
+  "test:core-one": 10,
+};
+await new Promise((resolve) => setTimeout(resolve, delays[script] ?? 10));
+`,
+  });
+
+  const report1Path = join(fixtureEnv.root, "reports/c1/report.json");
+  const run1 = fixtureEnv.runSync(["--concurrency=1"], {
+    AREAL_PORTABLE_TEST_REPORT: report1Path,
+  });
+  assert.equal(run1.status, 0, run1.stderr);
+  const report1 = JSON.parse(await readFile(report1Path, "utf8"));
+
+  const report4Path = join(fixtureEnv.root, "reports/c4/report.json");
+  const run4 = fixtureEnv.runSync(["--concurrency=4"], {
+    AREAL_PORTABLE_TEST_REPORT: report4Path,
+  });
+  assert.equal(run4.status, 0, run4.stderr);
+  const report4 = JSON.parse(await readFile(report4Path, "utf8"));
+
+  const expectedOrder = [
+    "test:worktree",
+    "test:read-1",
+    "test:read-2",
+    "test:read-3",
+    "test:read-4",
+  ];
+  assert.equal(report1.concurrency, 1);
+  assert.equal(report4.concurrency, 4);
+  assert.deepEqual(
+    report1.results.map((entry) => entry.script),
+    expectedOrder,
+  );
+  assert.deepEqual(
+    report4.results.map((entry) => entry.script),
+    expectedOrder,
+  );
+  assert.deepEqual(report1.reached, expectedOrder);
+  assert.deepEqual(report4.reached, expectedOrder);
+  assert.deepEqual(report1.unreached, []);
+  assert.deepEqual(report4.unreached, []);
+  assert.equal(report1.firstFailure, null);
+  assert.equal(report4.firstFailure, null);
+
+  const envReportPath = join(fixtureEnv.root, "reports/env/report.json");
+  const envRun = fixtureEnv.runSync([], {
+    AREAL_PORTABLE_CONCURRENCY: "1",
+    AREAL_PORTABLE_TEST_REPORT: envReportPath,
+  });
+  assert.equal(envRun.status, 0, envRun.stderr);
+  assert.equal(JSON.parse(await readFile(envReportPath, "utf8")).concurrency, 1);
+
+  const coreReportPath = join(fixtureEnv.root, "reports/core/report.json");
+  const coreRun = fixtureEnv.runSync(["--core-contracts"], {
+    AREAL_CORE_BIN: fixtureEnv.core,
+    AREAL_PORTABLE_CONCURRENCY: "4",
+    AREAL_PORTABLE_TEST_REPORT: coreReportPath,
+  });
+  assert.equal(coreRun.status, 0, coreRun.stderr);
+  const coreReport = JSON.parse(await readFile(coreReportPath, "utf8"));
+  assert.equal(coreReport.concurrency, 1);
+  assert.deepEqual(coreReport.phases.phase1, ["test:core-one"]);
+  assert.deepEqual(coreReport.phases.phase2, []);
+
+  assert.notEqual(fixtureEnv.runSync(["--concurrency=0"]).status, 0);
+  assert.notEqual(fixtureEnv.runSync(["--concurrency=abc"]).status, 0);
+});
+
+test("two-phase runner records firstFailure, reached, unreached, and cleanup on failed and blocked runs", async (t) => {
+  const packageScripts = {
+    "test:worktree": "node scripts/worktree.mjs",
+    "test:read-pass": "node --test scripts/pass.test.mjs",
+    "test:read-fail": "node --test scripts/fail.test.mjs",
+    "test:read-after": "node --test scripts/after.test.mjs",
+  };
+  const failFixture = await createPortableRunnerFixture(t, {
+    packageScripts,
+    manifestEntries: Object.keys(packageScripts).map((script) => makeContractEntry(script)),
+    pnpmBody: `
+const script = process.argv[3];
+if (script === "test:read-fail") process.exit(17);
+`,
+  });
+
+  const failReportPath = join(failFixture.root, "reports/fail/report.json");
+  const failRun = failFixture.runSync(["--concurrency=2"], {
+    AREAL_PORTABLE_TEST_REPORT: failReportPath,
+  });
+  assert.notEqual(failRun.status, 0);
+  const failReport = JSON.parse(await readFile(failReportPath, "utf8"));
+  assert.equal(failReport.status, "failed");
+  assert.equal(failReport.passed, false);
+  assert.equal(failReport.firstFailure.script, "test:read-fail");
+  assert.equal(failReport.firstFailure.phase, "phase2-parallel");
+  assert.equal(failReport.firstFailure.status, "failed");
+  assert.equal(failReport.firstFailure.exitCode, 17);
+  assert.deepEqual(failReport.reached, [
+    "test:worktree",
+    "test:read-pass",
+    "test:read-fail",
+    "test:read-after",
+  ]);
+  assert.deepEqual(failReport.unreached, []);
+  assert.equal(failReport.cleanup.status, "passed");
+  assert.deepEqual(failReport.cleanup.errors, []);
+  assert.equal(failReport.cleanup.removedDirs.length, 4);
+  for (const dir of failReport.cleanup.removedDirs) {
+    assert.equal(existsSync(dir), false);
+  }
+
+  const blockedFixture = await createPortableRunnerFixture(t, {
+    packageScripts: {
+      "test:read-pass": "node --test scripts/pass.test.mjs",
+      "test:read-blocked": "node --test scripts/blocked.test.mjs",
+    },
+    manifestEntries: [
+      makeContractEntry("test:read-pass"),
+      makeContractEntry("test:read-blocked", ["missing-capability"]),
+    ],
+    pnpmBody: `process.exit(0);`,
+  });
+  const blockedReportPath = join(blockedFixture.root, "reports/blocked/report.json");
+  const blockedRun = blockedFixture.runSync(["--concurrency=2"], {
+    AREAL_PORTABLE_TEST_REPORT: blockedReportPath,
+  });
+  assert.notEqual(blockedRun.status, 0);
+  const blockedReport = JSON.parse(await readFile(blockedReportPath, "utf8"));
+  assert.equal(blockedReport.status, "blocked");
+  assert.equal(blockedReport.passed, false);
+  assert.equal(blockedReport.firstFailure.script, "test:read-blocked");
+  assert.equal(blockedReport.firstFailure.status, "blocked");
+  assert.deepEqual(blockedReport.firstFailure.missingRequirements, ["missing-capability"]);
+  assert.deepEqual(blockedReport.reached, ["test:read-pass"]);
+  assert.deepEqual(blockedReport.unreached, ["test:read-blocked"]);
+  assert.equal(blockedReport.cleanup.status, "passed");
+  assert.equal(blockedReport.cleanup.removedDirs.length, 1);
+});
+
+test("SIGTERM cancels queued work, terminates active child process groups, and cleans up temp dirs", async (t) => {
+  const packageScripts = {
+    "test:worktree": "node scripts/long.mjs",
+    "test:read-queued-1": "node --test scripts/q1.test.mjs",
+    "test:read-queued-2": "node --test scripts/q2.test.mjs",
+  };
+  const fixtureEnv = await createPortableRunnerFixture(t, {
+    packageScripts,
+    manifestEntries: Object.keys(packageScripts).map((script) => makeContractEntry(script)),
+    pnpmBody: `
+import { spawn } from "node:child_process";
+import { renameSync, writeFileSync } from "node:fs";
+
+const script = process.argv[3];
+if (script === "test:worktree") {
+  const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 10000);"], {
+    stdio: "ignore",
+  });
+  const tmpReady = process.env.READY_FILE + ".tmp";
+  writeFileSync(
+    tmpReady,
+    JSON.stringify({
+      childPid: process.pid,
+      grandchildPid: grandchild.pid,
+      tmpdir: process.env.TMPDIR,
+    }),
+  );
+  renameSync(tmpReady, process.env.READY_FILE);
+  await new Promise(() => {});
+}
+`,
+  });
+
+  const readyFile = join(fixtureEnv.root, "ready.json");
+  const reportPath = join(fixtureEnv.root, "reports/cancel/report.json");
+  const runner = fixtureEnv.runAsync(["--concurrency=2"], {
+    READY_FILE: readyFile,
+    AREAL_PORTABLE_TEST_REPORT: reportPath,
+  });
+
+  let ready = null;
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (existsSync(readyFile)) {
+      const text = await readFile(readyFile, "utf8");
+      if (text.trim()) {
+        ready = JSON.parse(text);
+        break;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.ok(ready, "Expected active child to signal readiness before SIGTERM");
+  t.after(() => {
+    for (const pid of [ready.grandchildPid, ready.childPid]) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+  });
+
+  const exitPromise = new Promise((resolve) => {
+    runner.once("close", (code, signal) => resolve({ code, signal }));
+  });
+
+  runner.kill("SIGTERM");
+  const exit = await exitPromise;
+  assert.ok(exit.code !== 0, `Expected non-zero exit after SIGTERM, got ${JSON.stringify(exit)}`);
+
+  const isAlive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error?.code !== "ESRCH";
+    }
+  };
+  const waitGone = async (pid) => {
+    const reapDeadline = Date.now() + 2000;
+    while (Date.now() < reapDeadline && isAlive(pid)) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return isAlive(pid);
+  };
+  assert.equal(await waitGone(ready.childPid), false, "Active child process must be terminated");
+  assert.equal(
+    await waitGone(ready.grandchildPid),
+    false,
+    "Grandchild in process group must be terminated",
+  );
+  assert.equal(existsSync(ready.tmpdir), false, "Worker TMPDIR must be cleaned up after SIGTERM");
+  assert.equal(
+    existsSync(dirname(ready.tmpdir)),
+    false,
+    "Worker temp root must be cleaned up after SIGTERM",
+  );
+
+  const report = JSON.parse(await readFile(reportPath, "utf8"));
+  assert.equal(report.status, "canceled");
+  assert.equal(report.passed, false);
+  assert.equal(report.canceledBy, "SIGTERM");
+  assert.ok(report.firstFailure);
+  assert.ok(report.unreached.includes("test:read-queued-1"));
+  assert.ok(report.unreached.includes("test:read-queued-2"));
+  assert.equal(report.cleanup.status, "passed");
+  assert.deepEqual(report.cleanup.errors, []);
+  assert.ok(report.cleanup.removedDirs.length >= 1);
+  assert.deepEqual(await readdir(dirname(reportPath)), ["report.json"]);
+});
+
+test("serialized report writes leave valid JSON and zero .tmp leftovers under parallel completion bursts", async (t) => {
+  const packageScripts = Object.fromEntries(
+    Array.from({ length: 10 }, (_, index) => [
+      `test:burst-${index}`,
+      `node --test scripts/burst-${index}.test.mjs`,
+    ]),
+  );
+  const fixtureEnv = await createPortableRunnerFixture(t, {
+    packageScripts,
+    manifestEntries: Object.keys(packageScripts).map((script) => makeContractEntry(script)),
+    pnpmBody: `
+const script = process.argv[3];
+const index = Number(script.split("-").at(-1));
+await new Promise((resolve) => setTimeout(resolve, (index % 4) * 5));
+`,
+  });
+
+  const reportPath = join(fixtureEnv.root, "reports/burst/report.json");
+  const run = fixtureEnv.runSync(["--concurrency=4"], {
+    AREAL_PORTABLE_TEST_REPORT: reportPath,
+  });
+  assert.equal(run.status, 0, run.stderr);
+
+  const report = JSON.parse(await readFile(reportPath, "utf8"));
+  assert.equal(report.status, "passed");
+  assert.equal(report.passed, true);
+  assert.deepEqual(
+    report.results.map((entry) => entry.script),
+    Object.keys(packageScripts),
+  );
+  assert.deepEqual(await readdir(dirname(reportPath)), ["report.json"]);
 });
