@@ -92,6 +92,7 @@ export function turnPresentation(
     (turn.status !== "inProgress" && !pendingInput && responseMessage === tail
       ? responseMessage?.id
       : undefined);
+  // 过渡：到 0.2.0 删；向 progressGroups 透传旧快照推断回复标识。
   const groups = progressGroups(segments, turn.id, legacyReply?.id, terminalReplyId);
   const firstProgress = groups.findIndex(
     (group) => group.progress && hasVisibleProgressEntries(group.entries),
