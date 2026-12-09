@@ -5,16 +5,55 @@ import { conversationUserState } from "./userStates.js";
 import { imageAnnotationTitle } from "../imageAnnotations.js";
 import type { Data } from "../services.js";
 
-/** 将首条用户消息里粘贴/引用的 Markdown 链接 `[名称](<路径>)` 或 `[名称](url)`（含 120 字符截断尾部）还原为可读名称。 */
-export function readableThreadTitle(raw: string): string {
-  return raw
+const DEFAULT_THREAD_TITLE_MAX_CHARS = 80;
+
+function truncateByGrapheme(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  const segments =
+    typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+      ? Array.from(
+          new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text),
+          (segment) => segment.segment,
+        )
+      : Array.from(text);
+  if (segments.length <= maxChars) return text;
+  if (maxChars === 1) return "…";
+  return `${segments
+    .slice(0, maxChars - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+
+/**
+ * 将回退的原始首条用户消息清理为干净的单行纯文本标题并按字形预算截断：
+ * 还原 Markdown 图片与链接（含 120 字符截断尾部）、剥离标题/引用/列表前缀与代码反引号/强调标记，
+ * 折叠换行为单空格，防止多 KB Prompt 膨胀进侧栏、顶栏与可访问性树。
+ */
+export function readableThreadTitle(
+  raw: string,
+  maxChars = DEFAULT_THREAD_TITLE_MAX_CHARS,
+): string {
+  const plain = raw
+    .replace(/!\[([^\]]*)\]\((?:<[^>\n]+>|[^)\s]+)\)/g, "$1")
     .replace(/\[([^\]]+)\]\((?:<[^>\n]+>|[^)\s]+)\)/g, "$1")
     .replace(
       /\[([^\]]+)\]\((?:<[^>\n]*>?|(?:\/|~\/|\.\.?\/|[A-Za-z]:\\|https?:\/\/)[^\s)]*)(?:…|\.{3})?$/g,
       "$1",
     )
+    .replace(/^\s*```[^\n]*$/gm, " ")
+    .replace(/^\s*[-*_]{3,}\s*$/gm, " ")
+    .replace(/^\s*(?:>\s*)+/gm, "")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*(?:[-*+]\s+|\d+\.\s+)(?:\[[ xX]\]\s+)?/gm, "")
+    .replace(/`+([^`\n]*)`+/g, "$1")
+    .replace(/`/g, "")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/__([^_\n]+)__/g, "$1")
+    .replace(/~~([^~\n]+)~~/g, "$1")
+    .replace(/(^|[\s(（【「『])\*([^*\s][^*\n]*?)\*(?=$|[\s)）】」』，。,.!?;:：；])/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
+  return truncateByGrapheme(plain, maxChars);
 }
 
 type ProjectCatalogCacheEntry = {

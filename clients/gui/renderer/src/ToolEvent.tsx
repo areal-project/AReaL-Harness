@@ -27,9 +27,11 @@ import {
 import { ActivityIcon } from "./ActivityIcon.js";
 import {
   agentSettlementRecords,
+  planUpdateSummary,
   toolActionText,
   toolPresentation,
 } from "./conversationPresentation.js";
+import { PlanUpdateCard } from "./PlanUpdateCard.js";
 import { CommandDetails } from "./CommandDetails.js";
 import { ToolCallDuration } from "./ToolCallDuration.js";
 import { Button } from "./components/ui/button.js";
@@ -287,6 +289,7 @@ export function ToolEvent({
   const recordId = useId();
   const diffId = useId();
   const view = toolPresentation(item);
+  const planSummary = useMemo(() => planUpdateSummary(item), [item]);
   const childId = onAgent && spawnedAgent(item);
   const child = childId && agents?.[childId];
   const ownedChild =
@@ -492,6 +495,14 @@ export function ToolEvent({
             <ActivityRowChevron open={open} />
           </Button>
         </ActivityRow>
+      ) : planSummary ? (
+        <PlanUpdateCard
+          summary={planSummary}
+          running={view.running}
+          rawOpen={open}
+          recordId={recordId}
+          onToggleRaw={toggle}
+        />
       ) : file ? (
         <ActivityRow variant="file" icon={<ActivityIcon kind={readOnly ? "read" : "edit"} />}>
           <span className="areal-activity-row-action">{toolActionText(item, "done", t)}</span>

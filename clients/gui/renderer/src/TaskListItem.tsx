@@ -46,6 +46,20 @@ export const MemoTaskItem = memo(function TaskListItem({
   return (
     <View
       {...props}
+      labels={{
+        pin: t("common.navigation.pinTask"),
+        unpin: t("common.navigation.unpinTask"),
+        archive: t("common.navigation.archiveConfirm"),
+        rename: t("common.navigation.rename"),
+        pinAction: (taskTitle, isPinned) =>
+          t(isPinned ? "common.navigation.unpinTaskAction" : "common.navigation.pinTaskAction", {
+            title: taskTitle,
+          }),
+        archiveAction: (taskTitle) =>
+          t("common.navigation.archiveTaskAction", { title: taskTitle }),
+        moreActions: (taskTitle) => t("common.navigation.taskActionsFor", { title: taskTitle }),
+        ...props.labels,
+      }}
       readOnly={libraryReadOnly || props.readOnly}
       onArchive={readOnly ? undefined : props.onArchive}
       reducedMotion={reducedMotion}

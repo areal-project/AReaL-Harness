@@ -110,3 +110,71 @@ describe("Worktree identity badge (WT-IDENTITY-01)", () => {
     expect(html).toContain('aria-label="云端环境"');
   });
 });
+
+describe("row action aria-label bounds", () => {
+  it("bounds every row action button aria-label under 100 chars without newlines or raw backticks", () => {
+    const rawPrompt = [
+      "# Heading with `inline-code`",
+      "请作为全自动制作工程师，在 `/workspace/projects/demo-storybook` 内制作绘本",
+      "详情 ".repeat(1800),
+    ].join("\n");
+    expect(rawPrompt.length).toBeGreaterThan(5000);
+
+    const htmlZh = renderToStaticMarkup(
+      createElement(MemoTaskItem, {
+        id: "huge-prompt-zh",
+        title: rawPrompt,
+        active: false,
+        pinned: false,
+        running: false,
+        attention: false,
+        archived: false,
+        disabled: false,
+        onSelect() {},
+        onRename() {},
+        onPin() {},
+        onArchive() {},
+      }),
+    );
+    const htmlEn = renderToStaticMarkup(
+      createElement(MemoTaskItem, {
+        id: "huge-prompt-en",
+        title: rawPrompt,
+        active: false,
+        pinned: true,
+        running: false,
+        attention: false,
+        archived: false,
+        disabled: false,
+        labels: {
+          pin: "Pin",
+          unpin: "Unpin",
+          archive: "Archive",
+          rename: "Rename",
+          pinAction: (name, isPinned) => `${isPinned ? "Unpin" : "Pin"} ${name}`,
+          archiveAction: (name) => `Archive ${name}`,
+          moreActions: (name) => `Task actions for ${name}`,
+        },
+        onSelect() {},
+        onRename() {},
+        onPin() {},
+        onArchive() {},
+      }),
+    );
+
+    for (const [html, expectedPrefixes] of [
+      [htmlZh, ["置顶 ", "归档 ", "任务操作 "]],
+      [htmlEn, ["Unpin ", "Archive ", "Task actions for "]],
+    ] as const) {
+      const labels = [...html.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
+      for (const prefix of expectedPrefixes) {
+        const matched = labels.find((value) => value.startsWith(prefix));
+        expect(matched).toBeDefined();
+        expect(Array.from(matched!).length).toBeLessThan(100);
+        expect(matched).not.toContain("\n");
+        expect(matched).not.toContain("`");
+        expect(matched!.endsWith("…")).toBe(true);
+      }
+    }
+  });
+});

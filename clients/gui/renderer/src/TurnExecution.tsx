@@ -15,6 +15,7 @@ import {
   activityRuns,
   agentSettlements,
   executionOutcome,
+  planUpdateSummary,
   processItems,
   statusTarget,
   timelineItems,
@@ -203,7 +204,8 @@ export const TurnExecution = memo(
       ) : null;
     const runs = activityRuns(
       rows,
-      (item) => !!spawnedAgent(item) || agentSettlements(item).length > 0,
+      (item) =>
+        !!spawnedAgent(item) || agentSettlements(item).length > 0 || !!planUpdateSummary(item),
     )
       .map((run) => ({
         ...run,

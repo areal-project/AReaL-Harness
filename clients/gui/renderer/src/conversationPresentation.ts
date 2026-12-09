@@ -49,6 +49,7 @@ const specificActions: Readonly<Record<string, string>> = {
   environment_info: "查看运行环境",
   skill_read: "读取技能",
   plan_read: "读取计划",
+  plan_update: "更新计划",
   read_process: "读取进程输出",
   terminate_process: "停止进程",
   browser_v1: "使用浏览器",
@@ -92,6 +93,7 @@ const specificVerbs: Readonly<Record<string, string>> = {
   environment_info: "environment",
   skill_read: "skillRead",
   plan_read: "planRead",
+  plan_update: "planUpdate",
   read_process: "readProcess",
   terminate_process: "terminateProcess",
   browser_v1: "browser",
@@ -1685,6 +1687,107 @@ export function agentSettledStatusOf(thread: Data, childId: string): SettledAgen
     }
   }
   return latest;
+}
+
+export type PlanUpdateStepStatus = "pending" | "inProgress" | "completed" | "cancelled";
+
+export type PlanUpdateStep = {
+  id: string;
+  text: string;
+  status: PlanUpdateStepStatus;
+};
+
+export type PlanUpdateSummary = {
+  steps: PlanUpdateStep[];
+  completedCount: number;
+  inProgressCount: number;
+  pendingCount: number;
+  cancelledCount: number;
+  totalCount: number;
+  activeStep?: PlanUpdateStep;
+};
+
+function normalizePlanStepStatus(value: unknown): PlanUpdateStepStatus | null {
+  if (
+    value === "pending" ||
+    value === "inProgress" ||
+    value === "completed" ||
+    value === "cancelled"
+  )
+    return value;
+  if (value === "in_progress") return "inProgress";
+  if (value === "canceled") return "cancelled";
+  return null;
+}
+
+function parsePlanSteps(source: unknown): PlanUpdateStep[] {
+  let candidate = source;
+  if (typeof candidate === "string") {
+    try {
+      candidate = JSON.parse(candidate);
+    } catch {
+      return [];
+    }
+  }
+  const rawSteps =
+    candidate && typeof candidate === "object" && "steps" in candidate
+      ? (candidate as { steps?: unknown }).steps
+      : undefined;
+  if (!Array.isArray(rawSteps)) return [];
+  const steps: PlanUpdateStep[] = [];
+  for (let index = 0; index < rawSteps.length; index += 1) {
+    const entry = rawSteps[index];
+    if (!entry || typeof entry !== "object") continue;
+    const text = typeof entry.text === "string" ? entry.text.replace(/\s+/g, " ").trim() : "";
+    const status = normalizePlanStepStatus(entry.status);
+    if (!text || !status) continue;
+    const id =
+      typeof entry.id === "string" && entry.id.trim() ? entry.id.trim() : `step-${index + 1}`;
+    steps.push({ id, text, status });
+  }
+  return steps;
+}
+
+/**
+ * 从 `plan_update` 工具结果或参数中安全提取计划步骤与进度摘要；
+ * 失败或载荷残缺时返回 null，回退到普通工具行，不把失败调用伪装成已生效计划。
+ */
+export function planUpdateSummary(item: Data): PlanUpdateSummary | null {
+  if (item?.type !== "dynamicToolCall" || item.tool !== "plan_update") return null;
+  const view = toolPresentation(item);
+  if (view.failed || item.status === "failed" || item.success === false) return null;
+  let steps: PlanUpdateStep[] = [];
+  for (const part of recordItems(item.contentItems)) {
+    if (typeof part.text !== "string") continue;
+    steps = parsePlanSteps(part.text);
+    if (steps.length > 0) break;
+  }
+  if (steps.length === 0) {
+    steps = parsePlanSteps(item.arguments);
+  }
+  if (steps.length === 0) return null;
+  let completedCount = 0;
+  let inProgressCount = 0;
+  let pendingCount = 0;
+  let cancelledCount = 0;
+  for (const step of steps) {
+    if (step.status === "completed") completedCount += 1;
+    else if (step.status === "inProgress") inProgressCount += 1;
+    else if (step.status === "cancelled") cancelledCount += 1;
+    else pendingCount += 1;
+  }
+  const activeStep =
+    steps.find((step) => step.status === "inProgress") ??
+    steps.find((step) => step.status === "pending");
+  return {
+    steps,
+    completedCount,
+    inProgressCount,
+    pendingCount,
+    cancelledCount,
+    totalCount: steps.length,
+    activeStep,
+  };
 }
 
 export function commandResourceLabel(tool: Data) {

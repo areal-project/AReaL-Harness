@@ -219,3 +219,60 @@ test("keeps original summary preview when opening a paginated session whose load
     "完整首轮消息正文",
   );
 });
+
+test("sanitizes and truncates multi-kilobyte raw markdown fallback prompts to clean single-line titles", () => {
+  const longMarkdownPrompt = [
+    "# 《猴子捞月》双版本绘本全自动制作",
+    "",
+    "请作为全自动制作工程师，在当前隔离工作区 `/workspace/projects/demo-storybook` 内，基于最新 `popup-book-v3` **skills** 完整交付两本 3D 立体绘本。",
+    "",
+    "- 第一步：核对 `CONTRACT.md` 与目录结构",
+    "- 第二步：生成脚本",
+    "```bash",
+    "python3 bin/check_layout.py --strict",
+    "```",
+    "重复说明 ".repeat(1200),
+  ].join("\n");
+  expect(longMarkdownPrompt.length).toBeGreaterThan(5000);
+
+  const rawPromptProject = {
+    id: "p",
+    summaries: [{ id: "raw-md", preview: longMarkdownPrompt }],
+    summariesLoaded: true,
+    state: {
+      connected: true,
+      threads: {
+        "raw-md": {
+          id: "raw-md",
+          displayHistory: { supported: true, complete: true },
+          turns: [
+            {
+              id: "t1",
+              items: [
+                {
+                  id: "u1",
+                  type: "userMessage",
+                  content: [{ type: "text", text: longMarkdownPrompt }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      interactions: {},
+    },
+  };
+
+  const title = conversationCatalog([rawPromptProject], {}).find(
+    (row) => row.summary.id === "raw-md",
+  )?.title;
+  expect(title).toBeDefined();
+  expect(title).not.toContain("\n");
+  expect(title).not.toContain("`");
+  expect(title).not.toContain("**");
+  expect(title).not.toMatch(/^#\s/);
+  expect(Array.from(title!).length).toBeLessThanOrEqual(80);
+  expect(title!.endsWith("…")).toBe(true);
+  expect(title).toContain("《猴子捞月》双版本绘本全自动制作");
+  expect(title).toContain("请作为全自动制作工程师");
+});
