@@ -158,6 +158,7 @@ RUST_TEST_SHARDS = [
         "packages": [
             "areal-config",
             "areal-protocol",
+            "areal-client-core",
             "areal-plugins",
             "areal-mcp",
             "areal-trajectory",
@@ -1136,6 +1137,19 @@ def linux_web_core_matrix(plan, manifest):
     return {"include": include}
 
 
+def core_matrix(plan):
+    planned_ids = {item["id"] for item in plan["items"]}
+    return {
+        "include": [
+            {
+                **lane,
+                "item": lane["item"] if lane["item"] in planned_ids else "",
+            }
+            for lane in CORE_LANES
+        ]
+    }
+
+
 def browser_matrix(plan):
     planned = {item["id"] for item in plan["items"] if item["group"] == "gui-browser"}
     assigned = set()
@@ -1273,7 +1287,7 @@ if __name__ == "__main__":
         linux_integration_matrix=json.dumps(linux_integration_matrix, separators=(",", ":")),
         container_full=str(container_full).lower(),
         core_matrix=json.dumps(
-            {"include": CORE_LANES},
+            core_matrix(plan),
             separators=(",", ":"),
         ),
         host_matrix=json.dumps({"include": host}, separators=(",", ":")),
