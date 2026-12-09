@@ -559,8 +559,8 @@ export function useReadingPosition(
       onGenuineScrollRef.current?.();
     }
     rememberReading({ preserveAnchor: unchangedHoldingPosition });
-    // 本次真实滚动位移已落账到阅读锚点与 previous.top；标记当前输入序号已消费，避免后续原生夹紧重复计数。
-    if (!unchangedHoldingPosition || options?.fromUserGesture !== undefined) {
+    // 本次真实滚动位移已落账到阅读锚点与 previous.top；仅在 scrollTop 实际变化后消费输入序号，避免 wheel 捕获期提前清除手势标记。
+    if (!unchangedHoldingPosition) {
       consumeUserGesture();
     }
     readingViewport.current = {

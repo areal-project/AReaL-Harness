@@ -1090,3 +1090,194 @@ test("G8-matrix: positive +440px growth, mid-list -440px shrink, row-0 pin flush
   assert.equal(topEdgeOk, true);
   assert.deepEqual(errors, []);
 });
+
+test("G8-stream-upward: continuous upward wheel while Turn 1 streams incurs 0 reverse pull-back scrollTop writes", async (t) => {
+  const fixture = await createReadingFixture({ pageCount: 2 });
+  t.after(() => fixture.close());
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+
+  const { page, errors } = await openFixturePage(browser, fixture.url, {
+    width: 1280,
+    height: 840,
+  });
+
+  const turn0 = completedTurn("stream-t0", [
+    userItem("stream-u0", "Initial request for long multi-step execution."),
+    ...Array.from({ length: 40 }, (_, i) => ({
+      id: `stream-t0-tool-${i}`,
+      type: "dynamicToolCall",
+      tool: "fs_read",
+      arguments: { path: `src/module-${i}.ts` },
+      status: "completed",
+      success: true,
+      contentItems: [{ type: "inputText", text: `Read module ${i} ok` }],
+    })),
+    agentItem(
+      "stream-a0",
+      Array.from(
+        { length: 24 },
+        (_, p) =>
+          `Turn 0 paragraph ${p}: completed output above the live streaming TurnProgress section.`,
+      ).join("\n\n"),
+    ),
+  ]);
+
+  const liveItems = [
+    userItem("stream-u1", "Continue executing live steps."),
+    ...Array.from({ length: 65 }, (_, i) => [
+      {
+        id: `stream-t1-c-${i}`,
+        type: "agentMessage",
+        phase: "commentary",
+        text: `Step ${i + 1}: Rendering preview and validating layout geometry constraints.\n- Checked bounds and viewport anchor.\n- Verified streaming output continuity.`,
+      },
+      {
+        id: `stream-t1-tool-${i}`,
+        type: "dynamicToolCall",
+        tool: "shell",
+        arguments: { command: `node verify.mjs --step ${i + 1}` },
+        status: "completed",
+        success: true,
+        contentItems: [{ type: "inputText", text: `step ${i + 1}: PASS` }],
+      },
+    ]).flat(),
+    {
+      id: "stream-t1-tail",
+      type: "agentMessage",
+      phase: "commentary",
+      text: "Live streaming tail commentary starting.",
+    },
+  ];
+  const buildLiveTurn = () => ({
+    id: "stream-t1",
+    status: "inProgress",
+    items: liveItems,
+  });
+
+  let streamTick = 0;
+  fixture.replaceObservation(
+    historyObs("stream-live-snap", [turn0, buildLiveTurn()], {
+      complete: true,
+      nextCursor: null,
+    }),
+  );
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".messages");
+    return (
+      !!el &&
+      !el.querySelector("[data-reading-pending]") &&
+      el.querySelector('section[data-turn-id="stream-t1"]') &&
+      el.scrollHeight > el.clientHeight + 2500 &&
+      el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+    );
+  });
+  await waitFrames(page, 6);
+
+  // 每 35ms 在 Turn 1 尾部追加流式文本增量（保持 snapshotId 不变），先预热 200ms 再开始向上滚轮。
+  const streamTimer = setInterval(() => {
+    streamTick += 1;
+    const tail = liveItems.at(-1);
+    tail.text = `${tail.text}\n- delta ${streamTick}: verifying streaming layout pass.`;
+    fixture.replaceObservation(
+      historyObs("stream-live-snap", [turn0, buildLiveTurn()], {
+        complete: true,
+        nextCursor: null,
+      }),
+    );
+  }, 35);
+  await page.waitForTimeout(200);
+
+  await page.evaluate(() => {
+    const el = document.querySelector(".messages");
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    window.__streamPullbackWrites = [];
+    Object.defineProperty(el, "scrollTop", {
+      configurable: true,
+      get: () => desc.get.call(el),
+      set: (val) => {
+        const before = desc.get.call(el);
+        desc.set.call(el, val);
+        const after = desc.get.call(el);
+        const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+        window.__streamPullbackWrites.push({
+          before,
+          after,
+          delta: after - before,
+          atTail: maxTop - after <= 2,
+        });
+      },
+    });
+  });
+
+  const box = await page.locator(".messages").boundingBox();
+
+  try {
+    // 1) 贴底流式输出期间按住右侧滚动条滑块，必须立刻脱离 following，后续流式增量不得触发 scrollToTail 拉回底部。
+    await page.mouse.move(box.x + box.width - 6, box.y + box.height - 24);
+    await page.mouse.down();
+    const scrollTopAtGrab = await page.evaluate(() => {
+      window.__streamPullbackWrites.length = 0;
+      return document.querySelector(".messages")?.scrollTop ?? 0;
+    });
+    await page.waitForTimeout(220);
+    const afterScrollbarHold = await page.evaluate(() => {
+      const el = document.querySelector(".messages");
+      return {
+        scrollTop: el?.scrollTop ?? -1,
+        writes: window.__streamPullbackWrites.slice(),
+      };
+    });
+    await page.mouse.up();
+    assert.equal(
+      afterScrollbarHold.writes.length,
+      0,
+      `scrollbar grab at tail during live streaming must not trigger scrollToTail writes, saw ${JSON.stringify(afterScrollbarHold.writes)}`,
+    );
+    assert.ok(
+      Math.abs(afterScrollbarHold.scrollTop - scrollTopAtGrab) <= 1,
+      `scrollbar grab at tail shifted scrollTop from ${scrollTopAtGrab} to ${afterScrollbarHold.scrollTop}`,
+    );
+
+    // 2) 连续向上滚轮 (-80px / 26ms) 跨越流式 Turn 1 直至滚到顶部，不得出现反向回拉写（delta > 2）。
+    await page.evaluate(() => {
+      const el = document.querySelector(".messages");
+      if (el) el.scrollTop = el.scrollHeight;
+      window.__streamPullbackWrites.length = 0;
+    });
+    await waitFrames(page, 2);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+    for (let step = 0; step < 160; step += 1) {
+      await page.mouse.wheel(0, -80);
+      await page.waitForTimeout(26);
+      const top = await page.evaluate(() => document.querySelector(".messages")?.scrollTop ?? 0);
+      if (top <= 1 && step > 10) break;
+    }
+    await waitFrames(page, 6);
+  } finally {
+    clearInterval(streamTimer);
+  }
+
+  const summary = await page.evaluate(() => {
+    const el = document.querySelector(".messages");
+    const writes = window.__streamPullbackWrites ?? [];
+    const reversePullbacks = writes.filter((w) => !w.atTail && w.delta > 2);
+    return {
+      finalScrollTop: el?.scrollTop ?? -1,
+      totalWrites: writes.length,
+      reversePullbacks,
+    };
+  });
+
+  assert.ok(
+    summary.finalScrollTop <= 2,
+    `expected upward scroll to reach top, got scrollTop=${summary.finalScrollTop}`,
+  );
+  assert.deepEqual(
+    summary.reversePullbacks,
+    [],
+    `detected reverse pull-back scrollTop writes while scrolling up during live streaming: ${JSON.stringify(summary.reversePullbacks)}`,
+  );
+  assert.deepEqual(errors, []);
+});

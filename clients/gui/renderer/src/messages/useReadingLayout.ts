@@ -471,6 +471,7 @@ export function useReadingLayout(
           !!prevView &&
           element.scrollTop < prevView.top - 0.5 &&
           !hasFreshUpwardInput &&
+          !(position.isWheelMomentumActive() && position.hasActiveUserUpwardGesture()) &&
           scrollbarReading.current === undefined;
         const userScrollDelta =
           sameViewportSize &&
@@ -686,7 +687,7 @@ export function useReadingLayout(
         clearDisclosure();
         scrollbarReading.current = element.scrollTop;
       }
-      if (hasPendingReading() || !atBottom()) readHere();
+      if (onScrollbar || hasPendingReading() || !atBottom()) readHere();
     };
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
