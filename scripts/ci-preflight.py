@@ -881,6 +881,27 @@ def run_plan(
                         command = [
                             argument.replace("{root}", str(root)) for argument in item["command"]
                         ]
+                        prebuilt_native_dir = env.get("AREAL_PREBUILT_NATIVE_TESTS_DIR", "").strip()
+                        if prebuilt_native_dir and item["id"] in (
+                            "native-replay",
+                            "legacy-native-access",
+                        ):
+                            prebuilt_root = Path(prebuilt_native_dir).resolve()
+                            binary_name = (
+                                "provider_replay"
+                                if item["id"] == "native-replay"
+                                else "side_workspace_read"
+                            )
+                            binary_path = prebuilt_root / binary_name
+                            if not binary_path.is_file() or not os.access(binary_path, os.X_OK):
+                                raise ValueError(
+                                    f"prebuilt native test binary missing or not executable: {binary_path}"
+                                )
+                            command = (
+                                [str(binary_path)]
+                                if item["id"] == "native-replay"
+                                else [str(binary_path), "--ignored"]
+                            )
                         if item["group"] == "gui-web-core":
                             # 多项合并分片内按项分配短 TMPDIR 与独立 Host/Service 目录，
                             # 既防 Unix socket 路径超长，又确保前项失败时仍保留独立证据并隔离后项。
@@ -1010,7 +1031,11 @@ def run_plan(
                                     result.update(status="failed", reason="runner reported failure")
                             result["tests"] = tests
                         if result["status"] == "passed":
-                            if item["id"] in ("gui-core-build", "gui-linux-core-build"):
+                            if item["id"] in (
+                                "gui-core-build",
+                                "gui-linux-core-build",
+                                "verify-core-build",
+                            ):
                                 core_manifest_path = _manifest_out_from_command(command, root)
                                 if core_manifest_path is not None and core_manifest_path.is_file():
                                     core_manifest = json.loads(

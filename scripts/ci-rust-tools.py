@@ -11,6 +11,8 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -463,6 +465,7 @@ def verify_linux_mold(
         require_executable(resolved_bin / "ld.mold", "ld.mold linker symlink")
         effective_env["PATH"] = f"{resolved_bin}{os.pathsep}{effective_env.get('PATH', '')}"
 
+    effective_env.pop("RUSTC_WRAPPER", None)
     effective_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"] = "clang"
     effective_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] = (
         "-C link-arg=-fuse-ld=mold -C link-arg=-Wl,-v"
@@ -724,6 +727,404 @@ def verify_nextest_partitions(
     }
 
 
+NATIVE_TEST_CARGO_SPECS: tuple[
+    tuple[str, tuple[str, ...], str | None, list[str], list[str]], ...
+] = (
+    (
+        "workgroup",
+        (
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "areal-engine",
+            "--test",
+            "workgroup",
+            "--no-run",
+            "--message-format=json",
+        ),
+        "workgroup",
+        [],
+        [],
+    ),
+    (
+        "native-runtime",
+        (
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "areal-runtime-exec-native",
+            "-p",
+            "areal-runtime",
+            "--features",
+            "areal-runtime/native-tests",
+            "--no-run",
+            "--message-format=json",
+        ),
+        None,
+        ["areal-runtime/native-tests"],
+        [],
+    ),
+    (
+        "provider-replay",
+        (
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "areal-engine",
+            "--features",
+            "native-tests",
+            "--test",
+            "provider_replay",
+            "--no-run",
+            "--message-format=json",
+        ),
+        "provider_replay",
+        ["areal-engine/native-tests"],
+        [],
+    ),
+    (
+        "side-workspace-read",
+        (
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "areal-app-server",
+            "--test",
+            "side_workspace_read",
+            "--no-run",
+            "--message-format=json",
+        ),
+        "side_workspace_read",
+        [],
+        ["--ignored"],
+    ),
+)
+
+
+def _extract_cargo_test_executables(output: str) -> list[Path]:
+    executables: list[Path] = []
+    seen: set[Path] = set()
+    for line in output.splitlines():
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            message.get("reason") == "compiler-artifact"
+            and message.get("profile", {}).get("test")
+            and message.get("executable")
+        ):
+            path = Path(message["executable"])
+            if path not in seen:
+                seen.add(path)
+                executables.append(path)
+    return executables
+
+
+def _git_head_sha(root: Path) -> str:
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+
+def stage_native_tests(
+    *,
+    root: Path = ROOT,
+    out_dir: Path,
+    archive_out: Path,
+    manifest_out: Path,
+    plan_hash: str | None = None,
+    ci_run_id: str | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    """在单次 Linux Rust 生产者内编译并封包全部原生/容器测试二进制，供下游零编译复用。"""
+    run_fn = subprocess.run if runner is None else runner
+    root = Path(root).resolve()
+    out_dir = Path(out_dir).resolve()
+    archive_out = Path(archive_out).resolve()
+    manifest_out = Path(manifest_out).resolve()
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    container_entries: list[dict[str, Any]] = []
+    integration_bins: dict[str, str] = {}
+    staged_files: dict[str, int] = {}
+    timings_ms: dict[str, int] = {}
+
+    for group, command, alias_name, features, extra_args in NATIVE_TEST_CARGO_SPECS:
+        began = time.monotonic()
+        completed = run_fn(
+            list(command),
+            cwd=root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        timings_ms[group] = round((time.monotonic() - began) * 1000)
+        if completed.returncode != 0:
+            detail = completed.stderr.strip() or completed.stdout.strip()
+            raise RuntimeError(
+                f"cargo build failed for native test group {group!r} (exit {completed.returncode}): {detail}"
+            )
+        binaries = _extract_cargo_test_executables(completed.stdout)
+        if not binaries:
+            raise ValueError(f"no test executables emitted for group {group!r}")
+        if alias_name is not None:
+            if len(binaries) != 1:
+                raise ValueError(
+                    f"expected exactly one executable for {group!r}, got {[str(p) for p in binaries]}"
+                )
+            src = require_executable(binaries[0], f"{group} test binary")
+            dest = out_dir / alias_name
+            shutil.copy2(src, dest)
+            dest.chmod(0o755)
+            staged_files[alias_name] = 0o755
+            integration_bins[alias_name] = alias_name
+            if group != "workgroup":
+                container_entries.append(
+                    {
+                        "group": group,
+                        "binary": alias_name,
+                        "features": list(features),
+                        "args": list(extra_args),
+                    }
+                )
+        else:
+            for src_path in binaries:
+                src = require_executable(src_path, f"{group} test binary")
+                rel = f"{group}/{src.name}"
+                dest = out_dir / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                dest.chmod(0o755)
+                staged_files[rel] = 0o755
+                container_entries.append(
+                    {
+                        "group": group,
+                        "binary": rel,
+                        "features": list(features),
+                        "args": list(extra_args),
+                    }
+                )
+
+    container_manifest_rel = "container-manifest.json"
+    container_manifest_path = out_dir / container_manifest_rel
+    container_manifest_path.write_text(
+        json.dumps({"entries": container_entries}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    container_manifest_path.chmod(0o644)
+    staged_files[container_manifest_rel] = 0o644
+
+    members: dict[str, dict[str, str]] = {}
+    archive_out.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".native-tests.", suffix=".tar.gz", dir=archive_out.parent
+    )
+    os.close(fd)
+    tmp_archive = Path(tmp_name)
+    pack_began = time.monotonic()
+    raw_bytes = 0
+    try:
+        # compresslevel=1 兼顾归档体积与打包/解包 CPU 时延。
+        with tarfile.open(tmp_archive, "w:gz", compresslevel=1) as archive:
+            for rel in sorted(staged_files):
+                src = out_dir / rel
+                mode = staged_files[rel]
+                data = src.read_bytes()
+                raw_bytes += len(data)
+                members[rel] = {
+                    "sha256": sha256_bytes(data),
+                    "mode": f"{mode:04o}",
+                }
+                info = tarfile.TarInfo(name=rel)
+                info.size = len(data)
+                info.mode = mode
+                info.mtime = 0
+                info.uid = 0
+                info.gid = 0
+                info.uname = ""
+                info.gname = ""
+                with src.open("rb") as handle:
+                    archive.addfile(info, handle)
+        os.replace(tmp_archive, archive_out)
+    except Exception:
+        tmp_archive.unlink(missing_ok=True)
+        raise
+    timings_ms["pack"] = round((time.monotonic() - pack_began) * 1000)
+
+    archive_sha = sha256_file(archive_out)
+    archive_bytes = archive_out.stat().st_size
+    manifest = {
+        "schemaVersion": 1,
+        "kind": "native-tests-manifest",
+        "planHash": plan_hash,
+        "sourceRevision": _git_head_sha(root),
+        "ciRunId": ci_run_id,
+        "archiveName": archive_out.name,
+        "archiveSha256": archive_sha,
+        "rawBytes": raw_bytes,
+        "archiveBytes": archive_bytes,
+        "integrationBins": integration_bins,
+        "containerManifest": container_manifest_rel,
+        "members": members,
+    }
+    manifest_out.parent.mkdir(parents=True, exist_ok=True)
+    manifest_out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest_sha = sha256_file(manifest_out)
+    return {
+        "passed": True,
+        "manifestSha256": manifest_sha,
+        "archiveSha256": archive_sha,
+        "rawBytes": raw_bytes,
+        "archiveBytes": archive_bytes,
+        "memberCount": len(members),
+        "timingsMs": timings_ms,
+        "manifest": manifest,
+    }
+
+
+def verify_native_tests(
+    *,
+    root: Path = ROOT,
+    archive_path: Path,
+    manifest_path: Path,
+    dest_dir: Path,
+    expected_manifest_sha256: str,
+    expected_plan_hash: str | None = None,
+    expected_ci_run_id: str | None = None,
+    reaper_src: Path | None = None,
+) -> dict[str, Any]:
+    """消费端校验原生/容器测试归档摘要、身份与全成员 SHA-256 后安全解包。"""
+    root = Path(root).resolve()
+    archive_path = Path(archive_path).resolve()
+    manifest_path = Path(manifest_path).resolve()
+    dest_dir = Path(dest_dir).resolve()
+
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError(f"missing native tests manifest: {manifest_path}")
+    actual_manifest_sha = sha256_file(manifest_path)
+    if actual_manifest_sha != expected_manifest_sha256:
+        raise ValueError(
+            f"native tests manifest SHA-256 mismatch: expected {expected_manifest_sha256}, got {actual_manifest_sha}"
+        )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("native tests manifest must be a JSON object")
+    if manifest.get("schemaVersion") != 1 or manifest.get("kind") != "native-tests-manifest":
+        raise ValueError("unsupported native tests manifest schema or kind")
+    revision = _git_head_sha(root)
+    if manifest.get("sourceRevision") != revision:
+        raise ValueError(
+            f"native tests sourceRevision mismatch: expected {revision}, got {manifest.get('sourceRevision')!r}"
+        )
+    if expected_plan_hash is not None and manifest.get("planHash") != expected_plan_hash:
+        raise ValueError(
+            f"native tests planHash mismatch: expected {expected_plan_hash}, got {manifest.get('planHash')!r}"
+        )
+    if expected_ci_run_id is not None and manifest.get("ciRunId") != expected_ci_run_id:
+        raise ValueError(
+            f"native tests ciRunId mismatch: expected {expected_ci_run_id}, got {manifest.get('ciRunId')!r}"
+        )
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise ValueError(f"missing native tests archive: {archive_path}")
+    if manifest.get("archiveName") != archive_path.name:
+        raise ValueError(
+            f"native tests archive filename mismatch: expected {manifest.get('archiveName')!r}, got {archive_path.name!r}"
+        )
+    actual_archive_sha = sha256_file(archive_path)
+    if actual_archive_sha != manifest.get("archiveSha256"):
+        raise ValueError(
+            f"native tests archive SHA-256 mismatch: expected {manifest.get('archiveSha256')}, got {actual_archive_sha}"
+        )
+    members = manifest.get("members")
+    if not isinstance(members, dict) or not members:
+        raise ValueError("native tests manifest missing members map")
+    for required_bin in (
+        "workgroup",
+        "provider_replay",
+        "side_workspace_read",
+        "container-manifest.json",
+    ):
+        if required_bin not in members:
+            raise ValueError(f"native tests manifest missing required entry: {required_bin}")
+
+    expected_parts_map: dict[tuple[str, ...], str] = {}
+    for rel, meta in members.items():
+        parts = _normalize_archive_path(rel)
+        if not isinstance(meta, dict) or meta.get("mode") not in ("0644", "0755"):
+            raise ValueError(f"invalid native test member metadata for {rel!r}")
+        expected_parts_map[parts] = rel
+
+    dest_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".native-tests-stage-", dir=dest_dir.parent
+    ) as stage_str:
+        stage_dir = Path(stage_str).resolve()
+        seen: set[str] = set()
+        with tarfile.open(archive_path, "r:gz") as archive:
+            indexed = validate_tar_members(archive)
+            for parts, member in indexed.items():
+                if member.isdir():
+                    continue
+                if member.issym() or member.islnk() or not member.isfile():
+                    raise ValueError(f"unsafe native tests tar member: {member.name!r}")
+                rel = expected_parts_map.get(parts)
+                if rel is None:
+                    raise ValueError(f"unexpected file in native tests archive: {member.name!r}")
+                if rel in seen:
+                    raise ValueError(f"duplicate file in native tests archive: {rel!r}")
+                seen.add(rel)
+                target = ensure_within_directory(stage_dir, stage_dir / rel)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    raise ValueError(f"unable to read native tests tar member: {rel!r}")
+                with extracted, target.open("wb") as out_stream:
+                    shutil.copyfileobj(extracted, out_stream)
+                target.chmod(member.mode & 0o777)
+
+        missing = sorted(set(members) - seen)
+        if missing:
+            raise ValueError(f"native tests archive missing members: {missing}")
+
+        for rel, meta in sorted(members.items()):
+            staged = stage_dir / rel
+            if sha256_file(staged) != meta["sha256"]:
+                raise ValueError(f"staged native test member SHA-256 mismatch: {rel}")
+            actual_mode = f"{stat.S_IMODE(staged.stat().st_mode):04o}"
+            if actual_mode != meta["mode"]:
+                raise ValueError(
+                    f"staged native test member mode mismatch for {rel}: expected {meta['mode']}, got {actual_mode}"
+                )
+
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for rel, meta in sorted(members.items()):
+            dest = ensure_within_directory(dest_dir, dest_dir / rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(stage_dir / rel, dest)
+            dest.chmod(int(meta["mode"], 8))
+
+    if reaper_src is not None:
+        reaper = require_executable(Path(reaper_src).resolve(), "areal-runtime-reaper")
+        reaper_dest = dest_dir / "areal-runtime-reaper"
+        shutil.copy2(reaper, reaper_dest)
+        reaper_dest.chmod(0o755)
+
+    return {
+        "passed": True,
+        "manifestSha256": actual_manifest_sha,
+        "archiveSha256": actual_archive_sha,
+        "memberCount": len(members),
+        "destDir": str(dest_dir),
+    }
+
+
 def _resolve_repo_arg(explicit: str | None) -> str:
     if explicit:
         return explicit
@@ -820,6 +1221,31 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Paths to partitioned `cargo nextest list --message-format json` outputs.",
     )
+
+    stage_parser = subparsers.add_parser(
+        "stage-native-tests",
+        help="Build and package native integration and container test executables with SHA-256 manifest.",
+    )
+    stage_parser.add_argument("--root", type=Path, default=ROOT)
+    stage_parser.add_argument("--out-dir", type=Path, required=True)
+    stage_parser.add_argument("--archive-out", type=Path, required=True)
+    stage_parser.add_argument("--manifest-out", type=Path, required=True)
+    stage_parser.add_argument("--plan-hash", default=None)
+    stage_parser.add_argument("--ci-run-id", default=None)
+    stage_parser.add_argument("--github-output", type=Path, default=None)
+
+    verify_native_parser = subparsers.add_parser(
+        "verify-native-tests",
+        help="Verify native tests manifest/archive SHA-256 and extract verified executables.",
+    )
+    verify_native_parser.add_argument("--root", type=Path, default=ROOT)
+    verify_native_parser.add_argument("--archive", type=Path, required=True)
+    verify_native_parser.add_argument("--manifest", type=Path, required=True)
+    verify_native_parser.add_argument("--dest", type=Path, required=True)
+    verify_native_parser.add_argument("--expected-manifest-sha256", required=True)
+    verify_native_parser.add_argument("--expected-plan-hash", default=None)
+    verify_native_parser.add_argument("--expected-ci-run-id", default=None)
+    verify_native_parser.add_argument("--reaper-src", type=Path, default=None)
     return parser
 
 
@@ -886,6 +1312,46 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
+
+    if args.command == "stage-native-tests":
+        try:
+            result = stage_native_tests(
+                root=args.root,
+                out_dir=args.out_dir,
+                archive_out=args.archive_out,
+                manifest_out=args.manifest_out,
+                plan_hash=args.plan_hash,
+                ci_run_id=args.ci_run_id or os.environ.get("GITHUB_RUN_ID"),
+            )
+        except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        if args.github_output is not None:
+            with args.github_output.open("a", encoding="utf-8") as handle:
+                handle.write(f"manifest_sha256={result['manifestSha256']}\n")
+                handle.write(f"archive_sha256={result['archiveSha256']}\n")
+                handle.write(f"archive_bytes={result['archiveBytes']}\n")
+                handle.write(f"raw_bytes={result['rawBytes']}\n")
+        print(json.dumps({k: v for k, v in result.items() if k != "manifest"}, indent=2))
+        return 0
+
+    if args.command == "verify-native-tests":
+        try:
+            result = verify_native_tests(
+                root=args.root,
+                archive_path=args.archive,
+                manifest_path=args.manifest,
+                dest_dir=args.dest,
+                expected_manifest_sha256=args.expected_manifest_sha256,
+                expected_plan_hash=args.expected_plan_hash,
+                expected_ci_run_id=args.expected_ci_run_id,
+                reaper_src=args.reaper_src,
+            )
+        except (OSError, ValueError, json.JSONDecodeError, tarfile.TarError) as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0
 
     parser.print_help(sys.stderr)
     return 2

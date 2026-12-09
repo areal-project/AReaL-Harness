@@ -281,10 +281,18 @@ upgrade-smoke: ## 构建真实 CLI 并隔离验证升级、旧版本保留与 Ho
 tui-upgrade-smoke: ## 用两套固定真实产物验证新旧 TUI 共存与后台换代保护
 	uv run --locked --only-group dev python scripts/tui-upgrade-smoke.py $(ARGS)
 
+ifneq ($(strip $(AREAL_WORKGROUP_TEST_BIN)),)
+WORKGROUP_TEST_RUN = "$(AREAL_WORKGROUP_TEST_BIN)"
+WORKGROUP_TEST_ARGS = --ignored --exact
+else
+WORKGROUP_TEST_RUN = cargo test --locked -p areal-engine --test workgroup
+WORKGROUP_TEST_ARGS = -- --ignored --exact
+endif
+
 workgroup-smoke: $(CORE_BUILD_DEP) ## 真实 Runtime 的 Workgroup 写入、组合、期限与故障结算回归
-	$(WORKGROUP_ENV) cargo test --locked -p areal-engine --test workgroup real_core_workers_use_private_runtimes_and_final_combination_is_verified -- --ignored --exact
-	$(WORKGROUP_ENV) cargo test --locked -p areal-engine --test workgroup real_verification_inherits_the_configured_runtime_command_deadline -- --ignored --exact
-	$(WORKGROUP_ENV) cargo test --locked -p areal-engine --test workgroup real_runtime_checkpoint_settles_writers_and_requires_independent_checks -- --ignored --exact
+	$(WORKGROUP_ENV) $(WORKGROUP_TEST_RUN) real_core_workers_use_private_runtimes_and_final_combination_is_verified $(WORKGROUP_TEST_ARGS)
+	$(WORKGROUP_ENV) $(WORKGROUP_TEST_RUN) real_verification_inherits_the_configured_runtime_command_deadline $(WORKGROUP_TEST_ARGS)
+	$(WORKGROUP_ENV) $(WORKGROUP_TEST_RUN) real_runtime_checkpoint_settles_writers_and_requires_independent_checks $(WORKGROUP_TEST_ARGS)
 
 verify-harness: ## 全部常规与原生集成验收（容量测试单独运行）
 	$(MAKE) verify

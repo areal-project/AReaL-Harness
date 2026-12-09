@@ -577,5 +577,129 @@ class NextestPartitionVerificationTests(unittest.TestCase):
             )
 
 
+class NativeTestStagingAndVerificationTests(unittest.TestCase):
+    def test_stage_and_verify_native_tests_roundtrip_and_container_manifest_compat(self):
+        spec = importlib.util.spec_from_file_location(
+            "prepare_fast_container", ROOT / "scripts/prepare-fast-container.py"
+        )
+        assert spec is not None and spec.loader is not None
+        prepare_fast = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepare_fast)
+
+        with tempfile.TemporaryDirectory(prefix="areal-native-stage-") as temporary:
+            tmp = Path(temporary)
+            bins_dir = tmp / "cargo-bins"
+            bins_dir.mkdir()
+            fake_bins = {}
+            for name in (
+                "workgroup-111",
+                "areal_runtime_exec_native-222",
+                "areal_runtime-333",
+                "provider_replay-444",
+                "side_workspace_read-555",
+                "areal-runtime-reaper",
+            ):
+                p = bins_dir / name
+                p.write_text(f"#!/bin/sh\necho {name}\n", encoding="utf-8")
+                p.chmod(0o755)
+                fake_bins[name] = p
+
+            def fake_runner(cmd, **kwargs):
+                if "--test" in cmd and "workgroup" in cmd:
+                    emitted = [fake_bins["workgroup-111"]]
+                elif "areal-runtime-exec-native" in cmd:
+                    emitted = [
+                        fake_bins["areal_runtime_exec_native-222"],
+                        fake_bins["areal_runtime-333"],
+                    ]
+                elif "--test" in cmd and "provider_replay" in cmd:
+                    emitted = [fake_bins["provider_replay-444"]]
+                elif "--test" in cmd and "side_workspace_read" in cmd:
+                    emitted = [fake_bins["side_workspace_read-555"]]
+                else:
+                    raise AssertionError(f"unexpected cargo command: {cmd}")
+                stdout = "\n".join(
+                    json.dumps(
+                        {
+                            "reason": "compiler-artifact",
+                            "profile": {"test": True},
+                            "executable": str(path),
+                        }
+                    )
+                    for path in emitted
+                )
+                return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+            stage_out = tmp / "staged"
+            archive_out = tmp / "linux-native-tests.tar.gz"
+            manifest_out = tmp / "native-tests-manifest.json"
+            staged = tools.stage_native_tests(
+                root=ROOT,
+                out_dir=stage_out,
+                archive_out=archive_out,
+                manifest_out=manifest_out,
+                plan_hash="plan-native-1",
+                ci_run_id="4242",
+                runner=fake_runner,
+            )
+            self.assertTrue(staged["passed"])
+            self.assertEqual(staged["memberCount"], 6)
+
+            extracted_dir = tmp / "extracted"
+            verified = tools.verify_native_tests(
+                root=ROOT,
+                archive_path=archive_out,
+                manifest_path=manifest_out,
+                dest_dir=extracted_dir,
+                expected_manifest_sha256=staged["manifestSha256"],
+                expected_plan_hash="plan-native-1",
+                expected_ci_run_id="4242",
+                reaper_src=fake_bins["areal-runtime-reaper"],
+            )
+            self.assertTrue(verified["passed"])
+            self.assertTrue((extracted_dir / "workgroup").is_file())
+            self.assertTrue((extracted_dir / "provider_replay").is_file())
+            self.assertTrue((extracted_dir / "side_workspace_read").is_file())
+            self.assertTrue((extracted_dir / "areal-runtime-reaper").is_file())
+
+            # 生成的 container-manifest.json 必须直接兼容 prepare-fast-container.py 的严格解析器。
+            entries = prepare_fast.collect_prebuilt_test_entries(
+                extracted_dir, extracted_dir / "container-manifest.json"
+            )
+            groups = [group for group, _, _, _ in entries]
+            self.assertEqual(
+                groups,
+                ["native-runtime", "native-runtime", "provider-replay", "side-workspace-read"],
+            )
+
+            # 篡改 manifest 必须 fail-closed。
+            bad_manifest = tmp / "bad-manifest.json"
+            bad_manifest.write_text(
+                manifest_out.read_text(encoding="utf-8") + " ", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "manifest SHA-256 mismatch"):
+                tools.verify_native_tests(
+                    root=ROOT,
+                    archive_path=archive_out,
+                    manifest_path=bad_manifest,
+                    dest_dir=tmp / "bad-dest",
+                    expected_manifest_sha256=staged["manifestSha256"],
+                )
+
+    def test_verify_linux_mold_unsets_rustc_wrapper(self):
+        seen_envs: list[dict[str, str]] = []
+
+        def fake_runner(cmd, **kwargs):
+            seen_envs.append(dict(kwargs["env"]))
+            return subprocess.CompletedProcess(cmd, 0, "", "mold 3.0.0")
+
+        res = tools.verify_linux_mold(
+            env={"PATH": os.environ.get("PATH", ""), "RUSTC_WRAPPER": "sccache"},
+            runner=fake_runner,
+        )
+        self.assertTrue(res["verified"])
+        self.assertNotIn("RUSTC_WRAPPER", seen_envs[0])
+
+
 if __name__ == "__main__":
     unittest.main()

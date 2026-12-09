@@ -425,8 +425,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Linux 零 Electron Web+Core 共享构建：单次编译 Linux Core 与 Runtime，
-  # 供已转正的 Linux 必选门禁（gui-web-core）和尚未转正的影子准入通道共同复用。
+  # Linux 零 Electron Web+Core 共享构建：仅只读恢复 ci.yml linux-rust-build 发布的 core-prebuilt-v2 缓存，
+  # 未命中时在同作业内用 sccache + mold 回退构建，不执行缓存写入（保持单发布者所有权）。
   gui-linux-core-build:
     name: Linux Web+Core build
     needs: [scope]
@@ -434,7 +434,6 @@ jobs:
     outputs:
       core_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
       linux_core_manifest_sha256: ${{ steps.finalize-linux-core.outputs.manifest_sha256 }}
-      cache_saved: ${{ steps.core-cache-save.outcome == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -449,27 +448,51 @@ jobs:
         with:
           name: ci-plan-${{ github.run_id }}
           path: target/ci
-      - name: Compute canonical Linux Core cache key
+      - name: Compute canonical Linux Core v2 cache key
         id: core-key
         run: python3 scripts/core-cache.py key --target-os Linux --target-arch X64 --github-output "$GITHUB_OUTPUT"
-      - name: Restore prebuilt Linux Core cache (exact key only)
+      - name: Restore prebuilt Linux Core v2 cache (exact key only, read-only)
         id: core-cache-restore
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: target/ci/core-prebuilt
           key: ${{ steps.core-key.outputs.cache_key }}
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: steps.core-cache-restore.outputs.cache-hit != 'true'
+      - name: Restore pinned CI Rust tools for fallback mold/sccache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
-          shared-key: host-debug-${{ runner.os }}
-          save-if: false
-      - name: Ensure cmake is available for Linux Core build
+          path: ${{ runner.temp }}/ci-rust-tools
+          key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
+      - name: Configure fallback sccache and mold tools
+        id: rust-env
+        run: |
+          python3 scripts/ci-rust-tools.py install --tools sccache mold --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
+          day="$(date -u +%Y-%m-%d)"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/sccache"
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+            echo "SCCACHE_CACHE_SIZE=1200M"
+          } >> "$GITHUB_ENV"
+      - name: Restore Linux sccache on Core cache miss (read-only)
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+          restore-keys: |
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Ensure cmake and clang are available for Linux Core fallback build
         if: steps.core-cache-restore.outputs.cache-hit != 'true'
         run: |
-          if ! command -v cmake >/dev/null 2>&1; then
+          missing=()
+          if ! command -v cmake >/dev/null 2>&1; then missing+=(cmake); fi
+          if ! command -v clang >/dev/null 2>&1; then missing+=(clang); fi
+          if [ "${#missing[@]}" -gt 0 ]; then
             apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
             for attempt in 1 2 3; do
-              if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends cmake; then
+              if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends "${missing[@]}"; then
                 break
               fi
               if [ "$attempt" -eq 3 ]; then
@@ -489,7 +512,7 @@ jobs:
           if [ "$REQUIRED_BUILD" = "true" ]; then
             python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-web-core-build --output target/ci/checks/gui-linux-core-build
           else
-            python3 scripts/core-cache.py restore-or-build --target-os Linux --target-arch X64 --cache-dir target/ci/core-prebuilt --manifest-out target/ci/gui/linux-core-manifest.json --pack-out target/ci/core-prebuilt-pack --plan-hash "${{ needs.scope.outputs.plan_hash }}" --ci-run-id "${{ github.run_id }}"
+            python3 scripts/core-cache.py restore-or-build --target-os Linux --target-arch X64 --cache-dir target/ci/core-prebuilt --manifest-out target/ci/gui/linux-core-manifest.json --plan-hash "${{ needs.scope.outputs.plan_hash }}" --ci-run-id "${{ github.run_id }}"
           fi
       - name: Finalize Linux Core build outputs and manifest
         id: finalize-linux-core
@@ -505,19 +528,13 @@ jobs:
             --manifest-in target/ci/gui/linux-core-manifest.json \
             --manifest-out target/ci/gui/linux-core-manifest.json \
             --archive-out target/ci/gui/linux-gui-core-build.tar.gz \
-            --pack-dir target/ci/core-prebuilt-pack \
-            --sync-cache-dir target/ci/core-prebuilt \
             --plan-hash "${{ needs.scope.outputs.plan_hash }}" \
             --ci-run-id "${{ github.run_id }}" \
             --github-output "$GITHUB_OUTPUT" \
             "${report_args[@]}"
-      - name: Save prebuilt Linux Core cache on main
-        id: core-cache-save
-        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: target/ci/core-prebuilt
-          key: ${{ steps.core-key.outputs.cache_key }}
+      - name: Show fallback sccache statistics
+        if: ${{ always() && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        run: sccache --show-stats
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: core-artifact
         if: ${{ always() && !cancelled() && (needs.scope.outputs.gui_web_core_build != 'true' || steps.build.outputs.linux_gui_core_ready == 'true') && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
@@ -920,10 +937,34 @@ jobs:
         with:
           path: target/ci/core-prebuilt
           key: ${{ steps.core-key.outputs.cache_key }}
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Restore pinned macOS sccache tool on Core cache miss
         if: steps.core-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
-          shared-key: host-debug-${{ runner.os }}
+          path: ${{ runner.temp }}/ci-rust-tools
+          key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
+      - name: Configure macOS fallback sccache (native Apple linker preserved)
+        id: rust-env
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
+        run: |
+          python3 scripts/ci-rust-tools.py install --tools sccache --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
+          day="$(date -u +%Y-%m-%d)"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/sccache"
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+            echo "SCCACHE_CACHE_SIZE=800M"
+          } >> "$GITHUB_ENV"
+      - name: Restore macOS sccache on Core cache miss (read-only)
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+          restore-keys: |
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Identify private Bash cache
         id: runtime-shell
         if: steps.core-cache-restore.outputs.cache-hit != 'true'
@@ -970,6 +1011,9 @@ jobs:
         with:
           path: target/ci/core-prebuilt
           key: ${{ steps.core-key.outputs.cache_key }}
+      - name: Show fallback macOS sccache statistics
+        if: ${{ always() && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        run: sccache --show-stats
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: core-inputs
         if: ${{ always() && !cancelled() && steps.build.outputs.artifact_ready == 'true' && steps.finalize-core.outputs.manifest_sha256 != '' }}
@@ -1225,12 +1269,38 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      - name: Restore pinned CI Rust tools
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/ci-rust-tools
+          key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
+      - name: Configure sccache and Linux mold
+        id: rust-env
+        run: |
+          python3 scripts/ci-rust-tools.py install --tools sccache mold --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
+          day="$(date -u +%Y-%m-%d)"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/sccache"
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
+          } >> "$GITHUB_ENV"
+      - name: Restore Linux sccache (read-only)
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+          restore-keys: |
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+            sccache-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Prepare native Linux dependencies
         run: |
           apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
           for attempt in 1 2 3; do
-            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 cmake; then
+            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 cmake clang; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -1354,7 +1424,7 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci-gate.py --workflow gui --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}"
       - name: Prune stale main-branch Actions caches after saves
-        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui-linux-core-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000

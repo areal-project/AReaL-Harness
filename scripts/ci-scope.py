@@ -87,6 +87,7 @@ WORKFLOW_GROUPS = {
         "host-protocol",
         "verify",
         "verify-build",
+        "verify-native-schema",
         "verify-tests",
         "verify-integration",
         "native",
@@ -114,9 +115,12 @@ JOB_GROUPS = {
         "plan": None,
         "host-protocol": {"host-protocol"},
         "host": {"early", "verify"},
-        "linux-build": {"verify-build"},
+        "linux-rust-build": {"verify-build"},
+        "linux-nextest-build": {"verify-tests"},
+        "linux-native-schema-build": {"verify-native-schema"},
         "rust-tests": {"verify-tests"},
         "linux-integration": {"verify-integration"},
+        "linux-integration-extended": {"verify-integration"},
         "native-macos": {"native"},
         "container": {"container"},
         "dependencies": {"audit"},
@@ -144,17 +148,47 @@ CI_PLATFORMS = {
     for group in set().union(*WORKFLOW_GROUPS.values())
 }
 
-# 按实测时长把 Linux workspace 行为测试拆成 3 片并行执行（覆盖除 areal-runtime-exec-native 外的全部成员）。
+# 按金丝雀实测结果拆分按二进制过滤的双 nextest 归档（控制单包体积 < 350 MB），
+# 并对 areal-engine 采用 hash:1/4..4/4 均匀打散慢测试，覆盖除 areal-runtime-exec-native 外的全部 20 个可移植 crate。
 RUST_TEST_SHARDS = [
     {
-        "shard": "engine",
-        "id": "rust-tests:engine",
+        "shard": "engine-1",
+        "id": "rust-tests:engine-1",
         "packages": ["areal-engine"],
+        "partition": "hash:1/4",
+        "archive": "engine",
+        "archive_file": "target/ci/engine-tests.tar.zst",
+    },
+    {
+        "shard": "engine-2",
+        "id": "rust-tests:engine-2",
+        "packages": ["areal-engine"],
+        "partition": "hash:2/4",
+        "archive": "engine",
+        "archive_file": "target/ci/engine-tests.tar.zst",
+    },
+    {
+        "shard": "engine-3",
+        "id": "rust-tests:engine-3",
+        "packages": ["areal-engine"],
+        "partition": "hash:3/4",
+        "archive": "engine",
+        "archive_file": "target/ci/engine-tests.tar.zst",
+    },
+    {
+        "shard": "engine-4",
+        "id": "rust-tests:engine-4",
+        "packages": ["areal-engine"],
+        "partition": "hash:4/4",
+        "archive": "engine",
+        "archive_file": "target/ci/engine-tests.tar.zst",
     },
     {
         "shard": "host",
         "id": "rust-tests:host",
         "packages": ["areal-host", "areal-app-server", "areal-server", "areal-cli", "areal-tui"],
+        "archive": "host",
+        "archive_file": "target/ci/host-tests.tar.zst",
     },
     {
         "shard": "runtime",
@@ -175,6 +209,8 @@ RUST_TEST_SHARDS = [
             "areal-runtime",
             "areal-runtime-fs",
         ],
+        "archive": "runtime",
+        "archive_file": "target/ci/runtime-tests.tar.zst",
     },
 ]
 
@@ -866,11 +902,13 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
             requires_comparison_base=True,
         )
     if affected["verify"]:
-        add("schema", ["make", "desktop-schema-check"], "verify", phase="commit")
+        # CI 中由并行生产者 linux-native-schema-build 复用预编译 desktop-schema / service-schema 二进制执行（AREAL_SCHEMA_BIN_DIR），
+        # 避免阻塞 linux-rust-build 关键路径；本地 push 检查仍通过默认 make desktop-schema-check 编译校验。
+        add("schema", ["make", "desktop-schema-check"], "verify-native-schema", phase="commit")
         add(
             "schema-rejection",
             ["python3", "scripts/desktop-schemas.py", "--counterexample"],
-            "verify",
+            "verify-native-schema",
             ("schema",),
         )
     if affected["health"]:
@@ -992,7 +1030,40 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 "verify",
                 phase="commit" if name == "rust-lint" else "full",
             )
-        add("verify-core-build", ["make", "build"], "verify-build")
+        add(
+            "verify-core-build",
+            [
+                "python3",
+                "scripts/core-cache.py",
+                "restore-or-build",
+                "--target-os",
+                "Linux",
+                "--target-arch",
+                "X64",
+                "--cache-dir",
+                "target/ci/core-prebuilt",
+                "--manifest-out",
+                "target/ci/linux-core-manifest.json",
+                "--pack-out",
+                "target/ci/core-prebuilt-pack",
+            ],
+            "verify-build",
+            platforms=("linux",),
+        )
+        add(
+            "rust-doc-tests",
+            [
+                "cargo",
+                "test",
+                "--doc",
+                "--locked",
+                "--workspace",
+                "--exclude",
+                "areal-runtime-exec-native",
+            ],
+            "verify-native-schema",
+            platforms=("linux",),
+        )
         for name, target in (
             ("launcher", "launcher-test"),
             ("core-smoke", "smoke"),
@@ -1005,12 +1076,27 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 platforms=("linux",),
             )
         for shard in RUST_TEST_SHARDS:
-            package_args = [arg for package in shard["packages"] for arg in ("-p", package)]
+            filter_expr = " | ".join(f"package({package})" for package in shard["packages"])
+            command = [
+                "cargo",
+                "nextest",
+                "run",
+                "--archive-file",
+                shard["archive_file"],
+                "--workspace-remap",
+                ".",
+                "--no-fail-fast",
+                "-E",
+                filter_expr,
+            ]
+            if "partition" in shard:
+                command.extend(["--partition", shard["partition"]])
             add(
                 shard["id"],
-                ["cargo", "test", "--locked", "--no-fail-fast", *package_args],
+                command,
                 "verify-tests",
                 ("verify-core-build",),
+                platforms=("linux",),
             )
         for shard in LINUX_INTEGRATION_SHARDS:
             if "command" in shard:
@@ -1271,8 +1357,6 @@ def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_bas
                 "target/ci/core-prebuilt",
                 "--manifest-out",
                 "target/ci/gui/linux-core-manifest.json",
-                "--pack-out",
-                "target/ci/core-prebuilt-pack",
             ],
             "gui-web-core-build",
             platforms=("linux",),
@@ -1597,7 +1681,12 @@ if __name__ == "__main__":
     web_core = linux_web_core_matrix(plan, manifest)
     rust_test_matrix = {
         "include": [
-            {"shard": shard["shard"], "item": shard["id"]}
+            {
+                "shard": shard["shard"],
+                "item": shard["id"],
+                "archive": shard["archive"],
+                "archive_file": shard["archive_file"],
+            }
             for shard in RUST_TEST_SHARDS
             if any(item["id"] == shard["id"] for item in plan["items"])
         ]
@@ -1610,7 +1699,8 @@ if __name__ == "__main__":
                 "items": ",".join(item_id for item_id in shard["items"] if item_id in planned_ids),
             }
             for shard in LINUX_INTEGRATION_SHARDS
-            if any(item_id in planned_ids for item_id in shard["items"])
+            if shard["shard"] != "extended"
+            and any(item_id in planned_ids for item_id in shard["items"])
         ]
     }
     if "verify" in groups:
@@ -1636,12 +1726,12 @@ if __name__ == "__main__":
             },
             {
                 "os": "ubuntu-24.04",
-                "name": "Linux schema and scripts",
+                "name": "Linux SDK and scripts",
                 "target": "verify",
                 "items": ",".join(script_items),
-                "setup": "setup",
+                "setup": "setup-node",
                 "log": "scripts",
-                "rust_cache": True,
+                "rust_cache": False,
             },
         ]
     else:
@@ -1651,7 +1741,7 @@ if __name__ == "__main__":
                 "name": "Linux static and lint",
                 "target": "early",
                 "items": "",
-                "setup": "setup",
+                "setup": "early-docs",
                 "log": "verify",
                 "rust_cache": False,
             }

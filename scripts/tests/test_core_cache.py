@@ -922,10 +922,14 @@ class TestCrossOsDeterminismAndSensitivity(CoreCacheFixtureBase):
             linux_from_linux["targetCacheKey"], darwin_from_darwin["targetCacheKey"]
         )
         self.assertTrue(
-            linux_from_linux["targetCacheKey"].startswith("core-prebuilt-v1-Linux-X64-")
+            linux_from_linux["targetCacheKey"].startswith("core-prebuilt-v2-Linux-X64-")
         )
         self.assertTrue(
             darwin_from_darwin["targetCacheKey"].startswith("core-prebuilt-v1-macOS-ARM64-")
+        )
+        self.assertEqual(linux_from_linux["profile"]["linker"], "clang")
+        self.assertEqual(
+            linux_from_linux["profile"]["targetRustflags"], "-C link-arg=-fuse-ld=mold"
         )
 
     def test_key_changes_when_compile_or_recipe_inputs_change(self):
@@ -1010,6 +1014,11 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
                 cache_dir = Path(self.temp.name) / f"cache-{target_os}"
                 manifest_out = Path(self.temp.name) / f"manifest-{target_os}.json"
                 env = self._clean_env()
+                if target_os == "Linux":
+                    env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"] = "clang"
+                    env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] = (
+                        "-C link-arg=-fuse-ld=mold"
+                    )
                 codesign_calls: list[list[str]] = []
 
                 def fake_run(cmd, **kwargs):
@@ -1211,6 +1220,9 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
             core_cache.pack(repo, "macOS", "ARM64", out_dir, env=env)
 
         # areal build-info 返回 unknown-nogit 必须拒绝打包
+        linux_env = dict(env)
+        linux_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"] = "clang"
+        linux_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] = "-C link-arg=-fuse-ld=mold"
         core_cache.wipe_core_outputs(repo / "target/debug")
         self._populate_target_debug(repo, "Linux", "X64", input_hash="unknown-nogit")
         # 让 verification-build.json 看起来匹配真实 hash，专门测试 areal build-info 拦截
@@ -1227,13 +1239,24 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
             ),
             self.assertRaisesRegex(ValueError, "unknown-nogit"),
         ):
+            core_cache.pack(repo, "Linux", "X64", out_dir, env=linux_env)
+
+        # Linux v2 配方缺少 clang/mold 标志时 pack 必须 fail-closed
+        with (
+            patch.object(
+                core_cache,
+                "observe_rustc",
+                return_value=self._mock_rustc("x86_64-unknown-linux-gnu"),
+            ),
+            self.assertRaisesRegex(ValueError, "effective RUSTFLAGS mismatch"),
+        ):
             core_cache.pack(repo, "Linux", "X64", out_dir, env=env)
 
         # 无 .git 目录本身必须拒绝计算缓存键与打包
         nogit_repo = Path(self.temp.name) / "nogit-pack"
         shutil.copytree(repo, nogit_repo, ignore=shutil.ignore_patterns(".git", "target"))
         with self.assertRaisesRegex(ValueError, "unknown-nogit"):
-            core_cache.pack(nogit_repo, "Linux", "X64", out_dir, env=env)
+            core_cache.pack(nogit_repo, "Linux", "X64", out_dir, env=linux_env)
 
     def test_restore_or_build_hit_skips_make_build_and_miss_enforces_canonical_env(self):
         repo, rev = self._create_fixture_repo("restore-or-build")
@@ -1286,6 +1309,11 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
             build_env = observed_build_envs[0]
             self.assertEqual(build_env["CARGO_PROFILE_DEV_DEBUG"], "0")
             self.assertEqual(build_env["CARGO_INCREMENTAL"], "0")
+            self.assertEqual(build_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"], "clang")
+            self.assertEqual(
+                build_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"],
+                "-C link-arg=-fuse-ld=mold",
+            )
             self.assertNotIn("RUSTFLAGS", build_env)
             self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", build_env)
             self.assertNotIn("AREAL_DEFAULT_BOT_GATEWAY_URL", build_env)
