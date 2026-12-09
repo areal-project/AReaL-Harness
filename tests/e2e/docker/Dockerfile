@@ -22,6 +22,7 @@ FROM chef AS planner
 COPY upstream/pins.json ./upstream/pins.json
 COPY Cargo.toml Cargo.lock ./
 COPY core ./core
+COPY clients/client-core ./clients/client-core
 COPY clients/cli ./clients/cli
 COPY clients/tui ./clients/tui
 COPY runtime ./runtime
@@ -38,6 +39,7 @@ RUN cargo chef cook --locked --profile "${BUILD_PROFILE}" --recipe-path /src/rec
 COPY upstream/pins.json ./upstream/pins.json
 COPY Cargo.toml Cargo.lock ./
 COPY core ./core
+COPY clients/client-core ./clients/client-core
 COPY clients/cli ./clients/cli
 COPY clients/tui ./clients/tui
 COPY runtime ./runtime

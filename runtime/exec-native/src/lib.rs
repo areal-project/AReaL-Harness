@@ -60,6 +60,58 @@ fn prepare_system_python(execution: &mut Execution) {
 }
 
 #[cfg(target_os = "macos")]
+static XCRUN_DB_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+extern "C" fn cleanup_trusted_xcrun_db() {
+    if let Some(dir) = XCRUN_DB_DIR.get() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// 在可信宿主侧预生成只读 `xcrun_db`，避免 Xcode 活动工具链下的 `/usr/bin/git` 在沙箱内尝试调用 `xcodebuild` 或读取宿主临时目录。
+#[cfg(target_os = "macos")]
+pub(crate) fn trusted_xcrun_db() -> Option<&'static std::path::Path> {
+    static DB: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let git = areal_runtime_host_tools::system_git().ok()?;
+        if !git.starts_with("/Applications/") {
+            return None;
+        }
+        let dir = tempfile::Builder::new()
+            .prefix(".ar-xcrun-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .ok()?;
+        let canonical_dir = dir.path().canonicalize().ok()?;
+        let db_path = canonical_dir.join("xcrun_db");
+        let output = std::process::Command::new("/usr/bin/xcrun")
+            .args(["--find", "git"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("xcrun_db", &db_path)
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        if !output.status.success() || !db_path.is_file() {
+            return None;
+        }
+        let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o444));
+        let canonical_db = db_path.canonicalize().ok()?;
+        // 保持目录在进程生命周期内有效，退出时由 atexit 清理，避免残留临时目录。
+        let kept = dir.keep();
+        if XCRUN_DB_DIR.set(kept).is_ok() {
+            unsafe {
+                libc::atexit(cleanup_trusted_xcrun_db);
+            }
+        }
+        Some(canonical_db)
+    })
+    .as_deref()
+}
+
+#[cfg(target_os = "macos")]
 fn prepare_system_git(execution: &mut Execution) {
     if let Ok(git) = areal_runtime_host_tools::system_git() {
         // 受限任务不隐式导入宿主 Git 配置或属性；仓库内配置仍由原权限校验。
@@ -75,6 +127,12 @@ fn prepare_system_git(execution: &mut Execution) {
                 .env
                 .entry(name.into())
                 .or_insert_with(|| value.into());
+        }
+        if let Some(db) = trusted_xcrun_db() {
+            execution
+                .env
+                .entry("xcrun_db".into())
+                .or_insert_with(|| db.to_string_lossy().into_owned());
         }
         if execution
             .argv

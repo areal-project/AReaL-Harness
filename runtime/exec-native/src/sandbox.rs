@@ -83,9 +83,13 @@ const BASE: &str = r#"
 (allow process-exec file-read* file-map-executable
   (regex #"^/(Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer|Library/Developer/CommandLineTools)/Library/Frameworks/Python3[.]framework(/|$)"))
 (allow file-read-metadata
-  (regex #"^/(Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer|Library/Developer/CommandLineTools)/usr(/(bin|libexec|share))?$"))
+  (regex #"^/(Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer|Library/Developer/CommandLineTools)/usr(/(bin|lib|libexec|share))?$"))
+(allow file-read* file-map-executable
+  (regex #"^/Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer/usr/lib/libxcrun[.]dylib$"))
+(allow file-read*
+  (regex #"^/Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Info[.]plist$"))
 (allow process-exec file-read* file-map-executable
-  (regex #"^/(Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer|Library/Developer/CommandLineTools)/usr/(bin/git$|libexec/git-core(/|$))"))
+  (regex #"^/(Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer|Library/Developer/CommandLineTools)/usr/(bin/(git|xcrun)$|libexec/git-core(/|$))"))
 (allow file-read*
   (regex #"^/(Applications/Xcode(_[0-9]+([.][0-9]+)*)?[.]app/Contents/Developer|Library/Developer/CommandLineTools)/usr/share/git-core/templates(/|$)"))
 (allow file-read-metadata
@@ -328,6 +332,18 @@ pub fn command(execution: &Execution, profile: Profile) -> Result<Vec<String>> {
             "(allow process-exec file-read* file-map-executable (regex (param \"HELPER{index}\")))\n",
         ));
         for ancestor in helper.ancestors().skip(1) {
+            ancestors.insert(escape(absolute_utf8(ancestor)?));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(db) = crate::trusted_xcrun_db()
+        && execution.env.get("xcrun_db").map(Path::new) == Some(db)
+        && db.canonicalize().ok().as_deref() == Some(db)
+    {
+        // 只对可信宿主生成的单文件只读缓存放行，绝不信任调用方传入的任意 xcrun_db 路径。
+        command.push(format!("-DXCRUNDB=^{}$", escape(absolute_utf8(db)?)));
+        policy.push_str("(allow file-read* (regex (param \"XCRUNDB\")))\n");
+        for ancestor in db.ancestors().skip(1) {
             ancestors.insert(escape(absolute_utf8(ancestor)?));
         }
     }
