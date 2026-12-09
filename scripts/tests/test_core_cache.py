@@ -1348,7 +1348,20 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
         # 创建一个仅改文档的新提交 rev_new（不改变 Core source_input_hash，因此缓存键相同但 revision 不同！）
         (repo / "README.md").write_text("docs-only change\n", encoding="utf-8")
         subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
-        subprocess.run(["git", "commit", "-qm", "docs bump"], cwd=repo, check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "docs bump",
+            ],
+            cwd=repo,
+            check=True,
+        )
         rev_new = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
         self.assertNotEqual(rev_old, rev_new)
 
