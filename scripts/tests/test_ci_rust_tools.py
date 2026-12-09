@@ -430,8 +430,10 @@ class CachePruningTests(unittest.TestCase):
         caches = [self._entry(1, "node-cache-Linux-huge", 8_500_000_000, "2026-04-01T00:00:00Z")]
         plan = tools.plan_cache_pruning(caches, max_bytes=8_000_000_000)
         self.assertEqual(plan["quotaStatus"], "over_budget")
+        seen_calls: list[list[str]] = []
 
         def fake_gh(cmd, *, cwd, text, capture_output, check):
+            seen_calls.append(list(cmd))
             payload = {"total_count": 1, "actions_caches": caches}
             return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
 
@@ -450,8 +452,10 @@ class CachePruningTests(unittest.TestCase):
                 ]
             )
         self.assertEqual(code, 1)
+        self.assertEqual(len(seen_calls), 1)
         reported = json.loads(stdout.getvalue())
         self.assertEqual(reported["quotaStatus"], "over_budget")
+        self.assertEqual(reported["totalBytesAfter"], 8_500_000_000)
 
 
 class NextestPartitionVerificationTests(unittest.TestCase):

@@ -371,8 +371,9 @@ def install_tools(
     os_name: str | None = None,
     arch: str | None = None,
     github_path: Path | None = None,
-    fetcher: Callable[[str], bytes] = download_bytes,
+    fetcher: Callable[[str], bytes] | None = None,
 ) -> dict[str, Any]:
+    fetch_fn = download_bytes if fetcher is None else fetcher
     resolved_os = normalize_os(os_name)
     resolved_arch = normalize_arch(arch)
     selected = tools if tools else default_tools_for_platform(resolved_os, resolved_arch)
@@ -398,7 +399,7 @@ def install_tools(
             )
             continue
 
-        archive_bytes = fetcher(spec.url)
+        archive_bytes = fetch_fn(spec.url)
         binary_bytes = extract_verified_binary(archive_bytes, spec)
         _write_executable_atomic(binary_path, binary_bytes)
         for link_name, target_name in spec.symlinks:
@@ -446,9 +447,10 @@ def verify_linux_mold(
     *,
     bin_dir: Path | None = None,
     env: dict[str, str] | None = None,
-    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> dict[str, Any]:
     """编译最小临时 crate 验证 clang + mold 链接路径未被 RUSTFLAGS 覆盖且真实命中 mold。"""
+    run_fn = subprocess.run if runner is None else runner
     effective_env = dict(os.environ if env is None else env)
     for conflicting in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
         if effective_env.get(conflicting):
@@ -474,7 +476,7 @@ def verify_linux_mold(
             encoding="utf-8",
         )
         (crate_dir / "src/main.rs").write_text("fn main() {}\n", encoding="utf-8")
-        completed = runner(
+        completed = run_fn(
             ["cargo", "build", "--verbose"],
             cwd=crate_dir,
             env=effective_env,
@@ -507,14 +509,15 @@ def _gh_list_caches(
     repo: str,
     *,
     per_page: int = 100,
-    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> list[dict[str, Any]]:
+    run_fn = subprocess.run if runner is None else runner
     caches: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
     page = 1
     while True:
         endpoint = f"repos/{repo}/actions/caches?per_page={per_page}&page={page}"
-        completed = runner(
+        completed = run_fn(
             ["gh", "api", endpoint],
             cwd=ROOT,
             text=True,
@@ -546,10 +549,11 @@ def _gh_delete_cache(
     repo: str,
     cache_id: int,
     *,
-    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> None:
+    run_fn = subprocess.run if runner is None else runner
     endpoint = f"repos/{repo}/actions/caches/{cache_id}"
-    completed = runner(
+    completed = run_fn(
         ["gh", "api", "-X", "DELETE", endpoint],
         cwd=ROOT,
         text=True,
@@ -637,7 +641,7 @@ def prune_caches(
     target_ref: str = DEFAULT_MAIN_REF,
     max_bytes: int = DEFAULT_MAX_CACHE_BYTES,
     dry_run: bool = False,
-    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> dict[str, Any]:
     caches = _gh_list_caches(repo, runner=runner)
     plan = plan_cache_pruning(caches, target_ref=target_ref, max_bytes=max_bytes)
