@@ -8,6 +8,9 @@ import { createRequire } from "node:module";
 const { pageTopology } = createRequire(import.meta.url)("@areal/workbench/history-projection");
 import type { Data } from "./services.js";
 import { rememberDisclosure } from "./conversationReading.js";
+import { TurnTranscriptProvider } from "./messages/turnTranscriptContext.js";
+import { TurnUiStateStore } from "./messages/turnUiStateStore.js";
+import { turnResourceCache } from "./messages/turnResourceCache.js";
 
 vi.mock("./i18n/IntlProvider.js", async () => {
   const { createIntl } = await import("react-intl");
@@ -16,6 +19,13 @@ vi.mock("./i18n/IntlProvider.js", async () => {
   const t: Translate = (id, values) => intl.formatMessage({ id }, values);
   return { useI18n: () => ({ t }) };
 });
+vi.mock("./settings/preferences.js", () => ({
+  useCodePreferences: () => ({
+    fontSizePx: 13,
+    lightTheme: "github-light",
+    darkTheme: "github-dark",
+  }),
+}));
 
 const project = { state: { connected: true, threads: { thread: { executionConnected: true } } } };
 const read = (id: string) => ({
@@ -525,5 +535,143 @@ describe("TurnExecution failures", () => {
       items: [toolA, toolB, read("c")],
     };
     expect(compare(prev, nextWithNewTool)).toBe(false);
+  });
+
+  it("expands only the enclosing ReadingActivityGroup on DisclosureRevealStore.requestReveal(turnId, itemId)", () => {
+    const store = new TurnUiStateStore();
+    const ownerKey = JSON.stringify(["proj-1", "thread"]);
+    const revealStore = store.getDisclosureRevealStore("main", ownerKey);
+    const agentBreak = {
+      ...read("spawn-mid"),
+      tool: "agent_spawn",
+      contentItems: [{ type: "text", text: JSON.stringify({ threadId: "child-1" }) }],
+    };
+    const items = [read("a1"), read("a2"), agentBreak, read("b1"), read("b2")];
+    const readingKey = JSON.stringify(["proj-1", "thread", "turn-exec-rev", "exec-1"]);
+
+    revealStore.requestReveal("turn-exec-rev", "b2");
+    const markup = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        { value: { viewId: "main", ownerKey, revealStore, uiStateStore: store } },
+        createElement(TurnExecution, {
+          items,
+          turn: { id: "turn-exec-rev", status: "completed" },
+          project,
+          threadId: "thread",
+          readingKey,
+          renderItem: (item) => createElement("span", null, `row:${item.id}`),
+        }),
+      ),
+    );
+    const groupButtons = [...markup.matchAll(/<button[^>]*aria-label="已探索"[^>]*>/g)].map((m) =>
+      m[0].includes('aria-expanded="true"') ? "true" : "false",
+    );
+    // First group (a1, a2) stays collapsed; second group containing b2 expands!
+    expect(groupButtons).toEqual(["false", "true"]);
+  });
+
+  it("persists ToolEvent diffOpen, CommandDetails expanded, and ImageDisclosure open while hydrating tool review from turnResourceCache", () => {
+    turnResourceCache.clear();
+    const store = new TurnUiStateStore();
+    const ownerKey = JSON.stringify(["p1", "t1"]);
+    const revealStore = store.getDisclosureRevealStore("main", ownerKey);
+
+    // 1. Persisted diffOpen + cached review (0 redundant readTurnReview calls)
+    const fileItem = {
+      id: "edit-1",
+      type: "dynamicToolCall",
+      tool: "fs_write",
+      status: "completed",
+      success: true,
+      arguments: { path: "src/app.ts", text: "export const x = 2;" },
+      contentItems: [
+        {
+          type: "inputText",
+          text: JSON.stringify({
+            path: "workspace://repo/src/app.ts",
+            sha256: "b".repeat(64),
+            size: 19,
+          }),
+        },
+      ],
+    };
+    const editKey = JSON.stringify(["p1", "t1", "turn-edit", "edit-1", "tool"]);
+    store.setEntry("main", ownerKey, `tool-diff:${editKey}`, true);
+    turnResourceCache.set(
+      {
+        connectionId: "conn-tool",
+        projectId: "p1",
+        sourceThreadId: "t1",
+        resourceKind: "tool-review",
+        generation: "gen-1",
+        turnId: "turn-edit",
+        itemId: "edit-1",
+        identitySig: "src/app.ts",
+      },
+      {
+        itemId: "edit-1",
+        diff: "-export const x = 1;\n+export const x = 2;",
+        file: {
+          path: "src/app.ts",
+          additions: 1,
+          deletions: 1,
+          beforeText: "export const x = 1;",
+          afterText: "export const x = 2;",
+        },
+      },
+    );
+    const readTurnReview = vi.fn();
+    const editHtml = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        {
+          value: {
+            viewId: "main",
+            ownerKey,
+            connectionId: "conn-tool",
+            generation: "gen-1",
+            uiStateStore: store,
+          },
+        },
+        createElement(ToolEvent, {
+          item: fileItem,
+          projectId: "p1",
+          threadId: "t1",
+          turnId: "turn-edit",
+          mediaGeneration: "gen-1",
+          onFile: vi.fn(),
+          readTurnReview,
+        }),
+      ),
+    );
+    expect(editHtml).toContain("+1 -1");
+    expect(editHtml).toContain('aria-label="本次文件更改"');
+    expect(readTurnReview).not.toHaveBeenCalled();
+
+    // 2. Reactive DisclosureReveal + persisted CommandDetails expanded
+    const cmdItem = {
+      ...command("cmd-reveal"),
+      arguments: { command: "pnpm run build --verbose" },
+    };
+    const cmdKey = JSON.stringify(["p1", "t1", "turn-cmd", "cmd-reveal", "tool"]);
+    store.setEntry("main", ownerKey, `tool-command:${cmdKey}`, true);
+    revealStore.requestReveal("turn-cmd", "cmd-reveal");
+    const cmdHtml = renderToStaticMarkup(
+      createElement(
+        TurnTranscriptProvider,
+        { value: { viewId: "main", ownerKey, revealStore, uiStateStore: store } },
+        createElement(ToolEvent, {
+          item: cmdItem,
+          projectId: "p1",
+          threadId: "t1",
+          turnId: "turn-cmd",
+        }),
+      ),
+    );
+    expect(cmdHtml).toContain("pnpm run build --verbose");
+    expect(cmdHtml).toContain('aria-expanded="true"');
+    expect(cmdHtml).not.toContain("command-input-clamped");
+    turnResourceCache.clear();
   });
 });

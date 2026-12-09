@@ -1,12 +1,19 @@
 import { retryProgress, runningCompaction } from "./conversationEvents.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { memo, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useEffect, type ComponentProps, type ReactNode } from "react";
 import { ActivityGroup, ThinkingStatus } from "@areal/ui/compositions";
 import "@areal/ui/conversation.css";
 import { spawnedAgent } from "./AgentIdentity.js";
 import { CircleAlert } from "lucide-react";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
+import { turnUiStateStore, usePersistedTurnState } from "./messages/turnUiStateStore.js";
+import {
+  parseReadingKeyTuple,
+  usePendingDisclosureReveal,
+  useTurnRevealStore,
+  useTurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
 import {
   activityLabel,
   activityRunHeading,
@@ -26,18 +33,65 @@ import { dataItems, stringItems } from "./data-shapes.js";
 
 function ReadingActivityGroup({
   readingKey,
+  turnId,
+  runId,
+  itemIds,
   ...props
-}: ComponentProps<typeof ActivityGroup> & { readingKey?: string }) {
-  const [open, setOpen] = useState(
+}: ComponentProps<typeof ActivityGroup> & {
+  readingKey?: string;
+  turnId?: string;
+  runId?: string;
+  itemIds?: readonly string[];
+}) {
+  const scope = useTurnTranscriptScope();
+  const store = scope.uiStateStore ?? turnUiStateStore;
+  const parsed = parseReadingKeyTuple(readingKey);
+  const resolvedTurnId = turnId ?? parsed.turnId ?? scope.turnId ?? "";
+  const ownerKey =
+    scope.ownerKey ??
+    parsed.ownerKey ??
+    (readingKey
+      ? `turn-exec:${readingKey}`
+      : resolvedTurnId
+        ? `turn-exec:${resolvedTurnId}`
+        : "turn-exec");
+  const entryKey = readingKey
+    ? `activity-group:${readingKey}`
+    : `activity-group:${resolvedTurnId}:${runId ?? ""}`;
+  const [persistedOpen, setPersistedOpen] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    entryKey,
     () => (readingKey ? readingDisclosure(readingKey) : undefined) ?? false,
+    store,
   );
+  const revealStore = useTurnRevealStore(ownerKey);
+  const reveal = usePendingDisclosureReveal({
+    revealStore,
+    turnId: resolvedTurnId,
+    matchesItem: itemIds
+      ? (latestItemId) => latestItemId === runId || itemIds.includes(latestItemId)
+      : undefined,
+    handledKey: `activity-group-reveal:${entryKey}`,
+    viewId: scope.viewId,
+    ownerKey,
+    uiStateStore: store,
+  });
+  const effectiveOpen = persistedOpen || reveal.pending;
+  useEffect(() => {
+    if (!reveal.pending) return;
+    reveal.markHandled();
+    if (readingKey) rememberDisclosure(readingKey, true);
+    setPersistedOpen(true);
+  }, [reveal.pending, reveal.version, readingKey, setPersistedOpen]);
+
   return (
     <ActivityGroup
       {...props}
-      open={open}
+      open={effectiveOpen}
       onOpenChange={(next) => {
         if (readingKey) rememberDisclosure(readingKey, next);
-        setOpen(next);
+        setPersistedOpen(next);
       }}
     />
   );
@@ -239,6 +293,9 @@ export const TurnExecution = memo(
             <ReadingActivityGroup
               key={run.id}
               readingKey={readingKey && JSON.stringify([readingKey, run.id, "activity"])}
+              turnId={typeof turn.id === "string" ? turn.id : undefined}
+              runId={run.id}
+              itemIds={run.items.map((entry) => String(entry.id ?? ""))}
               presentation={grouped ? "collapsible" : "inline"}
               label={heading.label}
               icon={grouped ? <ActivityIcon kind={icon} /> : undefined}

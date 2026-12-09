@@ -57,6 +57,7 @@ import { STREAMDOWN_CONTROLS } from "./streamdown-controls.js";
 import { createIncrementalMarkdownBlockParser } from "./streaming-markdown-blocks.js";
 import { parsePluginStableId } from "../../mentions/mentionMarkdown.js";
 import { messageResponseSettled } from "../../conversationReadingDom.js";
+import { usePinTurnWhile, useTurnTranscriptScope } from "../../messages/turnTranscriptContext.js";
 const LINK_SAFETY_DISABLED = { enabled: false } as const;
 const AREAL_BLOB_URL_RE = /^areal:\/\/blob\/[A-Za-z0-9_-]+$/;
 // Markdown file resources and agent replies often contain bare relative links and
@@ -236,6 +237,10 @@ export type MessageResponseProps = {
   /** A paragraph holding only one file link may become a file card; null keeps the link. */
   onRenderFileCard?: (path: string, label: string) => ReactNode;
   diagramScope?: string;
+  /** 按 (viewId, owner, turnId, itemId, offset) 派生的持久化作用域，供表格横向滚动与代码块状态复用。 */
+  stateScope?: string;
+  /** 位于虚拟化消息流窗口内时设为 true，立即激活代码块语法高亮而不依赖 IntersectionObserver。 */
+  eagerHighlight?: boolean;
   onExpandDiagram?: (selection: DiagramSelection) => void;
   webPreviews?: boolean;
   className?: string;
@@ -249,6 +254,8 @@ export const MessageResponse = memo(function MessageResponse({
   onRenderImage,
   onRenderFileCard,
   diagramScope,
+  stateScope,
+  eagerHighlight,
   onExpandDiagram,
   webPreviews = false,
   className,
@@ -258,6 +265,10 @@ export const MessageResponse = memo(function MessageResponse({
   preserveLineBreaks = false,
 }: MessageResponseProps) {
   const { fontSizePx } = useCodePreferences();
+  const scope = useTurnTranscriptScope();
+  const effectiveStateScope =
+    stateScope ?? (diagramScope ? JSON.stringify([scope.viewId, diagramScope]) : undefined);
+  const effectiveEagerHighlight = eagerHighlight ?? scope.virtualized ?? false;
   // Snapshot refreshes can replace navigation callbacks. Keep Markdown component
   // types stable so a media read does not remount its own attachment on refresh.
   const callbacks = useRef({
@@ -279,6 +290,7 @@ export const MessageResponse = memo(function MessageResponse({
   const instanceScope = useId();
   const readerScope = diagramScope ?? instanceScope;
   const [diagram, setDiagram] = useState<DiagramSelection | null>(null);
+  usePinTurnWhile(scope.turnId, "portal", diagram !== null);
   // 阅读器归消息所有，不能随流式/静态解析器切换一起卸载。
   const diagramTriggers = useCallback(
     () =>
@@ -544,10 +556,10 @@ export const MessageResponse = memo(function MessageResponse({
       code: ({
         children,
         className: codeClassName,
-        node: _node,
+        node,
         ...props
       }: ComponentProps<"code"> & {
-        node?: unknown;
+        node?: ExtraProps["node"];
       }) => {
         if (!("data-block" in props))
           return (
@@ -563,6 +575,10 @@ export const MessageResponse = memo(function MessageResponse({
           );
         const codeText = String(children ?? "").replace(/\n+$/, "");
         const language = /language-([^\s]+)/.exec(codeClassName ?? "")?.[1] ?? "text";
+        const codeOffset = node?.position?.start?.offset;
+        const codeStateKey = effectiveStateScope
+          ? `${effectiveStateScope}:code:${codeOffset ?? `${language}:${codeText.length}`}`
+          : undefined;
         return (
           <MessageCodeBlock
             code={codeText}
@@ -571,6 +587,8 @@ export const MessageResponse = memo(function MessageResponse({
             theme={theme}
             fontSizePx={fontSizePx}
             readerScope={readerScope}
+            stateKey={codeStateKey}
+            eagerHighlight={effectiveEagerHighlight}
             onExpandDiagram={expandDiagram}
           />
         );
@@ -579,7 +597,9 @@ export const MessageResponse = memo(function MessageResponse({
       li: MarkdownListItem,
       ol: MarkdownOrderedList,
       ul: MarkdownUnorderedList,
-      table: MarkdownTable,
+      table: (tableProps: ComponentProps<typeof MarkdownTable>) => (
+        <MarkdownTable continuityScope={effectiveStateScope} {...tableProps} />
+      ),
       tbody: MarkdownTableBody,
       td: MarkdownTableCell,
       th: MarkdownTableHead,
@@ -596,6 +616,8 @@ export const MessageResponse = memo(function MessageResponse({
       fontSizePx,
       fileReferenceRoot,
       readerScope,
+      effectiveStateScope,
+      effectiveEagerHighlight,
       expandDiagram,
     ],
   );

@@ -40,6 +40,31 @@ import { DiffViewer } from "./components/ui/diff-viewer.js";
 import { MessageActions } from "./MessageActions.js";
 import { SentAttachment } from "./MessageAttachment.js";
 import type { Action, Data } from "./services.js";
+import {
+  isStaleTurnResourceError,
+  turnResourceCache,
+  type TurnResourceKey,
+} from "./messages/turnResourceCache.js";
+import { turnUiStateStore, usePersistedTurnState } from "./messages/turnUiStateStore.js";
+import {
+  objectAuthorityId,
+  usePendingDisclosureReveal,
+  useTurnRevealStore,
+  useTurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
+
+type ToolReviewPayload = {
+  itemId: string;
+  diff?: string;
+  file?: {
+    path: string;
+    additions: number;
+    deletions: number;
+    beforeText: string;
+    afterText: string;
+  };
+  error?: string;
+};
 /** 文件和目录只显示末段名称；完整路径放在悬停提示里。 */
 function fileName(path: string): string {
   return path.replace(/\/+$/, "").split("/").at(-1) || path;
@@ -234,30 +259,117 @@ export function ToolEvent({
   threadId?: string;
 }) {
   const { t } = useI18n();
+  const scope = useTurnTranscriptScope();
+  const store = scope.uiStateStore ?? turnUiStateStore;
   const readingKey = JSON.stringify([projectId, threadId, turnId, item.id, "tool"]);
-  const [open, setOpen] = useState(() => readingDisclosure(readingKey) ?? false);
+  const ownerKey =
+    scope.ownerKey ??
+    (projectId && threadId ? JSON.stringify([projectId, threadId]) : "tool-event");
+  const revealStore = useTurnRevealStore(ownerKey);
+  const [persistedOpen, setPersistedOpen] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    `tool-open:${readingKey}`,
+    () => readingDisclosure(readingKey) ?? false,
+    store,
+  );
+  const reveal = usePendingDisclosureReveal({
+    revealStore,
+    turnId: turnId ?? scope.turnId ?? "",
+    itemId: String(item.id ?? ""),
+    handledKey: `tool-reveal:${readingKey}`,
+    viewId: scope.viewId,
+    ownerKey,
+    uiStateStore: store,
+  });
+  const open = persistedOpen || reveal.pending;
   const [hasOpened, setHasOpened] = useState(open);
-  const [fetching, setFetching] = useState(false);
-  const [readFailed, setReadFailed] = useState(false);
+  useEffect(() => {
+    if (open && !hasOpened) setHasOpened(true);
+  }, [open, hasOpened]);
+  useEffect(() => {
+    if (!reveal.pending) return;
+    reveal.markHandled();
+    rememberDisclosure(readingKey, true);
+    setPersistedOpen(true);
+    setHasOpened(true);
+  }, [reveal.pending, reveal.version, readingKey, setPersistedOpen]);
+
+  const detailsCacheKey = useMemo<TurnResourceKey>(
+    () => ({
+      connectionId: scope.connectionId ?? objectAuthorityId(action ?? onLoadDetails),
+      projectId,
+      sourceThreadId: item.historySource?.threadId ?? threadId ?? "",
+      resourceKind: "tool-details",
+      generation: mediaGeneration ?? scope.generation ?? "",
+      turnId: item.historySource?.turnId ?? turnId ?? "",
+      itemId: item.historySource?.itemId ?? String(item.id ?? ""),
+      identitySig: String(item.id ?? ""),
+    }),
+    [
+      scope.connectionId,
+      action,
+      onLoadDetails,
+      projectId,
+      item.historySource?.threadId,
+      threadId,
+      mediaGeneration,
+      scope.generation,
+      item.historySource?.turnId,
+      turnId,
+      item.historySource?.itemId,
+      item.id,
+    ],
+  );
+  const [fetching, setFetching] = useState(() => turnResourceCache.isInFlight(detailsCacheKey));
+  const [readFailed, setReadFailed] = useState(
+    () => turnResourceCache.get(detailsCacheKey)?.status === "error",
+  );
   const loader = useRef(onLoadDetails);
   loader.current = onLoadDetails;
   const busy = useRef(false);
   const attempted = useRef(false);
   const pending = !!onLoadDetails;
-  const requestDetails = useCallback(async () => {
-    if (busy.current || !loader.current) return;
-    busy.current = true;
-    setFetching(true);
-    setReadFailed(false);
-    try {
-      await loader.current();
-    } catch {
-      setReadFailed(true);
-    } finally {
-      busy.current = false;
+  useEffect(() => {
+    if (!pending) {
+      turnResourceCache.delete(detailsCacheKey);
+      setReadFailed(false);
       setFetching(false);
     }
-  }, []);
+  }, [pending, detailsCacheKey]);
+  const requestDetails = useCallback(
+    async (forceRefresh = false) => {
+      if (busy.current || !loader.current) return;
+      if (!forceRefresh) {
+        const cached = turnResourceCache.get(detailsCacheKey);
+        if (cached?.status === "error") {
+          setReadFailed(true);
+          return;
+        }
+      }
+      busy.current = true;
+      setFetching(true);
+      setReadFailed(false);
+      try {
+        await turnResourceCache.fetch<true>(
+          detailsCacheKey,
+          async () => {
+            await loader.current?.();
+            return true;
+          },
+          { forceRefresh },
+        );
+      } catch (cause) {
+        if (!isStaleTurnResourceError(cause)) {
+          setReadFailed(true);
+        }
+      } finally {
+        busy.current = false;
+        setFetching(false);
+      }
+    },
+    [detailsCacheKey],
+  );
   useEffect(() => {
     if (!open || !pending) {
       attempted.current = false;
@@ -265,27 +377,36 @@ export function ToolEvent({
     }
     if (attempted.current) return;
     attempted.current = true;
-    void requestDetails();
+    void requestDetails(false);
   }, [open, pending, requestDetails]);
   const toggle = () => {
+    const next = !open;
     setHasOpened(true);
-    rememberDisclosure(readingKey, !open);
-    setOpen(!open);
+    rememberDisclosure(readingKey, next);
+    setPersistedOpen(next);
   };
   const [imageError, setImageError] = useState("");
-  const [diffOpen, setDiffOpen] = useState(false);
-  const [review, setReview] = useState<{
-    itemId: string;
-    diff?: string;
-    file?: {
-      path: string;
-      additions: number;
-      deletions: number;
-      beforeText: string;
-      afterText: string;
-    };
-    error?: string;
-  }>();
+  const [diffOpen, setDiffOpen] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    `tool-diff:${readingKey}`,
+    false,
+    store,
+  );
+  const [commandExpanded, setCommandExpanded] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    `tool-command:${readingKey}`,
+    false,
+    store,
+  );
+  const [imageDisclosureOpen, setImageDisclosureOpen] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    ownerKey,
+    `tool-image:${readingKey}`,
+    false,
+    store,
+  );
   const recordId = useId();
   const diffId = useId();
   const view = toolPresentation(item);
@@ -327,47 +448,101 @@ export function ToolEvent({
     [onFile, view.failed, view.running, item],
   );
   const readOnly = item.tool === "fs_read";
+  const reviewCacheKey = useMemo<TurnResourceKey | undefined>(
+    () =>
+      file && !readOnly && turnId && readTurnReview
+        ? {
+            connectionId: scope.connectionId ?? objectAuthorityId(readTurnReview),
+            projectId,
+            sourceThreadId: item.historySource?.threadId ?? threadId ?? "",
+            resourceKind: "tool-review",
+            generation: mediaGeneration ?? scope.generation ?? "",
+            turnId: item.historySource?.turnId ?? turnId,
+            itemId: item.historySource?.itemId ?? String(item.id ?? ""),
+            identitySig: file.path,
+          }
+        : undefined,
+    [
+      file,
+      readOnly,
+      turnId,
+      readTurnReview,
+      scope.connectionId,
+      projectId,
+      item.historySource?.threadId,
+      threadId,
+      mediaGeneration,
+      scope.generation,
+      item.historySource?.turnId,
+      item.historySource?.itemId,
+      item.id,
+    ],
+  );
+  const readCachedReview = (): ToolReviewPayload | undefined => {
+    if (!reviewCacheKey) return undefined;
+    const cached = turnResourceCache.get<ToolReviewPayload>(reviewCacheKey);
+    if (!cached) return undefined;
+    if (cached.status === "ready") return cached.value;
+    return { itemId: item.id, error: cached.errorMessage };
+  };
+  const [review, setReview] = useState<ToolReviewPayload | undefined>(readCachedReview);
   useEffect(() => {
+    if (!file || readOnly || !turnId || !readTurnReview || !reviewCacheKey) {
+      setReview(undefined);
+      return;
+    }
+    const cached = readCachedReview();
+    if (cached) {
+      setReview(cached);
+      return;
+    }
     setReview(undefined);
-    setDiffOpen(false);
-    if (!file || readOnly || !turnId || !readTurnReview) return;
     let active = true;
-    void readTurnReview(turnId, item.id)
-      .then((result) => {
-        if (
-          result.turnId !== turnId ||
-          result.itemId !== item.id ||
-          result.scope !== "tool" ||
-          typeof result.diff !== "string" ||
-          !Array.isArray(result.files) ||
-          result.files.length > 1
-        )
-          throw Error("本次文件比较结果不完整");
-        const change = result.files[0];
-        if (
-          change &&
-          (change.path !== file.path ||
-            typeof change.beforeText !== "string" ||
-            typeof change.afterText !== "string" ||
-            !Number.isSafeInteger(change.additions) ||
-            change.additions < 0 ||
-            !Number.isSafeInteger(change.deletions) ||
-            change.deletions < 0)
-        )
-          throw Error("本次文件版本或行数无法验证");
-        if (active) setReview({ itemId: item.id, diff: result.diff, file: change });
+    void turnResourceCache
+      .fetch<ToolReviewPayload>(
+        reviewCacheKey,
+        async () => {
+          const result = await readTurnReview(turnId, item.id);
+          if (
+            result.turnId !== turnId ||
+            result.itemId !== item.id ||
+            result.scope !== "tool" ||
+            typeof result.diff !== "string" ||
+            !Array.isArray(result.files) ||
+            result.files.length > 1
+          )
+            throw Error("本次文件比较结果不完整");
+          const change = result.files[0];
+          if (
+            change &&
+            (change.path !== file.path ||
+              typeof change.beforeText !== "string" ||
+              typeof change.afterText !== "string" ||
+              !Number.isSafeInteger(change.additions) ||
+              change.additions < 0 ||
+              !Number.isSafeInteger(change.deletions) ||
+              change.deletions < 0)
+          )
+            throw Error("本次文件版本或行数无法验证");
+          return { itemId: item.id, diff: result.diff, file: change };
+        },
+        { formatError: (cause) => errorText(t, cause) },
+      )
+      .then((payload) => {
+        if (active) setReview(payload);
       })
       .catch((cause) => {
-        if (active)
+        if (active && !isStaleTurnResourceError(cause)) {
           setReview({
             itemId: item.id,
             error: errorText(t, cause),
           });
+        }
       });
     return () => {
       active = false;
     };
-  }, [turnId, item.id, file?.path, readOnly, readTurnReview]);
+  }, [turnId, item.id, file?.path, readOnly, readTurnReview, reviewCacheKey, t]);
   const current = review?.itemId === item.id ? review : undefined;
   const mediaSource = turnId
     ? {
@@ -467,6 +642,8 @@ export function ToolEvent({
           <ImageDisclosure
             label={t("chat.tool.images", { count: images.length })}
             state="available"
+            open={imageDisclosureOpen}
+            onOpenChange={setImageDisclosureOpen}
           >
             <div className="tool-image-preview">
               {images.map((part) => (
@@ -631,7 +808,12 @@ export function ToolEvent({
               oldFile={{ name: file.path, contents: current.file.beforeText }}
               newFile={{ name: file.path, contents: current.file.afterText }}
               disableWorkerPool
-              themeType={document.documentElement.classList.contains("dark") ? "dark" : "light"}
+              themeType={
+                typeof document !== "undefined" &&
+                document.documentElement.classList.contains("dark")
+                  ? "dark"
+                  : "light"
+              }
               options={{
                 enableLineSelection: false,
                 enableGutterUtility: false,
@@ -655,7 +837,7 @@ export function ToolEvent({
                     variant="ghost"
                     size="sm"
                     disabled={fetching || detailsLoading}
-                    onClick={() => void requestDetails()}
+                    onClick={() => void requestDetails(true)}
                   >
                     {t("chat.history.retryDetails")}
                   </Button>
@@ -671,7 +853,11 @@ export function ToolEvent({
               )}
             </div>
           ) : isCommand ? (
-            <CommandDetails item={item} />
+            <CommandDetails
+              item={item}
+              expanded={commandExpanded}
+              onExpandedChange={setCommandExpanded}
+            />
           ) : (
             (() => {
               const fileRecord = formatFileToolRecord(item, view.running);

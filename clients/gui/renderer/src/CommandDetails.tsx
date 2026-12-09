@@ -10,7 +10,15 @@ import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 /** Input / collected output / Core outcome, with original member records one
  * disclosure deeper. This view never requests more output or executes commands.
  */
-export function CommandDetails({ item }: { item: Data }) {
+export function CommandDetails({
+  item,
+  expanded,
+  onExpandedChange,
+}: {
+  item: Data;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+}) {
   const { t } = useI18n();
   const view = toolPresentation(item);
   const output = commandResult(item);
@@ -39,6 +47,8 @@ export function CommandDetails({ item }: { item: Data }) {
   return (
     <DetailsView
       heading={t("chat.command.details")}
+      expanded={expanded}
+      onExpandedChange={onExpandedChange}
       status={
         t("chat.activity.status", { state: view.state }) +
         (process.exitCode != null

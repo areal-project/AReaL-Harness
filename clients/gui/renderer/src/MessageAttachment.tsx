@@ -5,7 +5,7 @@ import { observeResize } from "@areal/ui/observe-resize";
 import type { SnapShotSource } from "./services.js";
 import { SnapShotAttachment } from "./snapshots/SnapShotAttachment.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ImageAnnotationList } from "./ImageAnnotationViews.js";
 import type { SentImageAnnotation } from "./imageAnnotations.js";
 import { CloseIcon as XIcon } from "./interfaceIcons.js";
@@ -20,6 +20,18 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from "./components/ui
 import type { Action, Data } from "./services.js";
 import { DocumentPanelIcon } from "./app-shell/panelIcons.js";
 import { ActivityIcon } from "./ActivityIcon.js";
+import {
+  sentMediaCache,
+  StaleSentMediaError,
+  type SentMediaKey,
+  type SentMediaLease,
+} from "./messages/sentMediaCache.js";
+import { turnUiStateStore, usePersistedTurnState } from "./messages/turnUiStateStore.js";
+import {
+  objectAuthorityId,
+  usePinTurnWhile,
+  useTurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
 
 function downloadMedia(url: string, name: string) {
   const link = document.createElement("a");
@@ -157,6 +169,7 @@ function AttachmentTile({
   sent = false,
   compact = false,
   annotation,
+  pinTurnId,
 }: {
   name: string;
   mime: string;
@@ -165,8 +178,11 @@ function AttachmentTile({
   sent?: boolean;
   compact?: boolean;
   annotation?: SentImageAnnotation;
+  pinTurnId?: string;
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  usePinTurnWhile(pinTurnId, "portal", previewOpen);
   const image = mime.startsWith("image/");
   const open = url
     ? () => {
@@ -180,6 +196,7 @@ function AttachmentTile({
     <>
       {compact ? (
         <Button
+          ref={triggerRef}
           type="button"
           variant="row"
           size="auto"
@@ -229,6 +246,7 @@ function AttachmentTile({
           )}
           {open && (
             <Button
+              ref={triggerRef}
               type="button"
               variant="inline-link"
               size="none"
@@ -257,7 +275,12 @@ function AttachmentTile({
           name={name}
           url={url}
           annotation={annotation}
-          onClose={() => setPreviewOpen(false)}
+          onClose={() => {
+            setPreviewOpen(false);
+            if (triggerRef.current?.isConnected) {
+              triggerRef.current.focus({ preventScroll: true });
+            }
+          }}
         />
       )}
     </>
@@ -364,6 +387,125 @@ export function DraftAttachment({ file, onRemove }: { file: File; onRemove?: () 
   );
 }
 
+function isMediaAbortLike(cause: unknown): boolean {
+  return (
+    cause instanceof StaleSentMediaError || (cause instanceof Error && cause.name === "AbortError")
+  );
+}
+
+function resolveDisplayMime(partType: unknown, blobMime: string): string {
+  return partType === "image" && !blobMime.startsWith("image/") ? "image/*" : blobMime;
+}
+
+/**
+ * 原生 <audio> 播放器：
+ * - 播放期间向 TurnPinRegistry 申请 "audio-playing" 租约，防止滚动离开时中断音频；
+ * - 暂停、拖拽进度、结束及卸载时将 currentTime 持久化到 turnUiStateStore，重新挂载后在 loadedmetadata 恢复。
+ */
+function SentAudioPlayer({
+  url,
+  name,
+  audioStateKey,
+  ownerKey,
+  pinTurnId,
+}: {
+  url: string;
+  name: string;
+  audioStateKey: string;
+  ownerKey: string;
+  pinTurnId?: string;
+}) {
+  const scope = useTurnTranscriptScope();
+  const store = scope.uiStateStore ?? turnUiStateStore;
+  const [savedTime, setSavedTime] = usePersistedTurnState<number>(
+    scope.viewId,
+    ownerKey,
+    audioStateKey,
+    0,
+    store,
+  );
+  const [playing, setPlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const restoredRef = useRef(false);
+  const savedTimeRef = useRef(savedTime);
+  savedTimeRef.current = savedTime;
+  const setSavedTimeRef = useRef(setSavedTime);
+  setSavedTimeRef.current = setSavedTime;
+
+  usePinTurnWhile(pinTurnId, "audio-playing", playing);
+
+  const restorePosition = (element: HTMLAudioElement) => {
+    if (restoredRef.current) return;
+    const target = savedTimeRef.current;
+    if (!Number.isFinite(target) || target <= 0) {
+      restoredRef.current = true;
+      return;
+    }
+    restoredRef.current = true;
+    const clamped =
+      Number.isFinite(element.duration) && element.duration > 0
+        ? Math.min(target, element.duration)
+        : target;
+    try {
+      element.currentTime = clamped;
+    } catch {
+      /* 合成环境或未就绪媒体不允许写入 currentTime 时忽略。 */
+    }
+  };
+
+  useEffect(() => {
+    restoredRef.current = false;
+    const el = audioRef.current;
+    if (el && el.readyState >= 1) {
+      restorePosition(el);
+    }
+    return () => {
+      const currentEl = audioRef.current;
+      if (
+        currentEl &&
+        !currentEl.ended &&
+        Number.isFinite(currentEl.currentTime) &&
+        currentEl.currentTime > 0
+      ) {
+        setSavedTimeRef.current(currentEl.currentTime);
+      }
+    };
+  }, [url, audioStateKey]);
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <audio
+        ref={audioRef}
+        src={url}
+        controls
+        onLoadedMetadata={(event) => restorePosition(event.currentTarget)}
+        onPlay={() => setPlaying(true)}
+        onPause={(event) => {
+          setPlaying(false);
+          const nextTime = event.currentTarget.currentTime;
+          if (Number.isFinite(nextTime)) setSavedTime(nextTime);
+        }}
+        onSeeked={(event) => {
+          const nextTime = event.currentTarget.currentTime;
+          if (Number.isFinite(nextTime)) setSavedTime(nextTime);
+        }}
+        onEnded={() => {
+          setPlaying(false);
+          setSavedTime(0);
+        }}
+      />
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={`下载附件 ${name}`}
+        onClick={() => downloadMedia(url, name)}
+      >
+        下载
+      </Button>
+    </div>
+  );
+}
+
 export function SentAttachment({
   part,
   projectId,
@@ -388,41 +530,103 @@ export function SentAttachment({
   const reads = usePlatformReads();
   const source = mediaSource;
   const readOnly = useReadOnly();
-  const [media, setMedia] = useState<{ url: string; mime: string } | null>(null);
+  const scope = useTurnTranscriptScope();
+  const uri = String(part.url ?? part.uri ?? "");
+  const resourceKind =
+    part.type === "image"
+      ? "attachment-image"
+      : part.type === "audio"
+        ? "attachment-audio"
+        : "attachment-file";
+  const connectionId = scope.connectionId ?? objectAuthorityId(reads ?? action);
+  const mediaKey = useMemo<SentMediaKey>(
+    () => ({
+      connectionId,
+      sourceThreadId: source?.sourceThreadId ?? threadId,
+      resourceKind,
+      generation: source?.generation ?? scope.generation ?? "",
+      turnId: source?.turnId ?? scope.turnId ?? "",
+      itemId: source?.itemId ?? "",
+      uri,
+    }),
+    [
+      connectionId,
+      source?.sourceThreadId,
+      threadId,
+      resourceKind,
+      source?.generation,
+      scope.generation,
+      source?.turnId,
+      scope.turnId,
+      source?.itemId,
+      uri,
+    ],
+  );
+  const canReadCached = Boolean(uri) && (!reads || Boolean(source));
+  const [media, setMedia] = useState<{ url: string; mime: string } | null>(() => {
+    if (!canReadCached) return null;
+    const cached = sentMediaCache.get(mediaKey);
+    return cached ? { url: cached.url, mime: resolveDisplayMime(part.type, cached.mime) } : null;
+  });
   const [failure, setFailure] = useState("");
   useEffect(() => {
     let active = true;
-    let objectUrl = "";
+    let lease: SentMediaLease | undefined;
     const abort = new AbortController();
     setFailure("");
+    if (canReadCached) {
+      const warmLease = sentMediaCache.acquire(mediaKey);
+      if (warmLease) {
+        lease = warmLease;
+        setMedia({
+          url: warmLease.entry.url,
+          mime: resolveDisplayMime(part.type, warmLease.entry.mime),
+        });
+        return () => {
+          active = false;
+          warmLease.release();
+        };
+      }
+    }
     setMedia(null);
-    const reading = reads
-      ? source
-        ? reads.media(
-            {
-              turnId: source.turnId,
-              itemId: source.itemId,
-              sourceThreadId: source.sourceThreadId,
-              uri: part.url ?? part.uri,
-            },
-            abort.signal,
-            { projectId, threadId },
-          )
-        : Promise.reject(new Error("Media source unavailable"))
-      : action("media", { projectId, threadId, operation: "read", uri: part.url ?? part.uri });
-    void reading
-      .then((value) => {
-        if (!active) return;
-        const blobMime = value.mime ?? "application/octet-stream";
-        const displayMime =
-          part.type === "image" && !blobMime.startsWith("image/") ? "image/*" : blobMime;
-        objectUrl = URL.createObjectURL(
-          new Blob([new Uint8Array(value.bytes).buffer], { type: blobMime }),
-        );
-        setMedia({ url: objectUrl, mime: displayMime });
+    const loadPayload = async () => {
+      const value = reads
+        ? source
+          ? await reads.media(
+              {
+                turnId: source.turnId,
+                itemId: source.itemId,
+                sourceThreadId: source.sourceThreadId,
+                uri: part.url ?? part.uri,
+              },
+              abort.signal,
+              { projectId, threadId },
+            )
+          : await Promise.reject(new Error("Media source unavailable"))
+        : await action("media", {
+            projectId,
+            threadId,
+            operation: "read",
+            uri: part.url ?? part.uri,
+          });
+      const blobMime = value.mime ?? "application/octet-stream";
+      return { bytes: new Uint8Array(value.bytes), mime: blobMime };
+    };
+    void sentMediaCache
+      .fetchAndAcquire(mediaKey, loadPayload, { signal: abort.signal })
+      .then((acquired) => {
+        if (!active) {
+          acquired.release();
+          return;
+        }
+        lease = acquired;
+        setMedia({
+          url: acquired.entry.url,
+          mime: resolveDisplayMime(part.type, acquired.entry.mime),
+        });
       })
       .catch((cause) => {
-        if (active) {
+        if (active && !isMediaAbortLike(cause)) {
           const message = cause instanceof Error ? currentErrorText(cause) : "读取附件失败";
           setFailure(message);
           onError?.(message);
@@ -431,9 +635,12 @@ export function SentAttachment({
     return () => {
       active = false;
       abort.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      lease?.release();
     };
   }, [
+    mediaKey,
+    canReadCached,
+    part.type,
     part.url,
     part.uri,
     projectId,
@@ -451,6 +658,7 @@ export function SentAttachment({
     part.name ??
     snapShotSource?.windowTitle ??
     (part.type === "image" ? "消息图片" : "附件");
+  const pinTurnId = source?.turnId ?? scope.turnId;
   if (failure)
     return (
       <span role="status" className="text-ui-sm text-foreground-subtle">
@@ -465,24 +673,30 @@ export function SentAttachment({
         url=""
         sent
         compact={compact}
+        pinTurnId={pinTurnId}
       />
     ) : (
       <span className="text-ui-sm text-foreground-subtle">读取附件…</span>
     );
-  if (part.type === "audio" && !compact)
+  if (part.type === "audio" && !compact) {
+    const ownerKey = scope.ownerKey ?? JSON.stringify([projectId, threadId]);
+    const audioStateKey = JSON.stringify([
+      "audio-time",
+      source?.sourceThreadId ?? threadId,
+      source?.turnId ?? "",
+      source?.itemId ?? "",
+      uri,
+    ]);
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <audio src={media.url} controls />
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={`下载附件 ${name}`}
-          onClick={() => downloadMedia(media.url, name)}
-        >
-          下载
-        </Button>
-      </div>
+      <SentAudioPlayer
+        url={media.url}
+        name={name}
+        audioStateKey={audioStateKey}
+        ownerKey={ownerKey}
+        pinTurnId={pinTurnId}
+      />
     );
+  }
   if (!readOnly && snapShotSource && part.type === "image")
     return <SnapShotAttachment source={snapShotSource} url={media.url} name={name} />;
   return (
@@ -493,6 +707,7 @@ export function SentAttachment({
       sent
       compact={compact}
       annotation={annotation}
+      pinTurnId={pinTurnId}
     />
   );
 }

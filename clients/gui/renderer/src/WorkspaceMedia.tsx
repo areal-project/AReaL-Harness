@@ -1,6 +1,6 @@
 import { TitleTooltip } from "@areal/ui";
 import { currentErrorText } from "./errors/currentErrorText.js";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import {
   DropdownMenu,
@@ -18,6 +18,17 @@ import type {
   WorkspaceImage as ImageBytes,
 } from "./services.js";
 import { isFileOpenTargets } from "./desktop-response.js";
+import {
+  sentMediaCache,
+  StaleSentMediaError,
+  type SentMediaKey,
+  type SentMediaLease,
+} from "./messages/sentMediaCache.js";
+import {
+  objectAuthorityId,
+  usePinTurnWhile,
+  useTurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
 
 type FileOpen = NonNullable<PlatformServices["fileOpen"]>;
 
@@ -76,86 +87,20 @@ function errorText(cause: unknown) {
   return currentErrorText(cause).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
 }
 
-const MAX_WORKSPACE_IMAGE_CACHE = 64;
-
-type CachedWorkspaceImage = {
-  url: string;
-  width?: number;
-  height?: number;
-  refs: number;
-  evicted: boolean;
-};
-
-// 按 fileOpen 实例隔离并带引用计数的有界 LRU 缓存：Streamdown 流式→静态重挂时同步命中原 Blob URL
-// 与已知自然尺寸，避免回退到“正在加载图片...”或 0px 跳动，且不同测试夹具之间互不串扰。
-const workspaceImageCacheByReader = new WeakMap<FileOpen, Map<string, CachedWorkspaceImage>>();
-
-function getWorkspaceImageCache(fileOpen: FileOpen): Map<string, CachedWorkspaceImage> {
-  let cache = workspaceImageCacheByReader.get(fileOpen);
-  if (!cache) {
-    cache = new Map();
-    workspaceImageCacheByReader.set(fileOpen, cache);
-  }
-  return cache;
+/** 显式释放指定 fileOpen 实例名下缓存的工作区图片 Blob URL（无租约者立即撤销，持租约者在释放时撤销）。 */
+export function disposeWorkspaceMediaForReader(fileOpen: FileOpen): void {
+  sentMediaCache.disposeConnection(objectAuthorityId(fileOpen));
 }
 
-function workspaceImageCacheKey(projectId: string, path: string) {
-  return `${projectId}\0${path}`;
+/** 显式释放指定连接标识名下缓存的工作区图片 Blob URL。 */
+export function disposeWorkspaceMediaConnection(connectionId: string): void {
+  sentMediaCache.disposeConnection(connectionId);
 }
 
-function readCachedWorkspaceImage(
-  fileOpen: FileOpen,
-  projectId: string,
-  path: string,
-): CachedWorkspaceImage | undefined {
-  const cache = workspaceImageCacheByReader.get(fileOpen);
-  if (!cache) return undefined;
-  const key = workspaceImageCacheKey(projectId, path);
-  const entry = cache.get(key);
-  if (!entry) return undefined;
-  cache.delete(key);
-  cache.set(key, entry);
-  return entry;
-}
-
-function storeCachedWorkspaceImage(
-  fileOpen: FileOpen,
-  projectId: string,
-  path: string,
-  url: string,
-): CachedWorkspaceImage {
-  const cache = getWorkspaceImageCache(fileOpen);
-  const key = workspaceImageCacheKey(projectId, path);
-  const existing = cache.get(key);
-  if (existing) {
-    existing.evicted = true;
-    if (existing.refs <= 0) URL.revokeObjectURL(existing.url);
-    cache.delete(key);
-  }
-  const entry: CachedWorkspaceImage = { url, refs: 0, evicted: false };
-  cache.set(key, entry);
-  while (cache.size > MAX_WORKSPACE_IMAGE_CACHE) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) break;
-    const oldest = cache.get(oldestKey);
-    cache.delete(oldestKey);
-    if (oldest) {
-      oldest.evicted = true;
-      if (oldest.refs <= 0) URL.revokeObjectURL(oldest.url);
-    }
-  }
-  return entry;
-}
-
-function retainWorkspaceImage(entry: CachedWorkspaceImage) {
-  entry.refs += 1;
-}
-
-function releaseWorkspaceImage(entry: CachedWorkspaceImage) {
-  entry.refs = Math.max(0, entry.refs - 1);
-  if (entry.evicted && entry.refs === 0) {
-    URL.revokeObjectURL(entry.url);
-  }
+function isAbortLike(cause: unknown): boolean {
+  return (
+    cause instanceof StaleSentMediaError || (cause instanceof Error && cause.name === "AbortError")
+  );
 }
 
 /** A workspace image read through the desktop host, never by a renderer file URL. */
@@ -171,52 +116,82 @@ export function WorkspaceImage({
   fileOpen: FileOpen;
 }) {
   const { t } = useI18n();
+  const scope = useTurnTranscriptScope();
+  const connectionId = scope.connectionId ?? objectAuthorityId(fileOpen);
+  const mediaKey = useMemo<SentMediaKey>(
+    () => ({
+      connectionId,
+      sourceThreadId: scope.ownerKey ?? "",
+      resourceKind: "workspace-image",
+      generation: scope.generation ?? "",
+      turnId: scope.turnId ?? "",
+      itemId: "",
+      uri: `${projectId}\0${path}`,
+    }),
+    [connectionId, scope.ownerKey, scope.generation, scope.turnId, projectId, path],
+  );
   const [image, setImage] = useState<
-    | { url: string; width?: number; height?: number; entry: CachedWorkspaceImage }
-    | { error: string }
-    | undefined
+    { url: string; width?: number; height?: number } | { error: string } | undefined
   >(() => {
-    const cached = readCachedWorkspaceImage(fileOpen, projectId, path);
+    const cached = sentMediaCache.get(mediaKey);
     return cached
-      ? { url: cached.url, width: cached.width, height: cached.height, entry: cached }
+      ? { url: cached.url, width: cached.naturalWidth, height: cached.naturalHeight }
       : undefined;
   });
   const [previewOpen, setPreviewOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  usePinTurnWhile(scope.turnId, "portal", previewOpen);
+
   useEffect(() => {
     let active = true;
-    let retained: CachedWorkspaceImage | undefined;
-    const cached = readCachedWorkspaceImage(fileOpen, projectId, path);
-    if (cached) {
-      retainWorkspaceImage(cached);
-      retained = cached;
-      setImage({ url: cached.url, width: cached.width, height: cached.height, entry: cached });
+    let lease: SentMediaLease | undefined;
+    const abort = new AbortController();
+    const warmLease = sentMediaCache.acquire(mediaKey);
+    if (warmLease) {
+      lease = warmLease;
+      setImage({
+        url: warmLease.entry.url,
+        width: warmLease.entry.naturalWidth,
+        height: warmLease.entry.naturalHeight,
+      });
       return () => {
         active = false;
-        releaseWorkspaceImage(cached);
+        warmLease.release();
       };
     }
     setImage(undefined);
-    void fileOpen({ operation: "readImage", projectId, path })
-      .then((value) => {
-        const { bytes, mimeType } = value as ImageBytes;
-        const objectUrl = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeType }));
+    void sentMediaCache
+      .fetchAndAcquire(
+        mediaKey,
+        async () => {
+          const value = (await fileOpen({ operation: "readImage", projectId, path })) as ImageBytes;
+          return { bytes: value.bytes, mime: value.mimeType };
+        },
+        { signal: abort.signal },
+      )
+      .then((acquired) => {
         if (!active) {
-          URL.revokeObjectURL(objectUrl);
+          acquired.release();
           return;
         }
-        const entry = storeCachedWorkspaceImage(fileOpen, projectId, path, objectUrl);
-        retainWorkspaceImage(entry);
-        retained = entry;
-        setImage({ url: entry.url, width: entry.width, height: entry.height, entry });
+        lease = acquired;
+        setImage({
+          url: acquired.entry.url,
+          width: acquired.entry.naturalWidth,
+          height: acquired.entry.naturalHeight,
+        });
       })
       .catch((cause) => {
-        if (active) setImage({ error: errorText(cause) });
+        if (active && !isAbortLike(cause)) {
+          setImage({ error: errorText(cause) });
+        }
       });
     return () => {
       active = false;
-      if (retained) releaseWorkspaceImage(retained);
+      abort.abort();
+      lease?.release();
     };
-  }, [fileOpen, projectId, path]);
+  }, [mediaKey, fileOpen, projectId, path]);
   const name = alt || fileName(path);
   if (!image)
     return (
@@ -237,6 +212,7 @@ export function WorkspaceImage({
   return (
     <>
       <Button
+        ref={triggerRef}
         type="button"
         variant="media-trigger"
         size="none"
@@ -259,14 +235,29 @@ export function WorkspaceImage({
           onLoad={(event) => {
             const { naturalWidth, naturalHeight } = event.currentTarget;
             if (naturalWidth > 0 && naturalHeight > 0) {
-              image.entry.width = naturalWidth;
-              image.entry.height = naturalHeight;
+              sentMediaCache.updateDimensions(mediaKey, naturalWidth, naturalHeight);
+              setImage((prev) =>
+                prev &&
+                "url" in prev &&
+                (prev.width !== naturalWidth || prev.height !== naturalHeight)
+                  ? { ...prev, width: naturalWidth, height: naturalHeight }
+                  : prev,
+              );
             }
           }}
         />
       </Button>
       {previewOpen && (
-        <ImagePreview name={name} url={image.url} onClose={() => setPreviewOpen(false)} />
+        <ImagePreview
+          name={name}
+          url={image.url}
+          onClose={() => {
+            setPreviewOpen(false);
+            if (triggerRef.current?.isConnected) {
+              triggerRef.current.focus({ preventScroll: true });
+            }
+          }}
+        />
       )}
     </>
   );
@@ -289,9 +280,12 @@ export function WorkspaceFileCard({
   onOpen?: (path: string) => void;
 }) {
   const { t } = useI18n();
+  const scope = useTurnTranscriptScope();
   const [targets, setTargets] = useState<FileOpenTargets>();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  usePinTurnWhile(scope.turnId, "portal", menuOpen);
   const name = fileName(path);
   const type = cardTypes[extension(path)] ?? "文件";
   const run = async (operation: "open" | "reveal" | "saveAs", target?: string) => {
@@ -333,7 +327,9 @@ export function WorkspaceFileCard({
         </Button>
       )}
       <DropdownMenu
+        open={menuOpen}
         onOpenChange={(open) => {
+          setMenuOpen(open);
           if (open && !targets)
             void fileOpen({ operation: "targets" })
               .then((value) => setTargets(value as FileOpenTargets))

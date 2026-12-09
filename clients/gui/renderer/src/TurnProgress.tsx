@@ -7,6 +7,13 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { TurnElapsed } from "./TurnElapsed.js";
 import type { Data } from "./services.js";
+import { turnUiStateStore } from "./messages/turnUiStateStore.js";
+import {
+  parseReadingKeyTuple,
+  usePendingDisclosureReveal,
+  useTurnRevealStore,
+  useTurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
 
 const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -29,6 +36,7 @@ export function TurnProgress({
   children,
   label,
   turn,
+  turnId,
   connected = false,
   awaiting = false,
   readingKey,
@@ -39,25 +47,81 @@ export function TurnProgress({
   children: ReactNode;
   label?: string;
   turn?: Data;
+  turnId?: string;
   connected?: boolean;
   awaiting?: boolean;
   readingKey?: string;
   compactionCount?: number;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(
-    () => (readingKey ? readingDisclosure(readingKey) : undefined) ?? !settled,
-  );
+  const scope = useTurnTranscriptScope();
+  const store = scope.uiStateStore ?? turnUiStateStore;
+  const parsed = parseReadingKeyTuple(readingKey);
+  const resolvedTurnId =
+    turnId ??
+    (typeof turn?.id === "string" ? turn.id : undefined) ??
+    parsed.turnId ??
+    scope.turnId ??
+    "";
+  const ownerKey =
+    scope.ownerKey ??
+    parsed.ownerKey ??
+    (readingKey
+      ? `turn-progress:${readingKey}`
+      : resolvedTurnId
+        ? `turn-progress:${resolvedTurnId}`
+        : "");
+  const entryKey = readingKey
+    ? `turn-progress:${readingKey}`
+    : resolvedTurnId
+      ? `turn-progress:${resolvedTurnId}`
+      : "";
+  const revealStore = useTurnRevealStore(ownerKey || undefined);
+  const reveal = usePendingDisclosureReveal({
+    revealStore,
+    turnId: resolvedTurnId,
+    handledKey: `turn-progress-reveal:${entryKey || resolvedTurnId}`,
+    viewId: scope.viewId,
+    ownerKey,
+    uiStateStore: store,
+  });
+
+  const persistedChoice =
+    ownerKey && entryKey && store.hasEntry(scope.viewId, ownerKey, entryKey)
+      ? store.getEntry<boolean>(scope.viewId, ownerKey, entryKey)
+      : readingKey
+        ? readingDisclosure(readingKey)
+        : undefined;
+
+  const [open, setOpen] = useState(() => (reveal.pending ? true : (persistedChoice ?? !settled)));
   const [autoCollapsed, setAutoCollapsed] = useState(false);
-  const manual = useRef(readingKey ? readingDisclosure(readingKey) !== undefined : false);
+  const manual = useRef(reveal.pending || persistedChoice !== undefined);
   const prevSettled = useRef(settled);
+  const effectiveOpen = open || reveal.pending;
+
   const toggle = () => {
+    const next = !effectiveOpen;
     manual.current = true;
     setAutoCollapsed(false);
-    if (readingKey) rememberDisclosure(readingKey, !open);
-    setOpen(!open);
+    if (readingKey) rememberDisclosure(readingKey, next);
+    if (ownerKey && entryKey) store.setEntry(scope.viewId, ownerKey, entryKey, next);
+    setOpen(next);
   };
+  const id = useId();
+  const expanded = !summaryAvailable || effectiveOpen;
+  const [hasExpanded, setHasExpanded] = useState(expanded);
   const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!reveal.pending) return;
+    reveal.markHandled();
+    manual.current = true;
+    setAutoCollapsed(false);
+    if (readingKey) rememberDisclosure(readingKey, true);
+    if (ownerKey && entryKey) store.setEntry(scope.viewId, ownerKey, entryKey, true);
+    setOpen(true);
+    setHasExpanded(true);
+  }, [reveal.pending, reveal.version, readingKey, ownerKey, entryKey, scope.viewId, store]);
+
   useIsomorphicLayoutEffect(() => {
     const wasSettled = prevSettled.current;
     prevSettled.current = settled;
@@ -75,9 +139,6 @@ export function TurnProgress({
       setOpen(true);
     }
   }, [settled]);
-  const id = useId();
-  const expanded = !summaryAvailable || open;
-  const [hasExpanded, setHasExpanded] = useState(expanded);
   useEffect(() => {
     if (expanded) setHasExpanded(true);
   }, [expanded]);

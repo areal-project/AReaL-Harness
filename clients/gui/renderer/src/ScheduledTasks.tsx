@@ -23,6 +23,12 @@ import {
 } from "./scheduleText.js";
 import type { Action, Data } from "./services.js";
 import { createScheduleEditorLoader, type ScheduleEditorState } from "./schedule-editor-loader.js";
+import {
+  isStaleTurnResourceError,
+  turnResourceCache,
+  type TurnResourceKey,
+} from "./messages/turnResourceCache.js";
+import { resolveConnectionId, useTurnTranscriptScope } from "./messages/turnTranscriptContext.js";
 
 // 定时任务页与会话共用同一处实验组件入口，毕业前只在这里登记一次。
 export { ScheduledWorkspace };
@@ -606,37 +612,91 @@ function ScheduledTaskCard({
   onOpen?: (task: Data) => void;
 }) {
   const { t } = useI18n();
-  const [read, setRead] = useState<{ task?: Data; status: "pending" | "ready" | "error" }>({
-    status: "pending",
+  const scope = useTurnTranscriptScope();
+  const connectionId = resolveConnectionId(scope.connectionId, {
+    projectId: project.id,
+    connectionGeneration: project.core?.connectionGeneration,
+    fallbackObject: action,
   });
+  const cacheKey = useMemo<TurnResourceKey>(
+    () => ({
+      connectionId,
+      projectId: project.id,
+      sourceThreadId: scope.ownerKey ?? "",
+      resourceKind: "scheduled-task",
+      generation: String(project.core?.connectionGeneration ?? scope.generation ?? ""),
+      turnId: saved.receipt.requestId,
+      itemId: saved.task.id,
+      identitySig: saved.receipt.requestId,
+    }),
+    [
+      connectionId,
+      project.id,
+      scope.ownerKey,
+      project.core?.connectionGeneration,
+      scope.generation,
+      saved.receipt.requestId,
+      saved.task.id,
+    ],
+  );
+  const readCached = (): { task?: Data; status: "pending" | "ready" | "error" } => {
+    if (!project.state?.connected) return { status: "pending" };
+    const cached = turnResourceCache.get<Data>(cacheKey);
+    if (!cached) return { status: "pending" };
+    if (cached.status === "ready") return { task: cached.value, status: "ready" };
+    return { status: "error" };
+  };
+  const [read, setRead] = useState<{ task?: Data; status: "pending" | "ready" | "error" }>(
+    readCached,
+  );
   const [retry, setRetry] = useState(0);
   const latest = useRef(action);
   latest.current = action;
-  // 只在打开、重连和控制后读取一次；之后跟随 project.state.tasks 的推送，不再定时轮询。
+  // 只在打开、重连和控制后读取一次；虚拟化卸载重挂时同步命中缓存，之后跟随 project.state.tasks 推送。
   useEffect(() => {
     if (!project.state?.connected) return;
     let live = true;
-    const refresh = () =>
-      latest
-        .current("manage", { projectId: project.id, operation: "task", taskId: saved.task.id })
+    const loadTask = (forceRefresh: boolean) =>
+      turnResourceCache
+        .fetch<Data>(
+          cacheKey,
+          async () => {
+            const task = await latest.current("manage", {
+              projectId: project.id,
+              operation: "task",
+              taskId: saved.task.id,
+            });
+            if (task.id !== saved.task.id || task.mode !== "scheduled")
+              throw new Error("任务身份不匹配");
+            return task;
+          },
+          { forceRefresh },
+        )
         .then((task) => {
-          if (task.id !== saved.task.id || task.mode !== "scheduled")
-            throw new Error("任务身份不匹配");
           if (live) setRead({ task, status: "ready" });
         })
-        .catch(() => {
-          if (live) setRead((previous) => ({ ...previous, status: "error" }));
+        .catch((cause) => {
+          if (live && !isStaleTurnResourceError(cause)) {
+            setRead((previous) => ({ ...previous, status: "error" }));
+          }
         });
     const listener = (event: Event) => {
-      if ((event as CustomEvent).detail === project.id) void refresh();
+      if ((event as CustomEvent).detail === project.id) void loadTask(true);
     };
-    void refresh();
+    const cached = retry === 0 ? turnResourceCache.get<Data>(cacheKey) : undefined;
+    if (cached) {
+      if (cached.status === "ready") setRead({ task: cached.value, status: "ready" });
+      else setRead((previous) => ({ ...previous, status: "error" }));
+    } else {
+      void loadTask(retry > 0);
+    }
     window.addEventListener("areal-scheduled-tasks-changed", listener);
     return () => {
       live = false;
       window.removeEventListener("areal-scheduled-tasks-changed", listener);
     };
   }, [
+    cacheKey,
     project.id,
     project.state?.connected,
     project.core?.connectionGeneration,
@@ -662,7 +722,10 @@ function ScheduledTaskCard({
           action={action}
           variant="card"
           onOpen={onOpen}
-          onChanged={(value) => setRead({ task: value, status: "ready" })}
+          onChanged={(value) => {
+            turnResourceCache.set(cacheKey, value);
+            setRead({ task: value, status: "ready" });
+          }}
         />
       ) : (
         <ScheduledWorkspace.TaskRow

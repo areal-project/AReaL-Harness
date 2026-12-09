@@ -1,6 +1,12 @@
-import { memo, useCallback, useRef } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import type { MediaOwner } from "./PlatformReadContext.js";
 import type { Data, Action } from "./services.js";
+import { turnUiStateStore, usePersistedTurnState } from "./messages/turnUiStateStore.js";
+import {
+  usePendingDisclosureReveal,
+  useTurnRevealStore,
+  useTurnTranscriptScope,
+} from "./messages/turnTranscriptContext.js";
 import { isSnapShotDecoration, sentSnapShots } from "./snapshots/source.js";
 import { sentReviewFeedback, reviewCommentsFromContextParts } from "./reviewComments.js";
 import { SentReviewComments } from "./ReviewCommentViews.js";
@@ -84,6 +90,33 @@ export const SentUserMessage = memo(
     mediaSource?: MediaOwner;
   }) {
     const { t } = useI18n();
+    const scope = useTurnTranscriptScope();
+    const store = scope.uiStateStore ?? turnUiStateStore;
+    const ownerKey = scope.ownerKey ?? owner;
+    const collapsibleKey = `collapsible:user:${item.id}`;
+    const [persistedExpanded, setPersistedExpanded] = usePersistedTurnState<boolean>(
+      scope.viewId,
+      ownerKey,
+      collapsibleKey,
+      false,
+      store,
+    );
+    const revealStore = useTurnRevealStore(ownerKey);
+    const reveal = usePendingDisclosureReveal({
+      revealStore,
+      turnId: mediaSource?.turnId ?? scope.turnId ?? "",
+      itemId: String(item.id ?? ""),
+      handledKey: `collapsible-reveal:user:${item.id}`,
+      viewId: scope.viewId,
+      ownerKey,
+      uiStateStore: store,
+    });
+    const expanded = persistedExpanded || reveal.pending;
+    useEffect(() => {
+      if (!reveal.pending) return;
+      reveal.markHandled();
+      setPersistedExpanded(true);
+    }, [reveal.pending, reveal.version, setPersistedExpanded]);
     const actionRef = useRef(action);
     actionRef.current = action;
     const stableAction = useCallback<Action>((name, params) => actionRef.current(name, params), []);
@@ -100,7 +133,13 @@ export const SentUserMessage = memo(
     );
     const onExpandRef = useRef(onExpand);
     onExpandRef.current = onExpand;
-    const stableOnExpand = useCallback(() => onExpandRef.current(), []);
+    const stableOnExpand = useCallback(
+      (next: boolean) => {
+        setPersistedExpanded(next);
+        onExpandRef.current();
+      },
+      [setPersistedExpanded],
+    );
     const onRequestRevealRef = useRef(onRequestReveal);
     onRequestRevealRef.current = onRequestReveal;
     const stableOnRequestReveal = useCallback(
@@ -186,6 +225,7 @@ export const SentUserMessage = memo(
             <div className="user-bubble">
               <CollapsibleText
                 key={`${owner}:${item.id}`}
+                expanded={expanded}
                 onExpandedChange={stableOnExpand}
                 onRequestReveal={stableOnRequestReveal}
               >
