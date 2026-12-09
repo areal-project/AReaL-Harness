@@ -60,12 +60,16 @@ jobs:
       gui_health: ${{ steps.scope.outputs.gui_health }}
       gui_portable_build: ${{ steps.scope.outputs.gui_portable_build }}
       gui_portable: ${{ steps.scope.outputs.gui_portable }}
+      gui_unit: ${{ steps.scope.outputs.gui_unit }}
       gui_browser: ${{ steps.scope.outputs.gui_browser }}
       gui_web_core_build: ${{ steps.scope.outputs.gui_web_core_build }}
       gui_web_core: ${{ steps.scope.outputs.gui_web_core }}
       linux_core_contracts: ${{ steps.scope.outputs.linux_core_contracts }}
       relay: ${{ steps.scope.outputs.relay }}
       gui_build: ${{ steps.scope.outputs.gui_build }}
+      plan_hash: ${{ steps.scope.outputs.plan_hash }}
+      comparison_base: ${{ steps.scope.outputs.comparison_base }}
+      selection_mode: ${{ steps.scope.outputs.selection_mode }}
       baseline_matrix: ${{ steps.tests.outputs.baseline }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -79,6 +83,13 @@ jobs:
         run: python3 scripts/check-workflows.py
       - id: scope
         run: python3 scripts/ci-scope.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci/plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Select measured smoke scheduling limit
         id: scheduling
         env:
@@ -116,7 +127,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.gui_health == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -125,39 +136,22 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-      - name: Select design audit baseline
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BASE: ${{ github.event.before }}
-          COMPARISON_BASE: ${{ inputs.comparison_base }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            design_base="$(git merge-base "$PR_BASE" HEAD)"
-          elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$PUSH_BASE" ] && [[ ! "$PUSH_BASE" =~ ^0+$ ]]; then
-            design_base="$PUSH_BASE"
-          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$COMPARISON_BASE" ]; then
-            if design_base="$(git merge-base "$COMPARISON_BASE" HEAD 2>/dev/null)"; then
-              :
-            elif design_base="$(git merge-base "origin/$COMPARISON_BASE" HEAD 2>/dev/null)"; then
-              :
-            else
-              design_base="$(git rev-parse HEAD^)"
-            fi
-          else
-            design_base="$(git rev-parse HEAD^)"
-          fi
-          git cat-file -e "$design_base^{commit}"
-          git merge-base --is-ancestor "$design_base" HEAD
-          echo "AREAL_DESIGN_BASE=$design_base" >> "$GITHUB_ENV"
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
       - name: Install pinned health dependencies
-        run: |
-          npm install --global pnpm@11.7.0
-          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - name: Check health contracts and reviewed baseline
-        run: python3 scripts/ci-preflight.py --groups gui-health --output target/ci/checks/gui-health
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-health --output target/ci/checks/gui-health
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -185,22 +179,44 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - name: Install pinned pnpm
-        run: npm install --global pnpm@11.7.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
           cache: pnpm
           cache-dependency-path: clients/gui/pnpm-lock.yaml
       - name: Install locked GUI dependencies without Electron binary
-        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+        id: tools
+        run: |
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+          echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
+      - name: Restore Vite+ task cache
+        id: vite-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: clients/gui/node_modules/.vite/task-cache
+          key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - name: Build shared Linux GUI bundles for downstream jobs
         id: build
-        run: python3 scripts/ci-preflight.py --groups gui-portable-build --output target/ci/checks/gui-linux-build
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-portable-build --output target/ci/checks/gui-linux-build
+      - name: Save Vite+ task cache on main
+        if: ${{ github.ref == 'refs/heads/main' && steps.build.outputs.portable_ready == 'true' && steps.vite-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: clients/gui/node_modules/.vite/task-cache
+          key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
       - name: Archive Linux browser inputs from this exact build
         if: ${{ always() && !cancelled() && steps.build.outputs.portable_ready == 'true' }}
         run: |
@@ -253,8 +269,9 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - name: Install pinned pnpm
-        run: npm install --global pnpm@11.7.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
@@ -262,6 +279,10 @@ jobs:
           cache-dependency-path: clients/gui/pnpm-lock.yaml
       - name: Install locked GUI dependencies without Electron binary
         run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-gui-browser-inputs-${{ github.run_id }}
@@ -272,33 +293,9 @@ jobs:
           test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
           test -f clients/gui/renderer/dist/index.html
           test -f clients/gui/dist/design-system/design-system.html
-      - name: Select design audit baseline
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BASE: ${{ github.event.before }}
-          COMPARISON_BASE: ${{ inputs.comparison_base }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            design_base="$(git merge-base "$PR_BASE" HEAD)"
-          elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$PUSH_BASE" ] && [[ ! "$PUSH_BASE" =~ ^0+$ ]]; then
-            design_base="$PUSH_BASE"
-          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$COMPARISON_BASE" ]; then
-            if design_base="$(git merge-base "$COMPARISON_BASE" HEAD 2>/dev/null)"; then
-              :
-            elif design_base="$(git merge-base "origin/$COMPARISON_BASE" HEAD 2>/dev/null)"; then
-              :
-            else
-              design_base="$(git rev-parse HEAD^)"
-            fi
-          else
-            design_base="$(git rev-parse HEAD^)"
-          fi
-          git cat-file -e "$design_base^{commit}"
-          git merge-base --is-ancestor "$design_base" HEAD
-          echo "AREAL_DESIGN_BASE=$design_base" >> "$GITHUB_ENV"
       - name: Execute the required portable plan and collect independent failures
         id: portable
-        run: python3 scripts/ci-preflight.py --groups gui-portable --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-portable
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-portable --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-portable
       - name: Record portable interval
         if: always()
         run: |
@@ -325,6 +322,53 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  gui-unit:
+    name: Linux GUI unit tests
+    needs: [scope, gui-linux-build]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_unit == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - name: Install locked GUI dependencies without Electron binary
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Linux GUI build
+        run: |
+          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
+          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
+          test -f clients/gui/renderer/dist/index.html
+      - name: Run GUI unit tests from the shared plan
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-unit --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-unit
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-unit
+          path: target/ci/checks/gui-unit/
+          if-no-files-found: warn
+          retention-days: 7
+
   gui-browser:
     name: Linux GUI browser (${{ matrix.shard }})
     needs: [scope, gui-linux-build]
@@ -342,12 +386,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - name: Install pinned pnpm
-        run: npm install --global pnpm@11.7.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
@@ -363,6 +408,10 @@ jobs:
           "$chrome" --version
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and verify matching browser build
@@ -374,7 +423,7 @@ jobs:
       - name: Run ${{ matrix.shard }} browser checks
         env:
           BROWSER_ITEMS: ${{ matrix.items }}
-        run: python3 scripts/ci-preflight.py --groups gui-browser --item "$BROWSER_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --output "target/ci/checks/gui-browser-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/browser.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-browser --item "$BROWSER_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --output "target/ci/checks/gui-browser-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/browser.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -407,7 +456,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
@@ -415,6 +464,10 @@ jobs:
         with:
           shared-key: host-debug-${{ runner.os }}
           save-if: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - name: Ensure cmake is available for Linux Core build
         run: |
           if ! command -v cmake >/dev/null 2>&1; then
@@ -437,7 +490,7 @@ jobs:
         run: |
           rustup show
           if [ "$REQUIRED_BUILD" = "true" ]; then
-            python3 scripts/ci-preflight.py --groups gui-web-core-build --output target/ci/checks/gui-linux-core-build
+            python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-web-core-build --output target/ci/checks/gui-linux-core-build
           else
             make build
           fi
@@ -496,37 +549,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - name: Install pinned pnpm
-        run: npm install --global pnpm@11.7.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
           cache: pnpm
           cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - name: Restore cached bubblewrap packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
       - name: Prepare native Linux sandbox and headless GUI dependencies
         run: |
-          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
-          for attempt in 1 2 3; do
-            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "apt-get failed after 3 attempts" >&2
-              exit 1
-            fi
-            sleep $((attempt * 5))
-          done
-          # Ubuntu 24.04 的 userns 限制需要显式允许 Bubblewrap；与 ci.yml 保持一致，不修改全局 sysctl。
-          sudo apparmor_parser --replace <<'APPARMOR'
-          abi <abi/4.0>,
-          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          APPARMOR
+          bash scripts/ci-bwrap-install.sh
           mkdir -p "$TMPDIR"
           npm ci --ignore-scripts
           pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
@@ -535,6 +577,10 @@ jobs:
           echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"
           echo "AREAL_CHROMIUM=$chrome" >> "$GITHUB_ENV"
           "$chrome" --version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-gui-core-build-${{ github.run_id }}
@@ -559,7 +605,7 @@ jobs:
         env:
           WEB_CORE_ITEM: ${{ matrix.item }}
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --groups gui-web-core --item "$WEB_CORE_ITEM" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output "target/ci/checks/gui-web-core-${{ matrix.scenario }}" 2>&1 | tee target/ci/gui/web-core.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-web-core --item "$WEB_CORE_ITEM" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output "target/ci/checks/gui-web-core-${{ matrix.scenario }}" 2>&1 | tee target/ci/gui/web-core.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -604,33 +650,22 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - name: Install pinned pnpm
-        run: npm install --global pnpm@11.7.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
           cache: pnpm
           cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - name: Restore cached bubblewrap packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
       - name: Prepare native Linux sandbox and headless GUI dependencies
         run: |
-          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
-          for attempt in 1 2 3; do
-            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "apt-get failed after 3 attempts" >&2
-              exit 1
-            fi
-            sleep $((attempt * 5))
-          done
-          # Ubuntu 24.04 的 userns 限制需要显式允许 Bubblewrap；与 ci.yml 保持一致，不修改全局 sysctl。
-          sudo apparmor_parser --replace <<'APPARMOR'
-          abi <abi/4.0>,
-          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          APPARMOR
+          bash scripts/ci-bwrap-install.sh
           mkdir -p "$TMPDIR"
           npm ci --ignore-scripts
           pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
@@ -709,7 +744,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
@@ -721,35 +756,29 @@ jobs:
         run: |
           echo "AREAL_RELAY_NODE=$(command -v node)" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --prefix services/remote-relay
-      - name: Install pinned pnpm
-        run: npm install --global pnpm@11.7.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
           cache: pnpm
           cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - name: Restore cached bubblewrap packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
       - name: Prepare native Linux sandbox and headless GUI dependencies
         run: |
-          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
-          for attempt in 1 2 3; do
-            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "apt-get failed after 3 attempts" >&2
-              exit 1
-            fi
-            sleep $((attempt * 5))
-          done
-          sudo apparmor_parser --replace <<'APPARMOR'
-          abi <abi/4.0>,
-          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          APPARMOR
+          bash scripts/ci-bwrap-install.sh
           mkdir -p "$TMPDIR"
           npm ci --ignore-scripts
           pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-gui-core-build-${{ github.run_id }}
@@ -772,7 +801,7 @@ jobs:
       - name: Verify cross-platform Core-dependent contracts on Linux
         env:
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --groups linux-core-contracts --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output target/ci/checks/linux-core-contracts 2>&1 | tee target/ci/gui/linux-core-contracts.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups linux-core-contracts --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output target/ci/checks/linux-core-contracts 2>&1 | tee target/ci/gui/linux-core-contracts.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -802,12 +831,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - name: Install pinned pnpm
-        run: npm install --global pnpm@11.7.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
@@ -815,6 +845,10 @@ jobs:
           cache-dependency-path: clients/gui/pnpm-lock.yaml
       - name: Install locked GUI dependencies without Electron binary
         run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-gui-core-build-${{ github.run_id }}
@@ -847,7 +881,7 @@ jobs:
         run: |
           mkdir -p target/ci/gui
           node --version > target/ci/gui/relay-node-version.txt
-          python3 scripts/ci-preflight.py --groups relay --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output target/ci/checks/relay 2>&1 | tee target/ci/gui/relay-contracts.log
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups relay --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output target/ci/checks/relay 2>&1 | tee target/ci/gui/relay-contracts.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -881,10 +915,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
@@ -905,7 +942,6 @@ jobs:
       - name: Locate GUI dependency cache
         id: tools
         run: |
-          npm install --global pnpm@11.7.0
           echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
           echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
@@ -921,17 +957,28 @@ jobs:
           npm ci --ignore-scripts
           pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - name: Restore Vite+ task cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        id: vite-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: clients/gui/node_modules/.vite/task-cache
           key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
             gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - name: Build and validate independent GUI checks from the shared plan
         id: build
         run: |
           mkdir -p target/ci/gui
-          python3 scripts/ci-preflight.py --groups gui-build --output target/ci/checks/gui-build 2>&1 | tee target/ci/gui/gui-build.log
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-build --output target/ci/checks/gui-build 2>&1 | tee target/ci/gui/gui-build.log
+      - name: Save Vite+ task cache on main
+        if: ${{ github.ref == 'refs/heads/main' && steps.build.outputs.artifact_ready == 'true' && steps.vite-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: clients/gui/node_modules/.vite/task-cache
+          key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
       - name: Archive smoke inputs from this exact build
         if: ${{ always() && !cancelled() && steps.build.outputs.artifact_ready == 'true' }}
         run: |
@@ -994,18 +1041,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
       - name: Locate GUI dependency cache
         id: tools
-        run: |
-          npm install --global pnpm@11.7.0
-          echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
+        run: echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ${{ steps.tools.outputs.store }}
@@ -1015,6 +1063,10 @@ jobs:
           mkdir -p "$TMPDIR"
           npm ci --ignore-scripts
           pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: macos-gui-smoke-inputs-${{ github.run_id }}
@@ -1037,12 +1089,12 @@ jobs:
         run: |
           args=()
           if [ -n "$CHECK_ITEM" ]; then args+=(--item "$CHECK_ITEM"); fi
-          python3 scripts/ci-preflight.py --groups "$CHECK_GROUP" "${args[@]}" --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/core-${{ matrix.lane }}" 2>&1 | tee target/ci/gui/core-contracts.log
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups "$CHECK_GROUP" "${args[@]}" --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/core-${{ matrix.lane }}" 2>&1 | tee target/ci/gui/core-contracts.log
       - name: Verify independent native checks
         if: ${{ !cancelled() && matrix.native }}
         env:
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --groups gui-native-checks --dependencies target/ci/checks/gui-build/report.json --output target/ci/checks/core-native-checks 2>&1 | tee target/ci/gui/native-checks.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-native-checks --dependencies target/ci/checks/gui-build/report.json --output target/ci/checks/core-native-checks 2>&1 | tee target/ci/gui/native-checks.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -1097,18 +1149,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
       - name: Locate GUI dependency cache
         id: tools
-        run: |
-          npm install --global pnpm@11.7.0
-          echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
+        run: echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: |
@@ -1122,6 +1175,10 @@ jobs:
           # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
           make gui-install
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: macos-gui-smoke-inputs-${{ github.run_id }}
@@ -1139,7 +1196,7 @@ jobs:
         env:
           SMOKE_ITEMS: ${{ matrix.items }}
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --groups smoke --item "$SMOKE_ITEMS" --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/smoke-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/smoke.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups smoke --item "$SMOKE_ITEMS" --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/smoke-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/smoke.log
       - name: Collect isolated evidence
         if: always()
         run: |
@@ -1180,10 +1237,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
@@ -1201,7 +1261,6 @@ jobs:
             fi
             sleep $((attempt * 5))
           done
-          npm install --global pnpm@11.7.0
           # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
           make gui-install
@@ -1240,16 +1299,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
       - name: Prepare locked GUI dependencies
         run: |
-          npm install --global pnpm@11.7.0
           # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
           make gui-install
@@ -1284,7 +1345,7 @@ jobs:
 
   gate:
     name: GUI gate
-    needs: [scope, gui-health, gui-linux-build, gui-portable, gui-browser, gui-linux-core-build, gui-web-core, linux-core-contracts, relay-contracts, gui, core-contracts, smoke]
+    needs: [scope, gui-health, gui-linux-build, gui-portable, gui-unit, gui-browser, gui-linux-core-build, gui-web-core, linux-core-contracts, relay-contracts, gui, core-contracts, smoke]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1303,4 +1364,4 @@ jobs:
       - name: Require every applicable current-run check and runner test
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-gate.py --workflow gui
+        run: python3 scripts/ci-gate.py --workflow gui --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}"

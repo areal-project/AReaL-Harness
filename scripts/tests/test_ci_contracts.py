@@ -978,6 +978,7 @@ class CiContracts(unittest.TestCase):
             "gui-health",
             "gui-linux-build",
             "gui-portable",
+            "gui-unit",
             "gui-browser",
             "gui-linux-core-build",
             "gui-web-core",
@@ -988,6 +989,11 @@ class CiContracts(unittest.TestCase):
             "smoke",
         }
         self.assertEqual(set(scope.JOB_GROUPS["gui"]), expected)
+        gui_gate = (ROOT / ".github/workflows/gui.yml").read_text().split("  gate:\n", 1)[1]
+        gui_needs = set(
+            re.search(r"needs:\s*\[([^\]]+)\]", gui_gate).group(1).replace(" ", "").split(",")
+        )
+        self.assertEqual(gui_needs, expected)
         jobs = {name: {"result": "success"} for name in expected}
         self.assertEqual(gate.validate_jobs(plan, "gui", jobs), [])
         for name in expected:
@@ -1001,6 +1007,7 @@ class CiContracts(unittest.TestCase):
         verify_plan, _ = self.gate_fixture(workflow="verify")
         verify_expected = {
             "plan",
+            "host-protocol",
             "host",
             "linux-build",
             "rust-tests",
@@ -1010,6 +1017,11 @@ class CiContracts(unittest.TestCase):
             "dependencies",
         }
         self.assertEqual(set(scope.JOB_GROUPS["verify"]), verify_expected)
+        ci_gate = (ROOT / ".github/workflows/ci.yml").read_text().split("  linux:\n", 1)[1]
+        ci_needs = set(
+            re.search(r"needs:\s*\[([^\]]+)\]", ci_gate).group(1).replace(" ", "").split(",")
+        )
+        self.assertEqual(ci_needs, verify_expected)
         verify_jobs = {name: {"result": "success"} for name in verify_expected}
         self.assertEqual(gate.validate_jobs(verify_plan, "verify", verify_jobs), [])
         for name in verify_expected:
@@ -1128,6 +1140,7 @@ class CiContracts(unittest.TestCase):
 
     def test_fast_container_routing_and_full_alpine_triggers(self):
         self.assertFalse(scope.full_container_required(["core/host/src/lib.rs"], "pull_request"))
+        self.assertFalse(scope.full_container_required(["core/host/src/lib.rs"], "push"))
         self.assertFalse(
             scope.full_container_required(["tests/e2e/docker/Dockerfile.ci-fast"], "pull_request")
         )
@@ -1139,10 +1152,16 @@ class CiContracts(unittest.TestCase):
         self.assertTrue(
             scope.full_container_required(["tests/e2e/docker/Dockerfile"], "pull_request")
         )
+        self.assertTrue(scope.full_container_required(["tests/e2e/docker/Dockerfile"], "push"))
         self.assertTrue(
             scope.full_container_required(["runtime/exec-native/src/lib.rs"], "pull_request")
         )
-        self.assertTrue(scope.full_container_required(["core/host/src/lib.rs"], "push"))
+        self.assertTrue(
+            scope.full_container_required(
+                ["core/host/src/lib.rs"], "push", selection_mode="conservative-full"
+            )
+        )
+        self.assertTrue(scope.full_container_required(["core/host/src/lib.rs"], "schedule"))
         self.assertTrue(
             scope.full_container_required(["core/host/src/lib.rs"], "workflow_dispatch")
         )
@@ -1152,6 +1171,10 @@ class CiContracts(unittest.TestCase):
         fast_ignore = (ROOT / "tests/e2e/docker/Dockerfile.ci-fast.dockerignore").read_text()
         self.assertIn("!target/ci-container-bin", fast_ignore)
         self.assertIn("!target/ci-container-tests", fast_ignore)
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("cron: '30 18 * * *'", ci_text)
+        self.assertIn("cache-to: type=gha,scope=areal-runtime-tests,mode=min", ci_text)
+        self.assertNotIn("cache-to: type=gha,scope=areal-runtime-tests,mode=max", ci_text)
 
     def test_runner_subtest_omission_is_rejected_even_with_a_successful_job(self):
         plan, reports = self.gate_fixture()
@@ -1242,12 +1265,17 @@ class CiContracts(unittest.TestCase):
         self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", shadow_job)
         self.assertIn("max-parallel: 5", shadow_job)
         self.assertNotIn("make build", shadow_job)
-        self.assertIn("Acquire::Retries=", shadow_job)
+        self.assertIn("bash scripts/ci-bwrap-install.sh", shadow_job)
+        bwrap_script = (ROOT / "scripts/ci-bwrap-install.sh").read_text()
+        self.assertIn("Acquire::Retries=", bwrap_script)
+        self.assertIn("dpkg -i", bwrap_script)
+        self.assertIn("areal-ci-bwrap", bwrap_script)
         linux_core_job = gui_text.split("  linux-core-contracts:\n", 1)[1].split(
             "  relay-contracts:\n", 1
         )[0]
         self.assertIn("needs: [scope, gui-linux-build, gui-linux-core-build]", linux_core_job)
         self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", linux_core_job)
+        self.assertIn("bash scripts/ci-bwrap-install.sh", linux_core_job)
         self.assertNotIn("make build", linux_core_job)
         relay_job = gui_text.split("  relay-contracts:\n", 1)[1].split("  gui:\n", 1)[0]
         self.assertIn("needs: [scope, gui-linux-build, gui-linux-core-build]", relay_job)
@@ -1627,6 +1655,387 @@ class CiContracts(unittest.TestCase):
         ):
             self.assertEqual(audit.outcome(0, report), "scan_error")
         self.assertEqual(audit.outcome(1, {"vulnerabilities": {"list": []}}), "scan_error")
+
+    def _init_temp_repo(self, directory):
+        root = Path(directory).resolve()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "ci-test@example.invalid"], cwd=root, check=True
+        )
+        subprocess.run(["git", "config", "user.name", "CI Test"], cwd=root, check=True)
+        (root / "clients/gui/scripts").mkdir(parents=True)
+        shutil.copy2(
+            ROOT / "clients/gui/scripts/test-manifest.json",
+            root / "clients/gui/scripts/test-manifest.json",
+        )
+        (root / "docs").mkdir(parents=True)
+        (root / "docs/readme.md").write_text("base\n")
+        (root / "core/engine/src").mkdir(parents=True)
+        (root / "core/engine/src/lib.rs").write_text("pub fn v() -> u32 { 1 }\n")
+        (root / "Cargo.toml").write_text("[workspace]\n")
+        (root / "Makefile").write_text("# fixture\n")
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "initial"], cwd=root, check=True)
+        return root
+
+    def test_push_diff_and_conservative_full_ancestor_semantics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            c0 = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            # c1 改 docs 和 core/engine；c2 回滚 core/engine，验证净树差异只保留 docs/readme.md。
+            (root / "docs/readme.md").write_text("changed\n")
+            (root / "core/engine/src/lib.rs").write_text("pub fn v() -> u32 { 2 }\n")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "c1"], cwd=root, check=True)
+            (root / "core/engine/src/lib.rs").write_text("pub fn v() -> u32 { 1 }\n")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "c2"], cwd=root, check=True)
+            c2 = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+            event_file = Path(directory) / "event.json"
+            # (1) 正常 push：有效祖先 before..HEAD 走净树 diff，不再退化为全量 ls-files。
+            event_file.write_text(json.dumps({"before": c0, "after": c2}))
+            with patch.dict(
+                os.environ, {"GITHUB_EVENT_PATH": str(event_file), "GITHUB_EVENT_NAME": "push"}
+            ):
+                push_plan = scope.repository_plan(root)
+            self.assertEqual(push_plan["selectionMode"], "diff")
+            self.assertNotIn("selectionFallback", push_plan)
+            self.assertEqual(push_plan["comparisonBase"], c0)
+            self.assertEqual(push_plan["paths"], ["docs/readme.md"])
+
+            # (2) push event.after != HEAD 必须 fail-closed。
+            event_file.write_text(json.dumps({"before": c0, "after": "a" * 40}))
+            with (
+                patch.dict(
+                    os.environ, {"GITHUB_EVENT_PATH": str(event_file), "GITHUB_EVENT_NAME": "push"}
+                ),
+                self.assertRaisesRegex(ValueError, "event.after"),
+            ):
+                scope.repository_plan(root)
+
+            # (3) 初始推送（before=000...）与强推/不可达 before 进入 conservative-full 且 comparisonBase=None：
+            # 基点无关项正常执行，基点相关项绝不自比 HEAD，显式报 blocked(no-admissible-baseline-ancestor) 且门禁拒绝。
+            for bad_before in ("0" * 40, "f" * 40):
+                with self.subTest(bad_before=bad_before):
+                    event_file.write_text(json.dumps({"before": bad_before, "after": c2}))
+                    with patch.dict(
+                        os.environ,
+                        {"GITHUB_EVENT_PATH": str(event_file), "GITHUB_EVENT_NAME": "push"},
+                    ):
+                        full_plan = scope.repository_plan(root)
+                    self.assertEqual(full_plan["selectionMode"], "conservative-full")
+                    self.assertNotIn("selectionFallback", full_plan)
+                    self.assertIsNone(full_plan["comparisonBase"])
+                    self.assertIn("Cargo.toml", full_plan["paths"])
+
+                    executed = []
+
+                    def fake_runner(command, **kwargs):
+                        executed.append((command, kwargs["env"].get("AREAL_DESIGN_BASE")))
+                        return subprocess.CompletedProcess(command, 0)
+
+                    selected = [
+                        item
+                        for item in full_plan["items"]
+                        if item["id"] in {"host-protocol", "desktop-ipc-freeze", "gui-health"}
+                    ]
+                    out_dir = Path(directory) / f"out-{bad_before[:4]}"
+                    with patch.dict(os.environ, {"GITHUB_RUN_ID": "r1", "GITHUB_RUN_ATTEMPT": "1"}):
+                        report = preflight.run_plan(
+                            full_plan,
+                            root,
+                            selected,
+                            out_dir,
+                            runner=fake_runner,
+                            capability_probe=lambda *a, **kw: {"python3", "node-24.22.1"},
+                            platform="linux",
+                        )
+                    self.assertEqual(len(executed), 1)
+                    self.assertEqual(executed[0][0], ["make", "host-protocol-static"])
+                    self.assertEqual(executed[0][1], "")
+                    by_id = {row["id"]: row for row in report["results"]}
+                    self.assertEqual(by_id["host-protocol"]["status"], "passed")
+                    self.assertEqual(by_id["desktop-ipc-freeze"]["status"], "blocked")
+                    self.assertEqual(
+                        by_id["desktop-ipc-freeze"]["reason"], "no-admissible-baseline-ancestor"
+                    )
+                    self.assertEqual(by_id["gui-health"]["status"], "blocked")
+                    self.assertEqual(
+                        by_id["gui-health"]["reason"], "no-admissible-baseline-ancestor"
+                    )
+                    self.assertEqual(report["status"], "blocked")
+                    failures = gate.validate(full_plan, [report], {"gui-health"}, ("r1", "1"))
+                    self.assertTrue(any("no-admissible-baseline-ancestor" in f for f in failures))
+                    self.assertIn("report is blocked", failures)
+
+            # (4) Sub-case 4a：workflow_dispatch 在分支上存在可达可信祖先（origin/main merge-base），
+            # 统一传入该单一祖先 SHA，所有基点相关检查正常通过。
+            subprocess.run(
+                ["git", "update-ref", "refs/remotes/origin/main", c0], cwd=root, check=True
+            )
+            event_file.write_text(json.dumps({"inputs": {}}))
+            with patch.dict(
+                os.environ,
+                {"GITHUB_EVENT_PATH": str(event_file), "GITHUB_EVENT_NAME": "workflow_dispatch"},
+            ):
+                dispatch_plan = scope.repository_plan(root)
+            self.assertEqual(dispatch_plan["selectionMode"], "conservative-full")
+            self.assertNotIn("selectionFallback", dispatch_plan)
+            self.assertEqual(dispatch_plan["comparisonBase"], c0)
+            self.assertEqual(dispatch_plan["source"]["baseRevision"], c0)
+            seen_bases = []
+
+            def dispatch_runner(command, **kwargs):
+                seen_bases.append((command, kwargs["env"].get("AREAL_DESIGN_BASE")))
+                return subprocess.CompletedProcess(command, 0)
+
+            health_item = next(
+                item for item in dispatch_plan["items"] if item["id"] == "gui-health"
+            )
+            with patch.dict(os.environ, {"GITHUB_RUN_ID": "r2", "GITHUB_RUN_ATTEMPT": "1"}):
+                dispatch_report = preflight.run_plan(
+                    dispatch_plan,
+                    root,
+                    [health_item],
+                    Path(directory) / "out-dispatch",
+                    runner=dispatch_runner,
+                    capability_probe=lambda *a, **kw: {"python3", "node-24.22.1"},
+                    platform="linux",
+                )
+            self.assertEqual(dispatch_report["status"], "passed")
+            self.assertEqual(seen_bases[0][1], c0)
+            self.assertIn(f"CI_BASE={c0}", seen_bases[0][0])
+            self.assertEqual(
+                gate.validate(dispatch_plan, [dispatch_report], {"gui-health"}, ("r2", "1")), []
+            )
+
+    def test_shallow_authenticated_plan_identity_tamper_dirty_mutation_and_gate_recomputation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            full_repo = self._init_temp_repo(Path(directory) / "full")
+            base_sha = scope.git(full_repo, "rev-parse", "HEAD").decode().strip()
+            (full_repo / "core/engine/src/lib.rs").write_text("pub fn v() -> u32 { 99 }\n")
+            subprocess.run(["git", "add", "."], cwd=full_repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "pr change"], cwd=full_repo, check=True)
+            head_sha = scope.git(full_repo, "rev-parse", "HEAD").decode().strip()
+
+            full_plan = scope.repository_plan(full_repo, base_sha)
+            expected_hash = full_plan["planHash"]
+            plan_file = Path(directory) / "plan.json"
+            plan_file.write_text(json.dumps(full_plan))
+
+            # 真实 depth=1 浅克隆：base_sha 在浅克隆中不可达，但认证 plan 与独立 gate 重算仍保持三方一致。
+            shallow_repo = Path(directory) / "shallow"
+            subprocess.run(
+                [
+                    "git",
+                    "clone",
+                    "--quiet",
+                    "--depth",
+                    "1",
+                    f"file://{full_repo}",
+                    str(shallow_repo),
+                ],
+                check=True,
+            )
+            self.assertFalse(scope.commit_exists(shallow_repo, base_sha))
+            self.assertEqual(
+                scope.git(shallow_repo, "rev-parse", "HEAD").decode().strip(), head_sha
+            )
+
+            # (1) 正常浅克隆消费认证计划：原样保留 inputHash/planHash，终态就绪探针也通过，且完整仓 gate 独立重算一致。
+            loaded = preflight.load_authenticated_plan(plan_file, expected_hash, shallow_repo)
+            self.assertEqual(loaded["source"]["inputHash"], full_plan["source"]["inputHash"])
+            clean_probe = preflight.make_clean_checkout_probe(shallow_repo, loaded)
+            self.assertEqual(clean_probe(), full_plan["source"]["inputHash"])
+            early_items = [item for item in loaded["items"] if item["group"] == "early"]
+            with patch.dict(
+                os.environ, {"GITHUB_RUN_ID": "run-shallow", "GITHUB_RUN_ATTEMPT": "1"}
+            ):
+                report = preflight.run_plan(
+                    loaded,
+                    shallow_repo,
+                    early_items,
+                    Path(directory) / "shallow-out",
+                    runner=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0),
+                    capability_probe=lambda *a, **kw: {"python3"},
+                    input_probe=clean_probe,
+                    platform="linux",
+                )
+            self.assertEqual(report["status"], "passed")
+            self.assertEqual(report["identity"]["inputHash"], full_plan["source"]["inputHash"])
+            self.assertEqual(report["identity"]["planHash"], expected_hash)
+            self.assertEqual(clean_probe(), full_plan["source"]["inputHash"])
+
+            recomputed = scope.repository_plan(full_repo, base_sha)
+            self.assertEqual(recomputed["planHash"], expected_hash)
+            self.assertEqual(
+                gate.validate(recomputed, [report], {"early"}, ("run-shallow", "1")), []
+            )
+
+            # (2) 篡改命令并重算自哈希：因 --expected-plan-hash 独立绑定而被拒绝。
+            tampered = copy.deepcopy(full_plan)
+            tampered["items"][0]["command"] = ["true"]
+            tampered["planHash"] = scope.canonical_plan_hash(tampered)
+            self.assertNotEqual(tampered["planHash"], expected_hash)
+            tampered_file = Path(directory) / "tampered.json"
+            tampered_file.write_text(json.dumps(tampered))
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                preflight.load_authenticated_plan(tampered_file, expected_hash, shallow_repo)
+
+            # (3) 入口脏工作区必须被拒绝。
+            (shallow_repo / "core/engine/src/lib.rs").write_text("pub fn v() -> u32 { 100 }\n")
+            with self.assertRaisesRegex(ValueError, "dirty worktree or index"):
+                preflight.load_authenticated_plan(plan_file, expected_hash, shallow_repo)
+            subprocess.run(["git", "checkout", "--", "."], cwd=shallow_repo, check=True)
+
+            # (4) 执行期间工作区被改动：当场 invalidated 且终态探针失败。
+            def mutating_runner(command, **kwargs):
+                (shallow_repo / "core/engine/src/lib.rs").write_text("pub fn v() -> u32 { 101 }\n")
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch.dict(
+                os.environ, {"GITHUB_RUN_ID": "run-shallow", "GITHUB_RUN_ATTEMPT": "1"}
+            ):
+                mutated_report = preflight.run_plan(
+                    loaded,
+                    shallow_repo,
+                    early_items[:2],
+                    Path(directory) / "shallow-mutated",
+                    runner=mutating_runner,
+                    capability_probe=lambda *a, **kw: {"python3"},
+                    input_probe=preflight.make_clean_checkout_probe(shallow_repo, loaded),
+                    platform="linux",
+                )
+            self.assertEqual(mutated_report["status"], "invalidated")
+            self.assertTrue(
+                all(row["status"] == "invalidated" for row in mutated_report["results"])
+            )
+            self.assertNotEqual(
+                preflight.make_clean_checkout_probe(shallow_repo, loaded)(),
+                loaded["source"]["inputHash"],
+            )
+
+    def test_narrow_path_gating_for_audit_and_host_protocol(self):
+        # 纯前端和纯 Rust 引擎改动不触发 audit 与 host-protocol。
+        for path in ("clients/gui/renderer/src/App.tsx", "core/engine/src/lib.rs"):
+            with self.subTest(non_trigger=path):
+                imp = scope.impact([path])
+                self.assertFalse(imp["audit"])
+                self.assertFalse(imp["host_protocol"])
+                plan, _ = self.gate_fixture((path,), workflow="verify")
+                groups = {item["group"] for item in plan["items"]}
+                self.assertNotIn("audit", groups)
+                self.assertNotIn("host-protocol", groups)
+
+        # manifest / lockfile / 审计脚本与工作流触发 audit。
+        for path in (
+            "Cargo.toml",
+            "Cargo.lock",
+            "core/host/Cargo.toml",
+            "package.json",
+            "package-lock.json",
+            "clients/gui/pnpm-lock.yaml",
+            "uv.lock",
+            "pyproject.toml",
+            "scripts/dependency-audit.py",
+            ".github/workflows/dependency-audit.yml",
+        ):
+            with self.subTest(audit_trigger=path):
+                self.assertTrue(scope.impact([path])["audit"])
+                plan, _ = self.gate_fixture((path,), workflow="verify")
+                self.assertIn("dependency-audit", {item["id"] for item in plan["items"]})
+
+        # host-protocol 覆盖生成脚本的全部输入/产物、desktop-build 依赖（含 browser-automation / browser-data）与未知路径。
+        gen = load("generate-host-protocol")
+        host_protocol_triggers = [
+            str(gen.SCHEMA),
+            "schemas/areal-core-v1.json",
+            *(str(output) for output in gen.OUTPUTS),
+            "clients/gui/packages/remote-client/generated/host-protocol.d.ts",
+            "clients/gui/packages/browser-automation/src/index.ts",
+            "clients/gui/packages/browser-data/src/index.ts",
+            "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+            "core/host/src/lib.rs",
+            "services/workbench/src/index.ts",
+            "clients/gui/app/src/main.ts",
+            "clients/gui/vite.config.mts",
+            "Makefile",
+            "unmapped/new-surface.ts",
+        ]
+        for path in host_protocol_triggers:
+            with self.subTest(host_protocol_trigger=path):
+                self.assertTrue(scope.impact([path])["host_protocol"])
+                plan, _ = self.gate_fixture((path,), workflow="verify")
+                ids = {item["id"] for item in plan["items"]}
+                self.assertIn("host-protocol", ids)
+                self.assertIn("desktop-ipc-freeze", ids)
+
+    def test_gui_unit_split_renderer_boundary_and_exact_once_regressions_coverage(self):
+        plan, reports = self.gate_fixture(("clients/gui/renderer/src/App.tsx",))
+        items = {item["id"]: item for item in plan["items"]}
+        self.assertIn("gui-unit", items)
+        self.assertEqual(items["gui-unit"]["group"], "gui-unit")
+        self.assertEqual(
+            items["gui-unit"]["command"], ["pnpm", "--dir", "clients/gui", "run", "test:unit"]
+        )
+        self.assertEqual(items["gui-unit"]["dependsOn"], ["portable:desktop", "portable:ui"])
+        self.assertEqual(scope.CI_PLATFORMS["gui-unit"], "linux")
+
+        portable = items["gui-portable"]
+        self.assertIn("--concurrency=4", portable["command"])
+        for platform in ("darwin", "linux"):
+            self.assertNotIn("test:unit", portable["expectedTests"][platform])
+            self.assertNotIn("test:regressions", portable["expectedTests"][platform])
+        self.assertEqual(
+            sum(item["command"][-1] == "test:regressions" for item in plan["items"]), 1
+        )
+        self.assertEqual(sum(item["command"][-1] == "test:unit" for item in plan["items"]), 1)
+
+        boundary = items["gui-renderer-boundary"]
+        self.assertEqual(boundary["group"], "gui-portable")
+        self.assertEqual(boundary["phase"], "commit")
+        boundary_cmd = " ".join(boundary["command"])
+        self.assertIn("oxlint-plugin-areal/rules.test.ts", boundary_cmd)
+        self.assertIn(
+            "oxlint.renderer-boundary.json renderer packages/client packages/remote packages/remote-client packages/ui",
+            boundary_cmd,
+        )
+        self.assertEqual(
+            gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")), []
+        )
+
+    def test_workflows_enforce_canonical_plan_pins_pnpm_action_and_main_only_vite_cache(self):
+        for name in ("gui.yml", "ci.yml", "dependency-audit.yml", "gui-daily-soak.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            with self.subTest(workflow=name):
+                self.assertNotIn("npm install --global pnpm@11.7.0", text)
+                for match in re.finditer(r"uses:\s*(\S+)", text):
+                    ref = match.group(1)
+                    if ref.startswith("./"):
+                        continue
+                    self.assertRegex(
+                        ref,
+                        r"^[^@]+@[0-9a-f]{40}$",
+                        f"{name}: unpinned action {ref}",
+                    )
+        for name in ("gui.yml", "ci.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            self.assertIn("name: ci-plan-${{ github.run_id }}", text)
+            for line in text.splitlines():
+                if "scripts/ci-preflight.py" in line:
+                    self.assertIn("--plan-file target/ci/plan.json", line)
+                    self.assertIn("--expected-plan-hash", line)
+        gui_text = (ROOT / ".github/workflows/gui.yml").read_text()
+        linux_build = gui_text.split("  gui-linux-build:\n", 1)[1].split("  gui-portable:\n", 1)[0]
+        self.assertIn("actions/cache/restore@", linux_build)
+        self.assertIn("actions/cache/save@", linux_build)
+        self.assertIn("github.ref == 'refs/heads/main'", linux_build)
+        audit_text = (ROOT / ".github/workflows/dependency-audit.yml").read_text()
+        self.assertIn(
+            "fetch-depth: ${{ github.event_name == 'workflow_call' && inputs.plan_artifact != '' && 1 || 0 }}",
+            audit_text,
+        )
 
 
 class PreflightExecution(unittest.TestCase):

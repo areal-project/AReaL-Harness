@@ -116,6 +116,36 @@ def matching_core(root=ROOT):
     return core
 
 
+def clean_checkout(root, expected_revision):
+    head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+    if head != expected_revision:
+        return False
+    status = scope.git(root, "status", "--porcelain", "--untracked-files=normal")
+    return status == b""
+
+
+def load_authenticated_plan(plan_file, expected_plan_hash, root):
+    plan = json.loads(plan_file.read_text())
+    if not isinstance(plan, dict) or "planHash" not in plan or "source" not in plan:
+        raise ValueError("authenticated plan is malformed")
+    recomputed = scope.canonical_plan_hash(plan)
+    if plan.get("planHash") != recomputed or recomputed != expected_plan_hash:
+        raise ValueError("authenticated plan hash mismatch")
+    expected_revision = plan["source"].get("sourceRevision")
+    actual_revision = scope.git(root, "rev-parse", "HEAD").decode().strip()
+    if not expected_revision or actual_revision != expected_revision:
+        raise ValueError("authenticated plan sourceRevision does not match checkout HEAD")
+    if not clean_checkout(root, expected_revision):
+        raise ValueError("dirty worktree or index cannot consume an authenticated plan")
+    return plan
+
+
+def make_clean_checkout_probe(root, plan):
+    expected_revision = plan["source"]["sourceRevision"]
+    expected_input_hash = plan["source"]["inputHash"]
+    return lambda: expected_input_hash if clean_checkout(root, expected_revision) else "__dirty__"
+
+
 def environment(item, root):
     env = dict(os.environ)
     relay = env.get("AREAL_RELAY_NODE_BIN") or env.get("AREAL_RELAY_NODE")
@@ -124,7 +154,10 @@ def environment(item, root):
     if "node-24.2.0" in item["requires"] and relay:
         env["PATH"] = str(Path(relay).resolve().parent) + os.pathsep + env.get("PATH", "")
     env["AREAL_TEST_BIN_DIR"] = str(root / "target/debug")
-    env["AREAL_DESIGN_BASE"] = item.get("baseRevision", "")
+    comparison_base = (
+        item["comparisonBase"] if "comparisonBase" in item else item.get("baseRevision", "")
+    )
+    env["AREAL_DESIGN_BASE"] = comparison_base or ""
     env["AREAL_VERIFICATION_SOURCE_REVISION"] = item.get("sourceRevision", "")
     env["AREAL_VERIFICATION_INPUT_HASH"] = item.get("inputHash", "")
     if item["group"] == "verify":
@@ -138,7 +171,11 @@ def environment(item, root):
         "relay",
     ):
         env["AREAL_CORE_BIN"] = str(matching_core(root))
-    if item["id"] == "gui-portable" or item["group"] in ("gui-portable-build", "gui-browser"):
+    if item["id"] == "gui-portable" or item["group"] in (
+        "gui-portable-build",
+        "gui-browser",
+        "gui-unit",
+    ):
         env.pop("AREAL_CORE_BIN", None)
     return env
 
@@ -341,6 +378,9 @@ def run_plan(
         )
     write_report(output / "plan.json", plan)
     publish_progress(plan, report, output)
+    comparison_base = (
+        plan["comparisonBase"] if "comparisonBase" in plan else plan["source"].get("baseRevision")
+    )
     for item in selected:
         if platform not in item["platforms"]:
             continue
@@ -355,6 +395,8 @@ def run_plan(
         try:
             if input_probe() != identity["inputHash"]:
                 result.update(status="invalidated", reason="source/index/worktree inputs changed")
+            elif item.get("requiresComparisonBase") and not comparison_base:
+                result.update(status="blocked", reason="no-admissible-baseline-ancestor")
             else:
                 missing = [
                     name
@@ -372,7 +414,9 @@ def run_plan(
                 if missing or stale:
                     result.update(blockedBy=missing, staleArtifacts=stale)
                 else:
-                    env = environment({**item, **plan["source"]}, root)
+                    env = environment(
+                        {**item, **plan["source"], "comparisonBase": comparison_base}, root
+                    )
                     absent = (
                         sorted(set(item["requires"]) - capability_probe(root, env))
                         if item["requires"]
@@ -511,11 +555,16 @@ def run_plan(
         report["elapsedMs"] = round((time.monotonic() - started) * 1000)
         publish_progress(plan, report, output)
     invalidated = input_probe() != identity["inputHash"]
+    has_failed = any(result["status"] == "failed" for result in results)
+    blocked_no_ancestor = not has_failed and any(
+        result["status"] == "blocked" and result.get("reason") == "no-admissible-baseline-ancestor"
+        for result in results
+    )
     report.update(
         status="invalidated"
         if invalidated
         else "blocked"
-        if plan.get("selectionFallback")
+        if plan.get("selectionFallback") or blocked_no_ancestor
         else "not-applicable"
         if not results
         else "passed"
@@ -540,6 +589,8 @@ def main():
     started = time.monotonic()
     began_at = datetime.now(timezone.utc).isoformat()
     parser.add_argument("--base")
+    parser.add_argument("--plan-file", type=Path)
+    parser.add_argument("--expected-plan-hash")
     parser.add_argument("--groups")
     parser.add_argument("--item", action="append")
     parser.add_argument("--phase", choices=("commit", "full"), default="full")
@@ -560,9 +611,19 @@ def main():
             raise ValueError("Progress report does not match its plan")
         print(json.dumps({"report": str(args.report), "progress": progress(plan, report)}))
         return 0
-    if not args.base and not os.environ.get("GITHUB_EVENT_PATH"):
-        parser.error("--base is required outside CI")
-    plan = scope.repository_plan(ROOT, args.base)
+    if bool(args.plan_file) != bool(args.expected_plan_hash):
+        parser.error("--plan-file and --expected-plan-hash must be provided together")
+    if args.plan_file:
+        plan = load_authenticated_plan(args.plan_file, args.expected_plan_hash, ROOT)
+        input_probe = make_clean_checkout_probe(ROOT, plan)
+    else:
+        if not args.base and not os.environ.get("GITHUB_EVENT_PATH"):
+            parser.error("--base is required outside CI")
+        plan = scope.repository_plan(ROOT, args.base)
+
+        def input_probe():
+            return scope.input_key(ROOT, plan["source"]["baseRevision"])
+
     requested_items = (
         {part.strip() for raw in args.item for part in raw.split(",") if part.strip()}
         if args.item
@@ -612,9 +673,17 @@ def main():
     fingerprint = json.loads(
         subprocess.check_output([sys.executable, "scripts/ci-fingerprint.py"], cwd=ROOT)
     )
-    report = run_plan(plan, ROOT, selected, output, dependencies=dependencies, metadata=fingerprint)
+    report = run_plan(
+        plan,
+        ROOT,
+        selected,
+        output,
+        input_probe=input_probe,
+        dependencies=dependencies,
+        metadata=fingerprint,
+    )
     report["startedAt"] = began_at
-    fresh = scope.input_key(ROOT, plan["source"]["baseRevision"]) == plan["source"]["inputHash"]
+    fresh = input_probe() == plan["source"]["inputHash"]
     ready = fresh and all(
         any(result["id"] == name and result["status"] == "passed" for result in report["results"])
         for name in ("macos:renderer", "gui-core-build")

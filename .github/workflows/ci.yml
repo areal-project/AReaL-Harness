@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # 每日 UTC 18:30 执行完整 Alpine musl 容器构建与验收，防止非容器 PR 走快路径后累积 musl 漂移。
+    - cron: '30 18 * * *'
 
 permissions:
   contents: read
@@ -31,6 +34,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       host_matrix: ${{ steps.plan.outputs.host_matrix }}
+      host_protocol: ${{ steps.plan.outputs.host_protocol }}
       verify_build: ${{ steps.plan.outputs.verify_build }}
       verify_tests: ${{ steps.plan.outputs.verify_tests }}
       verify_integration: ${{ steps.plan.outputs.verify_integration }}
@@ -40,7 +44,10 @@ jobs:
       container: ${{ steps.plan.outputs.container }}
       container_full: ${{ steps.plan.outputs.container_full }}
       audit: ${{ steps.plan.outputs.audit }}
+      plan_hash: ${{ steps.plan.outputs.plan_hash }}
       input_hash: ${{ steps.plan.outputs.input_hash }}
+      comparison_base: ${{ steps.plan.outputs.comparison_base }}
+      selection_mode: ${{ steps.plan.outputs.selection_mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -52,9 +59,18 @@ jobs:
         run: python3 scripts/check-public-hygiene.py
       - id: plan
         run: python3 scripts/ci-scope.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci/plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   host-protocol:
     name: Host protocol and desktop boundaries
+    needs: plan
+    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.host_protocol == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -62,45 +78,48 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24.22.1'
-          cache: npm
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      # 纯静态/TS/IPC 契约校验；areal-host Rust 行为测试由 rust-tests (host) 分片统一覆盖，不再在此重复编译 Rust。
-      - name: Check generated contracts and rejection cases
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+          cache-dependency-path: clients/gui/pnpm-lock.yaml
+      - name: Install locked Node and GUI dependencies
         run: |
           npm ci --ignore-scripts
-          npm install --global pnpm@11.7.0
           pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
-          make host-protocol-static
-      - name: Reject desktop command and operation growth
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BASE: ${{ github.event.before }}
-        run: |
-          base="$PR_BASE"
-          if [ -z "$base" ]; then base="$PUSH_BASE"; fi
-          if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then base="$(git rev-parse HEAD^)"; fi
-          node clients/gui/scripts/check-desktop-ipc-freeze.cjs --base "$base"
-          node clients/gui/scripts/gui-health.mjs --check --metric=mainBusinessLines --base="$base"
-          node clients/gui/scripts/gui-health.mjs --check --metric=mainSourceLines --base="$base"
-      - name: Check renderer platform boundaries
-        run: |
-          pnpm --dir clients/gui exec vp test run oxlint-plugin-areal/rules.test.ts
-          pnpm --dir clients/gui exec vp lint --config oxlint.renderer-boundary.json renderer packages/client packages/remote packages/remote-client packages/ui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      # 纯静态/TS/IPC 契约与桌面冻结校验；areal-host Rust 行为测试由 rust-tests (host) 分片统一覆盖，
+      # 渲染层边界检查已迁入 gui-portable 的 gui-renderer-boundary 项。
+      - name: Verify host protocol contracts and desktop freeze from the shared plan
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups host-protocol --output target/ci/checks/host-protocol
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-host-protocol
+          path: target/ci/checks/host-protocol/
+          if-no-files-found: warn
+          retention-days: 7
 
   host:
     name: ${{ matrix.name }}
     needs: plan
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.host_matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
+      # plan-contracts / scripts 会执行 compare-journey-triage.py（查询近 90 天 git log），保留完整历史；仍消费认证 plan.json。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -143,6 +162,10 @@ jobs:
           mkdir -p target/ci
       - name: Record tool and cache fingerprints
         run: python3 scripts/ci-fingerprint.py > target/ci/fingerprint.json
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - name: Verify host behavior
         env:
           NO_PROXY: 127.0.0.1,localhost
@@ -150,7 +173,7 @@ jobs:
         run: |
           args=()
           if [ -n "$HOST_ITEMS" ]; then args+=(--item "$HOST_ITEMS"); fi
-          python3 scripts/ci-preflight.py --groups "${{ matrix.target }}" "${args[@]}" --output "target/ci/checks/host-${{ matrix.log }}" 2>&1 | tee "target/ci/${{ matrix.log }}.log"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups "${{ matrix.target }}" "${args[@]}" --output "target/ci/checks/host-${{ matrix.log }}" 2>&1 | tee "target/ci/${{ matrix.log }}.log"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
@@ -169,7 +192,7 @@ jobs:
   linux-build:
     name: Linux Core build and smoke
     needs: plan
-    if: needs.plan.outputs.verify_build == 'true'
+    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.verify_build == 'true' }}
     outputs:
       build_ready: ${{ steps.core-artifact.outputs.artifact-id != '' }}
     runs-on: ubuntu-24.04
@@ -178,7 +201,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24.22.1'
@@ -194,11 +217,15 @@ jobs:
           rustup show
           npm ci --ignore-scripts
           mkdir -p target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - name: Build Linux Core and run fast smoke
         id: build
         env:
           NO_PROXY: 127.0.0.1,localhost
-        run: python3 scripts/ci-preflight.py --groups verify-build --output target/ci/checks/linux-build 2>&1 | tee target/ci/linux-build.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-build --output target/ci/checks/linux-build 2>&1 | tee target/ci/linux-build.log
       - name: Archive Linux Core build outputs for downstream shards
         if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
         run: |
@@ -232,7 +259,7 @@ jobs:
   rust-tests:
     name: Linux Rust tests (${{ matrix.shard }})
     needs: [plan, linux-build]
-    if: ${{ always() && !cancelled() && needs.plan.outputs.verify_tests == 'true' && needs.linux-build.outputs.build_ready == 'true' }}
+    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_tests == 'true' && needs.linux-build.outputs.build_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -242,7 +269,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
@@ -250,6 +277,10 @@ jobs:
         with:
           shared-key: host-debug-${{ runner.os }}
           save-if: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-core-build-${{ github.run_id }}
@@ -265,7 +296,7 @@ jobs:
       - name: Run Rust test shard ${{ matrix.shard }}
         env:
           NO_PROXY: 127.0.0.1,localhost
-        run: python3 scripts/ci-preflight.py --groups verify-tests --item "${{ matrix.item }}" --dependencies target/ci/checks/linux-build/report.json --output "target/ci/checks/rust-tests-${{ matrix.shard }}" 2>&1 | tee "target/ci/rust-tests-${{ matrix.shard }}.log"
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-tests --item "${{ matrix.item }}" --dependencies target/ci/checks/linux-build/report.json --output "target/ci/checks/rust-tests-${{ matrix.shard }}" 2>&1 | tee "target/ci/rust-tests-${{ matrix.shard }}.log"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -277,7 +308,7 @@ jobs:
   linux-integration:
     name: Linux Harness integration (${{ matrix.shard }})
     needs: [plan, linux-build]
-    if: ${{ always() && !cancelled() && needs.plan.outputs.verify_integration == 'true' && needs.linux-build.outputs.build_ready == 'true' }}
+    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_integration == 'true' && needs.linux-build.outputs.build_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -287,7 +318,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
@@ -301,26 +332,19 @@ jobs:
         with:
           shared-key: host-debug-${{ runner.os }}
           save-if: false
+      - name: Restore cached bubblewrap packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
       - name: Prepare native Bubblewrap prerequisites and SDK dependencies
         run: |
-          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
-          for attempt in 1 2 3; do
-            if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends bubblewrap; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "apt-get failed after 3 attempts" >&2
-              exit 1
-            fi
-            sleep $((attempt * 5))
-          done
-          sudo apparmor_parser --replace <<'APPARMOR'
-          abi <abi/4.0>,
-          profile areal-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          APPARMOR
+          bash scripts/ci-bwrap-install.sh
           make setup-node
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-core-build-${{ github.run_id }}
@@ -342,7 +366,7 @@ jobs:
           NO_PROXY: 127.0.0.1,localhost
           AREAL_PREBUILT_CORE: '1'
           INTEGRATION_ITEMS: ${{ matrix.items }}
-        run: python3 scripts/ci-preflight.py --groups verify-integration --item "$INTEGRATION_ITEMS" --dependencies target/ci/checks/linux-build/report.json --output "target/ci/checks/linux-integration-${{ matrix.shard }}" 2>&1 | tee "target/ci/linux-integration-${{ matrix.shard }}.log"
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-integration --item "$INTEGRATION_ITEMS" --dependencies target/ci/checks/linux-build/report.json --output "target/ci/checks/linux-integration-${{ matrix.shard }}" 2>&1 | tee "target/ci/linux-integration-${{ matrix.shard }}.log"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: failure()
         with:
@@ -361,14 +385,14 @@ jobs:
   native-macos:
     name: macOS native Harness
     needs: plan
-    if: needs.plan.outputs.native == 'true'
+    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.native == 'true' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24.22.1'
@@ -401,12 +425,16 @@ jobs:
           mkdir -p target/ci
       - name: Record tool and cache fingerprints
         run: python3 scripts/ci-fingerprint.py > target/ci/fingerprint.json
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - name: Verify macOS native differences
         env:
           NO_PROXY: 127.0.0.1,localhost
           AREAL_UNIFIED_EVIDENCE_DIR: target/ci/unified
           AREAL_TEST_EVIDENCE: target/ci/local-service.json
-        run: python3 scripts/ci-preflight.py --groups native --output target/ci/checks/host-macOS 2>&1 | tee target/ci/verify-native.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups native --output target/ci/checks/host-macOS 2>&1 | tee target/ci/verify-native.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
@@ -432,7 +460,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
@@ -506,7 +534,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             io.areal.verification-input=${{ needs.plan.outputs.input_hash }}
           cache-from: type=gha,scope=areal-runtime-fast
-      # 完整 Alpine 镜像构建：先建 runtime-tests 导出完整中间层缓存，再建最终运行镜像复用 runtime-builder。
+      # 完整 Alpine 镜像构建：仅导出最终层缓存（mode=min），控制 10 GB 仓库缓存配额。
       - name: Build native backend tests
         if: needs.plan.outputs.container_full == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -521,7 +549,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             io.areal.verification-input=${{ needs.plan.outputs.input_hash }}
           cache-from: type=gha,scope=areal-runtime-tests
-          cache-to: type=gha,scope=areal-runtime-tests,mode=max
+          cache-to: type=gha,scope=areal-runtime-tests,mode=min
       - name: Build the supported container profile
         if: ${{ !cancelled() && needs.plan.outputs.container_full == 'true' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -541,11 +569,16 @@ jobs:
             type=gha,scope=areal-runtime-tests
             type=gha,scope=areal-runtime
           cache-to: type=gha,scope=areal-runtime,mode=min
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ !cancelled() }}
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
       - name: Execute every supported container check and collect independent failures
         if: ${{ !cancelled() }}
         run: |
           mkdir -p target/ci
-          python3 scripts/ci-preflight.py --groups container --output target/ci/checks/container 2>&1 | tee target/ci/container-checks.log
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups container --output target/ci/checks/container 2>&1 | tee target/ci/container-checks.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
@@ -564,8 +597,8 @@ jobs:
   # 保留原检查名；矩阵和容器必须全部成功，不能把跳过或取消视为通过。
   linux:
     name: Linux checks and container Runtime
-    needs: [plan, host, linux-build, rust-tests, linux-integration, native-macos, container, dependencies]
-    if: always()
+    needs: [plan, host-protocol, host, linux-build, rust-tests, linux-integration, native-macos, container, dependencies]
+    if: always() && github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -580,10 +613,13 @@ jobs:
       - name: Require every planned host, native, container and audit check
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-gate.py --workflow verify
+        run: python3 scripts/ci-gate.py --workflow verify --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}"
 
   dependencies:
     name: Dependency advisories
     needs: plan
-    if: needs.plan.outputs.audit == 'true'
+    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.audit == 'true' }}
     uses: ./.github/workflows/dependency-audit.yml
+    with:
+      plan_artifact: ci-plan-${{ github.run_id }}
+      expected_plan_hash: ${{ needs.plan.outputs.plan_hash }}
