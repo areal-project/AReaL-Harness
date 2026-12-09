@@ -610,8 +610,9 @@ try {
     setPhase(`${victim}-killed`);
     const { launcher, runtime, processes } = await serviceProcesses(current);
     let interruptedRequestId;
+    let fencedReplacement;
     if (victim === "host") {
-      // 让 Runtime 清理停在可观测窗口：Core 锁已释放，launcher 仍须阻止替代实例。
+      // 让 Runtime 清理停在可观测窗口：Core 锁已释放，Runtime 租约仍须阻止替代实例。
       process.kill(runtime, "SIGSTOP");
       try {
         interruptedRequestId = crypto.randomUUID();
@@ -634,9 +635,35 @@ try {
         }
         await dead(current.hostPid);
         await dead(current.corePid);
-        await rejected(() => ensure(), /active owner but cannot be reached/);
+        // Core 锁已释放但 Runtime 仍持 service.lock：状态须为 unavailable，且并发 ensure 须等待清理完成后才能换代。
+        const blockedStatus = await cli(["service", "status", "--instance", current.serviceId]);
+        assert.equal(blockedStatus.generation, current.generation);
+        assert.equal(blockedStatus.state, "unavailable");
+        let settledEarly = false;
+        fencedReplacement = ensure();
+        fencedReplacement.then(
+          () => {
+            settledEarly = true;
+          },
+          () => {
+            settledEarly = true;
+          },
+        );
+        await new Promise((r) => setTimeout(r, 400));
+        assert.equal(
+          settledEarly,
+          false,
+          "replacement ensure must wait while Runtime still holds the service lease",
+        );
+        const stillBlocked = await cli(["service", "status", "--instance", current.serviceId]);
+        assert.equal(stillBlocked.generation, current.generation);
+        assert.equal(stillBlocked.state, "unavailable");
       } finally {
-        process.kill(runtime, "SIGCONT");
+        try {
+          process.kill(runtime, "SIGCONT");
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
       }
     } else {
       process.kill(launcher, "SIGKILL");
@@ -644,11 +671,13 @@ try {
     for (const pid of processes) await dead(pid);
     const lifecycleCheck = { fault: `${victim}-killed`, descendantsExited: processes };
     lifecycleChecks.push(lifecycleCheck);
-    await faultStatus(current, "stopped");
+    if (!fencedReplacement) {
+      await faultStatus(current, "stopped");
+    }
     const previous = current;
     // 恢复期间并发查询发现状态，探测不能临时抢走新宿主的实例锁。
     const [replacement, ...statuses] = await Promise.all([
-      ensure(),
+      fencedReplacement ?? ensure(),
       ...Array.from({ length: 3 }, () =>
         cli(["service", "status", "--instance", previous.serviceId]),
       ),
@@ -667,8 +696,12 @@ try {
     }
     for (const status of statuses) {
       assert.equal(status.serviceId, current.serviceId);
-      if (status.generation === previous.generation) assert.equal(status.state, "stopped");
-      else {
+      if (status.generation === previous.generation) {
+        assert(
+          status.state === "stopped" || (fencedReplacement && status.state === "unavailable"),
+          `unexpected previous generation state: ${status.state}`,
+        );
+      } else {
         assert.equal(status.generation, current.generation);
         assert.equal(status.state, "ready");
       }

@@ -456,15 +456,22 @@ async fn cleanup_continues_after_response_deadline_and_updates_original_receipt(
     let workspace = tempfile::tempdir().unwrap();
     record["thread"]["cwd"] = json!(workspace.path().canonicalize().unwrap().to_str().unwrap());
     record["thread"]["desktop"]["configuration"]["allowPluginSkills"] = json!(true);
-    record["thread"]["desktop"]["processes"] = json!([4,0,1,2,3].into_iter().map(|n| json!({
-        "id":format!("process-{n}"),"runtimeEpoch":if n == 4 { "old" } else { "delayed" },"scopeOperationId":format!("scope-op-{n}"),
-        "scopeId":format!("scope-{n}"),"operationId":format!("process-op-{n}"),"processId":format!("native-{n}"),
+    record["thread"]["desktop"]["configuration"]["profile"] = json!({
+        "id":"side-process-fixture","revision":"v1","displayName":"Side Process Fixture",
+        "instructions":"","skills":[],"toolAllowlist":null,"model":null,"requiredModalities":[],
+        "readOnly":false,"approvalTools":[],"allowThreadProcesses":true,"allowConnectionProcesses":false,"workflow":null
+    });
+    // 重启前遗留的旧 epoch 进程在 Store::open 时即完成 cleanupConfirmed 结算，保留 unknown 审计状态。
+    record["thread"]["desktop"]["processes"] = json!([{
+        "id":"process-4","runtimeEpoch":"old","scopeOperationId":"scope-op-4",
+        "scopeId":"scope-4","operationId":"process-op-4","processId":"native-4",
         "lifetime":"thread","turnId":null,"owner":"fixture","argv":["fixture"],"state":"running",
         "cleanupConfirmed":false,"error":null,"inputs":[]
-    })).collect::<Vec<_>>());
+    }]);
     std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
     let observed = Arc::new(Mutex::new(Vec::new()));
     let peer_observed = observed.clone();
+    let next_scope = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (pipe, peer) = tokio::io::duplex(128 * 1024);
     let (read, write) = tokio::io::split(pipe);
     let (peer_read, mut peer_write) = tokio::io::split(peer);
@@ -485,12 +492,23 @@ async fn cleanup_continues_after_response_deadline_and_updates_original_receipt(
             }
             let result = match method {
                 "connection.open" => {
-                    json!({"protocolVersion":"areal.runtime.v0","runtimeEpoch":"delayed","connectionId":"fixture","rootScopeId":"root","capabilities":{"methods":["fs.execute"]}})
+                    json!({"protocolVersion":"areal.runtime.v0","runtimeEpoch":"delayed","connectionId":"fixture","rootScopeId":"root","capabilities":{"methods":["fs.execute"],"filesystem":{"writeSerialization":"filePaths"}}})
                 }
                 "scope.get" | "scope.createParticipant" => {
                     json!({"scopeId":if method == "scope.createParticipant" {json!("hook-task")} else {request["params"]["scopeId"].clone()},"parentScopeId":"root","state":"active",
                         "owner":{"taskId":"fixture"},"readRoots":["workspace://repo"],"writeRoots":["workspace://repo"],"network":"deny", "limits":{"wallTimeMs":60000,"outputBytes":8388608,"maxProcesses":4},
                         "activeProcesses":0,"outputBytes":0,"cleanupError":null})
+                }
+                "scope.create" => {
+                    let index = next_scope.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    json!({"scopeId":format!("scope-{index}"),"parentScopeId":"root","state":"active",
+                        "owner":{"taskId":"fixture"},"readRoots":["workspace://repo"],"writeRoots":["workspace://repo"],"network":"deny", "limits":{"wallTimeMs":60000,"outputBytes":8388608,"maxProcesses":4},
+                        "activeProcesses":0,"outputBytes":0,"cleanupError":null})
+                }
+                "process.start" => {
+                    let scope_id = request["params"]["scopeId"].as_str().unwrap();
+                    let suffix = scope_id.strip_prefix("scope-").unwrap_or("0");
+                    json!({"processId":format!("native-{suffix}"),"scopeId":scope_id,"state":"running"})
                 }
                 "scope.revoke" | "scope.waitClosed" => {
                     peer_observed
@@ -530,6 +548,24 @@ async fn cleanup_continues_after_response_deadline_and_updates_original_receipt(
         },
     )
     .unwrap();
+    let mut live_process_ids = Vec::new();
+    for index in 0..4 {
+        let started = engine
+            .process_start(
+                "fixture".into(),
+                serde_json::from_value(json!({
+                    "requestId": format!("delayed-start-{index}"),
+                    "threadId": child,
+                    "argv": ["fixture"],
+                    "cwd": ".",
+                    "lifetime": "thread"
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        live_process_ids.push(started["id"].as_str().unwrap().to_owned());
+    }
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(workspace.path().join(".codex")).unwrap();
     std::fs::write(
@@ -618,20 +654,30 @@ async fn cleanup_continues_after_response_deadline_and_updates_original_receipt(
         .desktop
         .unwrap()
         .processes;
+    assert_eq!(
+        closed_processes
+            .iter()
+            .filter(|process| process.runtime_epoch == "delayed")
+            .count(),
+        4
+    );
     assert!(
         closed_processes
             .iter()
             .filter(|process| process.runtime_epoch == "delayed")
             .all(|process| process.cleanup_confirmed),
-        "an earlier old-epoch process must not skip later live scopes"
+        "all live current-epoch scopes must finish cleanup after the response deadline"
     );
+    let prior_process = closed_processes
+        .iter()
+        .find(|process| process.id == "process-4")
+        .unwrap();
+    assert_eq!(prior_process.state, "unknown");
     assert!(
-        !closed_processes
-            .iter()
-            .find(|process| process.id == "process-4")
-            .unwrap()
-            .cleanup_confirmed
+        prior_process.cleanup_confirmed,
+        "prior-restart old-epoch process is settled on Store::open while retaining unknown state"
     );
+    assert!(prior_process.cleanup_attestation.is_none());
     assert_eq!(
         engine
             .side_close("fixture".into(), request.clone())
@@ -644,7 +690,7 @@ async fn cleanup_continues_after_response_deadline_and_updates_original_receipt(
             .acknowledge_process_cleanup(
                 "fixture".into(),
                 child.clone(),
-                "process-0".into(),
+                live_process_ids[0].clone(),
                 "Checked".into()
             )
             .await
@@ -660,6 +706,18 @@ async fn cleanup_continues_after_response_deadline_and_updates_original_receipt(
         )
         .await
         .unwrap();
+    let attested = engine
+        .read(&child, false)
+        .await
+        .unwrap()
+        .desktop
+        .unwrap()
+        .processes
+        .into_iter()
+        .find(|process| process.id == "process-4")
+        .unwrap();
+    assert_eq!(attested.state, "unknown");
+    assert!(attested.cleanup_attestation.is_some());
     assert_eq!(
         engine
             .side_close("fixture".into(), request.clone())
