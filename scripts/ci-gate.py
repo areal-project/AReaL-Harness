@@ -76,7 +76,9 @@ def validate(plan, reports, groups, ci_run=None, platform=None):
             evidence.validate(report, plan)
         except (ValueError, KeyError, TypeError) as error:
             failures.append("invalid verification evidence: " + str(error))
-        if report.get("status") not in {"passed", "not-applicable"}:
+        if report.get("status") == "blocked":
+            failures.append("report is blocked")
+        elif report.get("status") not in {"passed", "not-applicable"}:
             failures.append("report is incomplete, failed or invalidated")
         identity = report.get("identity", {})
         if identity.get("planHash") != plan["planHash"] or any(
@@ -107,7 +109,11 @@ def validate(plan, reports, groups, ci_run=None, platform=None):
                 failures.append("wrong platform for " + name)
             if ci_run and report.get("platform") != scope.CI_PLATFORMS[item["group"]]:
                 failures.append("wrong CI execution lane for " + name)
-            if result.get("status") != "passed" or result.get("exitCode") != 0:
+            if result.get("status") == "blocked":
+                reason = result.get("reason")
+                suffix = f" (blocked: {reason})" if reason else " (blocked)"
+                failures.append("required check did not pass: " + name + suffix)
+            elif result.get("status") != "passed" or result.get("exitCode") != 0:
                 failures.append("required check did not pass: " + name)
             if "expectedTests" in item:
                 tests = result.get("tests", [])
@@ -147,6 +153,7 @@ def main():
         "--workflow", choices=("gui", "verify", "release"), default=os.environ.get("GATE_KIND")
     )
     parser.add_argument("--base")
+    parser.add_argument("--expected-plan-hash")
     parser.add_argument("--reports", type=Path, default=ROOT / "target/ci/checks")
     args = parser.parse_args()
     if args.workflow == "release":
@@ -169,6 +176,12 @@ def main():
     identity = evidence.current_identity(plan)
     ci_run = (identity["ciRunId"], identity["ciAttempt"])
     reports, failures = load_reports(args.reports, ci_run)
+    if args.expected_plan_hash:
+        recomputed = scope.canonical_plan_hash(plan)
+        if plan["planHash"] != recomputed or recomputed != args.expected_plan_hash:
+            failures.append(
+                f"recomputed planHash ({plan['planHash']}) differs from expected plan_hash ({args.expected_plan_hash})"
+            )
     failures += validate(
         plan,
         reports,

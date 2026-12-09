@@ -71,6 +71,7 @@ WORKFLOW_GROUPS = {
         "gui-health",
         "gui-portable-build",
         "gui-portable",
+        "gui-unit",
         "gui-browser",
         "gui-web-core-build",
         "gui-web-core",
@@ -83,6 +84,7 @@ WORKFLOW_GROUPS = {
     },
     "verify": {
         "early",
+        "host-protocol",
         "verify",
         "verify-build",
         "verify-tests",
@@ -98,6 +100,7 @@ JOB_GROUPS = {
         "gui-health": {"gui-health"},
         "gui-linux-build": {"gui-portable-build"},
         "gui-portable": {"gui-portable"},
+        "gui-unit": {"gui-unit"},
         "gui-browser": {"gui-browser"},
         "gui-linux-core-build": {"gui-web-core-build"},
         "gui-web-core": {"gui-web-core"},
@@ -109,6 +112,7 @@ JOB_GROUPS = {
     },
     "verify": {
         "plan": None,
+        "host-protocol": {"host-protocol"},
         "host": {"early", "verify"},
         "linux-build": {"verify-build"},
         "rust-tests": {"verify-tests"},
@@ -263,6 +267,66 @@ REQUIREMENT_HINTS = {
 }
 
 
+AUDIT_MANIFEST_BASENAMES = frozenset(
+    {
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "uv.lock",
+        "pyproject.toml",
+    }
+)
+AUDIT_EXACT_PATHS = frozenset(
+    {
+        "scripts/dependency-audit.py",
+        ".github/workflows/dependency-audit.yml",
+    }
+)
+# 覆盖 scripts/generate-host-protocol.py 输入/全部生成产物、Makefile host-protocol-static 依赖
+# （含 clients/gui/vite.config.mts desktop-build 的 browser-automation / browser-data 前置）与冻结/健康基线。
+HOST_PROTOCOL_PREFIXES = (
+    "core/host/",
+    "core/protocol/",
+    "services/workbench/",
+    "clients/gui/app/",
+    "clients/gui/packages/client/",
+    "clients/gui/packages/workbench/",
+    "clients/gui/packages/browser-automation/",
+    "clients/gui/packages/browser-data/",
+)
+HOST_PROTOCOL_EXACT_PATHS = frozenset(
+    {
+        "schemas/areal-host-protocol-v1.json",
+        "schemas/areal-core-v1.json",
+        "core/protocol/generated/host_protocol.rs",
+        "clients/gui/packages/remote-client/generated/host-protocol.d.ts",
+        "scripts/generate-host-protocol.py",
+        "scripts/tests/test_host_protocol_schema.py",
+        "scripts/tests/host_protocol_typescript.py",
+        "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+        "clients/gui/scripts/desktop-ipc-freeze.test.cjs",
+        "clients/gui/scripts/desktop-contract-types.test.cjs",
+        "clients/gui/scripts/host-protocol-schema-registry.cjs",
+        "clients/gui/scripts/gui-health.mjs",
+        "clients/gui/health-baseline.json",
+        "clients/gui/scripts/build-snapshots.mjs",
+        "clients/gui/vite.config.mts",
+        "clients/gui/package.json",
+        "clients/gui/pnpm-lock.yaml",
+        "package.json",
+        "package-lock.json",
+        "Makefile",
+        ".node-version",
+        ".github/workflows/ci.yml",
+    }
+)
+# test:unit 已拆入独立并行 job gui-unit，test:regressions 已由 gui-regressions 在 commit phase 单独执行。
+PORTABLE_SPLIT_SCRIPTS = frozenset({"test:unit", "test:regressions"})
+_UNSET = object()
+
+
 def impact(paths):
     code = [
         path
@@ -367,12 +431,21 @@ def impact(paths):
         path.endswith(".md") and path.startswith(("design/", "clients/gui/design-system/"))
         for path in paths
     )
+    audit = bool(unknown) or any(
+        Path(path).name in AUDIT_MANIFEST_BASENAMES or path in AUDIT_EXACT_PATHS for path in code
+    )
+    host_protocol = bool(unknown) or any(
+        path in HOST_PROTOCOL_EXACT_PATHS or path.startswith(HOST_PROTOCOL_PREFIXES)
+        for path in code
+    )
     return {
         "shared": shared,
         "verify": verify,
         "gui": gui,
         "health": health,
         "relay": gui,
+        "audit": audit,
+        "host_protocol": host_protocol,
         "unknown": unknown,
         "code": code,
     }
@@ -416,53 +489,197 @@ def input_key(root, base):
     return digest.hexdigest()
 
 
+def canonical_plan_hash(plan):
+    payload = {key: value for key, value in plan.items() if key != "planHash"}
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def all_tracked_paths(root):
+    return [os.fsdecode(path) for path in git(root, "ls-files", "-z").split(b"\0") if path]
+
+
+def is_zero_sha(value):
+    return not value or (len(value) >= 7 and set(value) == {"0"})
+
+
+def commit_exists(root, ref):
+    return (
+        subprocess.run(
+            ["git", "--no-optional-locks", "cat-file", "-e", f"{ref}^{{commit}}"],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
+
+
+def is_ancestor(root, ancestor, descendant="HEAD"):
+    return (
+        subprocess.run(
+            ["git", "--no-optional-locks", "merge-base", "--is-ancestor", ancestor, descendant],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
+
+
+def resolve_commit(root, ref):
+    candidate = ref
+    try:
+        return git(root, "rev-parse", "--verify", f"{candidate}^{{commit}}").decode().strip()
+    except subprocess.CalledProcessError:
+        if candidate and not candidate.startswith("origin/"):
+            return (
+                git(root, "rev-parse", "--verify", f"origin/{candidate}^{{commit}}")
+                .decode()
+                .strip()
+            )
+        raise
+
+
+def resolve_trusted_ancestor(root, revision):
+    """在无显式基点的全量巡检（如 workflow_dispatch/schedule）中寻找唯一严格祖先基点。"""
+    if commit_exists(root, "origin/main"):
+        try:
+            merged = git(root, "merge-base", "origin/main", "HEAD").decode().strip()
+            if merged != revision and is_ancestor(root, merged, revision):
+                return merged
+        except subprocess.CalledProcessError:
+            pass
+    if commit_exists(root, "HEAD^"):
+        try:
+            parent = git(root, "rev-parse", "--verify", "HEAD^^{commit}").decode().strip()
+            if parent != revision and is_ancestor(root, parent, revision):
+                return parent
+        except subprocess.CalledProcessError:
+            pass
+    return None
+
+
 def repository_plan(root, base=None):
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text()) if event_path else {}
+    event_name = os.environ.get("GITHUB_EVENT_NAME") or ""
     pr = event.get("pull_request") or {}
-    comparison = (
-        base or pr.get("base", {}).get("sha") or (event.get("inputs") or {}).get("comparison_base")
-    )
+    merge_group = event.get("merge_group") or {}
+    dispatch_inputs = event.get("inputs") or {}
     revision = git(root, "rev-parse", "HEAD").decode().strip()
+    head_revision = pr.get("head", {}).get("sha") or merge_group.get("head_sha") or revision
+
+    selection_mode = "diff"
     fallback = False
-    try:
-        # workflow_dispatch accepts a branch name for convenience, while the
-        # checkout refspec may only contain the requested head. Resolve the
-        # corresponding remote-tracking ref before calculating the merge base.
-        candidate = comparison or "HEAD"
+    comparison = revision
+    comparison_base = None
+
+    if base:
         try:
-            git(root, "rev-parse", "--verify", f"{candidate}^{{commit}}")
+            resolved = resolve_commit(root, base)
+            comparison = git(root, "merge-base", resolved, "HEAD").decode().strip()
+            comparison_base = comparison
+            paths = changed_paths(root, comparison)
         except subprocess.CalledProcessError:
-            if candidate and not candidate.startswith("origin/"):
-                candidate = f"origin/{candidate}"
-        comparison = git(root, "merge-base", candidate, "HEAD").decode().strip()
-        paths = (
-            changed_paths(root, comparison)
-            if base or pr
-            else [os.fsdecode(path) for path in git(root, "ls-files", "-z").split(b"\0") if path]
-        )
-    except subprocess.CalledProcessError:
-        comparison, fallback = revision, True
-        paths = [os.fsdecode(path) for path in git(root, "ls-files", "-z").split(b"\0") if path]
+            selection_mode, fallback = "error-fallback", True
+            comparison, comparison_base = revision, None
+            paths = all_tracked_paths(root)
+    elif pr or event_name == "pull_request":
+        pr_base = pr.get("base", {}).get("sha")
+        try:
+            if not pr_base:
+                raise subprocess.CalledProcessError(1, ["git", "merge-base"])
+            resolved = resolve_commit(root, pr_base)
+            comparison = git(root, "merge-base", resolved, "HEAD").decode().strip()
+            comparison_base = comparison
+            paths = changed_paths(root, comparison)
+        except subprocess.CalledProcessError:
+            selection_mode, fallback = "error-fallback", True
+            comparison, comparison_base = revision, None
+            paths = all_tracked_paths(root)
+    elif merge_group or event_name == "merge_group":
+        mg_head = merge_group.get("head_sha")
+        if mg_head and mg_head != revision:
+            raise ValueError(f"merge_group.head_sha ({mg_head}) does not match HEAD ({revision})")
+        mg_base = merge_group.get("base_sha")
+        try:
+            if not mg_base:
+                raise subprocess.CalledProcessError(1, ["git", "merge-base"])
+            resolved = resolve_commit(root, mg_base)
+            comparison = git(root, "merge-base", resolved, "HEAD").decode().strip()
+            comparison_base = comparison
+            paths = changed_paths(root, comparison)
+        except subprocess.CalledProcessError:
+            selection_mode, fallback = "error-fallback", True
+            comparison, comparison_base = revision, None
+            paths = all_tracked_paths(root)
+    elif event_name == "push" or ("before" in event and not pr):
+        event_after = event.get("after")
+        if event_after and event_after != revision:
+            raise ValueError(f"push event.after ({event_after}) does not match HEAD ({revision})")
+        before = event.get("before") or ""
+        if (
+            not is_zero_sha(before)
+            and commit_exists(root, before)
+            and is_ancestor(root, before, revision)
+        ):
+            # 净树差异：对多父合并提交与批量推送按 before..HEAD 计算净变更，推送内回滚的改动相互抵消。
+            resolved = git(root, "rev-parse", "--verify", f"{before}^{{commit}}").decode().strip()
+            selection_mode = "diff"
+            comparison = resolved
+            comparison_base = resolved
+            paths = changed_paths(root, comparison)
+        else:
+            # 初始分支推送（before=000...）或强推/历史改写时，绝不回退 HEAD^ 或 HEAD 自比；
+            # 全量执行与基点无关的检查，强依赖基点的差异检查由 preflight 显式标记 blocked。
+            selection_mode = "conservative-full"
+            comparison = revision
+            comparison_base = None
+            paths = all_tracked_paths(root)
+    else:
+        dispatch_base = dispatch_inputs.get("comparison_base")
+        if dispatch_base:
+            try:
+                resolved = resolve_commit(root, dispatch_base)
+                comparison = git(root, "merge-base", resolved, "HEAD").decode().strip()
+                comparison_base = comparison
+                paths = changed_paths(root, comparison)
+            except subprocess.CalledProcessError:
+                selection_mode, fallback = "error-fallback", True
+                comparison, comparison_base = revision, None
+                paths = all_tracked_paths(root)
+        else:
+            selection_mode = "conservative-full"
+            comparison_base = resolve_trusted_ancestor(root, revision)
+            comparison = comparison_base or revision
+            paths = all_tracked_paths(root)
+
     source = {
         "baseRevision": comparison,
         "sourceRevision": revision,
-        "headRevision": pr.get("head", {}).get("sha", revision),
+        "headRevision": head_revision,
         "inputHash": input_key(root, comparison),
     }
     manifest = json.loads((root / "clients/gui/scripts/test-manifest.json").read_text())
-    plan = build_plan(sorted(set(paths)), source, manifest)
+    plan = build_plan(
+        sorted(set(paths)),
+        source,
+        manifest,
+        selection_mode=selection_mode,
+        comparison_base=comparison_base,
+    )
     if fallback:
         plan["selectionFallback"] = "comparison unavailable; every tracked input selected"
-        plan.pop("planHash")
-        plan["planHash"] = hashlib.sha256(
-            json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
+        plan["planHash"] = canonical_plan_hash(plan)
     return plan
 
 
-def build_plan(paths, source, manifest):
+def build_plan(paths, source, manifest, *, selection_mode="diff", comparison_base=_UNSET):
     """计划不接收环境能力；缺少前提只能产生 blocked，不能删项。"""
+    if comparison_base is _UNSET:
+        comparison_base = source.get("baseRevision")
     affected = impact(paths)
     items = []
     registry = journey_registry.load_manifest(JOURNEY_MANIFEST)
@@ -498,6 +715,7 @@ def build_plan(paths, source, manifest):
         phase="full",
         platforms=("darwin", "linux"),
         expected=None,
+        requires_comparison_base=False,
     ):
         if command[0] in {"make", "python3"}:
             requires = (*requires, "python3")
@@ -513,6 +731,8 @@ def build_plan(paths, source, manifest):
         }
         if expected is not None:
             item["expectedTests"] = expected
+        if requires_comparison_base:
+            item["requiresComparisonBase"] = True
         items.append(item)
 
     def gui_builds(prefix, group, platforms=("darwin", "linux"), phase="full"):
@@ -582,12 +802,54 @@ def build_plan(paths, source, manifest):
             phase="commit",
         )
         add("docs", ["python3", "scripts/check-docs.py"], "early", phase="commit")
-    if affected["code"]:
+    if affected["audit"]:
         add(
             "dependency-audit",
             ["python3", "scripts/dependency-audit.py"],
             "audit",
             platforms=("linux",),
+        )
+    if affected["host_protocol"]:
+        add(
+            "host-protocol",
+            ["make", "host-protocol-static"],
+            "host-protocol",
+            requires=("node-24.22.1",),
+            phase="commit",
+        )
+        base_arg = comparison_base or ""
+        add(
+            "desktop-ipc-freeze",
+            ["node", "clients/gui/scripts/check-desktop-ipc-freeze.cjs", "--base", base_arg],
+            "host-protocol",
+            requires=("node-24.22.1",),
+            requires_comparison_base=True,
+        )
+        add(
+            "host-protocol-main-business-lines",
+            [
+                "node",
+                "clients/gui/scripts/gui-health.mjs",
+                "--check",
+                "--metric=mainBusinessLines",
+                "--base=" + base_arg,
+            ],
+            "host-protocol",
+            requires=("node-24.22.1",),
+            requires_comparison_base=True,
+        )
+        add(
+            "host-protocol-main-source-lines",
+            [
+                "node",
+                "clients/gui/scripts/gui-health.mjs",
+                "--check",
+                "--metric=mainSourceLines",
+                "--base=" + base_arg,
+            ],
+            "host-protocol",
+            requires=("node-24.22.1",),
+            requires_comparison_base=True,
         )
     if affected["verify"]:
         add("schema", ["make", "desktop-schema-check"], "verify", phase="commit")
@@ -600,9 +862,10 @@ def build_plan(paths, source, manifest):
     if affected["health"]:
         add(
             "gui-health",
-            ["make", "ci-gui-health", "CI_BASE=" + source["baseRevision"]],
+            ["make", "ci-gui-health", "CI_BASE=" + (comparison_base or "")],
             "gui-health",
             phase="commit",
+            requires_comparison_base=True,
         )
     if affected["gui"]:
         add(
@@ -617,6 +880,20 @@ def build_plan(paths, source, manifest):
             "gui-portable",
             phase="commit",
         )
+        add(
+            "gui-renderer-boundary",
+            [
+                "sh",
+                "-eu",
+                "-c",
+                "pnpm --dir clients/gui exec vp test run oxlint-plugin-areal/rules.test.ts && "
+                "pnpm --dir clients/gui exec vp lint --config oxlint.renderer-boundary.json "
+                "renderer packages/client packages/remote packages/remote-client packages/ui",
+            ],
+            "gui-portable",
+            requires=("node-24.22.1",),
+            phase="commit",
+        )
         desktop, ui, renderer = gui_builds("portable:", "gui-portable-build", phase="commit")
         portable_design = "portable:design-build"
         add(
@@ -627,12 +904,12 @@ def build_plan(paths, source, manifest):
             ("node-24.22.1",),
             phase="full",
         )
-        for name, command in (
-            ("gui-check", "check"),
-            ("gui-design-contracts", "verify:design"),
-            ("gui-types", "typecheck"),
-            ("gui-public", "verify:ci"),
-            ("gui-regressions", "test:regressions"),
+        for name, command, needs_base in (
+            ("gui-check", "check", True),
+            ("gui-design-contracts", "verify:design", True),
+            ("gui-types", "typecheck", False),
+            ("gui-public", "verify:ci", True),
+            ("gui-regressions", "test:regressions", False),
         ):
             add(
                 name,
@@ -640,13 +917,23 @@ def build_plan(paths, source, manifest):
                 "gui-portable",
                 (desktop, ui),
                 phase="commit",
+                requires_comparison_base=needs_base,
             )
+        add(
+            "gui-unit",
+            ["pnpm", "--dir", "clients/gui", "run", "test:unit"],
+            "gui-unit",
+            (desktop, ui),
+            ("node-24.22.1",),
+            phase="full",
+        )
         portable = {
             platform: [
                 entry["script"]
                 for entry in manifest
                 if platform in entry["platforms"]
                 and entry["layer"] != "e2e"
+                and entry["script"] not in PORTABLE_SPLIT_SCRIPTS
                 and "core-binary" not in entry["requires"]
                 and "node-24.2.0" not in entry["requires"]
                 and "macos-tools" not in entry["requires"]
@@ -655,7 +942,7 @@ def build_plan(paths, source, manifest):
         }
         add(
             "gui-portable",
-            ["node", "clients/gui/scripts/run-portable-tests.mjs"],
+            ["node", "clients/gui/scripts/run-portable-tests.mjs", "--concurrency=4"],
             "gui-portable",
             (renderer,),
             ("node-24.22.1", "python3", "git"),
@@ -1041,6 +1328,8 @@ def build_plan(paths, source, manifest):
     plan = {
         "schemaVersion": 1,
         "source": source,
+        "selectionMode": selection_mode,
+        "comparisonBase": comparison_base,
         "paths": paths,
         "fallbackPaths": affected["unknown"],
         "affectedJourneys": affected_journeys,
@@ -1049,9 +1338,7 @@ def build_plan(paths, source, manifest):
         "journeyEvidence": journey_evidence,
         "items": items,
     }
-    plan["planHash"] = hashlib.sha256(
-        json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    plan["planHash"] = canonical_plan_hash(plan)
     return plan
 
 
@@ -1187,8 +1474,12 @@ FAST_CONTAINER_FILES = frozenset(
 )
 
 
-def full_container_required(paths, event_name=None, fallback=False):
-    if fallback or event_name in {"push", "workflow_dispatch"}:
+def full_container_required(paths, event_name=None, fallback=False, selection_mode=None):
+    if (
+        fallback
+        or selection_mode in {"conservative-full", "error-fallback"}
+        or event_name in {"workflow_dispatch", "schedule"}
+    ):
         return True
     return any(
         path not in FAST_CONTAINER_FILES
@@ -1284,6 +1575,7 @@ if __name__ == "__main__":
         plan["paths"],
         os.environ.get("GITHUB_EVENT_NAME"),
         bool(plan.get("selectionFallback")),
+        selection_mode=plan.get("selectionMode"),
     )
     outputs = {
         name.replace("-", "_"): str(name in groups).lower()
@@ -1307,6 +1599,8 @@ if __name__ == "__main__":
         host_matrix=json.dumps({"include": host}, separators=(",", ":")),
         plan_hash=plan["planHash"],
         input_hash=plan["source"]["inputHash"],
+        comparison_base=plan.get("comparisonBase") or "",
+        selection_mode=plan.get("selectionMode", "diff"),
     )
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
