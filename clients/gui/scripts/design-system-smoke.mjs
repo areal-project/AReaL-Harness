@@ -939,8 +939,13 @@ try {
           );
           assert.equal(
             await liveTurn.locator('.areal-activity-group[data-presentation="inline"]').count(),
-            1,
-            "reasoning stays on its own",
+            0,
+            "inline reasoning stays out of the timeline",
+          );
+          assert.equal(
+            await liveTurn.getByTestId("reasoning-group").count(),
+            0,
+            "reasoning is not rendered as a timeline group",
           );
         }
         if (shape === "grouped") {
@@ -1089,10 +1094,9 @@ try {
       );
       assert.equal(progressSize.overflow, "visible");
       assert.equal(await longProgress.locator(".commentary-scroll").count(), 0);
-      assert.equal(
-        await longProgress.getByRole("button", { name: "展开全文", exact: true }).count(),
-        0,
-      );
+      const expandProgress = longProgress.getByRole("button", { name: "展开全文", exact: true });
+      await expandProgress.waitFor({ timeout: 5000 });
+      assert.equal(await expandProgress.getAttribute("aria-expanded"), "false");
       assert.ok((await longProgress.innerText()).includes("检查记录 10"));
       await longProgress.screenshot({
         path: join(scratch, "full-commentary.png"),

@@ -48,12 +48,12 @@ export async function runConversationDemo(page, scratch, checks) {
   const longProgress = timeline.locator('[data-side-item-id="timeline-long-progress"]');
   assert.equal(
     await longProgress.locator(".collapsible-text-viewport").count(),
-    0,
-    "commentary stays fully readable in the process group",
+    1,
+    "settled long commentary is bounded by CollapsibleText in the process group",
   );
   assert.equal(
     await longProgress.getByRole("button", { name: "展开全文", exact: true }).count(),
-    0,
+    1,
   );
   assert.ok((await longProgress.innerText()).includes("检查记录 10"));
   const activity = timeline.locator(".areal-activity-group > .areal-disclosure > button").first();
@@ -176,8 +176,8 @@ export async function runConversationDemo(page, scratch, checks) {
   await timeline.getByRole("button", { name: "显示已完成", exact: true }).click();
   assert.equal(
     await longProgress.getByRole("button", { name: "展开全文", exact: true }).count(),
-    0,
-    "completion retains full commentary",
+    1,
+    "completion retains bounded commentary with expand toggle",
   );
   assert.ok((await longProgress.innerText()).includes("检查记录 10"));
   assert.ok(

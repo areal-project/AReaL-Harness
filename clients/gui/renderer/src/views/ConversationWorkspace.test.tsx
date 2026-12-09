@@ -511,7 +511,7 @@ it("renders Cloud-specific reconnect and Cloud settings actions with structured 
   const html = renderToStaticMarkup(
     createElement(
       IntlProvider,
-      { locale: "zh-CN" },
+      { locale: "zh-CN", messages: catalogs["zh-CN"] },
       createElement(ConversationWorkspace, {
         session: {
           project: {
@@ -619,7 +619,7 @@ it("renders Cloud-specific reconnect and Cloud settings actions with structured 
 
   expect(html).toContain("云端凭据验证未通过");
   expect(html).toContain("HTTP 401 · #deadbeef");
-  expect(html).toContain("cloud.reconnect");
-  expect(html).toContain("cloud.openSettings");
+  expect(html).toContain(catalogs["zh-CN"]["cloud.reconnect"]);
+  expect(html).toContain(catalogs["zh-CN"]["cloud.openSettings"]);
   expect(html).not.toContain("项目服务暂不可用");
 });
