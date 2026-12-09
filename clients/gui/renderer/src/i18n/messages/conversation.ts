@@ -95,8 +95,8 @@ export const conversationMessages = {
   "chat.plan.updating": { "zh-CN": "更新中", en: "Updating" },
   "chat.plan.stepStatus": {
     "zh-CN":
-      "{status, select, completed {已完成} inProgress {进行中} cancelled {已取消} other {待开始}}",
-    en: "{status, select, completed {Completed} inProgress {In progress} cancelled {Cancelled} other {Pending}}",
+      "{status, select, completed {已完成} inProgress {进行中} canceled {已取消} other {待开始}}",
+    en: "{status, select, completed {Completed} inProgress {In progress} canceled {Canceled} other {Pending}}",
   },
   "chat.plan.showAll": {
     "zh-CN": "显示全部 {count} 个步骤",
