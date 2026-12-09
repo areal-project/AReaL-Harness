@@ -1,0 +1,50 @@
+clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.test.tsx
+  h_6273be3493c652 33-59
+clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.tsx
+  h_6273be3493c652 42-53,57-58,64,70-72,76-77,105-109,118,134-138,143,162-164
+clients/gui/packages/ui/src/conversation/command-details/command-details.test.tsx
+  h_6273be3493c652 1-34
+clients/gui/packages/ui/src/conversation/command-details/command-details.tsx
+  h_6273be3493c652 17-18,25-26,28-36,45,68-85,100-102,120-129
+clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.test.tsx
+  h_6273be3493c652 30-41
+clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.tsx
+  h_6273be3493c652 9-10,24-25
+clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.test.ts
+  h_6273be3493c652 1-2,4-8,40-67
+clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.tsx
+  h_6273be3493c652 58,65-105,218-219,229,270,272-282,847-858,895,900-905,910
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.test.tsx
+  h_6273be3493c652 2,82-134
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.tsx
+  h_6273be3493c652 33-51,64-86,90,93-96,113,159,168,184,219
+clients/gui/pnpm-lock.yaml
+  h_6273be3493c652 409-411,2591-2599,8067-8074,8424,8459,8506,12107
+clients/gui/renderer/package.json
+  h_6273be3493c652 41
+clients/gui/renderer/src/messages/readingChromeStore.test.ts
+  h_6273be3493c652 1-65
+clients/gui/renderer/src/messages/readingChromeStore.ts
+  h_6273be3493c652 1-72
+clients/gui/renderer/src/messages/transcriptHandle.ts
+  h_6273be3493c652 1-204
+clients/gui/renderer/src/messages/turnUiStateStore.test.ts
+  h_6273be3493c652 1-212
+clients/gui/renderer/src/messages/turnUiStateStore.ts
+  h_6273be3493c652 1-527
+clients/gui/renderer/src/messages/virtualSpacerMath.test.ts
+  h_6273be3493c652 1-513
+clients/gui/renderer/src/messages/virtualSpacerMath.ts
+  h_6273be3493c652 1-359
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b8b9bc948918028699a88ac3eebeebf6821405dd",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
