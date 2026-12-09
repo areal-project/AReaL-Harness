@@ -147,6 +147,18 @@ test("manifest requirement audit rejects missing or unused electron requirements
   const unusedResult = runUnused();
   assert.notEqual(unusedResult.status, 0);
   assert.match(unusedResult.stderr, /test:two.*declares "electron"/);
+
+  // require.resolve("electron") 仅用于单测 stub require.cache，不应误判为启动 Electron。
+  const runResolveOnly = await fixture(t, [one, two]);
+  await writeFile(
+    join(runResolveOnly.root, "scripts/one.mjs"),
+    'export const id = require.resolve("electron");\n',
+  );
+  await writeFile(
+    join(runResolveOnly.root, "scripts/two.mjs"),
+    'export const electron = require("electron");\n',
+  );
+  assert.equal(runResolveOnly().status, 0);
 });
 
 test("runner reports preserve failed attempts and separate Core from portable evidence", async (t) => {

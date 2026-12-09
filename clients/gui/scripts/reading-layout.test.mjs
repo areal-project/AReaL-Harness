@@ -293,6 +293,15 @@ test("continuous up/down scroll across paginated history and eviction keeps visu
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await page.goto(fixture.url);
   await page.getByText("Live output.", { exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const reader = document.querySelector(".messages");
+    return (
+      reader &&
+      !reader.querySelector("[data-reading-pending]") &&
+      reader.scrollTop > 0 &&
+      reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
+    );
+  });
   await page.evaluate(async () => {
     await document.fonts.ready;
     for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);

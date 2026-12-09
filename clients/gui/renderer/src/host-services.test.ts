@@ -2160,6 +2160,94 @@ describe("Host renderer read authority", () => {
       disposeHostReadServices(services);
     }
   });
+
+  it("distinguishes in-place active updates from snapshot-only reobservations", async () => {
+    const turnId = "live-turn";
+    const turnHead = { id: turnId, status: "inProgress" };
+    const mkEntry = (id: string, text: string) => ({
+      ...entry,
+      sourceTurnId: "old-turn",
+      sourceItemId: id,
+      sourceTurnStatus: "completed",
+      turn: { id: "old-turn", status: "completed" },
+      item: { id, type: "agentMessage", text },
+    });
+    const initialObs = {
+      thread: {
+        id: "thread",
+        turns: [
+          {
+            ...turnHead,
+            items: [{ id: "live-1", type: "agentMessage", text: "working" }],
+          },
+        ],
+      },
+      history: { snapshotId: "snap-1", nextCursor: "snap-1:p1", complete: false },
+    };
+    const wire = transport(initialObs, (params) => ({
+      snapshotId: String(params.cursor).split(":")[0],
+      complete: true,
+      nextCursor: null,
+      data: [mkEntry("old-1", "older page")],
+    }));
+    const services = createHostReadServices(undefined, options(wire.factory));
+    try {
+      await until(services);
+      const reads = services.reads!;
+      await reads.selectSession({ projectId: "alias", threadId: "thread" });
+      await reads.loadOlder();
+      const getThread = async () => (await services.snapshot()).projects[0].state.threads.thread;
+      const gen1 = (await getThread()).displayHistory.viewGeneration;
+      await reads.acquire("viewport", gen1);
+      await reads.retain("viewport", 1, { turnId: "old-turn", itemId: "old-1" }, gen1);
+
+      // 同一进行中回合的内容原地变化并伴随新 snapshotId：保持 viewGeneration 与已加载旧页。
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 1,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-2", nextCursor: "snap-2:p1", complete: false },
+          },
+          turns: [
+            {
+              id: turnId,
+              head: turnHead,
+              order: ["live-1"],
+              items: [
+                { id: "live-1", value: { id: "live-1", type: "agentMessage", text: "updated" } },
+              ],
+            },
+          ],
+        },
+      });
+      const afterInPlaceUpdate = await getThread();
+      expect(afterInPlaceUpdate.displayHistory.viewGeneration).toBe(gen1);
+
+      // 回合内容未变、仅 snapshotId 更换：属于重新观察，应轮换 viewGeneration 并通过 stalePages 保留锚定旧页。
+      wire.send({
+        ...identity,
+        event: "session.updated",
+        sequence: 2,
+        patch: {
+          head: {
+            ...initialObs,
+            history: { snapshotId: "snap-3", nextCursor: "snap-3:p1", complete: false },
+          },
+          turns: [],
+        },
+      });
+      const afterReobserve = await getThread();
+      expect(afterReobserve.displayHistory.viewGeneration).not.toBe(gen1);
+      expect(afterReobserve.turns[0].items.map((item: { id: string }) => item.id)).toEqual([
+        "old-1",
+      ]);
+    } finally {
+      disposeHostReadServices(services);
+    }
+  });
   it("takes only shell state from the desktop; projects, settings, tasks and side chats come from Host", async () => {
     const page = new EventTarget();
     vi.stubGlobal("window", page);

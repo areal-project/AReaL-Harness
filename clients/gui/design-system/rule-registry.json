@@ -1739,7 +1739,7 @@
       "title": "Messages 继续拥有阅读状态",
       "owner": "clients/gui/renderer/src/Messages.md#同窗口-renderer-恢复阅读",
       "strength": "must",
-      "textSha256": "70e01ed977659457d4431f442a1bef7fd09911697cef97ba32aef130a6fd9963"
+      "textSha256": "707439340e0960433ae470028e11b2fcaf7a35c0923fe0588bca636a54160566"
     },
     {
       "id": "R-MESSAGES-005",
@@ -1760,7 +1760,7 @@
       "title": "TurnExecution.tsx 由 Messages 使用，按顺序组织过程项",
       "owner": "clients/gui/renderer/src/Messages.md#turnexecution",
       "strength": "default",
-      "textSha256": "69a32f00098a5706e4a43de1bac93bb1e69c6e0c7cf106cb493e7c58450d3148"
+      "textSha256": "94f12466b4d949480a3e77b5c04e1be55a80bf7cf3ee5241ebb9a515aa01b85a"
     },
     {
       "id": "R-MESSAGES-009",
@@ -1816,7 +1816,7 @@
       "title": "两条可见文字消息之间的工具调用合成一组，不论读、改还是运行命令",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "must",
-      "textSha256": "a568b918321be93d7248cbee51f38dd905b8590d914709723acbae8ae7dbeaa8",
+      "textSha256": "95a2adb6717caccd12d3b04932677ceef3d0dfc25d87ef96c80265beaf8bf39d",
       "check": "clients/gui/scripts/activity-runs.test.mjs"
     },
     {
@@ -1831,7 +1831,7 @@
       "title": "一个回合只有一处实时状态，位于回合末尾，是一句话加左向右亮色扫光（ThinkingStatus）",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "default",
-      "textSha256": "5df27739565965077316f47175568489de05f683a4a8308e157ffbbf32e70696"
+      "textSha256": "444cd1a3b7f1b44d20299e19b3f86d955d6bc4d1398735d31f83dd133dbe63bc"
     },
     {
       "id": "CONV-DISCLOSURE-01",
@@ -1852,7 +1852,7 @@
       "title": "跟随最新时，新内容可推进视口",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "default",
-      "textSha256": "d326f9b23ee7271ef54c416a0f014a6c7ceb8c76295e32b3d881ce8670a76ed4"
+      "textSha256": "ef34a906093a7a96c4d87900d5721bdd8df010fec6fa273afcc5291f7b6c25f0"
     },
     {
       "id": "CONV-RESOURCE-01",

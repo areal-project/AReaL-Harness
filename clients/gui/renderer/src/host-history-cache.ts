@@ -38,6 +38,24 @@ function liveEntries({ thread }: Observation): HistoryEntry[] {
   );
 }
 
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null)
+    return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    return left.every((value, index) => deepEqual(value, right[index]));
+  }
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  if (leftKeys.length !== Object.keys(rightObj).length) return false;
+  return leftKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(rightObj, key) && deepEqual(leftObj[key], rightObj[key]),
+  );
+}
+
 function liveAdvance(owner: ReadingWindow, observation: Observation) {
   const previous = liveEntries(owner.observation);
   const next = liveEntries(observation);
@@ -50,7 +68,12 @@ function liveAdvance(owner: ReadingWindow, observation: Observation) {
   const start = previous.findIndex((entry) => matches(entry, first));
   if (
     start >= 0 &&
-    (start > 0 || next.length > previous.length || active) &&
+    (start > 0 ||
+      next.length > previous.length ||
+      (active &&
+        // 仅当实时回合内容实际更新（例如进行中的工具就地完成）时视为连续推进；
+        // 若仅 snapshotId 变化而回合内容未变，则属于真正的重新观察，应轮换 viewGeneration。
+        !deepEqual(owner.observation.thread.turns, observation.thread.turns))) &&
     previous.slice(start).every((entry, index) => matches(entry, next[index]))
   )
     return { kind: "forward" as const, slid: previous.slice(0, start), first };

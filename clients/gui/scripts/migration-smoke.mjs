@@ -1266,11 +1266,10 @@ try {
       await agentsPanel.locator(`header [data-agent-avatar="${liveChild.id}"]`).getAttribute("src"),
       liveAvatar,
     );
+    // CONV-PARALLEL-01：父时间线子代理行使用中性图标，不渲染彩色头像。
     assert.equal(
-      await page
-        .locator(`[data-testid=chat-view] [data-agent-avatar="${liveChild.id}"]`)
-        .getAttribute("src"),
-      liveAvatar,
+      await page.locator(`[data-testid=chat-view] [data-agent-avatar="${liveChild.id}"]`).count(),
+      0,
     );
     await shot("02a-agent-running");
     await agentsPanel.getByRole("button", { name: "关闭子代理面板", exact: true }).click();
@@ -1319,13 +1318,13 @@ try {
     await doneTool.waitFor();
     await doneTool.locator("button[aria-expanded]").click();
     await donePane.getByLabel("工具结果", { exact: true }).waitFor();
-    const doneAvatar = await page
-      .locator(`[data-testid=chat-view] [data-agent-avatar="${doneChild.id}"]`)
+    const doneAvatar = await agentsPanel
+      .locator(`header [data-agent-avatar="${doneChild.id}"]`)
       .getAttribute("src");
     assert.ok(doneAvatar.startsWith("data:image/svg+xml"));
     assert.equal(
-      await agentsPanel.locator(`header [data-agent-avatar="${doneChild.id}"]`).getAttribute("src"),
-      doneAvatar,
+      await page.locator(`[data-testid=chat-view] [data-agent-avatar="${doneChild.id}"]`).count(),
+      0,
     );
     await shot("02b-agent-completed");
     await agentsPanel.getByRole("button", { name: "关闭子代理面板", exact: true }).click();
@@ -1811,46 +1810,36 @@ try {
       );
       assert.ok(beforeQuit.length > 0, "cold reopen starts from a real live GUI service");
       const beforeQuitHost = await hostIdentity();
+      const beforeQuitHostRecord = await readFixtureHost(env);
       const beforeQuitThread = JSON.parse(
         await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
       ).thread;
       assert.equal(beforeQuitThread.turns.length, turnCount + 1);
       const requestsBeforeQuit = received.length;
-      // 保持另一认证客户端连接，验证普通 GUI 退出只登记 releaseWhenUnused、绝不误停共享 Host/Core。
-      const externalClient = new HostClient();
-      await externalClient.connect(env.AREAL_HARNESS_SERVICE_HOME);
-      assert.deepEqual(
-        { hostId: externalClient.hostId, generation: externalClient.generation },
-        beforeQuitHost,
+      // 桌面退出绑定拥有本代 Host 的 Main：退出后等待本代 Host 与 Core 全部停止并释放描述符。
+      await input().fill("冷启动保留草稿");
+      await quit();
+      await waitForApplicationStop(beforeQuit);
+      await assert.rejects(
+        () => readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "host.json")),
+        { code: "ENOENT" },
+        "GUI exit removes the stopped Host descriptor",
       );
-      try {
-        await input().fill("冷启动保留草稿");
-        await quit();
-        assert.deepEqual(
-          await hostIdentity(),
-          beforeQuitHost,
-          "GUI exit retains the original Host while another client is connected",
-        );
-        const afterQuit = await services();
-        for (const original of beforeQuit) {
-          const current = afterQuit.find((item) => item.serviceId === original.serviceId);
-          assert.equal(current?.generation, original.generation);
-          assert.notEqual(current?.state, "stopped");
-          assert.equal(current?.hostPid, original.hostPid);
-          assert.equal(current?.corePid, original.corePid);
-          for (const pid of [original.hostPid, original.corePid].filter(
-            (value) => Number.isSafeInteger(value) && value > 1,
-          ))
-            process.kill(pid, 0);
-        }
-        await stopFixtureHost(beforeQuitHost, beforeQuit);
-      } finally {
-        externalClient.close();
-      }
+      assert.throws(
+        () => process.kill(beforeQuitHostRecord.pid, 0),
+        { code: "ESRCH" },
+        "GUI exit stops the Desktop-owned Host process",
+      );
       await launch();
       await waitForSnapshot(
         (s) => project(s)?.state?.connected,
         "cold application reconnects to the project",
+      );
+      const reopenedHost = await hostIdentity();
+      assert.notEqual(
+        reopenedHost.generation,
+        beforeQuitHost.generation,
+        "cold reopen starts a new Desktop-owned Host generation",
       );
       await page.locator(`[data-testid="areal-workbench"][data-thread-id="${tid}"]`).waitFor();
       const reopenedThread = JSON.parse(
@@ -1871,7 +1860,7 @@ try {
       );
       assert.equal(await input().textContent(), "冷启动保留草稿");
       checks.push(
-        "application exit retains its Host and Core; explicit stop cleans original generations and cold reopen restores history and draft without replay",
+        "application exit stops its owned Host and Core generations; cold reopen starts a new Host generation and restores history and draft without replay",
       );
       const scheduledOwner = await call("projectless", {
         operation: "prepare",
@@ -2071,19 +2060,7 @@ try {
   } else {
     try {
       const originalServices = (await services()).filter((item) => item.state !== "stopped");
-      const descriptorExists = await readFile(
-        join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"),
-      )
-        .then(() => true)
-        .catch((error) => {
-          if (error.code === "ENOENT") return false;
-          throw error;
-        });
-      const originalHost = descriptorExists ? await hostIdentity() : null;
-      const cleanupClient = originalHost ? new HostClient() : null;
-      if (cleanupClient) {
-        await cleanupClient.connect(env.AREAL_HARNESS_SERVICE_HOME);
-      }
+      const originalHostRecord = await readFixtureHost(env).catch(() => null);
       const metadata = await readFile(join(scratch, "core/service.json"), "utf8")
         .then(JSON.parse)
         .catch((error) => {
@@ -2092,21 +2069,32 @@ try {
         });
       let quitFailed = false;
       try {
-        try {
-          await quit();
-        } catch (error) {
-          quitFailed = true;
-          passed = false;
-          process.exitCode = 1;
-          errors.push(`Electron cleanup: ${error.message}`);
-        }
-        assert.ok(
-          originalHost || originalServices.length === 0,
-          "live services require their Host identity",
-        );
-        if (originalHost) await stopFixtureHost(originalHost, originalServices);
-      } finally {
-        cleanupClient?.close();
+        await quit();
+      } catch (error) {
+        quitFailed = true;
+        passed = false;
+        process.exitCode = 1;
+        errors.push(`Electron cleanup: ${error.message}`);
+      }
+      const descriptorStillPresent = await readFile(
+        join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"),
+      )
+        .then(() => true)
+        .catch((error) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        });
+      if (descriptorStillPresent) {
+        const remainingHost = await hostIdentity();
+        await stopFixtureHost(remainingHost, originalServices);
+      } else {
+        if (originalServices.length > 0) await waitForApplicationStop(originalServices);
+        if (originalHostRecord?.pid)
+          assert.throws(
+            () => process.kill(originalHostRecord.pid, 0),
+            (error) => error.code === "ESRCH",
+            "the Desktop-owned Host exits with its application",
+          );
       }
       if (metadata)
         assert.throws(
