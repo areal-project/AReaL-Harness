@@ -237,38 +237,77 @@ test("P1-A: 8 / 9 / 12 / 13 turn pagination batches measure before demotion with
       await page.locator(`[data-turn-id="batch-${batchSize}-0"]`).waitFor({ state: "attached" });
       await waitFrames(page, 6);
 
-      // 触发后续重渲染让整批轮次降级为 content-visibility:auto，再上滑穿过整批轮次。
+      // 触发后续尾部增量重渲染，验证该批所有常驻轮次几何高度保持 >400px（无 240px 坍缩），再上滑穿过整批轮次。
       await postControl(page, { operation: "delta" });
       await waitFrames(page, 6);
-      const demotedSummary = await page.evaluate((size) => {
-        const rows = [];
-        for (let i = 0; i < size; i++) {
-          const s = document.querySelector(`section[data-turn-id="batch-${size}-${i}"]`);
+      const batchGeometry = await page.evaluate((size) => {
+        const expectedIds = Array.from({ length: size }, (_, i) => `batch-${size}-${i}`);
+        const residentRaw = document.querySelector("[data-fixture-resident-window]")?.dataset
+          .fixtureResidentWindow;
+        const residentIds = residentRaw ? JSON.parse(residentRaw).residentTurnIds : [];
+        const mountedRows = [];
+        for (const id of expectedIds) {
+          const s = document.querySelector(`section[data-turn-id="${id}"]`);
           if (!s) continue;
-          rows.push({
-            id: s.dataset.turnId,
+          mountedRows.push({
+            id,
             height: Math.round(s.getBoundingClientRect().height),
-            cib: s.style.containIntrinsicBlockSize,
-            virtualized: s.classList.contains("[content-visibility:auto]"),
           });
         }
-        return rows;
+        return {
+          expectedIds,
+          residentCount: expectedIds.filter((id) => residentIds.includes(id)).length,
+          mountedRows,
+        };
       }, batchSize);
 
-      assert.equal(demotedSummary.length, batchSize, `batch ${batchSize}: all turns attached`);
-      for (const row of demotedSummary) {
+      assert.equal(
+        batchGeometry.residentCount,
+        batchSize,
+        `batch ${batchSize}: all ${batchSize} turns must remain resident`,
+      );
+      assert.ok(
+        batchGeometry.mountedRows.length > 0,
+        `batch ${batchSize}: at least one batch turn should be mounted for geometry verification`,
+      );
+      for (const row of batchGeometry.mountedRows) {
         assert.ok(
           row.height > 400,
           `batch ${batchSize}: turn ${row.id} collapsed to ${row.height}px (${JSON.stringify(row)})`,
         );
       }
 
-      // 向上滚过整批轮次确认无 240px 坍缩。
+      // 向上滚过整批轮次，逐帧核验所有批内轮次均可到达、高度均 >400px 且零 240px 坍缩。
+      const visitedBatchHeights = new Map(
+        batchGeometry.mountedRows.map((row) => [row.id, row.height]),
+      );
       for (let i = 0; i < 24; i++) {
         await page.mouse.wheel(0, -320);
         await page.waitForTimeout(16);
+        const visibleBatch = await page.evaluate((size) => {
+          const rows = [];
+          for (let idx = 0; idx < size; idx++) {
+            const id = `batch-${size}-${idx}`;
+            const s = document.querySelector(`section[data-turn-id="${id}"]`);
+            if (!s) continue;
+            rows.push({ id, height: Math.round(s.getBoundingClientRect().height) });
+          }
+          return rows;
+        }, batchSize);
+        for (const row of visibleBatch) {
+          assert.ok(
+            row.height > 400,
+            `batch ${batchSize}: turn ${row.id} collapsed during sweep to ${row.height}px`,
+          );
+          visitedBatchHeights.set(row.id, row.height);
+        }
       }
       await waitFrames(page, 4);
+      assert.equal(
+        visitedBatchHeights.size,
+        batchSize,
+        `batch ${batchSize}: expected all ${batchSize} turns reachable during upward sweep, saw ${visitedBatchHeights.size}`,
+      );
       const probe = await page.evaluate(() => window.__pr2StopProbe());
       assert.deepEqual(
         probe.collapses,
@@ -335,19 +374,26 @@ test("P1-B: 1280 -> 440 -> 620 -> 1280 round trip + tail delta + eviction/reload
   });
   await page.evaluate((id) => window.__pr2TrackAnchor(id), snapshot1280.anchorItemId);
 
-  // 1) 1280 -> 440（窄宽）+ 无关尾部增量：检查锚点偏移 <=2px 且无 240px 断崖。
+  // 1) 1280 -> 440（窄宽）+ 无关尾部增量：检查锚点偏移 <=2px 且已挂载历史轮次与总高度无 240px 断崖。
   await page.setViewportSize({ width: 440, height: 860 });
   await waitFrames(page, 8);
+  const scrollHeight440Before = await page.evaluate(
+    () => document.querySelector(".messages")?.scrollHeight ?? 0,
+  );
   await page.evaluate(() => window.__pr2ClearWrites());
   await postControl(page, { operation: "delta" });
   await waitFrames(page, 6);
-  const after440Delta = await page.evaluate(() => ({
-    writes: window.__pr2Probe.writes.slice(),
-    collapses: window.__pr2Probe.collapses.slice(),
-    offscreenHeights: [
-      ...document.querySelectorAll("section[data-turn-id].\\[content-visibility\\:auto\\]"),
-    ].map((s) => ({ id: s.dataset.turnId, h: Math.round(s.getBoundingClientRect().height) })),
-  }));
+  const after440Delta = await page.evaluate(() => {
+    const reader = document.querySelector(".messages");
+    return {
+      writes: window.__pr2Probe.writes.slice(),
+      collapses: window.__pr2Probe.collapses.slice(),
+      scrollHeight: reader?.scrollHeight ?? 0,
+      historicalHeights: [
+        ...document.querySelectorAll('section[data-turn-id]:not([data-turn-id="live"])'),
+      ].map((s) => ({ id: s.dataset.turnId, h: Math.round(s.getBoundingClientRect().height) })),
+    };
+  });
   assert.deepEqual(
     after440Delta.collapses,
     [],
@@ -358,21 +404,37 @@ test("P1-B: 1280 -> 440 -> 620 -> 1280 round trip + tail delta + eviction/reload
     [],
     `440px unrelated tail delta triggered unwanted scroll writes: ${JSON.stringify(after440Delta.writes)}`,
   );
-  for (const row of after440Delta.offscreenHeights) {
-    assert.ok(row.h > 400, `440px offscreen turn ${row.id} collapsed to ${row.h}px`);
+  assert.ok(
+    after440Delta.historicalHeights.length > 0,
+    "440px viewport must have mounted historical turns",
+  );
+  assert.ok(
+    after440Delta.scrollHeight >= scrollHeight440Before - 200,
+    `440px scrollHeight collapsed sharply on tail delta: ${scrollHeight440Before} -> ${after440Delta.scrollHeight}`,
+  );
+  for (const row of after440Delta.historicalHeights) {
+    assert.ok(row.h > 400, `440px historical turn ${row.id} collapsed to ${row.h}px`);
   }
 
-  // 2) 440 -> 620（未见中间宽度）+ 无关尾部增量：使用临时固有高度而非坍缩到 240px。
+  // 2) 440 -> 620（未见中间宽度）+ 无关尾部增量：保持实测/临时高度而非坍缩到 240px。
   await page.setViewportSize({ width: 620, height: 860 });
   await waitFrames(page, 8);
+  const scrollHeight620Before = await page.evaluate(
+    () => document.querySelector(".messages")?.scrollHeight ?? 0,
+  );
   await postControl(page, { operation: "delta" });
   await waitFrames(page, 6);
-  const offscreen620 = await page.evaluate(() =>
-    [...document.querySelectorAll("section[data-turn-id].\\[content-visibility\\:auto\\]")].map(
-      (s) => ({ id: s.dataset.turnId, h: Math.round(s.getBoundingClientRect().height) }),
-    ),
+  const after620 = await page.evaluate(() => ({
+    scrollHeight: document.querySelector(".messages")?.scrollHeight ?? 0,
+    historicalHeights: [
+      ...document.querySelectorAll('section[data-turn-id]:not([data-turn-id="live"])'),
+    ].map((s) => ({ id: s.dataset.turnId, h: Math.round(s.getBoundingClientRect().height) })),
+  }));
+  assert.ok(
+    after620.scrollHeight >= scrollHeight620Before - 200,
+    `620px scrollHeight collapsed sharply on tail delta: ${scrollHeight620Before} -> ${after620.scrollHeight}`,
   );
-  for (const row of offscreen620) {
+  for (const row of after620.historicalHeights) {
     assert.ok(row.h > 400, `620px unseen-width turn ${row.id} collapsed to ${row.h}px`);
   }
 

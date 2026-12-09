@@ -14,8 +14,20 @@ import { useComposerPrediction } from "./useComposerPrediction.js";
 import { ContextMeter } from "./ContextMeter.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import "./SideChat.css";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type RefObject,
+} from "react";
 import { Messages } from "./Messages.js";
+import { navigateToReadingTarget } from "./conversationReadingDom.js";
+import { getTranscriptHandle } from "./messages/threadFindHighlights.js";
+import type { VirtualTranscriptHandle } from "./messages/transcriptHandle.js";
 import {
   useComposerPlugins,
   revalidateComposerPlugins,
@@ -241,6 +253,94 @@ function SideChatEditor({
   const workspaceAccessKey = `${owner}:workspace-access`;
   const sideId = selected.kind === "side" ? selected.id : "";
   const platformReads = usePlatformReads();
+  const sideTranscriptHandleRef = useRef<VirtualTranscriptHandle | null>(null);
+  const sourceLocateEpochRef = useRef(0);
+  const [evidenceLocateNotice, setEvidenceLocateNotice] = useState<string | null>(null);
+  useEffect(() => {
+    sourceLocateEpochRef.current += 1;
+    setEvidenceLocateNotice(null);
+    return () => {
+      sourceLocateEpochRef.current += 1;
+    };
+  }, [project.id, source.id, sideId]);
+
+  const locateSourceEvidence = useCallback(
+    async (sourceTurnId: string, sourceItemId?: string) => {
+      const epoch = ++sourceLocateEpochRef.current;
+      setEvidenceLocateNotice(null);
+      const handle = getTranscriptHandle({
+        projectId: project.id,
+        threadId: source.id,
+        scope: "main",
+      });
+      if (handle) {
+        if (sourceItemId) {
+          handle.revealItemInTurn(sourceTurnId, sourceItemId);
+        }
+        let result = await handle.scrollToTurn(sourceTurnId, {
+          align: "center",
+          behavior: "smooth",
+          itemId: sourceItemId,
+          intentEpoch: epoch,
+        });
+        if (sourceLocateEpochRef.current !== epoch) return;
+        if (
+          (result === "evicted" || result === "missing") &&
+          sourceItemId &&
+          platformReads?.ensureAnchor &&
+          source.displayHistory?.viewGeneration
+        ) {
+          const ensured = await platformReads
+            .ensureAnchor(
+              handle.viewId,
+              source.displayHistory.revision ?? 0,
+              { turnId: sourceTurnId, itemId: sourceItemId },
+              source.displayHistory.viewGeneration,
+            )
+            .catch(() => "missing");
+          if (sourceLocateEpochRef.current !== epoch) return;
+          if (ensured === "loaded" || ensured === "present") {
+            handle.revealItemInTurn(sourceTurnId, sourceItemId);
+            result = await handle.scrollToTurn(sourceTurnId, {
+              align: "center",
+              behavior: "smooth",
+              itemId: sourceItemId,
+              intentEpoch: epoch,
+            });
+            if (sourceLocateEpochRef.current !== epoch) return;
+          }
+        }
+        if (result === "evicted" || result === "missing") {
+          setEvidenceLocateNotice(
+            "来源轮次已移出当前常驻历史或暂不可用，请向上翻阅来源历史后重试。",
+          );
+        }
+        return;
+      }
+      const fallbackPane = document.querySelector<HTMLElement>(".conversation-pane");
+      const target =
+        (sourceItemId
+          ? fallbackPane?.querySelector<HTMLElement>(
+              `[data-side-item-id="${CSS.escape(sourceItemId)}"], [data-question-answer="${CSS.escape(sourceItemId)}"]`,
+            )
+          : null) ??
+        fallbackPane?.querySelector<HTMLElement>(
+          `section[data-turn-id="${CSS.escape(sourceTurnId)}"], [data-turn-id="${CSS.escape(sourceTurnId)}"]`,
+        );
+      if (target) {
+        navigateToReadingTarget(target, { block: "center", behavior: "smooth" });
+      } else {
+        setEvidenceLocateNotice("来源会话当前未打开或目标轮次暂不可用，无法在来源定位。");
+      }
+    },
+    [
+      project.id,
+      source.id,
+      source.displayHistory?.viewGeneration,
+      source.displayHistory?.revision,
+      platformReads,
+    ],
+  );
   useEffect(() => {
     if (sideId) return platformReads?.watch?.({ projectId: project.id, threadId: sideId });
   }, [platformReads, project.id, sideId]);
@@ -919,6 +1019,11 @@ function SideChatEditor({
           {validSide && evidenceOpen && (
             <section aria-label="冻结证据" className="side-evidence">
               <p>快照 {side.conversation.referenceSnapshot?.snapshotId}；仅显示已加载的证据。</p>
+              {evidenceLocateNotice && (
+                <p role="status" className="notice" data-testid="side-evidence-locate-status">
+                  {evidenceLocateNotice}
+                </p>
+              )}
               {evidence.map((row, index) => (
                 <article key={`${row.evidenceRef}:${row.range?.startUtf8 ?? 0}:${index}`}>
                   <small>
@@ -934,13 +1039,7 @@ function SideChatEditor({
                     unstyled
                     data-slot={undefined}
                     type="button"
-                    onClick={() =>
-                      document
-                        .querySelector<HTMLElement>(
-                          `[data-turn-id="${CSS.escape(row.sourceTurnId)}"]`,
-                        )
-                        ?.scrollIntoView({ block: "center" })
-                    }
+                    onClick={() => void locateSourceEvidence(row.sourceTurnId, row.sourceItemId)}
                   >
                     在来源定位
                   </Button>
@@ -984,41 +1083,45 @@ function SideChatEditor({
         {validSide && (
           <Messages
             key={`${owner}:${sideId}`}
-            project={project}
-            thread={side}
-            action={action}
-            dark={dark}
-            reserveResponseSpace={false}
-            onLink={() => setError("侧边聊天不提供链接预览；可复制链接后从主会话打开。")}
-            onFile={() =>
-              setError(
-                side.conversation.policy?.workspaceAccess === "readOnly"
-                  ? "侧边聊天的模型可只读查询当前工作区；请在问题中指定文件路径。"
-                  : "此侧边聊天仅能读取冻结会话证据。",
-              )
-            }
-            onReview={() => {}}
-            readTurnReview={async () => ({})}
-            responseActions={(answer) => (
-              <span className="inline-flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="ghost-subtle"
-                  size="sm"
-                  onClick={() => prepareBringBack(answer.text, true)}
-                >
-                  带回整条回复
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost-subtle"
-                  size="sm"
-                  onClick={() => prepareBringBack(answer.text, false)}
-                >
-                  带回选中文字
-                </Button>
-              </span>
-            )}
+            {...({
+              project,
+              thread: side,
+              action,
+              dark,
+              reserveResponseSpace: false,
+              onLink: () => setError("侧边聊天不提供链接预览；可复制链接后从主会话打开。"),
+              onFile: () =>
+                setError(
+                  side.conversation.policy?.workspaceAccess === "readOnly"
+                    ? "侧边聊天的模型可只读查询当前工作区；请在问题中指定文件路径。"
+                    : "此侧边聊天仅能读取冻结会话证据。",
+                ),
+              onReview: () => {},
+              readTurnReview: async () => ({}),
+              responseActions: (answer: Data) => (
+                <span className="inline-flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost-subtle"
+                    size="sm"
+                    onClick={() => prepareBringBack(answer.text, true)}
+                  >
+                    带回整条回复
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost-subtle"
+                    size="sm"
+                    onClick={() => prepareBringBack(answer.text, false)}
+                  >
+                    带回选中文字
+                  </Button>
+                </span>
+              ),
+              transcriptHandleRef: sideTranscriptHandleRef,
+            } as ComponentProps<typeof Messages> & {
+              transcriptHandleRef: RefObject<VirtualTranscriptHandle | null>;
+            })}
           />
         )}
       </div>

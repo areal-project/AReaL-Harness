@@ -10,6 +10,7 @@ import {
   turnSections,
   type SmoothNavigateDetail,
 } from "./conversationReadingDom.js";
+import type { VirtualTranscriptHandle } from "./messages/transcriptHandle.js";
 import { observeResize } from "@areal/ui/observe-resize";
 
 type Preview = { turnId: string; source: "pointer" | "keyboard" };
@@ -21,10 +22,12 @@ export function TurnNavigation({
   turns,
   container,
   onNavigate,
+  transcriptHandleRef,
 }: {
   turns: Data[];
   container: RefObject<HTMLDivElement | null>;
   onNavigate: (request?: SmoothNavigateDetail) => void;
+  transcriptHandleRef?: RefObject<VirtualTranscriptHandle | null>;
 }) {
   const reducedMotion = useReducedMotion();
   const [activeId, setActiveId] = useState<string>();
@@ -35,6 +38,7 @@ export function TurnNavigation({
   const rail = useRef<HTMLElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
   const interaction = useRef({ pointer: false, focus: false });
+  const navIntentEpochRef = useRef(0);
   const ids: string[] = turns.map((turn) => turn.id);
   const identity = JSON.stringify(ids);
   const latest = useRef({ ids, reducedMotion, preview, activeId });
@@ -236,20 +240,27 @@ export function TurnNavigation({
         const enoughRoom = element.clientWidth >= 720;
         setHasRailRoom((prev) => (prev === enoughRoom ? prev : enoughRoom));
       }
+      const handle = transcriptHandleRef?.current;
       if (element.clientHeight > 0) {
+        const totalHeight = Math.max(element.scrollHeight, handle?.getTotalHeight() ?? 0);
         const scrollable =
-          latest.current.ids.length >= 4 || element.scrollHeight > element.clientHeight + 48;
+          latest.current.ids.length >= 4 || totalHeight > element.clientHeight + 48;
         setHasScrollableHistory((prev) => (prev === scrollable ? prev : scrollable));
       }
-      const top = element.getBoundingClientRect().top + 72;
-      const sections = turnSections(element);
-      const atBottom =
-        element.scrollHeight > element.clientHeight &&
-        element.scrollHeight - element.clientHeight - element.scrollTop <= 2;
-      const current = atBottom
-        ? sections.at(-1)
-        : (sections[lastTurnAbove(sections, top)] ?? sections[0]);
-      const next = current?.dataset.turnId;
+      let next: string | undefined;
+      if (handle) {
+        next = handle.getActiveTurnId(72);
+      } else {
+        const top = element.getBoundingClientRect().top + 72;
+        const sections = turnSections(element);
+        const atBottom =
+          element.scrollHeight > element.clientHeight &&
+          element.scrollHeight - element.clientHeight - element.scrollTop <= 2;
+        const current = atBottom
+          ? sections.at(-1)
+          : (sections[lastTurnAbove(sections, top)] ?? sections[0]);
+        next = current?.dataset.turnId;
+      }
       if (latest.current.activeId !== next) {
         latest.current.activeId = next;
         setActiveId(next);
@@ -273,7 +284,7 @@ export function TurnNavigation({
       element.removeEventListener("scroll", scroll);
       stopObserving();
     };
-  }, [container, identity]);
+  }, [container, identity, transcriptHandleRef]);
 
   useEffect(() => {
     if (!interaction.current.focus) setRovingId(activeId);
@@ -411,6 +422,17 @@ export function TurnNavigation({
                 }
               }}
               onClick={() => {
+                const handle = transcriptHandleRef?.current;
+                if (handle) {
+                  navIntentEpochRef.current += 1;
+                  void handle.scrollToTurn(turn.id, {
+                    align: "start",
+                    insetPx: 24,
+                    behavior: reducedMotion ? "auto" : "smooth",
+                    intentEpoch: navIntentEpochRef.current,
+                  });
+                  return;
+                }
                 const parent = container.current;
                 const section = [
                   ...(parent?.querySelectorAll<HTMLElement>("[data-turn-id]") ?? []),

@@ -1,4 +1,7 @@
 import React from "react";
+import { navigateToReadingTarget } from "../conversationReadingDom.js";
+import { getTranscriptHandle } from "../messages/threadFindHighlights.js";
+import { findTurnIdForItemId } from "../messages/threadFindIndex.js";
 import { projectUserState } from "../state/userStates.js";
 import { AgentHistoryPane } from "../AgentHistoryPane.js";
 import { browserPageId, isBrowserTab } from "../app-shell/useBrowserWorkspace.js";
@@ -83,6 +86,16 @@ export function WorkspacePanelContent({
   const { filesOpen } = workspacePanels.view;
   const queue = project?.state?.queues[threadId];
   const { t } = useI18n();
+  const toolJumpEpochRef = React.useRef(0);
+  const activeTargetRef = React.useRef({ projectId: project?.id ?? "", threadId });
+  activeTargetRef.current = { projectId: project?.id ?? "", threadId };
+  React.useEffect(() => {
+    // 会话切换或卸载时递增值以废止迟到的异步工具跳转回调。
+    toolJumpEpochRef.current += 1;
+    return () => {
+      toolJumpEpochRef.current += 1;
+    };
+  }, [project?.id, threadId]);
 
   if (!project) return null;
   const props = { project, thread, action };
@@ -237,11 +250,55 @@ export function WorkspacePanelContent({
         }}
         onTool={(itemId) => {
           workspacePanels.selectLayout("split");
-          requestAnimationFrame(() =>
-            document
-              .querySelector(`[data-tool-id="${CSS.escape(itemId)}"]`)
-              ?.scrollIntoView({ block: "center" }),
-          );
+          const targetProjectId = project.id;
+          const targetThreadId = threadId;
+          const epoch = ++toolJumpEpochRef.current;
+          const turnId = findTurnIdForItemId(thread?.turns, itemId);
+          requestAnimationFrame(() => {
+            if (
+              toolJumpEpochRef.current !== epoch ||
+              activeTargetRef.current.projectId !== targetProjectId ||
+              activeTargetRef.current.threadId !== targetThreadId
+            ) {
+              return;
+            }
+            const handle = getTranscriptHandle({
+              projectId: targetProjectId,
+              threadId: targetThreadId,
+              scope: "main",
+            });
+            if (handle && turnId) {
+              handle.revealItemInTurn(turnId, itemId);
+              void handle
+                .scrollToTurn(turnId, {
+                  align: "center",
+                  behavior: "smooth",
+                  itemId,
+                  intentEpoch: epoch,
+                })
+                .then((result) => {
+                  if (
+                    toolJumpEpochRef.current !== epoch ||
+                    activeTargetRef.current.projectId !== targetProjectId ||
+                    activeTargetRef.current.threadId !== targetThreadId
+                  ) {
+                    return;
+                  }
+                  if (result === "evicted" || result === "missing") {
+                    setError("该工具记录已移出当前常驻历史，暂无法在对话中定位。");
+                  }
+                });
+              return;
+            }
+            const target =
+              document.querySelector<HTMLElement>(`[data-tool-id="${CSS.escape(itemId)}"]`) ??
+              document.querySelector<HTMLElement>(`[data-side-item-id="${CSS.escape(itemId)}"]`);
+            if (target) {
+              navigateToReadingTarget(target, { block: "center", behavior: "smooth" });
+            } else {
+              setError("该工具记录已移出当前常驻历史，暂无法在对话中定位。");
+            }
+          });
         }}
         onError={setError}
       />

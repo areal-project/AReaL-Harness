@@ -3,7 +3,15 @@ import {
   useConversationSubmitReadOnly,
   useConversationCreateReadOnly,
 } from "../PlatformReadContext.js";
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { DelayedVisible } from "@areal/ui";
 import { ThreadFindBar, ThreadSummaryItem, ThreadSummaryPanel } from "@areal/ui/compositions";
 import { Check, Cloud } from "lucide-react";
@@ -22,7 +30,16 @@ import {
 import { CloudComposer } from "../CloudComposer.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { Composer } from "../Composer.js";
-import { navigateToReadingTarget } from "../conversationReadingDom.js";
+import { useReducedMotion } from "../settings/applicationPreferences.js";
+import {
+  applyThreadFindHighlights,
+  clearThreadFindHighlights,
+  createDomFallbackTranscriptHandle,
+  registerTranscriptHandle,
+} from "../messages/threadFindHighlights.js";
+import { indexThreadFindMatches, MAX_FIND_MATCHES } from "../messages/threadFindIndex.js";
+import type { ThreadFindMatch, VirtualTranscriptHandle } from "../messages/transcriptHandle.js";
+import { turnUiStateStore } from "../messages/turnUiStateStore.js";
 import { ComposerWorkspaceContext } from "../ComposerWorkspaceContext.js";
 import { ConversationDraftEmptyState } from "../ConversationDraftEmptyState.js";
 import { DraftComposer } from "../DraftComposer.js";
@@ -325,12 +342,93 @@ function ActiveConversation() {
 
   const { t } = useI18n();
   const shortcuts = useWorkspaceShortcuts();
+  const reducedMotion = useReducedMotion();
+  const transcriptHandleRef = useRef<VirtualTranscriptHandle | null>(null);
+  const findIntentEpochRef = useRef(0);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [summaryPinned, setSummaryPinned] = useState(true);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findMatchIndex, setFindMatchIndex] = useState(0);
-  const [findMatches, setFindMatches] = useState<HTMLElement[]>([]);
+  const [findNotice, setFindNotice] = useState<string | null>(null);
+  const projectId = project?.id ?? "";
+  const activeThreadId = thread?.id ?? threadId;
+  const residentTurns = useMemo(
+    () => (Array.isArray(thread?.turns) ? thread.turns : []),
+    [thread?.turns],
+  );
+  const latestTurnsRef = useRef(residentTurns);
+  latestTurnsRef.current = residentTurns;
+  const latestThreadRef = useRef(thread);
+  latestThreadRef.current = thread;
+  const findViewId = `main:${projectId}:${activeThreadId}`;
+  const transcriptOwner = JSON.stringify([projectId, activeThreadId, false]);
+
+  const fallbackHandle = useMemo(
+    () =>
+      createDomFallbackTranscriptHandle({
+        viewId: findViewId,
+        owner: transcriptOwner,
+        getContainer: () =>
+          mainPane.current?.querySelector<HTMLElement>(".messages") ?? mainPane.current,
+        getTurns: () => latestTurnsRef.current,
+        getRevealStore: () =>
+          turnUiStateStore.getDisclosureRevealStore(findViewId, transcriptOwner),
+        isTurnEvicted: (targetTurnId) => {
+          const topology = latestThreadRef.current?.displayHistory?.pageTopology;
+          if (!Array.isArray(topology)) return false;
+          const isResident = latestTurnsRef.current.some(
+            (turn: { id?: string }) => turn?.id === targetTurnId,
+          );
+          if (isResident) return false;
+          return topology.some(
+            (record: { items?: Array<{ turnId?: string }> }) =>
+              Array.isArray(record?.items) &&
+              record.items.some((item) => item?.turnId === targetTurnId),
+          );
+        },
+      }),
+    [findViewId, transcriptOwner, mainPane],
+  );
+
+  // 向跨面板调用方（浏览器工具跳转、侧边会话来源定位）暴露单一代理句柄：
+  // 优先委托给 Messages 注入的虚拟化句柄，未接入时自动回退到 DOM 适配器。
+  const transcriptHandleProxy = useMemo<VirtualTranscriptHandle>(
+    () => ({
+      viewId: findViewId,
+      owner: transcriptOwner,
+      getActiveTurnId: (insetPx) =>
+        (transcriptHandleRef.current ?? fallbackHandle).getActiveTurnId(insetPx),
+      getTotalHeight: () => (transcriptHandleRef.current ?? fallbackHandle).getTotalHeight(),
+      scrollToTurn: (targetTurnId, options) =>
+        (transcriptHandleRef.current ?? fallbackHandle).scrollToTurn(targetTurnId, options),
+      scrollToFindMatch: (match, options) =>
+        (transcriptHandleRef.current ?? fallbackHandle).scrollToFindMatch(match, options),
+      setPinnedTurnIds: (source, turnIds) =>
+        (transcriptHandleRef.current ?? fallbackHandle).setPinnedTurnIds(source, turnIds),
+      revealItemInTurn: (targetTurnId, itemId) =>
+        (transcriptHandleRef.current ?? fallbackHandle).revealItemInTurn(targetTurnId, itemId),
+      getResidentPageSnapshot: () =>
+        (transcriptHandleRef.current ?? fallbackHandle).getResidentPageSnapshot?.() ?? {
+          owner: transcriptOwner,
+          viewId: findViewId,
+          residentTurnIds: [],
+          mountedTurnIds: [],
+          pinnedTurnIds: [],
+          totalHeightPx: 0,
+        },
+    }),
+    [findViewId, transcriptOwner, fallbackHandle],
+  );
+
+  useEffect(() => {
+    if (!projectId || !activeThreadId || empty) return;
+    return registerTranscriptHandle(
+      { projectId, threadId: activeThreadId, scope: "main" },
+      transcriptHandleProxy,
+    );
+  }, [projectId, activeThreadId, empty, transcriptHandleProxy]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.defaultPrevented) return;
@@ -354,33 +452,99 @@ function ActiveConversation() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [empty, shortcuts.pinSummary, shortcuts.threadFind]);
+
+  const findResult = useMemo(
+    () =>
+      findOpen
+        ? indexThreadFindMatches(residentTurns, findQuery)
+        : { matches: [] as readonly ThreadFindMatch[], capped: false, scope: "resident" as const },
+    [findOpen, residentTurns, findQuery],
+  );
+  const findMatches = findResult.matches;
+  const clampedMatchIndex =
+    findMatches.length > 0 ? Math.min(findMatchIndex, findMatches.length - 1) : 0;
+  const activeFindMatch = findMatches[clampedMatchIndex] ?? null;
+
   useEffect(() => {
-    if (!findOpen) {
-      setFindMatches([]);
-      setFindMatchIndex(0);
-      return;
-    }
-    const needle = findQuery.trim().toLowerCase();
-    const root = mainPane.current;
-    if (!needle || !root) {
-      setFindMatches([]);
-      setFindMatchIndex(0);
-      return;
-    }
-    const candidates = Array.from(
-      root.querySelectorAll<HTMLElement>(
-        ".message-column, .turn-body, [data-testid='message-item']",
-      ),
-    ).filter((node) => node.textContent?.toLowerCase().includes(needle));
-    setFindMatches(candidates);
     setFindMatchIndex(0);
-    navigateToReadingTarget(candidates[0], { block: "center", behavior: "smooth" });
-  }, [findOpen, findQuery, mainPane, threadId]);
+    setFindNotice(null);
+  }, [findQuery, activeThreadId]);
+
+  const locateFindMatch = useCallback(
+    (match: ThreadFindMatch | null) => {
+      const epoch = ++findIntentEpochRef.current;
+      if (!match) {
+        setFindNotice(null);
+        return;
+      }
+      if (match.collapsedAncestorIds?.length) {
+        transcriptHandleProxy.revealItemInTurn(match.turnId, match.itemId);
+      }
+      void transcriptHandleProxy
+        .scrollToFindMatch(match, {
+          align: "center",
+          behavior: reducedMotion ? "auto" : "smooth",
+          intentEpoch: epoch,
+        })
+        .then((result) => {
+          if (findIntentEpochRef.current !== epoch) return;
+          if (result === "evicted" || result === "missing") {
+            setFindNotice("该匹配所在历史已移出当前常驻窗口，暂不可定位。");
+            return;
+          }
+          setFindNotice(null);
+          const container =
+            mainPane.current?.querySelector<HTMLElement>(".messages") ?? mainPane.current;
+          applyThreadFindHighlights(findViewId, container, findMatches, match);
+        });
+    },
+    [transcriptHandleProxy, reducedMotion, mainPane, findViewId, findMatches],
+  );
+
+  useEffect(() => {
+    if (!findOpen || !findQuery.trim()) {
+      findIntentEpochRef.current += 1;
+      setFindNotice(null);
+      clearThreadFindHighlights(findViewId);
+      return;
+    }
+    locateFindMatch(findMatches[0] ?? null);
+  }, [findOpen, findQuery, activeThreadId]);
+
+  useEffect(() => {
+    if (!findOpen || findMatches.length === 0) {
+      clearThreadFindHighlights(findViewId);
+      return;
+    }
+    const container = mainPane.current?.querySelector<HTMLElement>(".messages") ?? mainPane.current;
+    const paint = () => {
+      applyThreadFindHighlights(findViewId, container, findMatches, activeFindMatch);
+    };
+    paint();
+    if (!container || typeof MutationObserver === "undefined") {
+      return () => clearThreadFindHighlights(findViewId);
+    }
+    let frame: number | undefined;
+    const observer = new MutationObserver(() => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        paint();
+      });
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      clearThreadFindHighlights(findViewId);
+    };
+  }, [findOpen, findMatches, activeFindMatch, findViewId, mainPane]);
+
   const jumpFindMatch = (delta: number) => {
     if (!findMatches.length) return;
-    const next = (findMatchIndex + delta + findMatches.length) % findMatches.length;
+    const next = (clampedMatchIndex + delta + findMatches.length) % findMatches.length;
     setFindMatchIndex(next);
-    navigateToReadingTarget(findMatches[next], { block: "center", behavior: "smooth" });
+    locateFindMatch(findMatches[next] ?? null);
   };
   const pendingSide =
     project && thread ? sideChats.pendingCreation(project.id, thread.id) : undefined;
@@ -407,15 +571,31 @@ function ActiveConversation() {
           <ThreadFindBar
             value={findQuery}
             onChange={setFindQuery}
-            matchIndex={findMatchIndex}
+            matchIndex={clampedMatchIndex}
             matchCount={findMatches.length}
             onPrevious={() => jumpFindMatch(-1)}
             onNext={() => jumpFindMatch(1)}
             onClose={() => {
               setFindOpen(false);
               setFindQuery("");
+              setFindNotice(null);
             }}
           />
+          {findQuery.trim().length > 0 && (
+            <p
+              role="status"
+              data-testid="thread-find-status"
+              data-find-scope={findResult.scope}
+              data-find-capped={findResult.capped ? "true" : "false"}
+              className="text-ui-xs text-foreground-subtle"
+            >
+              {findNotice
+                ? findNotice
+                : findResult.capped
+                  ? `仅搜索当前已加载历史 · 命中已达上限（${MAX_FIND_MATCHES}+）`
+                  : "仅搜索当前已加载历史"}
+            </p>
+          )}
         </div>
       )}
       {showPinnedSummary && (
@@ -475,47 +655,47 @@ function ActiveConversation() {
         </div>
       ) : (
         <Messages
-          project={
-            thread.cloud
+          {...({
+            project: thread.cloud
               ? {
                   ...project,
                   cloud: true,
                   state: { ...project.state, connected: thread.cloud.connected },
                 }
-              : project
-          }
-          thread={thread}
-          action={action}
-          readOnly={readOnly && !dormantWritable}
-          decisionShown
-          onFork={(readOnly && !dormantWritable) || thread.cloud ? undefined : forkFromTurn}
-          onContinue={
-            (readOnly && !dormantWritable) || thread.cloud
-              ? undefined
-              : () => continueHandlerRef.current?.()
-          }
-          onAddSelection={
-            (!readOnly || dormantWritable) && !thread.cloud && canStageSelection
-              ? addSelectionToChat
-              : undefined
-          }
-          onSideSelection={
-            (!readOnly || dormantWritable) && !thread.cloud && canStageSelection && canCreateSide
-              ? openSideSelection
-              : undefined
-          }
-          dark={dark}
-          onLink={onLink}
-          onFile={thread.cloud ? () => setError(t("cloud.remoteFile")) : openFile}
-          fileOpen={thread.cloud ? undefined : session.contextualFileOpen}
-          onReview={(turnId) => {
-            rememberPanelTrigger();
-            setReviewRequest({ owner: panelOwner, turnId });
-            workspacePanels.selectPanel("changes");
-            workspacePanels.exposePanel();
-          }}
-          readTurnReview={readTurnReview}
-          onAgent={(id) => showPanel(`agent:${id}`)}
+              : project,
+            thread,
+            action,
+            readOnly: readOnly && !dormantWritable,
+            decisionShown: true,
+            onFork: (readOnly && !dormantWritable) || thread.cloud ? undefined : forkFromTurn,
+            onContinue:
+              (readOnly && !dormantWritable) || thread.cloud
+                ? undefined
+                : () => continueHandlerRef.current?.(),
+            onAddSelection:
+              (!readOnly || dormantWritable) && !thread.cloud && canStageSelection
+                ? addSelectionToChat
+                : undefined,
+            onSideSelection:
+              (!readOnly || dormantWritable) && !thread.cloud && canStageSelection && canCreateSide
+                ? openSideSelection
+                : undefined,
+            dark,
+            onLink,
+            onFile: thread.cloud ? () => setError(t("cloud.remoteFile")) : openFile,
+            fileOpen: thread.cloud ? undefined : session.contextualFileOpen,
+            onReview: (turnId: string) => {
+              rememberPanelTrigger();
+              setReviewRequest({ owner: panelOwner, turnId });
+              workspacePanels.selectPanel("changes");
+              workspacePanels.exposePanel();
+            },
+            readTurnReview,
+            onAgent: (id: string) => showPanel(`agent:${id}`),
+            transcriptHandleRef,
+          } as React.ComponentProps<typeof Messages> & {
+            transcriptHandleRef: React.RefObject<VirtualTranscriptHandle | null>;
+          })}
         />
       )}
       {!conversationSubmitReadOnly &&

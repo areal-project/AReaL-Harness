@@ -1,8 +1,16 @@
 import { useI18n } from "./i18n/IntlProvider.js";
 import { errorText } from "./errors/errorCopy.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Composer, sending } from "./Composer.js";
 import { Messages } from "./Messages.js";
+import { navigateToReadingTarget } from "./conversationReadingDom.js";
+import {
+  createDomFallbackTranscriptHandle,
+  registerTranscriptHandle,
+} from "./messages/threadFindHighlights.js";
+import { findTurnIdForItemId } from "./messages/threadFindIndex.js";
+import type { VirtualTranscriptHandle } from "./messages/transcriptHandle.js";
+import { turnUiStateStore } from "./messages/turnUiStateStore.js";
 import { useConversationEscape } from "./useConversationEscape.js";
 import { registerTransientComposer, composerDraftStorage } from "./composerDraftStorage.js";
 import {
@@ -94,6 +102,11 @@ export function ExecutableSideChatPane({
   );
   registerTransientComposer(project.id, tab.childId);
   const pane = useRef<HTMLElement>(null);
+  const childTranscriptHandleRef = useRef<VirtualTranscriptHandle | null>(null);
+  const toolJumpEpochRef = useRef(0);
+  const pendingToolJumpRef = useRef<{ itemId: string; turnId?: string; epoch: number } | null>(
+    null,
+  );
   const [error, setError] = useState("");
   const setResource = (name: string) => (name ? onOpenResource(name) : onBackToChat());
   const onFile = (path: string) =>
@@ -103,6 +116,83 @@ export function ExecutableSideChatPane({
   const [review, setReview] = useState<{ threadId: string; turnId: string }>();
   const [annotation, setAnnotation] = useState<ImageAnnotationTarget | null>(null);
   const thread = project.state?.threads?.[tab.childId];
+  const latestThreadRef = useRef(thread);
+  latestThreadRef.current = thread;
+  const childViewId = `side:${project.id}:${tab.childId}`;
+  const childOwner = JSON.stringify([project.id, tab.childId, false]);
+  const childFallbackHandle = useMemo(
+    () =>
+      createDomFallbackTranscriptHandle({
+        viewId: childViewId,
+        owner: childOwner,
+        getContainer: () => pane.current?.querySelector<HTMLElement>(".messages") ?? pane.current,
+        getTurns: () =>
+          Array.isArray(latestThreadRef.current?.turns) ? latestThreadRef.current.turns : [],
+        getRevealStore: () => turnUiStateStore.getDisclosureRevealStore(childViewId, childOwner),
+        isTurnEvicted: (targetTurnId) => {
+          const topology = latestThreadRef.current?.displayHistory?.pageTopology;
+          if (!Array.isArray(topology)) return false;
+          const residentTurns = Array.isArray(latestThreadRef.current?.turns)
+            ? latestThreadRef.current.turns
+            : [];
+          if (residentTurns.some((turn: { id?: string }) => turn?.id === targetTurnId))
+            return false;
+          return topology.some(
+            (record: { items?: Array<{ turnId?: string }> }) =>
+              Array.isArray(record?.items) &&
+              record.items.some((item) => item?.turnId === targetTurnId),
+          );
+        },
+      }),
+    [childViewId, childOwner],
+  );
+  const childTranscriptProxy = useMemo<VirtualTranscriptHandle>(
+    () => ({
+      viewId: childViewId,
+      owner: childOwner,
+      getActiveTurnId: (insetPx) =>
+        (childTranscriptHandleRef.current ?? childFallbackHandle).getActiveTurnId(insetPx),
+      getTotalHeight: () =>
+        (childTranscriptHandleRef.current ?? childFallbackHandle).getTotalHeight(),
+      scrollToTurn: (targetTurnId, options) =>
+        (childTranscriptHandleRef.current ?? childFallbackHandle).scrollToTurn(
+          targetTurnId,
+          options,
+        ),
+      scrollToFindMatch: (match, options) =>
+        (childTranscriptHandleRef.current ?? childFallbackHandle).scrollToFindMatch(match, options),
+      setPinnedTurnIds: (source, turnIds) =>
+        (childTranscriptHandleRef.current ?? childFallbackHandle).setPinnedTurnIds(source, turnIds),
+      revealItemInTurn: (targetTurnId, itemId) =>
+        (childTranscriptHandleRef.current ?? childFallbackHandle).revealItemInTurn(
+          targetTurnId,
+          itemId,
+        ),
+      getResidentPageSnapshot: () =>
+        (childTranscriptHandleRef.current ?? childFallbackHandle).getResidentPageSnapshot?.() ?? {
+          owner: childOwner,
+          viewId: childViewId,
+          residentTurnIds: [],
+          mountedTurnIds: [],
+          pinnedTurnIds: [],
+          totalHeightPx: 0,
+        },
+    }),
+    [childViewId, childOwner, childFallbackHandle],
+  );
+  useEffect(() => {
+    toolJumpEpochRef.current += 1;
+    pendingToolJumpRef.current = null;
+    const unregister = registerTranscriptHandle(
+      { projectId: project.id, threadId: tab.childId, scope: "side" },
+      childTranscriptProxy,
+    );
+    return () => {
+      toolJumpEpochRef.current += 1;
+      pendingToolJumpRef.current = null;
+      unregister();
+    };
+  }, [project.id, tab.childId, childTranscriptProxy]);
   const owned =
     thread?.conversation?.kind === "side" &&
     thread.conversation.policy?.kind === "sideExecutableV2" &&
@@ -211,6 +301,43 @@ export function ExecutableSideChatPane({
     setImageAnnotationEditing(annotation.draftKey, true);
     return () => setImageAnnotationEditing(annotation.draftKey, false);
   }, [annotation]);
+  useEffect(() => {
+    if (resource || annotation || !owned) return;
+    const pendingJump = pendingToolJumpRef.current;
+    if (!pendingJump) return;
+    pendingToolJumpRef.current = null;
+    const { itemId, turnId, epoch } = pendingJump;
+    const frame = requestAnimationFrame(() => {
+      if (toolJumpEpochRef.current !== epoch) return;
+      const resolvedTurnId = turnId ?? findTurnIdForItemId(latestThreadRef.current?.turns, itemId);
+      if (resolvedTurnId) {
+        childTranscriptProxy.revealItemInTurn(resolvedTurnId, itemId);
+        void childTranscriptProxy
+          .scrollToTurn(resolvedTurnId, {
+            align: "center",
+            behavior: "smooth",
+            itemId,
+            intentEpoch: epoch,
+          })
+          .then((result) => {
+            if (toolJumpEpochRef.current !== epoch) return;
+            if (result === "evicted" || result === "missing") {
+              setError("该工具记录已移出当前常驻历史，暂无法定位。");
+            }
+          });
+        return;
+      }
+      const target =
+        pane.current?.querySelector<HTMLElement>(`[data-tool-id="${CSS.escape(itemId)}"]`) ??
+        pane.current?.querySelector<HTMLElement>(`[data-side-item-id="${CSS.escape(itemId)}"]`);
+      if (target) {
+        navigateToReadingTarget(target, { block: "center", behavior: "smooth" });
+      } else {
+        setError("该工具记录已移出当前常驻历史，暂无法定位。");
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [resource, annotation, owned, childTranscriptProxy]);
   const renderResource = () => {
     if (annotation)
       return (
@@ -237,12 +364,13 @@ export function ExecutableSideChatPane({
           onReview={onReview}
           onError={setError}
           onTool={(itemId) => {
+            const epoch = ++toolJumpEpochRef.current;
+            pendingToolJumpRef.current = {
+              itemId,
+              turnId: findTurnIdForItemId(thread?.turns, itemId),
+              epoch,
+            };
             setResource("");
-            requestAnimationFrame(() =>
-              pane.current
-                ?.querySelector(`[data-tool-id="${CSS.escape(itemId)}"]`)
-                ?.scrollIntoView({ block: "center" }),
-            );
           }}
         />
       );
@@ -374,31 +502,40 @@ export function ExecutableSideChatPane({
               </div>
             ) : (
               <Messages
-                project={project}
-                thread={thread}
-                action={action}
-                decisionShown
-                dark={dark}
-                onLink={onLink}
-                onFile={onFile}
-                fileOpen={fileOpen}
-                onReview={onReview}
-                readTurnReview={readTurnReview}
-                onAgent={(id) => setResource(`agent:${id}`)}
-                onAddSelection={(reference) => {
-                  const key = `areal-gui:draft:${project.id}:${tab.childId}`;
-                  if (
-                    sending.has(key) ||
-                    composerDraftStorage.getItem(`${key}:pending`) ||
-                    composerDraftStorage.getItem(`${key}:queue-edit`)
-                  )
-                    return;
-                  const result = addConversationSelection(
-                    conversationSelectionScope(project.id, tab.childId),
-                    reference,
-                  );
-                  if (!result.ok) setError(selectionLimitMessage(t, result.reason));
-                }}
+                {...({
+                  project,
+                  thread,
+                  action,
+                  decisionShown: true,
+                  dark,
+                  onLink,
+                  onFile,
+                  fileOpen,
+                  onReview,
+                  readTurnReview,
+                  onAgent: (id: string) => setResource(`agent:${id}`),
+                  onAddSelection: (
+                    reference: Parameters<
+                      NonNullable<ComponentProps<typeof Messages>["onAddSelection"]>
+                    >[0],
+                  ) => {
+                    const key = `areal-gui:draft:${project.id}:${tab.childId}`;
+                    if (
+                      sending.has(key) ||
+                      composerDraftStorage.getItem(`${key}:pending`) ||
+                      composerDraftStorage.getItem(`${key}:queue-edit`)
+                    )
+                      return;
+                    const result = addConversationSelection(
+                      conversationSelectionScope(project.id, tab.childId),
+                      reference,
+                    );
+                    if (!result.ok) setError(selectionLimitMessage(t, result.reason));
+                  },
+                  transcriptHandleRef: childTranscriptHandleRef,
+                } as ComponentProps<typeof Messages> & {
+                  transcriptHandleRef: React.RefObject<VirtualTranscriptHandle | null>;
+                })}
               />
             )}
           </div>

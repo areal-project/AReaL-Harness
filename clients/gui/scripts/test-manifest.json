@@ -511,6 +511,14 @@
     "notes": "Browser falsifying suite for unified scroll ownership, view-scoped olderRead cancellation, bounded width-aware turn height bridge, fractional DPR and smooth-navigation handoff."
   },
   {
+    "script": "test:reading-virtual",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["conversation", "history"],
+    "requires": ["browser", "gui-build", "git"],
+    "notes": "Phase 2 virtualized transcript falsifying suite (G1-G8): 1,000-turn sweeps & GC/leak plateau, 420-960px continuous word-anchor reflow, cross-turn & >120-turn deterministic copy, ThreadFindBar CSS.highlights & collapsed reveal, navigation intentEpoch fencing, 0-commit scroll budget, unmount/remount state & audio restoration, and near-bottom shrink-clamp residual hold."
+  },
+  {
     "script": "test:rich-render",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],

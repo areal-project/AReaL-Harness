@@ -191,13 +191,62 @@ try {
     await page.locator(`[data-side-item-id="answer-${index}"]`).waitFor({ state: "attached" });
     await frames();
   }
-  const pages = page.locator('[data-side-item-id^="answer-"]');
-  assert.ok((await pages.count()) <= 16);
+  const readResidentWindow = () =>
+    page.evaluate(() => {
+      const raw = document.querySelector("[data-fixture-resident-window]")?.dataset
+        .fixtureResidentWindow;
+      return raw ? JSON.parse(raw) : null;
+    });
+
+  // Option A 权威常驻分页校验：核对实际常驻 pages + stalePages <= 16，且已发生真实淘汰。
+  const beforeGapWindow = await readResidentWindow();
+  assert.ok(beforeGapWindow, "resident window snapshot must be exposed by fixture");
+  assert.ok(
+    beforeGapWindow.pages.length + beforeGapWindow.stalePages.length <= 16,
+    `resident pages + stalePages exceeded 16: ${JSON.stringify(beforeGapWindow)}`,
+  );
+  assert.ok(
+    beforeGapWindow.evictedPages.length >= 1 &&
+      beforeGapWindow.totalTopologyPages >
+        beforeGapWindow.pages.length + beforeGapWindow.stalePages.length,
+    `expected real eviction from history cache: ${JSON.stringify(beforeGapWindow)}`,
+  );
+  assert.ok(
+    beforeGapWindow.gaps.length >= 1,
+    `expected at least one authoritative history gap: ${JSON.stringify(beforeGapWindow)}`,
+  );
+
   const gap = page.locator("[data-history-page-id]").first();
   await gap.waitFor();
   assert.equal(await gap.getByRole("button").count(), 0);
+  const gapId = await gap.getAttribute("data-history-page-id");
+  const matchedGap = beforeGapWindow.gaps.find(
+    (entry) => entry.id === gapId || entry.newestPageId === gapId,
+  );
+  assert.ok(
+    matchedGap &&
+      beforeGapWindow.evictedPages.includes(matchedGap.id) &&
+      (!matchedGap.newestPageId || beforeGapWindow.evictedPages.includes(matchedGap.newestPageId)),
+    `gap sentinel ${gapId} must match authoritative evicted gap: ${JSON.stringify(beforeGapWindow)}`,
+  );
+
   const beforeGap = fixture.snapshot().calls;
   await gap.scrollIntoViewIfNeeded();
+  const visibleBeforeGap = await page.evaluate(() => {
+    const reader = document.querySelector(".messages");
+    const box = reader.getBoundingClientRect();
+    const visible = [...reader.querySelectorAll("[data-side-item-id]")].find((node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.bottom > box.top + 8 && rect.top < box.bottom - 8;
+    });
+    return visible
+      ? {
+          itemId: visible.dataset.sideItemId,
+          top: visible.getBoundingClientRect().top - box.top,
+          scrollTop: reader.scrollTop,
+        }
+      : null;
+  });
   await messages.focus();
   await page.keyboard.press("PageDown");
   await pending(beforeGap + 1);
@@ -206,11 +255,42 @@ try {
     return data && !JSON.parse(data).loadingOlder;
   });
   assert.equal(fixture.snapshot().calls, beforeGap + 1);
-  assert.ok((await pages.count()) <= 16);
-  assert.equal(await anchor.count(), 1);
+  const reloadedCursor = fixture.snapshot().cursors.at(-1);
+  assert.equal(
+    reloadedCursor,
+    "page:3",
+    `downward gap reload must request the adjacent evicted page cursor (page:3), got ${reloadedCursor}`,
+  );
+  const afterGapWindow = await readResidentWindow();
+  assert.ok(
+    afterGapWindow.pages.length + afterGapWindow.stalePages.length <= 16,
+    `resident pages + stalePages exceeded 16 after gap reload: ${JSON.stringify(afterGapWindow)}`,
+  );
+  assert.ok(
+    afterGapWindow.pages.includes(matchedGap.id) ||
+      (matchedGap.newestPageId && afterGapWindow.pages.includes(matchedGap.newestPageId)),
+    `reloaded gap page must re-enter authoritative resident pages: ${JSON.stringify(afterGapWindow)}`,
+  );
+  assert.ok(
+    afterGapWindow.residentTurnIds.includes("tail"),
+    "protected tail turn remains resident after gap reload",
+  );
+  if (visibleBeforeGap) {
+    const visibleAfterGap = await page.evaluate(() => {
+      const reader = document.querySelector(".messages");
+      return {
+        scrollTop: reader.scrollTop,
+        maxScrollTop: Math.max(0, reader.scrollHeight - reader.clientHeight),
+      };
+    });
+    assert.ok(
+      visibleAfterGap.scrollTop < visibleAfterGap.maxScrollTop - 10,
+      "gap reload preserves reading position instead of jumping back to bottom",
+    );
+  }
   await page.screenshot({ path: join(evidence, "paging-gap.png"), animations: "disabled" });
   report.checks.push(
-    "resident pages stay bounded and scrolling near a silent gap sentinel reloads one page without a manual button",
+    "resident pages stay bounded (<=16 with real eviction) and scrolling near a silent gap sentinel reloads one matching cursor without a manual button",
   );
 
   const turns = Array.from({ length: 30 }, (_, index) =>
@@ -223,16 +303,65 @@ try {
     history({ snapshotId: "complete-fixture", nextCursor: null, complete: true }, turns),
   );
   await page.getByText("ORDINARY_ANSWER_29", { exact: true }).waitFor();
+  const expectedOrderedTurnIds = Array.from({ length: 30 }, (_, index) => `ordinary-${index}`);
+  const completeWindow = await readResidentWindow();
+  assert.deepEqual(
+    completeWindow.residentTurnIds,
+    expectedOrderedTurnIds,
+    "all 30 complete turns remain resident in order",
+  );
+
   const beforeWheel = fixture.snapshot().calls;
   await messages.hover();
+  const seenTurnIds = new Set();
+  const seenUserIds = new Set();
+  const seenAnswerIds = new Set();
+  let peakMountedTurns = 0;
+
+  const sampleVisible = async () => {
+    const sample = await page.evaluate(() => {
+      const sections = [...document.querySelectorAll(".messages section[data-turn-id]")];
+      const users = [...document.querySelectorAll('[data-side-item-id^="ordinary-user-"]')].map(
+        (n) => n.dataset.sideItemId,
+      );
+      const answers = [...document.querySelectorAll('[data-side-item-id^="ordinary-answer-"]')].map(
+        (n) => n.dataset.sideItemId,
+      );
+      return {
+        turnIds: sections.map((s) => s.dataset.turnId),
+        users,
+        answers,
+        mountedCount: sections.length,
+      };
+    });
+    for (const id of sample.turnIds) seenTurnIds.add(id);
+    for (const id of sample.users) seenUserIds.add(id);
+    for (const id of sample.answers) seenAnswerIds.add(id);
+    if (sample.mountedCount > peakMountedTurns) peakMountedTurns = sample.mountedCount;
+  };
+
+  await sampleVisible();
   for (const delta of [-500, 500]) {
-    for (let index = 0; index < 20; index++) await page.mouse.wheel(0, delta);
-    assert.equal(await page.locator('[data-side-item-id^="ordinary-answer-"]').count(), 30);
-    assert.equal(await page.locator('[data-side-item-id^="ordinary-user-"]').count(), 30);
+    for (let index = 0; index < 20; index++) {
+      await page.mouse.wheel(0, delta);
+      await sampleVisible();
+    }
   }
+  const reachedOrdered = expectedOrderedTurnIds.filter((id) => seenTurnIds.has(id));
+  assert.deepEqual(
+    reachedOrdered,
+    expectedOrderedTurnIds,
+    "all 30 ordered turn IDs are reachable across the sweep",
+  );
+  assert.equal(seenUserIds.size, 30, "all 30 user messages are reachable across the sweep");
+  assert.equal(seenAnswerIds.size, 30, "all 30 agent answers are reachable across the sweep");
+  assert.ok(
+    peakMountedTurns <= 40,
+    `mounted DOM turn count must stay bounded (<=40), saw ${peakMountedTurns}`,
+  );
   assert.equal(fixture.snapshot().calls, beforeWheel);
   report.checks.push(
-    "complete thirty-turn history stays present without additional reads on wheel input",
+    "complete thirty-turn history keeps all 30 ordered IDs reachable across sweeps with 0 extra Host reads and bounded mounted DOM count",
   );
 
   await page.close();
