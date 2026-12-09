@@ -54,6 +54,7 @@ jobs:
       smoke: ${{ steps.scope.outputs.smoke }}
       browser_matrix: ${{ steps.scope.outputs.browser_matrix }}
       web_core_required_matrix: ${{ steps.scope.outputs.web_core_required_matrix }}
+      web_core_shards: ${{ steps.scope.outputs.web_core_shards }}
       web_core_matrix: ${{ steps.scope.outputs.web_core_matrix }}
       core_matrix: ${{ steps.scope.outputs.core_matrix }}
       smoke_parallel: ${{ steps.scheduling.outputs.parallel }}
@@ -172,7 +173,9 @@ jobs:
     needs: scope
     if: needs.scope.outputs.gui_portable_build == 'true'
     outputs:
-      portable_ready: ${{ steps.browser-inputs.outputs.artifact-id != '' }}
+      portable_ready: ${{ steps.browser-inputs.outputs.artifact-id != '' && steps.finalize-portable.outputs.manifest_sha256 != '' }}
+      portable_manifest_sha256: ${{ steps.finalize-portable.outputs.manifest_sha256 }}
+      cache_saved: ${{ steps.vite-cache-save.outcome == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -212,35 +215,26 @@ jobs:
         id: build
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-portable-build --output target/ci/checks/gui-linux-build
       - name: Save Vite+ task cache on main
-        if: ${{ github.ref == 'refs/heads/main' && steps.build.outputs.portable_ready == 'true' && steps.vite-cache.outputs.cache-hit != 'true' }}
+        id: vite-cache-save
+        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.build.outputs.portable_ready == 'true' && steps.vite-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: clients/gui/node_modules/.vite/task-cache
           key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
-      - name: Archive Linux browser inputs from this exact build
+      - name: Finalize portable inputs archive and manifest
+        id: finalize-portable
         if: ${{ always() && !cancelled() && steps.build.outputs.portable_ready == 'true' }}
         run: |
           mkdir -p target/ci/gui
-          git rev-parse HEAD > target/ci/gui/portable-source.sha
-          tar -czf target/ci/gui/gui-browser-inputs.tar.gz \
-            target/ci/gui/portable-source.sha \
-            clients/gui/renderer/dist \
-            clients/gui/dist/design-system \
-            clients/gui/packages/ui/dist \
-            clients/gui/packages/client/dist \
-            clients/gui/packages/workbench/dist \
-            clients/gui/packages/browser-automation/dist \
-            clients/gui/packages/browser-data/dist \
-            clients/gui/app/src/core/snapshots/build \
-            clients/gui/app/src/ipc/generated \
-            clients/gui/app/src/core/generated \
-            target/ci/checks/gui-linux-build/report.json
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --finalize-portable-inputs --archive-out target/ci/gui/gui-browser-inputs.tar.gz --manifest-out target/ci/gui/portable-inputs-manifest.json --ci-run-id "${{ github.run_id }}" --github-output "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: browser-inputs
-        if: ${{ always() && !cancelled() && steps.build.outputs.portable_ready == 'true' }}
+        if: ${{ always() && !cancelled() && steps.build.outputs.portable_ready == 'true' && steps.finalize-portable.outputs.manifest_sha256 != '' }}
         with:
           name: linux-gui-browser-inputs-${{ github.run_id }}
-          path: target/ci/gui/gui-browser-inputs.tar.gz
+          path: |
+            target/ci/gui/gui-browser-inputs.tar.gz
+            target/ci/gui/portable-inputs-manifest.json
           compression-level: 0
           if-no-files-found: error
           overwrite: true
@@ -288,11 +282,7 @@ jobs:
           name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and verify matching Linux GUI build
-        run: |
-          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
-          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
-          test -f clients/gui/renderer/dist/index.html
-          test -f clients/gui/dist/design-system/design-system.html
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Execute the required portable plan and collect independent failures
         id: portable
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-portable --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-portable
@@ -355,10 +345,7 @@ jobs:
           name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and verify matching Linux GUI build
-        run: |
-          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
-          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
-          test -f clients/gui/renderer/dist/index.html
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Run GUI unit tests from the shared plan
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-unit --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-unit
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -415,11 +402,7 @@ jobs:
           name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and verify matching browser build
-        run: |
-          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
-          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
-          test -f clients/gui/renderer/dist/index.html
-          test -f clients/gui/dist/design-system/design-system.html
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Run ${{ matrix.shard }} browser checks
         env:
           BROWSER_ITEMS: ${{ matrix.items }}
@@ -449,7 +432,9 @@ jobs:
     needs: [scope]
     if: ${{ needs.scope.outputs.gui_web_core_build == 'true' || (needs.scope.outputs.gui_portable == 'true' && needs.scope.outputs.web_core_matrix != '{"include":[]}') }}
     outputs:
-      core_ready: ${{ steps.core-artifact.outputs.artifact-id != '' }}
+      core_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
+      linux_core_manifest_sha256: ${{ steps.finalize-linux-core.outputs.manifest_sha256 }}
+      cache_saved: ${{ steps.core-cache-save.outcome == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -460,15 +445,26 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: host-debug-${{ runner.os }}
-          save-if: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ci-plan-${{ github.run_id }}
           path: target/ci
+      - name: Compute canonical Linux Core cache key
+        id: core-key
+        run: python3 scripts/core-cache.py key --target-os Linux --target-arch X64 --github-output "$GITHUB_OUTPUT"
+      - name: Restore prebuilt Linux Core cache (exact key only)
+        id: core-cache-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/ci/core-prebuilt
+          key: ${{ steps.core-key.outputs.cache_key }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
+        with:
+          shared-key: host-debug-${{ runner.os }}
+          save-if: false
       - name: Ensure cmake is available for Linux Core build
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
         run: |
           if ! command -v cmake >/dev/null 2>&1; then
             apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
@@ -483,40 +479,53 @@ jobs:
               sleep $((attempt * 5))
             done
           fi
-      - name: Build matching Linux Core and Runtime
+      - name: Restore or build matching Linux Core and Runtime
         id: build
         env:
           REQUIRED_BUILD: ${{ needs.scope.outputs.gui_web_core_build }}
         run: |
+          mkdir -p target/ci/gui
           rustup show
           if [ "$REQUIRED_BUILD" = "true" ]; then
             python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-web-core-build --output target/ci/checks/gui-linux-core-build
           else
-            make build
+            python3 scripts/core-cache.py restore-or-build --target-os Linux --target-arch X64 --cache-dir target/ci/core-prebuilt --manifest-out target/ci/gui/linux-core-manifest.json --pack-out target/ci/core-prebuilt-pack --plan-hash "${{ needs.scope.outputs.plan_hash }}" --ci-run-id "${{ github.run_id }}"
           fi
-      - name: Archive Linux Core build outputs for Web+Core journeys
+      - name: Finalize Linux Core build outputs and manifest
+        id: finalize-linux-core
         if: ${{ always() && !cancelled() && (needs.scope.outputs.gui_web_core_build != 'true' || steps.build.outputs.linux_gui_core_ready == 'true') }}
         run: |
-          mkdir -p target/ci/gui
-          git rev-parse HEAD > target/ci/gui/linux-source.sha
-          archive_paths=(
-            target/ci/gui/linux-source.sha
-            target/debug/verification-build.json
-            target/debug/areal
-            target/debug/areal-runtime
-            target/debug/areal-runtime-fs
-            target/debug/areal-runtime-reaper
-          )
+          report_args=()
           if [ -f target/ci/checks/gui-linux-core-build/report.json ]; then
-            archive_paths+=(target/ci/checks/gui-linux-core-build/report.json)
+            report_args+=(--report target/ci/checks/gui-linux-core-build/report.json)
           fi
-          tar -czf target/ci/gui/linux-gui-core-build.tar.gz "${archive_paths[@]}"
+          python3 scripts/core-cache.py finalize-artifact \
+            --target-os Linux \
+            --target-arch X64 \
+            --manifest-in target/ci/gui/linux-core-manifest.json \
+            --manifest-out target/ci/gui/linux-core-manifest.json \
+            --archive-out target/ci/gui/linux-gui-core-build.tar.gz \
+            --pack-dir target/ci/core-prebuilt-pack \
+            --sync-cache-dir target/ci/core-prebuilt \
+            --plan-hash "${{ needs.scope.outputs.plan_hash }}" \
+            --ci-run-id "${{ github.run_id }}" \
+            --github-output "$GITHUB_OUTPUT" \
+            "${report_args[@]}"
+      - name: Save prebuilt Linux Core cache on main
+        id: core-cache-save
+        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/ci/core-prebuilt
+          key: ${{ steps.core-key.outputs.cache_key }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: core-artifact
-        if: ${{ always() && !cancelled() && (needs.scope.outputs.gui_web_core_build != 'true' || steps.build.outputs.linux_gui_core_ready == 'true') }}
+        if: ${{ always() && !cancelled() && (needs.scope.outputs.gui_web_core_build != 'true' || steps.build.outputs.linux_gui_core_ready == 'true') && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
         with:
           name: linux-gui-core-build-${{ github.run_id }}
-          path: target/ci/gui/linux-gui-core-build.tar.gz
+          path: |
+            target/ci/gui/linux-gui-core-build.tar.gz
+            target/ci/gui/linux-core-manifest.json
           compression-level: 0
           if-no-files-found: error
           overwrite: true
@@ -530,17 +539,17 @@ jobs:
           retention-days: 7
 
   # 已在 main 分支通过 10/10 连续准入（run 46993138264 与 47046691776）的零 Electron 真实 Host/Core 旅程，
-  # 从 macOS smoke 分片迁入 Linux 必选门禁并行执行。
+  # 经 LPT 均衡装入 3 片在 Linux 必选门禁并行执行，每项分配独立 TMPDIR、服务目录与证据留存。
   gui-web-core:
-    name: Linux Web+Core (${{ matrix.scenario }})
+    name: Linux Web+Core (${{ matrix.shard }})
     needs: [scope, gui-linux-build, gui-linux-core-build]
     if: ${{ always() && !cancelled() && needs.scope.outputs.gui_web_core == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui-linux-core-build.outputs.core_ready == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 22
     strategy:
       fail-fast: false
-      max-parallel: 7
-      matrix: ${{ fromJSON(needs.scope.outputs.web_core_required_matrix) }}
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.scope.outputs.web_core_shards) }}
     steps:
       - name: Prepare isolated Web+Core temporary root
         run: |
@@ -591,27 +600,21 @@ jobs:
           path: target/ci/gui
       - name: Restore and verify matching Core and renderer builds
         run: |
-          tar -xzf target/ci/gui/linux-gui-core-build.tar.gz
-          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
-          test "$(cat target/ci/gui/linux-source.sha)" = "$(git rev-parse HEAD)"
-          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
-          test -x target/debug/areal
-          test -x target/debug/areal-runtime
-          test -x target/debug/areal-runtime-fs
-          test -x target/debug/areal-runtime-reaper
-          test -f clients/gui/renderer/dist/index.html
-      - name: Run ${{ matrix.scenario }} Web+Core checks
-        timeout-minutes: 12
+          python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/gui/linux-gui-core-build.tar.gz --manifest target/ci/gui/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-core-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+      - name: Run ${{ matrix.shard }} Web+Core (${{ matrix.scenarios }})
+        timeout-minutes: 18
         env:
-          WEB_CORE_ITEM: ${{ matrix.item }}
+          WEB_CORE_ITEMS: ${{ matrix.items }}
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-web-core --item "$WEB_CORE_ITEM" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output "target/ci/checks/gui-web-core-${{ matrix.scenario }}" 2>&1 | tee target/ci/gui/web-core.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-web-core --item "$WEB_CORE_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output "target/ci/checks/gui-web-core-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/web-core.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: linux-gui-web-core-required-${{ matrix.scenario }}-evidence
+          name: linux-gui-web-core-required-${{ matrix.shard }}-evidence
           path: |
             target/ci/gui/web-core.log
+            target/ci/checks/gui-web-core-${{ matrix.shard }}/evidence/
             .scratch/gui-evidence/
             ${{ runner.temp }}/gui-web-core/
           if-no-files-found: warn
@@ -620,8 +623,8 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-web-core-${{ matrix.scenario }}
-          path: target/ci/checks/gui-web-core-${{ matrix.scenario }}/
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-web-core-${{ matrix.shard }}
+          path: target/ci/checks/gui-web-core-${{ matrix.shard }}/
           if-no-files-found: warn
           retention-days: 7
 
@@ -676,6 +679,10 @@ jobs:
           "$chrome" --version
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           name: linux-gui-core-build-${{ github.run_id }}
           path: target/ci/gui
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -684,15 +691,8 @@ jobs:
           path: target/ci/gui
       - name: Restore and verify matching Core and renderer builds
         run: |
-          tar -xzf target/ci/gui/linux-gui-core-build.tar.gz
-          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
-          test "$(cat target/ci/gui/linux-source.sha)" = "$(git rev-parse HEAD)"
-          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
-          test -x target/debug/areal
-          test -x target/debug/areal-runtime
-          test -x target/debug/areal-runtime-fs
-          test -x target/debug/areal-runtime-reaper
-          test -f clients/gui/renderer/dist/index.html
+          python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/gui/linux-gui-core-build.tar.gz --manifest target/ci/gui/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-core-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Run headless Web+Core shadow journey (${{ matrix.script }})
         env:
           SHADOW_SCRIPT: ${{ matrix.script }}
@@ -789,15 +789,8 @@ jobs:
           path: target/ci/gui
       - name: Restore and verify matching Core and GUI builds
         run: |
-          tar -xzf target/ci/gui/linux-gui-core-build.tar.gz
-          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
-          test "$(cat target/ci/gui/linux-source.sha)" = "$(git rev-parse HEAD)"
-          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
-          test -x target/debug/areal
-          test -x target/debug/areal-runtime
-          test -x target/debug/areal-runtime-fs
-          test -x target/debug/areal-runtime-reaper
-          test -f clients/gui/renderer/dist/index.html
+          python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/gui/linux-gui-core-build.tar.gz --manifest target/ci/gui/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-core-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Verify cross-platform Core-dependent contracts on Linux
         env:
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
@@ -859,15 +852,8 @@ jobs:
           path: target/ci/gui
       - name: Restore and verify matching Core and GUI builds
         run: |
-          tar -xzf target/ci/gui/linux-gui-core-build.tar.gz
-          tar -xzf target/ci/gui/gui-browser-inputs.tar.gz
-          test "$(cat target/ci/gui/linux-source.sha)" = "$(git rev-parse HEAD)"
-          test "$(cat target/ci/gui/portable-source.sha)" = "$(git rev-parse HEAD)"
-          test -x target/debug/areal
-          test -x target/debug/areal-runtime
-          test -x target/debug/areal-runtime-fs
-          test -x target/debug/areal-runtime-reaper
-          test -f clients/gui/renderer/dist/index.html
+          python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/gui/linux-gui-core-build.tar.gz --manifest target/ci/gui/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-core-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         if: ${{ !cancelled() }}
         with:
@@ -904,9 +890,11 @@ jobs:
     if: needs.scope.outputs.gui_build == 'true'
     name: macOS GUI build and contracts
     outputs:
-      artifact_ready: ${{ steps.smoke-inputs.outputs.artifact-id != '' }}
+      artifact_ready: ${{ steps.core-inputs.outputs.artifact-id != '' && steps.finalize-core.outputs.manifest_sha256 != '' }}
+      macos_core_manifest_sha256: ${{ steps.finalize-core.outputs.manifest_sha256 }}
+      cache_saved: ${{ steps.core-cache-save.outcome == 'success' }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Prepare isolated build temporary root
         run: |
@@ -919,85 +907,77 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          version: '11.7.0'
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - name: Compute canonical macOS Core cache key
+        id: core-key
+        run: python3 scripts/core-cache.py key --target-os macOS --target-arch ARM64 --github-output "$GITHUB_OUTPUT"
+      - name: Restore prebuilt macOS Core cache (exact key only)
+        id: core-cache-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
-          node-version: '24.22.1'
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+          path: target/ci/core-prebuilt
+          key: ${{ steps.core-key.outputs.cache_key }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
         with:
           shared-key: host-debug-${{ runner.os }}
       - name: Identify private Bash cache
         id: runtime-shell
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
         run: |
           key="$(python3 scripts/prepare-runtime-shell.py --cache-key)"
           test -n "$key"
           echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Restore verified private Bash build
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: target/runtime-shell/${{ steps.runtime-shell.outputs.key }}
           key: runtime-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime-shell.outputs.key }}
-      - name: Locate GUI dependency cache
-        id: tools
+      - name: Ensure cmake is available for macOS Core build
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
         run: |
-          echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
-          echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: ${{ steps.tools.outputs.store }}
-          key: gui-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
-      - name: Prepare locked GUI dependencies
-        run: |
-          mkdir -p target/ci/gui "$TMPDIR"
           rustup show
-          if ! command -v cmake; then brew install cmake; fi
-          # 构建任务不启动 Electron，跳过 Electron 二进制安装以缩短关键路径；smoke 分片各自从缓存还原 Electron。
-          npm ci --ignore-scripts
-          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
-      - name: Restore Vite+ task cache
-        id: vite-cache
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: clients/gui/node_modules/.vite/task-cache
-          key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: |
-            gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ci-plan-${{ github.run_id }}
-          path: target/ci
-      - name: Build and validate independent GUI checks from the shared plan
+          if ! command -v cmake >/dev/null 2>&1; then brew install cmake; fi
+      - name: Restore or build macOS Core from the shared plan
         id: build
         run: |
-          mkdir -p target/ci/gui
+          mkdir -p target/ci/gui "$TMPDIR"
           python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-build --output target/ci/checks/gui-build 2>&1 | tee target/ci/gui/gui-build.log
-      - name: Save Vite+ task cache on main
-        if: ${{ github.ref == 'refs/heads/main' && steps.build.outputs.artifact_ready == 'true' && steps.vite-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: clients/gui/node_modules/.vite/task-cache
-          key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
-      - name: Archive smoke inputs from this exact build
+      - name: Finalize macOS Core build outputs and manifest
+        id: finalize-core
         if: ${{ always() && !cancelled() && steps.build.outputs.artifact_ready == 'true' }}
         run: |
-          git rev-parse HEAD > target/ci/gui/source.sha
-          tar -czf target/ci/gui/gui-smoke-inputs.tar.gz \
-            target/ci/gui/source.sha target/debug/verification-build.json target/debug/areal target/debug/areal-runtime \
-            target/debug/areal-runtime-fs target/debug/areal-runtime-reaper \
-            target/debug/shells clients/gui/renderer/dist clients/gui/packages/ui/dist \
-            clients/gui/packages/client/dist clients/gui/packages/workbench/dist \
-            target/ci/checks/gui-build/report.json \
-            clients/gui/packages/browser-automation/dist \
-            clients/gui/packages/browser-data/dist clients/gui/app/src/core/snapshots/build \
-            clients/gui/app/src/ipc/generated clients/gui/app/src/core/generated
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        id: smoke-inputs
-        if: ${{ always() && !cancelled() && steps.build.outputs.artifact_ready == 'true' }}
+          python3 scripts/core-cache.py finalize-artifact \
+            --target-os macOS \
+            --target-arch ARM64 \
+            --manifest-in target/ci/gui/macos-core-manifest.json \
+            --manifest-out target/ci/gui/macos-core-manifest.json \
+            --archive-out target/ci/gui/macos-core-build.tar.gz \
+            --report target/ci/checks/gui-build/report.json \
+            --pack-dir target/ci/core-prebuilt-pack \
+            --sync-cache-dir target/ci/core-prebuilt \
+            --plan-hash "${{ needs.scope.outputs.plan_hash }}" \
+            --ci-run-id "${{ github.run_id }}" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Save prebuilt macOS Core cache on main
+        id: core-cache-save
+        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.finalize-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
-          name: macos-gui-smoke-inputs-${{ github.run_id }}
-          path: target/ci/gui/gui-smoke-inputs.tar.gz
+          path: target/ci/core-prebuilt
+          key: ${{ steps.core-key.outputs.cache_key }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: core-inputs
+        if: ${{ always() && !cancelled() && steps.build.outputs.artifact_ready == 'true' && steps.finalize-core.outputs.manifest_sha256 != '' }}
+        with:
+          name: macos-core-build-${{ github.run_id }}
+          path: |
+            target/ci/gui/macos-core-build.tar.gz
+            target/ci/gui/macos-core-manifest.json
           compression-level: 0
           if-no-files-found: error
           overwrite: true
@@ -1008,9 +988,7 @@ jobs:
           name: macos-gui-build-evidence
           path: |
             target/ci/gui/*.log
-            target/ci/gui/fingerprint.json
-            target/ci/gui/bundle-report.json
-            clients/gui/renderer/dist/bundle-analysis.json
+            target/ci/gui/macos-core-manifest.json
             ${{ runner.temp }}/gui-build/
           overwrite: true
           retention-days: 7
@@ -1024,8 +1002,8 @@ jobs:
 
   core-contract-shards:
     name: macOS Core contracts (${{ matrix.lane }})
-    needs: [scope, gui]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_build == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
+    needs: [scope, gui-linux-build, gui]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
     runs-on: macos-15
     timeout-minutes: 15
     strategy:
@@ -1069,16 +1047,16 @@ jobs:
           path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: macos-gui-smoke-inputs-${{ github.run_id }}
+          name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui
-      - name: Restore and verify matching build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: macos-core-build-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching portable JS and macOS Core builds
         run: |
-          tar -xzf target/ci/gui/gui-smoke-inputs.tar.gz
-          test "$(cat target/ci/gui/source.sha)" = "$(git rev-parse HEAD)"
-          test -x target/debug/areal
-          test -x target/debug/areal-runtime
-          test -x target/debug/areal-runtime-fs
-          test -x target/debug/areal-runtime-reaper
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/core-cache.py verify-artifact --target-os macOS --target-arch ARM64 --archive target/ci/gui/macos-core-build.tar.gz --manifest target/ci/gui/macos-core-manifest.json --expected-manifest-sha256 "${{ needs.gui.outputs.macos_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Verify registered Core-dependent contracts
         env:
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
@@ -1089,12 +1067,12 @@ jobs:
         run: |
           args=()
           if [ -n "$CHECK_ITEM" ]; then args+=(--item "$CHECK_ITEM"); fi
-          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups "$CHECK_GROUP" "${args[@]}" --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/core-${{ matrix.lane }}" 2>&1 | tee target/ci/gui/core-contracts.log
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups "$CHECK_GROUP" "${args[@]}" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/core-${{ matrix.lane }}" 2>&1 | tee target/ci/gui/core-contracts.log
       - name: Verify independent native checks
         if: ${{ !cancelled() && matrix.native }}
         env:
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-native-checks --dependencies target/ci/checks/gui-build/report.json --output target/ci/checks/core-native-checks 2>&1 | tee target/ci/gui/native-checks.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-native-checks --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-build/report.json --output target/ci/checks/core-native-checks 2>&1 | tee target/ci/gui/native-checks.log
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -1132,8 +1110,8 @@ jobs:
 
   smoke:
     name: macOS GUI smoke (${{ matrix.shard }})
-    needs: [scope, gui]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.smoke == 'true' && needs.scope.outputs.gui_build == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
+    needs: [scope, gui-linux-build, gui]
+    if: ${{ always() && !cancelled() && needs.scope.outputs.smoke == 'true' && needs.scope.outputs.gui_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
     runs-on: macos-15
     timeout-minutes: 20
     strategy:
@@ -1181,22 +1159,22 @@ jobs:
           path: target/ci
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: macos-gui-smoke-inputs-${{ github.run_id }}
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: macos-core-build-${{ github.run_id }}
           path: target/ci/gui
       - name: Restore and verify smoke build
         run: |
-          tar -xzf target/ci/gui/gui-smoke-inputs.tar.gz
-          test "$(cat target/ci/gui/source.sha)" = "$(git rev-parse HEAD)"
-          test -x target/debug/areal
-          test -x target/debug/areal-runtime
-          test -x target/debug/areal-runtime-fs
-          test -x target/debug/areal-runtime-reaper
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/core-cache.py verify-artifact --target-os macOS --target-arch ARM64 --archive target/ci/gui/macos-core-build.tar.gz --manifest target/ci/gui/macos-core-manifest.json --expected-manifest-sha256 "${{ needs.gui.outputs.macos_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Run ${{ matrix.shard }} smoke (${{ matrix.scenarios }})
         timeout-minutes: 15
         env:
           SMOKE_ITEMS: ${{ matrix.items }}
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups smoke --item "$SMOKE_ITEMS" --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/smoke-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/smoke.log
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups smoke --item "$SMOKE_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/smoke-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/smoke.log
       - name: Collect isolated evidence
         if: always()
         run: |
@@ -1287,8 +1265,8 @@ jobs:
 
   macos-baseline:
     name: macOS repeated baseline (${{ matrix.scenario }})
-    needs: [scope, gui]
-    if: github.event_name == 'workflow_dispatch' && inputs.qualification == 'macos-baseline'
+    needs: [scope, gui-linux-build, gui]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification == 'macos-baseline' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
     runs-on: macos-15
     timeout-minutes: 60
     strategy:
@@ -1314,17 +1292,24 @@ jobs:
           # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
           make gui-install
-          pnpm --dir clients/gui build:desktop
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: macos-gui-smoke-inputs-${{ github.run_id }}
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui
-      - name: Restore and freeze matching Core inputs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: macos-core-build-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and freeze matching portable JS and Core inputs
         run: |
-          tar -xzf target/ci/gui/gui-smoke-inputs.tar.gz
-          test "$(cat target/ci/gui/source.sha)" = "$(git rev-parse HEAD)"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/core-cache.py verify-artifact --target-os macOS --target-arch ARM64 --archive target/ci/gui/macos-core-build.tar.gz --manifest target/ci/gui/macos-core-manifest.json --expected-manifest-sha256 "${{ needs.gui.outputs.macos_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
           mkdir -p .local/dev-bin/gui-qualification
-          cp -R target/debug/areal target/debug/areal-runtime target/debug/areal-runtime-fs target/debug/shells .local/dev-bin/gui-qualification/
+          cp -R target/debug/areal target/debug/areal-runtime target/debug/areal-runtime-fs target/debug/areal-runtime-reaper target/debug/shells .local/dev-bin/gui-qualification/
       - name: Record five first attempts
         env:
           AREAL_CORE_BIN: ${{ github.workspace }}/.local/dev-bin/gui-qualification/areal
@@ -1347,6 +1332,9 @@ jobs:
     name: GUI gate
     needs: [scope, gui-health, gui-linux-build, gui-portable, gui-unit, gui-browser, gui-linux-core-build, gui-web-core, linux-core-contracts, relay-contracts, gui, core-contracts, smoke]
     if: always()
+    permissions:
+      contents: read
+      actions: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1365,3 +1353,8 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/ci-gate.py --workflow gui --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}"
+      - name: Prune stale main-branch Actions caches after saves
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui-linux-core-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000

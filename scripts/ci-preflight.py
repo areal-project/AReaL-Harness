@@ -6,10 +6,14 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import shutil
+import stat
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import uuid
 
@@ -22,6 +26,22 @@ spec = importlib.util.spec_from_file_location(
 )
 verification_evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verification_evidence)
+
+
+PORTABLE_INPUT_ROOTS = (
+    "clients/gui/renderer/dist",
+    "clients/gui/dist/design-system",
+    "clients/gui/packages/ui/dist",
+    "clients/gui/packages/client/dist",
+    "clients/gui/packages/workbench/dist",
+    "clients/gui/packages/browser-automation/dist",
+    "clients/gui/packages/browser-data/dist",
+    "clients/gui/app/src/core/snapshots/build",
+    "clients/gui/app/src/ipc/generated",
+    "clients/gui/app/src/core/generated",
+    "target/ci/checks/gui-linux-build/report.json",
+)
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def write_report(path, value):
@@ -146,6 +166,394 @@ def make_clean_checkout_probe(root, plan):
     return lambda: expected_input_hash if clean_checkout(root, expected_revision) else "__dirty__"
 
 
+def _validate_archive_member_name(name):
+    if not name or "\\" in name or name.startswith("/"):
+        raise ValueError(f"unsafe portable archive member path: {name!r}")
+    pure = PurePosixPath(name)
+    if pure.is_absolute() or ".." in pure.parts or "." in pure.parts:
+        raise ValueError(f"unsafe portable archive member traversal: {name!r}")
+    normalized = pure.as_posix()
+    if normalized != name.rstrip("/"):
+        raise ValueError(f"non-canonical portable archive member path: {name!r}")
+    return normalized
+
+
+def _format_mode(mode_bits):
+    return f"{mode_bits:04o}"
+
+
+def _collect_portable_members(root, roots):
+    root = Path(root).resolve()
+    members = {}
+    for entry in roots:
+        _validate_archive_member_name(entry)
+        target = root / entry
+        if target.is_symlink():
+            raise ValueError(f"refusing symlink portable input: {entry}")
+        if target.is_file():
+            resolved = target.resolve()
+            if not resolved.is_relative_to(root):
+                raise ValueError(f"portable input escapes repository root: {entry}")
+            is_exec = os.access(target, os.X_OK)
+            members[entry] = {
+                "sha256": digest(target),
+                "mode": "0755" if is_exec else "0644",
+            }
+        elif target.is_dir():
+            found = 0
+            for path in sorted(target.rglob("*")):
+                if path.is_symlink():
+                    raise ValueError(
+                        f"refusing symlink inside portable input: {path.relative_to(root).as_posix()}"
+                    )
+                if not path.is_file():
+                    continue
+                resolved = path.resolve()
+                if not resolved.is_relative_to(root):
+                    raise ValueError(f"portable input escapes repository root: {path}")
+                rel = path.relative_to(root).as_posix()
+                _validate_archive_member_name(rel)
+                is_exec = os.access(path, os.X_OK)
+                members[rel] = {
+                    "sha256": digest(path),
+                    "mode": "0755" if is_exec else "0644",
+                }
+                found += 1
+            if found == 0:
+                raise ValueError(f"portable build output directory is empty or missing: {entry}")
+        else:
+            raise ValueError(f"missing portable build input: {entry}")
+    return dict(sorted(members.items()))
+
+
+def finalize_portable_inputs(
+    root,
+    *,
+    archive_out,
+    manifest_out,
+    plan_hash,
+    source_revision,
+    ci_run_id=None,
+    roots=PORTABLE_INPUT_ROOTS,
+):
+    """在所有 portable 写入项与包体检查通过后封包归档，并从实际成员生成权威清单。"""
+    root = Path(root).resolve()
+    archive_out = Path(archive_out).resolve()
+    manifest_out = Path(manifest_out).resolve()
+
+    if "target/ci/checks/gui-linux-build/report.json" in roots:
+        report_file = root / "target/ci/checks/gui-linux-build/report.json"
+        if report_file.is_symlink() or not report_file.is_file():
+            raise ValueError("missing gui-linux-build verification report before finalization")
+        build_report = json.loads(report_file.read_text(encoding="utf-8"))
+        identity = build_report.get("identity", {})
+        if (
+            identity.get("planHash") != plan_hash
+            or identity.get("sourceRevision") != source_revision
+        ):
+            raise ValueError("gui-linux-build report identity differs from finalization inputs")
+        passed_results = {
+            row["id"]: row
+            for row in build_report.get("results", [])
+            if row.get("status") == "passed"
+        }
+        required_writers = (
+            "portable:desktop",
+            "portable:ui",
+            "portable:renderer",
+            "portable:bundle",
+            "portable:design-build",
+        )
+        missing_writers = [name for name in required_writers if name not in passed_results]
+        if missing_writers:
+            raise ValueError(
+                f"cannot finalize portable inputs before all writers succeed: {missing_writers}"
+            )
+        for name in required_writers:
+            for rel, recorded_sha in passed_results[name].get("artifacts", {}).items():
+                artifact_path = root / rel
+                if (
+                    artifact_path.is_symlink()
+                    or not artifact_path.is_file()
+                    or digest(artifact_path) != recorded_sha
+                ):
+                    raise ValueError(
+                        f"portable writer output changed before finalization: {name} -> {rel}"
+                    )
+
+    members = _collect_portable_members(root, roots)
+    archive_out.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".portable-inputs.", suffix=".tar.gz", dir=archive_out.parent
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with tarfile.open(tmp_path, "w:gz", compresslevel=6) as archive:
+            for rel, meta in members.items():
+                src = root / rel
+                data = src.read_bytes()
+                if hashlib.sha256(data).hexdigest() != meta["sha256"]:
+                    raise ValueError(f"portable member changed during archive packing: {rel}")
+                info = tarfile.TarInfo(name=rel)
+                info.size = len(data)
+                info.mode = int(meta["mode"], 8)
+                info.mtime = 0
+                info.uid = 0
+                info.gid = 0
+                info.uname = ""
+                info.gname = ""
+                with src.open("rb") as handle:
+                    archive.addfile(info, handle)
+        os.replace(tmp_path, archive_out)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    archive_sha = digest(archive_out)
+    manifest = {
+        "schemaVersion": 1,
+        "kind": "portable-inputs-manifest",
+        "planHash": plan_hash,
+        "sourceRevision": source_revision,
+        "ciRunId": ci_run_id,
+        "archiveName": archive_out.name,
+        "archiveSha256": archive_sha,
+        "members": members,
+    }
+    write_report(manifest_out, manifest)
+    manifest_sha = digest(manifest_out)
+    return {
+        "passed": True,
+        "manifestSha256": manifest_sha,
+        "archiveSha256": archive_sha,
+        "memberCount": len(members),
+        "manifest": manifest,
+    }
+
+
+def verify_portable_inputs(
+    root,
+    *,
+    archive_path,
+    manifest_path,
+    expected_manifest_sha256,
+    expected_plan_hash,
+    expected_source_revision,
+    expected_ci_run_id=None,
+    extract=True,
+):
+    """消费者在解包前校验 portable-inputs-manifest.json 与归档摘要，解包后逐成员核验摘要与权限。"""
+    root = Path(root).resolve()
+    archive_path = Path(archive_path).resolve()
+    manifest_path = Path(manifest_path).resolve()
+
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError(f"missing portable inputs manifest: {manifest_path}")
+    actual_manifest_sha = digest(manifest_path)
+    if actual_manifest_sha != expected_manifest_sha256:
+        raise ValueError(
+            f"portable manifest SHA-256 mismatch: expected {expected_manifest_sha256}, got {actual_manifest_sha}"
+        )
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("portable inputs manifest must be a JSON object")
+    if manifest.get("schemaVersion") != 1 or manifest.get("kind") != "portable-inputs-manifest":
+        raise ValueError("unsupported portable inputs manifest schema or kind")
+    if manifest.get("planHash") != expected_plan_hash:
+        raise ValueError(
+            f"portable manifest planHash mismatch: expected {expected_plan_hash}, got {manifest.get('planHash')!r}"
+        )
+    if manifest.get("sourceRevision") != expected_source_revision:
+        raise ValueError(
+            f"portable manifest sourceRevision mismatch: expected {expected_source_revision}, got {manifest.get('sourceRevision')!r}"
+        )
+    if expected_ci_run_id is not None and manifest.get("ciRunId") != expected_ci_run_id:
+        raise ValueError(
+            f"portable manifest ciRunId mismatch: expected {expected_ci_run_id}, got {manifest.get('ciRunId')!r}"
+        )
+
+    members = manifest.get("members")
+    if not isinstance(members, dict) or not members:
+        raise ValueError("portable inputs manifest missing members map")
+    for rel, meta in members.items():
+        _validate_archive_member_name(rel)
+        if not isinstance(meta, dict):
+            raise ValueError(f"invalid portable member metadata for {rel}")
+        sha = meta.get("sha256")
+        mode = meta.get("mode")
+        if not isinstance(sha, str) or not _HEX64_RE.fullmatch(sha):
+            raise ValueError(f"invalid portable member sha256 for {rel}")
+        if mode not in ("0644", "0755"):
+            raise ValueError(f"invalid portable member mode for {rel}: {mode!r}")
+
+    required_sentinels = (
+        "clients/gui/renderer/dist/index.html",
+        "clients/gui/dist/design-system/design-system.html",
+    )
+    for sentinel in required_sentinels:
+        if sentinel not in members:
+            raise ValueError(f"portable manifest missing required output: {sentinel}")
+    for required_prefix in (
+        "clients/gui/app/src/core/snapshots/build/",
+        "clients/gui/app/src/ipc/generated/",
+        "clients/gui/app/src/core/generated/",
+    ):
+        if not any(rel.startswith(required_prefix) for rel in members):
+            raise ValueError(f"portable manifest missing generated outputs under {required_prefix}")
+
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise ValueError(f"missing portable inputs archive: {archive_path}")
+    if manifest.get("archiveName") != archive_path.name:
+        raise ValueError(
+            f"portable archive filename mismatch: expected {manifest.get('archiveName')!r}, got {archive_path.name!r}"
+        )
+    actual_archive_sha = digest(archive_path)
+    if actual_archive_sha != manifest.get("archiveSha256"):
+        raise ValueError(
+            f"portable archive SHA-256 mismatch: expected {manifest.get('archiveSha256')}, got {actual_archive_sha}"
+        )
+
+    expected_set = set(members)
+    if extract:
+        stage_parent = root / "target/ci"
+        stage_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix=".portable-inputs-stage-", dir=stage_parent
+        ) as stage_str:
+            stage_dir = Path(stage_str)
+            stage_resolved = stage_dir.resolve()
+            seen_files = set()
+            with tarfile.open(archive_path, "r:gz") as archive:
+                tar_members = archive.getmembers()
+                for member in tar_members:
+                    if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                        raise ValueError(f"unsafe portable tar member type: {member.name!r}")
+                    if not (member.isfile() or member.isdir()):
+                        raise ValueError(f"unsupported portable tar member type: {member.name!r}")
+                    rel = _validate_archive_member_name(member.name)
+                    if member.isdir():
+                        continue
+                    if rel not in expected_set:
+                        raise ValueError(f"unexpected file in portable archive: {rel!r}")
+                    if rel in seen_files:
+                        raise ValueError(f"duplicate file in portable archive: {rel!r}")
+                    seen_files.add(rel)
+                missing = sorted(expected_set - seen_files)
+                if missing:
+                    raise ValueError(f"portable archive missing manifest members: {missing[:5]}")
+                for member in tar_members:
+                    if not member.isfile():
+                        continue
+                    rel = _validate_archive_member_name(member.name)
+                    dest = (stage_dir / rel).resolve()
+                    if not dest.is_relative_to(stage_resolved):
+                        raise ValueError(f"portable tar extraction escaped staging dir: {rel!r}")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    extracted = archive.extractfile(member)
+                    if extracted is None:
+                        raise ValueError(f"unable to read portable tar member: {rel!r}")
+                    with extracted, dest.open("wb") as out_stream:
+                        shutil.copyfileobj(extracted, out_stream)
+                    dest.chmod(member.mode & 0o777)
+
+            for rel, meta in sorted(members.items()):
+                staged_file = stage_dir / rel
+                if digest(staged_file) != meta["sha256"]:
+                    raise ValueError(f"staged portable member SHA-256 mismatch: {rel}")
+                actual_mode = _format_mode(stat.S_IMODE(staged_file.stat().st_mode))
+                if actual_mode != meta["mode"]:
+                    raise ValueError(
+                        f"staged portable member mode mismatch for {rel}: expected {meta['mode']}, got {actual_mode}"
+                    )
+
+            for rel, meta in sorted(members.items()):
+                dest = (root / rel).resolve()
+                if not dest.is_relative_to(root):
+                    raise ValueError(f"portable member escapes repository root: {rel}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(stage_dir / rel, dest)
+                dest.chmod(int(meta["mode"], 8))
+
+    for rel, meta in sorted(members.items()):
+        dest = root / rel
+        if dest.is_symlink() or not dest.is_file():
+            raise ValueError(f"missing extracted portable member: {rel}")
+        if digest(dest) != meta["sha256"]:
+            raise ValueError(f"extracted portable member SHA-256 mismatch: {rel}")
+        actual_mode = _format_mode(stat.S_IMODE(dest.stat().st_mode))
+        if actual_mode != meta["mode"]:
+            raise ValueError(
+                f"extracted portable member mode mismatch for {rel}: expected {meta['mode']}, got {actual_mode}"
+            )
+        if meta["mode"] == "0755" and not os.access(dest, os.X_OK):
+            raise ValueError(f"extracted portable executable lacks execute bit: {rel}")
+
+    return {
+        "passed": True,
+        "manifestSha256": actual_manifest_sha,
+        "archiveSha256": actual_archive_sha,
+        "memberCount": len(members),
+    }
+
+
+def _manifest_out_from_command(command, root):
+    for idx, token in enumerate(command):
+        if token == "--manifest-out" and idx + 1 < len(command):
+            path = Path(command[idx + 1])
+            return path if path.is_absolute() else (Path(root) / path)
+        if token.startswith("--manifest-out="):
+            path = Path(token.split("=", 1)[1])
+            return path if path.is_absolute() else (Path(root) / path)
+    return None
+
+
+def _snapshot_directory_files(directory):
+    if not directory.is_dir():
+        return {}
+    snapshot = {}
+    for path in sorted(directory.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        stat_result = path.stat()
+        snapshot[path.relative_to(directory).as_posix()] = (
+            stat_result.st_mtime_ns,
+            stat_result.st_size,
+        )
+    return snapshot
+
+
+def _preserve_web_core_evidence(root, item_tmp, evidence_dir, before_scratch):
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    preserved = []
+    scratch_root = root / ".scratch/gui-evidence"
+    if scratch_root.is_dir():
+        after_scratch = _snapshot_directory_files(scratch_root)
+        for rel, meta in sorted(after_scratch.items()):
+            if before_scratch.get(rel) != meta:
+                src = scratch_root / rel
+                dst = evidence_dir / "gui-evidence" / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                preserved.append(str(dst.relative_to(evidence_dir)))
+    lingering_sockets = []
+    if item_tmp.is_dir():
+        for path in sorted(item_tmp.rglob("*")):
+            try:
+                mode = path.lstat().st_mode
+            except OSError:
+                continue
+            if stat.S_ISSOCK(mode):
+                lingering_sockets.append(path.relative_to(item_tmp).as_posix())
+    return {
+        "tmpDir": str(item_tmp),
+        "evidenceDir": str(evidence_dir),
+        "preservedEvidence": preserved,
+        "lingeringSockets": lingering_sockets,
+    }
+
+
 def environment(item, root):
     env = dict(os.environ)
     relay = env.get("AREAL_RELAY_NODE_BIN") or env.get("AREAL_RELAY_NODE")
@@ -160,6 +568,10 @@ def environment(item, root):
     env["AREAL_DESIGN_BASE"] = comparison_base or ""
     env["AREAL_VERIFICATION_SOURCE_REVISION"] = item.get("sourceRevision", "")
     env["AREAL_VERIFICATION_INPUT_HASH"] = item.get("inputHash", "")
+    if item.get("planHash"):
+        env["AREAL_VERIFICATION_PLAN_HASH"] = item["planHash"]
+    if item.get("ciRunId"):
+        env["AREAL_VERIFICATION_CI_RUN_ID"] = str(item["ciRunId"])
     if item["group"] == "verify":
         env.setdefault("CARGO_TEST_ARGS", "--exclude areal-runtime-exec-native")
     if item["group"] in (
@@ -289,24 +701,48 @@ def capabilities(root, env):
 
 def artifacts(item, root):
     files = []
-    # Cargo 测试会重写可变构建目录；只有发布给其他 job 的 GUI bundle 在此冻结。
+    # Cargo 测试会重写可变构建目录；只有发布给其他 job 的 Core/GUI 产物在此冻结，
+    # 且每项仅签署自身已完成写入的文件，绝不提前签署后续写入项。
     if item["id"] in ("gui-core-build", "gui-linux-core-build"):
         files = [
             root / "target/debug" / name
             for name in ("areal", "areal-runtime", "areal-runtime-fs", "areal-runtime-reaper")
         ]
+        verification_receipt = root / "target/debug/verification-build.json"
+        if verification_receipt.is_file():
+            files.append(verification_receipt)
+        if item["id"] == "gui-core-build" and (root / "target/debug/shells").is_dir():
+            for rel in (
+                "shells/bash",
+                "shells/sh",
+                "shells/build.json",
+                "shells/COPYING",
+                "shells/corresponding-source.tar.gz",
+            ):
+                shell_file = root / "target/debug" / rel
+                if not shell_file.is_file():
+                    raise ValueError("macOS core build output is missing: " + rel)
+                files.append(shell_file)
     if item["id"].endswith(":desktop"):
-        # 将同一构建的桌面模块连同摘要交付给消费者，禁止重新编译混入新输出。
+        # 将同一构建的桌面模块与 IPC/Core 生成产物连同摘要交付给消费者，禁止重新编译混入新输出。
         for relative in (
             "packages/browser-automation/dist",
             "packages/browser-data/dist",
             "app/src/core/snapshots/build",
+            "app/src/ipc/generated",
+            "app/src/core/generated",
         ):
             directory = root / "clients/gui" / relative
             built = [path for path in sorted(directory.rglob("*")) if path.is_file()]
             if not built:
                 raise ValueError("desktop build output is missing: " + relative)
             files.extend(built)
+    if item["id"].endswith(":ui"):
+        directory = root / "clients/gui/packages/ui/dist"
+        built = [path for path in sorted(directory.rglob("*")) if path.is_file()]
+        if not built:
+            raise ValueError("ui build output is missing: packages/ui/dist")
+        files.extend(built)
     if item["id"].endswith(":renderer"):
         directory = root / "clients/gui/renderer/dist"
         files = [
@@ -315,6 +751,9 @@ def artifacts(item, root):
             *sorted((directory / "assets").glob("*.js")),
             *sorted((directory / "assets").glob("*.css")),
         ]
+        renderer_receipt = directory / "verification-build.json"
+        if renderer_receipt.is_file():
+            files.append(renderer_receipt)
     if item["id"].endswith(":design-build") or item["id"] == "gui-design-build":
         directory = root / "clients/gui/dist/design-system"
         files = [
@@ -381,6 +820,7 @@ def run_plan(
     comparison_base = (
         plan["comparisonBase"] if "comparisonBase" in plan else plan["source"].get("baseRevision")
     )
+    web_core_seq = 0
     for item in selected:
         if platform not in item["platforms"]:
             continue
@@ -392,6 +832,7 @@ def run_plan(
             "command": item["command"],
             "startedAt": datetime.now(timezone.utc).isoformat(),
         }
+        web_core_isolation = None
         try:
             if input_probe() != identity["inputHash"]:
                 result.update(status="invalidated", reason="source/index/worktree inputs changed")
@@ -415,7 +856,14 @@ def run_plan(
                     result.update(blockedBy=missing, staleArtifacts=stale)
                 else:
                     env = environment(
-                        {**item, **plan["source"], "comparisonBase": comparison_base}, root
+                        {
+                            **item,
+                            **plan["source"],
+                            "comparisonBase": comparison_base,
+                            "planHash": plan["planHash"],
+                            "ciRunId": identity["ciRunId"],
+                        },
+                        root,
                     )
                     absent = (
                         sorted(set(item["requires"]) - capability_probe(root, env))
@@ -433,6 +881,29 @@ def run_plan(
                         command = [
                             argument.replace("{root}", str(root)) for argument in item["command"]
                         ]
+                        if item["group"] == "gui-web-core":
+                            # 多项合并分片内按项分配短 TMPDIR 与独立 Host/Service 目录，
+                            # 既防 Unix socket 路径超长，又确保前项失败时仍保留独立证据并隔离后项。
+                            web_core_seq += 1
+                            base_tmp = (
+                                Path(env["TMPDIR"]) if env.get("TMPDIR") else (output / "tmp")
+                            )
+                            item_tmp = base_tmp / f"w{web_core_seq}"
+                            homes = item_tmp / "h"
+                            for sub in ("c", "s", "r", "g"):
+                                (homes / sub).mkdir(parents=True, exist_ok=True)
+                            env["TMPDIR"] = str(item_tmp)
+                            env["AREAL_CORE_HOME"] = str(homes / "c")
+                            env["AREAL_HARNESS_SERVICE_HOME"] = str(homes / "s")
+                            env["AREAL_HARNESS_HOME"] = str(homes / "r")
+                            env["AREAL_GUI_USER_DATA"] = str(homes / "g")
+                            evidence_dir = output / "evidence" / item["id"].replace(":", "_")
+                            before_scratch = _snapshot_directory_files(
+                                root / ".scratch/gui-evidence"
+                            )
+                            web_core_isolation = (item_tmp, evidence_dir, before_scratch)
+                            result["isolatedTmpDir"] = str(item_tmp)
+                            result["evidenceDir"] = str(evidence_dir)
                         if item["id"] == "container-unified":
                             (root / "target/ci/unified").mkdir(parents=True, exist_ok=True)
                         child = output / "children" / (item["id"].replace(":", "_") + ".json")
@@ -539,11 +1010,28 @@ def run_plan(
                                     result.update(status="failed", reason="runner reported failure")
                             result["tests"] = tests
                         if result["status"] == "passed":
+                            if item["id"] in ("gui-core-build", "gui-linux-core-build"):
+                                core_manifest_path = _manifest_out_from_command(command, root)
+                                if core_manifest_path is not None and core_manifest_path.is_file():
+                                    core_manifest = json.loads(
+                                        core_manifest_path.read_text(encoding="utf-8")
+                                    )
+                                    result["coreSource"] = core_manifest.get("coreSource")
+                                    result["cachedFromRevision"] = core_manifest.get(
+                                        "cachedFromRevision"
+                                    )
+                                    result["targetCacheKey"] = core_manifest.get("targetCacheKey")
                             result["artifacts"] = artifacts(item, root)
             if input_probe() != identity["inputHash"]:
                 result.update(status="invalidated", reason="source/index/worktree inputs changed")
         except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
             result.update(status="failed", reason=str(error))
+        finally:
+            if web_core_isolation is not None:
+                item_tmp, evidence_dir, before_scratch = web_core_isolation
+                result["cleanup"] = _preserve_web_core_evidence(
+                    root, item_tmp, evidence_dir, before_scratch
+                )
         result["elapsedMs"] = round((time.monotonic() - began) * 1000)
         result["completedAt"] = datetime.now(timezone.utc).isoformat()
         if result["status"] != "passed" and "firstFailureAt" not in report:
@@ -601,6 +1089,25 @@ def main():
     parser.add_argument(
         "--report", type=Path, help="Read progress from an existing report and its adjacent plan"
     )
+    parser.add_argument(
+        "--finalize-portable-inputs",
+        action="store_true",
+        help="Pack gui-browser-inputs.tar.gz and emit portable-inputs-manifest.json after all writers pass",
+    )
+    parser.add_argument(
+        "--verify-portable-inputs",
+        action="store_true",
+        help="Verify portable-inputs-manifest.json and archive SHA-256 before extracting and verifying members",
+    )
+    parser.add_argument("--archive-out", type=Path)
+    parser.add_argument("--manifest-out", type=Path)
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--expected-manifest-sha256")
+    parser.add_argument("--ci-run-id")
+    parser.add_argument("--expected-ci-run-id")
+    parser.add_argument("--no-extract", action="store_true")
+    parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
     if args.report:
         report = json.loads(args.report.read_text())
@@ -613,6 +1120,49 @@ def main():
         return 0
     if bool(args.plan_file) != bool(args.expected_plan_hash):
         parser.error("--plan-file and --expected-plan-hash must be provided together")
+    if args.finalize_portable_inputs:
+        if not args.plan_file or not args.archive_out or not args.manifest_out:
+            parser.error(
+                "--finalize-portable-inputs requires --plan-file, --expected-plan-hash, --archive-out, and --manifest-out"
+            )
+        plan = load_authenticated_plan(args.plan_file, args.expected_plan_hash, ROOT)
+        result = finalize_portable_inputs(
+            ROOT,
+            archive_out=args.archive_out,
+            manifest_out=args.manifest_out,
+            plan_hash=plan["planHash"],
+            source_revision=plan["source"]["sourceRevision"],
+            ci_run_id=args.ci_run_id or os.environ.get("GITHUB_RUN_ID"),
+        )
+        if args.github_output is not None:
+            with args.github_output.open("a", encoding="utf-8") as handle:
+                handle.write(f"manifest_sha256={result['manifestSha256']}\n")
+                handle.write(f"archive_sha256={result['archiveSha256']}\n")
+        print(json.dumps({k: v for k, v in result.items() if k != "manifest"}, indent=2))
+        return 0
+    if args.verify_portable_inputs:
+        if (
+            not args.plan_file
+            or not args.archive
+            or not args.manifest
+            or not args.expected_manifest_sha256
+        ):
+            parser.error(
+                "--verify-portable-inputs requires --plan-file, --expected-plan-hash, --archive, --manifest, and --expected-manifest-sha256"
+            )
+        plan = load_authenticated_plan(args.plan_file, args.expected_plan_hash, ROOT)
+        result = verify_portable_inputs(
+            ROOT,
+            archive_path=args.archive,
+            manifest_path=args.manifest,
+            expected_manifest_sha256=args.expected_manifest_sha256,
+            expected_plan_hash=plan["planHash"],
+            expected_source_revision=plan["source"]["sourceRevision"],
+            expected_ci_run_id=args.expected_ci_run_id,
+            extract=not args.no_extract,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
     if args.plan_file:
         plan = load_authenticated_plan(args.plan_file, args.expected_plan_hash, ROOT)
         input_probe = make_clean_checkout_probe(ROOT, plan)
@@ -684,13 +1234,19 @@ def main():
     )
     report["startedAt"] = began_at
     fresh = input_probe() == plan["source"]["inputHash"]
-    ready = fresh and all(
-        any(result["id"] == name and result["status"] == "passed" for result in report["results"])
-        for name in ("macos:renderer", "gui-core-build")
+    ready = fresh and any(
+        result["id"] == "gui-core-build" and result["status"] == "passed"
+        for result in report["results"]
     )
     portable_ready = fresh and all(
         any(result["id"] == name and result["status"] == "passed" for result in report["results"])
-        for name in ("portable:renderer", "portable:design-build")
+        for name in (
+            "portable:desktop",
+            "portable:ui",
+            "portable:renderer",
+            "portable:bundle",
+            "portable:design-build",
+        )
     )
     linux_build_ready = fresh and any(
         result["id"] == "verify-core-build" and result["status"] == "passed"

@@ -257,16 +257,25 @@ class CiContracts(unittest.TestCase):
         quick = {item["id"] for item in plan["items"] if item["phase"] == "commit"}
         full = {item["id"] for item in plan["items"]}
         expensive = {
-            "macos:desktop",
-            "macos:ui",
-            "macos:renderer",
-            "macos:bundle",
+            "gui-core-build",
             "smoke:test:composer-files",
         }
         self.assertTrue(expensive <= full)
         self.assertFalse(expensive & quick)
-        # Relay 契约复用 Linux GUI build 的 portable:* 产物，不再额外构建第三份 GUI。
-        self.assertFalse({"relay:desktop", "relay:ui", "relay:renderer", "relay:bundle"} & full)
+        # macOS 与 Relay 均复用 Linux GUI build 的 portable:* 产物，不再保留重复的 macos:* / relay:* JS 构建项。
+        self.assertFalse(
+            {
+                "macos:desktop",
+                "macos:ui",
+                "macos:renderer",
+                "macos:bundle",
+                "relay:desktop",
+                "relay:ui",
+                "relay:renderer",
+                "relay:bundle",
+            }
+            & full
+        )
         self.assertTrue({"portable:renderer", "portable:bundle"} <= quick)
         for item in plan["items"]:
             if item["id"] in quick:
@@ -638,9 +647,10 @@ class CiContracts(unittest.TestCase):
         core = workflow.split("  core-contract-shards:\n", 1)[1].split("  core-contracts:\n", 1)[0]
         smoke = workflow.split("  smoke:\n", 1)[1].split("  linux-feasibility:\n", 1)[0]
         gate_job = workflow.split("  gate:\n", 1)[1]
-        self.assertIn("needs: [scope, gui]", core)
+        self.assertIn("needs: [scope, gui-linux-build, gui]", core)
         self.assertIn("max-parallel: 1", core)
-        self.assertIn("needs: [scope, gui]", smoke)
+        self.assertIn("needs: [scope, gui-linux-build, gui]", smoke)
+        self.assertIn("--dependencies target/ci/checks/gui-linux-build/report.json", smoke)
         self.assertIn("--dependencies target/ci/checks/gui-build/report.json", smoke)
         self.assertIn("core-contracts, smoke", gate_job.splitlines()[1])
 
@@ -859,7 +869,9 @@ class CiContracts(unittest.TestCase):
         for item in darwin_shards:
             self.assertEqual(item["platforms"], ["darwin"])
             self.assertIn("native-runtime", item["requires"])
-            self.assertIn("macos:desktop", item["dependsOn"])
+            self.assertEqual(
+                item["dependsOn"], ["gui-core-build", "portable:renderer", "portable:desktop"]
+            )
         self.assertEqual(scope.CI_PLATFORMS["linux-core-contracts"], "linux")
         for group in ("gui-native-checks", "core-contracts", "smoke"):
             self.assertEqual(scope.CI_PLATFORMS[group], "darwin")
@@ -936,12 +948,14 @@ class CiContracts(unittest.TestCase):
                     "packages/browser-automation/dist",
                     "packages/browser-data/dist",
                     "app/src/core/snapshots/build",
+                    "app/src/ipc/generated",
+                    "app/src/core/generated",
                 )
             ]
             for output in outputs:
                 output.parent.mkdir(parents=True)
                 output.write_text("frozen module")
-            item = {"id": "macos:desktop"}
+            item = {"id": "portable:desktop"}
             before = preflight.artifacts(item, root)
             self.assertEqual(len(before), len(outputs))
             outputs[0].write_text("different module")
@@ -1228,7 +1242,7 @@ class CiContracts(unittest.TestCase):
                     "linux-core-build-",
                     "linux-gui-browser-inputs-",
                     "linux-gui-core-build-",
-                    "macos-gui-smoke-inputs-",
+                    "macos-core-build-",
                 ):
                     self.assertNotIn(artifact + "${{ github.run_attempt }}", text)
                 # 门禁必须按 run_id 拉取全部 attempt 报告，再由 ci-gate.py 按 slot 取最新 attempt。
@@ -1286,8 +1300,10 @@ class CiContracts(unittest.TestCase):
         )[0]
         self.assertIn("needs: [scope, gui-linux-build, gui-linux-core-build]", required_job)
         self.assertIn("name: linux-gui-core-build-${{ github.run_id }}", required_job)
-        self.assertIn("max-parallel: 7", required_job)
+        self.assertIn("max-parallel: 3", required_job)
+        self.assertIn("matrix: ${{ fromJSON(needs.scope.outputs.web_core_shards) }}", required_job)
         self.assertIn("--groups gui-web-core", required_job)
+        self.assertIn('--item "$WEB_CORE_ITEMS"', required_job)
         self.assertIn(
             "--dependencies target/ci/checks/gui-linux-core-build/report.json", required_job
         )
@@ -1507,7 +1523,9 @@ class CiContracts(unittest.TestCase):
         block = config.split('"build-suite": {', 1)[1].split('"design-build": {', 1)[0]
         dependencies = json.loads(re.search(r"dependsOn: (\[[^\]]+\])", block).group(1))
         tasks = {
-            item.get("productionTask") for item in plan["items"] if item["group"] == "gui-build"
+            item.get("productionTask")
+            for item in plan["items"]
+            if item["group"] == "gui-portable-build"
         }
         self.assertTrue(set(dependencies) <= tasks)
 
@@ -2036,6 +2054,425 @@ class CiContracts(unittest.TestCase):
             "fetch-depth: ${{ github.event_name == 'workflow_call' && inputs.plan_artifact != '' && 1 || 0 }}",
             audit_text,
         )
+
+    def test_portable_artifact_finalization_and_post_finalization_ipc_tamper_rejected(self):
+        import hashlib
+        import io
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            producer_root = Path(directory) / "producer"
+            consumer_root = Path(directory) / "consumer"
+            producer_root.mkdir()
+            consumer_root.mkdir()
+
+            sample_files = {
+                "clients/gui/renderer/dist/index.html": "<html>renderer</html>\n",
+                "clients/gui/renderer/dist/bundle-analysis.json": '{"total":1}\n',
+                "clients/gui/renderer/dist/assets/main.js": "console.log('renderer');\n",
+                "clients/gui/renderer/dist/assets/main.css": "body{}\n",
+                "clients/gui/dist/design-system/design-system.html": "<html>ds</html>\n",
+                "clients/gui/dist/design-system/assets/ds.js": "console.log('ds');\n",
+                "clients/gui/dist/design-system/assets/ds.css": ".ds{}\n",
+                "clients/gui/packages/ui/dist/index.js": "export const ui = 1;\n",
+                "clients/gui/packages/client/dist/node/host-client.cjs": "module.exports = {};\n",
+                "clients/gui/packages/workbench/dist/desktop-contract.js": "export const w = 1;\n",
+                "clients/gui/packages/browser-automation/dist/index.cjs": "module.exports = {};\n",
+                "clients/gui/packages/browser-data/dist/index.cjs": "module.exports = {};\n",
+                "clients/gui/app/src/core/snapshots/build/DesktopSnapShots.cjs": "module.exports = {};\n",
+                "clients/gui/app/src/ipc/generated/host-ticket.cjs": "module.exports = { ticket: 'clean' };\n",
+                "clients/gui/app/src/core/generated/native-host-transport.cjs": "module.exports = {};\n",
+            }
+            for rel, content in sample_files.items():
+                path = producer_root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+
+            report_path = producer_root / "target/ci/checks/gui-linux-build/report.json"
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            build_report = {
+                "schemaVersion": 1,
+                "kind": "verification-report",
+                "identity": {
+                    "planHash": "plan-hash-1",
+                    "sourceRevision": "rev-1",
+                },
+                "status": "passed",
+                "results": [
+                    {
+                        "id": "portable:desktop",
+                        "status": "passed",
+                        "artifacts": preflight.artifacts({"id": "portable:desktop"}, producer_root),
+                    },
+                    {
+                        "id": "portable:ui",
+                        "status": "passed",
+                        "artifacts": preflight.artifacts({"id": "portable:ui"}, producer_root),
+                    },
+                    {
+                        "id": "portable:renderer",
+                        "status": "passed",
+                        "artifacts": preflight.artifacts(
+                            {"id": "portable:renderer"}, producer_root
+                        ),
+                    },
+                    {"id": "portable:bundle", "status": "passed", "artifacts": {}},
+                    {
+                        "id": "portable:design-build",
+                        "status": "passed",
+                        "artifacts": preflight.artifacts(
+                            {"id": "portable:design-build"}, producer_root
+                        ),
+                    },
+                ],
+            }
+            report_path.write_text(json.dumps(build_report, indent=2) + "\n", encoding="utf-8")
+
+            archive_out = producer_root / "target/ci/gui/gui-browser-inputs.tar.gz"
+            manifest_out = producer_root / "target/ci/gui/portable-inputs-manifest.json"
+            finalized = preflight.finalize_portable_inputs(
+                producer_root,
+                archive_out=archive_out,
+                manifest_out=manifest_out,
+                plan_hash="plan-hash-1",
+                source_revision="rev-1",
+                ci_run_id="9001",
+            )
+            manifest = finalized["manifest"]
+            self.assertEqual(manifest["schemaVersion"], 1)
+            self.assertEqual(manifest["planHash"], "plan-hash-1")
+            self.assertEqual(manifest["sourceRevision"], "rev-1")
+            self.assertEqual(manifest["ciRunId"], "9001")
+            self.assertEqual(manifest["archiveSha256"], preflight.digest(archive_out))
+            for rel in sample_files:
+                self.assertIn(rel, manifest["members"])
+            self.assertIn("target/ci/checks/gui-linux-build/report.json", manifest["members"])
+
+            # 1. 干净消费端校验与解包通过
+            verified = preflight.verify_portable_inputs(
+                consumer_root,
+                archive_path=archive_out,
+                manifest_path=manifest_out,
+                expected_manifest_sha256=finalized["manifestSha256"],
+                expected_plan_hash="plan-hash-1",
+                expected_source_revision="rev-1",
+                expected_ci_run_id="9001",
+            )
+            self.assertTrue(verified["passed"])
+            self.assertEqual(
+                (consumer_root / "clients/gui/app/src/ipc/generated/host-ticket.cjs").read_text(),
+                "module.exports = { ticket: 'clean' };\n",
+            )
+
+            # 2. 封包后篡改 IPC 生成文件（仅替换归档内容）：解包前即被 archiveSha256 拒绝
+            tampered_archive = Path(directory) / "gui-browser-inputs.tar.gz"
+            with (
+                tarfile.open(archive_out, "r:gz") as src_tar,
+                tarfile.open(tampered_archive, "w:gz") as dst_tar,
+            ):
+                for member in src_tar.getmembers():
+                    if member.name == "clients/gui/app/src/ipc/generated/host-ticket.cjs":
+                        payload = b"module.exports = { ticket: 'tampered' };\n"
+                        info = copy.copy(member)
+                        info.size = len(payload)
+                        dst_tar.addfile(info, io.BytesIO(payload))
+                    else:
+                        extracted = src_tar.extractfile(member)
+                        dst_tar.addfile(member, extracted)
+            with self.assertRaisesRegex(ValueError, "archive SHA-256 mismatch"):
+                preflight.verify_portable_inputs(
+                    consumer_root,
+                    archive_path=tampered_archive,
+                    manifest_path=manifest_out,
+                    expected_manifest_sha256=finalized["manifestSha256"],
+                    expected_plan_hash="plan-hash-1",
+                    expected_source_revision="rev-1",
+                    expected_ci_run_id="9001",
+                )
+
+            # 3. 封包后同时篡改 IPC 生成文件与 manifest 内容：被 producer 输出的 expected_manifest_sha256 拒绝
+            tampered_manifest_path = Path(directory) / "portable-inputs-manifest.json"
+            tampered_manifest = copy.deepcopy(manifest)
+            tampered_manifest["archiveSha256"] = preflight.digest(tampered_archive)
+            tampered_manifest["members"]["clients/gui/app/src/ipc/generated/host-ticket.cjs"][
+                "sha256"
+            ] = hashlib.sha256(b"module.exports = { ticket: 'tampered' };\n").hexdigest()
+            tampered_manifest_path.write_text(json.dumps(tampered_manifest, indent=2) + "\n")
+            with self.assertRaisesRegex(ValueError, "portable manifest SHA-256 mismatch"):
+                preflight.verify_portable_inputs(
+                    consumer_root,
+                    archive_path=tampered_archive,
+                    manifest_path=tampered_manifest_path,
+                    expected_manifest_sha256=finalized["manifestSha256"],
+                    expected_plan_hash="plan-hash-1",
+                    expected_source_revision="rev-1",
+                    expected_ci_run_id="9001",
+                )
+
+            # 4. 解包后磁盘上 IPC 生成文件被原地篡改：被成员 SHA-256 核验拒绝
+            (consumer_root / "clients/gui/app/src/ipc/generated/host-ticket.cjs").write_text(
+                "module.exports = { ticket: 'post-extract-tamper' };\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "extracted portable member SHA-256 mismatch"):
+                preflight.verify_portable_inputs(
+                    consumer_root,
+                    archive_path=archive_out,
+                    manifest_path=manifest_out,
+                    expected_manifest_sha256=finalized["manifestSha256"],
+                    expected_plan_hash="plan-hash-1",
+                    expected_source_revision="rev-1",
+                    expected_ci_run_id="9001",
+                    extract=False,
+                )
+
+            # 5. 写入项完成后、封包前 IPC 生成文件被篡改：finalizer 直接拒绝封包
+            (producer_root / "clients/gui/app/src/ipc/generated/host-ticket.cjs").write_text(
+                "module.exports = { ticket: 'pre-finalize-tamper' };\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "portable writer output changed"):
+                preflight.finalize_portable_inputs(
+                    producer_root,
+                    archive_out=archive_out,
+                    manifest_out=manifest_out,
+                    plan_hash="plan-hash-1",
+                    source_revision="rev-1",
+                    ci_run_id="9001",
+                )
+
+    def test_web_core_shards_cover_all_seven_required_scripts_exact_once_and_isolate_items(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        plan, _ = self.gate_fixture(("core/host/src/client.rs",))
+        shards = scope.web_core_shards(plan, manifest, buckets=3)["include"]
+        self.assertEqual(
+            [shard["shard"] for shard in shards], ["web-core-1", "web-core-2", "web-core-3"]
+        )
+
+        by_shard = {shard["shard"]: shard["items"].split(",") for shard in shards}
+        self.assertEqual(
+            by_shard["web-core-1"],
+            ["smoke:test:model-selection-core", "smoke:test:connection-recovery"],
+        )
+        self.assertEqual(
+            by_shard["web-core-2"],
+            ["smoke:test:model-selection-defaults", "smoke:test:conversation-derivation"],
+        )
+        self.assertEqual(
+            by_shard["web-core-3"],
+            ["smoke:test:web-journeys", "smoke:test:queue", "smoke:test:ux-journeys"],
+        )
+        assigned = [item_id for items in by_shard.values() for item_id in items]
+        self.assertEqual(len(assigned), len(set(assigned)))
+        self.assertCountEqual(
+            {item_id.removeprefix("smoke:") for item_id in assigned},
+            scope.QUALIFIED_LINUX_WEB_CORE_SCRIPTS,
+        )
+
+        # 多项 gui-web-core 分片内验证：item 1 失败时仍保留独立证据并隔离执行 item 2
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            core_bin = root / "target/debug/areal"
+            core_bin.parent.mkdir(parents=True)
+            core_bin.write_text("#!/bin/sh\nexit 0\n")
+            core_bin.chmod(0o755)
+            out_dir = Path(directory) / "out"
+            shared_tmp = Path(directory) / "runner-tmp"
+            shared_tmp.mkdir()
+
+            synthetic_plan = {
+                "schemaVersion": 1,
+                "source": {
+                    "baseRevision": "base",
+                    "sourceRevision": "rev",
+                    "headRevision": "rev",
+                    "inputHash": "input-1",
+                },
+                "selectionMode": "diff",
+                "comparisonBase": "base",
+                "paths": ["core/host/src/client.rs"],
+                "fallbackPaths": [],
+                "affectedJourneys": [],
+                "journeyAuthorities": {},
+                "journeyChecks": {},
+                "journeyEvidence": {},
+                "items": [
+                    {
+                        "id": "smoke:test:model-selection-core",
+                        "command": ["fake-item-1"],
+                        "group": "gui-web-core",
+                        "dependsOn": [],
+                        "requires": [],
+                        "phase": "full",
+                        "platforms": ["linux"],
+                        "reasons": ["core/host/src/client.rs"],
+                    },
+                    {
+                        "id": "smoke:test:connection-recovery",
+                        "command": ["fake-item-2"],
+                        "group": "gui-web-core",
+                        "dependsOn": [],
+                        "requires": [],
+                        "phase": "full",
+                        "platforms": ["linux"],
+                        "reasons": ["core/host/src/client.rs"],
+                    },
+                ],
+            }
+            synthetic_plan["planHash"] = scope.canonical_plan_hash(synthetic_plan)
+
+            seen_envs = {}
+
+            def fake_runner(command, cwd, env):
+                if len(command) >= 3 and str(command[1]).endswith("scripts/verification.py"):
+                    return subprocess.CompletedProcess(command, 0)
+                key = command[0]
+                seen_envs[key] = {
+                    k: env.get(k)
+                    for k in (
+                        "TMPDIR",
+                        "AREAL_CORE_HOME",
+                        "AREAL_HARNESS_SERVICE_HOME",
+                        "AREAL_HARNESS_HOME",
+                        "AREAL_GUI_USER_DATA",
+                    )
+                }
+                scratch = root / ".scratch/gui-evidence"
+                scratch.mkdir(parents=True, exist_ok=True)
+                if key == "fake-item-1":
+                    (scratch / "item1-failure.log").write_text("item1 failed evidence\n")
+                    return subprocess.CompletedProcess(command, 1)
+                (scratch / "item2-success.log").write_text("item2 passed evidence\n")
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch.dict(
+                os.environ,
+                {"TMPDIR": str(shared_tmp), "AREAL_CORE_BIN": str(core_bin)},
+                clear=False,
+            ):
+                report = preflight.run_plan(
+                    synthetic_plan,
+                    root,
+                    synthetic_plan["items"],
+                    out_dir,
+                    runner=fake_runner,
+                    capability_probe=lambda *_: set(),
+                    input_probe=lambda: "input-1",
+                    platform="linux",
+                )
+
+            self.assertEqual(report["status"], "failed")
+            by_id = {row["id"]: row for row in report["results"]}
+            self.assertEqual(by_id["smoke:test:model-selection-core"]["status"], "failed")
+            self.assertEqual(by_id["smoke:test:connection-recovery"]["status"], "passed")
+            # 两项使用互不重叠的独立 TMPDIR 与 Host/Service 主目录
+            for var in (
+                "TMPDIR",
+                "AREAL_CORE_HOME",
+                "AREAL_HARNESS_SERVICE_HOME",
+                "AREAL_HARNESS_HOME",
+                "AREAL_GUI_USER_DATA",
+            ):
+                self.assertNotEqual(seen_envs["fake-item-1"][var], seen_envs["fake-item-2"][var])
+            # item 1 失败后的证据在 item 2 运行后仍完整保存在专属证据目录
+            item1_evidence = (
+                out_dir
+                / "evidence"
+                / "smoke_test_model-selection-core"
+                / "gui-evidence"
+                / "item1-failure.log"
+            )
+            self.assertTrue(item1_evidence.is_file())
+            self.assertIn("item1 failed evidence", item1_evidence.read_text())
+
+    def test_thin_macos_producer_universal_manifest_verification_and_main_only_retention(self):
+        gui_text = (ROOT / ".github/workflows/gui.yml").read_text()
+
+        # 1. 不再存在旧的 macos-gui-smoke-inputs / portable-source.sha / linux-source.sha 校验路径
+        self.assertNotIn("macos-gui-smoke-inputs-", gui_text)
+        self.assertNotIn("portable-source.sha", gui_text)
+        self.assertNotIn("linux-source.sha", gui_text)
+
+        # 2. 薄 macOS Core 生产者不含任何 JS/Node/pnpm/Vite 构建步骤，且仅精确键恢复、仅 main 保存缓存
+        gui_job = gui_text.split("  gui:\n", 1)[1].split("  core-contract-shards:\n", 1)[0]
+        self.assertNotIn("pnpm/action-setup@", gui_job)
+        self.assertNotIn("actions/setup-node@", gui_job)
+        self.assertNotIn("gui-store-", gui_job)
+        self.assertNotIn("vp build", gui_job)
+        self.assertIn("core-cache.py key --target-os macOS --target-arch ARM64", gui_job)
+        self.assertIn("actions/cache/restore@", gui_job)
+        self.assertNotIn("restore-keys:", gui_job)
+        self.assertIn("macos-core-build-${{ github.run_id }}", gui_job)
+        self.assertIn("macos-core-manifest.json", gui_job)
+        self.assertIn("macos_core_manifest_sha256:", gui_job)
+        self.assertIn("actions/cache/save@", gui_job)
+        self.assertIn("github.ref == 'refs/heads/main'", gui_job)
+
+        # 3. Linux Core 生产者同样精确键恢复、仅 main 保存缓存，并输出 linux_core_manifest_sha256
+        linux_core_build = gui_text.split("  gui-linux-core-build:\n", 1)[1].split(
+            "  # 已在 main 分支通过", 1
+        )[0]
+        self.assertIn("core-cache.py key --target-os Linux --target-arch X64", linux_core_build)
+        self.assertIn("actions/cache/restore@", linux_core_build)
+        self.assertNotIn("restore-keys:", linux_core_build)
+        self.assertIn("actions/cache/save@", linux_core_build)
+        self.assertIn("github.ref == 'refs/heads/main'", linux_core_build)
+        self.assertIn("linux_core_manifest_sha256:", linux_core_build)
+
+        # 4. 所有下载 linux-gui-browser-inputs 的消费作业必须校验 portable_manifest_sha256
+        job_blocks = {}
+        matches = list(re.finditer(r"^  ([a-z0-9-]+):\n", gui_text, re.MULTILINE))
+        for idx, match in enumerate(matches):
+            start = match.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(gui_text)
+            job_blocks[match.group(1)] = gui_text[start:end]
+
+        expected_portable_consumers = {
+            "gui-portable",
+            "gui-unit",
+            "gui-browser",
+            "gui-web-core",
+            "gui-web-core-shadow",
+            "linux-core-contracts",
+            "relay-contracts",
+            "core-contract-shards",
+            "smoke",
+            "macos-baseline",
+        }
+        actual_portable_consumers = {
+            name
+            for name, block in job_blocks.items()
+            if name != "gui-linux-build"
+            and "name: linux-gui-browser-inputs-${{ github.run_id }}" in block
+        }
+        self.assertEqual(actual_portable_consumers, expected_portable_consumers)
+        for name in sorted(expected_portable_consumers):
+            with self.subTest(portable_consumer=name):
+                block = job_blocks[name]
+                self.assertIn("--verify-portable-inputs", block)
+                self.assertIn(
+                    '--expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}"',
+                    block,
+                )
+
+        # 5. 所有 Darwin 消费者必须同时校验 portable 与 macOS Core 清单
+        for name in ("core-contract-shards", "smoke", "macos-baseline"):
+            with self.subTest(darwin_consumer=name):
+                block = job_blocks[name]
+                self.assertIn("name: macos-core-build-${{ github.run_id }}", block)
+                self.assertIn(
+                    "core-cache.py verify-artifact --target-os macOS --target-arch ARM64", block
+                )
+                self.assertIn(
+                    '--expected-manifest-sha256 "${{ needs.gui.outputs.macos_core_manifest_sha256 }}"',
+                    block,
+                )
+
+        # 6. gate 在 refs/heads/main 保存缓存后执行串行配额裁剪
+        gate_block = job_blocks["gate"]
+        self.assertIn(
+            "python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000", gate_block
+        )
+        self.assertIn("github.ref == 'refs/heads/main'", gate_block)
 
 
 class PreflightExecution(unittest.TestCase):
