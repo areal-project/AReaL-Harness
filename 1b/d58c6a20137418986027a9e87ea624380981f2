@@ -1,0 +1,150 @@
+clients/gui/package.json
+  h_6273be3493c652 184,186,187
+clients/gui/scripts/reading-stream-p0.test.mjs
+  h_6273be3493c652 1-4,5-10,11-108,109,110,111,112-114,115,116-197,198-201,202,203-219,220-228,229-231,232-233,234,235-315
+clients/gui/renderer/src/host-history-cache.ts
+  h_6273be3493c652 41-123,134-144,146
+clients/gui/renderer/src/host-services.test.ts
+  h_6273be3493c652 2163,2252-2607
+clients/gui/scripts/reading-checkpoint-ui-smoke.mjs
+  h_6273be3493c652 177-185,236-259
+clients/gui/scripts/reading-layout.test.mjs
+  h_6273be3493c652 5-8,314,330,336-345
+clients/gui/scripts/support/reading-frame-probe.mjs
+  h_6273be3493c652 1-714
+clients/gui/scripts/support/reading-frame-probe.test.mjs
+  h_6273be3493c652 1-171
+clients/gui/packages/workbench/client/desktop-contract/conversation.ts
+  h_6273be3493c652 260-261,275,277
+clients/gui/packages/workbench/client/desktop-contract/types/conversation.ts
+  h_6273be3493c652 184-189,192-203
+clients/gui/renderer/src/ConversationHistory.tsx
+  h_6273be3493c652 82-86,91-95,105-112,129,131-134,140,142-144,152,158-162,173,184
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 5-6,29,36-37,44-53,186,190-200,213,246-247,251-279,281-295,297-303,306-396,397,398-408,417,426,512-515,533-539,563-565,567,617,664,670,673-674
+clients/gui/renderer/src/TurnNavigation.tsx
+  h_6273be3493c652 8-12,27,420-426
+clients/gui/renderer/src/conversationReading.interleaving.test.ts
+  h_6273be3493c652 1-458
+clients/gui/renderer/src/conversationReading.ts
+  h_6273be3493c652 50-56,58-59,64-65,71-85,87-95,100-151,162,169-197,200-276,293-295,302-303,312
+clients/gui/renderer/src/conversationReadingDom.ts
+  h_6273be3493c652 6-30,53-58,69-74,156-159,160,161,176-178,181-185
+clients/gui/renderer/src/host-services.ts
+  h_6273be3493c652 153-184,661,675-705,708-718,722-733,738,745,747,752-754,761-763,767,769-776,780,782-789
+clients/gui/renderer/src/host-services.view-demand.test.ts
+  h_6273be3493c652 1-334
+clients/gui/renderer/src/messages/turnHeightCache.test.ts
+  h_6273be3493c652 1-93
+clients/gui/renderer/src/messages/turnHeightCache.ts
+  h_6273be3493c652 1-37,40-45,59,62,66,68-231
+clients/gui/renderer/src/messages/useOlderHistory.test.ts
+  h_6273be3493c652 140-146,151,165-172,230-233,252-253,258-261,277,282-309
+clients/gui/renderer/src/messages/useOlderHistory.ts
+  h_6273be3493c652 3,15,17-26,33-34,43-48,54-58,60-65,69,71,163-198,213,248,256,272-281
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 4,7-9,21-84,93,110-118,122-123,138,140,154-156,158-169,229-235,237-242,251,253,254-255,273-316,317-325,326-329,330,331-339,340-344,345-366,382,386-387,390-393,402,405,417,424-440,444-449,452-472,474-484,487,490-491,493,496-497,502,504,506,510,513-515,519,522-523,526-527,534,536-545,547-552,554-588,590-592,596-616,619-623,625,633-660,663-671,678-679,684,688,703-711,720,723
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  h_6273be3493c652 3,5,7,9-12,24-38,54-67,70-127,139,175,187-194,214-290,292,297-299,304,308-309,311-320,323,326-337,359-392,411,413-414,417,422-447,451,472-474,476-489,492,494-535,538,556-565
+clients/gui/renderer/src/services.ts
+  h_6273be3493c652 206,213,215-223
+clients/gui/renderer/src/turnVisibility.test.ts
+  h_6273be3493c652 3,5,89-110
+clients/gui/renderer/src/turnVisibility.ts
+  h_6273be3493c652 18-43
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  h_6273be3493c652 25,377,383
+clients/gui/scripts/bounded-history-client.test.mjs
+  h_6273be3493c652 60-77,83-84
+clients/gui/scripts/reading-ownership-cache-p1.test.mjs
+  h_6273be3493c652 1-702,703-708,709,710-712,713-800
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 505-512,513-520
+clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.test.tsx
+  h_6273be3493c652 20-32,33-59
+clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.tsx
+  h_6273be3493c652 1,6-41,42-53,57-58,60-61,64,70-72,73-75,76-77,78-80,82-88,90-91,97-99,101-104,105-109,110-111,118,119-133,134-138,139-142,143,144-158,160,162-164,167-169,173,175-176,180,183,186,190
+clients/gui/packages/ui/src/conversation/markdown-surface/markdown-surface.test.tsx
+  h_6273be3493c652 1-107
+clients/gui/packages/ui/src/conversation/markdown-surface/markdown-surface.tsx
+  h_6273be3493c652 1,4-38,40-66,68-71,74,87
+clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.tsx
+  h_6273be3493c652 46-57,58,59-64,65-105,106-172,218-219,229,269,270,271,272-282,283-293,428,430,459,721-724,820-822,840-846,847-858,859-885,886-894,895,896-899,900-905,906-909,910,911-915,930-931,936-940,945-946,958-966,978,1132,1149-1154
+clients/gui/packages/ui/src/conversation/markdown-table/table-dock-observer.ts
+  h_6273be3493c652 1-292
+clients/gui/packages/ui/src/lib/observe-resize.test.ts
+  h_6273be3493c652 1-93
+clients/gui/packages/ui/src/lib/observe-resize.ts
+  h_6273be3493c652 3-11,16,18,20-23,27-31
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.tsx
+  h_6273be3493c652 104-110
+clients/gui/renderer/src/CollapsibleText.tsx
+  h_6273be3493c652 3-21
+clients/gui/renderer/src/SentUserMessage.tsx
+  h_6273be3493c652 13,70,83,104-109,187-189,190,191
+clients/gui/renderer/src/TurnProgress.tsx
+  h_6273be3493c652 2,10-11,51,53,56,61-63,65-76,84-90,132-135,139
+clients/gui/renderer/src/WorkspaceMedia.tsx
+  h_6273be3493c652 79-160,174-183,187-197,202-210,217,248-266
+clients/gui/renderer/src/components/ai-elements/message-code-block.tsx
+  h_6273be3493c652 2,4,9-43,48,57-60,62-88,94-125,127-132
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  h_6273be3493c652 621
+clients/gui/renderer/src/components/ai-elements/message.tsx
+  h_6273be3493c652 1,26-40,42-43,45-55,57-80,84-91,98-102
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  h_6273be3493c652 280,414-440
+clients/gui/renderer/src/messages/useReplyContent.tsx
+  h_6273be3493c652 5,48,72,126-130,131,132,154,163,171-176,300
+clients/gui/renderer/test-fixtures/rich-render-p3.tsx
+  h_6273be3493c652 1-809
+clients/gui/scripts/reading-rich-render-p3.test.mjs
+  h_6273be3493c652 1-1099
+clients/gui/renderer/src/messages/renderTurnItem.tsx
+  h_6273be3493c652 134
+clients/gui/renderer/src/messages/turnContext.ts
+  h_6273be3493c652 22
+clients/gui/packages/ui/src/conversation/command-details/command-details.test.tsx
+  h_6273be3493c652 1-34
+clients/gui/packages/ui/src/conversation/command-details/command-details.tsx
+  h_6273be3493c652 17-18,25-26,28-36,45,68-85,100-102,120-129
+clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.test.tsx
+  h_6273be3493c652 30-41
+clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.tsx
+  h_6273be3493c652 9-10,24-25
+clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.test.ts
+  h_6273be3493c652 1-2,4-8,40-67
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.test.tsx
+  h_6273be3493c652 2,82-134
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.tsx
+  h_6273be3493c652 33-51,64-86,90,93-96,113,159,168,184,219
+clients/gui/pnpm-lock.yaml
+  h_6273be3493c652 409-411,2591-2599,8067-8074,8424,8459,8506,12107
+clients/gui/renderer/package.json
+  h_6273be3493c652 41
+clients/gui/renderer/src/messages/readingChromeStore.test.ts
+  h_6273be3493c652 1-65
+clients/gui/renderer/src/messages/readingChromeStore.ts
+  h_6273be3493c652 1-72
+clients/gui/renderer/src/messages/transcriptHandle.ts
+  h_6273be3493c652 1-204
+clients/gui/renderer/src/messages/turnUiStateStore.test.ts
+  h_6273be3493c652 1-212
+clients/gui/renderer/src/messages/turnUiStateStore.ts
+  h_6273be3493c652 1-527
+clients/gui/renderer/src/messages/virtualSpacerMath.test.ts
+  h_6273be3493c652 1-513
+clients/gui/renderer/src/messages/virtualSpacerMath.ts
+  h_6273be3493c652 1-359
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1bd58c6a20137418986027a9e87ea624380981f2",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

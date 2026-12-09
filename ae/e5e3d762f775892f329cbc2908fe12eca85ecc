@@ -1,0 +1,14 @@
+clients/gui/scripts/reading-layout.test.mjs
+  h_6273be3493c652 30-33,36-39,232-235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "aee5e3d762f775892f329cbc2908fe12eca85ecc",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
