@@ -1,0 +1,16 @@
+.github/workflows/ci.yml
+  h_6273be3493c652 337,347-356,359
+scripts/tests/test_ci_contracts.py
+  h_6273be3493c652 2537
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c8d93481116b4ed5b9758f331d4f1e49c1b2f665",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
