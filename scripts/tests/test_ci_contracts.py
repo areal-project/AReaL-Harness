@@ -756,8 +756,6 @@ class CiContracts(unittest.TestCase):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         linux_shards = [item for item in plan["items"] if item["group"] == "linux-core-contracts"]
         darwin_shards = [item for item in plan["items"] if item["group"] == "core-contracts"]
-        self.assertEqual(len(linux_shards), 1)
-        self.assertEqual(len(darwin_shards), 1)
         linux_required = [
             entry["script"]
             for entry in manifest
@@ -773,6 +771,8 @@ class CiContracts(unittest.TestCase):
             and "darwin" in entry["platforms"]
             and "linux" not in entry["platforms"]
         ]
+        self.assertEqual(len(linux_shards), 1)
+        self.assertEqual(len(darwin_shards), 1 if darwin_only_required else 0)
         linux_actual = [
             script for item in linux_shards for script in item["expectedTests"]["linux"]
         ]
@@ -796,13 +796,19 @@ class CiContracts(unittest.TestCase):
 
     def test_two_core_lanes_execute_every_contract_and_native_item_once(self):
         plan, _ = self.gate_fixture()
+        matrix = scope.core_matrix(plan)["include"]
         selected = []
-        for lane in scope.CORE_LANES:
-            selected.extend(
-                item["id"]
-                for item in plan["items"]
-                if item["group"] == lane["group"] and item["id"] == lane["item"]
-            )
+        for lane in matrix:
+            if lane["item"]:
+                selected.extend(
+                    item["id"]
+                    for item in plan["items"]
+                    if item["group"] == lane["group"] and item["id"] == lane["item"]
+                )
+            else:
+                selected.extend(
+                    item["id"] for item in plan["items"] if item["group"] == lane["group"]
+                )
             if lane["native"]:
                 selected.extend(
                     item["id"] for item in plan["items"] if item["group"] == "gui-native-checks"
@@ -814,13 +820,24 @@ class CiContracts(unittest.TestCase):
         ]
         self.assertCountEqual(selected, required)
         self.assertEqual(len(selected), len(set(selected)))
+        has_darwin_core = any(item["id"] == "core-contracts" for item in plan["items"])
+        self.assertEqual(matrix[0]["item"], "core-contracts" if has_darwin_core else "")
+        synthetic = {"items": [{"id": "core-contracts", "group": "core-contracts"}]}
+        self.assertEqual(scope.core_matrix(synthetic)["include"][0]["item"], "core-contracts")
         workflow = (ROOT / ".github/workflows/gui.yml").read_text()
         self.assertIn("if: ${{ !cancelled() && matrix.native }}", workflow)
         self.assertIn("--output target/ci/checks/core-native-checks", workflow)
 
     def test_gate_rejects_missing_and_duplicate_core_shards(self):
         plan, original = self.gate_fixture()
-        for required in ("linux-core-contracts", "core-contracts"):
+        required_checks = [
+            item["id"]
+            for item in plan["items"]
+            if item["group"] in {"linux-core-contracts", "core-contracts"}
+        ]
+        self.assertIn("linux-core-contracts", required_checks)
+        required_checks.append("macos-process")
+        for required in required_checks:
             with self.subTest(required=required):
                 reports = copy.deepcopy(original)
                 owner = next(
@@ -869,7 +886,13 @@ class CiContracts(unittest.TestCase):
             gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")), []
         )
         self.assertTrue(
-            {"gui-portable", "relay-contracts", "core-contracts", "smoke:test:composer"}
+            {
+                "gui-portable",
+                "relay-contracts",
+                "linux-core-contracts",
+                "macos-process",
+                "smoke:test:composer",
+            }
             <= {item["id"] for item in plan["items"]}
         )
         removed = reports[0]["results"].pop()
