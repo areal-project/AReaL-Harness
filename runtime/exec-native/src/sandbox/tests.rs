@@ -281,18 +281,24 @@ fn usr_bin_git_shim_resolves_developer_directory_inside_shell() {
     }
     let fixture = Fixture::new();
     let mut execution = fixture.shell("/usr/bin/git --version", &[]);
-    execution
-        .env
-        .insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
-    execution
-        .env
-        .insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
+    crate::prepare_system_git(&mut execution);
     let output = run(&prepared(&execution), &execution);
     assert!(output.status.success(), "{output:?}");
     assert!(
         String::from_utf8_lossy(&output.stdout).contains("git version"),
         "{output:?}"
     );
+    // 调用方伪造的 xcrun_db 绝不能借沙箱放行读取未授权路径。
+    let mut forged = fixture.shell("cat \"$1/fixture\"", &[&fixture.outside]);
+    forged.env.insert(
+        "xcrun_db".into(),
+        fixture
+            .outside
+            .join("fixture")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    denied(&run(&prepared(&forged), &forged));
 }
 
 #[test]
