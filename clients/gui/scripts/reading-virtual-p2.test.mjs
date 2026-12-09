@@ -737,13 +737,14 @@ test("G7: unmount/remount preserves ToolEvent/TurnFileSummary expansion (0 redun
     return { found: true, pausedTime: audio.currentTime };
   });
 
-  // 显式释放焦点后再滚离到尾轮 g7-79，避免焦点租约阻碍虚拟卸载。
+  // 显式释放焦点后通过 transcript handle 滚离到尾轮 g7-79，避免冷缓存下异步布局对账把原始 scrollTop 拉回 g7-2。
   await page.evaluate(async () => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    const el = document.querySelector(".messages");
-    el.scrollTop = el.scrollHeight;
+    const handle = window.readingFixture.getTranscriptHandle();
+    await handle.scrollToTurn("g7-79", { align: "end", behavior: "auto" });
   });
-  await waitFrames(page, 8);
+  await page.waitForFunction(() => !document.querySelector('section[data-turn-id="g7-2"]'));
+  await waitFrames(page, 4);
 
   const unmountedCount = await page.locator('section[data-turn-id="g7-2"]').count();
   assert.equal(
@@ -815,9 +816,39 @@ test("G8: near-bottom shrink-clamp with active 250ms upward-gesture flag absorbs
   await page.waitForFunction(
     () => window.readingFixture?.getResidentWindow()?.residentTurnIds?.length === 40,
   );
+  // 等待尾轮完成首次渲染、测量与贴底就绪，避免冷缓存下懒加载正文尚未落位时提前触发测试。
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".messages");
+    const last = el?.querySelector('section[data-turn-id="g8-39"]');
+    return (
+      !!el &&
+      !!last &&
+      !el.querySelector("[data-reading-pending]") &&
+      /G8_LAST_WORD_\d+/.test(last.textContent ?? "")
+    );
+  });
   await waitFrames(page, 6);
 
-  // 安装滚动写入探针并贴底就绪。
+  // 先贴底并等待末两轮稳定挂载，再安装滚动写入探针，避免冷启动估算高度修正污染写入计数。
+  await page.evaluate(() => {
+    const el = document.querySelector(".messages");
+    if (el) el.scrollTop = el.scrollHeight;
+  });
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".messages");
+    const upper = el?.querySelector('section[data-turn-id="g8-38"]');
+    const last = el?.querySelector('section[data-turn-id="g8-39"]');
+    return (
+      !!el &&
+      !!upper &&
+      !!last &&
+      !el.querySelector("[data-reading-pending]") &&
+      el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+    );
+  });
+  await waitFrames(page, 4);
+
+  // 安装滚动写入探针并确认贴底就绪。
   await page.evaluate(() => {
     const el = document.querySelector(".messages");
     const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
@@ -836,14 +867,34 @@ test("G8: near-bottom shrink-clamp with active 250ms upward-gesture flag absorbs
   });
   await waitFrames(page, 4);
 
-  // 真实浏览器派发 -10px 上滚轮（激活 250ms upward-gesture 标记与 140ms 惯性窗口），停在距底 10px 处。
+  // 真实浏览器派发 -10px 上滚轮（激活 250ms upward-gesture 标记与 140ms 惯性窗口），停在距底 10px 处；
+  // 在同一次浏览器评估中紧接收缩与采样 duringHold，避免 Playwright 跨进程往返在冷缓存慢机上超过 140ms 惯性窗。
   const box = await page.locator(".messages").boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -10);
-  await waitFrames(page, 2);
 
-  // 记录末轮中当前位于视口内的锚点词及其精确 Y，然后立刻（250ms 标记活跃期内）收缩视口上方已挂载轮次 440px。
-  const beforeShrink = await page.evaluate(() => {
+  const holdPhase = await page.evaluate(async () => {
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const measureWordY = (el, word) => {
+      const cBox = el.getBoundingClientRect();
+      const last = el.querySelector('section[data-turn-id="g8-39"]');
+      if (!last) return null;
+      const walker = document.createTreeWalker(last, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      while (node) {
+        const idx = (node.nodeValue ?? "").indexOf(word);
+        if (idx >= 0) {
+          const r = document.createRange();
+          r.setStart(node, idx);
+          r.setEnd(node, idx + word.length);
+          return r.getBoundingClientRect().top - cBox.top;
+        }
+        node = walker.nextNode();
+      }
+      return null;
+    };
+
+    await nextFrame();
     const el = document.querySelector(".messages");
     const cBox = el.getBoundingClientRect();
     window.__g8Writes.length = 0;
@@ -875,38 +926,23 @@ test("G8: near-bottom shrink-clamp with active 250ms upward-gesture flag absorbs
     // 立即收缩视口上方已挂载行，触发 Chromium 在 ResizeObserver 前原生 clamp scrollTop。
     upper.style.height = `${Math.max(120, Math.round(upperHeight - shrinkBy))}px`;
     upper.style.overflow = "hidden";
-    return { anchorWord, initialY, preShrinkTop, shrinkBy };
-  });
-  assert.ok(beforeShrink?.anchorWord, "G8 must locate visible word in last turn before shrink");
+    const beforeShrink = { anchorWord, initialY, preShrinkTop, shrinkBy };
+    if (!anchorWord) return { beforeShrink, duringHold: null };
 
-  await waitFrames(page, 2);
-  const duringHold = await page.evaluate((word) => {
-    const el = document.querySelector(".messages");
-    const cBox = el.getBoundingClientRect();
-    const last = el.querySelector('section[data-turn-id="g8-39"]');
-    let y = null;
-    if (last) {
-      const walker = document.createTreeWalker(last, NodeFilter.SHOW_TEXT);
-      let node = walker.nextNode();
-      while (node) {
-        const idx = (node.nodeValue ?? "").indexOf(word);
-        if (idx >= 0) {
-          const r = document.createRange();
-          r.setStart(node, idx);
-          r.setEnd(node, idx + word.length);
-          y = r.getBoundingClientRect().top - cBox.top;
-          break;
-        }
-        node = walker.nextNode();
-      }
-    }
-    return {
-      y,
+    // 等待 1 帧让 ResizeObserver 与 evaluateResidualHold 完成吸收，此时仍处于 140ms 惯性期内。
+    await nextFrame();
+    const duringHold = {
+      y: measureWordY(el, anchorWord),
       writesDuringHold: window.__g8Writes.slice(),
       scrollTop: el.scrollTop,
       bottomGap: el.scrollHeight - el.clientHeight - el.scrollTop,
     };
-  }, beforeShrink.anchorWord);
+    return { beforeShrink, duringHold };
+  });
+  const beforeShrink = holdPhase?.beforeShrink ?? null;
+  const duringHold = holdPhase?.duringHold ?? null;
+  assert.ok(beforeShrink?.anchorWord, "G8 must locate visible word in last turn before shrink");
+  assert.ok(duringHold, "G8 must sample duringHold state");
 
   // 等待 140ms 滚轮空闲期结束以触发原子 flush。
   await page.waitForTimeout(HOLD_IDLE_FLUSH_WAIT_MS);

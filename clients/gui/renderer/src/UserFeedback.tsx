@@ -51,6 +51,10 @@ function writeStoredFeedbackId(storageKey: string, id: string | null): void {
   } catch {}
 }
 
+const isSubmissionLocked = (value?: Data) => Boolean(value?.submissionUnknown);
+const isConfirmedSubmitted = (value?: Data) =>
+  value?.state === "submitted" && !isSubmissionLocked(value);
+
 export function UserFeedback({
   project,
   thread,
@@ -161,9 +165,10 @@ export function UserFeedback({
     }
   }, [open]);
 
+  const submissionLocked = isSubmissionLocked(draft);
   const persistLease = (overrides?: Partial<UserFeedbackDraftLease>) => {
     const nextDraft = overrides && "draft" in overrides ? overrides.draft : draft;
-    if (!nextDraft || (nextDraft.state === "submitted" && !nextDraft.submissionUnknown)) return;
+    if (!nextDraft || isConfirmedSubmitted(nextDraft)) return;
     const nextRating = overrides?.rating ?? rating;
     const nextReason = overrides?.reason ?? reason;
     const nextAnalysis = overrides?.analysis ?? analysis;
@@ -188,7 +193,7 @@ export function UserFeedback({
     setRating(value.rating);
     setReason(value.reason ?? "");
     setAnalysis(value.analysis ?? "");
-    if (value.state === "submitted" && !value.submissionUnknown) {
+    if (isConfirmedSubmitted(value)) {
       draftLease.releaseDraft();
     } else if (value && !value.closed) {
       draftLease.setDraft({
@@ -254,8 +259,7 @@ export function UserFeedback({
     }
   }, [latest?.id, latest?.text, active]);
   useEffect(() => {
-    if (!supported || !draft || draft.state === "submitted" || busy || draft.submissionUnknown)
-      return;
+    if (!supported || !draft || draft.state === "submitted" || busy || submissionLocked) return;
     const timer = setTimeout(() => {
       void action("feedback", {
         operation: "draft",
@@ -335,7 +339,7 @@ export function UserFeedback({
   const choose = async (value: "up" | "down", trigger?: HTMLButtonElement | null) => {
     if (trigger) lastTriggerRef.current = trigger;
     if (!supported || busy) return;
-    if (draft?.submissionUnknown) {
+    if (submissionLocked) {
       setOpen(true);
       persistLease({ open: true });
       return;
@@ -452,12 +456,12 @@ export function UserFeedback({
         threadId: thread.id,
         id: draft.id,
       }).catch((cause: Error) => setError(errorText(t, cause)));
-    if (supported && !draft?.submissionUnknown) {
+    if (supported && !submissionLocked) {
       writeStoredFeedbackId(key, null);
       if (feedbackReadKey) turnResourceCache.delete(feedbackReadKey);
       draftLease.releaseDraft();
       setDraft(undefined);
-    } else if (draft?.submissionUnknown) {
+    } else if (submissionLocked) {
       persistLease({ open: false, dirty: true });
     }
   };
@@ -532,7 +536,7 @@ export function UserFeedback({
                   ref={reasonInput}
                   rows={3}
                   value={reason}
-                  disabled={!!draft?.submissionUnknown || busy}
+                  disabled={submissionLocked || busy}
                   maxLength={10000}
                   placeholder={rating === "up" ? "哪些地方对你有帮助？" : "哪里不符合你的预期？"}
                   onChange={(event) => {
@@ -549,7 +553,7 @@ export function UserFeedback({
                   disabled={
                     !reason.trim() ||
                     busy ||
-                    !!draft?.submissionUnknown ||
+                    submissionLocked ||
                     project.core?.features?.sidePreview !== true
                   }
                   onClick={() => void command("refine")}
@@ -635,7 +639,7 @@ export function UserFeedback({
                       rows={2}
                       value={followup}
                       maxLength={4096}
-                      disabled={active || busy || !!draft?.submissionUnknown}
+                      disabled={active || busy || submissionLocked}
                       placeholder="例如：强调重复尝试的问题，语气再客观一些"
                       onChange={(event) => {
                         const nextFollowup = event.target.value;
@@ -647,7 +651,7 @@ export function UserFeedback({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={!followup.trim() || active || busy || !!draft?.submissionUnknown}
+                    disabled={!followup.trim() || active || busy || submissionLocked}
                     onClick={() => void command("refine")}
                   >
                     <Send size={13} />
@@ -687,7 +691,7 @@ export function UserFeedback({
                 disabled={busy || active || !!draft?.refinementUnknown}
                 onClick={() => void command("submit")}
               >
-                {busy ? "处理中…" : draft?.submissionUnknown ? "重试原评价" : "提交评价"}
+                {busy ? "处理中…" : submissionLocked ? "重试原评价" : "提交评价"}
               </Button>
             </footer>
           </div>,

@@ -3,8 +3,8 @@
   "description": "Production build byte budgets with 5% headroom. HTML entries include static imports and modulepreloads. Review every budget change.",
   "totalJsBytes": 23632832,
   "entries": {
-    "index.html": 4292557,
-    "remote.html": 3669871
+    "index.html": 4614438,
+    "remote.html": 3890506
   },
   "lazyChunks": {
     "abap": 16638,

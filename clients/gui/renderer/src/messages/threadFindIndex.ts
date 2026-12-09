@@ -209,7 +209,7 @@ function collectTurnTargets(turn: Data): IndexedTarget[] {
       item.type === "agentMessage" && item.phase === "final_answer" && item.text?.trim(),
   );
   const tail = allSegments.findLast((item: Data) => item.type !== "timelineNotice");
-  const legacyReply =
+  const unphasedReply =
     turn.status === "completed" &&
     tail?.type === "agentMessage" &&
     allSegments.every((item: Data) => item.type !== "agentMessage" || item.phase == null)
@@ -217,14 +217,14 @@ function collectTurnTargets(turn: Data): IndexedTarget[] {
       : undefined;
   const responseMessage =
     finalMessage ??
-    legacyReply ??
+    unphasedReply ??
     allSegments.findLast((item: Data) => item.type === "agentMessage" && item.text?.trim());
   const terminalReplyId =
     finalMessage?.id ??
-    legacyReply?.id ??
+    unphasedReply?.id ??
     (turn.status !== "inProgress" ? responseMessage?.id : undefined);
 
-  const groups = progressGroups(allSegments, turnId, legacyReply?.id, terminalReplyId);
+  const groups = progressGroups(allSegments, turnId, unphasedReply?.id, terminalReplyId);
   const targets: IndexedTarget[] = [];
 
   for (const group of groups) {
