@@ -3,6 +3,8 @@ name: Release bundles
 on:
   workflow_dispatch:
   pull_request:
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -231,7 +233,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify local release contracts
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: python3 -m unittest discover -s scripts/tests -p test_release.py
       - name: Require applicable work
         env:

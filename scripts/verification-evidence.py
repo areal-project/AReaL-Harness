@@ -7,7 +7,16 @@ import os
 from pathlib import Path
 
 
-STATUSES = {"passed", "failed", "blocked", "pending", "running", "invalidated", "cancelled"}
+STATUSES = {
+    "passed",
+    "failed",
+    "blocked",
+    "pending",
+    "running",
+    "invalidated",
+    "cancelled",
+    "deferred-to-merge-queue",
+}
 FACT_STATUSES = {"passed", "failed", "blocked", "pending"}
 
 
@@ -180,13 +189,21 @@ def indexed(rows, label):
 
 def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=False):
     by_id = indexed(results, "result")
+    planned = indexed(plan.get("items", []), "planned check")
     journeys = []
     for name in plan.get("affectedJourneys", []):
         required = plan["journeyChecks"][name]
         if not required or len(required) != len(set(required)):
             raise ValueError(f"journey {name} must require unique checks")
         observed = [by_id[check] for check in required if check in by_id]
-        missing = [check for check in required if check not in by_id]
+        deferred_checks = [
+            check
+            for check in required
+            if check not in by_id and planned.get(check, {}).get("executionTier") == "merge-queue"
+        ]
+        missing = [
+            check for check in required if check not in by_id and check not in deferred_checks
+        ]
         states = []
         reasons = []
         for row in observed:
@@ -205,6 +222,9 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
                 reasons.extend(f"{row['id']}: {detail}" for detail in details if detail)
                 if not any(details):
                     reasons.append(f"{row['id']}: {status}")
+        if deferred_checks:
+            states.append("deferred-to-merge-queue")
+            reasons.extend(f"deferred to merge queue: {check}" for check in deferred_checks)
         if missing:
             states.append("pending")
             reasons.extend(f"missing check: {check}" for check in missing)
@@ -241,33 +261,59 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
             else:
                 if owner and owner["status"] == "passed":
                     raise ValueError("passed runner is missing required business evidence")
-                states.append("pending")
-                reasons.append("business evidence unavailable: " + contract["check"])
+                owner_deferred = (
+                    owner is not None and owner.get("status") == "deferred-to-merge-queue"
+                ) or (
+                    owner is None
+                    and planned.get(contract["check"], {}).get("executionTier") == "merge-queue"
+                )
+                fact_state = "deferred-to-merge-queue" if owner_deferred else "pending"
+                states.append(fact_state)
+                if owner_deferred:
+                    reasons.append(
+                        "business evidence deferred to merge queue: " + contract["check"]
+                    )
+                else:
+                    reasons.append("business evidence unavailable: " + contract["check"])
                 fact_summary = {
                     "facts": [
-                        {"id": fact, "status": "pending", "evidence": []}
+                        {"id": fact, "status": fact_state, "evidence": []}
                         for fact in contract["terminalFacts"]
                     ]
                 }
+        # 严格保持异常/未完成状态优先级高于 deferred-to-merge-queue，永不把推迟伪装成 passed。
         status = next(
             (
                 state
-                for state in ("invalidated", "failed", "blocked", "cancelled", "running", "pending")
+                for state in (
+                    "invalidated",
+                    "failed",
+                    "blocked",
+                    "cancelled",
+                    "running",
+                    "pending",
+                    "deferred-to-merge-queue",
+                )
                 if state in states
             ),
             "passed",
         )
-        journeys.append(
-            {
-                "id": name,
-                "requiredChecks": list(required),
-                "observedChecks": [row["id"] for row in observed],
-                "missingChecks": missing,
-                "blockReasons": reasons,
-                "status": status,
-                **fact_summary,
-            }
+        all_deferred = sorted(
+            set(deferred_checks)
+            | {row["id"] for row in observed if row.get("status") == "deferred-to-merge-queue"}
         )
+        journey_row = {
+            "id": name,
+            "requiredChecks": list(required),
+            "observedChecks": [row["id"] for row in observed],
+            "missingChecks": missing,
+            "blockReasons": reasons,
+            "status": status,
+            **fact_summary,
+        }
+        if all_deferred:
+            journey_row["deferredChecks"] = all_deferred
+        journeys.append(journey_row)
     return journeys
 
 

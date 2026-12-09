@@ -20,6 +20,8 @@ on:
         options: ['3', '4', '5']
         default: '3'
   pull_request:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
 
@@ -68,9 +70,13 @@ jobs:
       linux_core_contracts: ${{ steps.scope.outputs.linux_core_contracts }}
       relay: ${{ steps.scope.outputs.relay }}
       gui_build: ${{ steps.scope.outputs.gui_build }}
+      core_contracts: ${{ steps.scope.outputs.core_contracts }}
+      gui_native_checks: ${{ steps.scope.outputs.gui_native_checks }}
       plan_hash: ${{ steps.scope.outputs.plan_hash }}
       comparison_base: ${{ steps.scope.outputs.comparison_base }}
       selection_mode: ${{ steps.scope.outputs.selection_mode }}
+      tiering_enabled: ${{ steps.scope.outputs.tiering_enabled }}
+      selected_tier: ${{ steps.scope.outputs.selected_tier }}
       baseline_matrix: ${{ steps.tests.outputs.baseline }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -83,7 +89,14 @@ jobs:
       - name: Validate workflow definitions before scheduling builds
         run: python3 scripts/check-workflows.py
       - id: scope
-        run: python3 scripts/ci-scope.py
+        env:
+          ENABLE_MERGE_QUEUE_TIERING: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_TIERING == 'true' }}
+        run: |
+          args=()
+          if [ "$ENABLE_MERGE_QUEUE_TIERING" = "true" ]; then
+            args+=(--merge-queue-tiering)
+          fi
+          python3 scripts/ci-scope.py "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ci-plan-${{ github.run_id }}
@@ -1047,7 +1060,7 @@ jobs:
   core-contract-shards:
     name: macOS Core contracts (${{ matrix.lane }})
     needs: [scope, gui-linux-build, gui]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
+    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_build == 'true' && (needs.scope.outputs.core_contracts == 'true' || needs.scope.outputs.gui_native_checks == 'true') && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
     runs-on: macos-15
     timeout-minutes: 15
     strategy:
@@ -1142,7 +1155,7 @@ jobs:
   core-contracts:
     name: macOS Core contracts
     needs: [scope, core-contract-shards]
-    if: ${{ always() && needs.scope.outputs.gui_build == 'true' }}
+    if: ${{ always() && needs.scope.outputs.gui_build == 'true' && (needs.scope.outputs.core_contracts == 'true' || needs.scope.outputs.gui_native_checks == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -1400,7 +1413,7 @@ jobs:
 
   gate:
     name: GUI gate
-    needs: [scope, gui-health, gui-linux-build, gui-portable, gui-unit, gui-browser, gui-linux-core-build, gui-web-core, linux-core-contracts, relay-contracts, gui, core-contracts, smoke]
+    needs: [scope, gui-health, gui-linux-build, gui-portable, gui-unit, gui-browser, gui-linux-core-build, gui-web-core, linux-core-contracts, relay-contracts, gui, core-contract-shards, core-contracts, smoke]
     if: always()
     permissions:
       contents: read
@@ -1417,12 +1430,22 @@ jobs:
           python-version: '3.13'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           pattern: ci-checks-${{ github.run_id }}-*
           path: target/ci/checks
       - name: Require every applicable current-run check and runner test
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-gate.py --workflow gui --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}"
+          TIERING_ENABLED: ${{ needs.scope.outputs.tiering_enabled }}
+        run: |
+          args=()
+          if [ "$TIERING_ENABLED" = "true" ]; then
+            args+=(--merge-queue-tiering)
+          fi
+          python3 scripts/ci-gate.py --workflow gui --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" "${args[@]}"
       - name: Prune stale main-branch Actions caches after saves
         if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
         env:
