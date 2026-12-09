@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,15 +29,8 @@ const sourceHashes = Object.fromEntries(
     ]),
   ),
 );
-const workbench = JSON.parse(await readFile(join(gui, "packages/workbench/package.json"), "utf8"));
-const vite = await createServer({
-  root: join(gui, "renderer"),
-  configFile: join(gui, "renderer/vite.config.ts"),
-  mode: "design-system",
-  optimizeDeps: {
-    include: Object.keys(workbench.exports).map((path) => `@areal/workbench${path.slice(1)}`),
-  },
-  server: { host: "127.0.0.1", port: 0 },
+const vite = await createRendererSmokeServer({
+  entry: "test-fixtures/navigation-cache.tsx",
   plugins: [
     {
       name: "navigation-cache-measurement",

@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), ".."),
   root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
 const rendererRequire = createRequire(join(gui, "renderer/package.json"));
 const { chromium } = require("playwright-core");
-const { createServer } = await import(pathToFileURL(rendererRequire.resolve("vite")).href);
 const evidence = resolve(
   process.env.AREAL_PLUGIN_DETAIL_EVIDENCE ??
     join(root, ".scratch/plugin-detail-implementation/ui-" + Date.now()),
@@ -61,12 +61,9 @@ function App(){const [epoch,setEpoch]=useState(0),[,setConnectionEpoch]=useState
 const project={id:'fixture',name:'workspace',root:'/fixture',state:{connected:!mode.startsWith('disconnected')},profiles:[{id:'standard',revision:1}],pending:mode==='project-unknown'?[{method:'areal/thread/start',params:{requestId:'00000000-0000-4000-a000-000000000111'},awaitingResponse:false}]:(mode==='side-unknown'||mode==='side-uninstalled')?[{method:'areal/side/create',params:{requestId:'00000000-0000-4000-a000-000000000333',sourceThreadId:'existing'},awaitingResponse:false}]:mode==='project-config-unknown'?[{method:'areal/mcp/configure',params:{requestId:'00000000-0000-4000-a000-000000000222'},awaitingResponse:false}]:[]};window.pluginFixture.pending=project.pending;return <UnsavedChangesProvider><div style={{height:'100vh',display:'flex',background:'var(--color-background)'}}><PluginCenter key={epoch} project={mode.startsWith('offline')?undefined:project} projects={mode.startsWith('offline')?[]:[project]} action={action} active surface={surface} marketRequest={0} onSettings={()=>setSurface("settings")} onMarket={()=>setSurface("workspace")} onChooseProject={()=>{calls.push({name:'chooseProject'});}} onSelectProject={()=>{}} onRunCommand={async(command)=>{calls.push({name:'send',command});}} onStartDraft={async(seed)=>{calls.push({operation:'startDraft',seed});}} /></div></UnsavedChangesProvider>;}
 createRoot(document.getElementById('root')).render(<ApplicationIntlProvider><ToastHost/><App/></ApplicationIntlProvider>);`,
 );
-const workbench = JSON.parse(await readFile(join(gui, "packages/workbench/package.json"), "utf8"));
-const server = await createServer({
-  root: join(gui, "renderer"),
-  configFile: join(gui, "renderer/vite.config.ts"),
-  mode: "design-system",
+const server = await createRendererSmokeServer({
   appType: "custom",
+  entry: fixture,
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
@@ -74,13 +71,7 @@ const server = await createServer({
       "react-dom": dirname(rendererRequire.resolve("react-dom/package.json")),
     },
   },
-  optimizeDeps: {
-    entries: [fixture],
-    include: Object.entries(workbench.exports)
-      .filter(([, entry]) => entry.default?.endsWith(".cjs"))
-      .map(([name]) => `@areal/workbench${name.slice(1)}`),
-  },
-  server: { host: "127.0.0.1", port: 0, fs: { allow: [root] } },
+  server: { fs: { allow: [root] } },
 });
 server.middlewares.use(async (req, res, next) => {
   if (req.url !== "/plugin-detail-acceptance.html") return next();

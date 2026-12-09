@@ -422,6 +422,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["conversation", "history", "design"],
     "requires": ["browser", "gui-build", "git"],
+    "ciSmoke": "reading-checkpoint",
     "notes": "Chrome production Messages and reading checkpoint persistence; counts synchronous encoding work and verifies reload anchors."
   },
   {
@@ -485,8 +486,18 @@
     "platforms": ["darwin", "linux"],
     "areas": ["conversation", "history", "design"],
     "requires": ["browser", "gui-build", "git"],
-    "ciSmoke": "conversation-reading",
+    "testFiles": ["scripts/conversation-reading-fixture.mjs"],
     "notes": "Production Messages and Desktop history with deterministic Core RPCs check evicted-page restore, reobservation, streaming and reflow. No provider or package coverage."
+  },
+  {
+    "script": "test:conversation-reading:cold",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["conversation", "history", "design"],
+    "requires": ["browser", "gui-build", "git"],
+    "ciSmoke": "conversation-reading",
+    "testFiles": ["scripts/support/vite-smoke-server.mjs"],
+    "notes": "Cold-cache run (AREAL_SMOKE_COLD=1) of test:conversation-reading using isolated Vite cacheDir so stale renderer optimizeDeps caches cannot mask cold-start failures."
   },
   {
     "script": "test:content-reading",
@@ -733,7 +744,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["plugins"],
-    "requires": ["electron", "core-binary", "gui-build", "git"]
+    "requires": ["electron", "core-binary", "gui-build", "git"],
+    "testFiles": ["scripts/plugin-detail-ui-smoke.mjs"]
   },
   {
     "script": "test:bug-report",
@@ -934,7 +946,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux", "win32"],
     "areas": ["design"],
-    "requires": ["chrome"]
+    "requires": ["browser"],
+    "ciSmoke": "resize-observer"
   },
   {
     "script": "test:ci-budget-counterexample",

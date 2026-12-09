@@ -5,7 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { createServer, transformWithOxc } from "vite-plus";
+import { transformWithOxc } from "vite-plus";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
 const { chromium } = require("playwright-core");
@@ -81,19 +82,9 @@ function Fixture(){
 createRoot(document.getElementById('root')).render(<ApplicationIntlProvider><ToastHost/><Fixture/></ApplicationIntlProvider>);
 `;
 const virtual = "\0worktree-fixture.tsx";
-const vite = await createServer({
-  root: join(gui, "renderer"),
-  configFile: join(gui, "renderer/vite.config.ts"),
-  mode: "design-system",
-  // 虚拟夹具入口不在 HTML 扫描范围内，显式预构建它使用的 CommonJS 契约子路径。
-  optimizeDeps: {
-    include: Object.keys(
-      JSON.parse(await readFile(join(gui, "packages/workbench/package.json"), "utf8")).exports,
-    )
-      .filter((name) => name.startsWith("./desktop-contract/"))
-      .map((name) => `@areal/workbench/${name.slice(2)}`),
-  },
-  server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+const vite = await createRendererSmokeServer({
+  // 虚拟夹具入口不在 HTML 扫描范围内，由共享 helper 预构建浏览器安全契约子路径。
+  server: { hmr: false, watch: null },
   plugins: [
     {
       name: "worktree-production-fixture",

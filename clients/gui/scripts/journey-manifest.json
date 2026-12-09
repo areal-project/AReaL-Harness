@@ -28,7 +28,7 @@
       "checks": [
         "smoke:test:ux-journeys",
         "smoke:test:web-journeys",
-        "smoke:test:conversation-reading"
+        "smoke:test:conversation-reading:cold"
       ],
       "evidenceCheck": "smoke:test:web-journeys",
       "recipes": [
@@ -60,7 +60,7 @@
       "checks": [
         "smoke:test:history-compat",
         "smoke:test:service-reopen",
-        "smoke:test:conversation-reading"
+        "smoke:test:conversation-reading:cold"
       ],
       "evidenceCheck": "smoke:test:service-reopen",
       "boundaries": ["request-admission", "host-lifecycle", "history-projection"]

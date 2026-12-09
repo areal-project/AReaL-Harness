@@ -615,3 +615,57 @@ describe("no-raw-timer", () => {
     expect(allowed.status, allowed.stdout + allowed.stderr).toBe(0);
   });
 });
+
+describe("no-smoke-exports-scrape", () => {
+  test.each([
+    "createServer({ optimizeDeps: { include: Object.keys(workbench.exports).map((p) => p) } });",
+    "createServer({ optimizeDeps: { include: Object.entries(pkg.exports).filter(Boolean).map(([k]) => k) } });",
+    "createServer({ optimizeDeps: { include: ['@areal/workbench/history-projection', ...Object.keys(require('../packages/workbench/package.json').exports)] } });",
+    "createServer({ optimizeDeps: { include: Object.keys(JSON.parse(raw).exports) } });",
+    "const deps = Object.keys(workbench.exports).map((p) => p); createServer({ optimizeDeps: { include: deps } });",
+    "const { exports: pkgExports } = workbench; createServer({ optimizeDeps: { include: Object.values(pkgExports) } });",
+  ])("rejects package exports scrape in optimizeDeps: %s", (source) => {
+    const result = lint("no-smoke-exports-scrape", source, "scripts/sample-smoke.mjs");
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("areal(no-smoke-exports-scrape)");
+    expect(result.output).toContain("vite-smoke-server.mjs");
+  });
+
+  test.each([
+    'createServer({ optimizeDeps: { include: ["@areal/workbench/history-projection"] } });',
+    "createRendererSmokeServer({ entry: 'test-fixtures/reading-checkpoint.tsx' });",
+    "const keys = Object.keys(workbench.exports); console.log(keys.length);",
+  ])("accepts explicit optimizeDeps or non-optimizeDeps reads: %s", (source) => {
+    expect(lint("no-smoke-exports-scrape", source, "scripts/sample-smoke.mjs").status).toBe(0);
+  });
+
+  test("project vite.config.mts enforces rule on scripts and passes on vite-smoke-server.mjs", () => {
+    const vp = join(root, "node_modules/vite-plus/bin/vp");
+    const helperCheck = spawnSync(
+      process.execPath,
+      [vp, "lint", "scripts/support/vite-smoke-server.mjs"],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(helperCheck.status, helperCheck.stdout + helperCheck.stderr).toBe(0);
+
+    const project = join(scratch, "exports-scrape-config");
+    mkdirSync(join(project, "scripts"), { recursive: true });
+    writeFileSync(
+      join(project, "package.json"),
+      '{"name":"exports-scrape-fixture","private":true,"type":"module"}',
+    );
+    copyFileSync(join(root, "vite.config.mts"), join(project, "vite.config.mts"));
+    symlinkSync(join(root, "node_modules"), join(project, "node_modules"));
+    symlinkSync(join(root, "oxlint-plugin-areal"), join(project, "oxlint-plugin-areal"));
+    writeFileSync(
+      join(project, "scripts/bad-smoke.mjs"),
+      "export const config = { optimizeDeps: { include: Object.keys(pkg.exports) } };\n",
+    );
+    const rejected = spawnSync(process.execPath, [vp, "lint", "scripts/bad-smoke.mjs"], {
+      cwd: project,
+      encoding: "utf8",
+    });
+    expect(rejected.status, rejected.stdout + rejected.stderr).toBe(1);
+    expect(rejected.stdout + rejected.stderr).toContain("no-smoke-exports-scrape");
+  });
+});
