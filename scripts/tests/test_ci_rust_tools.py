@@ -1,0 +1,581 @@
+"""验证 scripts/ci-rust-tools.py 的 SHA-256 校验、tar 安全、mold 探针、缓存回收与 nextest 分片校验。"""
+
+from __future__ import annotations
+
+from contextlib import redirect_stdout
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("ci_rust_tools", ROOT / "scripts/ci-rust-tools.py")
+assert SPEC is not None and SPEC.loader is not None
+tools = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = tools
+SPEC.loader.exec_module(tools)
+
+
+def _make_tar_gz(entries: list[tuple[str, bytes | None, str | None]]) -> bytes:
+    """构造内存 tar.gz；entry 为 (name, file_bytes_or_None, symlink_target_or_None)。"""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, content, linkname in entries:
+            info = tarfile.TarInfo(name=name)
+            if linkname is not None:
+                info.type = tarfile.SYMTYPE
+                info.linkname = linkname
+                archive.addfile(info)
+            elif content is None:
+                info.type = tarfile.DIRTYPE
+                archive.addfile(info)
+            else:
+                info.size = len(content)
+                info.mode = 0o755
+                archive.addfile(info, io.BytesIO(content))
+    return buffer.getvalue()
+
+
+def _make_tool_spec(
+    tool_name: str,
+    member: str,
+    binary_bytes: bytes,
+    archive_bytes: bytes,
+    *,
+    os_name: str = "Linux",
+    arch: str = "x86_64",
+    symlinks: tuple[tuple[str, str], ...] = (),
+):
+    return tools.ToolSpec(
+        tool=tool_name,
+        version="v1.0.0-test",
+        os_name=os_name,
+        arch=arch,
+        url=f"https://example.invalid/{tool_name}.tar.gz",
+        archive_sha256=hashlib.sha256(archive_bytes).hexdigest(),
+        member=member,
+        binary_name=tool_name,
+        binary_sha256=hashlib.sha256(binary_bytes).hexdigest(),
+        symlinks=symlinks,
+    )
+
+
+class PinnedToolInstallerTests(unittest.TestCase):
+    def test_pinned_specs_have_real_64_hex_sha256_digests(self):
+        required_keys = {
+            ("sccache", "Linux", "x86_64"),
+            ("sccache", "Darwin", "arm64"),
+            ("mold", "Linux", "x86_64"),
+            ("cargo-nextest", "Linux", "x86_64"),
+        }
+        self.assertTrue(required_keys.issubset(tools.PINNED_TOOLS.keys()))
+        for key in required_keys:
+            spec = tools.PINNED_TOOLS[key]
+            self.assertEqual(len(spec.archive_sha256), 64)
+            self.assertEqual(len(spec.binary_sha256), 64)
+            int(spec.archive_sha256, 16)
+            int(spec.binary_sha256, 16)
+        self.assertIn(("ld.mold", "mold"), tools.PINNED_TOOLS[("mold", "Linux", "x86_64")].symlinks)
+
+    def test_install_verifies_sha256_skips_cached_hit_and_appends_github_path(self):
+        mold_bytes = b"#!/bin/sh\necho mold-test\n"
+        mold_archive = _make_tar_gz(
+            [
+                ("mold-test", None, None),
+                ("mold-test/bin", None, None),
+                ("mold-test/bin/mold", mold_bytes, None),
+                ("mold-test/bin/ld.mold", None, "mold"),
+            ]
+        )
+        mold_spec = _make_tool_spec(
+            "mold",
+            "mold-test/bin/mold",
+            mold_bytes,
+            mold_archive,
+            symlinks=(("ld.mold", "mold"),),
+        )
+        downloads: list[str] = []
+
+        def fake_fetch(url: str) -> bytes:
+            downloads.append(url)
+            return mold_archive
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.dict(tools.PINNED_TOOLS, {("mold", "Linux", "x86_64"): mold_spec}, clear=True),
+        ):
+            dest = Path(temporary) / "tools"
+            github_path = Path(temporary) / "github_path"
+            first = tools.install_tools(
+                tools=["mold"],
+                dest=dest,
+                os_name="Linux",
+                arch="x86_64",
+                github_path=github_path,
+                fetcher=fake_fetch,
+            )
+            self.assertEqual(downloads, [mold_spec.url])
+            self.assertEqual(first["tools"][0]["status"], "installed")
+            self.assertTrue(first["githubPathUpdated"])
+            installed_bin = dest / "bin/mold"
+            self.assertTrue(installed_bin.is_file())
+            self.assertTrue(os.access(installed_bin, os.X_OK))
+            self.assertEqual(os.readlink(dest / "bin/ld.mold"), "mold")
+            self.assertEqual(
+                github_path.read_text(encoding="utf-8").splitlines(),
+                [str((dest / "bin").resolve())],
+            )
+
+            # 二次安装命中本地校验缓存，不得触发重复下载，也不重复写 GITHUB_PATH。
+            second = tools.install_tools(
+                tools=["mold"],
+                dest=dest,
+                os_name="Linux",
+                arch="x86_64",
+                github_path=github_path,
+                fetcher=fake_fetch,
+            )
+            self.assertEqual(len(downloads), 1)
+            self.assertEqual(second["tools"][0]["status"], "cached")
+            self.assertFalse(second["githubPathUpdated"])
+
+            # 篡改本地缓存二进制后，必须重新下载并覆盖恢复。
+            installed_bin.write_bytes(b"corrupted")
+            third = tools.install_tools(
+                tools=["mold"],
+                dest=dest,
+                os_name="Linux",
+                arch="x86_64",
+                github_path=github_path,
+                fetcher=fake_fetch,
+            )
+            self.assertEqual(len(downloads), 2)
+            self.assertEqual(third["tools"][0]["status"], "installed")
+            self.assertEqual(installed_bin.read_bytes(), mold_bytes)
+
+    def test_sha256_mismatch_fails_closed_before_extraction(self):
+        good_bytes = b"good-binary"
+        good_archive = _make_tar_gz([("sccache", good_bytes, None)])
+        bad_archive = _make_tar_gz([("sccache", b"tampered-binary", None)])
+        spec = _make_tool_spec("sccache", "sccache", good_bytes, good_archive)
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.dict(tools.PINNED_TOOLS, {("sccache", "Linux", "x86_64"): spec}, clear=True),
+        ):
+            dest = Path(temporary) / "tools"
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                tools.install_tools(
+                    tools=["sccache"],
+                    dest=dest,
+                    os_name="Linux",
+                    arch="x86_64",
+                    fetcher=lambda _url: bad_archive,
+                )
+            self.assertFalse((dest / "bin/sccache").exists())
+
+    def test_tar_path_traversal_and_unsafe_symlinks_rejected(self):
+        binary_bytes = b"binary"
+        malicious_archives = [
+            (
+                "traversal",
+                _make_tar_gz([("../escape", b"evil", None), ("cargo-nextest", binary_bytes, None)]),
+            ),
+            (
+                "absolute",
+                _make_tar_gz(
+                    [("/etc/passwd", b"evil", None), ("cargo-nextest", binary_bytes, None)]
+                ),
+            ),
+            (
+                "escaping-symlink",
+                _make_tar_gz(
+                    [
+                        ("dir/link", None, "../../outside"),
+                        ("cargo-nextest", binary_bytes, None),
+                    ]
+                ),
+            ),
+            (
+                "absolute-symlink",
+                _make_tar_gz(
+                    [
+                        ("dir/link", None, "/bin/sh"),
+                        ("cargo-nextest", binary_bytes, None),
+                    ]
+                ),
+            ),
+            (
+                "target-is-symlink",
+                _make_tar_gz(
+                    [
+                        ("real-bin", binary_bytes, None),
+                        ("cargo-nextest", None, "real-bin"),
+                    ]
+                ),
+            ),
+        ]
+        for label, archive_bytes in malicious_archives:
+            with self.subTest(case=label):
+                spec = _make_tool_spec(
+                    "cargo-nextest", "cargo-nextest", binary_bytes, archive_bytes
+                )
+                with self.assertRaises(ValueError):
+                    tools.extract_verified_binary(archive_bytes, spec)
+
+    def test_unsupported_tool_on_macos_rejected(self):
+        with self.assertRaisesRegex(ValueError, "not supported"):
+            tools.resolve_tool_spec("mold", "Darwin", "arm64")
+        with self.assertRaisesRegex(ValueError, "not supported"):
+            tools.resolve_tool_spec("cargo-nextest", "Darwin", "arm64")
+
+
+class VerifyLinuxMoldTests(unittest.TestCase):
+    def test_rejects_conflicting_rustflags_env(self):
+        with self.assertRaisesRegex(ValueError, "RUSTFLAGS must be unset"):
+            tools.verify_linux_mold(env={"RUSTFLAGS": "-C opt-level=2"})
+        with self.assertRaisesRegex(ValueError, "CARGO_ENCODED_RUSTFLAGS must be unset"):
+            tools.verify_linux_mold(env={"CARGO_ENCODED_RUSTFLAGS": "-C\x1fopt-level=2"})
+
+    def test_asserts_mold_linker_output(self):
+        seen_env: dict[str, str] = {}
+
+        def fake_run(cmd, *, cwd, env, text, capture_output, check):
+            seen_env.update(env)
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout="", stderr="mold 3.0.0 (compatible with GNU ld)\n"
+            )
+
+        result = tools.verify_linux_mold(env={"PATH": "/usr/bin"}, runner=fake_run)
+        self.assertTrue(result["verified"])
+        self.assertEqual(seen_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"], "clang")
+        self.assertIn("-fuse-ld=mold", seen_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"])
+
+        def missing_mold_run(cmd, *, cwd, env, text, capture_output, check):
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="GNU ld 2.42\n")
+
+        with self.assertRaisesRegex(ValueError, "did not report mold"):
+            tools.verify_linux_mold(env={"PATH": "/usr/bin"}, runner=missing_mold_run)
+
+
+class CachePruningTests(unittest.TestCase):
+    @staticmethod
+    def _entry(
+        entry_id: int,
+        key: str,
+        size: int,
+        created_at: str,
+        ref: str = "refs/heads/main",
+    ) -> dict[str, object]:
+        return {
+            "id": entry_id,
+            "key": key,
+            "ref": ref,
+            "size_in_bytes": size,
+            "created_at": created_at,
+            "last_accessed_at": created_at,
+        }
+
+    def test_retention_policy_respects_v1_v2_ref_filter_and_unowned_prefixes(self):
+        caches = [
+            # sccache Linux: 4 条保留最新 2 条
+            self._entry(1, "sccache-v1-Linux-X64-lockA-20260401", 800, "2026-04-01T00:00:00Z"),
+            self._entry(2, "sccache-v1-Linux-X64-lockA-20260402", 800, "2026-04-02T00:00:00Z"),
+            self._entry(3, "sccache-v1-Linux-X64-lockB-20260403", 800, "2026-04-03T00:00:00Z"),
+            self._entry(4, "sccache-v1-Linux-X64-lockB-20260404", 800, "2026-04-04T00:00:00Z"),
+            # core-prebuilt Linux v1 + v2 共用保留 4 条：旧 v1 自动淘汰
+            self._entry(10, "core-prebuilt-v1-Linux-X64-old1", 400, "2026-04-01T00:00:00Z"),
+            self._entry(11, "core-prebuilt-v1-Linux-X64-old2", 400, "2026-04-02T00:00:00Z"),
+            self._entry(12, "core-prebuilt-v2-Linux-X64-new1", 400, "2026-04-03T00:00:00Z"),
+            self._entry(13, "core-prebuilt-v2-Linux-X64-new2", 400, "2026-04-04T00:00:00Z"),
+            self._entry(14, "core-prebuilt-v2-Linux-X64-new3", 400, "2026-04-05T00:00:00Z"),
+            self._entry(15, "core-prebuilt-v2-Linux-X64-new4", 400, "2026-04-06T00:00:00Z"),
+            # gui-tasks-Linux: 4 条保留最新 3 条
+            self._entry(20, "gui-tasks-Linux-1", 100, "2026-04-01T00:00:00Z"),
+            self._entry(21, "gui-tasks-Linux-2", 100, "2026-04-02T00:00:00Z"),
+            self._entry(22, "gui-tasks-Linux-3", 100, "2026-04-03T00:00:00Z"),
+            self._entry(23, "gui-tasks-Linux-4", 100, "2026-04-04T00:00:00Z"),
+            # 非 main 分支缓存，即使命中前缀也绝对不能删
+            self._entry(
+                30,
+                "sccache-v1-Linux-X64-pr-1",
+                800,
+                "2026-03-01T00:00:00Z",
+                ref="refs/pull/42/merge",
+            ),
+            self._entry(
+                31,
+                "core-prebuilt-v1-Linux-X64-pr-1",
+                400,
+                "2026-03-01T00:00:00Z",
+                ref="refs/heads/feature-branch",
+            ),
+            # 未受管前缀缓存，绝对不能删
+            self._entry(40, "node-cache-Linux-1", 500, "2026-03-01T00:00:00Z"),
+        ]
+        plan = tools.plan_cache_pruning(caches, max_bytes=10_000)
+        deleted_ids = {item["id"] for item in plan["toDelete"]}
+        self.assertEqual(deleted_ids, {1, 2, 10, 11, 20})
+        self.assertEqual(plan["deletedBytes"], 800 + 800 + 400 + 400 + 100)
+        self.assertEqual(plan["totalBytesAfter"], plan["totalBytesBefore"] - plan["deletedBytes"])
+        self.assertEqual(plan["quotaStatus"], "ok")
+
+    def test_pagination_dry_run_and_delete_invocations(self):
+        # 构造跨两页（100 + 2）的缓存列表，验证分页抓取与 dry-run / 实删行为。
+        page1 = [
+            self._entry(i, f"node-cache-Linux-{i}", 10, f"2026-04-01T00:{i:02d}:00Z")
+            for i in range(1, 101)
+        ]
+        page2 = [
+            self._entry(201, "sccache-v1-macOS-ARM64-a", 100, "2026-04-01T00:00:00Z"),
+            self._entry(202, "sccache-v1-macOS-ARM64-b", 100, "2026-04-02T00:00:00Z"),
+            self._entry(203, "sccache-v1-macOS-ARM64-c", 100, "2026-04-03T00:00:00Z"),
+        ]
+        delete_calls: list[str] = []
+
+        def fake_gh(cmd, *, cwd, text, capture_output, check):
+            if "-X" in cmd and "DELETE" in cmd:
+                delete_calls.append(cmd[-1])
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            endpoint = cmd[-1]
+            if endpoint.endswith("&page=1"):
+                payload = {"total_count": 103, "actions_caches": page1}
+            elif endpoint.endswith("&page=2"):
+                payload = {"total_count": 103, "actions_caches": page2}
+            else:
+                payload = {"total_count": 103, "actions_caches": []}
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+
+        dry = tools.prune_caches(
+            repo="areal-project/AReaL-Harness",
+            max_bytes=2000,
+            dry_run=True,
+            runner=fake_gh,
+        )
+        self.assertEqual(dry["totalCount"], 103)
+        self.assertEqual(dry["deletedCount"], 1)
+        self.assertEqual([item["id"] for item in dry["deleted"]], [201])
+        self.assertEqual(delete_calls, [])
+
+        live = tools.prune_caches(
+            repo="areal-project/AReaL-Harness",
+            max_bytes=2000,
+            dry_run=False,
+            runner=fake_gh,
+        )
+        self.assertEqual(live["deletedCount"], 1)
+        self.assertEqual(delete_calls, ["repos/areal-project/AReaL-Harness/actions/caches/201"])
+
+    def test_five_publish_cycles_with_lockfile_rotation_stay_under_8gb_budget(self):
+        # 模拟 5 个 main 发布周期：包含 Cargo.lock 轮换、Linux v1->v2 迁移及代表性 PR/Node 存量缓存。
+        mb = 1_000_000
+        next_id = 1
+        caches: list[dict[str, object]] = [
+            self._entry(1000, "node-cache-Linux-lock1", 650 * mb, "2026-04-01T00:00:00Z"),
+            self._entry(1001, "gui-store-macOS-lock1", 750 * mb, "2026-04-01T00:00:00Z"),
+            self._entry(
+                1002,
+                "gui-tasks-Linux-pr-99",
+                120 * mb,
+                "2026-04-01T00:00:00Z",
+                ref="refs/pull/99/merge",
+            ),
+            # 迁移前遗留的 2 条 Linux v1 prebuilt 缓存
+            self._entry(
+                1003, "core-prebuilt-v1-Linux-X64-legacy1", 280 * mb, "2026-04-01T01:00:00Z"
+            ),
+            self._entry(
+                1004, "core-prebuilt-v1-Linux-X64-legacy2", 280 * mb, "2026-04-01T02:00:00Z"
+            ),
+        ]
+
+        for cycle in range(1, 6):
+            ts = f"2026-04-0{cycle + 1}T12:00:00Z"
+            lock_hash = f"lock{(cycle + 1) // 2}"
+            linux_gen = "v1" if cycle == 1 else "v2"
+            new_entries = [
+                (f"sccache-v1-Linux-X64-{lock_hash}-d{cycle}", 950 * mb),
+                (f"sccache-v1-macOS-ARM64-{lock_hash}-d{cycle}", 850 * mb),
+                (f"core-prebuilt-{linux_gen}-Linux-X64-sha{cycle}", 280 * mb),
+                (f"core-prebuilt-v1-macOS-ARM64-sha{cycle}", 320 * mb),
+                (f"gui-tasks-Linux-{lock_hash}-main-{cycle}", 140 * mb),
+            ]
+            for key, size in new_entries:
+                caches.append(self._entry(next_id, key, size, ts))
+                next_id += 1
+
+            plan = tools.plan_cache_pruning(caches, max_bytes=tools.DEFAULT_MAX_CACHE_BYTES)
+            delete_ids = {item["id"] for item in plan["toDelete"]}
+            caches = [item for item in caches if int(item["id"]) not in delete_ids]
+
+            self.assertEqual(plan["quotaStatus"], "ok", f"cycle {cycle} exceeded 8.0 GB budget")
+            self.assertLess(plan["totalBytesAfter"], 8_000_000_000)
+
+        # 5 个周期后所有遗留 Linux v1 prebuilt 均已被 4 条最新 v2 自然淘汰，且 PR 缓存未受影响。
+        remaining_keys = {str(item["key"]) for item in caches}
+        self.assertFalse(
+            any(key.startswith("core-prebuilt-v1-Linux-X64-") for key in remaining_keys)
+        )
+        self.assertIn("gui-tasks-Linux-pr-99", remaining_keys)
+
+    def test_over_budget_reports_status_and_cli_fail_flag(self):
+        caches = [self._entry(1, "node-cache-Linux-huge", 8_500_000_000, "2026-04-01T00:00:00Z")]
+        plan = tools.plan_cache_pruning(caches, max_bytes=8_000_000_000)
+        self.assertEqual(plan["quotaStatus"], "over_budget")
+        seen_calls: list[list[str]] = []
+
+        def fake_gh(cmd, *, cwd, text, capture_output, check):
+            seen_calls.append(list(cmd))
+            payload = {"total_count": 1, "actions_caches": caches}
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+
+        stdout = io.StringIO()
+        with (
+            patch.object(tools.subprocess, "run", side_effect=fake_gh),
+            redirect_stdout(stdout),
+        ):
+            code = tools.main(
+                [
+                    "prune-caches",
+                    "--repo",
+                    "areal-project/AReaL-Harness",
+                    "--dry-run",
+                    "--fail-on-over-budget",
+                ]
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(len(seen_calls), 1)
+        reported = json.loads(stdout.getvalue())
+        self.assertEqual(reported["quotaStatus"], "over_budget")
+        self.assertEqual(reported["totalBytesAfter"], 8_500_000_000)
+
+
+class NextestPartitionVerificationTests(unittest.TestCase):
+    @staticmethod
+    def _nextest_payload(cases: dict[str, dict[str, dict[str, object]]]) -> dict[str, object]:
+        return {
+            "rust-suites": {
+                suite: {"package-name": "areal-engine", "testcases": testcases}
+                for suite, testcases in cases.items()
+            }
+        }
+
+    def test_exact_disjoint_union_passes_and_ignores_mismatched_filter_entries(self):
+        unpartitioned = self._nextest_payload(
+            {
+                "areal-engine::unit": {
+                    "alpha": {"ignored": False, "filter-match": {"status": "matches"}},
+                    "beta": {"ignored": False, "filter-match": {"status": "matches"}},
+                    "gamma": {"ignored": False, "filter-match": {"status": "matches"}},
+                    "delta": {"ignored": False, "filter-match": {"status": "matches"}},
+                    "filtered_out": {"ignored": False, "filter-match": {"status": "mismatch"}},
+                }
+            }
+        )
+        partitions = [
+            (
+                "count:1/4",
+                self._nextest_payload(
+                    {
+                        "areal-engine::unit": {
+                            "alpha": {"filter-match": {"status": "matches"}},
+                            "beta": {"filter-match": {"status": "mismatch"}},
+                        }
+                    }
+                ),
+            ),
+            (
+                "count:2/4",
+                self._nextest_payload(
+                    {"areal-engine::unit": {"beta": {"filter-match": {"status": "matches"}}}}
+                ),
+            ),
+            (
+                "count:3/4",
+                self._nextest_payload(
+                    {"areal-engine::unit": {"gamma": {"filter-match": {"status": "matches"}}}}
+                ),
+            ),
+            (
+                "count:4/4",
+                self._nextest_payload(
+                    {"areal-engine::unit": {"delta": {"filter-match": {"status": "matches"}}}}
+                ),
+            ),
+        ]
+        result = tools.verify_nextest_partitions(unpartitioned, partitions)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["expectedCount"], 4)
+        self.assertEqual(result["unionCount"], 4)
+        self.assertEqual(result["missing"], [])
+        self.assertEqual(result["extra"], [])
+        self.assertEqual(result["duplicates"], {})
+
+    def test_detects_missing_duplicate_and_extra_tests_and_cli_exit_code(self):
+        unpartitioned = self._nextest_payload(
+            {
+                "areal-engine::unit": {
+                    "t1": {"filter-match": {"status": "matches"}},
+                    "t2": {"filter-match": {"status": "matches"}},
+                    "t3": {"filter-match": {"status": "matches"}},
+                }
+            }
+        )
+        p1 = self._nextest_payload(
+            {
+                "areal-engine::unit": {
+                    "t1": {"filter-match": {"status": "matches"}},
+                    "t2": {"filter-match": {"status": "matches"}},
+                }
+            }
+        )
+        p2 = self._nextest_payload(
+            {
+                "areal-engine::unit": {
+                    "t2": {"filter-match": {"status": "matches"}},
+                    "t_extra": {"filter-match": {"status": "matches"}},
+                }
+            }
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            tmp = Path(temporary)
+            u_path = tmp / "unpartitioned.json"
+            p1_path = tmp / "p1.json"
+            p2_path = tmp / "p2.json"
+            u_path.write_text(json.dumps(unpartitioned), encoding="utf-8")
+            p1_path.write_text(json.dumps(p1), encoding="utf-8")
+            p2_path.write_text(json.dumps(p2), encoding="utf-8")
+
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                code = tools.main(
+                    [
+                        "verify-nextest-partitions",
+                        "--unpartitioned",
+                        str(u_path),
+                        "--partitions",
+                        str(p1_path),
+                        str(p2_path),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            report = json.loads(stdout.getvalue())
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["missing"], ["areal-engine::unit::t3"])
+            self.assertEqual(report["extra"], ["areal-engine::unit::t_extra"])
+            self.assertEqual(
+                list(report["duplicates"].keys()),
+                ["areal-engine::unit::t2"],
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

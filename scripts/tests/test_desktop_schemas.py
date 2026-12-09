@@ -1,7 +1,10 @@
-"""自定义 target-dir 有旧默认产物时仍必须执行刚构建的 schema 例程。"""
+"""自定义 target-dir、预编译 schema 复用与预编译容器测试复用单测。"""
 
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,6 +16,19 @@ spec = importlib.util.spec_from_file_location(
 )
 schemas = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(schemas)
+
+container_spec = importlib.util.spec_from_file_location(
+    "prepare_fast_container", ROOT / "scripts/prepare-fast-container.py"
+)
+prepare_container = importlib.util.module_from_spec(container_spec)
+container_spec.loader.exec_module(prepare_container)
+
+
+def _write_executable(path: Path, content: str, *, mode: int = 0o755) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    path.chmod(mode)
+    return path
 
 
 class SchemaArtifactTests(unittest.TestCase):
@@ -41,6 +57,7 @@ class SchemaArtifactTests(unittest.TestCase):
                 return Path(command[0]).read_bytes()
 
             with (
+                patch.dict(os.environ, {schemas.PREBUILT_DIR_ENV: ""}, clear=False),
                 patch.object(schemas, "ROOT", root),
                 patch.object(schemas, "GENERATORS", [("fixture", "fixture", [], "fixture.json")]),
                 patch.object(schemas.subprocess, "check_output", side_effect=execute),
@@ -65,3 +82,363 @@ class SchemaArtifactTests(unittest.TestCase):
         ]
         with self.assertRaises(ValueError):
             schemas.artifact_executable("\n".join(records), "fixture")
+
+    def test_prebuilt_dir_verifies_all_three_schemas_and_counterexample_without_cargo(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            schema_dir = root / "schemas"
+            schema_dir.mkdir()
+            (schema_dir / "areal-core-v1.json").write_text('{"type":"object","id":"core"}\n')
+            (schema_dir / "native-host-v2.json").write_text('{"type":"object","id":"native"}\n')
+            (schema_dir / "local-service-v1.json").write_text('{"type":"object","id":"service"}\n')
+
+            prebuilt = root / "prebuilt"
+            _write_executable(
+                prebuilt / "desktop-schema",
+                '#!/bin/sh\nif [ "$1" = "--native-host" ]; then\n'
+                '  printf \'{"id":"native","type":"object"}\'\nelse\n'
+                '  printf \'{"id":"core","type":"object"}\'\nfi\n',
+            )
+            _write_executable(
+                prebuilt / "service-schema",
+                '#!/bin/sh\nprintf \'{"id":"service","type":"object"}\'\n',
+            )
+
+            real_check_output = schemas.subprocess.check_output
+            seen_commands = []
+
+            def spy_check_output(command, **kwargs):
+                seen_commands.append(command)
+                if command[0] == "cargo":
+                    raise AssertionError("cargo build must not be invoked in --prebuilt-dir mode")
+                return real_check_output(command, **kwargs)
+
+            stdout = io.StringIO()
+            with (
+                patch.object(schemas, "ROOT", root),
+                patch.object(schemas.subprocess, "check_output", side_effect=spy_check_output),
+                patch(
+                    "sys.argv",
+                    ["desktop-schemas.py", "--prebuilt-dir", str(prebuilt), "--counterexample"],
+                ),
+                redirect_stdout(stdout),
+            ):
+                schemas.main()
+
+            self.assertEqual(len(seen_commands), 3)
+            self.assertEqual(seen_commands[0], [str((prebuilt / "desktop-schema").resolve())])
+            self.assertEqual(
+                seen_commands[1], [str((prebuilt / "desktop-schema").resolve()), "--native-host"]
+            )
+            self.assertEqual(seen_commands[2], [str((prebuilt / "service-schema").resolve())])
+            output_lines = stdout.getvalue().splitlines()
+            self.assertIn("schema verified: areal-core-v1.json", output_lines)
+            self.assertIn("schema verified: native-host-v2.json", output_lines)
+            self.assertIn("schema verified: local-service-v1.json", output_lines)
+            self.assertEqual(
+                json.loads(output_lines[-1]),
+                {"counterexample": "schema-contract-drift", "rejected": True},
+            )
+
+    def test_prebuilt_env_var_works_and_missing_or_non_executable_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            schema_dir = root / "schemas"
+            schema_dir.mkdir()
+            (schema_dir / "areal-core-v1.json").write_text('{"type":"object","id":"core"}\n')
+            (schema_dir / "native-host-v2.json").write_text('{"type":"object","id":"native"}\n')
+            (schema_dir / "local-service-v1.json").write_text('{"type":"object","id":"service"}\n')
+
+            prebuilt = root / "prebuilt"
+            _write_executable(
+                prebuilt / "desktop-schema",
+                '#!/bin/sh\nif [ "$1" = "--native-host" ]; then\n'
+                '  printf \'{"id":"native","type":"object"}\'\nelse\n'
+                '  printf \'{"id":"core","type":"object"}\'\nfi\n',
+            )
+            # 缺少 service-schema 时必须立即失败，不调用 cargo。
+            with (
+                patch.dict(os.environ, {schemas.PREBUILT_DIR_ENV: str(prebuilt)}, clear=False),
+                patch.object(schemas, "ROOT", root),
+                patch.object(
+                    schemas.subprocess,
+                    "check_output",
+                    side_effect=AssertionError("must fail before spawning commands"),
+                ),
+                patch("sys.argv", ["desktop-schemas.py"]),
+            ):
+                with self.assertRaisesRegex(
+                    SystemExit, "missing prebuilt schema binary service-schema"
+                ):
+                    schemas.main()
+
+            # 存在但不可执行（0o644）同样必须失败。
+            _write_executable(
+                prebuilt / "service-schema",
+                '#!/bin/sh\nprintf \'{"id":"service","type":"object"}\'\n',
+                mode=0o644,
+            )
+            with (
+                patch.dict(os.environ, {schemas.PREBUILT_DIR_ENV: str(prebuilt)}, clear=False),
+                patch.object(schemas, "ROOT", root),
+                patch.object(
+                    schemas.subprocess,
+                    "check_output",
+                    side_effect=AssertionError("must fail on non-executable binary"),
+                ),
+                patch("sys.argv", ["desktop-schemas.py"]),
+            ):
+                with self.assertRaisesRegex(SystemExit, "not executable"):
+                    schemas.main()
+
+            # 赋予执行权限后经由环境变量复用成功。
+            (prebuilt / "service-schema").chmod(0o755)
+            with (
+                patch.dict(os.environ, {schemas.PREBUILT_DIR_ENV: str(prebuilt)}, clear=False),
+                patch.object(schemas, "ROOT", root),
+                patch("sys.argv", ["desktop-schemas.py"]),
+                redirect_stdout(io.StringIO()),
+            ):
+                schemas.main()
+
+
+class PrepareFastContainerPrebuiltTests(unittest.TestCase):
+    @staticmethod
+    def _create_runtime_bins(bin_dir: Path) -> None:
+        for name in ("areal", "areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"):
+            _write_executable(bin_dir / name, f"#!/bin/sh\necho {name}\n")
+
+    def test_prebuilt_tests_dir_manifest_stages_binaries_and_preserves_metadata_without_cargo(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bin_dir = root / "target/debug"
+            self._create_runtime_bins(bin_dir)
+            fake_node = _write_executable(root / "host-bin/node", "#!/bin/sh\necho v24\n")
+
+            prebuilt = root / "prebuilt-tests"
+            _write_executable(prebuilt / "deps/areal_runtime_native-111", "#!/bin/sh\nexit 0\n")
+            _write_executable(prebuilt / "deps/areal_runtime-222", "#!/bin/sh\nexit 0\n")
+            _write_executable(prebuilt / "deps/provider_replay-333", "#!/bin/sh\nexit 0\n")
+            _write_executable(prebuilt / "deps/side_workspace_read-444", "#!/bin/sh\nexit 0\n")
+            manifest_file = prebuilt / "custom-manifest.json"
+            manifest_file.write_text(
+                json.dumps(
+                    [
+                        {
+                            "group": "native-runtime",
+                            "binary": "deps/areal_runtime_native-111",
+                            "args": [],
+                            "features": ["areal-runtime/native-tests"],
+                        },
+                        {
+                            "group": "native-runtime",
+                            "binary": "deps/areal_runtime-222",
+                            "args": [],
+                            "features": ["areal-runtime/native-tests"],
+                        },
+                        {
+                            "group": "provider-replay",
+                            "binary": "deps/provider_replay-333",
+                            "args": [],
+                            "features": ["areal-engine/native-tests"],
+                        },
+                        {
+                            "group": "side-workspace-read",
+                            "binary": "deps/side_workspace_read-444",
+                            "args": ["--ignored"],
+                            "features": [],
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            with (
+                patch.object(prepare_container, "ROOT", root),
+                patch.object(prepare_container.shutil, "which", return_value=str(fake_node)),
+                patch.object(
+                    prepare_container.subprocess,
+                    "run",
+                    side_effect=AssertionError("cargo test --no-run must not run in prebuilt mode"),
+                ),
+                patch(
+                    "sys.argv",
+                    [
+                        "prepare-fast-container.py",
+                        "--bin-dir",
+                        str(bin_dir),
+                        "--prebuilt-tests-dir",
+                        str(prebuilt),
+                        "--manifest",
+                        str(manifest_file),
+                    ],
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = prepare_container.main()
+
+            self.assertEqual(code, 0)
+            tests_out = root / "target/ci-container-tests"
+            staged_manifest = json.loads((tests_out / "test-binaries.json").read_text())
+            self.assertEqual(
+                staged_manifest,
+                [
+                    {
+                        "group": "native-runtime",
+                        "binary": "/src/target/debug/deps/areal_runtime_native-111",
+                        "args": [],
+                        "features": ["areal-runtime/native-tests"],
+                    },
+                    {
+                        "group": "native-runtime",
+                        "binary": "/src/target/debug/deps/areal_runtime-222",
+                        "args": [],
+                        "features": ["areal-runtime/native-tests"],
+                    },
+                    {
+                        "group": "provider-replay",
+                        "binary": "/src/target/debug/deps/provider_replay-333",
+                        "args": [],
+                        "features": ["areal-engine/native-tests"],
+                    },
+                    {
+                        "group": "side-workspace-read",
+                        "binary": "/src/target/debug/deps/side_workspace_read-444",
+                        "args": ["--ignored"],
+                        "features": [],
+                    },
+                ],
+            )
+            for name in (
+                "areal_runtime_native-111",
+                "areal_runtime-222",
+                "provider_replay-333",
+                "side_workspace_read-444",
+            ):
+                staged = tests_out / "deps" / name
+                self.assertTrue(staged.is_file())
+                self.assertTrue(os.access(staged, os.X_OK))
+            self.assertTrue((tests_out / "run-container-tests.py").is_file())
+
+    def test_prebuilt_tests_env_directory_layout_and_fail_closed_cases(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bin_dir = root / "target/debug"
+            self._create_runtime_bins(bin_dir)
+            fake_node = _write_executable(root / "host-bin/node", "#!/bin/sh\necho v24\n")
+
+            prebuilt = root / "prebuilt-layout"
+            _write_executable(prebuilt / "native-runtime/rt_bin", "#!/bin/sh\nexit 0\n")
+            _write_executable(prebuilt / "provider-replay", "#!/bin/sh\nexit 0\n")
+            # 缺少 side-workspace-read 必须失败。
+            with (
+                patch.dict(
+                    os.environ,
+                    {prepare_container.PREBUILT_TESTS_DIR_ENV: str(prebuilt)},
+                    clear=False,
+                ),
+                patch.object(prepare_container, "ROOT", root),
+                patch.object(prepare_container.shutil, "which", return_value=str(fake_node)),
+                patch("sys.argv", ["prepare-fast-container.py", "--bin-dir", str(bin_dir)]),
+            ):
+                with self.assertRaisesRegex(SystemExit, "side-workspace-read"):
+                    prepare_container.main()
+
+            # 补齐但无执行权限仍必须失败。
+            _write_executable(prebuilt / "side-workspace-read", "#!/bin/sh\nexit 0\n", mode=0o644)
+            with (
+                patch.dict(
+                    os.environ,
+                    {prepare_container.PREBUILT_TESTS_DIR_ENV: str(prebuilt)},
+                    clear=False,
+                ),
+                patch.object(prepare_container, "ROOT", root),
+                patch.object(prepare_container.shutil, "which", return_value=str(fake_node)),
+                patch("sys.argv", ["prepare-fast-container.py", "--bin-dir", str(bin_dir)]),
+            ):
+                with self.assertRaisesRegex(SystemExit, "not executable"):
+                    prepare_container.main()
+
+            # 赋予执行权限后，通过环境变量直接暂存成功并自动保留 --ignored 与 features。
+            (prebuilt / "side-workspace-read").chmod(0o755)
+            with (
+                patch.dict(
+                    os.environ,
+                    {prepare_container.PREBUILT_TESTS_DIR_ENV: str(prebuilt)},
+                    clear=False,
+                ),
+                patch.object(prepare_container, "ROOT", root),
+                patch.object(prepare_container.shutil, "which", return_value=str(fake_node)),
+                patch.object(
+                    prepare_container.subprocess,
+                    "run",
+                    side_effect=AssertionError("must not invoke cargo"),
+                ),
+                patch("sys.argv", ["prepare-fast-container.py", "--bin-dir", str(bin_dir)]),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = prepare_container.main()
+            self.assertEqual(code, 0)
+            staged_manifest = json.loads(
+                (root / "target/ci-container-tests/test-binaries.json").read_text()
+            )
+            by_group = {entry["group"]: entry for entry in staged_manifest}
+            self.assertEqual(by_group["side-workspace-read"]["args"], ["--ignored"])
+            self.assertEqual(by_group["native-runtime"]["features"], ["areal-runtime/native-tests"])
+            self.assertEqual(by_group["provider-replay"]["features"], ["areal-engine/native-tests"])
+
+    def test_prebuilt_manifest_rejects_dropped_ignored_flag_or_wrong_features(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            prebuilt = Path(temporary)
+            _write_executable(prebuilt / "native-runtime", "#!/bin/sh\nexit 0\n")
+            _write_executable(prebuilt / "provider-replay", "#!/bin/sh\nexit 0\n")
+            _write_executable(prebuilt / "side-workspace-read", "#!/bin/sh\nexit 0\n")
+
+            bad_args_manifest = prebuilt / "bad-args.json"
+            bad_args_manifest.write_text(
+                json.dumps(
+                    [
+                        {"group": "native-runtime", "binary": "native-runtime", "args": []},
+                        {"group": "provider-replay", "binary": "provider-replay", "args": []},
+                        {
+                            "group": "side-workspace-read",
+                            "binary": "side-workspace-read",
+                            "args": [],
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "args mismatch"):
+                prepare_container.collect_prebuilt_test_entries(prebuilt, bad_args_manifest)
+
+            bad_features_manifest = prebuilt / "bad-features.json"
+            bad_features_manifest.write_text(
+                json.dumps(
+                    [
+                        {
+                            "group": "native-runtime",
+                            "binary": "native-runtime",
+                            "features": [],
+                        },
+                        {
+                            "group": "provider-replay",
+                            "binary": "provider-replay",
+                            "features": ["areal-engine/native-tests"],
+                        },
+                        {
+                            "group": "side-workspace-read",
+                            "binary": "side-workspace-read",
+                            "args": ["--ignored"],
+                            "features": [],
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "features mismatch"):
+                prepare_container.collect_prebuilt_test_entries(prebuilt, bad_features_manifest)
+
+
+if __name__ == "__main__":
+    unittest.main()

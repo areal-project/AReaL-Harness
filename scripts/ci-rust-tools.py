@@ -1,0 +1,895 @@
+#!/usr/bin/env python3
+"""SHA-256 校验的 CI Rust 工具安装、mold 探针、main 缓存回收与 nextest 分片校验。"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from typing import Any, Callable
+import urllib.error
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_MAX_CACHE_BYTES = 8_000_000_000
+DEFAULT_MAIN_REF = "refs/heads/main"
+DOWNLOAD_ATTEMPTS = 4
+DOWNLOAD_TIMEOUT_SECONDS = 60
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    tool: str
+    version: str
+    os_name: str
+    arch: str
+    url: str
+    archive_sha256: str
+    member: str
+    binary_name: str
+    binary_sha256: str
+    symlinks: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class CacheRetentionRule:
+    bucket: str
+    prefixes: tuple[str, ...]
+    keep: int
+
+
+# 均来自官方 GitHub Release 实测下载计算的 SHA-256 摘要，禁止猜测或跳过校验。
+PINNED_TOOLS: dict[tuple[str, str, str], ToolSpec] = {
+    ("sccache", "Linux", "x86_64"): ToolSpec(
+        tool="sccache",
+        version="v0.21.0",
+        os_name="Linux",
+        arch="x86_64",
+        url=(
+            "https://github.com/mozilla/sccache/releases/download/"
+            "v0.21.0/sccache-v0.21.0-x86_64-unknown-linux-musl.tar.gz"
+        ),
+        archive_sha256="178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80",
+        member="sccache-v0.21.0-x86_64-unknown-linux-musl/sccache",
+        binary_name="sccache",
+        binary_sha256="0d9adcd5f95857aa5a4e04bd9db0d22e95c9f0c395f34f9a85d40e7e233c0889",
+    ),
+    ("sccache", "Darwin", "arm64"): ToolSpec(
+        tool="sccache",
+        version="v0.21.0",
+        os_name="Darwin",
+        arch="arm64",
+        url=(
+            "https://github.com/mozilla/sccache/releases/download/"
+            "v0.21.0/sccache-v0.21.0-aarch64-apple-darwin.tar.gz"
+        ),
+        archive_sha256="64d017986906adbec6cadbae46d3c43ede9ce9a330c5a79fc4f00aaa80abecb1",
+        member="sccache-v0.21.0-aarch64-apple-darwin/sccache",
+        binary_name="sccache",
+        binary_sha256="0664dcc45493f213175a68e1ac2f15bd15806b49f85929075944b00cddc364b1",
+    ),
+    ("mold", "Linux", "x86_64"): ToolSpec(
+        tool="mold",
+        version="v3.0.0",
+        os_name="Linux",
+        arch="x86_64",
+        url=(
+            "https://github.com/rui314/mold/releases/download/v3.0.0/mold-3.0.0-x86_64-linux.tar.gz"
+        ),
+        archive_sha256="6c90d4a474c7c0409dfb575be03a5345878ac14fdba18de8b40fa58c60121189",
+        member="mold-3.0.0-x86_64-linux/bin/mold",
+        binary_name="mold",
+        binary_sha256="ada05c08a5686fdc8cf047f946f6c9b5163b7181ee7c500f7a904bcb750642a3",
+        # clang -fuse-ld=mold 在 PATH 中查找 ld.mold，安装时显式建立受控相对链接。
+        symlinks=(("ld.mold", "mold"),),
+    ),
+    ("cargo-nextest", "Linux", "x86_64"): ToolSpec(
+        tool="cargo-nextest",
+        version="0.9.152",
+        os_name="Linux",
+        arch="x86_64",
+        url=(
+            "https://github.com/nextest-rs/nextest/releases/download/"
+            "cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz"
+        ),
+        archive_sha256="d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a",
+        member="cargo-nextest",
+        binary_name="cargo-nextest",
+        binary_sha256="eae075c1f810a15aa3ffa31d774d2a9e3dbbbab3d0a1b8c3abad4f2cdb64c2b3",
+    ),
+}
+
+# 严格限定在 refs/heads/main 归属前缀内回收；v1 与 v2 共用 Linux prebuilt 桶以便升级后自然淘汰旧代。
+CACHE_RETENTION_RULES: tuple[CacheRetentionRule, ...] = (
+    CacheRetentionRule(
+        bucket="sccache-Linux-X64",
+        prefixes=("sccache-v1-Linux-X64-",),
+        keep=2,
+    ),
+    CacheRetentionRule(
+        bucket="sccache-macOS-ARM64",
+        prefixes=("sccache-v1-macOS-ARM64-",),
+        keep=2,
+    ),
+    CacheRetentionRule(
+        bucket="core-prebuilt-Linux-X64",
+        prefixes=("core-prebuilt-v1-Linux-X64-", "core-prebuilt-v2-Linux-X64-"),
+        keep=4,
+    ),
+    CacheRetentionRule(
+        bucket="core-prebuilt-macOS-ARM64",
+        prefixes=("core-prebuilt-v1-macOS-ARM64-",),
+        keep=4,
+    ),
+    CacheRetentionRule(
+        bucket="gui-tasks-Linux",
+        prefixes=("gui-tasks-Linux-",),
+        keep=3,
+    ),
+)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def require_executable(path: Path, label: str = "executable") -> Path:
+    """校验预编译可执行文件存在、为常规文件且具备执行权限，任一不满足立即失败。"""
+    if not path.exists():
+        raise ValueError(f"missing {label}: {path}")
+    if not path.is_file():
+        raise ValueError(f"{label} is not a regular file: {path}")
+    if not os.access(path, os.X_OK):
+        raise ValueError(f"{label} is not executable: {path}")
+    return path
+
+
+def ensure_within_directory(base: Path, candidate: Path) -> Path:
+    """防止 manifest 中的相对路径或符号链接逃逸出预编译产物根目录。"""
+    resolved_base = base.resolve()
+    resolved_candidate = candidate.resolve()
+    if not resolved_candidate.is_relative_to(resolved_base):
+        raise ValueError(f"path escapes base directory {resolved_base}: {candidate}")
+    return resolved_candidate
+
+
+def normalize_os(value: str | None = None) -> str:
+    raw = (value or platform.system()).strip().lower()
+    if raw == "linux":
+        return "Linux"
+    if raw in ("darwin", "macos"):
+        return "Darwin"
+    raise ValueError(f"unsupported OS: {value or platform.system()}")
+
+
+def normalize_arch(value: str | None = None) -> str:
+    raw = (value or platform.machine()).strip().lower()
+    if raw in ("x86_64", "amd64", "x64"):
+        return "x86_64"
+    if raw in ("arm64", "aarch64"):
+        return "arm64"
+    raise ValueError(f"unsupported architecture: {value or platform.machine()}")
+
+
+def default_tools_for_platform(os_name: str, arch: str) -> list[str]:
+    ordered = ("sccache", "mold", "cargo-nextest")
+    return [tool for tool in ordered if (tool, os_name, arch) in PINNED_TOOLS]
+
+
+def resolve_tool_spec(tool: str, os_name: str, arch: str) -> ToolSpec:
+    spec = PINNED_TOOLS.get((tool, os_name, arch))
+    if spec is None:
+        raise ValueError(f"tool {tool!r} is not supported on {os_name}/{arch}")
+    return spec
+
+
+def _normalize_archive_path(raw: str, *, allow_empty: bool = False) -> tuple[str, ...]:
+    if not raw or "\x00" in raw:
+        raise ValueError(f"unsafe tar member path: {raw!r}")
+    if raw.startswith(("/", "\\")):
+        raise ValueError(f"absolute tar member path rejected: {raw!r}")
+    normalized = raw.replace("\\", "/")
+    parts: list[str] = []
+    for part in PurePosixPath(normalized).parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            raise ValueError(f"tar path traversal rejected: {raw!r}")
+        if ":" in part and not parts:
+            raise ValueError(f"drive-prefixed tar path rejected: {raw!r}")
+        parts.append(part)
+    if not parts and not allow_empty:
+        raise ValueError(f"empty tar member path rejected: {raw!r}")
+    return tuple(parts)
+
+
+def _validate_link_target(
+    member_parts: tuple[str, ...], linkname: str, *, is_symlink: bool
+) -> None:
+    if not linkname or "\x00" in linkname:
+        raise ValueError(f"unsafe tar link target: {linkname!r}")
+    if linkname.startswith(("/", "\\")):
+        raise ValueError(f"absolute tar link target rejected: {linkname!r}")
+    normalized = linkname.replace("\\", "/")
+    base = list(member_parts[:-1]) if is_symlink else []
+    for part in PurePosixPath(normalized).parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not base:
+                raise ValueError(f"escaping tar link target rejected: {linkname!r}")
+            base.pop()
+        else:
+            if ":" in part and not base:
+                raise ValueError(f"drive-prefixed tar link target rejected: {linkname!r}")
+            base.append(part)
+
+
+def validate_tar_members(archive: tarfile.TarFile) -> dict[tuple[str, ...], tarfile.TarInfo]:
+    """在提取前扫描全部 tar 条目，拦截路径穿越、越界链接与设备文件。"""
+    indexed: dict[tuple[str, ...], tarfile.TarInfo] = {}
+    for member in archive.getmembers():
+        parts = _normalize_archive_path(member.name, allow_empty=member.isdir())
+        if member.isdev() or member.ischr() or member.isblk() or member.isfifo():
+            raise ValueError(f"special device tar member rejected: {member.name!r}")
+        if member.issym():
+            _validate_link_target(parts, member.linkname, is_symlink=True)
+        elif member.islnk():
+            _validate_link_target(parts, member.linkname, is_symlink=False)
+        elif not (member.isfile() or member.isdir()):
+            raise ValueError(f"unsupported tar member type rejected: {member.name!r}")
+        if parts:
+            indexed[parts] = member
+    return indexed
+
+
+def extract_verified_binary(archive_bytes: bytes, spec: ToolSpec) -> bytes:
+    """先校验整包 SHA-256，再校验归档安全性并仅提取目标常规可执行文件。"""
+    actual_archive_sha = sha256_bytes(archive_bytes)
+    if actual_archive_sha != spec.archive_sha256:
+        raise ValueError(
+            f"{spec.tool} archive SHA-256 mismatch: expected {spec.archive_sha256}, "
+            f"got {actual_archive_sha}"
+        )
+    expected_parts = _normalize_archive_path(spec.member)
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:*") as archive:
+        members = validate_tar_members(archive)
+        target = members.get(expected_parts)
+        if target is None:
+            raise ValueError(f"{spec.tool} archive missing expected member {spec.member!r}")
+        if not target.isfile():
+            raise ValueError(
+                f"{spec.tool} target member {spec.member!r} must be a regular file, not a link"
+            )
+        stream = archive.extractfile(target)
+        if stream is None:
+            raise ValueError(f"{spec.tool} archive failed to read member {spec.member!r}")
+        binary_bytes = stream.read()
+    actual_binary_sha = sha256_bytes(binary_bytes)
+    if actual_binary_sha != spec.binary_sha256:
+        raise ValueError(
+            f"{spec.tool} extracted binary SHA-256 mismatch: expected {spec.binary_sha256}, "
+            f"got {actual_binary_sha}"
+        )
+    return binary_bytes
+
+
+def download_bytes(url: str, *, attempts: int = DOWNLOAD_ATTEMPTS) -> bytes:
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+                return response.read()
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            last_error = error
+            if attempt == attempts - 1:
+                raise
+            time.sleep(2 * (attempt + 1))
+    raise last_error or RuntimeError(f"failed to download {url}")
+
+
+def _write_executable_atomic(destination: Path, content: bytes) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
+        handle.write(content)
+        staged = Path(handle.name)
+    try:
+        staged.chmod(0o755)
+        os.replace(staged, destination)
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+
+
+def _ensure_relative_symlink(bin_dir: Path, link_name: str, target_name: str) -> None:
+    link_path = bin_dir / link_name
+    if link_path.is_symlink() and os.readlink(link_path) == target_name:
+        return
+    temp_link = bin_dir / f".{link_name}.{os.getpid()}.tmp"
+    temp_link.unlink(missing_ok=True)
+    os.symlink(target_name, temp_link)
+    os.replace(temp_link, link_path)
+
+
+def _symlinks_intact(bin_dir: Path, spec: ToolSpec) -> bool:
+    for link_name, target_name in spec.symlinks:
+        link_path = bin_dir / link_name
+        if not link_path.is_symlink() or os.readlink(link_path) != target_name:
+            return False
+    return True
+
+
+def _is_cached_tool_valid(bin_dir: Path, spec: ToolSpec) -> bool:
+    binary_path = bin_dir / spec.binary_name
+    if not binary_path.is_file() or binary_path.is_symlink() or not os.access(binary_path, os.X_OK):
+        return False
+    if sha256_file(binary_path) != spec.binary_sha256:
+        return False
+    return _symlinks_intact(bin_dir, spec)
+
+
+def append_github_path(github_path: Path, bin_dir: Path) -> bool:
+    resolved = str(bin_dir.resolve())
+    github_path.parent.mkdir(parents=True, exist_ok=True)
+    existing = github_path.read_text(encoding="utf-8").splitlines() if github_path.exists() else []
+    if resolved in existing:
+        return False
+    with github_path.open("a", encoding="utf-8") as handle:
+        handle.write(resolved + "\n")
+    return True
+
+
+def default_install_dest() -> Path:
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if runner_temp:
+        return Path(runner_temp) / "ci-rust-tools"
+    return ROOT / ".local/tools/ci-rust-tools"
+
+
+def install_tools(
+    *,
+    tools: list[str] | None = None,
+    dest: Path | None = None,
+    os_name: str | None = None,
+    arch: str | None = None,
+    github_path: Path | None = None,
+    fetcher: Callable[[str], bytes] | None = None,
+) -> dict[str, Any]:
+    fetch_fn = download_bytes if fetcher is None else fetcher
+    resolved_os = normalize_os(os_name)
+    resolved_arch = normalize_arch(arch)
+    selected = tools if tools else default_tools_for_platform(resolved_os, resolved_arch)
+    if not selected:
+        raise ValueError(f"no pinned tools defined for {resolved_os}/{resolved_arch}")
+    base_dir = (dest or default_install_dest()).resolve()
+    bin_dir = base_dir / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+
+    results: list[dict[str, Any]] = []
+    for tool in selected:
+        spec = resolve_tool_spec(tool, resolved_os, resolved_arch)
+        binary_path = bin_dir / spec.binary_name
+        if _is_cached_tool_valid(bin_dir, spec):
+            results.append(
+                {
+                    "tool": spec.tool,
+                    "version": spec.version,
+                    "path": str(binary_path),
+                    "status": "cached",
+                    "binarySha256": spec.binary_sha256,
+                }
+            )
+            continue
+
+        archive_bytes = fetch_fn(spec.url)
+        binary_bytes = extract_verified_binary(archive_bytes, spec)
+        _write_executable_atomic(binary_path, binary_bytes)
+        for link_name, target_name in spec.symlinks:
+            _ensure_relative_symlink(bin_dir, link_name, target_name)
+        receipt_path = bin_dir / f".{spec.binary_name}.receipt.json"
+        receipt_path.write_text(
+            json.dumps(
+                {
+                    "tool": spec.tool,
+                    "version": spec.version,
+                    "os": spec.os_name,
+                    "arch": spec.arch,
+                    "archiveSha256": spec.archive_sha256,
+                    "binarySha256": spec.binary_sha256,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        results.append(
+            {
+                "tool": spec.tool,
+                "version": spec.version,
+                "path": str(binary_path),
+                "status": "installed",
+                "binarySha256": spec.binary_sha256,
+            }
+        )
+
+    github_path_updated = False
+    if github_path is not None:
+        github_path_updated = append_github_path(github_path, bin_dir)
+
+    return {
+        "os": resolved_os,
+        "arch": resolved_arch,
+        "binDir": str(bin_dir),
+        "githubPathUpdated": github_path_updated,
+        "tools": results,
+    }
+
+
+def verify_linux_mold(
+    *,
+    bin_dir: Path | None = None,
+    env: dict[str, str] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    """编译最小临时 crate 验证 clang + mold 链接路径未被 RUSTFLAGS 覆盖且真实命中 mold。"""
+    run_fn = subprocess.run if runner is None else runner
+    effective_env = dict(os.environ if env is None else env)
+    for conflicting in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+        if effective_env.get(conflicting):
+            raise ValueError(
+                f"{conflicting} must be unset when verifying CARGO_TARGET_*_RUSTFLAGS for mold"
+            )
+    if bin_dir is not None:
+        resolved_bin = bin_dir.resolve()
+        require_executable(resolved_bin / "mold", "mold binary")
+        require_executable(resolved_bin / "ld.mold", "ld.mold linker symlink")
+        effective_env["PATH"] = f"{resolved_bin}{os.pathsep}{effective_env.get('PATH', '')}"
+
+    effective_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"] = "clang"
+    effective_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] = (
+        "-C link-arg=-fuse-ld=mold -C link-arg=-Wl,-v"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="areal-mold-smoke-") as temporary:
+        crate_dir = Path(temporary)
+        (crate_dir / "src").mkdir()
+        (crate_dir / "Cargo.toml").write_text(
+            '[package]\nname = "mold-smoke"\nversion = "0.1.0"\nedition = "2021"\n',
+            encoding="utf-8",
+        )
+        (crate_dir / "src/main.rs").write_text("fn main() {}\n", encoding="utf-8")
+        completed = run_fn(
+            ["cargo", "build", "--verbose"],
+            cwd=crate_dir,
+            env=effective_env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    combined = f"{completed.stdout}\n{completed.stderr}"
+    if completed.returncode != 0:
+        raise ValueError(
+            f"mold smoke build failed (exit {completed.returncode}): {combined.strip()}"
+        )
+    if "mold" not in combined.lower():
+        raise ValueError("mold smoke build succeeded but verbose linker output did not report mold")
+    return {
+        "verified": True,
+        "linker": "clang",
+        "rustflags": effective_env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"],
+    }
+
+
+def _match_retention_rule(key: str) -> CacheRetentionRule | None:
+    for rule in CACHE_RETENTION_RULES:
+        if any(key.startswith(prefix) for prefix in rule.prefixes):
+            return rule
+    return None
+
+
+def _gh_list_caches(
+    repo: str,
+    *,
+    per_page: int = 100,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> list[dict[str, Any]]:
+    run_fn = subprocess.run if runner is None else runner
+    caches: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    page = 1
+    while True:
+        endpoint = f"repos/{repo}/actions/caches?per_page={per_page}&page={page}"
+        completed = run_fn(
+            ["gh", "api", endpoint],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            detail = completed.stderr.strip() or completed.stdout.strip()
+            raise RuntimeError(f"gh api {endpoint} failed (exit {completed.returncode}): {detail}")
+        payload = json.loads(completed.stdout)
+        page_items = payload.get("actions_caches", [])
+        if not isinstance(page_items, list):
+            raise ValueError(f"unexpected actions/caches response on page {page}")
+        added = 0
+        for entry in page_items:
+            entry_id = int(entry["id"])
+            if entry_id not in seen_ids:
+                seen_ids.add(entry_id)
+                caches.append(entry)
+                added += 1
+        total_count = int(payload.get("total_count", len(caches)))
+        if not page_items or added == 0 or len(caches) >= total_count or len(page_items) < per_page:
+            break
+        page += 1
+    return caches
+
+
+def _gh_delete_cache(
+    repo: str,
+    cache_id: int,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> None:
+    run_fn = subprocess.run if runner is None else runner
+    endpoint = f"repos/{repo}/actions/caches/{cache_id}"
+    completed = run_fn(
+        ["gh", "api", "-X", "DELETE", endpoint],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip()
+        raise RuntimeError(
+            f"gh api -X DELETE {endpoint} failed (exit {completed.returncode}): {detail}"
+        )
+
+
+def plan_cache_pruning(
+    caches: list[dict[str, Any]],
+    *,
+    target_ref: str = DEFAULT_MAIN_REF,
+    max_bytes: int = DEFAULT_MAX_CACHE_BYTES,
+) -> dict[str, Any]:
+    """纯函数计算 main 分支受管前缀缓存的保留与淘汰方案及配额状态。"""
+    grouped: dict[str, list[dict[str, Any]]] = {rule.bucket: [] for rule in CACHE_RETENTION_RULES}
+    total_before = sum(int(item.get("size_in_bytes", 0)) for item in caches)
+
+    for entry in caches:
+        if entry.get("ref") != target_ref:
+            continue
+        key = str(entry.get("key", ""))
+        rule = _match_retention_rule(key)
+        if rule is not None:
+            grouped[rule.bucket].append(entry)
+
+    to_delete: list[dict[str, Any]] = []
+    bucket_summaries: dict[str, dict[str, Any]] = {}
+    for rule in CACHE_RETENTION_RULES:
+        items = sorted(
+            grouped[rule.bucket],
+            key=lambda item: (
+                str(item.get("created_at", "")),
+                str(item.get("last_accessed_at", "")),
+                int(item.get("id", 0)),
+            ),
+            reverse=True,
+        )
+        kept = items[: rule.keep]
+        stale = items[rule.keep :]
+        to_delete.extend(stale)
+        bucket_summaries[rule.bucket] = {
+            "prefixes": list(rule.prefixes),
+            "keep": rule.keep,
+            "matched": len(items),
+            "kept": len(kept),
+            "pruneCount": len(stale),
+            "keptBytes": sum(int(item.get("size_in_bytes", 0)) for item in kept),
+            "pruneBytes": sum(int(item.get("size_in_bytes", 0)) for item in stale),
+        }
+
+    prune_bytes = sum(int(item.get("size_in_bytes", 0)) for item in to_delete)
+    total_after = total_before - prune_bytes
+    quota_status = "ok" if total_after < max_bytes else "over_budget"
+    return {
+        "ref": target_ref,
+        "maxBytes": max_bytes,
+        "totalCount": len(caches),
+        "totalBytesBefore": total_before,
+        "deletedBytes": prune_bytes,
+        "totalBytesAfter": total_after,
+        "quotaStatus": quota_status,
+        "buckets": bucket_summaries,
+        "toDelete": [
+            {
+                "id": int(item["id"]),
+                "key": str(item.get("key", "")),
+                "ref": str(item.get("ref", "")),
+                "size_in_bytes": int(item.get("size_in_bytes", 0)),
+                "created_at": str(item.get("created_at", "")),
+            }
+            for item in to_delete
+        ],
+    }
+
+
+def prune_caches(
+    *,
+    repo: str,
+    target_ref: str = DEFAULT_MAIN_REF,
+    max_bytes: int = DEFAULT_MAX_CACHE_BYTES,
+    dry_run: bool = False,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    caches = _gh_list_caches(repo, runner=runner)
+    plan = plan_cache_pruning(caches, target_ref=target_ref, max_bytes=max_bytes)
+    deleted: list[dict[str, Any]] = []
+    if not dry_run:
+        for entry in plan["toDelete"]:
+            _gh_delete_cache(repo, int(entry["id"]), runner=runner)
+            deleted.append(entry)
+    return {
+        "repo": repo,
+        "dryRun": dry_run,
+        "ref": plan["ref"],
+        "maxBytes": plan["maxBytes"],
+        "totalCount": plan["totalCount"],
+        "totalBytesBefore": plan["totalBytesBefore"],
+        "deletedBytes": plan["deletedBytes"],
+        "totalBytesAfter": plan["totalBytesAfter"],
+        "quotaStatus": plan["quotaStatus"],
+        "deletedCount": len(plan["toDelete"]) if dry_run else len(deleted),
+        "buckets": plan["buckets"],
+        "deleted": plan["toDelete"] if dry_run else deleted,
+    }
+
+
+def extract_nextest_test_ids(payload: dict[str, Any]) -> list[str]:
+    """从 `cargo nextest list --message-format json` 提取所有命中用例的规范 ID。"""
+    suites = payload.get("rust-suites")
+    if not isinstance(suites, dict):
+        raise ValueError("nextest list JSON missing 'rust-suites' object")
+    ids: list[str] = []
+    for suite_name, suite in sorted(suites.items()):
+        if not isinstance(suite, dict):
+            raise ValueError(f"invalid suite entry for {suite_name!r}")
+        testcases = suite.get("testcases", {})
+        if not isinstance(testcases, dict):
+            raise ValueError(f"invalid testcases entry for {suite_name!r}")
+        for case_name, metadata in sorted(testcases.items()):
+            if isinstance(metadata, dict):
+                filter_match = metadata.get("filter-match")
+                if isinstance(filter_match, dict) and filter_match.get("status") != "matches":
+                    continue
+            ids.append(f"{suite_name}::{case_name}")
+    return ids
+
+
+def verify_nextest_partitions(
+    unpartitioned_payload: dict[str, Any],
+    partition_payloads: list[tuple[str, dict[str, Any]]],
+) -> dict[str, Any]:
+    """证明所有分片集合互不相交且并集精确等于未分片列表。"""
+    if not partition_payloads:
+        raise ValueError("at least one partition list is required")
+    expected_ids = set(extract_nextest_test_ids(unpartitioned_payload))
+    seen_in: dict[str, list[str]] = {}
+    partition_counts: dict[str, int] = {}
+    union_ids: set[str] = set()
+
+    for label, payload in partition_payloads:
+        ids = extract_nextest_test_ids(payload)
+        partition_counts[label] = len(ids)
+        for test_id in ids:
+            seen_in.setdefault(test_id, []).append(label)
+            union_ids.add(test_id)
+
+    duplicates = {test_id: labels for test_id, labels in sorted(seen_in.items()) if len(labels) > 1}
+    missing = sorted(expected_ids - union_ids)
+    extra = sorted(union_ids - expected_ids)
+    ok = not missing and not extra and not duplicates
+    return {
+        "ok": ok,
+        "expectedCount": len(expected_ids),
+        "unionCount": len(union_ids),
+        "partitionCounts": partition_counts,
+        "missingCount": len(missing),
+        "extraCount": len(extra),
+        "duplicateCount": len(duplicates),
+        "missing": missing,
+        "extra": extra,
+        "duplicates": duplicates,
+    }
+
+
+def _resolve_repo_arg(explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    env_repo = os.environ.get("GITHUB_REPOSITORY")
+    if env_repo:
+        return env_repo
+    raise SystemExit("missing --repo (and GITHUB_REPOSITORY is unset)")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--verify-linux-mold",
+        action="store_true",
+        help="Run the clang + mold verbose linker smoke verification.",
+    )
+    parser.add_argument(
+        "--bin-dir",
+        type=Path,
+        default=None,
+        help="Optional bin directory prepended to PATH for --verify-linux-mold.",
+    )
+    subparsers = parser.add_subparsers(dest="command")
+
+    install_parser = subparsers.add_parser(
+        "install",
+        help="Download, SHA-256 verify, and install pinned CI Rust tools.",
+    )
+    install_parser.add_argument(
+        "--tools",
+        nargs="+",
+        choices=("sccache", "mold", "cargo-nextest"),
+        help="Tools to install (defaults to all pinned tools for the platform).",
+    )
+    install_parser.add_argument(
+        "--dest",
+        type=Path,
+        default=None,
+        help="Base destination directory; binaries are installed into <dest>/bin.",
+    )
+    install_parser.add_argument("--os", dest="os_name", default=None)
+    install_parser.add_argument("--arch", default=None)
+    install_parser.add_argument(
+        "--github-path",
+        type=Path,
+        default=None,
+        help="Optional file (e.g. $GITHUB_PATH) to append <dest>/bin to.",
+    )
+    install_parser.add_argument(
+        "--add-to-github-path",
+        action="store_true",
+        help="Append <dest>/bin to $GITHUB_PATH when set.",
+    )
+
+    mold_parser = subparsers.add_parser(
+        "verify-linux-mold",
+        help="Run the clang + mold verbose linker smoke verification.",
+    )
+    mold_parser.add_argument("--bin-dir", type=Path, default=None)
+
+    prune_parser = subparsers.add_parser(
+        "prune-caches",
+        help="Prune stale main-branch GitHub Actions caches for owned prefixes.",
+    )
+    prune_parser.add_argument("--repo", default=None, help="GitHub repository owner/name.")
+    prune_parser.add_argument("--ref", default=DEFAULT_MAIN_REF, help="Exact git ref to prune.")
+    prune_parser.add_argument(
+        "--max-bytes",
+        type=int,
+        default=DEFAULT_MAX_CACHE_BYTES,
+        help="Maximum allowed compressed repo cache size in bytes (default: 8000000000).",
+    )
+    prune_parser.add_argument("--dry-run", action="store_true")
+    prune_parser.add_argument(
+        "--fail-on-over-budget",
+        action="store_true",
+        help="Exit non-zero if total compressed cache size remains >= --max-bytes.",
+    )
+
+    verify_parser = subparsers.add_parser(
+        "verify-nextest-partitions",
+        help="Verify exact disjoint-union coverage across cargo nextest list JSON outputs.",
+    )
+    verify_parser.add_argument(
+        "--unpartitioned",
+        type=Path,
+        required=True,
+        help="Path to unpartitioned `cargo nextest list --message-format json` output.",
+    )
+    verify_parser.add_argument(
+        "--partitions",
+        type=Path,
+        nargs="+",
+        required=True,
+        help="Paths to partitioned `cargo nextest list --message-format json` outputs.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.verify_linux_mold or args.command == "verify-linux-mold":
+        try:
+            result = verify_linux_mold(bin_dir=args.bin_dir)
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "install":
+        github_path = args.github_path
+        if github_path is None and args.add_to_github_path:
+            env_path = os.environ.get("GITHUB_PATH")
+            if env_path:
+                github_path = Path(env_path)
+        try:
+            result = install_tools(
+                tools=args.tools,
+                dest=args.dest,
+                os_name=args.os_name,
+                arch=args.arch,
+                github_path=github_path,
+            )
+        except (ValueError, RuntimeError, urllib.error.URLError, OSError) as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "prune-caches":
+        repo = _resolve_repo_arg(args.repo)
+        try:
+            result = prune_caches(
+                repo=repo,
+                target_ref=args.ref,
+                max_bytes=args.max_bytes,
+                dry_run=args.dry_run,
+            )
+        except (ValueError, RuntimeError) as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        if args.fail_on_over_budget and result["quotaStatus"] != "ok":
+            return 1
+        return 0
+
+    if args.command == "verify-nextest-partitions":
+        try:
+            unpartitioned = json.loads(args.unpartitioned.read_text(encoding="utf-8"))
+            partitions = [
+                (str(path), json.loads(path.read_text(encoding="utf-8")))
+                for path in args.partitions
+            ]
+            result = verify_nextest_partitions(unpartitioned, partitions)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+
+    parser.print_help(sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
