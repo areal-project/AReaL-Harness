@@ -1,0 +1,28 @@
+clients/gui/package.json
+  h_6273be3493c652 20
+clients/gui/scripts/reading-checkpoint-ui-smoke.mjs
+  h_6273be3493c652 40-41,179-187,227-250,290-294,296,312-316,318
+clients/gui/scripts/reading-layout.test.mjs
+  h_6273be3493c652 5-8,305,321,327-336
+clients/gui/scripts/reading-stream-p0.test.mjs
+  h_6273be3493c652 5-10,109,111,115
+clients/gui/scripts/send-continuity-ui-smoke.mjs
+  h_6273be3493c652 22
+clients/gui/scripts/support/reading-frame-probe.mjs
+  h_6273be3493c652 1-714
+clients/gui/scripts/support/reading-frame-probe.test.mjs
+  h_6273be3493c652 1-171
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 484
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d3326fdf305cf122cf59c0874a6bc96f536c844e",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
