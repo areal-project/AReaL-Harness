@@ -93,9 +93,16 @@ function mergeTurn(
   baselineFirstItemId?: string,
 ): Data {
   const items: Data[] = turn.items ?? [];
-  const records: Data[] = [...pages]
-    .reverse()
-    .flatMap((page: Data) => page.items.filter((item: Data) => item.turnId === turn.id));
+  // 多页拓扑在回读或滚动边界可能存在重叠，合并前按 itemId 去重并保留由旧到新的规范顺序。
+  const seenRecordIds = new Set<string>();
+  const records: Data[] = [];
+  for (let p = pages.length - 1; p >= 0; p -= 1) {
+    for (const item of pages[p].items) {
+      if (item.turnId !== turn.id || seenRecordIds.has(item.itemId)) continue;
+      seenRecordIds.add(item.itemId);
+      records.push(item);
+    }
+  }
   const known = new Set(records.map((item) => item.itemId));
   const shown = new Map(items.map((item) => [item.id, item]));
   const topology = records.flatMap((record) => {
@@ -120,14 +127,30 @@ function mergeTurn(
         ? []
         : [slot];
   });
+  const topologyIndex = new Map<string, number>();
+  for (let idx = 0; idx < topology.length; idx += 1) {
+    const id = topology[idx]?.id;
+    if (typeof id === "string" && id && !topologyIndex.has(id)) topologyIndex.set(id, idx);
+  }
   const ordered: Data[] = [];
+  const emitted = new Set<string>();
+  const pushUnique = (entry: Data) => {
+    if (typeof entry?.id === "string" && entry.id) {
+      if (emitted.has(entry.id)) return;
+      emitted.add(entry.id);
+    }
+    ordered.push(entry);
+  };
   const lastKnownIndex = items.findLastIndex((item) => known.has(item.id));
   let cursor = 0;
   let flushed = false;
   for (const [i, item] of items.entries()) {
     if (known.has(item.id)) {
-      const index = topology.findIndex((entry) => entry.id === item.id);
-      while (cursor < index) ordered.push(topology[cursor++]);
+      const index = topologyIndex.get(item.id) ?? -1;
+      while (cursor < index) {
+        const entry = topology[cursor++];
+        if (!shown.has(entry.id)) pushUnique(entry);
+      }
       cursor = Math.max(cursor, index + 1);
     } else if (
       !flushed &&
@@ -135,13 +158,21 @@ function mergeTurn(
       (lastKnownIndex >= 0 || item.id === baselineFirstItemId) &&
       i > lastKnownIndex
     ) {
-      ordered.push(...topology.slice(cursor).filter((entry) => !shown.has(entry.id)));
+      for (let k = cursor; k < topology.length; k += 1) {
+        const entry = topology[k];
+        if (!shown.has(entry.id)) pushUnique(entry);
+      }
       cursor = topology.length;
       flushed = true;
     }
-    ordered.push(item);
+    pushUnique(item);
   }
-  if (!flushed) ordered.push(...topology.slice(cursor).filter((entry) => !shown.has(entry.id)));
+  if (!flushed) {
+    for (let k = cursor; k < topology.length; k += 1) {
+      const entry = topology[k];
+      if (!shown.has(entry.id)) pushUnique(entry);
+    }
+  }
   const withInline = ordered.flatMap((item) => [
     ...inlineGaps
       .filter((gap: Data) => gap.beforeItemId === item.id)

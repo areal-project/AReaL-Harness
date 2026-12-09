@@ -532,6 +532,91 @@ describe("withHistoryTopology", () => {
       "t1-final",
     ]);
   });
+
+  it("never duplicates resident userMessage or output items when pageTopology records overlap", () => {
+    const mkEntry = (id: string, item: Record<string, unknown>) => ({
+      sourceTurnId: "t1",
+      sourceItemId: id,
+      sourceTurnStatus: "inProgress",
+      item,
+    });
+    const userItem = {
+      id: "user-0",
+      type: "userMessage",
+      content: [{ type: "text", text: "build everything" }],
+    };
+    const tool1 = {
+      id: "tool-1",
+      type: "dynamicToolCall",
+      tool: "read_file",
+      status: "completed",
+      success: true,
+    };
+    const tool2 = {
+      id: "tool-2",
+      type: "dynamicToolCall",
+      tool: "run_command",
+      status: "completed",
+      success: true,
+    };
+    const omitted3 = {
+      id: "tool-3",
+      type: "dynamicToolCall",
+      tool: "run_command",
+      status: "completed",
+      success: true,
+    };
+    const agent4 = {
+      id: "agent-4",
+      type: "agentMessage",
+      phase: "commentary",
+      text: "Now I have the full picture.",
+    };
+    // 较新页（p-newer）回读时跨过了较旧页（p-older）的全部前缀条目，导致 pageTopology 存在重叠。
+    const olderTopology = pageTopology([
+      mkEntry("user-0", userItem),
+      mkEntry("tool-1", tool1),
+      mkEntry("tool-2", tool2),
+    ]);
+    const newerTopology = pageTopology([
+      mkEntry("user-0", userItem),
+      mkEntry("tool-1", tool1),
+      mkEntry("tool-2", tool2),
+      mkEntry("tool-3", omitted3),
+      mkEntry("agent-4", agent4),
+    ]);
+    const [mergedTurn] = withHistoryTopology({
+      id: "main",
+      turns: [
+        {
+          id: "t1",
+          status: "inProgress",
+          items: [
+            { ...userItem, historySource: { threadId: "main", turnId: "t1", itemId: "user-0" } },
+            { ...tool1, historySource: { threadId: "main", turnId: "t1", itemId: "tool-1" } },
+            { ...tool2, historySource: { threadId: "main", turnId: "t1", itemId: "tool-2" } },
+            agent4,
+          ],
+        },
+      ],
+      displayHistory: {
+        pageTopology: [
+          { id: "p-newer", items: newerTopology },
+          { id: "p-older", items: olderTopology },
+        ],
+        gaps: [],
+      },
+    });
+    const ids = mergedTurn.items.map((item: { id: string }) => item.id);
+    expect(ids).toEqual(["user-0", "tool-1", "tool-2", "tool-3", "agent-4"]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(
+      mergedTurn.items.filter((item: { type: string }) => item.type === "userMessage"),
+    ).toHaveLength(1);
+    const segments = executionSegments(mergedTurn.items, mergedTurn.status);
+    const groups = progressGroups(segments, mergedTurn.id);
+    expect(groups.filter((group) => group.progress)).toHaveLength(1);
+  });
 });
 
 describe("cacheHistoryPages turn-preserving eviction", () => {

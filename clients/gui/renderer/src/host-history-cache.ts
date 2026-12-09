@@ -152,7 +152,7 @@ function liveAdvance(owner: ReadingWindow, observation: Observation) {
     previous.every((entry, index) => matches(entry, next[expanded + index])) &&
     (active || next.slice(0, expanded).every(resident))
   )
-    return { kind: "backward" as const, slid: [], first };
+    return { kind: "backward" as const, slid: [], reentered: next.slice(0, expanded), first };
   if (
     tail.sourceTurnId === first.sourceTurnId &&
     tail.sourceTurnStatus === "inProgress" &&
@@ -166,6 +166,64 @@ function liveAdvance(owner: ReadingWindow, observation: Observation) {
     return { kind: "disjoint" as const, slid: previous, first };
 }
 
+function trimRolledOverlap(owner: ReadingWindow, reentered: HistoryEntry[]) {
+  if (!reentered.length || (!owner.pages.length && !owner.pageRecords.length)) return;
+  const reenteredIds = new Set(reentered.map((entry) => entry.sourceItemId));
+  const pagesById = new Map(owner.pages.map((page) => [page.pageId, page]));
+  const droppedIds = new Set<string>();
+  let pagesChanged = false;
+  const nextPages: HistoryPage[] = [];
+  for (const page of owner.pages) {
+    if (!page.rolled) {
+      nextPages.push(page);
+      continue;
+    }
+    const nextData = page.data.filter((entry) => !reenteredIds.has(entry.sourceItemId));
+    if (page.data.length > 0 && nextData.length === 0) {
+      droppedIds.add(page.pageId);
+      pagesChanged = true;
+      continue;
+    }
+    if (nextData.length !== page.data.length) {
+      pagesChanged = true;
+      nextPages.push({ ...page, data: nextData });
+    } else {
+      nextPages.push(page);
+    }
+  }
+  let recordsChanged = false;
+  const nextRecords: PageRecord[] = [];
+  for (const record of owner.pageRecords) {
+    if (droppedIds.has(record.id)) {
+      recordsChanged = true;
+      continue;
+    }
+    const page = pagesById.get(record.id);
+    // 已从 Core 回读的非滚出驻留页保持完整，避免破坏其页边界与锚点。
+    if (page && !page.rolled) {
+      nextRecords.push(record);
+      continue;
+    }
+    if (record.items.length > 0) {
+      const nextItems = record.items.filter((item) => !reenteredIds.has(item.itemId));
+      if (nextItems.length === 0) {
+        recordsChanged = true;
+        continue;
+      }
+      if (nextItems.length !== record.items.length) {
+        recordsChanged = true;
+        nextRecords.push({ ...record, items: nextItems });
+      } else {
+        nextRecords.push(record);
+      }
+      continue;
+    }
+    nextRecords.push(record);
+  }
+  if (pagesChanged) owner.pages = nextPages;
+  if (recordsChanged) owner.pageRecords = nextRecords;
+}
+
 function rollLivePage(
   owner: ReadingWindow,
   data: HistoryEntry[],
@@ -173,9 +231,24 @@ function rollLivePage(
   snapshotId: string,
   contiguous: boolean,
 ) {
+  // 防止实时窗口先回扩再前滑时，把已在驻留页或页记录里的条目再次压入新滚出页。
+  const existingIds = new Set<string>();
+  for (const page of owner.pages) {
+    for (const entry of page.data) existingIds.add(entry.sourceItemId);
+  }
+  for (const record of owner.pageRecords) {
+    for (const item of record.items) existingIds.add(item.itemId);
+  }
+  const fresh: HistoryEntry[] = [];
+  for (const entry of data) {
+    if (existingIds.has(entry.sourceItemId)) continue;
+    existingIds.add(entry.sourceItemId);
+    fresh.push(entry);
+  }
+  if (!fresh.length) return;
   const newest = owner.pages.find((page) => page.pageId === owner.pageRecords[0]?.id);
   const pack =
-    contiguous && newest?.rolled && encodedBytes(newest.data) + encodedBytes(data) <= 96 * 1024;
+    contiguous && newest?.rolled && encodedBytes(newest.data) + encodedBytes(fresh) <= 96 * 1024;
   const page: HistoryPage = {
     pageId: pack ? newest.pageId : crypto.randomUUID(),
     rolled: true,
@@ -183,7 +256,7 @@ function rollLivePage(
     snapshotId,
     nextCursor: owner.nextCursor ?? null,
     complete: owner.complete,
-    data: pack ? [...newest.data, ...data] : data,
+    data: pack ? [...newest.data, ...fresh] : fresh,
   };
   const record = { id: page.pageId, cursor, snapshotId, items: pageTopology(page.data) };
   if (pack) owner.pageRecords[0] = record;
@@ -224,6 +297,13 @@ export function refreshReadingWindow(
       cached.nextCursor = undefined;
       cached.nextCursorSnapshotId = undefined;
       cached.complete = true;
+    } else if (advance.kind === "backward") {
+      trimRolledOverlap(cached, advance.reentered);
+      if (!cached.pages.length && !cached.pageRecords.length && !cached.stalePages.length) {
+        cached.nextCursor = history?.nextCursor ?? undefined;
+        cached.nextCursorSnapshotId = history?.snapshotId;
+        cached.complete = history?.complete ?? true;
+      }
     } else if (advance.slid.length && history?.nextCursor) {
       const disjoint = advance.kind === "disjoint";
       rollLivePage(cached, advance.slid, history.nextCursor, history.snapshotId, !disjoint);
@@ -335,6 +415,7 @@ export function cacheHistoryPages(
 ) {
   const records = [...owner.pageRecords];
   const loaded = new Map<string, HistoryPage>();
+  let completeRecordId: string | undefined;
   for (const page of scanned) {
     let index = records.findIndex((record) => record.id === page.pageId);
     if (index < 0)
@@ -360,6 +441,8 @@ export function cacheHistoryPages(
     loaded.set(page.pageId, { ...page, pageId: record.id, data });
     if (index < 0) records.push(record);
     else records[index] = record;
+    // 仅在未被 afterItemId 截断且 page.complete=true 时，该页才代表已经覆盖至会话历史起点。
+    if (boundary < 0 && page.complete) completeRecordId = record.id;
     // 跳过的实时增量可能跨越多页；直到重新接上旧尾项前，保留中间的下一段缺口。
     if (
       afterItemId &&
@@ -379,9 +462,69 @@ export function cacheHistoryPages(
     }
   }
   const incoming = input.map((page) => loaded.get(page.pageId) ?? page);
+  const loadedPages = [...loaded.values()];
+  const incomingIds = new Set(incoming.map((page) => page.pageId));
+  const updatedRecordIds = new Set([...loadedPages.map((page) => page.pageId), ...incomingIds]);
   const replaced = new Set(
-    incoming.flatMap((page) => page.data.map((entry) => entry.sourceItemId)),
+    [...loadedPages, ...incoming].flatMap((page) => page.data.map((entry) => entry.sourceItemId)),
   );
+  const prunedRecordIds = new Set<string>();
+  const completeIndex = completeRecordId
+    ? records.findIndex((record) => record.id === completeRecordId)
+    : -1;
+  if (completeIndex >= 0) {
+    for (let j = completeIndex + 1; j < records.length; j += 1) {
+      if (!updatedRecordIds.has(records[j].id)) prunedRecordIds.add(records[j].id);
+    }
+  }
+  const existingPagesById = new Map(owner.pages.map((page) => [page.pageId, page]));
+  const nextRecords: PageRecord[] = [];
+  const reconciledPagesById = new Map<string, HistoryPage>();
+  const droppedRecordIds = new Set<string>(prunedRecordIds);
+  for (const record of records) {
+    if (prunedRecordIds.has(record.id)) continue;
+    if (updatedRecordIds.has(record.id)) {
+      nextRecords.push(record);
+      continue;
+    }
+    const existingPage = existingPagesById.get(record.id);
+    if (existingPage) {
+      const nextData =
+        replaced.size > 0
+          ? existingPage.data.filter((entry) => !replaced.has(entry.sourceItemId))
+          : existingPage.data;
+      if (existingPage.data.length > 0 && nextData.length === 0) {
+        droppedRecordIds.add(record.id);
+        continue;
+      }
+      const nextItems =
+        replaced.size > 0 && record.items.length > 0
+          ? record.items.filter((item) => !replaced.has(item.itemId))
+          : record.items;
+      reconciledPagesById.set(
+        record.id,
+        nextData.length === existingPage.data.length
+          ? existingPage
+          : { ...existingPage, data: nextData },
+      );
+      nextRecords.push(
+        nextItems.length === record.items.length ? record : { ...record, items: nextItems },
+      );
+      continue;
+    }
+    if (replaced.size > 0 && record.items.length > 0) {
+      const nextItems = record.items.filter((item) => !replaced.has(item.itemId));
+      if (nextItems.length === 0) {
+        droppedRecordIds.add(record.id);
+        continue;
+      }
+      nextRecords.push(
+        nextItems.length === record.items.length ? record : { ...record, items: nextItems },
+      );
+      continue;
+    }
+    nextRecords.push(record);
+  }
   const stale = trimStalePages(
     owner,
     owner.stalePages
@@ -391,17 +534,34 @@ export function cacheHistoryPages(
       }))
       .filter((page) => page.data.length),
   );
-  const pages = [
-    ...owner.pages.filter((page) => !incoming.some((next) => next.pageId === page.pageId)),
-    ...incoming,
-  ];
+  const pages: HistoryPage[] = [];
+  for (const page of owner.pages) {
+    if (incomingIds.has(page.pageId) || droppedRecordIds.has(page.pageId)) continue;
+    const reconciled = reconciledPagesById.get(page.pageId);
+    if (reconciled) {
+      pages.push(reconciled);
+      continue;
+    }
+    const nextData =
+      replaced.size > 0
+        ? page.data.filter((entry) => !replaced.has(entry.sourceItemId))
+        : page.data;
+    if (page.data.length === 0 || nextData.length > 0) {
+      pages.push(nextData.length === page.data.length ? page : { ...page, data: nextData });
+    }
+  }
+  pages.push(...incoming);
   const target = incoming.at(-1)?.pageId;
-  if (!fitPages(owner, pages, stale.length, records, target)) return false;
-  owner.pageRecords = trimTopology(owner, records, pages, target);
+  if (!fitPages(owner, pages, stale.length, nextRecords, target)) return false;
+  owner.pageRecords = trimTopology(owner, nextRecords, pages, target);
   owner.pages = pages;
   owner.stalePages = stale;
   pruneItems(owner);
-  if (
+  if (completeIndex >= 0) {
+    owner.nextCursor = undefined;
+    owner.nextCursorSnapshotId = undefined;
+    owner.complete = true;
+  } else if (
     owner.nextCursor !== undefined &&
     (owner.nextCursor === startCursor ||
       scanned.some((page) => page.cursor === owner.nextCursor)) &&
