@@ -1,0 +1,16 @@
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  h_6273be3493c652 195-206
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  h_6273be3493c652 492,595-596
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bc05e40ddd838497c93eadff14d80ebe813f94c8",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

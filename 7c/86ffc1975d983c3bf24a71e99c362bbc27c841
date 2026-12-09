@@ -1,0 +1,16 @@
+clients/gui/renderer/src/host-history-cache.ts
+  h_6273be3493c652 41-123,134-144,146
+clients/gui/renderer/src/host-services.test.ts
+  h_6273be3493c652 2163,2252-2607
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7c86ffc1975d983c3bf24a71e99c362bbc27c841",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

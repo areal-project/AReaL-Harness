@@ -1,0 +1,24 @@
+Makefile
+  h_6273be3493c652 25,404-406
+core/server/build.rs
+  h_6273be3493c652 2-98,101,104-119,121-123,127-166,170,176
+scripts/core-cache.py
+  h_6273be3493c652 1-1084
+scripts/package.py
+  h_6273be3493c652 7,14-61,76-81,83-94,107-108
+scripts/tests/test_core_cache.py
+  h_6273be3493c652 1-1321
+scripts/tests/test_verification.py
+  h_6273be3493c652 50-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5257b898bebeb2311b2ce85ac3ce51d025d78e71",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

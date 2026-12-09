@@ -1,0 +1,50 @@
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 3-8,10,34-45,65,67-82,84-112,114-116,118-191,193-194,214-219,230-259,273-287,295-310,312,322,324-339,365,368,370,387-396,403-406,408-414,419,427-428,434-454,457-546,558,570,586-587,596,617,623,633,647-654,665-957,959-973,1023,1052-1054,1077-1128,1130-1165,1167,1169-1179,1181-1182,1184-1209,1212-1243,1245-1253,1255-1310,1312-1330
+clients/gui/renderer/src/MessagesRender.test.tsx
+  h_6273be3493c652 7-11,214-357
+clients/gui/renderer/src/conversationReadingDom.ts
+  h_6273be3493c652 156-178
+clients/gui/renderer/src/messages/TimelineChrome.tsx
+  h_6273be3493c652 1-36
+clients/gui/renderer/src/messages/preserveReadingPosition.test.ts
+  h_6273be3493c652 1-289
+clients/gui/renderer/src/messages/preserveReadingPosition.ts
+  h_6273be3493c652 1-522
+clients/gui/renderer/src/messages/turnContext.ts
+  h_6273be3493c652 1-8,13-17,47-49,82-117
+clients/gui/renderer/src/messages/turnHeightCache.test.ts
+  h_6273be3493c652 86-99
+clients/gui/renderer/src/messages/turnHeightCache.ts
+  h_6273be3493c652 141-163
+clients/gui/renderer/src/messages/useConversationVirtualizer.test.ts
+  h_6273be3493c652 1-225
+clients/gui/renderer/src/messages/useConversationVirtualizer.ts
+  h_6273be3493c652 1-813
+clients/gui/renderer/src/messages/useOlderHistory.ts
+  h_6273be3493c652 8-19,28,48-70,206,265,269,285
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 20-22,32-39,105,136-142,158-165,280-334,354-436,438-501,503-506,508-509,512-561,563,570-575,577-580,583,595,601,605-609,666,705,712,735-743,915-917,921-922,925-926,942-947
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  h_6273be3493c652 23-34,70-79,87-97,111,143-149,163-213,322,451-453,462,549-552,566-567,601-602,644,647-652,664-670
+clients/gui/renderer/src/messages/useSelectionPinnedRange.test.ts
+  h_6273be3493c652 1-118
+clients/gui/renderer/src/messages/useSelectionPinnedRange.ts
+  h_6273be3493c652 1-394
+clients/gui/renderer/src/turnVisibility.test.ts
+  h_6273be3493c652 90-99
+clients/gui/renderer/src/turnVisibility.ts
+  h_6273be3493c652 50-51,63,66,107
+clients/gui/renderer/src/useTranscriptSelection.ts
+  h_6273be3493c652 5,15-16,27-63,88-92,95,97,118-122,126,129,139,156-157,284,319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d2febc78a1538ddda99ecc1436106c6be908e6b2",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

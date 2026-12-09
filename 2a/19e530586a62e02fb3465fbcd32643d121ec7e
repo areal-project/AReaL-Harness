@@ -1,0 +1,26 @@
+clients/gui/renderer/src/Messages.tsx
+  h_6273be3493c652 14,81-87,358-404,709-714,747,750-752,783,788-793,809-811,821-822,848-850,859-860,879-892,894-898,909,911-916,920-923,940-942,948,952-953,970-991,1016,1097-1099,1101,1283-1285,1287-1298,1303-1306,1338-1343,1345-1388,1391-1422,1425-1429,1431-1487,1489-1493,1496-1508,1510-1511
+clients/gui/renderer/src/messages/preserveReadingPosition.ts
+  h_6273be3493c652 13,158-187,189,199-203,209,216,218-219,240-258,265,282,299-300,307-318,320,324,357,580
+clients/gui/renderer/src/messages/useConversationVirtualizer.ts
+  h_6273be3493c652 1,12,71,83,159,182-185,189-216,301,341-342,353-356,378-390,394,507,574-576,579-590,592-595,646-660,717-722,802-805,871-877,879-880
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 318-320,332-334,339-343,552,560,669-678,683,717,724,747,956
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  h_6273be3493c652 80,494-495,501-505,507,555-560,684
+clients/gui/scripts/reading-ownership-cache-p1.test.mjs
+  h_6273be3493c652 237-251
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  h_6273be3493c652 1011-1012,1015,1017-1018
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2a19e530586a62e02fb3465fbcd32643d121ec7e",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

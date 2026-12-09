@@ -1,0 +1,20 @@
+clients/gui/renderer/src/messages/threadFindIndex.ts
+  h_6273be3493c652 212,220,224,227
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  h_6273be3493c652 740,743-744,746-747,819-829,832-851,870-871,876-897,929-930,932-935,940-945
+clients/gui/renderer/src/UserFeedback.tsx
+  h_6273be3493c652 54-57,168,171,196,262,342,459,464,539,556,642,654,694
+clients/gui/bundle-budget.json
+  h_6273be3493c652 6-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "88b0dc5ef21fface4dd1a983333e9460ec843264",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

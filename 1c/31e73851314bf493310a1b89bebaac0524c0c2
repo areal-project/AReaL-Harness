@@ -1,0 +1,68 @@
+clients/gui/renderer/src/CommandDetails.tsx
+  h_6273be3493c652 13-21,50-51
+clients/gui/renderer/src/ConversationTimeline.tsx
+  h_6273be3493c652 1,11-12,32-41
+clients/gui/renderer/src/MessageAttachment.test.tsx
+  h_6273be3493c652 1-182
+clients/gui/renderer/src/MessageAttachment.tsx
+  h_6273be3493c652 8,23-34,172,181,184-185,199,249,278-283,390-508,533-570,574,577-590,592-626,629,638,641-643,661,676,681-689,691-697,699,710
+clients/gui/renderer/src/ScheduledTasks.test.tsx
+  h_6273be3493c652 4,6-7,230-299
+clients/gui/renderer/src/ScheduledTasks.tsx
+  h_6273be3493c652 26-31,615-619,621-651,655,659-674,678-681,684,686-692,699,725-728
+clients/gui/renderer/src/SentUserMessage.tsx
+  h_6273be3493c652 1,4-9,93-119,136-142,228
+clients/gui/renderer/src/ToolEvent.tsx
+  h_6273be3493c652 41-65,260-261,263-283,285-325,331-334,337-370,378,381,383-384,387-407,448-485,487-495,498-529,532,537,542,642-643,800-805,829,845-849
+clients/gui/renderer/src/TurnExecution.test.tsx
+  h_6273be3493c652 11-13,22-28,498-635
+clients/gui/renderer/src/TurnExecution.tsx
+  h_6273be3493c652 3,10-16,35-37,39-63,65,67-86,90,93,289-291
+clients/gui/renderer/src/TurnFileSummary.test.tsx
+  h_6273be3493c652 1-150
+clients/gui/renderer/src/TurnFileSummary.tsx
+  h_6273be3493c652 6,10-21,128-130,138-144,146-187,189-194,197-216,224-234,236,239,245,250-259
+clients/gui/renderer/src/TurnProgress.test.tsx
+  h_6273be3493c652 7-8,198-289
+clients/gui/renderer/src/TurnProgress.tsx
+  h_6273be3493c652 10-16,32,42,48-87,89,91-92,94,97-99,101-103,105-115
+clients/gui/renderer/src/UserFeedback.test.tsx
+  h_6273be3493c652 1-147
+clients/gui/renderer/src/UserFeedback.tsx
+  h_6273be3493c652 5,15-52,70-72,80,82-139,144,146,153-185,191-204,207-216,218-226,229-231,233-234,240,253,335-336,340,349,360-373,375,400-402,404-411,413-414,419-423,433-437,456-458,460-461,483,538-542,640-644,669-673
+clients/gui/renderer/src/WorkspaceMedia.tsx
+  h_6273be3493c652 3,21-31,90-92,95-97,100-103,119-132,134,136,138,142-144,147-156,159,163-172,174,177-182,185-187,191-192,194,215,238-245,251-260,283,285,288,330,332
+clients/gui/renderer/src/components/ai-elements/markdown-table.tsx
+  h_6273be3493c652 6,33,35,55-59,65
+clients/gui/renderer/src/components/ai-elements/message-code-block.tsx
+  h_6273be3493c652 9-10,139,141-145,150-151,155-195,201-205
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.test.tsx
+  h_6273be3493c652 5-10,127-214
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  h_6273be3493c652 60,240-243,257-258,268-271,293,559,562,578-581,590-591,600-602,619-620
+clients/gui/renderer/src/messages/sentMediaCache.test.ts
+  h_6273be3493c652 1-247
+clients/gui/renderer/src/messages/sentMediaCache.ts
+  h_6273be3493c652 1-536
+clients/gui/renderer/src/messages/turnResourceCache.test.ts
+  h_6273be3493c652 1-185
+clients/gui/renderer/src/messages/turnResourceCache.ts
+  h_6273be3493c652 1-522
+clients/gui/renderer/src/messages/turnTranscriptContext.test.tsx
+  h_6273be3493c652 1-120
+clients/gui/renderer/src/messages/turnTranscriptContext.tsx
+  h_6273be3493c652 1-248
+clients/gui/renderer/src/messages/useReplyContent.tsx
+  h_6273be3493c652 30-36,81-138,155-156,173-175,200-201,239-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1c31e73851314bf493310a1b89bebaac0524c0c2",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

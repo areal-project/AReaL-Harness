@@ -1,0 +1,16 @@
+clients/gui/renderer/src/PlanUpdateCard.tsx
+  h_6273be3493c652 99-103
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  h_6273be3493c652 98-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "85a4d23b138214b9cdac76264f7e15e02a2a08c4",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

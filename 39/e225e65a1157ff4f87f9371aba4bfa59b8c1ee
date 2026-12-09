@@ -1,0 +1,28 @@
+Cargo.lock
+  h_6273be3493c652 151,181,210,220,237,282,332,353,384,409,418,441,455,469,489,499,509,527,559,579,602
+Cargo.toml
+  h_6273be3493c652 7
+clients/gui/app/package.json
+  h_6273be3493c652 3
+clients/gui/package.json
+  h_6273be3493c652 3
+clients/gui/packages/remote-client/src/connection.mjs
+  h_6273be3493c652 67
+clients/gui/renderer/src/resilience/feedbackLinks.ts
+  h_6273be3493c652 321,442
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  h_6273be3493c652 60,80
+clients/nsh/verification/Cargo.lock
+  h_6273be3493c652 128,148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "39e225e65a1157ff4f87f9371aba4bfa59b8c1ee",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

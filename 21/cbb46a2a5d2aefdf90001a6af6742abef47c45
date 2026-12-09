@@ -1,0 +1,44 @@
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.test.tsx
+  h_6273be3493c652 113-180
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.tsx
+  h_6273be3493c652 36-54,116,217-218,231-233,247-251
+clients/gui/renderer/src/ComposerPermissionMenu.tsx
+  h_6273be3493c652 55,65-68,106,109,128-140
+clients/gui/renderer/src/PlanUpdateCard.test.tsx
+  h_6273be3493c652 1-165
+clients/gui/renderer/src/PlanUpdateCard.tsx
+  h_6273be3493c652 1-130
+clients/gui/renderer/src/TaskListItem.test.tsx
+  h_6273be3493c652 1-54
+clients/gui/renderer/src/TaskListItem.tsx
+  h_6273be3493c652 49-62
+clients/gui/renderer/src/ToolEvent.tsx
+  h_6273be3493c652 30,34,292,498-505
+clients/gui/renderer/src/TurnExecution.tsx
+  h_6273be3493c652 18,202-203
+clients/gui/renderer/src/conversationPresentation.ts
+  h_6273be3493c652 52,96,1692-1792
+clients/gui/renderer/src/i18n/messages/common.ts
+  h_6273be3493c652 339-347
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  h_6273be3493c652 19-20,69-88
+clients/gui/renderer/src/permissions.test.tsx
+  h_6273be3493c652 1-96
+clients/gui/renderer/src/permissions.ts
+  h_6273be3493c652 6,69-75,96-97
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  h_6273be3493c652 222-278
+clients/gui/renderer/src/state/conversationCatalog.ts
+  h_6273be3493c652 8-37,43-53,56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "21cbb46a2a5d2aefdf90001a6af6742abef47c45",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

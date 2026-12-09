@@ -1,0 +1,46 @@
+clients/gui/package.json
+  h_6273be3493c652 186
+clients/gui/renderer/src/ExecutableSideChatPane.tsx
+  h_6273be3493c652 3,6-13,105-109,119-195,304-340,367-372,505-538
+clients/gui/renderer/src/SideChatPane.tsx
+  h_6273be3493c652 17-26,28-30,256-343,1022-1026,1042,1086-1124
+clients/gui/renderer/src/TurnNavigation.tsx
+  h_6273be3493c652 13,25,30,41,243,245,247,250-263,287,425-435
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  h_6273be3493c652 30,36,133-134,145,195,212-226,349-365
+clients/gui/renderer/src/messages/threadFindHighlights.test.ts
+  h_6273be3493c652 1-321
+clients/gui/renderer/src/messages/threadFindHighlights.ts
+  h_6273be3493c652 1-594
+clients/gui/renderer/src/messages/threadFindIndex.test.ts
+  h_6273be3493c652 1-169
+clients/gui/renderer/src/messages/threadFindIndex.ts
+  h_6273be3493c652 1-392
+clients/gui/renderer/src/styles.css
+  h_6273be3493c652 887-896
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  h_6273be3493c652 6-14,33-42,345-347,353-431,455-503,505-508,511-516,519-542,545,547,574,581,584-598,658-659,665-698
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  h_6273be3493c652 2-4,89-98,253-301
+clients/gui/renderer/test-fixtures/conversation-reading.tsx
+  h_6273be3493c652 1-10,13,19-30,34-117,131-134,139-154,221-331,339-365,387,394-539,544,549-550,557,578-602,604-639,651-719
+clients/gui/scripts/bounded-history-ui-smoke.mjs
+  h_6273be3493c652 194-218,222-232,235-249,258-290,293,306-313,316-343,345-348,350-361,364
+clients/gui/scripts/reading-ownership-cache-p1.test.mjs
+  h_6273be3493c652 240,243-250,252-253,257-261,264-273,280-283,287-303,306-310,377,380-382,386-396,407-416,419,422-424,427-435,437
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  h_6273be3493c652 1-1054
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 500-507
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f9deb7e324588a4d2c5db3ee84307bc48fe4b07e",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

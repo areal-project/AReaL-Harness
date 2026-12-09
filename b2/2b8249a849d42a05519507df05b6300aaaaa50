@@ -1,0 +1,16 @@
+scripts/ci-rust-tools.py
+  h_6273be3493c652 374,376,402,450,453,479,512,514,520,552,554,556,644
+scripts/tests/test_ci_rust_tools.py
+  h_6273be3493c652 433,436,455,458
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b22b8249a849d42a05519507df05b6300aaaaa50",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
