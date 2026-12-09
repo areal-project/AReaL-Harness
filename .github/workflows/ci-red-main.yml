@@ -1,6 +1,6 @@
 name: Track red main
 
-# main 上的推送检查失败时开一个指派给仓库所有者的 issue；同一工作流再次失败只追加评论，恢复后自动关闭。
+# main 上的推送检查失败时开一个告警 issue（个人仓库指派给仓库所有者，组织仓库在触发者可指派时指派给触发者）；同一工作流再次失败只追加评论，恢复后自动关闭。
 on:
   workflow_run:
     workflows: [Verify, GUI checks]
@@ -30,6 +30,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          ACTOR: ${{ github.event.workflow_run.triggering_actor.login || github.event.workflow_run.actor.login }}
+          ACTOR_TYPE: ${{ github.event.workflow_run.triggering_actor.type || github.event.workflow_run.actor.type }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
@@ -61,7 +64,23 @@ jobs:
               gh issue comment "$number" --body "$body"
             else
               gh label create ci-red-main --color B60205 --description "main 上的检查失败" --force
-              gh issue create --title "$TITLE" --label ci-red-main --assignee "$OWNER" --body "$body"
+              assignee=""
+              if [ "${OWNER_TYPE:-}" = User ] && [ -n "${OWNER:-}" ]; then
+                candidate="$OWNER"
+              elif [ "${ACTOR_TYPE:-}" = User ] && [ -n "${ACTOR:-}" ]; then
+                candidate="$ACTOR"
+              else
+                candidate=""
+              fi
+              # 组织账号和无指派权限的触发者不能作为 issue assignee，先校验再决定是否传 --assignee。
+              if [[ "$candidate" =~ ^[A-Za-z0-9-]+$ ]] && gh api "repos/$GH_REPO/assignees/$candidate" >/dev/null 2>&1; then
+                assignee="$candidate"
+              fi
+              create_args=(--title "$TITLE" --label ci-red-main --body "$body")
+              if [ -n "$assignee" ]; then
+                create_args+=(--assignee "$assignee")
+              fi
+              gh issue create "${create_args[@]}"
             fi
           elif [ -n "$number" ]; then
             gh issue close "$number" --comment "$(printf '%s 已在 main 的 %s 上恢复：%s' "$WORKFLOW" "${SHA:0:12}" "$RUN_URL")"

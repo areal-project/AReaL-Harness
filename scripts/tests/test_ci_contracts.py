@@ -73,6 +73,14 @@ class CiContracts(unittest.TestCase):
                             sys.exit(1)
                         if "/git/ref/" in args[1]:
                             print(os.environ["MAIN_SHA"])
+                        elif "/assignees/" in args[1]:
+                            assignable = {
+                                item
+                                for item in os.environ.get("ASSIGNABLE", "").split(",")
+                                if item
+                            }
+                            candidate = args[1].rsplit("/assignees/", 1)[1]
+                            sys.exit(0 if candidate in assignable else 1)
                         else:
                             print(os.environ["LATEST_RUN"])
                     elif args[:2] == ["issue", "list"]:
@@ -134,6 +142,68 @@ class CiContracts(unittest.TestCase):
             )
             self.assertNotEqual(failed.returncode, 0)
             self.assertFalse(log.exists())
+
+            create_base = {
+                **environment,
+                "CONCLUSION": "failure",
+                "LATEST_RUN": "100\t1\tcompleted\tfailure",
+                "ISSUE_NUMBER": "",
+            }
+            for changes, expected_assignee in [
+                (
+                    {"OWNER": "alice", "OWNER_TYPE": "User", "ASSIGNABLE": "alice"},
+                    "alice",
+                ),
+                (
+                    {
+                        "OWNER": "fixture-org",
+                        "OWNER_TYPE": "Organization",
+                        "ACTOR": "maintainer",
+                        "ACTOR_TYPE": "User",
+                        "ASSIGNABLE": "maintainer",
+                    },
+                    "maintainer",
+                ),
+                (
+                    {
+                        "OWNER": "fixture-org",
+                        "OWNER_TYPE": "Organization",
+                        "ACTOR": "external-user",
+                        "ACTOR_TYPE": "User",
+                        "ASSIGNABLE": "",
+                    },
+                    None,
+                ),
+                (
+                    {
+                        "OWNER": "fixture-org",
+                        "OWNER_TYPE": "Organization",
+                        "ACTOR": "dependabot[bot]",
+                        "ACTOR_TYPE": "Bot",
+                        "ASSIGNABLE": "fixture-org,dependabot[bot]",
+                    },
+                    None,
+                ),
+            ]:
+                with self.subTest(create_changes=changes):
+                    log.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["bash", "-c", script],
+                        env={**create_base, **changes},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    mutations = [json.loads(line) for line in log.read_text().splitlines()]
+                    self.assertEqual(
+                        [row[:2] for row in mutations], [["label", "create"], ["issue", "create"]]
+                    )
+                    create_cmd = mutations[1]
+                    if expected_assignee is None:
+                        self.assertNotIn("--assignee", create_cmd)
+                    else:
+                        idx = create_cmd.index("--assignee")
+                        self.assertEqual(create_cmd[idx + 1], expected_assignee)
 
     def test_dispatch_null_or_missing_inputs_preserves_the_full_release_plan(self):
         from unittest.mock import patch
