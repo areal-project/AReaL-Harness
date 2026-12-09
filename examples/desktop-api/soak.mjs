@@ -38,17 +38,12 @@ async function close() {
 try {
   await mkdir(workspace);
   await mkdir(home);
-  execFileSync(
-    "python3",
-    [
-      "scripts/package.py",
-      "--profile",
-      process.env.AREAL_PACKAGE_PROFILE ?? "debug",
-      "--output",
-      source,
-    ],
-    { cwd: resolve("."), stdio: ["ignore", "pipe", "pipe"] },
-  );
+  const profile = process.env.AREAL_PACKAGE_PROFILE ?? "debug";
+  const packageArgs = ["scripts/package.py", "--profile", profile, "--output", source];
+  if (profile === "debug" && process.env.AREAL_PREBUILT_CORE === "1") {
+    packageArgs.push("--reuse-core");
+  }
+  execFileSync("python3", packageArgs, { cwd: resolve("."), stdio: ["ignore", "pipe", "pipe"] });
   await rename(source, bundle);
   assert.match(
     execFileSync(

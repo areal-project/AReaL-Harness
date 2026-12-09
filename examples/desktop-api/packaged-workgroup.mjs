@@ -30,11 +30,17 @@ async function stop() {
   }
 }
 try {
-  execFileSync(
-    "python3",
-    ["scripts/package.py", "--profile", "debug", "--output", join(root, "original")],
-    { stdio: "pipe" },
-  );
+  const packageArgs = [
+    "scripts/package.py",
+    "--profile",
+    "debug",
+    "--output",
+    join(root, "original"),
+  ];
+  if (process.env.AREAL_PREBUILT_CORE === "1") {
+    packageArgs.push("--reuse-core");
+  }
+  execFileSync("python3", packageArgs, { stdio: "pipe" });
   await rename(join(root, "original"), bundle);
   const manifest = JSON.parse(await readFile(join(bundle, "manifest.json"), "utf8"));
   await cp(join(bundle, "libexec/areal"), override, { recursive: true });
