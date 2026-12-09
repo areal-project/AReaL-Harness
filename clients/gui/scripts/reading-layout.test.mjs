@@ -27,8 +27,15 @@ test("stable conversation commits leave scrollTop alone and a shifted reading an
   await page.waitForFunction(() => {
     const reader = document.querySelector(".messages");
     return (
-      reader.scrollTop > 0 && reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
+      reader &&
+      !reader.querySelector("[data-reading-pending]") &&
+      reader.scrollTop > 0 &&
+      reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
     );
+  });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
   });
   const stableWrites = () =>
     messages.evaluate((reader) => {
@@ -222,7 +229,10 @@ test("slow downward scroll across the 120px bottom threshold does not snap scrol
   await page.waitForFunction(() => {
     const reader = document.querySelector(".messages");
     return (
-      reader.scrollTop > 0 && reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
+      reader &&
+      !reader.querySelector("[data-reading-pending]") &&
+      reader.scrollTop > 0 &&
+      reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
     );
   });
   await page.evaluate(async () => {
