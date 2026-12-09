@@ -1178,6 +1178,19 @@ class CiContracts(unittest.TestCase):
         gate_job = gui_text.split("  gate:\n", 1)[1]
         self.assertIn("gui-linux-core-build, gui-web-core, linux-core-contracts", gate_job)
 
+    def test_gui_daily_soak_linux_job_uses_system_chrome_without_root_playwright_exec(self):
+        soak_text = (ROOT / ".github/workflows/gui-daily-soak.yml").read_text()
+        linux_job = soak_text.split("  linux-web-soak:\n", 1)[1]
+        # playwright-core 仅存在于 @areal/gui-desktop，clients/gui 根执行 exec playwright-core 必败；
+        # 与 gui.yml 的 Linux Web+Core 门禁一致，直接绑定 runner 预装的 google-chrome。
+        self.assertNotIn("pnpm --dir clients/gui exec playwright-core", soak_text)
+        self.assertIn('chrome="$(command -v google-chrome)"', linux_job)
+        self.assertIn('echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"', linux_job)
+        self.assertIn('echo "AREAL_CHROMIUM=$chrome" >> "$GITHUB_ENV"', linux_job)
+        # Linux Web+Core soak 为零 Electron 路径，不得调用会重跑无 --ignore-scripts 安装的 make gui-build。
+        self.assertNotIn("make gui-build", linux_job)
+        self.assertIn("pnpm --dir clients/gui build", linux_job)
+
     def test_qualified_linux_web_core_suites_move_out_of_macos_smoke_into_required_linux_gate(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         plan, reports = self.gate_fixture(("core/host/src/client.rs",))
