@@ -47,6 +47,8 @@ export type TurnVisibilityWindow = {
   anchorTurnIndex?: number;
   /** 分页补读或缺口回读刚插入的邻近轮次：首帧同步排版，避免 240px 占位再二次展开。 */
   forceEager?: boolean;
+  /** Phase 2 流式占位虚拟化激活时禁用 content-visibility:auto，避免与真实卸载窗口叠加产生双层占位误差。 */
+  virtualized?: boolean;
 };
 
 export function isSettledHistoricalTurn(params: {
@@ -58,8 +60,10 @@ export function isSettledHistoricalTurn(params: {
   totalTurns?: number;
   anchorTurnIndex?: number;
   forceEager?: boolean;
+  virtualized?: boolean;
 }): boolean {
   if (
+    params.virtualized ||
     params.forceEager ||
     params.turnId === params.latestTurnId ||
     params.status === "inProgress" ||
@@ -100,6 +104,7 @@ export function settledTurnClassName(
     totalTurns: window?.totalTurns,
     anchorTurnIndex: window?.anchorTurnIndex,
     forceEager: window?.forceEager,
+    virtualized: window?.virtualized,
   })
     ? SETTLED_HISTORICAL_TURN_CLASS
     : undefined;

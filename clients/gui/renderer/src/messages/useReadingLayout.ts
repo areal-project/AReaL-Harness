@@ -17,6 +17,9 @@ import { progressAutoCollapse } from "../TurnProgress.js";
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { Data } from "../services.js";
 import type { ReadingPosition } from "./useReadingPosition.js";
+import type { ConversationVirtualizerController } from "./useConversationVirtualizer.js";
+import { measureExactProseWidthPx, type WidthReflowController } from "./preserveReadingPosition.js";
+import { evaluateResidualHold } from "./virtualSpacerMath.js";
 
 export type ReadingHeightBridge = {
   beforeLayout: (element: HTMLElement) => boolean;
@@ -24,6 +27,14 @@ export type ReadingHeightBridge = {
   remeasureTurn: (element: HTMLElement, turnId: string) => void;
   invalidateMetrics: () => void;
   hasPendingInvalidation: (element: HTMLElement) => boolean;
+};
+
+export type VirtualReadingOptions = {
+  virtualizer?: ConversationVirtualizerController;
+  widthReflow?: WidthReflowController;
+  changedRowIndicesRef?: RefObject<Set<number>>;
+  turnIds?: readonly string[];
+  reconcileTriggerRef?: RefObject<(() => void) | null>;
 };
 
 const GEOMETRY_ATTRIBUTES = [
@@ -91,6 +102,7 @@ export function useReadingLayout(
   history: ReturnType<typeof useConversationHistory>,
   position: ReadingPosition,
   heightBridge?: ReadingHeightBridge,
+  virtualOptions?: VirtualReadingOptions,
 ) {
   const {
     container,
@@ -121,6 +133,13 @@ export function useReadingLayout(
   const layoutAfterCommit = useRef<() => void>(() => {});
   const heightBridgeRef = useRef(heightBridge);
   heightBridgeRef.current = heightBridge;
+  const virtualOptionsRef = useRef(virtualOptions);
+  virtualOptionsRef.current = virtualOptions;
+  const holdActivationRef = useRef<{
+    owner: string;
+    generation: string;
+    firstRunKey: string;
+  } | null>(null);
   const latestTurnId = thread.turns?.at(-1)?.id;
   const latestUserId = thread.turns
     ?.at(-1)
@@ -136,6 +155,14 @@ export function useReadingLayout(
     )
       return;
     endSmoothNavigation({ recapture: false });
+    position.clearWheelMomentum();
+    virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
+    // owner 或代际切换时直接清零 holdOffset，绝不回写 scrollTop。
+    const activeVirtualizer = virtualOptionsRef.current?.virtualizer;
+    if (activeVirtualizer && activeVirtualizer.getHoldOffset() !== 0) {
+      activeVirtualizer.setHoldOffset(0, container.current?.scrollTop ?? 0, false);
+    }
+    holdActivationRef.current = null;
     const remembered = readingViews.get(owner);
     reading.current = resetReadingGeneration(reading.current, owner, history.generation);
     if (remembered?.following === false && remembered.anchor) {
@@ -250,7 +277,61 @@ export function useReadingLayout(
         attributes: true,
         attributeFilter: GEOMETRY_ATTRIBUTES,
       });
-    const layout = (fromCommit = false) => {
+    const flushActiveHold = (
+      targetElement: HTMLElement,
+      { forceFlush = false }: { forceFlush?: boolean } = {},
+    ): boolean => {
+      const virt = virtualOptionsRef.current?.virtualizer;
+      if (!virt || virt.getHoldOffset() === 0) return false;
+      const preFlushNativeTop = targetElement.scrollTop;
+      const activation = holdActivationRef.current;
+      const ownerOrGenerationChanged =
+        !!activation &&
+        (activation.owner !== reading.current.owner ||
+          activation.generation !== reading.current.generation);
+      const firstRunKey = virt.getFirstMountedRunKey();
+      const firstRunChanged = !!activation && activation.firstRunKey !== firstRunKey;
+      const mountedSnap = virt.getMountedSnapshot();
+      const decision = evaluateResidualHold({
+        holding: reading.current.kind === "holding",
+        wheelMomentumActive: position.isWheelMomentumActive(),
+        forceFlush,
+        ownerOrGenerationChanged,
+        firstRunChanged,
+        provenanceProven: true,
+        displacementAboveReadingPoint: false,
+        currentAnchorTop: 0,
+        intendedAnchorTop: 0,
+        firstMountedIndex: mountedSnap.spacers.firstMountedIndex,
+        layoutTopSpacerPx: virt.getLayoutTopSpacerPx(),
+        holdOffset: virt.getHoldOffset(),
+        preFlushNativeTop,
+        clientHeight: targetElement.clientHeight,
+      });
+      if (decision.action === "cancel") {
+        holdActivationRef.current = null;
+        virt.setHoldOffset(0, preFlushNativeTop, false);
+        return true;
+      }
+      if (decision.action === "flush") {
+        holdActivationRef.current = null;
+        virt.setHoldOffset(0, preFlushNativeTop, false);
+        writeScrollTop(targetElement, decision.targetNativeScrollTop);
+        virt.emitLogicalOffset(targetElement.scrollTop, false);
+        return true;
+      }
+      return false;
+    };
+    position.beforeProgrammaticScrollRef.current = () => {
+      flushActiveHold(element, { forceFlush: true });
+    };
+    position.afterProgrammaticScrollRef.current = (nextTop) => {
+      virtualOptionsRef.current?.virtualizer?.emitLogicalOffset(nextTop, false);
+    };
+    const reconcileGeometryTransaction = (fromCommit = false) => {
+      const virt = virtualOptionsRef.current?.virtualizer;
+      const widthReflow = virtualOptionsRef.current?.widthReflow;
+      const changedRows = virtualOptionsRef.current?.changedRowIndicesRef?.current;
       // 宽度变化或几何失效时，先在锚点恢复之前同步更新/临时桥接离屏轮次固有高度，避免先恢复后偏移。
       heightBridgeRef.current?.beforeLayout(element);
       const space = reservation.current;
@@ -270,102 +351,236 @@ export function useReadingLayout(
         spacer.style.height = "0px";
       }
       const state = reading.current;
-      if (!isSmoothNavigating()) {
-        const disclosure = state.kind === "holding" ? state.disclosure : undefined;
-        if (disclosure && element.contains(disclosure.control)) {
-          const delta =
-            disclosure.control.getBoundingClientRect().top -
-            element.getBoundingClientRect().top -
-            disclosure.offset;
-          if (Math.abs(delta) > 0.5) writeScrollTop(element, element.scrollTop + delta);
-        } else if (state.kind === "following") {
-          const placed = readingDom.positionTurnStart(
-            element,
-            state.target?.turnId,
-            latestTurnId,
-            (nextTop) => writeScrollTop(element, nextTop),
+      // 单一几何事务：每帧仅执行唯一最高优先级分支，杜绝两个滚动修正同帧竞争。
+      if (state.kind === "following" && state.target?.kind === "turnStart") {
+        // 优先级 1：首轮 turnStart / responseSpace 落位。
+        flushActiveHold(element, { forceFlush: true });
+        const placed = readingDom.positionTurnStart(
+          element,
+          state.target.turnId,
+          latestTurnId,
+          (nextTop) => writeScrollTop(element, nextTop),
+        );
+        if (placed === "tail") {
+          reading.current = changeReadingIntent(state, { kind: "following" });
+          const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
+          if (remaining > 0.5) scrollToTail(element, { force: true });
+        }
+      } else if (isSmoothNavigating()) {
+        // 优先级 2a：显式平滑导航命令进行中，不与平滑滚动控制器竞争。
+        flushActiveHold(element, { forceFlush: true });
+      } else if (state.kind === "restoring" && state.phase === "ready") {
+        // 优先级 2b：两阶段虚拟恢复（未挂载先粗定位触发挂载，再精确锚点对齐）。
+        flushActiveHold(element, { forceFlush: true });
+        const targetMounted = readingDom
+          .turnSections(element)
+          .some((sec) => sec.dataset.turnId === state.anchor.turnId);
+        if (!targetMounted && virt) {
+          const coarseOffset = virt.getOffsetForTurnId(state.anchor.turnId, "start");
+          if (coarseOffset !== undefined) {
+            writeScrollTop(element, Math.max(0, coarseOffset - Math.max(0, state.anchor.offset)));
+            virt.emitLogicalOffset(element.scrollTop, false);
+          }
+        }
+        const result = readingDom.restoreReadingAnchor(element, state.anchor, (nextTop) =>
+          writeScrollTop(element, nextTop),
+        );
+        if (result === true) {
+          reading.current = finishReadingRestore(state);
+          widthReflow?.captureProactive(element);
+        } else if (result === "pending") {
+          // Markdown 的惰性模块尚未准入正文，尺寸变化后沿原锚点继续恢复。
+        } else if (state.attempts >= 4) {
+          reading.current = settleReadingRestore(state, state, "layout");
+          refreshReading((value) => value + 1);
+        } else {
+          reading.current = { ...state, attempts: state.attempts + 1 };
+          requestAnimationFrame(() => layoutReading.current());
+        }
+      } else if (state.kind === "following") {
+        // 优先级 3：following 贴底跟随。
+        flushActiveHold(element, { forceFlush: true });
+        const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
+        const prevViewport = readingViewport.current;
+        const heightGrew = !prevViewport || element.scrollHeight > prevViewport.scrollHeight + 0.5;
+        if (remaining > 2 || (remaining > 0.5 && heightGrew)) {
+          scrollToTail(element, { force: heightGrew });
+        }
+      } else if (
+        state.kind === "holding" &&
+        state.disclosure &&
+        element.contains(state.disclosure.control)
+      ) {
+        // 优先级 4：折叠组自动收起 / 手动切换控件锚定。
+        flushActiveHold(element, { forceFlush: true });
+        const delta =
+          state.disclosure.control.getBoundingClientRect().top -
+          element.getBoundingClientRect().top -
+          state.disclosure.offset;
+        if (Math.abs(delta) > 0.5) writeScrollTop(element, element.scrollTop + delta);
+      } else if (state.kind === "holding" && widthReflow?.isActive()) {
+        // 优先级 5：宽度重排 Range 锚定（严格与段落恢复互斥，同帧只运行其一）。
+        flushActiveHold(element, { forceFlush: true });
+        const reconciled = widthReflow.reconcile(
+          element,
+          (nextTop) => writeScrollTop(element, nextTop),
+          {
+            isCancelled: () =>
+              position.hasUnconsumedUserUpwardInput() ||
+              isSmoothNavigating() ||
+              reading.current.kind !== "holding",
+          },
+        );
+        if (!reconciled && state.anchor) {
+          readingDom.restoreReadingAnchor(element, state.anchor, (nextTop) =>
+            writeScrollTop(element, nextTop),
           );
-          if (placed === "tail")
-            reading.current = changeReadingIntent(state, { kind: "following" });
-          if (placed !== "placed") {
-            const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
-            const prevViewport = readingViewport.current;
-            const heightGrew =
-              !prevViewport || element.scrollHeight > prevViewport.scrollHeight + 0.5;
-            if (remaining > 2 || (remaining > 0.5 && heightGrew)) {
-              scrollToTail(element, { force: heightGrew });
+        }
+      } else if (state.kind === "holding" && state.anchor) {
+        // 优先级 6：常规 holding 校正或滚轮惯性期 Flow-Spacer 残差吸收。
+        let effectiveAnchor = state.anchor;
+        const prevView = readingViews.get(activeOwner.current ?? owner);
+        const prevViewport = readingViewport.current;
+        const sameViewportSize =
+          !prevViewport ||
+          (element.clientWidth === prevViewport.width &&
+            element.clientHeight === prevViewport.height);
+        const curMax = Math.max(0, element.scrollHeight - element.clientHeight);
+        const prevMax = prevViewport
+          ? Math.max(0, prevViewport.scrollHeight - prevViewport.height)
+          : undefined;
+        const isShrinkClamped =
+          prevMax !== undefined &&
+          curMax < prevMax - 0.5 &&
+          Math.abs(element.scrollTop - curMax) <= 1.5;
+        const hasFreshUpwardInput = position.hasUnconsumedUserUpwardInput();
+        // Round 3 决策：区分 250ms 内已消费向上手势与独立新位移；
+        // 仅当原生 shrinkClamp 与未消费向上输入同帧碰撞时判为归因模糊（fallback），绝不盲目把原生夹紧当成用户滚动。
+        const ambiguousClampProvenance = isShrinkClamped && hasFreshUpwardInput;
+        const isTransientCommitShrinkClamp =
+          fromCommit &&
+          !!prevView &&
+          element.scrollTop < prevView.top - 0.5 &&
+          !hasFreshUpwardInput &&
+          scrollbarReading.current === undefined;
+        const userScrollDelta =
+          sameViewportSize &&
+          prevView &&
+          !position.hasPendingProgrammaticScroll() &&
+          !isTransientCommitShrinkClamp &&
+          !isShrinkClamped
+            ? element.scrollTop - prevView.top
+            : 0;
+        if (Math.abs(userScrollDelta) > 0.5) {
+          effectiveAnchor = {
+            ...state.anchor,
+            offset: state.anchor.offset - userScrollDelta,
+          };
+        }
+
+        const shouldEvaluateResidualHold =
+          !!virt && (position.isWheelMomentumActive() || virt.getHoldOffset() !== 0);
+        if (shouldEvaluateResidualHold && virt) {
+          const preFlushNativeTop = element.scrollTop;
+          const measuredAnchor = readingDom.measureReadingAnchorTop(element, effectiveAnchor);
+          const activation = holdActivationRef.current;
+          const ownerOrGenerationChanged =
+            !!activation &&
+            (activation.owner !== state.owner || activation.generation !== state.generation);
+          const firstRunKey = virt.getFirstMountedRunKey();
+          const firstRunChanged = !!activation && activation.firstRunKey !== firstRunKey;
+          const mountedSnap = virt.getMountedSnapshot();
+          const turnIds = virtualOptionsRef.current?.turnIds ?? [];
+          const anchorTurnIdx = turnIds.indexOf(effectiveAnchor.turnId);
+          let displacementAboveReadingPoint = false;
+          if (changedRows && changedRows.size > 0 && anchorTurnIdx >= 0) {
+            for (const rowIdx of changedRows) {
+              if (rowIdx < anchorTurnIdx) {
+                displacementAboveReadingPoint = true;
+                break;
+              }
             }
+          } else if (measuredAnchor) {
+            // 非行内 ResizeObserver 触发（如前置标题或流式上方 DOM 变动）且锚点实测产生位移时视为上方变化。
+            displacementAboveReadingPoint =
+              Math.abs(measuredAnchor.top - effectiveAnchor.offset) > 0.5;
           }
-        } else if (state.kind === "holding" && state.anchor) {
-          // 同帧组合保护：若用户在 onScroll 派发前已于本帧产生真实滚动位移 Δuser（非尺寸变化、非原生收缩夹紧、非程序化写入），
-          // 将锚点目标偏移平移 -Δuser 后再做文档位移 Δdoc 补偿，避免微任务/布局对账把刚发生的同帧用户滚动抹平。
-          let effectiveAnchor = state.anchor;
-          const prevView = readingViews.get(activeOwner.current ?? owner);
-          const prevViewport = readingViewport.current;
-          const sameViewportSize =
-            !prevViewport ||
-            (element.clientWidth === prevViewport.width &&
-              element.clientHeight === prevViewport.height);
-          const curMax = Math.max(0, element.scrollHeight - element.clientHeight);
-          const prevMax = prevViewport
-            ? Math.max(0, prevViewport.scrollHeight - prevViewport.height)
-            : undefined;
-          const isShrinkClamped =
-            prevMax !== undefined &&
-            curMax < prevMax - 0.5 &&
-            Math.abs(element.scrollTop - curMax) <= 1.5;
-          // React 提交期先卸载旧子树再挂载新子树（如 Streamdown streaming->static）可能瞬时压低 scrollHeight
-          // 触发原生 scrollTop 钳制，即便挂载后 scrollHeight 恢复导致 |scrollTop - curMax| > 1.5；
-          // 在同步提交对账中，若无向上用户手势或滚动条拖拽，绝不能把该瞬时钳制误判为用户向上滚动。
-          const isTransientCommitShrinkClamp =
-            fromCommit &&
-            !!prevView &&
-            element.scrollTop < prevView.top - 0.5 &&
-            !position.hasActiveUserUpwardGesture() &&
-            scrollbarReading.current === undefined;
-          const userScrollDelta =
+          const provenanceProven =
+            !!measuredAnchor &&
             sameViewportSize &&
-            prevView &&
             !position.hasPendingProgrammaticScroll() &&
-            !isTransientCommitShrinkClamp &&
-            (!isShrinkClamped || position.hasActiveUserUpwardGesture())
-              ? element.scrollTop - prevView.top
-              : 0;
-          if (Math.abs(userScrollDelta) > 0.5) {
-            effectiveAnchor = {
-              ...state.anchor,
-              offset: state.anchor.offset - userScrollDelta,
-            };
+            !ambiguousClampProvenance;
+          const decision = evaluateResidualHold({
+            holding: true,
+            wheelMomentumActive: position.isWheelMomentumActive(),
+            ownerOrGenerationChanged,
+            firstRunChanged,
+            provenanceProven,
+            displacementAboveReadingPoint,
+            currentAnchorTop: measuredAnchor?.top ?? effectiveAnchor.offset,
+            intendedAnchorTop: effectiveAnchor.offset,
+            firstMountedIndex: mountedSnap.spacers.firstMountedIndex,
+            layoutTopSpacerPx: virt.getLayoutTopSpacerPx(),
+            holdOffset: virt.getHoldOffset(),
+            preFlushNativeTop,
+            clientHeight: element.clientHeight,
+          });
+
+          if (decision.action === "cancel") {
+            holdActivationRef.current = null;
+            virt.setHoldOffset(0, preFlushNativeTop, false);
+          } else if (decision.action === "absorb") {
+            if (!holdActivationRef.current) {
+              holdActivationRef.current = {
+                owner: state.owner,
+                generation: state.generation,
+                firstRunKey,
+              };
+            }
+            virt.setHoldOffset(decision.nextHoldOffset, preFlushNativeTop, true);
+          } else if (decision.action === "flush") {
+            holdActivationRef.current = null;
+            virt.setHoldOffset(0, preFlushNativeTop, false);
+            writeScrollTop(element, decision.targetNativeScrollTop);
+            virt.emitLogicalOffset(element.scrollTop, false);
+          } else if (decision.action === "fallback-reconcile") {
+            if (
+              decision.mustFlushExistingHold &&
+              decision.flushTargetNativeScrollTop !== undefined
+            ) {
+              holdActivationRef.current = null;
+              virt.setHoldOffset(0, preFlushNativeTop, false);
+              writeScrollTop(element, decision.flushTargetNativeScrollTop);
+              virt.emitLogicalOffset(element.scrollTop, false);
+            }
+            readingDom.restoreReadingAnchor(
+              element,
+              effectiveAnchor,
+              (nextTop) => writeScrollTop(element, nextTop),
+              { clampOffset: Math.abs(userScrollDelta) <= 0.5 },
+            );
           }
+        } else {
           readingDom.restoreReadingAnchor(
             element,
             effectiveAnchor,
             (nextTop) => writeScrollTop(element, nextTop),
             { clampOffset: Math.abs(userScrollDelta) <= 0.5 },
           );
-          if (Math.abs(userScrollDelta) > 0.5) {
-            const recaptured = readingDom.readingAnchor(element);
-            if (recaptured) {
-              reading.current = attachHoldingAnchor(state, recaptured);
-            }
+        }
+
+        if (Math.abs(userScrollDelta) > 0.5) {
+          const recaptured = readingDom.readingAnchor(element);
+          if (recaptured) {
+            reading.current = attachHoldingAnchor(state, recaptured);
           }
-        } else if (state.kind === "restoring" && state.phase === "ready") {
-          const result = readingDom.restoreReadingAnchor(element, state.anchor, (nextTop) =>
-            writeScrollTop(element, nextTop),
-          );
-          if (result === true) {
-            reading.current = finishReadingRestore(state);
-          } else if (result === "pending") {
-            // Markdown 的惰性模块尚未准入正文，尺寸变化后沿原锚点继续恢复。
-          } else if (state.attempts >= 2) {
-            reading.current = settleReadingRestore(state, state, "layout");
-            refreshReading((value) => value + 1);
-          } else {
-            reading.current = { ...state, attempts: state.attempts + 1 };
-            requestAnimationFrame(() => layoutReading.current());
-          }
+          position.consumeUserGesture();
+        }
+        if (!position.isWheelMomentumActive() && !widthReflow?.isActive()) {
+          widthReflow?.captureProactive(element);
         }
       }
+      changedRows?.clear();
       readingViewport.current = {
         width: element.clientWidth,
         height: element.clientHeight,
@@ -377,15 +592,21 @@ export function useReadingLayout(
         (reading.current.kind !== "following" || reading.current.target?.kind === "turnStart") &&
           remainingBelow >= 120,
       );
-      // 布局对账只负责维持既有阅读锚点，避免 content-visibility:auto 未展开前的占位高度反过来覆盖已恢复的锚点。
+      // 布局对账只负责维持既有阅读锚点，避免未展开前的占位高度反过来覆盖已恢复的锚点。
       rememberReading({ preserveAnchor: true });
       heightBridgeRef.current?.afterLayout(element);
       contentChanges.takeRecords();
       reconciledState = reading.current;
     };
+    const layout = reconcileGeometryTransaction;
     if (switched && reading.current.kind !== "following")
       writeScrollTop(element, remembered?.top ?? 0);
     layoutReading.current = layout;
+    if (virtualOptionsRef.current?.reconcileTriggerRef) {
+      virtualOptionsRef.current.reconcileTriggerRef.current = () => {
+        if (effectActive && activeOwner.current === owner) layoutReading.current();
+      };
+    }
     layoutAfterCommit.current = () => {
       // 当前提交的 DOM 变动尚未送达观察器，绘制前同步取出并按几何过滤。
       const hasDomChanges = hasGeometryMutation(contentChanges.takeRecords());
@@ -442,6 +663,7 @@ export function useReadingLayout(
         event.pointerType !== "touch" &&
         event.clientX >= element.getBoundingClientRect().right - 16;
       if (onScrollbar) {
+        virtualOptionsRef.current?.widthReflow?.cancel();
         endSmoothNavigation({ recapture: true });
         invalidateProgrammaticScroll();
         clearDisclosure();
@@ -475,12 +697,14 @@ export function useReadingLayout(
       // End 键：直接阻止默认滚动画、同步贴底、取消待发定位与分页意图、推进 viewIntentEpoch（即便 readingHistory === false）。
       if (event.key === "End") {
         event.preventDefault();
+        virtualOptionsRef.current?.widthReflow?.cancel();
         clearDisclosure();
         invalidateProgrammaticScroll("down");
         returnToBottom();
         return;
       }
 
+      virtualOptionsRef.current?.widthReflow?.cancel();
       endSmoothNavigation({ recapture: true });
       clearDisclosure();
       if (upward) {
@@ -503,6 +727,15 @@ export function useReadingLayout(
     };
     const onWheelCapture = (event: WheelEvent) => {
       if (event.deltaY === 0) return;
+      virtualOptionsRef.current?.widthReflow?.cancel();
+      position.markWheelMomentumActive(() => {
+        if (effectActive && activeOwner.current === owner) {
+          flushActiveHold(element);
+          if (reading.current.kind === "holding") {
+            virtualOptionsRef.current?.widthReflow?.captureProactive(element);
+          }
+        }
+      });
       endSmoothNavigation({ recapture: true });
       clearDisclosure();
       // 向下滚动不打断贴底跟随；已到底部继续下滑时恢复贴底跟随，避免落入 holding 后被后续布局拉回上方。
@@ -674,11 +907,18 @@ export function useReadingLayout(
     // Resize notifications run before paint; a new frame exposes the old tail.
     // 若提交后对账已同步对齐当前尺寸与滚动高度且无新内容变动，跳过同帧重复 layout，避免 ResizeObserver 抖动。
     const onResize = () => {
+      const proseWidthPx = measureExactProseWidthPx(element);
+      const reflowActive =
+        virtualOptionsRef.current?.widthReflow?.observeWidth(element, proseWidthPx) ?? false;
       const prev = readingViewport.current;
       const hasHeightInvalidation =
         heightBridgeRef.current?.hasPendingInvalidation(element) ?? false;
+      const hasChangedRows =
+        (virtualOptionsRef.current?.changedRowIndicesRef?.current?.size ?? 0) > 0;
       if (
         prev &&
+        !reflowActive &&
+        !hasChangedRows &&
         reconciledState === reading.current &&
         !reservation.current &&
         !hasHeightInvalidation &&
@@ -694,6 +934,12 @@ export function useReadingLayout(
     const stopObserving = observeResize(column ? [element, column] : element, onResize);
     return () => {
       effectActive = false;
+      position.beforeProgrammaticScrollRef.current = undefined;
+      position.afterProgrammaticScrollRef.current = undefined;
+      if (virtualOptionsRef.current?.reconcileTriggerRef) {
+        virtualOptionsRef.current.reconcileTriggerRef.current = null;
+      }
+      position.clearWheelMomentum();
       layoutReading.current = () => {};
       layoutAfterCommit.current = () => {};
       contentChanges.disconnect();

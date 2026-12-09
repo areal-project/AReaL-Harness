@@ -2,7 +2,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  useState,
+  useSyncExternalStore,
   type RefObject,
   type ComponentProps,
 } from "react";
@@ -12,7 +12,8 @@ import type {
   ConversationSelectionReference,
   ConversationSelectionContentType,
 } from "./conversationSelectionReference.js";
-type TranscriptSelectionSnapshot = {
+
+export type TranscriptSelectionSnapshot = {
   owner: string;
   text: string;
   turnId: string;
@@ -22,6 +23,43 @@ type TranscriptSelectionSnapshot = {
   rect: DOMRect;
   provenance: { kind: "userQuote" } | { kind: "itemRange"; startUtf8: number; endUtf8: number };
 };
+
+export type TranscriptSelectionStore = {
+  getSnapshot: () => TranscriptSelectionSnapshot | null;
+  setSnapshot: (next: TranscriptSelectionSnapshot | null) => void;
+  subscribe: (listener: () => void) => () => void;
+};
+
+/**
+ * 轻量级选区浮层订阅存储：仅在快照实际改变（非 null -> null 或新选区）时通知订阅者，
+ * 避免普通滚动时（浮层关闭态）或关闭浮层时触发父级 Messages 重渲染。
+ */
+export function createTranscriptSelectionStore(): TranscriptSelectionStore {
+  let snapshot: TranscriptSelectionSnapshot | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => snapshot,
+    setSnapshot(next) {
+      if (snapshot === next) return;
+      snapshot = next;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export function useTranscriptSelectionSnapshot(
+  store: TranscriptSelectionStore,
+): TranscriptSelectionSnapshot | null {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
 
 export function useTranscriptSelection({
   project,
@@ -47,11 +85,16 @@ export function useTranscriptSelection({
   ]);
   const currentSelectionOwner = useRef(selectionOwner);
   currentSelectionOwner.current = selectionOwner;
-  const [selectedSideText, updateSelection] = useState<TranscriptSelectionSnapshot | null>(null);
+  const storeRef = useRef<TranscriptSelectionStore | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = createTranscriptSelectionStore();
+  }
+  const selectionStore = storeRef.current;
   const selectionSnapshot = useRef<TranscriptSelectionSnapshot | null>(null);
   const setSelectedSideText = (next: TranscriptSelectionSnapshot | null) => {
+    if (selectionSnapshot.current === next) return;
     selectionSnapshot.current = next;
-    updateSelection(next);
+    selectionStore.setSnapshot(next);
   };
   useLayoutEffect(() => {
     setSelectedSideText(null);
@@ -72,12 +115,18 @@ export function useTranscriptSelection({
       chosen.range.toString() === chosen.text
     );
   };
+  const selectionIsCurrentRef = useRef(selectionIsCurrent);
+  selectionIsCurrentRef.current = selectionIsCurrent;
+  const setSelectedSideTextRef = useRef(setSelectedSideText);
+  setSelectedSideTextRef.current = setSelectedSideText;
+
   useEffect(() => {
     const invalidate = () => {
       const chosen = selectionSnapshot.current;
-      if (chosen && !selectionIsCurrent(chosen)) setSelectedSideText(null);
+      if (chosen && !selectionIsCurrentRef.current(chosen)) setSelectedSideTextRef.current(null);
     };
     const dismiss = (event?: Event) => {
+      if (!selectionSnapshot.current) return;
       if (
         event?.type === "scroll" &&
         event.target instanceof Node &&
@@ -87,7 +136,7 @@ export function useTranscriptSelection({
         !event.target.contains(container.current)
       )
         return;
-      setSelectedSideText(null);
+      setSelectedSideTextRef.current(null);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !selectionSnapshot.current) return;
@@ -104,7 +153,8 @@ export function useTranscriptSelection({
       window.removeEventListener("scroll", dismiss, true);
       window.removeEventListener("resize", dismiss);
     };
-  });
+  }, [container]);
+
   const captureSideSelection = () => {
     setSelectedSideText(null);
     if ((!onSideSelection && !onAddSelection) || readOnly) return;
@@ -231,7 +281,7 @@ export function useTranscriptSelection({
     text: chosen.text,
   });
   const askAboutSelection = async () => {
-    const chosen = selectedSideText;
+    const chosen = selectionSnapshot.current;
     if (!chosen || !selectionIsCurrent(chosen) || !onSideSelection) return;
     let selection: Data = {
       kind: "userQuote",
@@ -266,7 +316,7 @@ export function useTranscriptSelection({
     setSelectedSideText(null);
   };
   return {
-    selectedSideText,
+    selectionStore,
     setSelectedSideText,
     selectionIsCurrent,
     captureSideSelection,

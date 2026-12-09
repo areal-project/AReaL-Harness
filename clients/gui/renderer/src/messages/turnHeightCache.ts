@@ -145,6 +145,29 @@ export class TurnHeightCache {
     store.buckets.clear();
   }
 
+  /**
+   * 同步清理离屏轮次已过期的签名缓存（无需等待卸载节点重新挂载），
+   * 返回实际失效的 turnId 集合，供虚拟化器即时刷新估算高度。
+   */
+  pruneStaleSignatures(
+    ownerKey: string,
+    currentSignatures: ReadonlyMap<string, string>,
+  ): Set<string> {
+    const store = this.owners.get(ownerKey);
+    const invalidated = new Set<string>();
+    if (!store) return invalidated;
+    for (const bucket of store.buckets.values()) {
+      for (const [turnId, entry] of bucket.entries()) {
+        const latestSig = currentSignatures.get(turnId);
+        if (latestSig !== undefined && entry.signature !== latestSig) {
+          bucket.delete(turnId);
+          invalidated.add(turnId);
+        }
+      }
+    }
+    return invalidated;
+  }
+
   setHeight(
     ownerKey: string,
     widthBucket: number,

@@ -1,9 +1,21 @@
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import type { useConversationHistory } from "../ConversationHistory.js";
 import type { SystemNoticeEntry } from "../ConversationTimeline.js";
-import type { ComponentProps, ReactNode } from "react";
 import type { Data } from "../services.js";
 import type { Translate } from "../i18n/IntlProvider.js";
 import type { Messages } from "../Messages.js";
+import type {
+  DisclosureRevealStoreContract,
+  TurnPinRegistry,
+  TurnPinSource,
+} from "./transcriptHandle.js";
 
 type MessagesProps = ComponentProps<typeof Messages>;
 type TurnCallbacks = Pick<
@@ -33,6 +45,9 @@ export type TurnContext = Pick<MessagesProps, "project" | "action" | "dark"> & {
   t: Translate;
   live: TurnCallbacks;
   owner: string;
+  viewId?: string;
+  pinRegistry?: TurnPinRegistry;
+  disclosureRevealStore?: DisclosureRevealStoreContract;
   thread: Data;
   localThread: Data;
   readOnly: boolean;
@@ -69,3 +84,39 @@ export type TurnLocation = {
   /** 本轮尾部系统事件已由紧邻下一轮开头合并展示，此处不再重复渲染。 */
   tailNoticesAbsorbed?: boolean;
 };
+
+const PinTurnContext = createContext<TurnPinRegistry | null>(null);
+
+export function PinTurnProvider({
+  registry,
+  children,
+}: {
+  registry: TurnPinRegistry | null;
+  children: ReactNode;
+}) {
+  return createElement(PinTurnContext.Provider, { value: registry }, children);
+}
+
+/** 读取当前消息流所属的 ID 固定注册表（供子组件声明交互租约，非虚拟化容器内返回 null）。 */
+export function useTurnPinRegistry(): TurnPinRegistry | null {
+  return useContext(PinTurnContext);
+}
+
+/**
+ * 声明交互期间固定目标轮次在 DOM 内（如播放中的 <audio>、打开的浮层/对话框、聚焦中的表单），
+ * active 变为 false 或组件卸载时自动释放租约。
+ */
+export function usePinTurnWhile(
+  turnId: string | undefined,
+  source: TurnPinSource,
+  active: boolean,
+): void {
+  const registry = useContext(PinTurnContext);
+  useEffect(() => {
+    if (!registry || !active || !turnId) return;
+    const lease = registry.acquirePinLease(source, turnId);
+    return () => {
+      lease.release();
+    };
+  }, [registry, turnId, source, active]);
+}

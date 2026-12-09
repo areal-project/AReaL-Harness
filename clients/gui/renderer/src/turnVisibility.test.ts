@@ -87,6 +87,16 @@ describe("turnVisibility offscreen rendering optimization", () => {
     expect(settledTurnStyle(SETTLED_HISTORICAL_TURN_CLASS, undefined)).toBeUndefined();
   });
 
+  test("disables content-visibility:auto when Phase 2 flow-spacer virtualization is active", () => {
+    expect(
+      settledTurnClassName({ id: "turn-0", status: "completed" }, "turn-49", false, {
+        turnIndex: 0,
+        totalTurns: 50,
+        virtualized: true,
+      }),
+    ).toBeUndefined();
+  });
+
   test("derives incoming eager batches cleanly for 8/9/12/13 turns and caps oversize batches", () => {
     const committed = new Set(["base", "live"]);
     // 初次挂载无 committed 快照时不强行同步排版历史。
