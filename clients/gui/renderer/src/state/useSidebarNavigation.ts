@@ -68,7 +68,12 @@ export type SidebarActions = {
   archiveThread: (ownerId: string, threadId: string) => void;
   unarchiveThread: (ownerId: string, threadId: string) => void;
   toggleReadThread: (ownerId: string, threadId: string, unread: boolean) => void;
-  moveThread: (ownerId: string, threadId: string, before: string | null) => void;
+  moveThread: (
+    ownerId: string,
+    threadId: string,
+    before: string | null,
+    expandVisibleCount?: number,
+  ) => void;
   resolveThreadDrop: (
     ownerId: string,
     threadId: string,
@@ -100,6 +105,37 @@ export function sidebarKey(row: Pick<CatalogRow, "owner" | "summary">) {
 
 export function sidebarGroup(row: Pick<CatalogRow, "owner" | "pinned">) {
   return row.pinned ? "pinned" : row.owner.projectless ? "chats" : row.owner.id;
+}
+
+/**
+ * 与 Host `library_commands.rs:407-423` 完全一致的线程权威分组标识：
+ * 置顶优先于任意非空 `sectionId`；非置顶且带有历史 `sectionId` 的会话属于 `section:<id>`，
+ * 其余按项目或独立任务归入 `project:<ownerId>` / `chats`。
+ */
+export function authoritativeThreadGroup(
+  ownerId: string,
+  threadId: string,
+  pinned: boolean,
+  projectless: boolean,
+  library: NonNullable<Snapshot["library"]>,
+): string {
+  if (pinned) return "pinned";
+  const sectionId = library.threads?.[`${ownerId}:${threadId}`]?.sectionId;
+  if (typeof sectionId === "string" && sectionId.length > 0) {
+    return `section:${sectionId}`;
+  }
+  return projectless ? "chats" : `project:${ownerId}`;
+}
+
+export function isSectionedThread(
+  ownerId: string,
+  threadId: string,
+  pinned: boolean,
+  library: NonNullable<Snapshot["library"]>,
+): boolean {
+  if (pinned) return false;
+  const sectionId = library.threads?.[`${ownerId}:${threadId}`]?.sectionId;
+  return typeof sectionId === "string" && sectionId.length > 0;
 }
 
 export function useSidebarNavigation(
@@ -318,15 +354,45 @@ export function useSidebarNavigation(
             : target.type === "project" && target.id
               ? target.id
               : "";
+      const targetAuthoritativeGroup =
+        target.type === "pinned"
+          ? "pinned"
+          : target.type === "chats"
+            ? "chats"
+            : target.type === "project" && target.id
+              ? `project:${target.id}`
+              : "";
       const order =
         source.type === "thread"
-          ? (sortedGroups.get(targetGroup) ?? EMPTY_ROWS).map(sidebarKey)
+          ? (sortedGroups.get(targetGroup) ?? EMPTY_ROWS)
+              .filter(
+                (row) =>
+                  authoritativeThreadGroup(
+                    row.owner.id,
+                    row.summary.id,
+                    row.pinned,
+                    Boolean(row.owner.projectless),
+                    library,
+                  ) === targetAuthoritativeGroup,
+              )
+              .map(sidebarKey)
           : (target.type === "pinned" ? pinnedProjects : projects)
               .filter((owner) => placementKey(projectPlacement(owner.id)) === placementKey(target))
               .map((owner) => owner.id);
+      if (source.type === "thread" && anchor !== null && !order.includes(anchor)) {
+        return null;
+      }
       return { operation: "dropSidebar", source, target, anchor, edge, order };
     },
-    [snapshot.projects, sortedGroups, pinnedProjects, projects, placementKey, projectPlacement],
+    [
+      snapshot.projects,
+      sortedGroups,
+      library,
+      pinnedProjects,
+      projects,
+      placementKey,
+      projectPlacement,
+    ],
   );
 
   // 通过 ref 保持叶子行动作上下文引用永恒稳定，避免任意流式帧导致未变兄弟行重渲染。
@@ -337,6 +403,8 @@ export function useSidebarNavigation(
     organize,
     confirmArchive,
     dropRequest,
+    library,
+    setProjectVisibleCounts,
   });
   latestRef.current = {
     open: props.open,
@@ -345,6 +413,8 @@ export function useSidebarNavigation(
     organize,
     confirmArchive,
     dropRequest,
+    library,
+    setProjectVisibleCounts,
   };
   const actions = useMemo<SidebarActions>(
     () => ({
@@ -394,7 +464,14 @@ export function useSidebarNavigation(
           read: unread,
         });
       },
-      moveThread: (ownerId, threadId, before) => {
+      moveThread: (ownerId, threadId, before, expandVisibleCount) => {
+        if (typeof expandVisibleCount === "number") {
+          latestRef.current.setProjectVisibleCounts((current) => {
+            const existing = current[ownerId] ?? 5;
+            if (existing >= expandVisibleCount) return current;
+            return { ...current, [ownerId]: expandVisibleCount };
+          });
+        }
         void latestRef.current.organize({
           operation: "orderSidebarThread",
           projectId: ownerId,
@@ -404,6 +481,10 @@ export function useSidebarNavigation(
       },
       resolveThreadDrop: (ownerId, threadId, pinned, projectless, source, edge) => {
         if (source.type !== "thread") return null;
+        // 带 sectionId 的非置顶会话权威归属为 section:<S>，禁止作为普通分组落点锚点。
+        if (isSectionedThread(ownerId, threadId, pinned, latestRef.current.library)) {
+          return null;
+        }
         const target: SidebarItem = pinned
           ? { type: "pinned" }
           : projectless

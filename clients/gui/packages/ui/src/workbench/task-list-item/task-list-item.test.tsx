@@ -233,3 +233,172 @@ describe("PR-S1 scalar status, failed dot, and unarchive action", () => {
     expect(html).not.toContain('aria-label="Archive Archived chat"');
   });
 });
+
+describe("PR-S2 5-state visual language, dual badges, stage subtext, meta, and running archive guard", () => {
+  it("renders both worktree and cloud badges together while keeping WT-IDENTITY-01 no raw path", () => {
+    const html = renderToStaticMarkup(
+      createElement(MemoTaskItem, {
+        id: "dual-badge-thread",
+        title: "Cloud worktree session",
+        worktree: {
+          branch: "feat/dual-badge",
+          directory: "/workspace/private/hidden-wt-path",
+        },
+        worktreeLabel: "在 Worktree 工作",
+        worktreeTitle: "Worktree · feat/dual-badge",
+        cloud: true,
+        cloudLabel: "云端环境",
+        cloudTitle: "云端环境",
+        active: false,
+        pinned: false,
+        running: false,
+        attention: false,
+        archived: false,
+        disabled: false,
+        onSelect() {},
+        onRename() {},
+        onPin() {},
+      }),
+    );
+    expect(html).toContain('data-testid="task-worktree-badge"');
+    expect(html).toContain('data-testid="task-cloud-badge"');
+    expect(html).toContain("task-row-badges");
+    expect(html).not.toContain("/workspace/private/hidden-wt-path");
+  });
+
+  it("enforces leading status slot priority and restricts pulse animation exclusively to needsYou", () => {
+    const base = {
+      id: "status-thread",
+      title: "Status test",
+      active: false,
+      pinned: true,
+      running: false,
+      attention: false,
+      failed: false,
+      unread: false,
+      archived: false,
+      statePending: false,
+      disabled: false,
+      onSelect() {},
+      onRename() {},
+      onPin() {},
+      onArchive() {},
+    };
+
+    // statePending > needsYou
+    const pendingHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, { ...base, statePending: true, attention: true, running: true }),
+    );
+    expect(pendingHtml).toContain("状态待更新");
+    expect(pendingHtml).not.toContain("areal-visible-pulse");
+    expect(pendingHtml).not.toContain("areal-visible-spin");
+
+    // needsYou > working (ONLY state that pulses)
+    const attentionHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, { ...base, attention: true, running: true, failed: true }),
+    );
+    expect(attentionHtml).toContain('data-status="needsYou"');
+    expect(attentionHtml).toContain("areal-visible-pulse");
+    expect(attentionHtml).not.toContain("areal-visible-spin");
+
+    // working > failed (14px thin 270deg stepped arc, no pulse)
+    const workingHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, { ...base, running: true, failed: true, unread: true }),
+    );
+    expect(workingHtml).toContain("task-status-arc");
+    expect(workingHtml).toContain("areal-visible-spin");
+    expect(workingHtml).not.toContain("areal-visible-pulse");
+
+    // failed > unread (static red dot, no animation)
+    const failedHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, { ...base, failed: true, unread: true }),
+    );
+    expect(failedHtml).toContain('data-status="failed"');
+    expect(failedHtml).not.toContain("areal-visible-pulse");
+    expect(failedHtml).not.toContain("areal-visible-spin");
+
+    // unread > archived > pinned (static brand dot, no animation)
+    const unreadHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, { ...base, unread: true, archived: true }),
+    );
+    expect(unreadHtml).toContain('data-status="unread"');
+    expect(unreadHtml).toContain("bg-brand");
+    expect(unreadHtml).not.toContain("areal-visible-pulse");
+
+    // reducedMotion disables spin and pulse classes
+    const reducedWorkingHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, { ...base, running: true, reducedMotion: true }),
+    );
+    expect(reducedWorkingHtml).toContain("task-status-arc");
+    expect(reducedWorkingHtml).not.toContain("areal-visible-spin");
+
+    const reducedAttentionHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, { ...base, attention: true, reducedMotion: true }),
+    );
+    expect(reducedAttentionHtml).toContain('data-status="needsYou"');
+    expect(reducedAttentionHtml).not.toContain("areal-visible-pulse");
+
+    // idle pinned uses quiet 12px Pin (size-3) and marks data-state="idle"
+    const idlePinnedHtml = renderToStaticMarkup(createElement(MemoTaskItem, base));
+    expect(idlePinnedHtml).toContain('data-state="idle"');
+    expect(idlePinnedHtml).toContain("size-3 text-foreground-subtle");
+    expect(idlePinnedHtml).not.toContain('data-testid="task-stage-subtext"');
+  });
+
+  it("renders stage subtext, quiet tabular meta, and omits quick-archive hover button when running or attention", () => {
+    const runningHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, {
+        id: "run-thread",
+        title: "Running task",
+        active: false,
+        pinned: false,
+        running: true,
+        attention: false,
+        archived: false,
+        disabled: false,
+        stageText: "计划 2/3",
+        stageTone: "neutral",
+        metaText: "2m",
+        labels: {
+          archive: "归档",
+          archiveAction: (name) => `归档 ${name}`,
+          archiveBlockedTooltip: "任务进行中，完成后可归档",
+        },
+        onSelect() {},
+        onRename() {},
+        onPin() {},
+        onArchive() {},
+      }),
+    );
+    expect(runningHtml).toContain('data-testid="task-stage-subtext"');
+    expect(runningHtml).toContain("计划 2/3");
+    expect(runningHtml).toContain('data-testid="task-row-meta"');
+    expect(runningHtml).toContain(">2m<");
+    expect(runningHtml).not.toContain('aria-label="归档 Running task"');
+
+    const attentionHtml = renderToStaticMarkup(
+      createElement(MemoTaskItem, {
+        id: "attn-thread",
+        title: "Needs approval",
+        active: false,
+        pinned: false,
+        running: false,
+        attention: true,
+        archived: false,
+        disabled: false,
+        stageText: "等待审批",
+        stageTone: "attention",
+        labels: {
+          archiveAction: (name) => `归档 ${name}`,
+        },
+        onSelect() {},
+        onRename() {},
+        onPin() {},
+        onArchive() {},
+      }),
+    );
+    expect(attentionHtml).toContain('data-tone="attention"');
+    expect(attentionHtml).toContain("等待审批");
+    expect(attentionHtml).not.toContain('aria-label="归档 Needs approval"');
+  });
+});
