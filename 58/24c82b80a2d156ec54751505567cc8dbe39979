@@ -1,0 +1,86 @@
+clients/gui/package.json
+  h_6273be3493c652 88
+clients/gui/packages/client/src/index.ts
+  h_6273be3493c652 471,473,483,494,863-864
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.test.tsx
+  h_6273be3493c652 181-235
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.tsx
+  h_6273be3493c652 5,18,27,32,34-37,41,67,73,93-98,103,109,129-134,136,140,142-145,168-175,195-200,227,238,268-269,274-276,278-279,281,283-298,323-346,348-353
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  h_6273be3493c652 688-712
+clients/gui/renderer/src/App.tsx
+  h_6273be3493c652 2,39,383-425,435-457,461-465,467-469,471-476,679,687,695,697-698
+clients/gui/renderer/src/TaskListItem.tsx
+  h_6273be3493c652 2,6-13,21-59,63-67,69-72,90-157,161-162,165,167-169,172
+clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx
+  h_6273be3493c652 3,25,27,56,64-65
+clients/gui/renderer/src/host-services.ts
+  h_6273be3493c652 630
+clients/gui/renderer/src/host-snapshot.test.ts
+  h_6273be3493c652 2-3,206-410
+clients/gui/renderer/src/host-snapshot.ts
+  h_6273be3493c652 229,592,902,970-979,988,1000,1027,1030,1038-1043,1086
+clients/gui/renderer/src/host-workbench.test.ts
+  h_6273be3493c652 2,20-73,77-78,80-88,92,112-307
+clients/gui/renderer/src/host-workbench.ts
+  h_6273be3493c652 390-396,399-431
+clients/gui/renderer/src/i18n/messages/common.ts
+  h_6273be3493c652 394-424
+clients/gui/renderer/src/navigationIcons.test.tsx
+  h_6273be3493c652 2,6,84-92,97-99
+clients/gui/renderer/src/sidebarDrag.tsx
+  h_6273be3493c652 2,24-27,30,53-56,58-82,84-104,108-110,115,126-127,131-138
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  h_6273be3493c652 279-323
+clients/gui/renderer/src/state/conversationCatalog.ts
+  h_6273be3493c652 88,100,103-104,163-171,175-176,182,190
+clients/gui/renderer/src/state/usePanelNavigation.test.tsx
+  h_6273be3493c652 68-71,80-86
+clients/gui/renderer/src/state/usePanelNavigation.ts
+  h_6273be3493c652 165,167,202,220
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  h_6273be3493c652 179-183,922
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  h_6273be3493c652 1-10,12-19,25-27,33,60-61,63-88,93-109,121-129,138-186,188-195,197-200,205-222,230,234-257,268,278-417,419-424,428-432,440,446-448,466,478,480,498
+clients/gui/renderer/src/state/useWorkbenchAppearance.ts
+  h_6273be3493c652 1,30,33,61,74-77
+clients/gui/renderer/src/state/useWorkbenchShortcuts.test.tsx
+  h_6273be3493c652 1-315
+clients/gui/renderer/src/state/useWorkbenchShortcuts.ts
+  h_6273be3493c652 1-171
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  h_6273be3493c652 3,6,9-12,15-24,31-34,36,45,51,57,62,68-69,73-76,79-80,84-87,90,94-95,99,105,133,192-498
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  h_6273be3493c652 6,11,40,42,44,49,52-56,58,67-132,134-176,179-212,215-281,283-284,287,299,302,312,315-316,358,370,382,418,450,466,480,483,495-547,552-553,558,562-565,575,578,584,586,594-600,602-604,624-629,632-634,638-642,644-671,673-730,733,735,737,740-880,882-896,898-905,907-920,924-929,934,937-997,1004,1007-1008,1021,1030-1034,1037-1069,1075,1080-1108
+clients/gui/renderer/src/views/SidebarScope.tsx
+  h_6273be3493c652 13,15-16,18-19,21,26-32,81-88
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  h_6273be3493c652 199
+clients/gui/renderer/test-fixtures/sidebar-p0.tsx
+  h_6273be3493c652 1-308
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  h_6273be3493c652 1-234
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 1227-1234
+core/app-server/tests/integration.rs
+  h_6273be3493c652 12
+core/app-server/tests/main_unarchive.rs
+  h_6273be3493c652 1-518
+core/engine/src/desktop/retention.rs
+  h_6273be3493c652 14-23
+core/host/src/workbench_route_tests.rs
+  h_6273be3493c652 4674-5030
+core/host/src/worktree_catalog.rs
+  h_6273be3493c652 226-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5824c82b80a2d156ec54751505567cc8dbe39979",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
