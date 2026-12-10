@@ -865,19 +865,9 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                           <SidebarProjectGroup key={owner.id} owner={owner} />
                         ))}
                         {!archived && !hasNonProjectlessProject && (
-                          <div className="empty-tasks" data-testid="sidebar-empty-projects">
-                            <p>{t("common.navigation.openProject")}</p>
-                            {!libraryReadOnly && !readOnly && (
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                type="button"
-                                onClick={() => void requestNavigation(() => void choose())}
-                              >
-                                {t("settings.openProject")}
-                              </Button>
-                            )}
-                          </div>
+                          <p className="empty-tasks" data-testid="sidebar-empty-projects">
+                            {t("common.navigation.openProject")}
+                          </p>
                         )}
                       </>
                     )}
