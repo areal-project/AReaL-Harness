@@ -10,7 +10,11 @@ import {
   useSidebarNavigation,
   type SidebarNavigationProps,
 } from "../state/useSidebarNavigation.js";
-import { ConversationNavigation } from "./ConversationNavigation.js";
+import {
+  computeVisualMoveTargets,
+  ConversationNavigation,
+  selectDisplayedRows,
+} from "./ConversationNavigation.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -57,6 +61,11 @@ function makeSummary(
     failed: false,
     unread: false,
     statePending: false,
+    stageKind: "none" as const,
+    stageStepDone: undefined,
+    stageStepTotal: undefined,
+    stageToolCategory: undefined,
+    stageErrorCode: undefined,
     updatedAt: 1000,
     activityRank: 0,
     ...extra,
@@ -494,5 +503,319 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
     timings.sort((a, b) => a - b);
     const p95 = timings[Math.floor(timings.length * 0.95) - 1] ?? timings[timings.length - 1];
     expect(p95).toBeLessThan(2.0);
+  });
+});
+
+describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ordering & drop gate", () => {
+  it("renders collapsed folder rollup counts with localized aria-label while excluding pinned and archived rows", () => {
+    const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
+    const rows = [
+      makeSummary(p1, "t-attn", "Needs approval", false, {
+        attention: true,
+        stageKind: "approval",
+      }),
+      makeSummary(p1, "t-run", "Working", false, { running: true, stageKind: "working" }),
+      makeSummary(p1, "t-fail", "Failed", false, { failed: true, stageKind: "failed" }),
+      makeSummary(p1, "t-pinned-run", "Pinned running", true, { running: true }),
+      makeSummary(p1, "t-arch-fail", "Archived failed", false, { archived: true, failed: true }),
+    ];
+
+    const collapsedZh = renderSidebar({
+      projects: [p1],
+      summaries: rows,
+      library: { threads: { "p1:t-pinned-run": { pinned: true } } },
+      collapsedProjects: { p1: true },
+      locale: "zh-CN",
+    });
+    expect(collapsedZh).toContain('data-testid="project-rollup-p1"');
+    expect(collapsedZh).toContain('aria-label="1 项待处理、1 项运行中、1 项出错"');
+
+    const collapsedEn = renderSidebar({
+      projects: [p1],
+      summaries: rows,
+      library: { threads: { "p1:t-pinned-run": { pinned: true } } },
+      collapsedProjects: { p1: true },
+      locale: "en",
+    });
+    expect(collapsedEn).toContain('aria-label="1 needs you, 1 running, 1 failed"');
+
+    // Expanded folder does NOT show collapsed rollup.
+    const expanded = renderSidebar({
+      projects: [p1],
+      summaries: rows,
+      library: { threads: { "p1:t-pinned-run": { pinned: true } } },
+      collapsedProjects: { p1: false },
+      locale: "en",
+    });
+    expect(expanded).not.toContain('data-testid="project-rollup-p1"');
+  });
+
+  it("exempts active/attention/failed rows beyond visibleCount=5 and shows Show more only when hiddenCount > 0", () => {
+    const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
+    const rows = Array.from({ length: 8 }, (_, idx) =>
+      makeSummary(p1, `t${idx + 1}`, `Thread ${idx + 1}`, false, {
+        updatedAt: 8000 - idx * 100,
+        running: idx === 6,
+        stageKind: idx === 6 ? "working" : "none",
+      }),
+    );
+
+    const html = renderSidebar({
+      projects: [p1],
+      summaries: rows,
+      library: { settings: { sidebarSortProjects: "manual" } },
+    });
+    // #1..#5 visible, #6 hidden, #7 exempt & visible, #8 hidden -> hiddenCount = 2 -> Show more rendered
+    expect(html).toContain('data-thread-id="t1"');
+    expect(html).toContain('data-thread-id="t5"');
+    expect(html).not.toContain('data-thread-id="t6"');
+    expect(html).toContain('data-thread-id="t7"');
+    expect(html).not.toContain('data-thread-id="t8"');
+    expect(html).toContain("显示更多");
+
+    // When only 6 rows exist and #6 is exempt, hiddenCount === 0 -> Show more omitted!
+    const sixRowsAllVisible = renderSidebar({
+      projects: [p1],
+      summaries: rows
+        .slice(0, 5)
+        .concat([
+          makeSummary(p1, "t6", "Active 6", false, { running: true, stageKind: "working" }),
+        ]),
+      library: {},
+    });
+    expect(sixRowsAllVisible).toContain('data-thread-id="t6"');
+    expect(sixRowsAllVisible).not.toContain("显示更多");
+  });
+
+  it("enforces Round 3 B3 authoritative destination drop gate and legacy sectioned row migration", () => {
+    const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
+    const rows = [
+      makeSummary(p1, "L", "Legacy sectioned", false, { updatedAt: 7000 }),
+      makeSummary(p1, "1", "Ordinary 1", false, { updatedAt: 6000 }),
+      makeSummary(p1, "2", "Ordinary 2", false, { updatedAt: 5000 }),
+      makeSummary(p1, "3", "Ordinary 3", false, { updatedAt: 4000 }),
+      makeSummary(p1, "4", "Ordinary 4", false, { updatedAt: 3000 }),
+      makeSummary(p1, "5", "Ordinary 5", false, { updatedAt: 2000 }),
+      makeSummary(p1, "6", "Ordinary 6", false, { updatedAt: 1000 }),
+    ];
+    const library = {
+      settings: { sidebarSortProjects: "manual" },
+      sidebarThreadOrder: ["p1:L", "p1:1", "p1:2", "p1:3", "p1:4", "p1:5", "p1:6"],
+      threads: {
+        "p1:L": { sectionId: "sec-legacy" },
+      },
+    };
+
+    let captured!: ReturnType<typeof useSidebarNavigation>;
+    function Harness() {
+      captured = useSidebarNavigation(
+        {
+          snapshot: { projects: [p1], library } as never,
+          services: { fileOpen: async () => ({}) },
+          setError: vi.fn(),
+          projects: [p1],
+          summaries: rows,
+          projectId: "p1",
+          threadId: "1",
+          taskCenterOpen: false,
+          pluginsOpen: false,
+          sidebar: true,
+          visible: true,
+          appearance: {
+            sidebarWidth: 260,
+            setSidebarWidth: vi.fn(),
+            collapsedProjects: {},
+            setCollapsedProjects: vi.fn(),
+            toggleSidebarGroup: vi.fn(),
+          },
+          workspaceNavigation: null,
+          applicationRail: null,
+          navigation: createNavigationWorkspace(),
+          action: vi.fn(async () => ({})) as unknown as SidebarNavigationProps["action"],
+          requestNavigation: vi.fn() as never,
+          choose: vi.fn(async () => {}),
+          newTask: vi.fn(),
+          open: vi.fn(async () => {}),
+          onOpenProjectTasks: vi.fn(),
+          closePanels: vi.fn(),
+        },
+        async () => true,
+      );
+      return null;
+    }
+    renderToStaticMarkup(
+      createElement(
+        IntlProvider,
+        { locale: "en", defaultLocale: "en", messages: catalogs.en },
+        createElement(Harness),
+      ),
+    );
+
+    const expectedOrdinaryOrder = ["p1:1", "p1:2", "p1:3", "p1:4", "p1:5", "p1:6"];
+
+    // 1. Ordinary 1 dropped onto ordinary 2: order contains ALL unpaginated ordinary members, excluding L!
+    const ordinaryDrop = captured.actions.resolveThreadDrop(
+      "p1",
+      "2",
+      false,
+      false,
+      { type: "thread", id: "1", projectId: "p1", group: "project:p1" },
+      "before",
+    );
+    expect(ordinaryDrop).toEqual({
+      operation: "dropSidebar",
+      source: { type: "thread", id: "1", projectId: "p1", group: "project:p1" },
+      target: { type: "project", id: "p1" },
+      anchor: "p1:2",
+      edge: "before",
+      order: expectedOrdinaryOrder,
+    });
+
+    // 2. Attempting to drop onto legacy sectioned L as anchor MUST be disabled (null).
+    const ontoLegacyAnchor = captured.actions.resolveThreadDrop(
+      "p1",
+      "L",
+      false,
+      false,
+      { type: "thread", id: "1", projectId: "p1", group: "project:p1" },
+      "before",
+    );
+    expect(ontoLegacyAnchor).toBeNull();
+
+    // 3. Dragging legacy L (source.group = "section:sec-legacy") onto ordinary 2 cleanly migrates L into project:p1.
+    const legacyOntoOrdinary = captured.actions.resolveThreadDrop(
+      "p1",
+      "2",
+      false,
+      false,
+      { type: "thread", id: "L", projectId: "p1", group: "section:sec-legacy" },
+      "after",
+    );
+    expect(legacyOntoOrdinary).toEqual({
+      operation: "dropSidebar",
+      source: { type: "thread", id: "L", projectId: "p1", group: "section:sec-legacy" },
+      target: { type: "project", id: "p1" },
+      anchor: "p1:2",
+      edge: "after",
+      order: expectedOrdinaryOrder,
+    });
+
+    // 4. Dragging legacy L onto project P's header sends anchor: null and project:p1-only order.
+    const legacyOntoHeader = captured.dropRequest(
+      { type: "thread", id: "L", projectId: "p1", group: "section:sec-legacy" },
+      { type: "project", id: "p1" },
+      "after",
+    );
+    expect(legacyOntoHeader).toEqual({
+      operation: "dropSidebar",
+      source: { type: "thread", id: "L", projectId: "p1", group: "section:sec-legacy" },
+      target: { type: "project", id: "p1" },
+      anchor: null,
+      edge: "after",
+      order: expectedOrdinaryOrder,
+    });
+  });
+
+  it("expands projectVisibleCounts using unpaginated visual positions for both ordinary (#7 Up / #5 Down) and mixed-group ([L,1..6] moving 4 Down) 1-step menu moves (Round 3 N6)", () => {
+    const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
+
+    // Case A: Ordinary group #1..#8, limit 5, #6 hidden, #7 active (exempt).
+    const ordinaryRows = Array.from({ length: 8 }, (_, i) =>
+      makeSummary(p1, `t${i + 1}`, `Thread ${i + 1}`, false, { running: i === 6 }),
+    );
+    const displayedOrdinary = selectDisplayedRows(ordinaryRows, 5);
+    expect(displayedOrdinary.hiddenCount).toBe(2);
+    expect(displayedOrdinary.entries.map((e) => e.row.summary.id)).toEqual([
+      "t1",
+      "t2",
+      "t3",
+      "t4",
+      "t5",
+      "t7",
+    ]);
+    // Move Up on #7 (fullIndex=6 -> neighborIndex=5): before="p1:t6", expandTo=7.
+    const move7 = computeVisualMoveTargets(ordinaryRows, 6, 5);
+    expect(move7.moveUpBefore).toBe("p1:t6");
+    expect(move7.moveUpExpandTo).toBe(7);
+    // Move Down on #5 (fullIndex=4 -> neighborIndex=5): before="p1:t7", expandTo=6.
+    const move5 = computeVisualMoveTargets(ordinaryRows, 4, 5);
+    expect(move5.moveDownBefore).toBe("p1:t7");
+    expect(move5.moveDownExpandTo).toBe(6);
+
+    // Case B: Mixed group [L, 1, 2, 3, 4, 5, 6] with limit 5.
+    // Moving 4 down: visualSourceIndex=4, visualNeighborIndex=5 -> MUST expand to 6 so 4 stays visible!
+    const mixedRows = [
+      makeSummary(p1, "L", "Legacy L", false),
+      makeSummary(p1, "1", "One", false),
+      makeSummary(p1, "2", "Two", false),
+      makeSummary(p1, "3", "Three", false),
+      makeSummary(p1, "4", "Four", false),
+      makeSummary(p1, "5", "Five", false),
+      makeSummary(p1, "6", "Six", false),
+    ];
+    const move4 = computeVisualMoveTargets(mixedRows, 4, 5);
+    expect(move4.moveDownBefore).toBe("p1:6");
+    expect(move4.moveDownExpandTo).toBe(6);
+
+    // Verify actions.moveThread actually dispatches orderSidebarThread with qualified before!
+    const action = vi.fn(async () => ({})) as unknown as SidebarNavigationProps["action"];
+    let captured!: ReturnType<typeof useSidebarNavigation>;
+    function Harness() {
+      captured = useSidebarNavigation(
+        {
+          snapshot: {
+            projects: [p1],
+            library: {
+              settings: { sidebarSortProjects: "manual" },
+              sidebarThreadOrder: ["p1:L", "p1:1", "p1:2", "p1:3", "p1:4", "p1:5", "p1:6"],
+              threads: { "p1:L": { sectionId: "sec-legacy" } },
+            },
+          } as never,
+          services: { fileOpen: async () => ({}) },
+          setError: vi.fn(),
+          projects: [p1],
+          summaries: mixedRows,
+          projectId: "p1",
+          threadId: "1",
+          taskCenterOpen: false,
+          pluginsOpen: false,
+          sidebar: true,
+          visible: true,
+          appearance: {
+            sidebarWidth: 260,
+            setSidebarWidth: vi.fn(),
+            collapsedProjects: {},
+            setCollapsedProjects: vi.fn(),
+            toggleSidebarGroup: vi.fn(),
+          },
+          workspaceNavigation: null,
+          applicationRail: null,
+          navigation: createNavigationWorkspace(),
+          action,
+          requestNavigation: vi.fn() as never,
+          choose: vi.fn(async () => {}),
+          newTask: vi.fn(),
+          open: vi.fn(async () => {}),
+          onOpenProjectTasks: vi.fn(),
+          closePanels: vi.fn(),
+        },
+        async () => true,
+      );
+      return null;
+    }
+    renderToStaticMarkup(
+      createElement(
+        IntlProvider,
+        { locale: "en", defaultLocale: "en", messages: catalogs.en },
+        createElement(Harness),
+      ),
+    );
+    captured.actions.moveThread("p1", "4", move4.moveDownBefore, move4.moveDownExpandTo);
+    expect(action).toHaveBeenCalledWith("library", {
+      operation: "orderSidebarThread",
+      projectId: "p1",
+      threadId: "4",
+      before: "p1:6",
+    });
   });
 });

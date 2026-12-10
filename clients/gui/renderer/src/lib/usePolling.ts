@@ -75,3 +75,52 @@ export function usePolling(
     };
   }, [enabled, intervalMs, immediate, restartKey]);
 }
+
+/**
+ * 可见态受控节拍器：仅在文档可见时按固定间隔触发回调，切后台自动暂停，回到前台立即同步并恢复。
+ * 返回清理函数，供模块级共享时钟等非组件生命周期复用。
+ */
+export function startVisibleInterval(intervalMs: number, onTick: () => void): () => void {
+  const delayMs = Number.isFinite(intervalMs) ? Math.max(0, intervalMs) : 0;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+  const stop = () => {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
+
+  const start = () => {
+    if (timer !== null || isHidden()) return;
+    timer = setInterval(() => {
+      if (isHidden()) {
+        stop();
+        return;
+      }
+      onTick();
+    }, delayMs);
+  };
+
+  const handleVisibility = () => {
+    if (isHidden()) {
+      stop();
+      return;
+    }
+    onTick();
+    start();
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibility);
+  }
+  start();
+
+  return () => {
+    stop();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibility);
+    }
+  };
+}

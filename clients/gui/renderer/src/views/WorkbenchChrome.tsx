@@ -1,10 +1,13 @@
 import { useReadOnly } from "../PlatformReadContext.js";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { TitleTooltip } from "@areal/ui";
 import { BugReportDialog } from "../BugReportDialog.js";
 import type { RuntimeSnapshotHints } from "../resilience/feedbackLinks.js";
 import { Bug, Cloud, Route } from "lucide-react";
-import { ApplicationRail } from "../app-shell/ApplicationNavigation.js";
+import {
+  ApplicationRail,
+  type ApplicationEntryStatus,
+} from "../app-shell/ApplicationNavigation.js";
 import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
 import { Button } from "../components/ui/button.js";
 import {
@@ -31,6 +34,7 @@ import { type PlatformServices } from "../services.js";
 import { useLabsFeature } from "../settings/labsFeatures.js";
 import { useGuardedNavigation } from "../settings/UnsavedChanges.js";
 import { projectUserState } from "../state/userStates.js";
+import { useBotsRailStatus } from "../state/useBotsRailStatus.js";
 import { useTaskWorkspace } from "../state/taskWorkspace.js";
 import { useSessionNavigation } from "../state/useSessionNavigation.js";
 import { useWorkbenchSurfaces } from "../state/useWorkbenchSurfaces.js";
@@ -63,11 +67,39 @@ export function WorkbenchRail({
   showPanel: (name: string) => void;
 }) {
   const { t } = useI18n();
-  const { project, threadId, recordWorkspaceLocation } = session;
+  const { project, threadId, summaries, recordWorkspaceLocation } = session;
   const { settingsOpen, pluginsOpen, botsOpen, trajectoryAttention, rememberPluginTask } = surfaces;
   const readOnly = useReadOnly();
   const botsEnabled = useLabsFeature("bots");
+  const botsVisible = botsEnabled && (!readOnly || Boolean(services.capabilities?.bots));
   const taskCenterOpen = taskSurface !== null;
+  const homeStatus = useMemo<ApplicationEntryStatus>(() => {
+    let hasFailed = false;
+    let hasWorking = false;
+    let hasUnread = false;
+    for (const row of summaries ?? []) {
+      if (row.archived) continue;
+      if (row.attention) return "attention";
+      if (row.failed) hasFailed = true;
+      else if (row.running) hasWorking = true;
+      else if (row.unread) hasUnread = true;
+    }
+    if (hasFailed) return "failed";
+    if (hasWorking) return "working";
+    if (hasUnread) return "unread";
+    return "none";
+  }, [summaries]);
+  const botsServiceGeneration =
+    typeof project?.core?.connectionGeneration === "string"
+      ? project.core.connectionGeneration
+      : "";
+  const botsStatus = useBotsRailStatus({
+    bots: services.bots,
+    enabled: botsVisible,
+    serviceGeneration: botsServiceGeneration,
+  });
+  const railStatusLabel = (status: ApplicationEntryStatus) =>
+    status === "none" ? undefined : t(`common.navigation.railStatus.${status}`);
   return (
     <ApplicationRail
       activeId={
@@ -83,6 +115,8 @@ export function WorkbenchRail({
         {
           id: "home",
           label: t("common.navigation.home"),
+          status: homeStatus,
+          statusLabel: railStatusLabel(homeStatus),
           icon: (
             <RailHomeIcon filled={!pluginsOpen && !botsOpen && !settingsOpen && !taskCenterOpen} />
           ),
@@ -127,6 +161,8 @@ export function WorkbenchRail({
         {
           id: "bots",
           label: t("bots.title"),
+          status: botsStatus,
+          statusLabel: railStatusLabel(botsStatus),
           icon: <RailBotsIcon filled={botsOpen} />,
           onSelect: () =>
             requestNavigation(() => {
@@ -139,7 +175,7 @@ export function WorkbenchRail({
         },
       ].filter((item) => {
         if (item.id === "bots") {
-          return botsEnabled && (!readOnly || Boolean(services.capabilities?.bots));
+          return botsVisible;
         }
         return (
           !readOnly ||
