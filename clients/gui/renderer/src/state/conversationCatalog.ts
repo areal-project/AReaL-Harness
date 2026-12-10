@@ -85,7 +85,7 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
       firstUser?.type === "userMessage" && !firstUser.historyOmitted
         ? dataItems(firstUser.content).find((p: Data) => p.type === "text")?.text
         : undefined;
-    return (
+    const resolvedTitle =
       library.threads?.[`${owner.id}:${summary.id}`]?.title ||
       live?.name ||
       summary.name ||
@@ -97,12 +97,11 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
               live?.preview ||
               // 新建会话首条消息发出但尚未投影前复用待发正文，避免侧栏先闪“新对话”再跳变标题。
               getPendingMessage(`areal-gui:draft:${owner.id}:${summary.id}`)?.text ||
-              "新对话",
+              "",
           ),
         ),
-      ) ||
-      "新对话"
-    );
+      );
+    return resolvedTitle;
   };
   const scheduledThreads = new Set(
     (Object.values(owner.state?.tasks ?? {}) as Data[])
@@ -161,16 +160,26 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
       continue;
     }
     const status = conversationUserState(owner, summary.id, live, summary);
+    const resolvedTitle = title(summary);
+    // 仅当实时会话未过期且非离线冷读时优先采用 live.desktop.archived，
+    // 避免过期缓存的 false 盖过新鲜目录摘要里的 true，同时让实时取消归档立即生效。
+    const liveCurrent = Boolean(live && !live.staleHistory && !live.persistedHistory);
+    const archived = Boolean(
+      liveCurrent && typeof live?.desktop?.archived === "boolean"
+        ? live.desktop.archived
+        : (summary.desktop?.archived ?? live?.desktop?.archived),
+    );
     rows.push({
       owner,
       summary,
-      title: title(summary),
+      title: resolvedTitle,
+      isUntitledFallback: !resolvedTitle,
       activityRank: threadOrderIndex?.get(summary.id) ?? defaultRank,
       updatedAt: Math.max(
         summary.updatedAt ?? summary.createdAt ?? 0,
         live?.updatedAt ?? live?.createdAt ?? 0,
       ),
-      archived: live?.desktop?.archived || summary.desktop?.archived,
+      archived,
       pinned: !!threadLibrary?.pinned,
       unread: !!threadLibrary?.unread,
       // 已有缓存的后台刷新不替换整批图标；首次没有摘要时才显示待更新。
@@ -178,6 +187,7 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
       status,
       running: status.kind === "working",
       attention: status.kind === "needsYou",
+      failed: status.kind === "failed",
     });
   }
   return rows;

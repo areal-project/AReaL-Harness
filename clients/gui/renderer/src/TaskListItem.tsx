@@ -1,13 +1,16 @@
 import { useReadOnly, useLibraryReadOnly } from "./PlatformReadContext.js";
-import { memo, type ComponentProps } from "react";
+import { memo, useCallback, useMemo, type ComponentProps } from "react";
 import { MemoTaskItem as View } from "@areal/ui/compositions";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useReducedMotion } from "./settings/applicationPreferences.js";
-import { SidebarDragSurface, type SidebarSurfaceDragProps } from "./sidebarDrag.js";
-export const MemoTaskItem = memo(function TaskListItem({
-  dragProps,
-  ...props
-}: Omit<
+import {
+  SidebarDragSurface,
+  type SidebarDragSource,
+  type SidebarDropResolver,
+  type SidebarSurfaceDragProps,
+} from "./sidebarDrag.js";
+
+type BaseProps = Omit<
   ComponentProps<typeof View>,
   | "renderSurface"
   | "reducedMotion"
@@ -15,17 +18,58 @@ export const MemoTaskItem = memo(function TaskListItem({
   | "worktreeTitle"
   | "cloudLabel"
   | "cloudTitle"
-> & { dragProps?: SidebarSurfaceDragProps }) {
-  const { t } = useI18n();
+  | "hasWorktree"
+>;
+
+export type TaskListItemProps = BaseProps & {
+  /** 标量工作树属性（避免每帧传递 worktree 对象破坏 React.memo）。 */
+  worktreeBranch?: string;
+  worktreeDirectory?: string;
+  worktreeState?: string;
+  /** 为 true 时在视图层本地化回退标题，避免切换语言时缓存旧中文“新对话”。 */
+  isUntitledFallback?: boolean;
+  /** 标量拖拽属性（替代每帧新分配 dragProps 对象）。 */
+  ownerId?: string;
+  dragGroup?: string;
+  dragDisabled?: boolean;
+  dropTargetId?: string;
+  dropPosition?: string;
+  onResolveDrop?: SidebarDropResolver;
+  /** 兼容历史调用方的打包拖拽属性。 */
+  dragProps?: SidebarSurfaceDragProps;
+};
+
+export const MemoTaskItem = memo(function TaskListItem({
+  dragProps,
+  worktree,
+  worktreeBranch,
+  worktreeDirectory,
+  worktreeState,
+  isUntitledFallback = false,
+  ownerId,
+  dragGroup,
+  dragDisabled,
+  dropTargetId,
+  dropPosition,
+  onResolveDrop,
+  labels: customLabels,
+  title,
+  ...props
+}: TaskListItemProps) {
+  const { t, locale } = useI18n();
   const readOnly = useReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
   const reducedMotion = useReducedMotion();
-  const worktree = props.worktree;
+
+  const resolvedTitle = isUntitledFallback ? t("common.navigation.newConversation") : title;
+  const branch = worktreeBranch ?? worktree?.branch;
+  const directory = worktreeDirectory ?? worktree?.directory;
+  const state = worktreeState ?? worktree?.state;
   const cloud = props.cloud;
-  const name = worktree ? t("worktree.threadWorkspace", { branch: worktree.branch }) : undefined;
-  const state = worktree?.state;
-  const label = name
-    ? name +
+
+  const worktreeName = branch ? t("worktree.threadWorkspace", { branch }) : undefined;
+  const worktreeLabel = worktreeName
+    ? worktreeName +
       (state
         ? " · " +
           t(
@@ -43,38 +87,89 @@ export const MemoTaskItem = memo(function TaskListItem({
           )
         : "")
     : undefined;
+  const worktreeTitle = worktreeName
+    ? directory
+      ? `${worktreeName} · ${directory}`
+      : worktreeName
+    : undefined;
+
+  const baseLabels = useMemo(
+    () => ({
+      failed: t("userState.conversation.failed"),
+      pin: t("common.navigation.pinTask"),
+      unpin: t("common.navigation.unpinTask"),
+      archive: t("common.navigation.archiveConfirm"),
+      unarchive: t("common.navigation.unarchive"),
+      rename: t("common.navigation.rename"),
+      markRead: t("common.navigation.markRead"),
+      markUnread: t("common.navigation.markUnread"),
+      moveUp: t("common.navigation.moveUp"),
+      moveDown: t("common.navigation.moveDown"),
+      pinAction: (taskTitle: string, isPinned: boolean) =>
+        t(isPinned ? "common.navigation.unpinTaskAction" : "common.navigation.pinTaskAction", {
+          title: taskTitle,
+        }),
+      archiveAction: (taskTitle: string) =>
+        t("common.navigation.archiveTaskAction", { title: taskTitle }),
+      unarchiveAction: (taskTitle: string) =>
+        t("common.navigation.unarchiveTaskAction", { title: taskTitle }),
+      moreActions: (taskTitle: string) =>
+        t("common.navigation.taskActionsFor", { title: taskTitle }),
+    }),
+    [locale, t],
+  );
+  const labels = useMemo(
+    () => (customLabels ? { ...baseLabels, ...customLabels } : baseLabels),
+    [baseLabels, customLabels],
+  );
+
+  const dragSource = useMemo<SidebarDragSource | undefined>(
+    () =>
+      dragProps?.dragSource ??
+      (ownerId && dragGroup
+        ? { type: "thread", id: props.id, projectId: ownerId, group: dragGroup }
+        : undefined),
+    [dragProps?.dragSource, ownerId, dragGroup, props.id],
+  );
+  const dropTarget = useMemo(
+    () =>
+      dragProps?.dropTarget ??
+      (dropTargetId && onResolveDrop ? { id: dropTargetId, resolve: onResolveDrop } : undefined),
+    [dragProps?.dropTarget, dropTargetId, onResolveDrop],
+  );
+  const effectiveDragId = props.instanceId ?? dragProps?.dragId;
+  const effectiveDragDisabled = dragProps?.dragDisabled ?? dragDisabled;
+
+  const renderSurface = useCallback(
+    (element: ComponentProps<"li">) => (
+      <SidebarDragSurface
+        as="li"
+        dragId={effectiveDragId}
+        dragSource={dragSource}
+        dragDisabled={effectiveDragDisabled}
+        dropTarget={dropTarget}
+        data-sidebar-drop-position={dropPosition}
+        {...element}
+      />
+    ),
+    [effectiveDragId, dragSource, effectiveDragDisabled, dropTarget, dropPosition],
+  );
+
   return (
     <View
       {...props}
-      labels={{
-        pin: t("common.navigation.pinTask"),
-        unpin: t("common.navigation.unpinTask"),
-        archive: t("common.navigation.archiveConfirm"),
-        rename: t("common.navigation.rename"),
-        pinAction: (taskTitle, isPinned) =>
-          t(isPinned ? "common.navigation.unpinTaskAction" : "common.navigation.pinTaskAction", {
-            title: taskTitle,
-          }),
-        archiveAction: (taskTitle) =>
-          t("common.navigation.archiveTaskAction", { title: taskTitle }),
-        moreActions: (taskTitle) => t("common.navigation.taskActionsFor", { title: taskTitle }),
-        ...props.labels,
-      }}
+      title={resolvedTitle}
+      labels={labels}
       readOnly={libraryReadOnly || props.readOnly}
       onArchive={readOnly ? undefined : props.onArchive}
+      onUnarchive={readOnly ? undefined : props.onUnarchive}
       reducedMotion={reducedMotion}
-      worktreeTitle={worktree ? name + " · " + worktree.directory : undefined}
-      worktreeLabel={label}
+      hasWorktree={Boolean(branch)}
+      worktreeTitle={worktreeTitle}
+      worktreeLabel={worktreeLabel}
       cloudTitle={cloud ? t("resources.cloud") : undefined}
       cloudLabel={cloud ? t("resources.cloud") : undefined}
-      renderSurface={(element) => (
-        <SidebarDragSurface
-          as="li"
-          {...dragProps}
-          dragId={props.instanceId ?? dragProps?.dragId}
-          {...element}
-        />
-      )}
+      renderSurface={renderSurface}
     />
   );
 });

@@ -9,6 +9,7 @@ mod dynamic_tools;
 mod fork;
 mod fork_edges;
 mod fork_replay;
+mod main_unarchive;
 mod side_access;
 mod side_executable;
 mod side_history_recovery;

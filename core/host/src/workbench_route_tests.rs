@@ -4671,3 +4671,360 @@ async fn steady_shell_ticks_skip_catalog_reads_and_notice_config_edits() {
         after.navigation[0].provider_revision
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn add_project_auto_unhides_hidden_alias_and_skips_rewrite_when_already_visible() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let (host, input, source) = resumable_host(&root);
+            storage::private_dir(&host.home.join("host/projects")).unwrap();
+            let options = frontend_options(&host, &source, input.options, None).unwrap();
+            host.schedules
+                .connections
+                .frontend_subscribe(&host, "auto-unhide", &source, options, None)
+                .unwrap();
+
+            let workspace = root.join("hidden-workspace");
+            storage::private_dir(&workspace).unwrap();
+            let alias = super::super::worktree_catalog::add_project(
+                &host,
+                &source,
+                json!({"root": workspace}),
+            )
+            .await
+            .unwrap()["projectId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+
+            // 隐藏该项目并落盘 library.json。
+            super::super::library_store::change(&host, &source, |state| {
+                state["projects"][&alias] = json!({"hidden": true});
+                Ok(())
+            })
+            .unwrap();
+            let library_path = super::super::library_store::source_home(&host, &source)
+                .unwrap()
+                .join("library.json");
+            let before_unhide: Value = storage::read(&library_path).unwrap();
+            assert_eq!(before_unhide["projects"][&alias]["hidden"], json!(true));
+            let rev_before = before_unhide["sidebarRevision"].as_u64().unwrap();
+            let changes_before = *host.changes.borrow();
+
+            // 重新打开同一隐藏目录：必须原子写回 hidden=false、递增 sidebarRevision 并触发 host.changed()。
+            let reopened = super::super::worktree_catalog::add_project(
+                &host,
+                &source,
+                json!({"root": workspace}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(reopened["projectId"], alias);
+            let after_unhide: Value = storage::read(&library_path).unwrap();
+            assert_eq!(after_unhide["projects"][&alias]["hidden"], json!(false));
+            let rev_after = after_unhide["sidebarRevision"].as_u64().unwrap();
+            assert_eq!(rev_after, rev_before + 1);
+            let changes_after_unhide = *host.changes.borrow();
+            assert!(
+                changes_after_unhide > changes_before,
+                "auto-unhide must notify Host change watchers"
+            );
+
+            // 再次打开已经可见的项目：不得重写 library.json 或递增 sidebarRevision，但必须保留 host.changed() 广播。
+            let bytes_before_noop = std::fs::read(&library_path).unwrap();
+            let mtime_before_noop = std::fs::metadata(&library_path)
+                .unwrap()
+                .modified()
+                .unwrap();
+            let noop = super::super::worktree_catalog::add_project(
+                &host,
+                &source,
+                json!({"root": workspace}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(noop["projectId"], alias);
+            assert_eq!(std::fs::read(&library_path).unwrap(), bytes_before_noop);
+            assert_eq!(
+                std::fs::metadata(&library_path)
+                    .unwrap()
+                    .modified()
+                    .unwrap(),
+                mtime_before_noop
+            );
+            let after_noop: Value = storage::read(&library_path).unwrap();
+            assert_eq!(after_noop["sidebarRevision"].as_u64().unwrap(), rev_after);
+            assert!(
+                *host.changes.borrow() > changes_after_unhide,
+                "already-visible add_project must preserve host.changed() broadcast"
+            );
+            host.schedules
+                .connections
+                .frontend_disconnect("auto-unhide");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn host_restart_preserves_unarchived_main_thread_visibility_and_history() {
+    use areal_engine::{
+        Engine, Limits,
+        model::{Message, Model, ModelCapabilities, ModelStream},
+    };
+    use areal_protocol::{Input, Modality};
+    use std::{future::Future, pin::Pin, sync::Arc};
+
+    #[derive(Clone)]
+    struct StaticReplyModel;
+
+    impl Model for StaticReplyModel {
+        fn name(&self) -> &str {
+            "host-restart-unarchive-model"
+        }
+        fn configure(
+            &self,
+            _: &areal_protocol::desktop::ModelParameters,
+        ) -> anyhow::Result<Arc<dyn Model>> {
+            Ok(Arc::new(self.clone()))
+        }
+        fn capabilities(&self) -> ModelCapabilities {
+            ModelCapabilities {
+                declared: None,
+                context_window: None,
+                context_window_tokens: None,
+                max_output_tokens: None,
+                summary_output_tokens: None,
+                input: vec![Modality::Text],
+                output: vec![Modality::Text],
+            }
+        }
+        fn stream<'life0, 'async_trait>(
+            &'life0 self,
+            _messages: Vec<Message>,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<ModelStream>> + Send + 'async_trait>>
+        where
+            'life0: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                Ok(
+                    Box::pin(futures_util::stream::iter([Ok("persisted answer".into())]))
+                        as ModelStream,
+                )
+            })
+        }
+    }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let (host, input, source) = resumable_host(&root);
+            storage::private_dir(&host.home.join("host/projects")).unwrap();
+            let options = frontend_options(&host, &source, input.options.clone(), None).unwrap();
+            host.schedules
+                .connections
+                .frontend_subscribe(&host, "restart-unarchive", &source, options, None)
+                .unwrap();
+
+            let workspace = root.join("unarchive-workspace");
+            storage::private_dir(&workspace).unwrap();
+            let alias = super::super::worktree_catalog::add_project(
+                &host,
+                &source,
+                json!({"root": workspace}),
+            )
+            .await
+            .unwrap()["projectId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let registration =
+                super::super::worktree_catalog::project(&host, &source, &alias).unwrap();
+            storage::private_dir(&registration.data_dir).unwrap();
+            let service_dir =
+                storage::registry(&host.home, &Host::service_id(&registration)).unwrap();
+            storage::private_dir(&service_dir).unwrap();
+            for path in [
+                service_dir.join("start.lock"),
+                registration.data_dir.join("service.lock"),
+                registration.data_dir.join("owner.lock"),
+            ] {
+                storage::open_private(&path, true).unwrap();
+            }
+            storage::write(
+                &registration.data_dir.join("service-workspace"),
+                &registration.workspace,
+            )
+            .unwrap();
+            let stopped_service: areal_protocol::service::Service = serde_json::from_value(json!({
+                "protocolVersion": 1,
+                "serviceId": Host::service_id(&registration),
+                "generation": "first",
+                "workspace": registration.workspace,
+                "dataDir": registration.data_dir,
+                "configFingerprint": "fixture",
+                "endpoint": "http://127.0.0.1:1",
+                "webUrl": "http://127.0.0.1:1",
+                "authFile": service_dir.join("auth.json"),
+                "logFile": service_dir.join("host.log"),
+                "hostPid": 1,
+                "corePid": 2,
+                "state": "stopped"
+            }))
+            .unwrap();
+            storage::write(&service_dir.join("service.json"), &stopped_service).unwrap();
+
+            // 在该项目的真实 Core Engine 上完成对话 -> 归档 -> 取消归档，并安全停机落盘。
+            let thread_id = {
+                let engine = Engine::open(
+                    &registration.data_dir,
+                    Arc::new(StaticReplyModel),
+                    Limits::default(),
+                )
+                .unwrap();
+                let created = engine
+                    .create(registration.workspace.to_string_lossy().into_owned())
+                    .await
+                    .unwrap();
+                engine
+                    .start(&created.id, vec![Input::text("original host question")])
+                    .await
+                    .unwrap();
+                engine.wait(&created.id).await.unwrap();
+                let archived = engine.archive_thread(created.id.clone()).await.unwrap();
+                assert_eq!(archived["archived"], json!(true));
+                let unarchived = engine
+                    .unarchive_conversation(created.id.clone())
+                    .await
+                    .unwrap();
+                assert_eq!(unarchived["archived"], json!(false));
+                let (listed_threads, _) = engine
+                    .list_conversations(
+                        None,
+                        50,
+                        None,
+                        &areal_engine::ConversationFilter {
+                            view: areal_engine::ConversationView::Main,
+                            include_archived: true,
+                            source_thread_id: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let cached_summaries = serde_json::to_value(
+                    listed_threads
+                        .into_iter()
+                        .map(|thread| {
+                            json!({
+                                "id": thread.id,
+                                "preview": thread.preview,
+                                "name": thread.name,
+                                "createdAt": thread.created_at,
+                                "updatedAt": thread.updated_at,
+                                "desktop": {
+                                    "archived": thread.desktop.as_ref().is_some_and(|d| d.archived)
+                                }
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap();
+                // 模拟 Host 订阅观测实时 Core 后把最新 main 列表摘要落盘到 library.json。
+                super::super::library_store::change(&host, &source, |state| {
+                    state["projects"][&alias]["navigationSummaries"] = cached_summaries;
+                    Ok(())
+                })
+                .unwrap();
+                // 等待 SQLite baseline 落盘以便冷读。
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+                while tokio::time::Instant::now() < deadline {
+                    if areal_engine::PersistedBaseline::read_readonly(
+                        &registration.data_dir,
+                        &registration.workspace,
+                        &created.id,
+                        false,
+                    )
+                    .ok()
+                    .flatten()
+                    .is_some()
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                engine.shutdown().await;
+                created.id
+            };
+
+            host.schedules
+                .connections
+                .frontend_disconnect("restart-unarchive");
+            let saved_project_id = registration.project_id.clone();
+            drop(host);
+
+            // 重启全新的 Host 实例（从同一 root 磁盘目录重新加载已持久化登记与资料库）。
+            let mut restarted_raw = crate::server::schedules::tests::fixture(&root);
+            restarted_raw.bin = root.join("target/debug");
+            let loaded_registration: crate::ProjectRegistration =
+                storage::read(&restarted_raw.home.join("host/projects").join(format!(
+                    "{}.json",
+                    storage::digest(saved_project_id.as_bytes())
+                )))
+                .expect("persisted project registration must reload after Host restart");
+            assert_eq!(loaded_registration.project_id, saved_project_id);
+            restarted_raw.slots.borrow_mut().insert(
+                saved_project_id.clone(),
+                crate::server::Slot::imported(loaded_registration),
+            );
+            let restarted = Rc::new(restarted_raw);
+
+            let shell = restarted.read_models.shell(&restarted).await.unwrap();
+            let project_shell = shell
+                .projects
+                .iter()
+                .find(|entry| entry.project_id == saved_project_id)
+                .expect("restarted Host shell must include registered project");
+            let items = match &project_shell.summaries {
+                crate::shell::Summaries::Fresh { items }
+                | crate::shell::Summaries::Cached { items }
+                | crate::shell::Summaries::Unknown { items } => items,
+            };
+            let summary = items
+                .iter()
+                .find(|item| item.id == thread_id)
+                .expect("unarchived main thread must be visible in restarted Host shell");
+            let summary_json = serde_json::to_value(summary).unwrap();
+            assert_eq!(
+                summary_json["desktop"]["archived"],
+                json!(false),
+                "restarted Host shell summary must reflect archived=false: {summary_json}"
+            );
+
+            let (_reader, opened) =
+                super::super::conversation_read::ConversationReader::open_persisted(
+                    &restarted,
+                    &saved_project_id,
+                    None,
+                    &thread_id,
+                )
+                .await
+                .expect(
+                    "restarted Host must read unarchived main thread history from persisted store",
+                );
+            let opened_json = opened.to_string();
+            assert_eq!(
+                opened["snapshot"]["thread"]["desktop"]["archived"],
+                json!(false),
+                "restarted Host persisted read must report archived=false: {opened}"
+            );
+            assert!(
+                opened_json.contains("original host question")
+                    && opened_json.contains("persisted answer"),
+                "restarted Host persisted read must preserve original history: {opened}"
+            );
+        })
+        .await;
+}

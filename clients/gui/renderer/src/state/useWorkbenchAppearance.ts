@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { applyThemeWithoutTransitions } from "@areal/ui/theme";
 import type { PlatformServices } from "../services.js";
@@ -27,10 +27,10 @@ export function useWorkbenchAppearance(
   const [theme, setTheme] = useState(() => safeReadString("areal-gui:theme") ?? "data-dense");
   const [sidebar, setSidebarState] = useState(() => !matchMedia("(max-width: 640px)").matches);
   const autoCollapsed = useRef(false);
-  const setSidebar: typeof setSidebarState = (next) => {
+  const setSidebar: typeof setSidebarState = useCallback((next) => {
     autoCollapsed.current = false;
     setSidebarState(next);
-  };
+  }, []);
   useEffect(() => {
     const query = matchMedia("(max-width: 640px)");
     const onChange = (event: MediaQueryListEvent) => {
@@ -58,9 +58,7 @@ export function useWorkbenchAppearance(
   useEffect(() => {
     if (previousSidebar.current === sidebar) return;
     previousSidebar.current = sidebar;
-    document
-      .querySelector<HTMLButtonElement>(`[aria-label="${sidebar ? "收起侧栏" : "展开侧栏"}"]`)
-      ?.focus();
+    document.querySelector<HTMLButtonElement>('[data-sidebar-toggle="true"]')?.focus();
   }, [sidebar]);
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>(() => {
     const saved = safeReadPreferenceJson<unknown>("areal-gui:collapsed-sidebar", {});
@@ -73,8 +71,10 @@ export function useWorkbenchAppearance(
   useEffect(() => {
     safeWritePreference("areal-gui:collapsed-sidebar", JSON.stringify(collapsedProjects));
   }, [collapsedProjects]);
-  const toggleSidebarGroup = (id: string) =>
-    setCollapsedProjects((current) => ({ ...current, [id]: !current[id] }));
+  const toggleSidebarGroup = useCallback(
+    (id: string) => setCollapsedProjects((current) => ({ ...current, [id]: !current[id] })),
+    [],
+  );
 
   useEffect(
     () =>

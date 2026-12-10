@@ -276,3 +276,48 @@ test("sanitizes and truncates multi-kilobyte raw markdown fallback prompts to cl
   expect(title).toContain("《猴子捞月》双版本绘本全自动制作");
   expect(title).toContain("请作为全自动制作工程师");
 });
+
+test("N1 archived precedence: current live false beats stale summary true, while fresh summary true beats stale or persisted live false", () => {
+  const owner = {
+    id: "p",
+    summaries: [
+      { id: "current-unarchived", preview: "A", desktop: { archived: true } },
+      { id: "stale-live", preview: "B", desktop: { archived: true } },
+      { id: "persisted-live", preview: "C", desktop: { archived: true } },
+      { id: "failed-thread", preview: "D", activity: "failed" },
+      { id: "untitled" },
+    ],
+    summariesLoaded: true,
+    state: {
+      connected: true,
+      threads: {
+        "current-unarchived": {
+          id: "current-unarchived",
+          desktop: { archived: false },
+          turns: [],
+        },
+        "stale-live": {
+          id: "stale-live",
+          staleHistory: true,
+          desktop: { archived: false },
+          turns: [],
+        },
+        "persisted-live": {
+          id: "persisted-live",
+          persistedHistory: true,
+          desktop: { archived: false },
+          turns: [],
+        },
+      },
+      interactions: {},
+    },
+  };
+  const catalog = conversationCatalog([owner], {}, { projectId: "p", threadId: "untitled" });
+  expect(catalog.find((r) => r.summary.id === "current-unarchived")?.archived).toBe(false);
+  expect(catalog.find((r) => r.summary.id === "stale-live")?.archived).toBe(true);
+  expect(catalog.find((r) => r.summary.id === "persisted-live")?.archived).toBe(true);
+  expect(catalog.find((r) => r.summary.id === "failed-thread")?.failed).toBe(true);
+  const untitled = catalog.find((r) => r.summary.id === "untitled");
+  expect(untitled?.isUntitledFallback).toBe(true);
+  expect(untitled?.title).toBe("");
+});

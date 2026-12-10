@@ -3,11 +3,12 @@ import {
   useLibraryReadOnly,
   useConversationCreateReadOnly,
 } from "../PlatformReadContext.js";
+import { EmptyState } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { errorText } from "../errors/errorCopy.js";
 import { Input } from "../components/ui/input.js";
 import { DndContext, DragOverlay } from "@dnd-kit/core";
-import { useContext } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SidebarSectionToggle,
   SidebarWorkspaceHeader,
@@ -36,19 +37,25 @@ import { DismissIcon, MoreOptionsIcon, SearchIcon } from "../interfaceIcons.js";
 import { NavAddProjectIcon } from "../navigationIcons.js";
 import { NewTaskButtonGroup } from "../NewTaskButtonGroup.js";
 import type { Data } from "../services.js";
-import { SidebarDragSurface } from "../sidebarDrag.js";
+import { SidebarDragSurface, type SidebarDropResolver } from "../sidebarDrag.js";
 import {
+  sidebarKey,
   useSidebarNavigation,
+  type CatalogRow,
   type SidebarNavigationProps,
 } from "../state/useSidebarNavigation.js";
 import { MemoTaskItem } from "../TaskListItem.js";
 import { ProjectMigrationNotice } from "./ProjectMigrationNotice.js";
-import { ArchiveConfirmContext, SidebarScope, useSidebarContext } from "./SidebarScope.js";
+import { SidebarScope, useSidebarActions, useSidebarContext } from "./SidebarScope.js";
 import { useArchiveConfirm } from "../ArchiveConfirm.js";
 
-export function ConversationNavigation(props: SidebarNavigationProps) {
-  const model = useSidebarNavigation(props);
+const EMPTY_ROWS: readonly CatalogRow[] = [];
+
+export const ConversationNavigation = memo(function ConversationNavigation(
+  props: SidebarNavigationProps,
+) {
   const archive = useArchiveConfirm();
+  const model = useSidebarNavigation(props, archive.confirm);
   return (
     <SidebarScope model={model} confirmArchive={archive.confirm}>
       {/* 切到 Bots / 设置等自有侧栏视图时 visible 为 false，必须卸载对话侧栏，不能挂成悬停浮层盖住目标侧栏。 */}
@@ -57,153 +64,227 @@ export function ConversationNavigation(props: SidebarNavigationProps) {
       {archive.dialog}
     </SidebarScope>
   );
-}
-function SidebarTaskRow({ row }: { row: Data }) {
+});
+
+export type SidebarTaskRowProps = {
+  ownerId: string;
+  threadId: string;
+  instanceId?: string;
+  title: string;
+  isUntitledFallback: boolean;
+  nested: boolean;
+  active: boolean;
+  pinned: boolean;
+  projectless: boolean;
+  archived: boolean;
+  disabled: boolean;
+  running: boolean;
+  attention: boolean;
+  failed: boolean;
+  unread: boolean;
+  statePending: boolean;
+  cloud: boolean;
+  worktreeBranch?: string;
+  worktreeDirectory?: string;
+  worktreeState?: string;
+  locale: string;
+  groupKey: string;
+  rank: number;
+  sortIsManual: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  moveUpBefore: string | null;
+  moveDownBefore: string | null;
+  dragDisabled: boolean;
+  dropPosition?: string;
+};
+
+export const SidebarTaskRow = memo(function SidebarTaskRow({
+  ownerId,
+  threadId,
+  instanceId,
+  title,
+  isUntitledFallback,
+  nested,
+  active,
+  pinned,
+  projectless,
+  archived,
+  disabled,
+  running,
+  attention,
+  failed,
+  unread,
+  statePending,
+  cloud,
+  worktreeBranch,
+  worktreeDirectory,
+  worktreeState,
+  groupKey,
+  sortIsManual,
+  canMoveUp,
+  canMoveDown,
+  moveUpBefore,
+  moveDownBefore,
+  dragDisabled,
+  dropPosition,
+}: SidebarTaskRowProps) {
+  const actions = useSidebarActions();
   const { t } = useI18n();
-  const {
-    projectId,
-    threadId,
-    search,
-    open,
-    action,
-    sidebarKey,
-    sidebarGroup,
-    rowSortMode,
-    sortRows,
-    organize,
-    sidebarDrag,
-    taskPlacement,
-    placementKey,
-    dropRequest,
-    visibleRows,
-    startRename,
-  } = useSidebarContext();
-  const confirmArchive = useContext(ArchiveConfirmContext);
+
+  const onSelect = useCallback(() => {
+    actions.selectThread(ownerId, threadId);
+  }, [actions, ownerId, threadId]);
+
+  const onRename = useCallback(() => {
+    actions.renameThread(
+      ownerId,
+      threadId,
+      isUntitledFallback ? t("common.navigation.newConversation") : title,
+    );
+  }, [actions, ownerId, threadId, isUntitledFallback, title, t]);
+
+  const onPin = useCallback(() => {
+    actions.togglePinThread(ownerId, threadId, pinned);
+  }, [actions, ownerId, threadId, pinned]);
+
+  const onArchive = useCallback(() => {
+    actions.archiveThread(ownerId, threadId);
+  }, [actions, ownerId, threadId]);
+
+  const onUnarchive = useCallback(() => {
+    actions.unarchiveThread(ownerId, threadId);
+  }, [actions, ownerId, threadId]);
+
+  const onToggleRead = useCallback(() => {
+    actions.toggleReadThread(ownerId, threadId, unread);
+  }, [actions, ownerId, threadId, unread]);
+
+  const onMoveUp = useCallback(() => {
+    actions.moveThread(ownerId, threadId, moveUpBefore);
+  }, [actions, ownerId, threadId, moveUpBefore]);
+
+  const onMoveDown = useCallback(() => {
+    actions.moveThread(ownerId, threadId, moveDownBefore);
+  }, [actions, ownerId, threadId, moveDownBefore]);
+
+  const onResolveDrop = useCallback<SidebarDropResolver>(
+    (source, edge) =>
+      actions.resolveThreadDrop(ownerId, threadId, pinned, projectless, source, edge),
+    [actions, ownerId, threadId, pinned, projectless],
+  );
+
   return (
     <MemoTaskItem
-      key={`${row.owner.id}:${row.summary.id}`}
-      id={row.summary.id}
-      nested={!row.pinned}
-      title={row.title}
-      worktree={row.summary.worktree}
-      cloud={Boolean(row.summary.cloud)}
-      active={projectId === row.owner.id && threadId === row.summary.id}
-      pinned={row.pinned}
-      running={row.running}
-      attention={row.attention}
-      unread={row.unread}
-      statePending={row.statePending}
-      dragProps={{
-        ...sidebarDrag.source(
-          {
-            type: "thread",
-            id: row.summary.id,
-            projectId: row.owner.id,
-            group: placementKey(taskPlacement(row)),
-          },
-          row.owner.pending.some((entry: Data) => entry.params?.threadId === row.summary.id) ||
-            !!search,
-        ),
-        ...sidebarDrag.target(`thread:${sidebarKey(row)}`, (source, edge) =>
-          source.type === "thread"
-            ? dropRequest(source, taskPlacement(row), edge, sidebarKey(row))
-            : null,
-        ),
-      }}
-      organizationActions={
-        <>
-          <DropdownMenuItem
-            onClick={() =>
-              organize({
-                operation: "readThread",
-                projectId: row.owner.id,
-                threadId: row.summary.id,
-                read: row.unread,
-              })
-            }
-          >
-            {row.unread ? t("common.navigation.markRead") : t("common.navigation.markUnread")}
-          </DropdownMenuItem>
-          {(
-            [
-              [-1, "common.navigation.moveUp"],
-              [1, "common.navigation.moveDown"],
-            ] as const
-          ).map(([direction, label]) => {
-            const siblings = sortRows(
-              visibleRows.filter((candidate) => sidebarGroup(candidate) === sidebarGroup(row)),
-              rowSortMode(row),
-            );
-            const index = siblings.findIndex(
-              (candidate) => sidebarKey(candidate) === sidebarKey(row),
-            );
-            return (
-              <DropdownMenuItem
-                key={label}
-                disabled={
-                  rowSortMode(row) !== "manual" ||
-                  index + direction < 0 ||
-                  index + direction >= siblings.length
-                }
-                onClick={() =>
-                  organize({
-                    operation: "orderSidebarThread",
-                    projectId: row.owner.id,
-                    threadId: row.summary.id,
-                    before:
-                      direction < 0
-                        ? sidebarKey(siblings[index - 1])
-                        : siblings[index + 2]
-                          ? sidebarKey(siblings[index + 2])
-                          : null,
-                  })
-                }
-              >
-                {t(label)}
-              </DropdownMenuItem>
-            );
-          })}
-          <DropdownMenuSeparator />
-        </>
-      }
-      archived={row.archived}
-      disabled={row.owner.pending.some((entry: Data) => entry.params?.threadId === row.summary.id)}
-      onSelect={() => void open(row.owner.id, row.summary.id)}
-      onRename={() =>
-        startRename(
-          {
-            operation: "renameThread",
-            projectId: row.owner.id,
-            threadId: row.summary.id,
-          },
-          row.title,
-        )
-      }
-      onPin={() =>
-        void action("library", {
-          operation: "pinThread",
-          projectId: row.owner.id,
-          threadId: row.summary.id,
-          pinned: !row.pinned,
-        }).catch(() => {})
-      }
-      onArchive={() =>
-        void (async () => {
-          if (!(await confirmArchive())) return;
-          await action("manage", {
-            projectId: row.owner.id,
-            threadId: row.summary.id,
-            operation: "archive",
-          });
-        })().catch(() => {})
-      }
+      id={threadId}
+      ownerId={ownerId}
+      instanceId={instanceId}
+      nested={nested}
+      title={title}
+      isUntitledFallback={isUntitledFallback}
+      worktreeBranch={worktreeBranch}
+      worktreeDirectory={worktreeDirectory}
+      worktreeState={worktreeState}
+      cloud={cloud}
+      active={active}
+      pinned={pinned}
+      running={running}
+      attention={attention}
+      failed={failed}
+      unread={unread}
+      statePending={statePending}
+      archived={archived}
+      disabled={disabled}
+      dragGroup={groupKey}
+      dragDisabled={dragDisabled}
+      dropTargetId={`thread:${ownerId}:${threadId}`}
+      dropPosition={dropPosition}
+      onResolveDrop={onResolveDrop}
+      onSelect={onSelect}
+      onRename={onRename}
+      onPin={onPin}
+      onArchive={onArchive}
+      onUnarchive={onUnarchive}
+      onToggleRead={onToggleRead}
+      onMoveUp={onMoveUp}
+      onMoveDown={onMoveDown}
+      canMoveUp={sortIsManual && canMoveUp}
+      canMoveDown={sortIsManual && canMoveDown}
     />
   );
+});
+
+function renderTaskRows(
+  rows: readonly CatalogRow[],
+  options: {
+    groupKey: string;
+    sortIsManual: boolean;
+    projectId: string | undefined;
+    threadId: string;
+    locale: string;
+    search: string;
+    dragBusy: boolean;
+    over: { key: string; position: string } | null;
+    limit?: number;
+  },
+) {
+  const { groupKey, sortIsManual, projectId, threadId, locale, search, dragBusy, over, limit } =
+    options;
+  const slice = limit !== undefined ? rows.slice(0, limit) : rows;
+  return slice.map((row, index) => {
+    const ownerId = row.owner.id as string;
+    const rowThreadId = row.summary.id as string;
+    const key = `${ownerId}:${rowThreadId}`;
+    const dropKey = `thread:${key}`;
+    const pending = Boolean(
+      row.owner.pending?.some((entry: Data) => entry.params?.threadId === rowThreadId),
+    );
+    const worktree = row.summary.worktree as
+      | { branch?: string; directory?: string; state?: string }
+      | undefined;
+    const moveUpBefore = index > 0 ? sidebarKey(rows[index - 1]) : null;
+    const moveDownBefore = index + 2 < rows.length ? sidebarKey(rows[index + 2]) : null;
+    return (
+      <SidebarTaskRow
+        key={key}
+        ownerId={ownerId}
+        threadId={rowThreadId}
+        title={row.title}
+        isUntitledFallback={Boolean(row.isUntitledFallback)}
+        nested={!row.pinned}
+        active={projectId === ownerId && threadId === rowThreadId}
+        pinned={row.pinned}
+        projectless={Boolean(row.owner.projectless)}
+        archived={Boolean(row.archived)}
+        disabled={pending}
+        running={row.running}
+        attention={row.attention}
+        failed={Boolean(row.failed)}
+        unread={row.unread}
+        statePending={row.statePending}
+        cloud={Boolean(row.summary.cloud)}
+        worktreeBranch={worktree?.branch}
+        worktreeDirectory={worktree?.directory}
+        worktreeState={worktree?.state}
+        locale={locale}
+        groupKey={groupKey}
+        rank={index}
+        sortIsManual={sortIsManual}
+        canMoveUp={index > 0}
+        canMoveDown={index + 1 < rows.length}
+        moveUpBefore={moveUpBefore}
+        moveDownBefore={moveDownBefore}
+        dragDisabled={dragBusy || pending || !!search}
+        dropPosition={over?.key === dropKey ? over.position : undefined}
+      />
+    );
+  });
 }
-function SidebarProjectGroup({ owner }: { owner: Data }) {
+
+const SidebarProjectGroup = memo(function SidebarProjectGroup({ owner }: { owner: Data }) {
   const conversationCreateReadOnly = useConversationCreateReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {
     services,
     setError,
@@ -215,25 +296,24 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
     collapsedProjects,
     setCollapsedProjects,
     search,
+    archived,
     newTask,
     sortMode,
-    sortRows,
+    sortedGroups,
     organize,
     sidebarDrag,
     projectPlacement,
     placementKey,
     dropRequest,
-    visibleRows,
     startRename,
     projectVisibleCounts,
     setProjectVisibleCounts,
   } = useSidebarContext();
-  const rows = sortRows(
-    visibleRows.filter((r) => r.owner.id === owner.id && !r.pinned),
-    sortMode("Projects"),
-  );
+  const rows = sortedGroups.get(owner.id) ?? EMPTY_ROWS;
   const collapsed = collapsedProjects[owner.id] ?? false;
   const visibleCount = projectVisibleCounts[owner.id] ?? 5;
+  const projectDisplayName = library.projects?.[owner.id]?.title || owner.root.split("/").pop();
+  const sortIsManual = sortMode("Projects") === "manual";
   return (
     <section className="project-group" key={owner.id} data-sidebar-project={owner.id}>
       <SidebarDragSurface
@@ -275,9 +355,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
           ) : (
             <ProjectOpenFolderIcon className="size-4" />
           )}
-          <span className="min-w-0 flex-1 truncate">
-            {library.projects?.[owner.id]?.title || owner.root.split("/").pop()}
-          </span>
+          <span className="min-w-0 flex-1 truncate">{projectDisplayName}</span>
         </Button>
         {!libraryReadOnly && (
           <HoverActions className="absolute right-[calc(var(--spacing-inline)/2)] top-1/2 -translate-y-1/2 z-10 gap-2">
@@ -289,7 +367,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
                     size="icon-xs"
                     className="shrink-0"
                     aria-label={t("common.navigation.projectActions", {
-                      project: library.projects?.[owner.id]?.title || owner.root.split("/").pop(),
+                      project: projectDisplayName,
                     })}
                   >
                     <MoreOptionsIcon className="size-3.5" />
@@ -301,7 +379,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
                   onClick={() =>
                     startRename(
                       { operation: "renameProject", projectId: owner.id },
-                      library.projects?.[owner.id]?.title || owner.root.split("/").pop(),
+                      projectDisplayName,
                     )
                   }
                 >
@@ -337,7 +415,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() =>
-                    organize({
+                    void organize({
                       operation: "pinProject",
                       projectId: owner.id,
                       pinned: !library.projects?.[owner.id]?.pinned,
@@ -369,7 +447,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
                         index + direction >= siblings.length
                       }
                       onClick={() =>
-                        organize({
+                        void organize({
                           operation: "orderProject",
                           projectId: owner.id,
                           before:
@@ -385,7 +463,7 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
                 })}
                 <DropdownMenuItem
                   onClick={() =>
-                    organize({ operation: "hideProject", projectId: owner.id, hidden: true })
+                    void organize({ operation: "hideProject", projectId: owner.id, hidden: true })
                   }
                 >
                   {t("common.navigation.hideProject")}
@@ -399,10 +477,10 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
                 type="button"
                 className="shrink-0"
                 aria-label={t("common.navigation.newProjectChat", {
-                  project: library.projects?.[owner.id]?.title || owner.root.split("/").pop(),
+                  project: projectDisplayName,
                 })}
                 title={t("common.navigation.newProjectChat", {
-                  project: library.projects?.[owner.id]?.title || owner.root.split("/").pop(),
+                  project: projectDisplayName,
                 })}
                 onClick={() => newTask(owner.id)}
               >
@@ -414,41 +492,77 @@ function SidebarProjectGroup({ owner }: { owner: Data }) {
       </SidebarDragSurface>
       <ProjectMigrationNotice project={owner} />
       <div id={`project-threads-${owner.id}`} hidden={collapsed}>
-        <ul>
-          {rows.slice(0, visibleCount).map((row) => (
-            <SidebarTaskRow key={`${row.owner.id}:${row.summary.id}`} row={row} />
-          ))}
-        </ul>
-        {rows.length > visibleCount && (
-          <Button
-            variant="ghost-subtle"
-            size="sm"
-            align="start"
-            type="button"
-            className="w-full gap-2"
-            onClick={() =>
-              setProjectVisibleCounts((current) => ({
-                ...current,
-                [owner.id]: (current[owner.id] ?? 5) + 5,
-              }))
-            }
-          >
-            {/* 占位对齐上方会话行的 16px 状态图标列，使“显示更多”与会话标题左对齐。 */}
-            <span className="size-4 shrink-0" aria-hidden="true" />
-            <span>{t("common.navigation.showMore")}</span>
-          </Button>
+        {!collapsed && (
+          <>
+            {rows.length > 0 ? (
+              <ul>
+                {renderTaskRows(rows, {
+                  groupKey: `project:${owner.id}`,
+                  sortIsManual,
+                  projectId,
+                  threadId,
+                  locale,
+                  search,
+                  dragBusy: sidebarDrag.busy,
+                  over: sidebarDrag.over,
+                  limit: visibleCount,
+                })}
+              </ul>
+            ) : (
+              !archived && (
+                <div className="sidebar-project-empty" data-testid={`project-empty-${owner.id}`}>
+                  <span>{t("common.navigation.noProjectConversations")}</span>
+                  {!conversationCreateReadOnly && (
+                    <Button
+                      variant="ghost-subtle"
+                      size="xs"
+                      type="button"
+                      onClick={() => newTask(owner.id)}
+                    >
+                      {t("common.navigation.newConversationAction")}
+                    </Button>
+                  )}
+                </div>
+              )
+            )}
+            {rows.length > visibleCount && (
+              <Button
+                variant="ghost-subtle"
+                size="sm"
+                align="start"
+                type="button"
+                className="w-full gap-2"
+                onClick={() =>
+                  setProjectVisibleCounts((current) => ({
+                    ...current,
+                    [owner.id]: (current[owner.id] ?? 5) + 5,
+                  }))
+                }
+              >
+                {/* 占位对齐上方会话行的 16px 状态图标列，使“显示更多”与会话标题左对齐。 */}
+                <span className="size-4 shrink-0" aria-hidden="true" />
+                <span>{t("common.navigation.showMore")}</span>
+              </Button>
+            )}
+          </>
         )}
       </div>
     </section>
   );
-}
+});
+
 function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void }) {
   const readOnly = useReadOnly();
   const conversationCreateReadOnly = useConversationCreateReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
+  const { locale } = useI18n();
   const {
     library,
     projects,
+    hiddenProjects,
+    hasAnyUnknownCatalog,
+    projectId,
+    threadId,
     taskCenterOpen,
     pluginsOpen,
     sidebar,
@@ -458,16 +572,18 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
     toggleSidebarGroup,
     workspaceNavigation,
     applicationRail,
+    search,
     archived,
     setSearchOpen,
+    toggleArchive,
     t,
     requestNavigation,
     choose,
     newTask,
-    sidebarKey,
     sortMode,
-    sortRows,
+    sortedGroups,
     organize,
+    restoreHiddenProject,
     sidebarDrag,
     dropRequest,
     visibleRows,
@@ -475,10 +591,17 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
     dragSource,
     dragTitle,
   } = useSidebarContext();
-  const pinnedRows = sortRows(
-    visibleRows.filter((r) => r.pinned),
-    sortMode("Pinned"),
+  const pinnedRows = sortedGroups.get("pinned") ?? EMPTY_ROWS;
+  const chatRows = sortedGroups.get("chats") ?? EMPTY_ROWS;
+  const pinnedCollapsed = !!collapsedProjects["sidebar:pinned"];
+  const projectsCollapsed = !!collapsedProjects["sidebar:projects"];
+  const chatsCollapsed = !!collapsedProjects["sidebar:chats"];
+  const visibleProjectList = projects.filter(
+    (owner) => !owner.projectless && !library.projects?.[owner.id]?.pinned,
   );
+  const hasNonProjectlessProject = projects.some((owner) => !owner.projectless);
+  const showArchivedEmpty = archived && visibleRows.length === 0;
+
   return (
     <NavigationSidebar
       id="areal-sidebar"
@@ -498,225 +621,391 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
             <NewTaskButtonGroup onCreateTask={() => void newTask()} />
           </div>
         )}
-        {
-          <DndContext {...sidebarDrag.context}>
-            <div className="sidebar-scroll">
-              {(visibleRows.some((r) => r.pinned) ||
-                projects.some((owner) => library.projects?.[owner.id]?.pinned) ||
-                (sidebarDrag.active && sidebarDrag.active.type !== "section")) && (
-                <section className="project-group" data-sidebar-pinned>
-                  <SidebarDragSurface
-                    className="section-heading"
-                    data-sidebar-drop-zone="pinned"
-                    {...sidebarDrag.target("pinned", (source, edge) =>
-                      dropRequest(source, { type: "pinned" }, edge),
-                    )}
-                  >
-                    <SidebarSectionToggle
-                      label={t("common.navigation.pinned")}
-                      ariaLabel={t("common.navigation.pinnedSection")}
-                      controls="sidebar-pinned"
-                      expanded={!collapsedProjects["sidebar:pinned"]}
-                      onToggle={() => toggleSidebarGroup("sidebar:pinned")}
-                    />
-                  </SidebarDragSurface>
-                  <div id="sidebar-pinned" hidden={!!collapsedProjects["sidebar:pinned"]}>
-                    {/* 置顶会话排在置顶项目之前，避免紧贴折叠项目正下方时被误看成该项目的子会话。 */}
-                    {pinnedRows.length > 0 && (
-                      <ul
-                        className={pinnedProjects.length > 0 ? "sidebar-pinned-threads" : undefined}
-                        data-sidebar-pinned-threads
-                      >
-                        {pinnedRows.map((row) => (
-                          <SidebarTaskRow key={`${row.owner.id}:${row.summary.id}`} row={row} />
-                        ))}
-                      </ul>
-                    )}
-                    {pinnedProjects.map((owner) => (
-                      <SidebarProjectGroup key={owner.id} owner={owner} />
-                    ))}
-                  </div>
-                </section>
-              )}
-              <section className="project-group" data-sidebar-projects>
+        <DndContext {...sidebarDrag.context}>
+          <div className="sidebar-scroll">
+            {(pinnedRows.length > 0 ||
+              pinnedProjects.length > 0 ||
+              (sidebarDrag.active && sidebarDrag.active.type !== "section")) && (
+              <section className="project-group" data-sidebar-pinned>
                 <SidebarDragSurface
                   className="section-heading"
-                  data-sidebar-drop-zone="projects"
-                  {...sidebarDrag.target("projects", (source, edge) =>
-                    dropRequest(source, { type: "projects" }, edge),
+                  data-sidebar-drop-zone="pinned"
+                  {...sidebarDrag.target("pinned", (source, edge) =>
+                    dropRequest(source, { type: "pinned" }, edge),
                   )}
                 >
                   <SidebarSectionToggle
-                    label={archived ? t("common.navigation.archived") : t("worktree.project")}
-                    ariaLabel={t("common.navigation.projectSection")}
-                    controls="sidebar-projects"
-                    expanded={!collapsedProjects["sidebar:projects"]}
-                    onToggle={() => toggleSidebarGroup("sidebar:projects")}
+                    label={t("common.navigation.pinned")}
+                    ariaLabel={t("common.navigation.pinnedSection")}
+                    controls="sidebar-pinned"
+                    expanded={!pinnedCollapsed}
+                    onToggle={() => toggleSidebarGroup("sidebar:pinned")}
                   />
-                  {!libraryReadOnly && !readOnly && (
-                    <Button
-                      type="button"
-                      variant="ghost-subtle"
-                      size="icon-sm"
-                      data-kubai-trigger
-                      aria-label={t("settings.openProject")}
-                      title={t("settings.openProject")}
-                      onClick={() => void requestNavigation(() => void choose())}
-                    >
-                      <NavAddProjectIcon className="size-3.5" />
-                    </Button>
-                  )}
-                  {(!libraryReadOnly || onUpgradeHistory) && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            variant="ghost-subtle"
-                            size="icon-sm"
-                            aria-label={t("common.navigation.organize")}
-                          >
-                            <MoreOptionsIcon className="size-3.5" />
-                          </Button>
-                        }
-                      />
-                      <DropdownMenuContent>
-                        {!libraryReadOnly && (
-                          <>
-                            {!readOnly && (
-                              <>
-                                <DropdownMenuItem
-                                  onClick={() => void requestNavigation(() => void choose())}
-                                >
-                                  {t("chat.newProject")}
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                              </>
-                            )}
-                            {(
-                              [
-                                ["Chats", "独立任务排序"],
-                                ["Projects", "项目内任务排序"],
-                                ["Pinned", "置顶项排序"],
-                              ] as const
-                            ).map(([area, label]) => (
-                              <DropdownMenuSub key={area}>
-                                <DropdownMenuSubTrigger>{label}</DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                  <DropdownMenuRadioGroup
-                                    value={sortMode(area)}
-                                    onValueChange={(value) =>
-                                      organize({
-                                        operation: "settings",
-                                        key: `sidebarSort${area}`,
-                                        value,
-                                        order: visibleRows.map(sidebarKey),
-                                      })
-                                    }
-                                  >
-                                    {(
-                                      [
-                                        ["updated_at", "最近更新"],
-                                        ["priority", "优先处理"],
-                                        ["manual", "手动排序"],
-                                      ] as const
-                                    ).map(([value, title]) => (
-                                      <DropdownMenuRadioItem key={value} value={value}>
-                                        {title}
-                                      </DropdownMenuRadioItem>
-                                    ))}
-                                  </DropdownMenuRadioGroup>
-                                </DropdownMenuSubContent>
-                              </DropdownMenuSub>
-                            ))}
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onClick={() => organize({ operation: "markAllRead" })}
-                            >
-                              {t("common.navigation.markAllRead")}
-                            </DropdownMenuItem>
-                          </>
-                        )}
-                        {onUpgradeHistory && (
-                          <>
-                            {!libraryReadOnly && <DropdownMenuSeparator />}
-                            <DropdownMenuItem onClick={onUpgradeHistory}>
-                              {t("upgrade.history")}
-                            </DropdownMenuItem>
-                          </>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
                 </SidebarDragSurface>
-                <div id="sidebar-projects" hidden={!!collapsedProjects["sidebar:projects"]}>
-                  {projects
-                    .filter((owner) => !owner.projectless && !library.projects?.[owner.id]?.pinned)
-                    .map((owner) => (
-                      <SidebarProjectGroup key={owner.id} owner={owner} />
-                    ))}
-                  {!projects.length && (
-                    <p className="empty-tasks">{t("common.navigation.openProject")}</p>
+                <div id="sidebar-pinned" hidden={pinnedCollapsed}>
+                  {!pinnedCollapsed && (
+                    <>
+                      {/* 置顶会话排在置顶项目之前，避免紧贴折叠项目正下方时被误看成该项目的子会话。 */}
+                      {pinnedRows.length > 0 && (
+                        <ul
+                          className={
+                            pinnedProjects.length > 0 ? "sidebar-pinned-threads" : undefined
+                          }
+                          data-sidebar-pinned-threads
+                        >
+                          {renderTaskRows(pinnedRows, {
+                            groupKey: "pinned",
+                            sortIsManual: sortMode("Pinned") === "manual",
+                            projectId,
+                            threadId,
+                            locale,
+                            search,
+                            dragBusy: sidebarDrag.busy,
+                            over: sidebarDrag.over,
+                          })}
+                        </ul>
+                      )}
+                      {pinnedProjects.map((owner) => (
+                        <SidebarProjectGroup key={owner.id} owner={owner} />
+                      ))}
+                    </>
                   )}
                 </div>
               </section>
-              {visibleRows.some((row) => row.owner.projectless && !row.pinned) && (
-                <section className="project-group" data-sidebar-chats>
-                  <SidebarDragSurface
-                    className="section-heading"
-                    data-sidebar-drop-zone="chats"
-                    {...sidebarDrag.target("chats", (source, edge) =>
-                      source.type === "thread"
-                        ? dropRequest(source, { type: "projects" }, edge)
-                        : null,
-                    )}
+            )}
+            <section className="project-group" data-sidebar-projects>
+              <SidebarDragSurface
+                className="section-heading"
+                data-sidebar-drop-zone="projects"
+                {...sidebarDrag.target("projects", (source, edge) =>
+                  dropRequest(source, { type: "projects" }, edge),
+                )}
+              >
+                <SidebarSectionToggle
+                  label={archived ? t("common.navigation.archived") : t("worktree.project")}
+                  ariaLabel={t("common.navigation.projectSection")}
+                  controls="sidebar-projects"
+                  expanded={!projectsCollapsed}
+                  onToggle={() => toggleSidebarGroup("sidebar:projects")}
+                />
+                {archived && (
+                  <Button
+                    type="button"
+                    variant="ghost-subtle"
+                    size="xs"
+                    data-testid="sidebar-exit-archive"
+                    onClick={toggleArchive}
                   >
-                    <SidebarSectionToggle
-                      label={t("common.navigation.tasks")}
-                      ariaLabel={t("common.navigation.taskSection")}
-                      controls="sidebar-chats"
-                      expanded={!collapsedProjects["sidebar:chats"]}
-                      onToggle={() => toggleSidebarGroup("sidebar:chats")}
-                    />
-                  </SidebarDragSurface>
-                  <div id="sidebar-chats" hidden={!!collapsedProjects["sidebar:chats"]}>
+                    {t("common.navigation.backToActive")}
+                  </Button>
+                )}
+                {!archived && !libraryReadOnly && !readOnly && (
+                  <Button
+                    type="button"
+                    variant="ghost-subtle"
+                    size="icon-sm"
+                    data-kubai-trigger
+                    aria-label={t("settings.openProject")}
+                    title={t("settings.openProject")}
+                    onClick={() => void requestNavigation(() => void choose())}
+                  >
+                    <NavAddProjectIcon className="size-3.5" />
+                  </Button>
+                )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost-subtle"
+                        size="icon-sm"
+                        aria-label={t("common.navigation.organize")}
+                      >
+                        <MoreOptionsIcon className="size-3.5" />
+                      </Button>
+                    }
+                  />
+                  <DropdownMenuContent>
+                    {!libraryReadOnly && (
+                      <>
+                        {!readOnly && (
+                          <>
+                            <DropdownMenuItem
+                              onClick={() => void requestNavigation(() => void choose())}
+                            >
+                              {t("chat.newProject")}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                          </>
+                        )}
+                        {(
+                          [
+                            ["Chats", "common.navigation.sortChats"],
+                            ["Projects", "common.navigation.sortProjects"],
+                            ["Pinned", "common.navigation.sortPinned"],
+                          ] as const
+                        ).map(([area, labelKey]) => (
+                          <DropdownMenuSub key={area}>
+                            <DropdownMenuSubTrigger>{t(labelKey)}</DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>
+                              <DropdownMenuRadioGroup
+                                value={sortMode(area)}
+                                onValueChange={(value) =>
+                                  void organize({
+                                    operation: "settings",
+                                    key: `sidebarSort${area}`,
+                                    value,
+                                    order: visibleRows.map(sidebarKey),
+                                  })
+                                }
+                              >
+                                {(
+                                  [
+                                    ["updated_at", "common.navigation.sortUpdatedAt"],
+                                    ["priority", "common.navigation.sortPriority"],
+                                    ["manual", "common.navigation.sortManual"],
+                                  ] as const
+                                ).map(([value, titleKey]) => (
+                                  <DropdownMenuRadioItem key={value} value={value}>
+                                    {t(titleKey)}
+                                  </DropdownMenuRadioItem>
+                                ))}
+                              </DropdownMenuRadioGroup>
+                            </DropdownMenuSubContent>
+                          </DropdownMenuSub>
+                        ))}
+                        {hiddenProjects.length > 0 && (
+                          <DropdownMenuSub>
+                            <DropdownMenuSubTrigger data-testid="sidebar-hidden-projects-trigger">
+                              {t("common.navigation.hiddenProjects", {
+                                count: hiddenProjects.length,
+                              })}
+                            </DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>
+                              {hiddenProjects.map((project) => {
+                                const projectName =
+                                  library.projects?.[project.id]?.title ||
+                                  project.root.split("/").pop() ||
+                                  project.id;
+                                return (
+                                  <DropdownMenuItem
+                                    key={project.id}
+                                    onClick={() =>
+                                      void restoreHiddenProject(project.id, projectName)
+                                    }
+                                  >
+                                    {projectName}
+                                  </DropdownMenuItem>
+                                );
+                              })}
+                            </DropdownMenuSubContent>
+                          </DropdownMenuSub>
+                        )}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onClick={() => void organize({ operation: "markAllRead" })}
+                        >
+                          {t("common.navigation.markAllRead")}
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                    {!libraryReadOnly && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      data-testid="sidebar-toggle-archive-item"
+                      onClick={toggleArchive}
+                    >
+                      {archived
+                        ? t("common.navigation.backToActive")
+                        : t("common.navigation.viewArchive")}
+                    </DropdownMenuItem>
+                    {onUpgradeHistory && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={onUpgradeHistory}>
+                          {t("upgrade.history")}
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </SidebarDragSurface>
+              <div id="sidebar-projects" hidden={projectsCollapsed}>
+                {!projectsCollapsed && (
+                  <>
+                    {showArchivedEmpty ? (
+                      hasAnyUnknownCatalog ? (
+                        <div
+                          className="sidebar-archived-notice"
+                          data-testid="sidebar-archived-unloaded"
+                        >
+                          <p>{t("common.navigation.archivedUnloaded")}</p>
+                          <Button variant="outline" size="xs" type="button" onClick={toggleArchive}>
+                            {t("common.navigation.backToActive")}
+                          </Button>
+                        </div>
+                      ) : (
+                        <EmptyState
+                          size="compact"
+                          data-testid="sidebar-archived-empty"
+                          title={t("common.navigation.archivedEmpty")}
+                          action={
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              type="button"
+                              onClick={toggleArchive}
+                            >
+                              {t("common.navigation.backToActive")}
+                            </Button>
+                          }
+                        />
+                      )
+                    ) : (
+                      <>
+                        {visibleProjectList.map((owner) => (
+                          <SidebarProjectGroup key={owner.id} owner={owner} />
+                        ))}
+                        {!archived && !hasNonProjectlessProject && (
+                          <div className="empty-tasks" data-testid="sidebar-empty-projects">
+                            <p>{t("common.navigation.openProject")}</p>
+                            {!libraryReadOnly && !readOnly && (
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                type="button"
+                                onClick={() => void requestNavigation(() => void choose())}
+                              >
+                                {t("settings.openProject")}
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
+            {chatRows.length > 0 && (
+              <section className="project-group" data-sidebar-chats>
+                <SidebarDragSurface
+                  className="section-heading"
+                  data-sidebar-drop-zone="chats"
+                  {...sidebarDrag.target("chats", (source, edge) =>
+                    source.type === "thread"
+                      ? dropRequest(source, { type: "projects" }, edge)
+                      : null,
+                  )}
+                >
+                  <SidebarSectionToggle
+                    label={t("common.navigation.tasks")}
+                    ariaLabel={t("common.navigation.taskSection")}
+                    controls="sidebar-chats"
+                    expanded={!chatsCollapsed}
+                    onToggle={() => toggleSidebarGroup("sidebar:chats")}
+                  />
+                </SidebarDragSurface>
+                <div id="sidebar-chats" hidden={chatsCollapsed}>
+                  {!chatsCollapsed && (
                     <ul>
-                      {sortRows(
-                        visibleRows.filter((row) => row.owner.projectless && !row.pinned),
-                        sortMode("Chats"),
-                      ).map((row) => (
-                        <SidebarTaskRow key={`${row.owner.id}:${row.summary.id}`} row={row} />
-                      ))}
+                      {renderTaskRows(chatRows, {
+                        groupKey: "chats",
+                        sortIsManual: sortMode("Chats") === "manual",
+                        projectId,
+                        threadId,
+                        locale,
+                        search,
+                        dragBusy: sidebarDrag.busy,
+                        over: sidebarDrag.over,
+                      })}
                     </ul>
-                  </div>
-                </section>
-              )}
-            </div>
-            <DragOverlay dropAnimation={null}>
-              {dragSource && <div className="sidebar-drag-preview">{dragTitle}</div>}
-            </DragOverlay>
-          </DndContext>
-        }
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
+          <DragOverlay dropAnimation={null}>
+            {dragSource && <div className="sidebar-drag-preview">{dragTitle}</div>}
+          </DragOverlay>
+        </DndContext>
       </>
     </NavigationSidebar>
   );
 }
+
 function SidebarSearch() {
   const { t } = useI18n();
-  const { search, searchOpen, setSearch, setSearchOpen, open, visibleRows } = useSidebarContext();
+  const { searchOpen, setSearchOpen, open, summaries, library, archived } = useSidebarContext();
+  // 搜索词独立留在弹框本地状态，避免输入时触发表层侧栏重渲染或影响拖拽。
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const optionRefs = useRef<Array<HTMLElement | null>>([]);
+
+  useEffect(() => {
+    if (!searchOpen) {
+      setQuery("");
+      setActiveIndex(0);
+    }
+  }, [searchOpen]);
+
+  const results = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const fallbackTitle = t("common.navigation.newConversation");
+    return [...summaries]
+      .filter((row) => !!row.archived === archived)
+      .sort(
+        (a, b) =>
+          b.updatedAt - a.updatedAt ||
+          a.activityRank - b.activityRank ||
+          (b.summary.createdAt ?? 0) - (a.summary.createdAt ?? 0) ||
+          a.summary.id.localeCompare(b.summary.id),
+      )
+      .map((row) => {
+        const displayTitle = row.isUntitledFallback ? fallbackTitle : row.title;
+        const projectTitle =
+          library.projects?.[row.owner.id]?.title || row.owner.root.split("/").pop() || "";
+        return { row, displayTitle, projectTitle };
+      })
+      .filter(({ row, displayTitle, projectTitle }) => {
+        if (!needle) return true;
+        return `${displayTitle} ${projectTitle} ${row.owner.root}`.toLowerCase().includes(needle);
+      });
+  }, [summaries, archived, query, library.projects, t]);
+
+  const clampedIndex = results.length === 0 ? -1 : Math.min(activeIndex, results.length - 1);
+
+  useEffect(() => {
+    if (searchOpen && clampedIndex >= 0) {
+      optionRefs.current[clampedIndex]?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [searchOpen, clampedIndex]);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setQuery("");
+    setActiveIndex(0);
+  }, [setSearchOpen]);
+
+  const selectResult = useCallback(
+    (entry: (typeof results)[number]) => {
+      closeSearch();
+      void open(entry.row.owner.id, entry.row.summary.id);
+    },
+    [closeSearch, open],
+  );
+
+  const activeOptionId = clampedIndex >= 0 ? `sidebar-search-option-${clampedIndex}` : undefined;
+
   return (
     <>
       {searchOpen && (
         <div
           role="presentation"
           className="dialog-backdrop search-backdrop"
-          onClick={() => {
-            setSearchOpen(false);
-            setSearch("");
-          }}
+          onClick={closeSearch}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
-              setSearchOpen(false);
-              setSearch("");
+              e.stopPropagation();
+              closeSearch();
             }
           }}
         >
@@ -729,8 +1018,7 @@ function SidebarSearch() {
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.stopPropagation();
-                setSearchOpen(false);
-                setSearch("");
+                closeSearch();
               }
             }}
           >
@@ -739,40 +1027,85 @@ function SidebarSearch() {
               <Input
                 unstyled
                 autoFocus
+                role="combobox"
+                aria-expanded={results.length > 0}
+                aria-controls="sidebar-search-listbox"
+                aria-activedescendant={activeOptionId}
+                aria-autocomplete="list"
                 aria-label={t("common.navigation.searchTasks")}
                 placeholder={t("common.navigation.searchTasks")}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setActiveIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    if (results.length > 0) {
+                      setActiveIndex((index) => (index + 1) % results.length);
+                    }
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    if (results.length > 0) {
+                      setActiveIndex((index) => (index - 1 + results.length) % results.length);
+                    }
+                  } else if (e.key === "Home") {
+                    e.preventDefault();
+                    if (results.length > 0) setActiveIndex(0);
+                  } else if (e.key === "End") {
+                    e.preventDefault();
+                    if (results.length > 0) setActiveIndex(results.length - 1);
+                  } else if (e.key === "Enter") {
+                    if (clampedIndex >= 0 && results[clampedIndex]) {
+                      e.preventDefault();
+                      selectResult(results[clampedIndex]);
+                    }
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeSearch();
+                  }
+                }}
               />
               <Button
                 variant="ghost-subtle"
                 size="icon"
                 aria-label={t("common.navigation.closeSearch")}
-                onClick={() => {
-                  setSearchOpen(false);
-                  setSearch("");
-                }}
+                onClick={closeSearch}
               >
                 <DismissIcon size={14} />
               </Button>
             </div>
-            <div className="search-results">
-              {visibleRows.length ? (
-                visibleRows.map((row) => (
-                  <Button
-                    unstyled
-                    key={`${row.owner.id}:${row.summary.id}`}
-                    onClick={() => {
-                      setSearchOpen(false);
-                      setSearch("");
-                      void open(row.owner.id, row.summary.id);
-                    }}
-                  >
-                    <i aria-hidden="true" className="size-4 shrink-0" />
-                    <span>{row.title}</span>
-                    <small>{row.owner.root.split("/").pop()}</small>
-                  </Button>
-                ))
+            <div
+              id="sidebar-search-listbox"
+              role="listbox"
+              aria-label={t("common.navigation.searchTasks")}
+              className="search-results"
+            >
+              {results.length ? (
+                results.map((entry, index) => {
+                  const isActive = index === clampedIndex;
+                  return (
+                    <Button
+                      ref={(node) => {
+                        optionRefs.current[index] = node;
+                      }}
+                      id={`sidebar-search-option-${index}`}
+                      role="option"
+                      aria-selected={isActive}
+                      data-search-active={isActive ? "true" : undefined}
+                      unstyled
+                      key={`${entry.row.owner.id}:${entry.row.summary.id}`}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={() => selectResult(entry)}
+                    >
+                      <i aria-hidden="true" className="size-4 shrink-0" />
+                      <span>{entry.displayTitle}</span>
+                      <small>{entry.projectTitle}</small>
+                    </Button>
+                  );
+                })
               ) : (
                 <p>{t("common.navigation.noMatches")}</p>
               )}

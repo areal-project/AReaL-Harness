@@ -1,5 +1,5 @@
 import { useLibraryReadOnly } from "./PlatformReadContext.js";
-import { useRef, useState, type HTMLAttributes } from "react";
+import { useCallback, useMemo, useRef, useState, type HTMLAttributes } from "react";
 import {
   PointerSensor,
   pointerWithin,
@@ -21,12 +21,13 @@ export type SidebarDragSource =
   | { type: "section"; id: string };
 type Edge = "before" | "after";
 type DropRequest = Extract<CommandParams<"library">, { operation: "dropSidebar" }>;
+export type SidebarDropResolver = (
+  source: SidebarDragSource,
+  edge: Edge,
+) => Omit<DropRequest, "expectedSidebarRevision"> | null;
 type DropTarget = {
   id: string;
-  resolve: (
-    source: SidebarDragSource,
-    edge: Edge,
-  ) => Omit<DropRequest, "expectedSidebarRevision"> | null;
+  resolve: SidebarDropResolver;
 };
 export type SidebarSurfaceDragProps = {
   // A resource may have tree and Recents instances in the same DndContext.
@@ -49,52 +50,69 @@ export function useSidebarDrag(
   const sourceAtStart = useRef<SidebarDragSource | null>(null);
   const revisionAtStart = useRef(0);
   const pointerY = useRef(0);
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  const revisionRef = useRef(sidebarRevision);
+  revisionRef.current = sidebarRevision;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const edgeAt = (top: number, height: number): Edge =>
-    pointerY.current < top + height / 2 ? "before" : "after";
-  const collisionDetection: CollisionDetection = (args) => {
-    if (args.pointerCoordinates) pointerY.current = args.pointerCoordinates.y;
-    const source = sourceAtStart.current;
-    return pointerWithin(args).filter((hit) => {
-      const drop: DropTarget | undefined = args.droppableContainers.find(
-        (item) => item.id === hit.id,
-      )?.data.current?.drop;
-      const rect = args.droppableRects.get(hit.id);
-      return source && drop && rect && drop.resolve(source, edgeAt(rect.top, rect.height));
-    });
-  };
-  const request = (event: DragEndEvent | DragMoveEvent) => {
-    const source = sourceAtStart.current;
-    const drop: DropTarget | undefined = event.over?.data.current?.drop;
-    return source && drop && event.over
-      ? drop.resolve(source, edgeAt(event.over.rect.top, event.over.rect.height))
-      : null;
-  };
-  const updateOver = (event: DragMoveEvent) => {
-    const value = request(event);
-    const next =
-      value && event.over
-        ? {
-            key: String(event.over.id),
-            position:
-              value.anchor || value.source.type === "section" ? (value.edge ?? "inside") : "inside",
-          }
+  const edgeAt = useCallback(
+    (top: number, height: number): Edge =>
+      pointerY.current < top + height / 2 ? "before" : "after",
+    [],
+  );
+  const collisionDetection = useCallback<CollisionDetection>(
+    (args) => {
+      if (args.pointerCoordinates) pointerY.current = args.pointerCoordinates.y;
+      const source = sourceAtStart.current;
+      return pointerWithin(args).filter((hit) => {
+        const drop: DropTarget | undefined = args.droppableContainers.find(
+          (item) => item.id === hit.id,
+        )?.data.current?.drop;
+        const rect = args.droppableRects.get(hit.id);
+        return source && drop && rect && drop.resolve(source, edgeAt(rect.top, rect.height));
+      });
+    },
+    [edgeAt],
+  );
+  const request = useCallback(
+    (event: DragEndEvent | DragMoveEvent) => {
+      const source = sourceAtStart.current;
+      const drop: DropTarget | undefined = event.over?.data.current?.drop;
+      return source && drop && event.over
+        ? drop.resolve(source, edgeAt(event.over.rect.top, event.over.rect.height))
         : null;
-    setOver((old) => (old?.key === next?.key && old?.position === next?.position ? old : next));
-  };
-  const clear = () => {
+    },
+    [edgeAt],
+  );
+  const updateOver = useCallback(
+    (event: DragMoveEvent) => {
+      const value = request(event);
+      const next =
+        value && event.over
+          ? {
+              key: String(event.over.id),
+              position:
+                value.anchor || value.source.type === "section"
+                  ? (value.edge ?? "inside")
+                  : "inside",
+            }
+          : null;
+      setOver((old) => (old?.key === next?.key && old?.position === next?.position ? old : next));
+    },
+    [request],
+  );
+  const clear = useCallback(() => {
     sourceAtStart.current = null;
     setActive(null);
     setOver(null);
-  };
-  return {
-    active,
-    context: {
+  }, []);
+  const context = useMemo(
+    () => ({
       sensors,
       collisionDetection,
       onDragStart: (event: DragStartEvent) => {
         sourceAtStart.current = event.active.data.current?.source ?? null;
-        revisionAtStart.current = sidebarRevision;
+        revisionAtStart.current = revisionRef.current;
         setActive(sourceAtStart.current);
       },
       onDragMove: updateOver,
@@ -105,11 +123,19 @@ export function useSidebarDrag(
         clear();
         if (!value) return;
         setBusy(true);
-        void commit({ ...value, expectedSidebarRevision: revisionAtStart.current })
+        void commitRef
+          .current({ ...value, expectedSidebarRevision: revisionAtStart.current })
           .catch(() => {})
           .finally(() => setBusy(false));
       },
-    },
+    }),
+    [sensors, collisionDetection, updateOver, clear, request],
+  );
+  return {
+    active,
+    over,
+    busy,
+    context,
     source: (dragSource: SidebarDragSource, disabled = false) => ({
       dragSource,
       dragDisabled: busy || disabled,

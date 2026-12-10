@@ -627,7 +627,7 @@ export function createHostReadServices(
       return client.hasCachedSession({ projectId: canonical, threadId: target.threadId });
     },
     subscribe: client.subscribe,
-    refreshProjects: () => client.refreshShell(),
+    refreshProjects: () => client.refreshShell().then(() => undefined),
     watch: (target) => watch(target, ids, threadTargets),
     async selectSession(target) {
       frame.flush();

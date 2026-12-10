@@ -143,31 +143,6 @@ export function useWorkbenchNavigation(
       window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
     });
   };
-  const subscribeShortcuts = () => {
-    const listener = (e: KeyboardEvent) => {
-      if (!initialReleased) return;
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        ["[", "]"].includes(e.key) &&
-        !e.isComposing &&
-        !document.querySelector('[data-slot="dialog-content"]')
-      ) {
-        e.preventDefault();
-        traverseWorkspaceHistory(e.key === "[" ? -1 : 1);
-      }
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        e.key.toLowerCase() === "n" &&
-        !e.isComposing &&
-        !document.querySelector('[data-slot="dialog-content"]')
-      ) {
-        e.preventDefault();
-        void newTask();
-      }
-    };
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  };
   const subscribeNotifications = () => {
     if (!initialReleased) return;
     return services.onNotificationOpen?.((target) =>
@@ -193,7 +168,6 @@ export function useWorkbenchNavigation(
     leaveProject,
     traverseWorkspaceHistory,
     startResourceDraft,
-    subscribeShortcuts,
     subscribeNotifications,
   };
 }
