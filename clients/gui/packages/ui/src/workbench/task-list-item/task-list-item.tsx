@@ -89,6 +89,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   stageTone = "neutral",
   metaText,
   metaTitle,
+  dragActivator,
   organizationActions,
   readOnly = false,
   labels,
@@ -129,6 +130,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   stageTone?: "neutral" | "attention" | "error";
   metaText?: string;
   metaTitle?: string;
+  dragActivator?: ReactNode;
   organizationActions?: ReactNode;
   readOnly?: boolean;
   labels?: TaskListItemLabels;
@@ -310,6 +312,7 @@ export const MemoTaskItem = memo(function TaskListItem({
           {metaText}
         </span>
       )}
+      {!readOnly && dragActivator}
       {!readOnly && (
         <HoverActions
           onClick={(e) => e.stopPropagation()}

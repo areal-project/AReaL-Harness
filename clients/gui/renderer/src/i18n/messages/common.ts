@@ -443,6 +443,43 @@ export const commonMessages = {
   "common.navigation.railStatus.failed": { "zh-CN": "有会话执行出错", en: "Something went wrong" },
   "common.navigation.railStatus.working": { "zh-CN": "有任务正在运行", en: "Tasks running" },
   "common.navigation.railStatus.unread": { "zh-CN": "有未读会话", en: "Unread conversations" },
+  "common.navigation.newSection": { "zh-CN": "新建分组", en: "New section" },
+  "common.navigation.newSectionPlaceholder": { "zh-CN": "分组名称", en: "Section name" },
+  "common.navigation.createSectionAction": { "zh-CN": "创建分组", en: "Create section" },
+  "common.navigation.renameSection": { "zh-CN": "重命名分组", en: "Rename section" },
+  "common.navigation.moveSectionUp": { "zh-CN": "上移分组", en: "Move section up" },
+  "common.navigation.moveSectionDown": { "zh-CN": "下移分组", en: "Move section down" },
+  "common.navigation.deleteSection": { "zh-CN": "删除分组", en: "Delete section" },
+  "common.navigation.deleteSectionQuestion": {
+    "zh-CN": "删除分组“{section}”？",
+    en: 'Delete section "{section}"?',
+  },
+  "common.navigation.deleteSectionDetail": {
+    "zh-CN": "分组内的项目将返回“项目”列表，不会删除文件或会话。",
+    en: "Projects in this section return to Projects. Files and conversations stay intact.",
+  },
+  "common.navigation.keepSection": { "zh-CN": "保留", en: "Keep" },
+  "common.navigation.moveToSection": { "zh-CN": "移至分组", en: "Move to section" },
+  "common.navigation.unsectionedProjects": {
+    "zh-CN": "项目（不分组）",
+    en: "Projects (no section)",
+  },
+  "common.navigation.sectionActions": {
+    "zh-CN": "分组操作 {section}",
+    en: "Actions for section {section}",
+  },
+  "common.navigation.customSectionToggle": {
+    "zh-CN": "切换分组 {section}",
+    en: "Toggle section {section}",
+  },
+  "common.navigation.sectionEmptyHint": {
+    "zh-CN": "可将项目移入此分组",
+    en: "Move projects into this section",
+  },
+  "common.navigation.dragToReorder": {
+    "zh-CN": "拖动以调整顺序：{title}",
+    en: "Drag to reorder {title}",
+  },
   "chat.files.partial": {
     "zh-CN": "部分文件行数不可用",
     en: "Line counts unavailable for some files",

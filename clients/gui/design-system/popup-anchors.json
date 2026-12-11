@@ -13,7 +13,18 @@
     "page": "ui-library",
     "source": "renderer/src/views/ConversationNavigation.tsx",
     "triggerName": "DropdownMenuTrigger",
+    "triggerIndex": 0,
     "row": "#popup-anchor-examples .project-row",
+    "trigger": "button[aria-haspopup=\"menu\"]",
+    "leave": "[data-testid=\"popup-anchor-leave\"]"
+  },
+  {
+    "id": "section-row-more",
+    "page": "ui-library",
+    "source": "renderer/src/views/ConversationNavigation.tsx",
+    "triggerName": "DropdownMenuTrigger",
+    "triggerIndex": 1,
+    "row": "#popup-anchor-examples .sidebar-custom-section-heading",
     "trigger": "button[aria-haspopup=\"menu\"]",
     "leave": "[data-testid=\"popup-anchor-leave\"]"
   }

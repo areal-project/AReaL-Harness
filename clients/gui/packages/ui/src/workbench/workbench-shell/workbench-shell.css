@@ -790,3 +790,49 @@
 .application-rail-status-dot[data-status="unread"] {
   background: var(--color-brand);
 }
+
+.sidebar-drag-handle {
+  position: absolute;
+  left: calc(var(--spacing-inline) / 4);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-elevated);
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.sidebar-drag-handle:has(:focus-visible),
+.sidebar-drag-handle:has([aria-pressed="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sidebar-custom-section-heading {
+  position: relative;
+}
+
+.sidebar-custom-section-heading:has(.areal-hover-actions):is(
+    :hover,
+    :has(:focus-visible),
+    :has([data-popup-open])
+  )
+  .project-row-rollup {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: none) {
+  .sidebar-custom-section-heading:has(.areal-hover-actions) .project-row-rollup {
+    display: none;
+  }
+}
+
+.sidebar-section-empty {
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  font-size: var(--text-ui-xs);
+  line-height: var(--line-height-ui-sm);
+  color: var(--color-foreground-subtlest);
+}

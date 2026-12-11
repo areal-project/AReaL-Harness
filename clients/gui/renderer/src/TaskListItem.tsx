@@ -9,6 +9,7 @@ import type {
   ConversationStageToolCategory,
 } from "./state/conversationStage.js";
 import {
+  SidebarDragHandle,
   SidebarDragSurface,
   type SidebarDragSource,
   type SidebarDropResolver,
@@ -208,6 +209,14 @@ export const MemoTaskItem = memo(function TaskListItem({
     [effectiveDragId, dragSource, effectiveDragDisabled, dropTarget, dropPosition],
   );
 
+  const dragActivator = useMemo(
+    () =>
+      dragSource && !effectiveDragDisabled ? (
+        <SidebarDragHandle label={t("common.navigation.dragToReorder", { title: resolvedTitle })} />
+      ) : undefined,
+    [dragSource, effectiveDragDisabled, t, resolvedTitle],
+  );
+
   return (
     <View
       {...props}
@@ -224,6 +233,7 @@ export const MemoTaskItem = memo(function TaskListItem({
       cloudLabel={cloud ? t("resources.cloud") : undefined}
       stageText={stageText}
       stageTone={stageTone}
+      dragActivator={dragActivator}
       renderSurface={renderSurface}
     />
   );
