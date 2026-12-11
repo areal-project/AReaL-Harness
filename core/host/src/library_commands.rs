@@ -166,6 +166,10 @@ pub(super) fn apply(state: &mut Value, request: &Value, view: &ContextView) -> R
         project.unwrap_or("undefined"),
         thread.unwrap_or("undefined")
     );
+    if operation == "moveProject" {
+        // 独立任务工作区（projectless）不属于可分组项目，禁止移入分组。
+        ensure!(!view.projectless(project.unwrap()), "INVALID_PARAMS");
+    }
     if let Some(project) = project {
         meta(state, "projects", project);
     }
@@ -472,6 +476,8 @@ fn drop_sidebar(state: &mut Value, request: &Value, view: &ContextView) -> Resul
     } else {
         id.into()
     };
+    // 独立任务工作区（projectless）不可作为项目源拖入分组或置顶。
+    ensure!(thread || !view.projectless(&key), "INVALID_PARAMS");
     let available = if thread {
         view.threads()
     } else {

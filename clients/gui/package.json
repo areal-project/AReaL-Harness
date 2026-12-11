@@ -86,6 +86,7 @@
     "test:history-navigation-ui": "node scripts/history-navigation-ui-smoke.mjs",
     "test:navigation-cache": "node scripts/navigation-cache-ui-smoke.mjs",
     "test:sidebar-p0": "node scripts/sidebar-p0-ui-smoke.mjs",
+    "test:sidebar-p2": "node scripts/sidebar-p2-ui-smoke.mjs",
     "test:message-derivation": "node scripts/message-derivation-ui-smoke.mjs",
     "test:reading-checkpoint": "node scripts/reading-checkpoint-ui-smoke.mjs",
     "test:history-recovery": "node --test scripts/core-read-recovery.test.mjs scripts/bounded-history-client.test.mjs && node scripts/large-history-smoke.mjs && node scripts/bounded-history-ui-smoke.mjs && node scripts/thread-restoration-ui-smoke.mjs",

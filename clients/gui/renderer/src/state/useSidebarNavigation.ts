@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
 import { toast } from "../components/ui/toast.js";
 import { errorText } from "../errors/errorCopy.js";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { safeReadPreferenceJson, safeWritePreference } from "../resilience/safeStorage.js";
 import type {
   Action,
   CommandParams,
@@ -21,7 +23,12 @@ import type { useGuardedNavigation } from "../settings/UnsavedChanges.js";
 import { useSidebarDrag, type SidebarDragSource } from "../sidebarDrag.js";
 import type { conversationCatalog } from "./conversationCatalog.js";
 import type { createNavigationWorkspace } from "./navigationWorkspace.js";
-import type { useWorkbenchAppearance } from "./useWorkbenchAppearance.js";
+import {
+  DEFAULT_PROJECT_VISIBLE_COUNT,
+  SIDEBAR_VISIBLE_COUNTS_KEY,
+  sanitizeProjectVisibleCounts,
+  type useWorkbenchAppearance,
+} from "./useWorkbenchAppearance.js";
 
 export type CatalogRow = ReturnType<typeof conversationCatalog>[number];
 
@@ -45,7 +52,13 @@ export type SidebarNavigationProps = {
     | "collapsedProjects"
     | "setCollapsedProjects"
     | "toggleSidebarGroup"
-  >;
+  > &
+    Partial<
+      Pick<
+        ReturnType<typeof useWorkbenchAppearance>,
+        "projectVisibleCounts" | "setProjectVisibleCounts"
+      >
+    >;
   workspaceNavigation: ReactNode;
   applicationRail: ReactNode;
   navigation: ReturnType<typeof createNavigationWorkspace>;
@@ -85,10 +98,49 @@ export type SidebarActions = {
     Extract<CommandParams<"library">, { operation: "dropSidebar" }>,
     "expectedSidebarRevision"
   > | null;
+  toggleProjectCollapsed: (ownerId: string) => void;
+  showMoreProjectRows: (ownerId: string) => void;
+  newProjectChat: (ownerId: string) => void;
+  renameProject: (ownerId: string, currentTitle: string) => void;
+  openProjectDefault: (ownerId: string) => void;
+  revealProject: (ownerId: string) => void;
+  togglePinProject: (ownerId: string, pinned: boolean) => void;
+  moveProjectToSection: (ownerId: string, sectionId: string | null) => void;
+  moveProjectOrder: (ownerId: string, before: string | null) => void;
+  hideProject: (ownerId: string) => void;
+  resolveProjectDrop: (
+    ownerId: string,
+    source: SidebarDragSource,
+    edge: "before" | "after",
+  ) => Omit<
+    Extract<CommandParams<"library">, { operation: "dropSidebar" }>,
+    "expectedSidebarRevision"
+  > | null;
+  toggleSectionCollapsed: (sectionId: string) => void;
+  renameSection: (sectionId: string, currentTitle: string) => void;
+  orderSection: (sectionId: string, before: string | null) => void;
+  deleteSection: (section: SidebarSection) => void;
+  resolveSectionDrop: (
+    sectionId: string,
+    source: SidebarDragSource,
+    edge: "before" | "after",
+  ) => Omit<
+    Extract<CommandParams<"library">, { operation: "dropSidebar" }>,
+    "expectedSidebarRevision"
+  > | null;
+  resolveZoneDrop: (
+    zone: "pinned" | "projects" | "chats",
+    source: SidebarDragSource,
+    edge: "before" | "after",
+  ) => Omit<
+    Extract<CommandParams<"library">, { operation: "dropSidebar" }>,
+    "expectedSidebarRevision"
+  > | null;
 };
 
 const EMPTY_LIBRARY: NonNullable<Snapshot["library"]> = {};
 const EMPTY_ROWS: readonly CatalogRow[] = [];
+const EMPTY_PROJECTS: readonly Data[] = [];
 
 const compareActivity = (a: CatalogRow, b: CatalogRow) =>
   b.updatedAt - a.updatedAt ||
@@ -98,6 +150,53 @@ const compareActivity = (a: CatalogRow, b: CatalogRow) =>
 
 const rowPriorityRank = (row: CatalogRow) =>
   row.attention ? 4 : row.failed ? 3 : row.unread ? 2 : row.running ? 1 : 0;
+
+function sameSidebarRow(a: CatalogRow, b: CatalogRow): boolean {
+  if (a === b) return true;
+  if (
+    a.owner.id !== b.owner.id ||
+    a.summary.id !== b.summary.id ||
+    a.title !== b.title ||
+    a.isUntitledFallback !== b.isUntitledFallback ||
+    a.pinned !== b.pinned ||
+    a.archived !== b.archived ||
+    a.running !== b.running ||
+    a.attention !== b.attention ||
+    a.failed !== b.failed ||
+    a.unread !== b.unread ||
+    a.statePending !== b.statePending ||
+    a.stageKind !== b.stageKind ||
+    a.stageStepDone !== b.stageStepDone ||
+    a.stageStepTotal !== b.stageStepTotal ||
+    a.stageToolCategory !== b.stageToolCategory ||
+    a.stageErrorCode !== b.stageErrorCode ||
+    a.updatedAt !== b.updatedAt ||
+    a.activityRank !== b.activityRank ||
+    Boolean(a.owner.projectless) !== Boolean(b.owner.projectless) ||
+    Boolean(a.summary.cloud) !== Boolean(b.summary.cloud)
+  ) {
+    return false;
+  }
+  const wa = a.summary.worktree as
+    | { branch?: string; directory?: string; state?: string }
+    | undefined;
+  const wb = b.summary.worktree as
+    | { branch?: string; directory?: string; state?: string }
+    | undefined;
+  if (
+    wa !== wb &&
+    (wa?.branch !== wb?.branch || wa?.directory !== wb?.directory || wa?.state !== wb?.state)
+  ) {
+    return false;
+  }
+  const pa = a.owner.pending;
+  const pb = b.owner.pending;
+  const paLen = pa?.length ?? 0;
+  const pbLen = pb?.length ?? 0;
+  if (paLen !== pbLen) return false;
+  if (paLen > 0 && pa !== pb) return false;
+  return true;
+}
 
 export function sidebarKey(row: Pick<CatalogRow, "owner" | "summary">) {
   return `${row.owner.id}:${row.summary.id}`;
@@ -138,6 +237,29 @@ export function isSectionedThread(
   return typeof sectionId === "string" && sectionId.length > 0;
 }
 
+/**
+ * 与 Host `library_commands.rs:407-423` 完全一致的项目权威分组标识：
+ * 置顶优先于任意非空（含悬空）`sectionId`；非置顶且存储了非空 `sectionId` 时原样输出 `section:<id>`，
+ * 以便用户能将悬空分组中的项目拖出到有效分组。
+ */
+export function authoritativeProjectGroup(
+  projectId: string,
+  library: NonNullable<Snapshot["library"]>,
+): string {
+  const metadata = library.projects?.[projectId];
+  if (metadata?.pinned) return "pinned";
+  const sectionId = metadata?.sectionId;
+  if (typeof sectionId === "string" && sectionId.length > 0) {
+    return `section:${sectionId}`;
+  }
+  return "projects";
+}
+
+export type SidebarSection = {
+  id: string;
+  title: string;
+};
+
 export function useSidebarNavigation(
   props: SidebarNavigationProps,
   confirmArchive: () => Promise<boolean>,
@@ -160,9 +282,38 @@ export function useSidebarNavigation(
   );
   const toggleArchive = props.navigation.toggleArchive;
   const library = snapshot.library ?? EMPTY_LIBRARY;
-  const [projectVisibleCounts, setProjectVisibleCounts] = useState<Record<string, number>>(
-    () => props.initialProjectVisibleCounts ?? {},
+  const [fallbackVisibleCounts, setFallbackVisibleCounts] = useState<Record<string, number>>(
+    () =>
+      props.initialProjectVisibleCounts ??
+      sanitizeProjectVisibleCounts(safeReadPreferenceJson<unknown>(SIDEBAR_VISIBLE_COUNTS_KEY, {})),
   );
+  const usesExternalVisibleCounts = Boolean(
+    props.appearance.projectVisibleCounts && props.appearance.setProjectVisibleCounts,
+  );
+  const projectVisibleCounts = usesExternalVisibleCounts
+    ? props.appearance.projectVisibleCounts!
+    : fallbackVisibleCounts;
+  const setProjectVisibleCounts = usesExternalVisibleCounts
+    ? props.appearance.setProjectVisibleCounts!
+    : setFallbackVisibleCounts;
+  useEffect(() => {
+    if (usesExternalVisibleCounts || props.initialProjectVisibleCounts) return;
+    safeWritePreference(SIDEBAR_VISIBLE_COUNTS_KEY, JSON.stringify(fallbackVisibleCounts));
+  }, [usesExternalVisibleCounts, props.initialProjectVisibleCounts, fallbackVisibleCounts]);
+  // 懒清理已删除项目的分页条数记录（启动期项目尚未加载时跳过）。
+  useEffect(() => {
+    if (snapshot.projects.length === 0) return;
+    const validIds = new Set(snapshot.projects.map((p) => p.id as string));
+    setProjectVisibleCounts((current) => {
+      const keys = Object.keys(current);
+      if (keys.every((key) => validIds.has(key))) return current;
+      const next: Record<string, number> = {};
+      for (const key of keys) {
+        if (validIds.has(key)) next[key] = current[key];
+      }
+      return next;
+    });
+  }, [snapshot.projects, setProjectVisibleCounts]);
   type Rename = {
     [O in "renameProject" | "renameThread" | "renameSection"]: Omit<
       Extract<CommandParams<"library">, { operation: O }>,
@@ -179,6 +330,15 @@ export function useSidebarNavigation(
     },
     [props.closePanels],
   );
+  const [createSectionOpen, setCreateSectionOpen] = useState(false);
+  const [createSectionTitle, setCreateSectionTitle] = useState("");
+  const openCreateSection = useCallback(() => {
+    props.closePanels();
+    setCreateSectionTitle("");
+    setCreateSectionOpen(true);
+  }, [props.closePanels]);
+  const [deletingSection, setDeletingSection] = useState<SidebarSection | null>(null);
+  const [deletingSectionPending, setDeletingSectionPending] = useState(false);
   const sortMode = useCallback(
     (area: "Chats" | "Projects" | "Pinned") =>
       library.settings?.[`sidebarSort${area}`] ?? library.settings?.sidebarSort ?? "updated_at",
@@ -234,9 +394,36 @@ export function useSidebarNavigation(
     },
     [organize, t],
   );
-  const sidebarDrag = useSidebarDrag(
-    (request) => action("library", request),
-    library.sidebarRevision ?? 0,
+  const sidebarDrag = useSidebarDrag((request) => organize(request), library.sidebarRevision ?? 0);
+  const confirmDeleteSection = useCallback(async () => {
+    if (!deletingSection || deletingSectionPending) return;
+    setDeletingSectionPending(true);
+    try {
+      const ok = await organize({ operation: "removeSection", sectionId: deletingSection.id });
+      if (ok) {
+        setDeletingSection(null);
+      }
+    } finally {
+      setDeletingSectionPending(false);
+    }
+  }, [deletingSection, deletingSectionPending, organize]);
+  const sections = useMemo<readonly SidebarSection[]>(
+    () =>
+      Array.isArray(library.sections)
+        ? library.sections.filter((section): section is SidebarSection =>
+            Boolean(
+              section &&
+              typeof section.id === "string" &&
+              section.id.length > 0 &&
+              typeof section.title === "string",
+            ),
+          )
+        : [],
+    [library.sections],
+  );
+  const existingSectionIds = useMemo(
+    () => new Set(sections.map((section) => section.id)),
+    [sections],
   );
   const taskPlacement = useCallback(
     (row: Pick<CatalogRow, "owner" | "pinned">): SidebarItem =>
@@ -248,9 +435,32 @@ export function useSidebarNavigation(
     [],
   );
   const projectPlacement = useCallback(
-    (id: string): SidebarItem =>
-      library.projects?.[id]?.pinned ? { type: "pinned" } : { type: "projects" },
-    [library.projects],
+    (id: string): SidebarItem => {
+      const meta = library.projects?.[id];
+      if (meta?.pinned) return { type: "pinned" };
+      const sectionId = meta?.sectionId;
+      if (
+        typeof sectionId === "string" &&
+        sectionId.length > 0 &&
+        existingSectionIds.has(sectionId)
+      ) {
+        return { type: "section", id: sectionId };
+      }
+      return { type: "projects" };
+    },
+    [library.projects, existingSectionIds],
+  );
+  const projectDropTarget = useCallback(
+    (id: string): SidebarItem | null => {
+      const meta = library.projects?.[id];
+      if (meta?.pinned) return { type: "pinned" };
+      const sectionId = meta?.sectionId;
+      if (typeof sectionId === "string" && sectionId.length > 0) {
+        return existingSectionIds.has(sectionId) ? { type: "section", id: sectionId } : null;
+      }
+      return { type: "projects" };
+    },
+    [library.projects, existingSectionIds],
   );
   const placementKey = useCallback(
     (target: SidebarItem) => (target.id ? `${target.type}:${target.id}` : target.type),
@@ -258,16 +468,26 @@ export function useSidebarNavigation(
   );
   const visibleRows = useMemo(
     () =>
-      [...summaries]
-        .sort(compareActivity)
-        .filter(
-          (r) =>
-            !!r.archived === archived &&
-            (!search || `${r.title} ${r.owner.root}`.toLowerCase().includes(search.toLowerCase())),
-        ),
+      summaries.filter(
+        (r) =>
+          !!r.archived === archived &&
+          (!search || `${r.title} ${r.owner.root}`.toLowerCase().includes(search.toLowerCase())),
+      ),
     [summaries, archived, search],
   );
-  // 预计算每个侧栏分组的有序行列表，彻底消除单行渲染内 O(R × N log N) 重复过滤排序。
+  // 预计算每个侧栏分组的有序行列表，并按组复用未变数组引用，让未流式更新的项目分组整组命中 React.memo。
+  const sortedGroupCacheRef = useRef<{
+    map: Map<string, readonly CatalogRow[]>;
+    entries: Map<
+      string,
+      {
+        mode: string;
+        orderRef: readonly string[] | undefined;
+        raw: readonly CatalogRow[];
+        sorted: readonly CatalogRow[];
+      }
+    >;
+  }>({ map: new Map(), entries: new Map() });
   const sortedGroups = useMemo(() => {
     const buckets = new Map<string, CatalogRow[]>();
     for (const row of visibleRows) {
@@ -279,7 +499,20 @@ export function useSidebarNavigation(
       }
       list.push(row);
     }
+    const prevCache = sortedGroupCacheRef.current.entries;
+    const prevMap = sortedGroupCacheRef.current.map;
+    const nextCache = new Map<
+      string,
+      {
+        mode: string;
+        orderRef: readonly string[] | undefined;
+        raw: readonly CatalogRow[];
+        sorted: readonly CatalogRow[];
+      }
+    >();
+    const orderRef = library.sidebarThreadOrder;
     const result = new Map<string, readonly CatalogRow[]>();
+    let anyGroupChanged = prevMap.size !== buckets.size;
     for (const [group, list] of buckets) {
       const mode =
         group === "pinned"
@@ -287,14 +520,44 @@ export function useSidebarNavigation(
           : group === "chats"
             ? sortMode("Chats")
             : sortMode("Projects");
-      result.set(group, sortRows(list, mode));
+      const cached = prevCache.get(group);
+      if (
+        cached &&
+        cached.mode === mode &&
+        cached.orderRef === orderRef &&
+        cached.raw.length === list.length &&
+        cached.raw.every((row, index) => row === list[index])
+      ) {
+        nextCache.set(group, cached);
+        result.set(group, cached.sorted);
+      } else {
+        const sorted = sortRows(list, mode);
+        if (
+          cached &&
+          cached.sorted.length === sorted.length &&
+          cached.sorted.every((row, index) => sameSidebarRow(row, sorted[index]))
+        ) {
+          nextCache.set(group, { mode, orderRef, raw: list, sorted: cached.sorted });
+          result.set(group, cached.sorted);
+        } else {
+          anyGroupChanged = true;
+          nextCache.set(group, { mode, orderRef, raw: list, sorted });
+          result.set(group, sorted);
+        }
+      }
     }
+    if (!anyGroupChanged) {
+      sortedGroupCacheRef.current = { map: prevMap, entries: nextCache };
+      return prevMap;
+    }
+    sortedGroupCacheRef.current = { map: result, entries: nextCache };
     return result;
-  }, [visibleRows, sortMode, sortRows]);
+  }, [visibleRows, sortMode, sortRows, library.sidebarThreadOrder]);
+  const pinnedProjectsCacheRef = useRef<readonly Data[]>(EMPTY_PROJECTS);
   const pinnedProjects = useMemo(() => {
     const mode =
       library.settings?.sidebarSortPinned ?? library.settings?.sidebarSort ?? "updated_at";
-    return projects
+    const list = projects
       .filter((owner) => !owner.projectless && library.projects?.[owner.id]?.pinned)
       .sort((a, b) => {
         if (mode === "manual") return 0;
@@ -310,13 +573,34 @@ export function useSidebarNavigation(
           Math.max(0, ...rows(a).map((row) => row.updatedAt))
         );
       });
+    if (list.length === 0) {
+      pinnedProjectsCacheRef.current = EMPTY_PROJECTS;
+      return EMPTY_PROJECTS;
+    }
+    const prev = pinnedProjectsCacheRef.current;
+    if (prev.length === list.length && prev.every((item, idx) => item === list[idx])) {
+      return prev;
+    }
+    pinnedProjectsCacheRef.current = list;
+    return list;
   }, [projects, library, visibleRows]);
-  const hiddenProjects = useMemo(
-    () =>
-      props.hiddenProjects ??
-      snapshot.projects.filter((p) => !p.projectless && library.projects?.[p.id]?.hidden === true),
-    [props.hiddenProjects, snapshot.projects, library.projects],
-  );
+  const hiddenProjectsCacheRef = useRef<readonly Data[]>(EMPTY_PROJECTS);
+  const hiddenProjects = useMemo(() => {
+    if (props.hiddenProjects) return props.hiddenProjects;
+    const list = snapshot.projects.filter(
+      (p) => !p.projectless && library.projects?.[p.id]?.hidden === true,
+    );
+    if (list.length === 0) {
+      hiddenProjectsCacheRef.current = EMPTY_PROJECTS;
+      return EMPTY_PROJECTS;
+    }
+    const prev = hiddenProjectsCacheRef.current;
+    if (prev.length === list.length && prev.every((item, idx) => item === list[idx])) {
+      return prev;
+    }
+    hiddenProjectsCacheRef.current = list;
+    return list;
+  }, [props.hiddenProjects, snapshot.projects, library.projects]);
   const hasAnyUnknownCatalog = useMemo(
     () =>
       snapshot.projects.some(
@@ -326,6 +610,76 @@ export function useSidebarNavigation(
       ),
     [snapshot.projects],
   );
+  const unsectionedProjectsCacheRef = useRef<readonly Data[]>(EMPTY_PROJECTS);
+  const unsectionedProjects = useMemo(() => {
+    const list = projects.filter((owner) => {
+      if (owner.projectless || library.projects?.[owner.id]?.pinned) return false;
+      const sectionId = library.projects?.[owner.id]?.sectionId;
+      return !(
+        typeof sectionId === "string" &&
+        sectionId.length > 0 &&
+        existingSectionIds.has(sectionId)
+      );
+    });
+    const prev = unsectionedProjectsCacheRef.current;
+    if (
+      prev.length === list.length &&
+      prev.every(
+        (item, idx) =>
+          item.id === list[idx].id &&
+          item.root === list[idx].root &&
+          item.migration === list[idx].migration &&
+          item.state?.connected === list[idx].state?.connected,
+      )
+    ) {
+      return prev;
+    }
+    unsectionedProjectsCacheRef.current = list;
+    return list;
+  }, [projects, library.projects, existingSectionIds]);
+  const sectionProjectsMap = useMemo(() => {
+    const map = new Map<string, Data[]>();
+    for (const section of sections) {
+      map.set(section.id, []);
+    }
+    for (const owner of projects) {
+      if (owner.projectless || library.projects?.[owner.id]?.pinned) continue;
+      const sectionId = library.projects?.[owner.id]?.sectionId;
+      if (typeof sectionId === "string" && sectionId.length > 0 && map.has(sectionId)) {
+        map.get(sectionId)!.push(owner);
+      }
+    }
+    return map;
+  }, [sections, projects, library.projects]);
+  // 按分组复用成员项目数组与 Map 引用：流式输出未改分组归属时，所有自定义分组与树容器整组命中 React.memo。
+  const sectionProjectsCacheRef = useRef<Map<string, readonly Data[]>>(new Map());
+  const stableSectionProjectsMap = useMemo(() => {
+    const prev = sectionProjectsCacheRef.current;
+    const next = new Map<string, readonly Data[]>();
+    let changed = prev.size !== sectionProjectsMap.size;
+    for (const [id, list] of sectionProjectsMap) {
+      const cached = prev.get(id);
+      if (
+        cached &&
+        cached.length === list.length &&
+        cached.every(
+          (owner, index) =>
+            owner.id === list[index].id &&
+            owner.root === list[index].root &&
+            owner.migration === list[index].migration &&
+            owner.state?.connected === list[index].state?.connected,
+        )
+      ) {
+        next.set(id, cached);
+      } else {
+        changed = true;
+        next.set(id, list);
+      }
+    }
+    if (!changed) return prev;
+    sectionProjectsCacheRef.current = next;
+    return next;
+  }, [sectionProjectsMap]);
   const dropRequest = useCallback(
     (
       source: SidebarDragSource,
@@ -336,15 +690,54 @@ export function useSidebarNavigation(
       Extract<CommandParams<"library">, { operation: "dropSidebar" }>,
       "expectedSidebarRevision"
     > | null => {
-      if (source.type === "section") return null;
-      if (source.type === "thread" && target.type === "projects")
+      if (source.type === "section") {
+        if (
+          target.type !== "section" ||
+          !target.id ||
+          target.id === source.id ||
+          !existingSectionIds.has(source.id) ||
+          !existingSectionIds.has(target.id)
+        ) {
+          return null;
+        }
+        // 分组重排严禁携带 order 和 anchor，严格对齐 Host library_commands.rs:446-463。
+        return { operation: "dropSidebar", source, target, edge };
+      }
+      if (source.type === "project") {
+        if (target.type === "project" || target.type === "chats") return null;
+        if (snapshot.projects.find((p) => p.id === source.id)?.projectless) return null;
+        if (target.type === "section" && (!target.id || !existingSectionIds.has(target.id))) {
+          return null;
+        }
+        if (anchor === source.id) return null;
+        const targetAuthoritativeGroup =
+          target.type === "pinned"
+            ? "pinned"
+            : target.type === "section" && target.id
+              ? `section:${target.id}`
+              : "projects";
+        const pool = target.type === "pinned" ? pinnedProjects : projects;
+        const order = pool
+          .filter(
+            (owner) =>
+              !owner.projectless &&
+              authoritativeProjectGroup(owner.id, library) === targetAuthoritativeGroup,
+          )
+          .map((owner) => owner.id);
+        if (anchor !== null && !order.includes(anchor)) return null;
+        return anchor === null
+          ? { operation: "dropSidebar", source, target, anchor: null, order }
+          : { operation: "dropSidebar", source, target, anchor, edge, order };
+      }
+      // 会话不拖入项目分组，保持归属于项目、置顶或独立任务。
+      if (target.type === "section") return null;
+      if (target.type === "projects") {
         target = snapshot.projects.find((p) => p.id === source.projectId)?.projectless
           ? { type: "chats" }
           : { type: "project", id: source.projectId };
-      if (source.type === "thread" && target.type === "project" && target.id !== source.projectId)
-        return null;
-      if (source.type === "project" && target.type === "project") return null;
-      const key = source.type === "thread" ? `${source.projectId}:${source.id}` : source.id;
+      }
+      if (target.type === "project" && target.id !== source.projectId) return null;
+      const key = `${source.projectId}:${source.id}`;
       if (anchor === key) return null;
       const targetGroup =
         target.type === "pinned"
@@ -362,57 +755,60 @@ export function useSidebarNavigation(
             : target.type === "project" && target.id
               ? `project:${target.id}`
               : "";
-      const order =
-        source.type === "thread"
-          ? (sortedGroups.get(targetGroup) ?? EMPTY_ROWS)
-              .filter(
-                (row) =>
-                  authoritativeThreadGroup(
-                    row.owner.id,
-                    row.summary.id,
-                    row.pinned,
-                    Boolean(row.owner.projectless),
-                    library,
-                  ) === targetAuthoritativeGroup,
-              )
-              .map(sidebarKey)
-          : (target.type === "pinned" ? pinnedProjects : projects)
-              .filter((owner) => placementKey(projectPlacement(owner.id)) === placementKey(target))
-              .map((owner) => owner.id);
-      if (source.type === "thread" && anchor !== null && !order.includes(anchor)) {
+      const order = (sortedGroups.get(targetGroup) ?? EMPTY_ROWS)
+        .filter(
+          (row) =>
+            authoritativeThreadGroup(
+              row.owner.id,
+              row.summary.id,
+              row.pinned,
+              Boolean(row.owner.projectless),
+              library,
+            ) === targetAuthoritativeGroup,
+        )
+        .map(sidebarKey);
+      if (anchor !== null && !order.includes(anchor)) {
         return null;
       }
       return { operation: "dropSidebar", source, target, anchor, edge, order };
     },
-    [
-      snapshot.projects,
-      sortedGroups,
-      library,
-      pinnedProjects,
-      projects,
-      placementKey,
-      projectPlacement,
-    ],
+    [snapshot.projects, sortedGroups, library, pinnedProjects, projects, existingSectionIds],
   );
 
-  // 通过 ref 保持叶子行动作上下文引用永恒稳定，避免任意流式帧导致未变兄弟行重渲染。
+  // 通过 ref 保持叶子行与项目分组动作上下文引用永恒稳定，避免任意流式帧导致未变项目或兄弟行重渲染。
   const latestRef = useRef({
     open: props.open,
+    newTask: props.newTask,
+    services: props.services,
+    setError: props.setError,
+    setCollapsedProjects: props.appearance.setCollapsedProjects,
+    toggleSidebarGroup: props.appearance.toggleSidebarGroup,
+    setDeletingSection,
+    t,
     startRename,
     action,
     organize,
     confirmArchive,
     dropRequest,
+    projectDropTarget,
     library,
     setProjectVisibleCounts,
   });
   latestRef.current = {
     open: props.open,
+    newTask: props.newTask,
+    services: props.services,
+    setError: props.setError,
+    setCollapsedProjects: props.appearance.setCollapsedProjects,
+    toggleSidebarGroup: props.appearance.toggleSidebarGroup,
+    setDeletingSection,
+    t,
     startRename,
     action,
     organize,
     confirmArchive,
     dropRequest,
+    projectDropTarget,
     library,
     setProjectVisibleCounts,
   };
@@ -467,7 +863,7 @@ export function useSidebarNavigation(
       moveThread: (ownerId, threadId, before, expandVisibleCount) => {
         if (typeof expandVisibleCount === "number") {
           latestRef.current.setProjectVisibleCounts((current) => {
-            const existing = current[ownerId] ?? 5;
+            const existing = current[ownerId] ?? DEFAULT_PROJECT_VISIBLE_COUNT;
             if (existing >= expandVisibleCount) return current;
             return { ...current, [ownerId]: expandVisibleCount };
           });
@@ -492,6 +888,103 @@ export function useSidebarNavigation(
             : { type: "project", id: ownerId };
         return latestRef.current.dropRequest(source, target, edge, `${ownerId}:${threadId}`);
       },
+      toggleProjectCollapsed: (ownerId) => {
+        latestRef.current.setCollapsedProjects((current) => ({
+          ...current,
+          [ownerId]: !current[ownerId],
+        }));
+      },
+      showMoreProjectRows: (ownerId) => {
+        latestRef.current.setProjectVisibleCounts((current) => ({
+          ...current,
+          [ownerId]: (current[ownerId] ?? DEFAULT_PROJECT_VISIBLE_COUNT) + 5,
+        }));
+      },
+      newProjectChat: (ownerId) => {
+        latestRef.current.newTask(ownerId);
+      },
+      renameProject: (ownerId, currentTitle) => {
+        latestRef.current.startRename(
+          { operation: "renameProject", projectId: ownerId },
+          currentTitle,
+        );
+      },
+      openProjectDefault: (ownerId) => {
+        void latestRef.current.services
+          .fileOpen?.({ operation: "open", projectId: ownerId, path: "." })
+          .catch((cause) => latestRef.current.setError(errorText(latestRef.current.t, cause)));
+      },
+      revealProject: (ownerId) => {
+        void latestRef.current.services
+          .fileOpen?.({ operation: "reveal", projectId: ownerId, path: "." })
+          .catch((cause) => latestRef.current.setError(errorText(latestRef.current.t, cause)));
+      },
+      togglePinProject: (ownerId, pinned) => {
+        void latestRef.current.organize({
+          operation: "pinProject",
+          projectId: ownerId,
+          pinned: !pinned,
+        });
+      },
+      moveProjectToSection: (ownerId, sectionId) => {
+        void latestRef.current.organize({
+          operation: "moveProject",
+          projectId: ownerId,
+          sectionId,
+        });
+      },
+      moveProjectOrder: (ownerId, before) => {
+        void latestRef.current.organize({
+          operation: "orderProject",
+          projectId: ownerId,
+          before,
+        });
+      },
+      hideProject: (ownerId) => {
+        void latestRef.current.organize({
+          operation: "hideProject",
+          projectId: ownerId,
+          hidden: true,
+        });
+      },
+      resolveProjectDrop: (ownerId, source, edge) => {
+        if (source.type === "thread") {
+          return latestRef.current.dropRequest(source, { type: "project", id: ownerId }, edge);
+        }
+        if (source.type === "project") {
+          const destination = latestRef.current.projectDropTarget(ownerId);
+          return destination
+            ? latestRef.current.dropRequest(source, destination, edge, ownerId)
+            : null;
+        }
+        return null;
+      },
+      toggleSectionCollapsed: (sectionId) => {
+        latestRef.current.toggleSidebarGroup(`section:${sectionId}`);
+      },
+      renameSection: (sectionId, currentTitle) => {
+        latestRef.current.startRename({ operation: "renameSection", sectionId }, currentTitle);
+      },
+      orderSection: (sectionId, before) => {
+        void latestRef.current.organize({ operation: "orderSection", sectionId, before });
+      },
+      deleteSection: (section) => {
+        latestRef.current.setDeletingSection(section);
+      },
+      resolveSectionDrop: (sectionId, source, edge) =>
+        source.type === "project"
+          ? latestRef.current.dropRequest(source, { type: "section", id: sectionId }, edge, null)
+          : source.type === "section"
+            ? latestRef.current.dropRequest(source, { type: "section", id: sectionId }, edge)
+            : null,
+      resolveZoneDrop: (zone, source, edge) => {
+        if (zone === "chats") {
+          return source.type === "thread"
+            ? latestRef.current.dropRequest(source, { type: "projects" }, edge)
+            : null;
+        }
+        return latestRef.current.dropRequest(source, { type: zone }, edge);
+      },
     }),
     [],
   );
@@ -512,7 +1005,7 @@ export function useSidebarNavigation(
           : dragRow.title
         : ""
       : dragSource.type === "section"
-        ? ""
+        ? (sections.find((section) => section.id === dragSource.id)?.title ?? "")
         : library.projects?.[dragSource.id]?.title ||
           projects
             .find((owner) => owner.id === dragSource.id)
@@ -562,13 +1055,27 @@ export function useSidebarNavigation(
     sidebarDrag,
     taskPlacement,
     projectPlacement,
+    projectDropTarget,
     placementKey,
+    sections,
+    existingSectionIds,
+    unsectionedProjects,
+    sectionProjectsMap: stableSectionProjectsMap,
     dropRequest,
     visibleRows,
     pinnedProjects,
     dragSource,
     dragTitle,
     startRename,
+    createSectionOpen,
+    setCreateSectionOpen,
+    createSectionTitle,
+    setCreateSectionTitle,
+    openCreateSection,
+    deletingSection,
+    setDeletingSection,
+    deletingSectionPending,
+    confirmDeleteSection,
     projectVisibleCounts,
     setProjectVisibleCounts,
     rename,
