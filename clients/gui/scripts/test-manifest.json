@@ -1233,6 +1233,14 @@
     "notes": "PR-S1 sidebar P0 browser smoke: sibling 0-rerender across 50 streaming deltas, collapsed aria-controls + pointer drop onto collapsed project header, Cmd+K keyboard nav, focus-safe shortcuts, and locale-neutral toggle focus restore."
   },
   {
+    "script": "test:sidebar-p2",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["ui", "conversation"],
+    "requires": ["browser"],
+    "notes": "PR-S3 sidebar P2 browser smoke & scale benchmark: custom sections lifecycle, pointer + KeyboardSensor dedicated-activator DnD, revision conflict recovery, pagination persistence across collapse/reload, light/dark overflow checks, and 200-row streaming commit p95 < 2.0ms gate."
+  },
+  {
     "script": "test:layout-shift",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],

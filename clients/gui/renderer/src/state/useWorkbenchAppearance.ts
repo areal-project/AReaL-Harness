@@ -10,6 +10,21 @@ import {
   safeWritePreference,
 } from "../resilience/safeStorage.js";
 
+export const SIDEBAR_VISIBLE_COUNTS_KEY = "areal-gui:sidebar-visible-counts";
+export const DEFAULT_PROJECT_VISIBLE_COUNT = 5;
+
+/** 清洗持久化的项目可见会话条数：仅保留有限数字并钳位为 >= 5 的整数。 */
+export function sanitizeProjectVisibleCounts(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      result[key] = Math.max(DEFAULT_PROJECT_VISIBLE_COUNT, Math.floor(value));
+    }
+  }
+  return result;
+}
+
 export function useWorkbenchAppearance(
   services: PlatformServices,
   onError: (message: string) => void,
@@ -75,6 +90,12 @@ export function useWorkbenchAppearance(
     (id: string) => setCollapsedProjects((current) => ({ ...current, [id]: !current[id] })),
     [],
   );
+  const [projectVisibleCounts, setProjectVisibleCounts] = useState<Record<string, number>>(() =>
+    sanitizeProjectVisibleCounts(safeReadPreferenceJson<unknown>(SIDEBAR_VISIBLE_COUNTS_KEY, {})),
+  );
+  useEffect(() => {
+    safeWritePreference(SIDEBAR_VISIBLE_COUNTS_KEY, JSON.stringify(projectVisibleCounts));
+  }, [projectVisibleCounts]);
 
   useEffect(
     () =>
@@ -112,6 +133,8 @@ export function useWorkbenchAppearance(
     collapsedProjects,
     setCollapsedProjects,
     toggleSidebarGroup,
+    projectVisibleCounts,
+    setProjectVisibleCounts,
   };
 }
 

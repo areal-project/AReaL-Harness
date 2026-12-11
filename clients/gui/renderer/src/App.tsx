@@ -172,6 +172,8 @@ function AppContent({ services }: { services: PlatformServices }) {
     collapsedProjects,
     setCollapsedProjects,
     toggleSidebarGroup,
+    projectVisibleCounts,
+    setProjectVisibleCounts,
   } = appearance;
   const startup = useStartupRecovery(session, themeReady, t);
   const {
@@ -439,8 +441,18 @@ function AppContent({ services }: { services: PlatformServices }) {
       collapsedProjects,
       setCollapsedProjects,
       toggleSidebarGroup,
+      projectVisibleCounts,
+      setProjectVisibleCounts,
     }),
-    [sidebarWidth, setSidebarWidth, collapsedProjects, setCollapsedProjects, toggleSidebarGroup],
+    [
+      sidebarWidth,
+      setSidebarWidth,
+      collapsedProjects,
+      setCollapsedProjects,
+      toggleSidebarGroup,
+      projectVisibleCounts,
+      setProjectVisibleCounts,
+    ],
   );
   const closeSidebarPanels = useCallback(() => workspacePanels.selectPanel(""), [workspacePanels]);
   const onOpenProjectTasks = useCallback(

@@ -7,9 +7,11 @@ import { conversationCatalog } from "../state/conversationCatalog.js";
 import { createNavigationWorkspace } from "../state/navigationWorkspace.js";
 import type { Data, Snapshot } from "../services.js";
 import {
+  authoritativeProjectGroup,
   useSidebarNavigation,
   type SidebarNavigationProps,
 } from "../state/useSidebarNavigation.js";
+import { sanitizeProjectVisibleCounts } from "../state/useWorkbenchAppearance.js";
 import {
   computeVisualMoveTargets,
   ConversationNavigation,
@@ -817,5 +819,282 @@ describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ord
       threadId: "4",
       before: "p1:6",
     });
+  });
+});
+
+describe("PR-S3 custom sections, exact dropSidebar payloads, dangling sectionId & pagination", () => {
+  it("preserves 0-section DOM parity when library.sections is empty", () => {
+    const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
+    const p2 = makeProject("p2", "Beta", "/workspace/beta");
+    const t1 = makeSummary(p1, "t1", "Alpha thread", false);
+
+    const markup = renderSidebar({
+      projects: [p1, p2],
+      summaries: [t1],
+      library: { sections: [], projects: {}, threads: {} },
+    });
+
+    expect(markup).not.toContain("data-sidebar-section=");
+    expect(markup).not.toContain("project-move-section-");
+    expect(markup).toContain('data-sidebar-project="p1"');
+    expect(markup).toContain('data-sidebar-project="p2"');
+  });
+
+  it("renders Pinned -> Projects -> custom sections -> Tasks, unmounts collapsed section children while keeping aria-controls and aggregated rollup", () => {
+    const pPinned = makeProject("p-pin", "PinnedProj", "/workspace/pinned");
+    const pUnsec = makeProject("p-unsec", "Unsectioned", "/workspace/unsec");
+    const pSec1A = makeProject("p-s1a", "Sec1A", "/workspace/s1a");
+    const pSec1B = makeProject("p-s1b", "Sec1B", "/workspace/s1b");
+    const pChat = makeProject("p-chat", "Chats", "/workspace/chats", { projectless: true });
+
+    const rows = [
+      makeSummary(pPinned, "t-pin", "Pinned chat", true),
+      makeSummary(pSec1A, "t-a1", "Needs you", false, { attention: true }),
+      makeSummary(pSec1A, "t-a2", "Working", false, { running: true }),
+      makeSummary(pSec1B, "t-b1", "Failed", false, { failed: true }),
+      makeSummary(pChat, "t-chat", "Independent task", false),
+    ];
+    const library = {
+      sections: [
+        { id: "sec-1", title: "Core" },
+        { id: "sec-empty", title: "Empty Group" },
+      ],
+      projects: {
+        "p-pin": { pinned: true },
+        "p-s1a": { sectionId: "sec-1" },
+        "p-s1b": { sectionId: "sec-1" },
+      },
+      threads: {
+        "p-pin:t-pin": { pinned: true },
+      },
+    };
+
+    const expanded = renderSidebar({
+      projects: [pPinned, pUnsec, pSec1A, pSec1B, pChat],
+      summaries: rows,
+      library,
+    });
+    const pinnedIdx = expanded.indexOf("data-sidebar-pinned");
+    const projectsIdx = expanded.indexOf("data-sidebar-projects");
+    const sec1Idx = expanded.indexOf('data-sidebar-section="sec-1"');
+    const secEmptyIdx = expanded.indexOf('data-sidebar-section="sec-empty"');
+    const chatsIdx = expanded.indexOf("data-sidebar-chats");
+    expect(pinnedIdx).toBeGreaterThan(-1);
+    expect(projectsIdx).toBeGreaterThan(pinnedIdx);
+    expect(sec1Idx).toBeGreaterThan(projectsIdx);
+    expect(secEmptyIdx).toBeGreaterThan(sec1Idx);
+    expect(chatsIdx).toBeGreaterThan(secEmptyIdx);
+    expect(expanded).toContain('data-testid="section-empty-sec-empty"');
+    expect(expanded).toContain('aria-controls="section-projects-sec-1"');
+    expect(expanded).toContain('data-sidebar-project="p-s1a"');
+
+    const collapsed = renderSidebar({
+      projects: [pPinned, pUnsec, pSec1A, pSec1B, pChat],
+      summaries: rows,
+      library,
+      collapsedProjects: { "section:sec-1": true },
+    });
+    expect(collapsed).toContain('id="section-projects-sec-1"');
+    expect(collapsed).not.toContain('data-sidebar-project="p-s1a"');
+    expect(collapsed).not.toContain('data-sidebar-project="p-s1b"');
+    expect(collapsed).toContain('data-testid="section-rollup-sec-1"');
+  });
+
+  it("emits exact dropSidebar payloads for empty section, populated section, member project, section reorder, dangling sectionId & pinned precedence (Round 3 B3 + N7)", () => {
+    const p1 = makeProject("p1", "One", "/workspace/one");
+    const p2 = makeProject("p2", "Two", "/workspace/two");
+    const p3 = makeProject("p3", "Three", "/workspace/three");
+    const pDangling = makeProject("p-dang", "Dangling", "/workspace/dangling");
+    const pPinDang = makeProject("p-pin-dang", "PinnedDangling", "/workspace/pindang");
+    const pChat = makeProject("p-chat", "Chats", "/workspace/chats", { projectless: true });
+
+    const library = {
+      sections: [
+        { id: "sec-1", title: "Work" },
+        { id: "sec-2", title: "Empty" },
+      ],
+      projects: {
+        p2: { sectionId: "sec-1" },
+        p3: { sectionId: "sec-1" },
+        "p-dang": { sectionId: "sec-deleted" },
+        "p-pin-dang": { pinned: true, sectionId: "sec-deleted" },
+      },
+      threads: {},
+    };
+
+    // Pinned takes precedence over nonempty/dangling sectionId; dangling stored sectionId is preserved verbatim.
+    expect(authoritativeProjectGroup("p-pin-dang", library)).toBe("pinned");
+    expect(authoritativeProjectGroup("p-dang", library)).toBe("section:sec-deleted");
+    expect(authoritativeProjectGroup("p1", library)).toBe("projects");
+    expect(authoritativeProjectGroup("p2", library)).toBe("section:sec-1");
+
+    let captured!: ReturnType<typeof useSidebarNavigation>;
+    function Harness() {
+      captured = useSidebarNavigation(
+        {
+          snapshot: { projects: [p1, p2, p3, pDangling, pPinDang, pChat], library } as never,
+          services: { fileOpen: async () => ({}) },
+          setError: vi.fn(),
+          projects: [p1, p2, p3, pDangling, pPinDang, pChat],
+          summaries: [],
+          projectId: "p1",
+          threadId: "",
+          taskCenterOpen: false,
+          pluginsOpen: false,
+          sidebar: true,
+          visible: true,
+          appearance: {
+            sidebarWidth: 260,
+            setSidebarWidth: vi.fn(),
+            collapsedProjects: {},
+            setCollapsedProjects: vi.fn(),
+            toggleSidebarGroup: vi.fn(),
+          },
+          workspaceNavigation: null,
+          applicationRail: null,
+          navigation: createNavigationWorkspace(),
+          action: vi.fn(async () => ({})) as unknown as SidebarNavigationProps["action"],
+          requestNavigation: vi.fn() as never,
+          choose: vi.fn(async () => {}),
+          newTask: vi.fn(),
+          open: vi.fn(async () => {}),
+          onOpenProjectTasks: vi.fn(),
+          closePanels: vi.fn(),
+        },
+        async () => true,
+      );
+      return null;
+    }
+    renderToStaticMarkup(
+      createElement(
+        IntlProvider,
+        { locale: "en", defaultLocale: "en", messages: catalogs.en },
+        createElement(Harness),
+      ),
+    );
+
+    // 1. Project p1 onto empty section header sec-2
+    expect(
+      captured.dropRequest(
+        { type: "project", id: "p1", group: "projects" },
+        { type: "section", id: "sec-2" },
+        "after",
+        null,
+      ),
+    ).toEqual({
+      operation: "dropSidebar",
+      source: { type: "project", id: "p1", group: "projects" },
+      target: { type: "section", id: "sec-2" },
+      anchor: null,
+      order: [],
+    });
+
+    // 2. Project p1 onto populated section header sec-1
+    expect(
+      captured.dropRequest(
+        { type: "project", id: "p1", group: "projects" },
+        { type: "section", id: "sec-1" },
+        "after",
+        null,
+      ),
+    ).toEqual({
+      operation: "dropSidebar",
+      source: { type: "project", id: "p1", group: "projects" },
+      target: { type: "section", id: "sec-1" },
+      anchor: null,
+      order: ["p2", "p3"],
+    });
+
+    // 3. Project p1 onto member project p3 inside sec-1
+    expect(
+      captured.dropRequest(
+        { type: "project", id: "p1", group: "projects" },
+        { type: "section", id: "sec-1" },
+        "before",
+        "p3",
+      ),
+    ).toEqual({
+      operation: "dropSidebar",
+      source: { type: "project", id: "p1", group: "projects" },
+      target: { type: "section", id: "sec-1" },
+      anchor: "p3",
+      edge: "before",
+      order: ["p2", "p3"],
+    });
+
+    // 4. Section sec-2 reordered before sec-1 (MUST strictly omit order and anchor)
+    const secDrop = captured.dropRequest(
+      { type: "section", id: "sec-2" },
+      { type: "section", id: "sec-1" },
+      "before",
+    );
+    expect(secDrop).toEqual({
+      operation: "dropSidebar",
+      source: { type: "section", id: "sec-2" },
+      target: { type: "section", id: "sec-1" },
+      edge: "before",
+    });
+    expect("order" in (secDrop ?? {})).toBe(false);
+    expect("anchor" in (secDrop ?? {})).toBe(false);
+
+    // 5. Guards: never target { type: "project" } for project source; reject nonexistent section, projectless source, dangling anchor
+    expect(
+      captured.dropRequest(
+        { type: "project", id: "p1", group: "projects" },
+        { type: "project", id: "p2" },
+        "before",
+      ),
+    ).toBeNull();
+    expect(
+      captured.dropRequest(
+        { type: "project", id: "p1", group: "projects" },
+        { type: "section", id: "sec-deleted" },
+        "after",
+        null,
+      ),
+    ).toBeNull();
+    expect(
+      captured.dropRequest(
+        { type: "project", id: "p-chat", group: "projects" },
+        { type: "section", id: "sec-1" },
+        "after",
+        null,
+      ),
+    ).toBeNull();
+    expect(captured.projectDropTarget("p-dang")).toBeNull();
+    // Dragging dangling project out into "projects" uses its stored group and excludes it from "projects" order
+    expect(
+      captured.dropRequest(
+        { type: "project", id: "p-dang", group: "section:sec-deleted" },
+        { type: "projects" },
+        "after",
+        null,
+      ),
+    ).toEqual({
+      operation: "dropSidebar",
+      source: { type: "project", id: "p-dang", group: "section:sec-deleted" },
+      target: { type: "projects" },
+      anchor: null,
+      order: ["p1"],
+    });
+  });
+
+  it("sanitizes persisted projectVisibleCounts to integers >= 5", () => {
+    expect(
+      sanitizeProjectVisibleCounts({
+        a: 10,
+        b: 2,
+        c: 7.9,
+        d: Number.NaN,
+        e: "15",
+        f: null,
+      }),
+    ).toEqual({
+      a: 10,
+      b: 5,
+      c: 7,
+    });
+    expect(sanitizeProjectVisibleCounts(null)).toEqual({});
+    expect(sanitizeProjectVisibleCounts([10])).toEqual({});
   });
 });
