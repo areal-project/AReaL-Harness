@@ -78,6 +78,7 @@ export {
 } from "./components/dialog/dialog.js";
 export { DelayedVisible, Skeleton } from "./components/skeleton/skeleton.js";
 export { useDelayedVisible } from "./lib/delayed-visibility.js";
+export { observeVisibleAnimation } from "./lib/visible-animation.js";
 export { Disclosure } from "./components/disclosure/disclosure.js";
 export { NotificationToast } from "./components/notification-toast/notification-toast.js";
 export {

@@ -41,6 +41,7 @@ export {
   sessionReadKey,
   sessionDisplayKey,
   sanitizeSessionDisplay,
+  threadStructuralRevision,
   SESSION_READ_CACHE_MS,
   SESSION_DISPLAY_CACHE_MS,
   SESSION_READ_CACHE_LIMIT,

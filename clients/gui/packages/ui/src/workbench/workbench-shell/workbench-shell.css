@@ -710,3 +710,83 @@
   font-size: var(--text-ui-caption);
   color: var(--color-foreground-subtle);
 }
+
+.project-row-rollup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding-right: var(--spacing-inline);
+  flex-shrink: 0;
+  font-size: var(--text-ui-xs);
+  line-height: var(--line-height-ui-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-foreground-subtle);
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.project-row:has(.areal-hover-actions):is(:hover, :has(:focus-visible), :has([data-popup-open]))
+  .project-row-rollup {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: none) {
+  .project-row:has(.areal-hover-actions) .project-row-rollup {
+    display: none;
+  }
+}
+
+.project-row-rollup-item {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing-1) / 2);
+}
+
+.project-row-rollup-dot {
+  display: inline-block;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.project-row-rollup-dot[data-status="needsYou"] {
+  background: var(--color-status-attention);
+}
+
+.project-row-rollup-dot[data-status="failed"] {
+  background: var(--color-status-error);
+}
+
+.project-row-rollup-arc {
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  color: var(--color-status-running);
+  flex-shrink: 0;
+}
+
+.application-rail-status-dot {
+  position: absolute;
+  top: calc(var(--spacing-1) + var(--spacing-1) / 2);
+  right: calc(var(--spacing-1) + var(--spacing-1) / 2);
+  width: var(--turn-marker-length);
+  height: var(--turn-marker-length);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+
+.application-rail-status-dot[data-status="attention"] {
+  background: var(--color-status-attention);
+}
+
+.application-rail-status-dot[data-status="working"] {
+  background: var(--color-status-running);
+}
+
+.application-rail-status-dot[data-status="failed"] {
+  background: var(--color-status-error);
+}
+
+.application-rail-status-dot[data-status="unread"] {
+  background: var(--color-brand);
+}

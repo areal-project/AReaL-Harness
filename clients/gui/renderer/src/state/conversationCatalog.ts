@@ -2,6 +2,7 @@ import { browserAnnotationTitle } from "../browserAnnotations.js";
 import { dataItems } from "../data-shapes.js";
 import { getPendingMessage, pendingMessageVersion } from "../pendingMessage.js";
 import { conversationUserState } from "./userStates.js";
+import { projectConversationStage } from "./conversationStage.js";
 import { imageAnnotationTitle } from "../imageAnnotations.js";
 import type { Data } from "../services.js";
 
@@ -160,6 +161,7 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
       continue;
     }
     const status = conversationUserState(owner, summary.id, live, summary);
+    const stage = projectConversationStage(owner, summary.id, status, live);
     const resolvedTitle = title(summary);
     // 仅当实时会话未过期且非离线冷读时优先采用 live.desktop.archived，
     // 避免过期缓存的 false 盖过新鲜目录摘要里的 true，同时让实时取消归档立即生效。
@@ -188,6 +190,11 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
       running: status.kind === "working",
       attention: status.kind === "needsYou",
       failed: status.kind === "failed",
+      stageKind: stage.stageKind,
+      stageStepDone: stage.stageStepDone,
+      stageStepTotal: stage.stageStepTotal,
+      stageToolCategory: stage.stageToolCategory,
+      stageErrorCode: stage.stageErrorCode,
     });
   }
   return rows;

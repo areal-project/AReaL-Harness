@@ -1,8 +1,13 @@
 import { useReadOnly, useLibraryReadOnly } from "./PlatformReadContext.js";
 import { memo, useCallback, useMemo, type ComponentProps } from "react";
 import { MemoTaskItem as View } from "@areal/ui/compositions";
+import { presentError } from "./errors/errorCopy.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useReducedMotion } from "./settings/applicationPreferences.js";
+import type {
+  ConversationStageKind,
+  ConversationStageToolCategory,
+} from "./state/conversationStage.js";
 import {
   SidebarDragSurface,
   type SidebarDragSource,
@@ -19,6 +24,8 @@ type BaseProps = Omit<
   | "cloudLabel"
   | "cloudTitle"
   | "hasWorktree"
+  | "stageText"
+  | "stageTone"
 >;
 
 export type TaskListItemProps = BaseProps & {
@@ -28,6 +35,12 @@ export type TaskListItemProps = BaseProps & {
   worktreeState?: string;
   /** 为 true 时在视图层本地化回退标题，避免切换语言时缓存旧中文“新对话”。 */
   isUntitledFallback?: boolean;
+  /** 标量语义阶段描述（在视图层按当前语言本地化，零对象引用跨 memo 边界）。 */
+  stageKind?: ConversationStageKind;
+  stageStepDone?: number;
+  stageStepTotal?: number;
+  stageToolCategory?: ConversationStageToolCategory;
+  stageErrorCode?: string;
   /** 标量拖拽属性（替代每帧新分配 dragProps 对象）。 */
   ownerId?: string;
   dragGroup?: string;
@@ -46,6 +59,11 @@ export const MemoTaskItem = memo(function TaskListItem({
   worktreeDirectory,
   worktreeState,
   isUntitledFallback = false,
+  stageKind = "none",
+  stageStepDone,
+  stageStepTotal,
+  stageToolCategory,
+  stageErrorCode,
   ownerId,
   dragGroup,
   dragDisabled,
@@ -62,6 +80,38 @@ export const MemoTaskItem = memo(function TaskListItem({
   const reducedMotion = useReducedMotion();
 
   const resolvedTitle = isUntitledFallback ? t("common.navigation.newConversation") : title;
+  const stageText = useMemo(() => {
+    switch (stageKind) {
+      case "none":
+        return undefined;
+      case "needsYou":
+        return t("userState.conversation.needsYou");
+      case "approval":
+        return t("common.navigation.stage.approval");
+      case "question":
+        return t("common.navigation.stage.question");
+      case "plan":
+        return typeof stageStepDone === "number" && typeof stageStepTotal === "number"
+          ? t("common.navigation.stage.plan", { done: stageStepDone, total: stageStepTotal })
+          : t("userState.conversation.working");
+      case "tool": {
+        const category = stageToolCategory ?? "tool";
+        return t(`common.navigation.stage.tool.${category}`);
+      }
+      case "working":
+        return t("userState.conversation.working");
+      case "failed":
+        return stageErrorCode
+          ? presentError(t, { code: stageErrorCode }).message
+          : t("userState.conversation.failed");
+    }
+  }, [stageKind, stageStepDone, stageStepTotal, stageToolCategory, stageErrorCode, t]);
+  const stageTone: "neutral" | "attention" | "error" =
+    stageKind === "needsYou" || stageKind === "approval" || stageKind === "question"
+      ? "attention"
+      : stageKind === "failed"
+        ? "error"
+        : "neutral";
   const branch = worktreeBranch ?? worktree?.branch;
   const directory = worktreeDirectory ?? worktree?.directory;
   const state = worktreeState ?? worktree?.state;
@@ -95,10 +145,13 @@ export const MemoTaskItem = memo(function TaskListItem({
 
   const baseLabels = useMemo(
     () => ({
+      running: t("userState.conversation.working"),
+      attention: t("userState.conversation.needsYou"),
       failed: t("userState.conversation.failed"),
       pin: t("common.navigation.pinTask"),
       unpin: t("common.navigation.unpinTask"),
       archive: t("common.navigation.archiveConfirm"),
+      archiveBlockedTooltip: t("common.navigation.archiveRunningBlocked"),
       unarchive: t("common.navigation.unarchive"),
       rename: t("common.navigation.rename"),
       markRead: t("common.navigation.markRead"),
@@ -169,6 +222,8 @@ export const MemoTaskItem = memo(function TaskListItem({
       worktreeLabel={worktreeLabel}
       cloudTitle={cloud ? t("resources.cloud") : undefined}
       cloudLabel={cloud ? t("resources.cloud") : undefined}
+      stageText={stageText}
+      stageTone={stageTone}
       renderSurface={renderSurface}
     />
   );

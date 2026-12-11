@@ -1,12 +1,13 @@
-import type {
-  HostClient,
-  HostClientOptions,
-  SessionRead,
-  ShellRead,
-  ShellProject,
-  NavigationSummary,
-  WorktreeDisplay,
-  JsonObject,
+import {
+  threadStructuralRevision,
+  type HostClient,
+  type HostClientOptions,
+  type SessionRead,
+  type ShellRead,
+  type ShellProject,
+  type NavigationSummary,
+  type WorktreeDisplay,
+  type JsonObject,
 } from "@areal/client";
 import { mergeHistory, historyGaps } from "@areal/workbench/history-projection";
 import type { ReadingAnchor } from "./readingViews.js";
@@ -435,6 +436,19 @@ export function projectReadingWindow(
   readingWindow: ReadingWindow,
   freshness: string | undefined,
 ) {
+  // 在阅读窗口分配新包装对象前捕获原始线程的客户端结构版本号与原始轮次引用，
+  // 防止纯文本流式增量在经过阅读窗口包装后丢失原 structuralRevision。
+  const threadMeta = thread as unknown as {
+    structuralRevision?: unknown;
+    rawTurns?: unknown;
+  };
+  const rawStructuralRevision =
+    typeof threadMeta.structuralRevision === "number"
+      ? threadMeta.structuralRevision
+      : threadStructuralRevision(thread as unknown as JsonObject);
+  const rawTurns = Array.isArray(threadMeta.rawTurns)
+    ? (threadMeta.rawTurns as Observation["thread"]["turns"])
+    : thread.turns;
   const staticCache = getReadingWindowStaticCache(readingWindow);
   const {
     entries,
@@ -525,6 +539,8 @@ export function projectReadingWindow(
   return {
     ...thread,
     turns,
+    structuralRevision: rawStructuralRevision,
+    rawTurns,
     displayHistory: {
       supported: readingWindow.observation.history !== undefined,
       viewGeneration: readingWindow.viewGeneration,
@@ -728,7 +744,12 @@ export function createHostSnapshotProjector(
           );
         return cached.value;
       }
-      let thread = selectedSession ? native?.thread : undefined;
+      const rawThread = selectedSession ? native?.thread : undefined;
+      const rawStructuralRevision = rawThread
+        ? threadStructuralRevision(rawThread as unknown as JsonObject)
+        : undefined;
+      const rawTurns = rawThread?.turns;
+      let thread = rawThread;
       if (thread && selectedSession?.access?.kind === "persisted")
         thread = { ...thread, persistedHistory: true };
       const isCachedDisplay = selectedSession?.cachedDisplay === true;
@@ -844,9 +865,28 @@ export function createHostSnapshotProjector(
           error: null,
           threads: {
             ...Object.fromEntries(
-              auxiliaryThreads.map(([key, side]) => [key, { ...side, ...execution }]),
+              auxiliaryThreads.map(([key, side]) => [
+                key,
+                {
+                  ...side,
+                  ...execution,
+                  structuralRevision: threadStructuralRevision(side as unknown as JsonObject),
+                  rawTurns: side.turns,
+                },
+              ]),
             ),
-            ...(thread ? { [thread.id]: { ...thread, ...execution } } : {}),
+            ...(thread
+              ? {
+                  [thread.id]: {
+                    ...thread,
+                    ...execution,
+                    ...(rawStructuralRevision !== undefined
+                      ? { structuralRevision: rawStructuralRevision }
+                      : {}),
+                    ...(rawTurns !== undefined ? { rawTurns } : {}),
+                  },
+                }
+              : {}),
           },
           queues: {
             ...Object.fromEntries(

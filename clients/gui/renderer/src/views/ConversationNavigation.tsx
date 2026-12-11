@@ -3,7 +3,7 @@ import {
   useLibraryReadOnly,
   useConversationCreateReadOnly,
 } from "../PlatformReadContext.js";
-import { EmptyState } from "@areal/ui";
+import { EmptyState, observeVisibleAnimation } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { errorText } from "../errors/errorCopy.js";
 import { Input } from "../components/ui/input.js";
@@ -36,9 +36,16 @@ import {
 import { DismissIcon, MoreOptionsIcon, SearchIcon } from "../interfaceIcons.js";
 import { NavAddProjectIcon } from "../navigationIcons.js";
 import { NewTaskButtonGroup } from "../NewTaskButtonGroup.js";
-import type { Data } from "../services.js";
+import type { Data, Snapshot } from "../services.js";
+import { useReducedMotion } from "../settings/applicationPreferences.js";
 import { SidebarDragSurface, type SidebarDropResolver } from "../sidebarDrag.js";
+import type {
+  ConversationStageKind,
+  ConversationStageToolCategory,
+} from "../state/conversationStage.js";
+import { formatRelativeTimestamp, useMinuteTick } from "../state/useMinuteTick.js";
 import {
+  authoritativeThreadGroup,
   sidebarKey,
   useSidebarNavigation,
   type CatalogRow,
@@ -87,6 +94,12 @@ export type SidebarTaskRowProps = {
   worktreeBranch?: string;
   worktreeDirectory?: string;
   worktreeState?: string;
+  stageKind: ConversationStageKind;
+  stageStepDone?: number;
+  stageStepTotal?: number;
+  stageToolCategory?: ConversationStageToolCategory;
+  stageErrorCode?: string;
+  metaText?: string;
   locale: string;
   groupKey: string;
   rank: number;
@@ -95,6 +108,8 @@ export type SidebarTaskRowProps = {
   canMoveDown: boolean;
   moveUpBefore: string | null;
   moveDownBefore: string | null;
+  moveUpExpandTo?: number;
+  moveDownExpandTo?: number;
   dragDisabled: boolean;
   dropPosition?: string;
 };
@@ -120,12 +135,20 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   worktreeBranch,
   worktreeDirectory,
   worktreeState,
+  stageKind,
+  stageStepDone,
+  stageStepTotal,
+  stageToolCategory,
+  stageErrorCode,
+  metaText,
   groupKey,
   sortIsManual,
   canMoveUp,
   canMoveDown,
   moveUpBefore,
   moveDownBefore,
+  moveUpExpandTo,
+  moveDownExpandTo,
   dragDisabled,
   dropPosition,
 }: SidebarTaskRowProps) {
@@ -161,12 +184,12 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   }, [actions, ownerId, threadId, unread]);
 
   const onMoveUp = useCallback(() => {
-    actions.moveThread(ownerId, threadId, moveUpBefore);
-  }, [actions, ownerId, threadId, moveUpBefore]);
+    actions.moveThread(ownerId, threadId, moveUpBefore, moveUpExpandTo);
+  }, [actions, ownerId, threadId, moveUpBefore, moveUpExpandTo]);
 
   const onMoveDown = useCallback(() => {
-    actions.moveThread(ownerId, threadId, moveDownBefore);
-  }, [actions, ownerId, threadId, moveDownBefore]);
+    actions.moveThread(ownerId, threadId, moveDownBefore, moveDownExpandTo);
+  }, [actions, ownerId, threadId, moveDownBefore, moveDownExpandTo]);
 
   const onResolveDrop = useCallback<SidebarDropResolver>(
     (source, edge) =>
@@ -185,6 +208,12 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
       worktreeBranch={worktreeBranch}
       worktreeDirectory={worktreeDirectory}
       worktreeState={worktreeState}
+      stageKind={stageKind}
+      stageStepDone={stageStepDone}
+      stageStepTotal={stageStepTotal}
+      stageToolCategory={stageToolCategory}
+      stageErrorCode={stageErrorCode}
+      metaText={metaText}
       cloud={cloud}
       active={active}
       pinned={pinned}
@@ -214,24 +243,81 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   );
 });
 
+const isExemptPaginationRow = (row: CatalogRow) =>
+  Boolean(row.attention || row.running || row.failed);
+
+export function selectDisplayedRows(fullRows: readonly CatalogRow[], limit: number | undefined) {
+  if (limit === undefined) {
+    return {
+      entries: fullRows.map((row, fullIndex) => ({ row, fullIndex })),
+      hiddenCount: 0,
+    };
+  }
+  const entries: Array<{ row: CatalogRow; fullIndex: number }> = [];
+  for (let fullIndex = 0; fullIndex < fullRows.length; fullIndex += 1) {
+    const row = fullRows[fullIndex];
+    if (fullIndex < limit || isExemptPaginationRow(row)) {
+      entries.push({ row, fullIndex });
+    }
+  }
+  return {
+    entries,
+    hiddenCount: fullRows.length - entries.length,
+  };
+}
+
+/**
+ * 基于未分页视觉列表位置 `fullIndex` 计算单步上/下移的 `before` 目标与可见条数扩展量（Round 3 N6）。
+ */
+export function computeVisualMoveTargets(
+  rows: readonly CatalogRow[],
+  fullIndex: number,
+  limit: number | undefined,
+) {
+  const moveUpBefore = fullIndex > 0 ? sidebarKey(rows[fullIndex - 1]) : null;
+  const moveDownBefore = fullIndex + 2 < rows.length ? sidebarKey(rows[fullIndex + 2]) : null;
+  const moveUpExpandTo =
+    limit !== undefined && fullIndex > 0 && (fullIndex >= limit || fullIndex - 1 >= limit)
+      ? Math.max(limit, Math.max(fullIndex, fullIndex - 1) + 1)
+      : undefined;
+  const moveDownExpandTo =
+    limit !== undefined &&
+    fullIndex + 1 < rows.length &&
+    (fullIndex >= limit || fullIndex + 1 >= limit)
+      ? Math.max(limit, Math.max(fullIndex, fullIndex + 1) + 1)
+      : undefined;
+  return { moveUpBefore, moveDownBefore, moveUpExpandTo, moveDownExpandTo };
+}
+
 function renderTaskRows(
   rows: readonly CatalogRow[],
   options: {
-    groupKey: string;
+    library: NonNullable<Snapshot["library"]>;
     sortIsManual: boolean;
     projectId: string | undefined;
     threadId: string;
     locale: string;
+    minuteTick: number;
     search: string;
     dragBusy: boolean;
     over: { key: string; position: string } | null;
     limit?: number;
   },
 ) {
-  const { groupKey, sortIsManual, projectId, threadId, locale, search, dragBusy, over, limit } =
-    options;
-  const slice = limit !== undefined ? rows.slice(0, limit) : rows;
-  return slice.map((row, index) => {
+  const {
+    library,
+    sortIsManual,
+    projectId,
+    threadId,
+    locale,
+    minuteTick,
+    search,
+    dragBusy,
+    over,
+    limit,
+  } = options;
+  const { entries } = selectDisplayedRows(rows, limit);
+  return entries.map(({ row, fullIndex }) => {
     const ownerId = row.owner.id as string;
     const rowThreadId = row.summary.id as string;
     const key = `${ownerId}:${rowThreadId}`;
@@ -242,8 +328,16 @@ function renderTaskRows(
     const worktree = row.summary.worktree as
       | { branch?: string; directory?: string; state?: string }
       | undefined;
-    const moveUpBefore = index > 0 ? sidebarKey(rows[index - 1]) : null;
-    const moveDownBefore = index + 2 < rows.length ? sidebarKey(rows[index + 2]) : null;
+    const { moveUpBefore, moveDownBefore, moveUpExpandTo, moveDownExpandTo } =
+      computeVisualMoveTargets(rows, fullIndex, limit);
+    const dragGroup = authoritativeThreadGroup(
+      ownerId,
+      rowThreadId,
+      row.pinned,
+      Boolean(row.owner.projectless),
+      library,
+    );
+    const metaText = formatRelativeTimestamp(row.updatedAt, minuteTick, locale) || undefined;
     return (
       <SidebarTaskRow
         key={key}
@@ -266,14 +360,22 @@ function renderTaskRows(
         worktreeBranch={worktree?.branch}
         worktreeDirectory={worktree?.directory}
         worktreeState={worktree?.state}
+        stageKind={row.stageKind ?? "none"}
+        stageStepDone={row.stageStepDone}
+        stageStepTotal={row.stageStepTotal}
+        stageToolCategory={row.stageToolCategory}
+        stageErrorCode={row.stageErrorCode}
+        metaText={metaText}
         locale={locale}
-        groupKey={groupKey}
-        rank={index}
+        groupKey={dragGroup}
+        rank={fullIndex}
         sortIsManual={sortIsManual}
-        canMoveUp={index > 0}
-        canMoveDown={index + 1 < rows.length}
+        canMoveUp={fullIndex > 0}
+        canMoveDown={fullIndex + 1 < rows.length}
         moveUpBefore={moveUpBefore}
         moveDownBefore={moveDownBefore}
+        moveUpExpandTo={moveUpExpandTo}
+        moveDownExpandTo={moveDownExpandTo}
         dragDisabled={dragBusy || pending || !!search}
         dropPosition={over?.key === dropKey ? over.position : undefined}
       />
@@ -281,10 +383,18 @@ function renderTaskRows(
   });
 }
 
-const SidebarProjectGroup = memo(function SidebarProjectGroup({ owner }: { owner: Data }) {
+const SidebarProjectGroup = memo(function SidebarProjectGroup({
+  owner,
+  minuteTick,
+}: {
+  owner: Data;
+  minuteTick: number;
+}) {
   const conversationCreateReadOnly = useConversationCreateReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
-  const { t, locale } = useI18n();
+  const reducedMotion = useReducedMotion();
+  const { intl, t, locale } = useI18n();
+  const activeLocale = intl.locale || locale;
   const {
     services,
     setError,
@@ -314,6 +424,38 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({ owner }: { owner
   const visibleCount = projectVisibleCounts[owner.id] ?? 5;
   const projectDisplayName = library.projects?.[owner.id]?.title || owner.root.split("/").pop();
   const sortIsManual = sortMode("Projects") === "manual";
+  const rollup = useMemo(() => {
+    if (archived || !collapsed) return null;
+    let needsYouCount = 0;
+    let workingCount = 0;
+    let failedCount = 0;
+    for (const row of rows) {
+      if (row.archived || row.pinned) continue;
+      if (row.attention) needsYouCount += 1;
+      else if (row.running) workingCount += 1;
+      else if (row.failed) failedCount += 1;
+    }
+    if (needsYouCount === 0 && workingCount === 0 && failedCount === 0) return null;
+    return { needsYouCount, workingCount, failedCount };
+  }, [archived, collapsed, rows]);
+  const rollupAriaLabel = useMemo(() => {
+    if (!rollup) return undefined;
+    const parts: string[] = [];
+    if (rollup.needsYouCount > 0) {
+      parts.push(t("common.navigation.rollup.needsYou", { count: rollup.needsYouCount }));
+    }
+    if (rollup.workingCount > 0) {
+      parts.push(t("common.navigation.rollup.working", { count: rollup.workingCount }));
+    }
+    if (rollup.failedCount > 0) {
+      parts.push(t("common.navigation.rollup.failed", { count: rollup.failedCount }));
+    }
+    return parts.join(activeLocale.startsWith("zh") ? "、" : ", ");
+  }, [rollup, activeLocale, t]);
+  const { hiddenCount } = useMemo(
+    () => (collapsed ? { hiddenCount: 0 } : selectDisplayedRows(rows, visibleCount)),
+    [collapsed, rows, visibleCount],
+  );
   return (
     <section className="project-group" key={owner.id} data-sidebar-project={owner.id}>
       <SidebarDragSurface
@@ -357,6 +499,58 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({ owner }: { owner
           )}
           <span className="min-w-0 flex-1 truncate">{projectDisplayName}</span>
         </Button>
+        {rollup && (
+          <span
+            className="project-row-rollup"
+            data-testid={`project-rollup-${owner.id}`}
+            aria-label={rollupAriaLabel}
+          >
+            {rollup.needsYouCount > 0 && (
+              <span className="project-row-rollup-item">
+                <span
+                  ref={observeVisibleAnimation}
+                  data-status="needsYou"
+                  className={
+                    reducedMotion
+                      ? "project-row-rollup-dot"
+                      : "project-row-rollup-dot areal-visible-pulse"
+                  }
+                  aria-hidden="true"
+                />
+                <span>{rollup.needsYouCount}</span>
+              </span>
+            )}
+            {rollup.workingCount > 0 && (
+              <span className="project-row-rollup-item">
+                <svg
+                  ref={observeVisibleAnimation}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                  className={
+                    reducedMotion
+                      ? "project-row-rollup-arc"
+                      : "project-row-rollup-arc areal-visible-spin"
+                  }
+                >
+                  <path
+                    d="M 8 2 A 6 6 0 1 1 2 8"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span>{rollup.workingCount}</span>
+              </span>
+            )}
+            {rollup.failedCount > 0 && (
+              <span className="project-row-rollup-item">
+                <span data-status="failed" className="project-row-rollup-dot" aria-hidden="true" />
+                <span>{rollup.failedCount}</span>
+              </span>
+            )}
+          </span>
+        )}
         {!libraryReadOnly && (
           <HoverActions className="absolute right-[calc(var(--spacing-inline)/2)] top-1/2 -translate-y-1/2 z-10 gap-2">
             <DropdownMenu>
@@ -497,11 +691,12 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({ owner }: { owner
             {rows.length > 0 ? (
               <ul>
                 {renderTaskRows(rows, {
-                  groupKey: `project:${owner.id}`,
+                  library,
                   sortIsManual,
                   projectId,
                   threadId,
-                  locale,
+                  locale: activeLocale,
+                  minuteTick,
                   search,
                   dragBusy: sidebarDrag.busy,
                   over: sidebarDrag.over,
@@ -525,7 +720,7 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({ owner }: { owner
                 </div>
               )
             )}
-            {rows.length > visibleCount && (
+            {hiddenCount > 0 && (
               <Button
                 variant="ghost-subtle"
                 size="sm"
@@ -555,7 +750,9 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
   const readOnly = useReadOnly();
   const conversationCreateReadOnly = useConversationCreateReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
-  const { locale } = useI18n();
+  const { intl, locale } = useI18n();
+  const activeLocale = intl.locale || locale;
+  const minuteTick = useMinuteTick();
   const {
     library,
     projects,
@@ -654,11 +851,12 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                           data-sidebar-pinned-threads
                         >
                           {renderTaskRows(pinnedRows, {
-                            groupKey: "pinned",
+                            library,
                             sortIsManual: sortMode("Pinned") === "manual",
                             projectId,
                             threadId,
-                            locale,
+                            locale: activeLocale,
+                            minuteTick,
                             search,
                             dragBusy: sidebarDrag.busy,
                             over: sidebarDrag.over,
@@ -666,7 +864,7 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                         </ul>
                       )}
                       {pinnedProjects.map((owner) => (
-                        <SidebarProjectGroup key={owner.id} owner={owner} />
+                        <SidebarProjectGroup key={owner.id} owner={owner} minuteTick={minuteTick} />
                       ))}
                     </>
                   )}
@@ -862,7 +1060,11 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                     ) : (
                       <>
                         {visibleProjectList.map((owner) => (
-                          <SidebarProjectGroup key={owner.id} owner={owner} />
+                          <SidebarProjectGroup
+                            key={owner.id}
+                            owner={owner}
+                            minuteTick={minuteTick}
+                          />
                         ))}
                         {!archived && !hasNonProjectlessProject && (
                           <p className="empty-tasks" data-testid="sidebar-empty-projects">
@@ -898,11 +1100,12 @@ function SidebarContent({ onUpgradeHistory }: { onUpgradeHistory?: () => void })
                   {!chatsCollapsed && (
                     <ul>
                       {renderTaskRows(chatRows, {
-                        groupKey: "chats",
+                        library,
                         sortIsManual: sortMode("Chats") === "manual",
                         projectId,
                         threadId,
-                        locale,
+                        locale: activeLocale,
+                        minuteTick,
                         search,
                         dragBusy: sidebarDrag.busy,
                         over: sidebarDrag.over,
