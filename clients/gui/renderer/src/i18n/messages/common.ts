@@ -391,6 +391,37 @@ export const commonMessages = {
   },
   "common.tasks.select": { "zh-CN": "请先选择任务。", en: "Select a task first." },
   "common.navigation.newConversation": { "zh-CN": "新对话", en: "New conversation" },
+  "common.navigation.appNav": { "zh-CN": "应用导航", en: "Application navigation" },
+  "common.navigation.sortChats": { "zh-CN": "独立任务排序", en: "Sort independent tasks" },
+  "common.navigation.sortProjects": { "zh-CN": "项目内任务排序", en: "Sort project tasks" },
+  "common.navigation.sortPinned": { "zh-CN": "置顶项排序", en: "Sort pinned items" },
+  "common.navigation.sortUpdatedAt": { "zh-CN": "最近更新", en: "Recently updated" },
+  "common.navigation.sortPriority": { "zh-CN": "优先处理", en: "Priority" },
+  "common.navigation.sortManual": { "zh-CN": "手动排序", en: "Manual order" },
+  "common.navigation.hiddenProjects": {
+    "zh-CN": "已隐藏项目 ({count})",
+    en: "Hidden projects ({count})",
+  },
+  "common.navigation.projectRestored": {
+    "zh-CN": "已恢复项目 {project}",
+    en: "Restored project {project}",
+  },
+  "common.navigation.backToActive": { "zh-CN": "返回活跃会话", en: "Back to active" },
+  "common.navigation.unarchive": { "zh-CN": "取消归档", en: "Unarchive" },
+  "common.navigation.unarchiveTaskAction": {
+    "zh-CN": "取消归档 {title}",
+    en: "Unarchive {title}",
+  },
+  "common.navigation.archivedEmpty": {
+    "zh-CN": "没有已归档会话",
+    en: "No archived conversations",
+  },
+  "common.navigation.archivedUnloaded": {
+    "zh-CN": "部分项目尚未加载，打开对应项目以查看已归档会话",
+    en: "Some projects are not loaded yet. Open a project to view its archived conversations.",
+  },
+  "common.navigation.noProjectConversations": { "zh-CN": "暂无对话", en: "No conversations yet" },
+  "common.navigation.newConversationAction": { "zh-CN": "新建对话", en: "New conversation" },
   "chat.files.partial": {
     "zh-CN": "部分文件行数不可用",
     en: "Line counts unavailable for some files",

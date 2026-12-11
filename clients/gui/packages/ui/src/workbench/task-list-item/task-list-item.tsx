@@ -2,7 +2,7 @@ import { TitleTooltip } from "../../components/tooltip/tooltip.js";
 /* Adapted from ZCode 872ad960 TaskListItem.tsx: original default row markup,
  * title overflow and action geometry. Core supplies state and callbacks. */
 import { memo, type ReactNode, type ComponentProps } from "react";
-import { Cloud, LoaderIcon, CircleDashed, GitFork } from "lucide-react";
+import { ArchiveRestore, Cloud, LoaderIcon, CircleDashed, GitFork } from "lucide-react";
 import {
   ArchiveChatIcon as Archive,
   PinChatIcon as Pin,
@@ -15,6 +15,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../../components/dropdown-menu/dropdown-menu.js";
 import { HoverActions } from "../../components/hover-actions/hover-actions.js";
@@ -23,14 +24,21 @@ export type TaskListItemLabels = {
   statePending?: string;
   running?: string;
   attention?: string;
+  failed?: string;
   unread?: string;
   pin?: string;
   unpin?: string;
   archive?: string;
+  unarchive?: string;
   rename?: string;
+  markRead?: string;
+  markUnread?: string;
+  moveUp?: string;
+  moveDown?: string;
   moreActions?: (title: string) => string;
   pinAction?: (title: string, pinned: boolean) => string;
   archiveAction?: (title: string) => string;
+  unarchiveAction?: (title: string) => string;
 };
 
 const ACCESSIBLE_ACTION_TITLE_MAX_CHARS = 48;
@@ -56,11 +64,13 @@ export const MemoTaskItem = memo(function TaskListItem({
   id,
   title,
   worktree,
+  hasWorktree,
   cloud = false,
   active,
   pinned,
   running,
   attention,
+  failed = false,
   archived,
   disabled,
   unread = false,
@@ -80,15 +90,23 @@ export const MemoTaskItem = memo(function TaskListItem({
   onRename,
   onPin,
   onArchive,
+  onUnarchive,
+  onToggleRead,
+  onMoveUp,
+  onMoveDown,
+  canMoveUp = false,
+  canMoveDown = false,
 }: {
   id: string;
   title: string;
   worktree?: { branch: string; directory: string; state?: string };
+  hasWorktree?: boolean;
   cloud?: boolean;
   active: boolean;
   pinned: boolean;
   running: boolean;
   attention: boolean;
+  failed?: boolean;
   archived: boolean;
   disabled: boolean;
   unread?: boolean;
@@ -108,11 +126,23 @@ export const MemoTaskItem = memo(function TaskListItem({
   onRename: () => void;
   onPin: () => void;
   onArchive?: () => void;
+  onUnarchive?: () => void;
+  onToggleRead?: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
 }) {
+  const showWorktree = hasWorktree ?? Boolean(worktree);
   const pinLabel = labels?.pin ?? "置顶";
   const unpinLabel = labels?.unpin ?? "取消置顶";
   const archiveLabel = labels?.archive ?? "归档";
+  const unarchiveLabel = labels?.unarchive ?? "取消归档";
   const renameLabel = labels?.rename ?? "重命名";
+  const markReadLabel = labels?.markRead ?? "标为已读";
+  const markUnreadLabel = labels?.markUnread ?? "标为未读";
+  const moveUpLabel = labels?.moveUp ?? "上移";
+  const moveDownLabel = labels?.moveDown ?? "下移";
   const actionTitle = compactAccessibleTitle(title);
   const surface = (
     <li
@@ -135,7 +165,14 @@ export const MemoTaskItem = memo(function TaskListItem({
         "group/task-item navigation-task-row relative flex cursor-pointer gap-2 transition-[background-color,border-color,box-shadow] items-center",
       )}
     >
-      {(nested || pinned || statePending || running || attention || unread || archived) && (
+      {(nested ||
+        pinned ||
+        statePending ||
+        running ||
+        attention ||
+        failed ||
+        unread ||
+        archived) && (
         <div className="relative flex size-4 shrink-0 items-center justify-center">
           {statePending ? (
             <TitleTooltip title={labels?.statePendingTooltip ?? "打开任务以更新状态"}>
@@ -154,6 +191,12 @@ export const MemoTaskItem = memo(function TaskListItem({
               className="size-1.5 rounded-full bg-warning"
               role="img"
               aria-label={labels?.attention ?? "等待处理"}
+            />
+          ) : failed ? (
+            <span
+              className="size-1.5 rounded-full bg-status-error"
+              role="img"
+              aria-label={labels?.failed ?? "出错了"}
             />
           ) : unread ? (
             <span
@@ -181,7 +224,7 @@ export const MemoTaskItem = memo(function TaskListItem({
           </div>
         </div>
       </div>
-      {worktree && (
+      {showWorktree && (
         <TitleTooltip title={worktreeTitle}>
           <span
             data-testid="task-worktree-badge"
@@ -192,7 +235,7 @@ export const MemoTaskItem = memo(function TaskListItem({
           </span>
         </TitleTooltip>
       )}
-      {!worktree && cloud && (
+      {!showWorktree && cloud && (
         <TitleTooltip title={cloudTitle ?? cloudLabel}>
           <span
             data-testid="task-cloud-badge"
@@ -222,21 +265,37 @@ export const MemoTaskItem = memo(function TaskListItem({
           >
             <Pin className="size-4" />
           </Button>
-          {/* 运行中仍交给 Core 拒绝并显示原因，不在本地提前禁用或移走。 */}
-          {onArchive && (
+          {/* 运行中仍交给 Core 拒绝并显示原因，不在本地提前禁用或移走；已归档行切换为取消归档。 */}
+          {archived && onUnarchive ? (
             <Button
               variant="ghost"
               size="icon-xs"
               aria-label={
-                labels?.archiveAction
-                  ? labels.archiveAction(actionTitle)
-                  : `${archiveLabel} ${actionTitle}`
+                labels?.unarchiveAction
+                  ? labels.unarchiveAction(actionTitle)
+                  : `${unarchiveLabel} ${actionTitle}`
               }
-              disabled={disabled || archived}
-              onClick={onArchive}
+              disabled={disabled}
+              onClick={onUnarchive}
             >
-              <Archive className="size-4" />
+              <ArchiveRestore className="size-4" />
             </Button>
+          ) : (
+            onArchive && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={
+                  labels?.archiveAction
+                    ? labels.archiveAction(actionTitle)
+                    : `${archiveLabel} ${actionTitle}`
+                }
+                disabled={disabled || archived}
+                onClick={onArchive}
+              >
+                <Archive className="size-4" />
+              </Button>
+            )
           )}
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -261,11 +320,37 @@ export const MemoTaskItem = memo(function TaskListItem({
               <DropdownMenuItem onClick={onPin} disabled={disabled}>
                 {pinned ? unpinLabel : pinLabel}
               </DropdownMenuItem>
-              {organizationActions}
-              {onArchive && (
-                <DropdownMenuItem onClick={onArchive} disabled={disabled || archived}>
-                  {archiveLabel}
+              {organizationActions ??
+                ((onToggleRead || onMoveUp || onMoveDown) && (
+                  <>
+                    {onToggleRead && (
+                      <DropdownMenuItem onClick={onToggleRead}>
+                        {unread ? markReadLabel : markUnreadLabel}
+                      </DropdownMenuItem>
+                    )}
+                    {onMoveUp && (
+                      <DropdownMenuItem onClick={onMoveUp} disabled={!canMoveUp}>
+                        {moveUpLabel}
+                      </DropdownMenuItem>
+                    )}
+                    {onMoveDown && (
+                      <DropdownMenuItem onClick={onMoveDown} disabled={!canMoveDown}>
+                        {moveDownLabel}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                  </>
+                ))}
+              {archived && onUnarchive ? (
+                <DropdownMenuItem onClick={onUnarchive} disabled={disabled}>
+                  {unarchiveLabel}
                 </DropdownMenuItem>
+              ) : (
+                onArchive && (
+                  <DropdownMenuItem onClick={onArchive} disabled={disabled || archived}>
+                    {archiveLabel}
+                  </DropdownMenuItem>
+                )
               )}
             </DropdownMenuContent>
           </DropdownMenu>

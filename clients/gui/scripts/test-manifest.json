@@ -1225,6 +1225,14 @@
     "notes": "Quantitative multi-view UI audit (Light/Dark, zh-CN/en, 1280/420@18px/390, overflow/full-load & steady CLS/reduced-motion, optional throttling & video) and contact sheet generator."
   },
   {
+    "script": "test:sidebar-p0",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["ui", "conversation"],
+    "requires": ["browser"],
+    "notes": "PR-S1 sidebar P0 browser smoke: sibling 0-rerender across 50 streaming deltas, collapsed aria-controls + pointer drop onto collapsed project header, Cmd+K keyboard nav, focus-safe shortcuts, and locale-neutral toggle focus restore."
+  },
+  {
     "script": "test:layout-shift",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],

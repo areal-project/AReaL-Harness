@@ -10,13 +10,23 @@ import {
 } from "../components/ui/dialog.js";
 import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import type { useSidebarNavigation } from "../state/useSidebarNavigation.js";
+import type { SidebarActions, useSidebarNavigation } from "../state/useSidebarNavigation.js";
 
-const SidebarContext = createContext<ReturnType<typeof useSidebarNavigation> | null>(null);
+const SidebarViewContext = createContext<ReturnType<typeof useSidebarNavigation> | null>(null);
+const SidebarActionsContext = createContext<SidebarActions | null>(null);
 export const ArchiveConfirmContext = createContext<() => Promise<boolean>>(async () => false);
+
+/** 仅供容器组件（SidebarContent / SidebarProjectGroup / SidebarSearch / SidebarRename）消费，叶子行禁止订阅。 */
 export function useSidebarContext() {
-  const context = useContext(SidebarContext);
+  const context = useContext(SidebarViewContext);
   if (!context) throw new Error("Sidebar context is missing");
+  return context;
+}
+
+/** 供叶子行 SidebarTaskRow 消费的引用稳定动作上下文，流式更新期间绝不触发兄弟行重渲染。 */
+export function useSidebarActions() {
+  const context = useContext(SidebarActionsContext);
+  if (!context) throw new Error("Sidebar actions context is missing");
   return context;
 }
 
@@ -68,11 +78,13 @@ export function SidebarScope(props: {
   children: ReactNode;
 }) {
   return (
-    <SidebarContext.Provider value={props.model}>
-      <ArchiveConfirmContext.Provider value={props.confirmArchive}>
-        {props.children}
-        <SidebarRename />
-      </ArchiveConfirmContext.Provider>
-    </SidebarContext.Provider>
+    <SidebarActionsContext.Provider value={props.model.actions}>
+      <SidebarViewContext.Provider value={props.model}>
+        <ArchiveConfirmContext.Provider value={props.confirmArchive}>
+          {props.children}
+          <SidebarRename />
+        </ArchiveConfirmContext.Provider>
+      </SidebarViewContext.Provider>
+    </SidebarActionsContext.Provider>
   );
 }

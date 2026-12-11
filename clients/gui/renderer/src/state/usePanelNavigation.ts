@@ -162,29 +162,9 @@ export function usePanelNavigation(
   };
   const subscribeShortcuts = () => {
     const listener = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      if (
-        session.readOnly &&
-        !(
-          (event.metaKey || event.ctrlKey) &&
-          (event.key.toLowerCase() === "k" || (event.key === "," && canOpenSettings))
-        )
-      )
-        return;
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key === ","
-      ) {
-        if (!canOpenSettings) return;
-        event.preventDefault();
-        if (!settingsOpen && !document.querySelector('[data-slot="dialog-content"]'))
-          showPanel("settings");
-        return;
-      }
+      if (event.defaultPrevented || event.isComposing) return;
       if (!initialReleased) return;
-      if (project?.id && !settingsOpen && !event.altKey) {
+      if (!session.readOnly && project?.id && !settingsOpen && !event.altKey) {
         const key = event.key.toLowerCase();
         const panelShortcut =
           event.ctrlKey && event.shiftKey && key === "g"
@@ -216,14 +196,10 @@ export function usePanelNavigation(
           return;
         }
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        navigation.toggleSearch();
-      }
       if (
         event.key === "Escape" &&
         !document.querySelector(
-          '[data-slot="dialog-content"], [data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="context-menu-content"]',
+          '[data-slot="dialog-content"], [role="dialog"][aria-modal="true"], [data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="context-menu-content"]',
         )
       ) {
         navigation.dismissSearch();
@@ -241,6 +217,7 @@ export function usePanelNavigation(
     hidePanel,
     showPanel,
     openSettings,
+    canOpenSettings,
     subscribeNarrowLayout,
     subscribeShortcuts,
   };

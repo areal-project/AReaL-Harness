@@ -178,3 +178,58 @@ describe("row action aria-label bounds", () => {
     }
   });
 });
+
+describe("PR-S1 scalar status, failed dot, and unarchive action", () => {
+  it("renders static bg-status-error dot for failed rows and scalar hasWorktree badge", () => {
+    const html = renderToStaticMarkup(
+      createElement(MemoTaskItem, {
+        id: "failed-thread",
+        title: "Failed conversation",
+        hasWorktree: true,
+        worktreeLabel: "Worktree · feat/fix",
+        worktreeTitle: "Worktree · feat/fix",
+        active: false,
+        pinned: false,
+        running: false,
+        attention: false,
+        failed: true,
+        archived: false,
+        disabled: false,
+        labels: { failed: "Something went wrong" },
+        onSelect() {},
+        onRename() {},
+        onPin() {},
+        onArchive() {},
+      }),
+    );
+    expect(html).toContain("bg-status-error");
+    expect(html).toContain('aria-label="Something went wrong"');
+    expect(html).toContain('data-testid="task-worktree-badge"');
+  });
+
+  it("switches archived row quick action to unarchive when onUnarchive is provided", () => {
+    const html = renderToStaticMarkup(
+      createElement(MemoTaskItem, {
+        id: "archived-thread",
+        title: "Archived chat",
+        active: false,
+        pinned: false,
+        running: false,
+        attention: false,
+        archived: true,
+        disabled: false,
+        labels: {
+          unarchive: "Unarchive",
+          unarchiveAction: (name) => `Unarchive ${name}`,
+        },
+        onSelect() {},
+        onRename() {},
+        onPin() {},
+        onArchive() {},
+        onUnarchive() {},
+      }),
+    );
+    expect(html).toContain('aria-label="Unarchive Archived chat"');
+    expect(html).not.toContain('aria-label="Archive Archived chat"');
+  });
+});

@@ -196,6 +196,7 @@ export function WorkspaceNavigation({
         variant="ghost-subtle"
         size="icon"
         data-kubai-trigger
+        data-sidebar-toggle="true"
         aria-label={
           sidebar ? t("common.navigation.collapseSidebar") : t("common.navigation.expandSidebar")
         }

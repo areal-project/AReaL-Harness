@@ -11,8 +11,16 @@ impl Engine {
         self.mutate(move |engine| async move {
             let cell = engine.raw_cell(&thread_id).await?;
             let mut state = cell.state.lock().await;
-            if !state.thread.is_read_only_side() {
-                return Err(invalid("only Side conversations can be restored here"));
+            let is_main = state.thread.parent_thread_id.is_none()
+                && !state.thread.is_side()
+                && !matches!(
+                    state.thread.source.as_str(),
+                    "nativeTaskAgent" | "nativeResearchAgent"
+                );
+            if !(is_main || state.thread.is_read_only_side()) {
+                return Err(invalid(
+                    "only main or read-only Side conversations can be restored here",
+                ));
             }
             if !state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
                 return Ok(json!({"threadId":thread_id,"archived":false}));

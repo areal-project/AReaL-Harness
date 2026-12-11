@@ -226,6 +226,7 @@ export type ReadProject = Record<string, unknown> & {
   summaries: (NavigationSummary & ExecutionView)[];
   summariesLoaded: boolean;
   summariesFreshness: "fresh" | "cached" | "unknown";
+  hasUnknownMemberSummaries?: boolean;
 };
 
 /** Electron 外壳独有的应用状态；业务数据一律来自 Host 读模型。 */
@@ -588,7 +589,7 @@ export function createHostSnapshotProjector(
     | {
         navigation: ReturnType<typeof Object> | undefined;
         shellSettings: Record<string, unknown> | undefined;
-        unloadedKey: string;
+        unloadedEntries: ReadonlyArray<readonly [id: string, summaries: ReadProject["summaries"]]>;
         value: NonNullable<Snapshot["library"]>;
       }
     | undefined;
@@ -898,6 +899,7 @@ export function createHostSnapshotProjector(
         summaries,
         summariesLoaded: project.summaries.state === "fresh",
         summariesFreshness: project.summaries.state,
+        hasUnknownMemberSummaries: project.summaries.state === "unknown",
         pending: [],
         outcomes: outcomes ?? {},
         error: null,
@@ -965,6 +967,16 @@ export function createHostSnapshotProjector(
           owners.every((owner, index) => owner === cached.owners[index])
         )
           return cached.value;
+        const summaries =
+          cached &&
+          cached.owners.length === owners.length &&
+          owners.every((owner, index) => owner.summaries === cached.owners[index].summaries)
+            ? cached.value.summaries
+            : owners.flatMap((owner) => owner.summaries);
+        // 在聚合为 cached 之前记录是否存在未加载/unknown 子工作树，避免归档空态误判。
+        const hasUnknownMemberSummaries = owners.some(
+          (owner) => owner.summariesFreshness === "unknown",
+        );
         const value: ReadProject = {
           ...logical,
           configurations: Object.fromEntries(
@@ -973,7 +985,7 @@ export function createHostSnapshotProjector(
           outcomes: Object.assign({}, ...owners.map((owner) => owner.outcomes)),
           conversationReads: Object.assign({}, ...owners.map((owner) => owner.conversationReads)),
           observationErrors: Object.assign({}, ...owners.map((owner) => owner.observationErrors)),
-          summaries: owners.flatMap((owner) => owner.summaries),
+          summaries,
           summariesLoaded: owners.every((owner) => owner.summariesLoaded),
           // 多工作树项目聚合 freshness：任一所有者尚未 fresh 时按 cached/unknown 聚合，
           // 避免 summariesLoaded=false 与逻辑项目 summariesFreshness="fresh" 组合误触发全列表 statePending 闪烁。
@@ -985,6 +997,7 @@ export function createHostSnapshotProjector(
                 )
               ? "cached"
               : "unknown",
+          hasUnknownMemberSummaries,
           state: {
             ...logical.state,
             ...(owners.some((owner) => owner.state.tasks)
@@ -1011,10 +1024,10 @@ export function createHostSnapshotProjector(
     const logicalIds = new Set(projects.map((project) => project.id));
     for (const key of logicalViews.keys()) if (!logicalIds.has(key)) logicalViews.delete(key);
     const { settings: shellSettings, connectionStage, ...shellState } = shellExtras ?? {};
-    let unloadedKey = "";
+    const unloadedEntries: Array<readonly [id: string, summaries: ReadProject["summaries"]]> = [];
     for (const project of projects) {
       if (!project.summariesLoaded) {
-        unloadedKey += `${project.id}:${project.summaries.length}\0`;
+        unloadedEntries.push([project.id, project.summaries]);
       }
     }
     let libraryValue: NonNullable<Snapshot["library"]>;
@@ -1022,8 +1035,12 @@ export function createHostSnapshotProjector(
       cachedLibrary &&
       cachedLibrary.navigation === navigation &&
       cachedLibrary.shellSettings === shellSettings &&
-      cachedLibrary.unloadedKey === unloadedKey &&
-      unloadedKey === ""
+      cachedLibrary.unloadedEntries.length === unloadedEntries.length &&
+      unloadedEntries.every(
+        ([id, summaries], index) =>
+          cachedLibrary!.unloadedEntries[index][0] === id &&
+          Object.is(cachedLibrary!.unloadedEntries[index][1], summaries),
+      )
     ) {
       libraryValue = cachedLibrary.value;
     } else {
@@ -1066,7 +1083,7 @@ export function createHostSnapshotProjector(
       cachedLibrary = {
         navigation,
         shellSettings,
-        unloadedKey,
+        unloadedEntries,
         value: libraryValue,
       };
     }

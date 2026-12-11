@@ -1,5 +1,5 @@
 import { AppProviders, WorkbenchProviders } from "./app-shell/WorkbenchProviders.js";
-import React, { useEffect, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { WorkSurface, WorkbenchShell } from "./app-shell/WorkbenchShell.js";
 import { BackendStatusNotice } from "./BackendStatusNotice.js";
 import { useIsQuitting } from "./QuitProgressDialog.js";
@@ -36,6 +36,7 @@ import { useStartupPresentation } from "./state/useStartupPresentation.js";
 import { useStartupRecovery } from "./state/useStartupRecovery.js";
 import { useWorkbenchAppearance } from "./state/useWorkbenchAppearance.js";
 import { useWorkbenchNavigation } from "./state/useWorkbenchNavigation.js";
+import { useWorkbenchShortcuts } from "./state/useWorkbenchShortcuts.js";
 import { useWorkbenchSurfaces } from "./state/useWorkbenchSurfaces.js";
 import { useWorkspaceAnnotation } from "./state/useWorkspaceAnnotation.js";
 import { useWorkspaceDocuments } from "./state/useWorkspaceDocuments.js";
@@ -367,14 +368,6 @@ function AppContent({ services }: { services: PlatformServices }) {
     snapshot.connection?.state,
     restoreConversation,
   ]);
-  useEffect(navigationCommands.subscribeShortcuts, [
-    initialReleased,
-    project?.id,
-    snapshot.projects,
-    workspaceHistory,
-    settingsOpen,
-    taskCenterOpen,
-  ]);
   const panelNavigation = usePanelNavigation(
     session,
     workspacePanels,
@@ -387,6 +380,49 @@ function AppContent({ services }: { services: PlatformServices }) {
     contextReturn,
   );
   const { setTerminalOpen, showFiles, openTerminal, hidePanel, showPanel } = panelNavigation;
+  const stepConversation = useCallback(
+    (delta: -1 | 1) => {
+      const ordered = summaries
+        .filter((row) => !row.archived)
+        .sort(
+          (a, b) =>
+            b.updatedAt - a.updatedAt ||
+            a.activityRank - b.activityRank ||
+            (b.summary.createdAt ?? 0) - (a.summary.createdAt ?? 0) ||
+            a.summary.id.localeCompare(b.summary.id),
+        );
+      if (ordered.length === 0) return;
+      const currentIndex = ordered.findIndex(
+        (row) => row.owner.id === project?.id && row.summary.id === threadId,
+      );
+      const nextIndex =
+        currentIndex < 0
+          ? delta > 0
+            ? 0
+            : ordered.length - 1
+          : Math.max(0, Math.min(ordered.length - 1, currentIndex + delta));
+      const target = ordered[nextIndex];
+      if (!target || (target.owner.id === project?.id && target.summary.id === threadId)) return;
+      void requestNavigation(() => void open(target.owner.id, target.summary.id));
+    },
+    [summaries, project?.id, threadId, requestNavigation, open],
+  );
+  useWorkbenchShortcuts({
+    initialReleased,
+    readOnly: session.readOnly,
+    conversationCreateReadOnly:
+      session.readOnly ||
+      (services.capabilities?.conversationCreate ?? services.capabilities?.mutations) === false,
+    canOpenSettings: panelNavigation.canOpenSettings,
+    settingsOpen,
+    openSettings: () => showPanel("settings"),
+    toggleSearch: navigation.toggleSearch,
+    toggleSidebar: () => setSidebar((value) => !value),
+    stepConversation,
+    traverseWorkspaceHistory,
+    openWorkspace: () => void requestNavigation(() => void choose()),
+    newTask: () => void newTask(),
+  });
   useEffect(panelNavigation.subscribeNarrowLayout, [panel, workspaceView]);
   useEffect(panelNavigation.subscribeShortcuts, [
     initialReleased,
@@ -396,15 +432,48 @@ function AppContent({ services }: { services: PlatformServices }) {
     terminalLocation,
     openBrowser,
   ]);
+  const sidebarAppearance = useMemo(
+    () => ({
+      sidebarWidth,
+      setSidebarWidth,
+      collapsedProjects,
+      setCollapsedProjects,
+      toggleSidebarGroup,
+    }),
+    [sidebarWidth, setSidebarWidth, collapsedProjects, setCollapsedProjects, toggleSidebarGroup],
+  );
+  const closeSidebarPanels = useCallback(() => workspacePanels.selectPanel(""), [workspacePanels]);
+  const onOpenProjectTasks = useCallback(
+    (pid: string) => {
+      surfaces.leaveSettings();
+      surfaces.leaveBots();
+      tasks.openCatalog(pid);
+    },
+    [surfaces, tasks],
+  );
+  const onUpgradeHistory = useMemo(
+    () => (upgradeAvailable ? () => setUpgradeOpenRequest((value) => value + 1) : undefined),
+    [upgradeAvailable],
+  );
   const conversationReferences = summaries
     .filter((row) => row.owner.id === project?.id && row.summary.id !== thread?.id && !row.archived)
     .sort((a, b) => b.updatedAt - a.updatedAt || a.summary.id.localeCompare(b.summary.id))
-    .map((row) => ({ threadId: row.summary.id, title: row.title, updatedAt: row.updatedAt }));
+    .map((row) => ({
+      threadId: row.summary.id,
+      title: row.isUntitledFallback ? t("common.navigation.newConversation") : row.title,
+      updatedAt: row.updatedAt,
+    }));
   const pending = project?.pending?.some((p: Data) => p.params?.threadId === threadId);
+  const currentRow = threadId
+    ? summaries.find((r) => r.owner.id === project?.id && r.summary.id === threadId)
+    : undefined;
   const currentTitle = threadId
-    ? (summaries.find((r) => r.owner.id === project?.id && r.summary.id === threadId)?.title ??
-      t("startup.loadingConversation"))
-    : "新对话";
+    ? currentRow
+      ? currentRow.isUntitledFallback
+        ? t("common.navigation.newConversation")
+        : currentRow.title
+      : t("startup.loadingConversation")
+    : t("common.navigation.newConversation");
   const workspaceFileTree =
     filesOpen && project ? (
       <WorkspaceFileTree
@@ -607,6 +676,7 @@ function AppContent({ services }: { services: PlatformServices }) {
                 setError={setError}
                 snapshot={snapshot}
                 projects={projects}
+                hiddenProjects={session.hiddenProjects}
                 summaries={summaries}
                 projectId={project?.id}
                 threadId={threadId}
@@ -614,13 +684,7 @@ function AppContent({ services }: { services: PlatformServices }) {
                 pluginsOpen={pluginsOpen}
                 sidebar={sidebar}
                 visible={!botsOpen}
-                appearance={{
-                  sidebarWidth,
-                  setSidebarWidth,
-                  collapsedProjects,
-                  setCollapsedProjects,
-                  toggleSidebarGroup,
-                }}
+                appearance={sidebarAppearance}
                 workspaceNavigation={workspaceNavigation}
                 applicationRail={applicationRail}
                 navigation={navigation}
@@ -628,16 +692,10 @@ function AppContent({ services }: { services: PlatformServices }) {
                 requestNavigation={requestNavigation}
                 choose={choose}
                 newTask={newTask}
-                onUpgradeHistory={
-                  upgradeAvailable ? () => setUpgradeOpenRequest((value) => value + 1) : undefined
-                }
+                onUpgradeHistory={onUpgradeHistory}
                 open={open}
-                closePanels={() => workspacePanels.selectPanel("")}
-                onOpenProjectTasks={(pid) => {
-                  surfaces.leaveSettings();
-                  surfaces.leaveBots();
-                  tasks.openCatalog(pid);
-                }}
+                closePanels={closeSidebarPanels}
+                onOpenProjectTasks={onOpenProjectTasks}
               />
             </ErrorBoundary>
             {botsEnabled && (botsOpen || botsMounted) && (

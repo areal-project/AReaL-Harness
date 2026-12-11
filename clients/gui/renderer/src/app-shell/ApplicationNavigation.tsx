@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { FileMenuChevronIcon } from "../interfaceIcons.js";
+import { useI18n } from "../i18n/IntlProvider.js";
 import { NavSearchIcon } from "../navigationIcons.js";
 import { Button } from "../components/ui/button.js";
 
@@ -21,8 +22,9 @@ export function ApplicationRail({
   activeId: string;
   footer?: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
-    <nav className="application-rail" aria-label="应用导航">
+    <nav className="application-rail" aria-label={t("common.navigation.appNav")}>
       {items.map((item) => (
         <Button
           key={item.id}
@@ -51,6 +53,7 @@ export function SidebarWorkspaceHeader({
   title: string;
   onSearch: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="sidebar-workspace-header">
       <strong>{title}</strong>
@@ -58,8 +61,8 @@ export function SidebarWorkspaceHeader({
         variant="ghost"
         size="icon"
         data-kubai-trigger
-        aria-label="搜索任务"
-        title="搜索任务"
+        aria-label={t("common.navigation.searchTasks")}
+        title={t("common.navigation.searchTasks")}
         onClick={onSearch}
       >
         <NavSearchIcon />

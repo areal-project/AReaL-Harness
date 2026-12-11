@@ -468,9 +468,9 @@ export class HostClient {
       () => this.retry(),
     );
   }
-  async #subscribeShell(refresh = false) {
+  async #subscribeShell(refresh = false): Promise<ShellRead | null> {
     const transport = this.#transport;
-    if (!transport) return;
+    if (!transport) return null;
     const epoch = ++this.#shellEpoch;
     const old = previous(this.#reads.shell);
     // 同一连接上的主动重读保留原目录直到新基线到达；标成过期会让界面把项目当成断开并卸下正在提交的输入框。
@@ -480,7 +480,7 @@ export class HostClient {
         .request("shell.unsubscribe", { subscriptionId: old.subscriptionId })
         .catch(() => {});
     const value = await transport.request("shell.subscribe", {});
-    if (epoch !== this.#shellEpoch || transport !== this.#transport) return;
+    if (epoch !== this.#shellEpoch || transport !== this.#transport) return null;
     if (
       !identity(value) ||
       value.sequence !== 0 ||
@@ -491,6 +491,7 @@ export class HostClient {
       throw new Error("Invalid shell baseline");
     const shell: ShellRead = { ...value, snapshot: readShell(value.snapshot) };
     this.#acceptShell(shell);
+    return shell;
   }
   #acceptShell(value: ShellRead) {
     const find = (shell: ShellRead | undefined, id: string | undefined) =>
@@ -859,8 +860,8 @@ export class HostClient {
   commandStatus(projectId: string, commandId: string) {
     return this.query("command.read", projectId, { commandId });
   }
-  /** 创建回执之后重读目录，使新执行项目与会话立即进入同一投影。 */
-  refreshShell() {
+  /** 创建回执之后重读目录，使新执行项目与会话立即进入同一投影；被并发刷新取代或未连接时返回 null。 */
+  refreshShell(): Promise<ShellRead | null> {
     return this.#subscribeShell(true);
   }
   #supportsAutoOpen(

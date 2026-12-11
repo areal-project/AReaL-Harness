@@ -65,15 +65,10 @@ it("defaults full web settings navigation to providers while falling back when r
   expect(restricted.state).toEqual({ open: true, tab: "usage" });
 });
 
-it.each([false, true])("settings shortcut follows the same domain grant: %s", (allowed) => {
-  const f = fixture(allowed ? ["providers"] : []);
-  const unsubscribe = f.navigation.subscribeShortcuts();
-  const event = new Event("keydown", { cancelable: true });
-  Object.assign(event, { key: ",", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false });
-  f.page.dispatchEvent(event);
-  expect(f.state.open).toBe(allowed);
-  expect(event.defaultPrevented).toBe(allowed);
-  unsubscribe();
+it("exposes canOpenSettings following the same domain grant", () => {
+  expect(fixture([]).navigation.canOpenSettings).toBe(false);
+  expect(fixture(["providers"]).navigation.canOpenSettings).toBe(true);
+  expect(fixture(undefined, true, true).navigation.canOpenSettings).toBe(true);
 });
 
 it("an observe-only client cannot open settings through the button handler", () => {
@@ -82,29 +77,13 @@ it("an observe-only client cannot open settings through the button handler", () 
   expect(f.state).toEqual({ open: false, tab: "" });
 });
 
-it.each(["direct", "panel", "shortcut"])(
-  "opens recovery settings before startup releases via %s",
-  (entry) => {
-    const f = fixture(["providers"], false);
-    if (entry === "direct") f.navigation.openSettings("providers");
-    else if (entry === "panel") f.navigation.showPanel("settings");
-    else {
-      const unsubscribe = f.navigation.subscribeShortcuts();
-      const event = new Event("keydown", { cancelable: true });
-      Object.assign(event, {
-        key: ",",
-        ctrlKey: true,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-      });
-      f.page.dispatchEvent(event);
-      unsubscribe();
-    }
-    expect(f.state).toEqual({ open: true, tab: "providers" });
-    expect(f.selectPanel).not.toHaveBeenCalled();
-  },
-);
+it.each(["direct", "panel"])("opens recovery settings before startup releases via %s", (entry) => {
+  const f = fixture(["providers"], false);
+  if (entry === "direct") f.navigation.openSettings("providers");
+  else f.navigation.showPanel("settings");
+  expect(f.state).toEqual({ open: true, tab: "providers" });
+  expect(f.selectPanel).not.toHaveBeenCalled();
+});
 
 it("does not grant settings or execution panels during failed startup", () => {
   const f = fixture([], false);
@@ -121,15 +100,4 @@ it("a persisted desktop conversation still allows application settings", () => {
   expect(f.state.tab).toBe("general");
   f.navigation.showPanel("processes");
   expect(f.selectPanel).not.toHaveBeenCalled();
-});
-
-it("a persisted desktop conversation still accepts the settings shortcut", () => {
-  const f = fixture(undefined, true, true);
-  const unsubscribe = f.navigation.subscribeShortcuts();
-  const event = new Event("keydown", { cancelable: true });
-  Object.assign(event, { key: ",", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false });
-  f.page.dispatchEvent(event);
-  expect(f.state.open).toBe(true);
-  expect(event.defaultPrevented).toBe(true);
-  unsubscribe();
 });

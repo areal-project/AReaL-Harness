@@ -1,0 +1,308 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { IntlProvider } from "react-intl";
+import { TooltipProvider } from "../src/components/ui/tooltip.js";
+import { catalogs } from "../src/i18n/messages.js";
+import type { Action, Data, Snapshot } from "../src/services.js";
+import { conversationCatalog } from "../src/state/conversationCatalog.js";
+import { createNavigationWorkspace } from "../src/state/navigationWorkspace.js";
+import { useWorkbenchShortcuts } from "../src/state/useWorkbenchShortcuts.js";
+import { ConversationNavigation } from "../src/views/ConversationNavigation.js";
+import { WorkspaceNavigation } from "../src/views/WorkbenchChrome.js";
+import "../src/styles.css";
+import "../src/workbench.css";
+
+declare global {
+  interface Window {
+    sidebarP0Counts: {
+      outerRow: Record<string, number>;
+      innerMemo: Record<string, number>;
+    };
+    sidebarP0Fixture: {
+      pushStreamDelta: (step: number) => Promise<number>;
+      setLocale: (locale: "zh-CN" | "en") => Promise<void>;
+      getLibraryCommands: () => unknown[];
+      getShortcutCalls: () => Record<string, number>;
+      getOpened: () => Array<{ projectId: string; threadId: string }>;
+      getNavigationQuery: () => string;
+    };
+  }
+}
+
+const initialActiveSummaries = Array.from({ length: 8 }, (_, index) => ({
+  id: `t-${index}`,
+  preview: `Active conversation ${index}`,
+  createdAt: 1000 + index,
+  updatedAt: 2000 - index,
+}));
+
+const collapsedSummaries = Array.from({ length: 3 }, (_, index) => ({
+  id: `c-${index}`,
+  preview: `Collapsed conversation ${index}`,
+  createdAt: 500 + index,
+  updatedAt: 900 - index,
+}));
+
+function makeActiveOwner(deltaText: string): Data {
+  return {
+    id: "p-active",
+    root: "/workspace/active",
+    projectless: false,
+    pending: [],
+    summaries: initialActiveSummaries,
+    summariesLoaded: true,
+    summariesFreshness: "fresh",
+    hasUnknownMemberSummaries: false,
+    state: {
+      connected: true,
+      threads: {
+        "t-0": {
+          id: "t-0",
+          displayHistory: { complete: true },
+          turns: [
+            {
+              id: "turn-1",
+              status: "inProgress",
+              items: [
+                {
+                  id: "u1",
+                  type: "userMessage",
+                  content: [{ type: "text", text: "Active conversation 0" }],
+                },
+                { id: "a1", type: "agentMessage", text: deltaText },
+              ],
+            },
+          ],
+        },
+      },
+      interactions: {},
+    },
+  };
+}
+
+const collapsedOwner: Data = {
+  id: "p-collapsed",
+  root: "/workspace/collapsed",
+  projectless: false,
+  pending: [],
+  summaries: collapsedSummaries,
+  summariesLoaded: true,
+  summariesFreshness: "fresh",
+  hasUnknownMemberSummaries: false,
+  state: { connected: true, threads: {}, interactions: {} },
+};
+
+const stableLibrary: NonNullable<Snapshot["library"]> = {
+  projects: {
+    "p-active": { title: "Alpha Workspace" },
+    "p-collapsed": { title: "Collapsed Target" },
+  },
+  threads: {
+    "p-collapsed:c-0": { pinned: true },
+  },
+  projectOrder: ["p-active", "p-collapsed"],
+  sections: [],
+  sidebarThreadOrder: [],
+  sidebarRevision: 7,
+  settings: {},
+};
+
+const initialVisibleCounts = { "p-active": 8 };
+
+function SidebarP0Harness() {
+  const [locale, setLocaleState] = useState<"zh-CN" | "en">("zh-CN");
+  const [sidebar, setSidebar] = useState(true);
+  const [activeOwner, setActiveOwner] = useState<Data>(() => makeActiveOwner("delta-0"));
+  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({
+    "p-collapsed": true,
+  });
+  const [navigation] = useState(() => createNavigationWorkspace());
+  const libraryCommands = useRef<unknown[]>([]);
+  const opened = useRef<Array<{ projectId: string; threadId: string }>>([]);
+  const shortcutCalls = useRef<Record<string, number>>({
+    toggleSidebar: 0,
+    toggleSearch: 0,
+    openWorkspace: 0,
+    newTask: 0,
+    stepPrev: 0,
+    stepNext: 0,
+    back: 0,
+    forward: 0,
+    openSettings: 0,
+  });
+
+  // 复刻 useWorkbenchAppearance 的焦点恢复逻辑，验证 en 与 zh-CN 均通过 data-sidebar-toggle 定位。
+  const prevSidebar = useRef(sidebar);
+  useEffect(() => {
+    if (prevSidebar.current === sidebar) return;
+    prevSidebar.current = sidebar;
+    document.querySelector<HTMLButtonElement>('[data-sidebar-toggle="true"]')?.focus();
+  }, [sidebar]);
+
+  const projects = useMemo(() => [activeOwner, collapsedOwner], [activeOwner]);
+  const snapshot = useMemo(
+    () => ({ projects, library: stableLibrary }) as unknown as Snapshot,
+    [projects],
+  );
+  const summaries = useMemo(
+    () => conversationCatalog(projects, stableLibrary, { projectId: "p-active", threadId: "t-0" }),
+    [projects],
+  );
+
+  const toggleSidebarGroup = useCallback(
+    (id: string) => setCollapsedProjects((current) => ({ ...current, [id]: !current[id] })),
+    [],
+  );
+  const noop = useCallback(() => {}, []);
+  const appearance = useMemo(
+    () => ({
+      sidebarWidth: 280,
+      setSidebarWidth: noop,
+      collapsedProjects,
+      setCollapsedProjects,
+      toggleSidebarGroup,
+    }),
+    [collapsedProjects, toggleSidebarGroup, noop],
+  );
+
+  const action = useCallback<Action>(async (name, params) => {
+    if (name === "library") {
+      libraryCommands.current.push(params);
+    }
+    return {} as never;
+  }, []);
+
+  const open = useCallback(async (projectId: string, threadId: string) => {
+    opened.current.push({ projectId, threadId });
+  }, []);
+
+  const choose = useCallback(async () => {
+    shortcutCalls.current.openWorkspace += 1;
+  }, []);
+
+  const newTask = useCallback(() => {
+    shortcutCalls.current.newTask += 1;
+  }, []);
+
+  const services = useMemo(() => ({ fileOpen: async () => ({}) }), []);
+  const requestNavigation = useCallback(async (fn: () => void | Promise<void>) => {
+    await fn();
+    return true;
+  }, []);
+
+  useWorkbenchShortcuts({
+    initialReleased: true,
+    readOnly: false,
+    conversationCreateReadOnly: false,
+    canOpenSettings: true,
+    settingsOpen: false,
+    platformInfo: { platform: "MacIntel", userAgent: "Macintosh" },
+    openSettings: () => {
+      shortcutCalls.current.openSettings += 1;
+    },
+    toggleSearch: () => {
+      shortcutCalls.current.toggleSearch += 1;
+      navigation.toggleSearch();
+    },
+    toggleSidebar: () => {
+      shortcutCalls.current.toggleSidebar += 1;
+      setSidebar((value) => !value);
+    },
+    stepConversation: (delta) => {
+      if (delta < 0) shortcutCalls.current.stepPrev += 1;
+      else shortcutCalls.current.stepNext += 1;
+    },
+    traverseWorkspaceHistory: (delta) => {
+      if (delta < 0) shortcutCalls.current.back += 1;
+      else shortcutCalls.current.forward += 1;
+    },
+    openWorkspace: () => {
+      void choose();
+    },
+    newTask,
+  });
+
+  useEffect(() => {
+    window.sidebarP0Fixture = {
+      async pushStreamDelta(step: number) {
+        const start = performance.now();
+        setActiveOwner(makeActiveOwner(`delta-${step}`.repeat(10)));
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+        return performance.now() - start;
+      },
+      async setLocale(next: "zh-CN" | "en") {
+        setLocaleState(next);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      },
+      getLibraryCommands: () => [...libraryCommands.current],
+      getShortcutCalls: () => ({ ...shortcutCalls.current }),
+      getOpened: () => [...opened.current],
+      getNavigationQuery: () => navigation.getSnapshot().query,
+    };
+  }, [navigation, choose, newTask]);
+
+  const workspaceNavigation = useMemo(
+    () => (
+      <WorkspaceNavigation
+        workspaceHistory={{ entries: [], index: -1 }}
+        taskCenterOpen={false}
+        sidebar={sidebar}
+        setSidebar={setSidebar}
+        traverseWorkspaceHistory={noop}
+      />
+    ),
+    [sidebar, noop],
+  );
+
+  return (
+    <IntlProvider locale={locale} defaultLocale={locale} messages={catalogs[locale]}>
+      <TooltipProvider>
+        <div className="areal-workbench" style={{ display: "flex", height: "100vh" }}>
+          <ConversationNavigation
+            snapshot={snapshot}
+            services={services}
+            setError={noop}
+            projects={projects}
+            summaries={summaries}
+            projectId="p-active"
+            threadId="t-0"
+            taskCenterOpen={false}
+            pluginsOpen={false}
+            sidebar={sidebar}
+            visible
+            appearance={appearance}
+            workspaceNavigation={workspaceNavigation}
+            applicationRail={null}
+            navigation={navigation}
+            action={action}
+            requestNavigation={requestNavigation as never}
+            choose={choose}
+            newTask={newTask}
+            open={open}
+            onOpenProjectTasks={noop}
+            closePanels={noop}
+            initialProjectVisibleCounts={initialVisibleCounts}
+          />
+          <main style={{ flex: 1, padding: 16 }}>
+            {!sidebar && workspaceNavigation}
+            <textarea data-testid="editable-probe" aria-label="editable" />
+            <div data-terminal-surface="true">
+              <div data-testid="terminal-probe" tabIndex={0}>
+                terminal
+              </div>
+            </div>
+            <div data-browser-guest="true">
+              <div data-testid="browser-guest-probe" tabIndex={0}>
+                browser
+              </div>
+            </div>
+          </main>
+        </div>
+      </TooltipProvider>
+    </IntlProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<SidebarP0Harness />);

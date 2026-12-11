@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
+
+const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(join(gui, "app/package.json"));
+const { chromium } = require("playwright-core");
+
+const vite = await createRendererSmokeServer({
+  entry: "test-fixtures/sidebar-p0.tsx",
+  plugins: [
+    {
+      name: "sidebar-p0-render-instrumentation",
+      enforce: "pre",
+      transform(source, id) {
+        if (id.endsWith("/views/ConversationNavigation.tsx")) {
+          const anchor = "const actions = useSidebarActions();";
+          assert.ok(source.includes(anchor), "Expected SidebarTaskRow hook anchor");
+          return source.replace(
+            anchor,
+            `if (window.sidebarP0Counts) { const k = ownerId + ":" + threadId; window.sidebarP0Counts.outerRow[k] = (window.sidebarP0Counts.outerRow[k] || 0) + 1; }\n  ${anchor}`,
+          );
+        }
+        if (id.endsWith("/src/TaskListItem.tsx")) {
+          const anchor = "const { t, locale } = useI18n();";
+          assert.ok(source.includes(anchor), "Expected TaskListItem hook anchor");
+          return source.replace(
+            anchor,
+            `if (window.sidebarP0Counts) { const k = (ownerId || "") + ":" + props.id; window.sidebarP0Counts.innerMemo[k] = (window.sidebarP0Counts.innerMemo[k] || 0) + 1; }\n  ${anchor}`,
+          );
+        }
+      },
+      configureServer(server) {
+        server.middlewares.use(async (req, res, next) => {
+          if (!req.url?.startsWith("/__sidebar-p0.html")) return next();
+          res.setHeader("Content-Type", "text/html");
+          res.end(
+            await server.transformIndexHtml(
+              "/__sidebar-p0.html",
+              '<html><body style="margin:0"><div id="root"></div><script>window.sidebarP0Counts={outerRow:{},innerMemo:{}}</script><script type="module" src="/test-fixtures/sidebar-p0.tsx"></script></body></html>',
+            ),
+          );
+        });
+      },
+    },
+  ],
+});
+
+let browser;
+const pageErrors = [];
+try {
+  await vite.listen();
+  const launchOptions = { headless: true };
+  if (process.env.AREAL_CHROMIUM_BIN) {
+    launchOptions.executablePath = process.env.AREAL_CHROMIUM_BIN;
+  } else if (process.platform === "darwin") {
+    launchOptions.executablePath = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  }
+  browser = await chromium.launch(launchOptions);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+
+  await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/__sidebar-p0.html`, {
+    waitUntil: "domcontentloaded",
+  });
+  await page.waitForSelector('[data-testid="task-item-t-7"]');
+
+  // 1. 验证折叠项目保留 aria-controls 目标且挂载 0 个子线程 DOM 节点。
+  const collapsedCheck = await page.evaluate(() => {
+    const toggle = document.querySelector(
+      '[data-sidebar-project="p-collapsed"] button[aria-controls]',
+    );
+    const controlsId = toggle?.getAttribute("aria-controls") ?? "";
+    const target = controlsId ? document.getElementById(controlsId) : null;
+    const childRows = target ? target.querySelectorAll("[data-thread-id]").length : -1;
+    return {
+      controlsId,
+      targetExists: Boolean(target),
+      targetHidden: Boolean(target?.hasAttribute("hidden")),
+      childRows,
+      activeMountedRows: document.querySelectorAll("#project-threads-p-active [data-thread-id]")
+        .length,
+    };
+  });
+  assert.equal(collapsedCheck.controlsId, "project-threads-p-collapsed");
+  assert.equal(collapsedCheck.targetExists, true);
+  assert.equal(collapsedCheck.targetHidden, true);
+  assert.equal(collapsedCheck.childRows, 0);
+  assert.equal(collapsedCheck.activeMountedRows, 8);
+
+  // 2. 验证 50 次流式 delta 下同项目未变兄弟行外层 SidebarTaskRow 与内层 MemoTaskItem 均为 0 次重渲染。
+  const countsBefore = await page.evaluate(() => ({
+    outerRow: { ...window.sidebarP0Counts.outerRow },
+    innerMemo: { ...window.sidebarP0Counts.innerMemo },
+  }));
+  for (let i = 0; i < 8; i += 1) {
+    assert.ok(countsBefore.outerRow[`p-active:t-${i}`] >= 1);
+    assert.ok(countsBefore.innerMemo[`p-active:t-${i}`] >= 1);
+  }
+
+  for (let step = 1; step <= 50; step += 1) {
+    await page.evaluate((s) => window.sidebarP0Fixture.pushStreamDelta(s), step);
+  }
+
+  const countsAfter = await page.evaluate(() => ({
+    outerRow: { ...window.sidebarP0Counts.outerRow },
+    innerMemo: { ...window.sidebarP0Counts.innerMemo },
+  }));
+  for (let i = 1; i < 8; i += 1) {
+    const key = `p-active:t-${i}`;
+    assert.equal(
+      countsAfter.outerRow[key] - countsBefore.outerRow[key],
+      0,
+      `Expected 0 outer SidebarTaskRow rerenders for sibling ${key}`,
+    );
+    assert.equal(
+      countsAfter.innerMemo[key] - countsBefore.innerMemo[key],
+      0,
+      `Expected 0 inner MemoTaskItem rerenders for sibling ${key}`,
+    );
+  }
+
+  // 3. 真实指针拖拽置顶会话 c-0 到折叠项目 p-collapsed 头部并验证提交 dropSidebar。
+  const pinnedSource = page.locator('[data-sidebar-pinned-threads] [data-thread-id="c-0"]');
+  const collapsedHeader = page.locator('[data-sidebar-project="p-collapsed"] .project-row');
+  const srcBox = await pinnedSource.boundingBox();
+  const dstBox = await collapsedHeader.boundingBox();
+  assert.ok(srcBox && dstBox, "Expected bounding boxes for pointer drop");
+  await page.mouse.move(srcBox.x + srcBox.width / 2, srcBox.y + srcBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(srcBox.x + srcBox.width / 2, srcBox.y + srcBox.height / 2 + 12, {
+    steps: 4,
+  });
+  await page.mouse.move(dstBox.x + dstBox.width / 2, dstBox.y + dstBox.height / 2, {
+    steps: 10,
+  });
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const libraryCommands = await page.evaluate(() => window.sidebarP0Fixture.getLibraryCommands());
+  const dropCmd = libraryCommands.find((cmd) => cmd.operation === "dropSidebar");
+  assert.ok(
+    dropCmd,
+    `Expected dropSidebar on collapsed project header, got ${JSON.stringify(libraryCommands)}`,
+  );
+  assert.deepEqual(dropCmd.target, { type: "project", id: "p-collapsed" });
+  assert.equal(dropCmd.source.id, "c-0");
+
+  // 4. 验证快捷键焦点安全矩阵（编辑框 Cmd+B / 终端 / 浏览器客体 / Cmd+Shift+[/] vs Cmd+[/] / 单次 Cmd+O）。
+  await page.focus('[data-testid="editable-probe"]');
+  await page.keyboard.press("Meta+b");
+  await page.focus('[data-testid="terminal-probe"]');
+  await page.keyboard.press("Meta+b");
+  await page.focus('[data-testid="browser-guest-probe"]');
+  await page.keyboard.press("Meta+k");
+  await page.keyboard.press("Meta+o");
+  let shortcutCalls = await page.evaluate(() => window.sidebarP0Fixture.getShortcutCalls());
+  assert.equal(shortcutCalls.toggleSidebar, 0);
+  assert.equal(shortcutCalls.toggleSearch, 0);
+  assert.equal(shortcutCalls.openWorkspace, 0);
+
+  // 回到中性区域验证 Cmd+Shift+[/] 与 Cmd+[/] 分离及 Cmd+O 单次触发。
+  await page.evaluate(() => {
+    document.activeElement?.blur?.();
+  });
+  await page.keyboard.press("Meta+Shift+BracketLeft");
+  await page.keyboard.press("Meta+BracketLeft");
+  await page.keyboard.press("Meta+o");
+  shortcutCalls = await page.evaluate(() => window.sidebarP0Fixture.getShortcutCalls());
+  assert.equal(shortcutCalls.stepPrev, 1);
+  assert.equal(shortcutCalls.back, 1);
+  assert.equal(shortcutCalls.openWorkspace, 1);
+
+  // 5. 验证 Cmd+K 弹框本地 query 隔离、自定义项目名搜索与键盘导航，以及弹窗态屏蔽 Cmd+B。
+  await page.keyboard.press("Meta+k");
+  const searchInput = page.locator('input[role="combobox"]');
+  await searchInput.waitFor({ state: "visible" });
+  await page.keyboard.press("Meta+b");
+  shortcutCalls = await page.evaluate(() => window.sidebarP0Fixture.getShortcutCalls());
+  assert.equal(shortcutCalls.toggleSidebar, 0, "SidebarSearch modal must suppress Cmd+B");
+
+  await searchInput.fill("Alpha Workspace");
+  assert.equal(
+    await page.evaluate(() => window.sidebarP0Fixture.getNavigationQuery()),
+    "",
+    "Cmd+K local query must not mutate navigationWorkspace.query",
+  );
+  await page.keyboard.press("ArrowDown");
+  const secondActive = await page
+    .locator('#sidebar-search-option-1[data-search-active="true"]')
+    .count();
+  assert.equal(secondActive, 1);
+  await page.keyboard.press("Enter");
+  await searchInput.waitFor({ state: "hidden" });
+  const opened = await page.evaluate(() => window.sidebarP0Fixture.getOpened());
+  assert.equal(opened.length, 1);
+
+  // 6. 验证语言无关焦点恢复（zh-CN 与 en）。
+  for (const locale of ["zh-CN", "en"]) {
+    await page.evaluate((l) => window.sidebarP0Fixture.setLocale(l), locale);
+    await page.evaluate(() => {
+      document.activeElement?.blur?.();
+    });
+    await page.keyboard.press("Meta+b");
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute("data-sidebar-toggle") === "true",
+      undefined,
+      { timeout: 2000 },
+    );
+    // 展开回原状并验证再次聚焦
+    await page.keyboard.press("Meta+b");
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute("data-sidebar-toggle") === "true",
+      undefined,
+      { timeout: 2000 },
+    );
+  }
+
+  assert.deepEqual(pageErrors, []);
+  console.log(
+    JSON.stringify({
+      ok: true,
+      collapsedCheck,
+      siblingRerenders: 0,
+      collapsedDropTarget: dropCmd.target,
+      shortcutCalls,
+      openedCount: opened.length,
+    }),
+  );
+} finally {
+  if (browser) await browser.close();
+  await vite.close();
+}

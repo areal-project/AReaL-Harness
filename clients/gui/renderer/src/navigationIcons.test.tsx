@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { IntlProvider } from "react-intl";
 import { SettingsNavigation as UiSettingsNavigation } from "@areal/ui/compositions";
 import { afterEach, expect, it } from "vite-plus/test";
 import { ApplicationRail, SidebarWorkspaceHeader } from "./app-shell/ApplicationNavigation.js";
+import { catalogs } from "./i18n/messages.js";
 import {
   NavAddProjectIcon,
   NavBackIcon,
@@ -79,18 +81,22 @@ it("renders rail and left sidebar icons with expected sizes and active variants"
 
 it("marks ApplicationRail and SidebarWorkspaceHeader buttons with data-kubai-trigger", () => {
   const railHtml = renderToStaticMarkup(
-    <ApplicationRail
-      activeId="home"
-      items={[
-        { id: "home", label: "首页", icon: <RailHomeIcon filled />, onSelect: () => {} },
-        { id: "tasks", label: "任务", icon: <RailTasksIcon />, onSelect: () => {} },
-      ]}
-    />,
+    <IntlProvider locale="zh-CN" messages={catalogs["zh-CN"]}>
+      <ApplicationRail
+        activeId="home"
+        items={[
+          { id: "home", label: "首页", icon: <RailHomeIcon filled />, onSelect: () => {} },
+          { id: "tasks", label: "任务", icon: <RailTasksIcon />, onSelect: () => {} },
+        ]}
+      />
+    </IntlProvider>,
   );
   expect(railHtml.match(/data-kubai-trigger/g)).toHaveLength(2);
 
   const headerHtml = renderToStaticMarkup(
-    <SidebarWorkspaceHeader title="AReaL Harness" onSearch={() => {}} />,
+    <IntlProvider locale="zh-CN" messages={catalogs["zh-CN"]}>
+      <SidebarWorkspaceHeader title="AReaL Harness" onSearch={() => {}} />
+    </IntlProvider>,
   );
   expect(headerHtml).toContain("data-kubai-trigger");
   expect(headerHtml).toContain("kubai-line");
