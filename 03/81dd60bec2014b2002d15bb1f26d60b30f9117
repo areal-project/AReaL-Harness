@@ -1,0 +1,30 @@
+scripts/tests/test_pr_create.py
+  s_a967bb0b582169::t_215dd21503af67 51,53,67,86,114,126-150
+  s_a967bb0b582169::t_14e049cf412eb5 94-96
+scripts/pr-create.py
+  s_a967bb0b582169::t_ea43cdac9f0ca1 80,101,106,113,116,118-123,132
+REVIEW.md
+  s_a967bb0b582169::t_0b140cb020f720 46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0381dd60bec2014b2002d15bb1f26d60b30f9117",
+  "prompts": {},
+  "sessions": {
+    "s_a967bb0b582169": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2695d-7644-7e53-9c5d-b672ac04c874",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b140cb020f720": 1,
+    "t_14e049cf412eb5": 1,
+    "t_215dd21503af67": 1,
+    "t_ea43cdac9f0ca1": 1
+  }
+}
