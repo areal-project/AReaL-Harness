@@ -14,32 +14,12 @@ import type { ReadingAnchor } from "./readingViews.js";
 import type { NativeServices, Snapshot } from "./services.js";
 import type { Observation, HistoryPage, HistoryEntry, PageRecord } from "./host-services.js";
 
-export function closedSidePublisher(
-  client: HostClient,
-  outcomes: Map<string, Record<string, JsonObject>>,
-  target: (entry: { projectId: string; threadId: string }) => { hostProjectId: string } | undefined,
-  publish: () => void,
-) {
-  return (closed: { projectId: string; threadId: string; requestId: string }[]) => {
-    const connection = client.snapshot();
-    if (connection.connection !== "ready") return;
-    for (const entry of closed) {
-      const project = target(entry);
-      if (!project) continue;
-      const key = JSON.stringify([connection.identity.hostId, project.hostProjectId]);
-      outcomes.set(key, {
-        ...outcomes.get(key),
-        [entry.requestId]: {
-          method: "areal/side/close",
-          threadId: entry.threadId,
-          accepted: true,
-          cleanupConfirmed: true,
-        },
-      });
-    }
-    publish();
-  };
-}
+export {
+  closedSidePublisher,
+  settleHostCommand,
+  admitHostCommand,
+  hostCommandOutcome,
+} from "./host-command-lifecycle.js";
 
 export type ReadingTarget = {
   revision: number;
@@ -66,104 +46,6 @@ export type ReadingWindow = {
   expires?: number;
   baselineFirstItemId?: string;
 };
-export function settleHostCommand(
-  result: import("@areal/client").HostCommandResult,
-  operation?: import("./recoveryPresentation.js").RecoveryOperation,
-) {
-  if (result.admissionState === "accepted" || result.admissionState === "pending") return;
-  const rejected = result.admissionState === "rejected";
-  const error = "error" in result ? result.error : undefined;
-  const code =
-    rejected &&
-    error &&
-    typeof error === "object" &&
-    !Array.isArray(error) &&
-    "code" in error &&
-    typeof error.code === "string"
-      ? error.code
-      : undefined;
-  const detail =
-    error && typeof error === "object" && !Array.isArray(error)
-      ? (error as Record<string, unknown>)
-      : undefined;
-  const message =
-    typeof detail?.message === "string" && detail.message ? detail.message : "Host 拒绝了该操作";
-  const outcome = rejected
-    ? { kind: "rejected" }
-    : operation
-      ? { kind: "unconfirmed", operation }
-      : undefined;
-  throw Object.assign(
-    new Error(rejected ? message : "操作结果尚未确认。正在核对原请求，不会自动重发。"),
-    {
-      commandId: result.commandId,
-      requestId: result.commandId,
-      submissionUnknown: !rejected,
-      ...(code ? { code } : {}),
-      ...(typeof detail?.reason === "string" ? { reason: detail.reason } : {}),
-      outcome,
-    },
-  );
-}
-export function admitHostCommand(
-  result: import("@areal/client").HostCommandResult,
-  operation?: import("./recoveryPresentation.js").RecoveryOperation,
-): JsonObject {
-  if (result.admissionState === "accepted") return result;
-  settleHostCommand(
-    result.admissionState === "pending" ? { ...result, admissionState: "unknown" } : result,
-    operation,
-  );
-  throw new Error("Invalid Host admission result");
-}
-export function hostCommandOutcome(result: unknown, requestId: string): JsonObject {
-  const object = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === "object" && !Array.isArray(value);
-  if (!object(result)) throw new Error("Invalid Host command result");
-  if (result.commandId !== requestId) throw new Error("Host command identity changed");
-  if (
-    typeof result.admissionState !== "string" ||
-    !["accepted", "rejected", "pending", "unknown", "notFound"].includes(result.admissionState)
-  )
-    throw new Error("Invalid Host admission state");
-  const accepted = result.admissionState === "accepted";
-  const rejected = result.admissionState === "rejected";
-  const rejectedDetail = rejected && object(result.error) ? result.error : undefined;
-  const rejectedMessage =
-    typeof rejectedDetail?.message === "string" && rejectedDetail.message
-      ? rejectedDetail.message
-      : undefined;
-  const threadId =
-    typeof result.threadId === "string"
-      ? result.threadId
-      : object(result.target) && typeof result.target.threadId === "string"
-        ? result.target.threadId
-        : undefined;
-  const method =
-    result.method === "session.send"
-      ? "turn/start"
-      : result.method === "session.control" &&
-          object(result.target) &&
-          result.target.operation === "steer"
-        ? "turn/steer"
-        : undefined;
-  return {
-    admissionState: result.admissionState,
-    ...(accepted || rejected ? { accepted, status: accepted ? "completed" : "failed" } : {}),
-    ...(rejectedMessage ? { message: rejectedMessage } : {}),
-    ...(threadId ? { threadId } : {}),
-    ...(typeof result.turnId === "string" ? { turnId: result.turnId } : {}),
-    ...(method && threadId
-      ? {
-          operation: {
-            method,
-            requestId,
-            target: { kind: "thread", threadId },
-          },
-        }
-      : {}),
-  };
-}
 /** 任务目录行里能定位到的对话：任务自己的对话和最近、当前运行的对话。 */
 function taskThreads(task: unknown) {
   if (!task || typeof task !== "object") return [];
