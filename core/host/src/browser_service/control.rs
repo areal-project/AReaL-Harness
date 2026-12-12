@@ -5,12 +5,29 @@ impl Page {
         self.state.borrow().clone()
     }
     pub fn current(&self, host: &Host, pixels: bool) -> Result<Value> {
+        self.authorized(host, &permissions("browser.session.subscribe", "", pixels))
+    }
+    pub fn authorized(&self, host: &Host, required: &Permissions) -> Result<Value> {
         let state = self.state.borrow();
+        let local = self.authority.device.is_none() && self.authority.remote.is_none();
+        ensure!(
+            !required.contains(&Permission::LocalHuman) || local,
+            "FORBIDDEN"
+        );
+        let capabilities = ["observe", "submit", "manage"]
+            .into_iter()
+            .filter(|v| match *v {
+                "submit" => required.contains(&Permission::Submit),
+                "manage" => required.contains(&Permission::Manage),
+                _ => true,
+            });
         let target = &state["fence"]["page"]["target"];
         if let Some(device) = &self.authority.device {
             ensure!(
                 host.loopback.current(Some(device))
-                    && host.loopback.browser_permits(device, "submit"),
+                    && capabilities
+                        .clone()
+                        .all(|cap| host.loopback.browser_permits(device, cap)),
                 "FORBIDDEN"
             );
         }
@@ -25,7 +42,9 @@ impl Page {
                     && gateway_owner::grant_allows_project(&active, id(&target["projectId"])?)
                     && active["capabilities"]
                         .as_array()
-                        .is_some_and(|c| c.iter().any(|v| v == "submit")),
+                        .is_some_and(|c| capabilities
+                            .clone()
+                            .all(|cap| c.iter().any(|v| v == cap))),
                 "FORBIDDEN"
             );
         }
@@ -34,7 +53,7 @@ impl Page {
             &self.principal,
             &self.project,
             target,
-            pixels,
+            required,
         )?;
         let (_, generation, _) =
             host.schedules
@@ -106,13 +125,14 @@ impl Page {
         method: &str,
         params: &Value,
         command: &str,
+        required: &Permissions,
     ) -> Result<Value> {
         if self.executing.get() {
             tokio::time::timeout(Duration::from_secs(12), self.drained.notified()).await?;
         }
-        let pixels = method == "browser.capture";
-        let grant = self.current(host, pixels)?;
-        ensure!(grant["browse"] == true, "FORBIDDEN");
+        let pixels = required.contains(&Permission::Capture);
+        let grant = self.authorized(host, required)?;
+
         if params["userIntent"] == true || method == "browser.session.open" {
             ensure!(
                 grant["intent"]["method"] == method
@@ -127,9 +147,13 @@ impl Page {
         let result = host
             .browsers()
             .deployment()?
-            .request(method, &fence, &input)
+            .request_checked(method, &fence, &input, || {
+                self.authorized(host, required)?;
+                ensure!(self.state.borrow()["fence"] == fence, "STALE_GENERATION");
+                Ok(())
+            })
             .await?;
-        self.current(host, pixels)?;
+        self.authorized(host, required)?;
         if pixels && result["blocked"] == true && self.state.borrow()["fence"] == fence {
             self.change("blocked", "human", "ready");
             anyhow::bail!("CAPTURE_BLOCKED");
@@ -152,7 +176,7 @@ impl Page {
             }
             _ => {
                 extra = self.media(host, method, params, &result).await?;
-                self.current(host, pixels)?;
+                self.authorized(host, required)?;
                 self.change("control", "human", "ready");
             }
         }
@@ -186,7 +210,8 @@ impl BrowserService {
             params["arguments"]["operation"].as_str(),
             Some("capture" | "observe")
         );
-        ensure!(page.current(host, pixels)?["browse"] == true, "FORBIDDEN");
+        let required = permissions(method, "", pixels);
+        page.authorized(host, &required)?;
         ensure!(
             state["owner"] == "agent" && state["phase"] == "ready" && !page.executing.get(),
             "CONTROL_BUSY"
@@ -224,12 +249,17 @@ impl BrowserService {
             }
         }
         let _drain = Drain(&page);
-        let mut result = self.deployment()?.request(method, fence, params).await?;
+        let mut result = self
+            .deployment()?
+            .request_checked(method, fence, params, || {
+                page.authorized(host, &required).map(|_| ())
+            })
+            .await?;
         let changed = result
             .as_object_mut()
             .and_then(|map| map.remove("documentChanged"))
             == Some(json!(true));
-        page.current(host, pixels)?;
+        page.authorized(host, &required)?;
         // 已派发的调用可以结算原 Core 请求，但迟到的计划和页面变化不能写入接管后的代际。
         if !prepare && page.snapshot()["phase"] == "draining" {
             let _: areal_protocol::DynamicToolResponse = serde_json::from_value(result.clone())?;

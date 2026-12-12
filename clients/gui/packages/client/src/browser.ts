@@ -1,6 +1,10 @@
 import { commandDecision } from "./command.js";
 import type {
   BrowserAck,
+  BrowserMethod as Method,
+  BrowserQuery,
+  BrowserCommand,
+  BrowserProfileTarget,
   BrowserFence,
   BrowserFrameHeader,
   BrowserInvalidated,
@@ -10,18 +14,31 @@ import type {
   BrowserTarget,
   LoopbackMethodMap,
 } from "./protocol.js";
-import type { ReadTransport } from "./index.js";
+import { hasDefiniteSubmission, type ReadTransport } from "./index.js";
 import { record } from "./bootstrap.js";
 
-type Method = Extract<keyof LoopbackMethodMap, `browser.${string}`>;
 type Params<M extends Method> = LoopbackMethodMap[M]["request"]["params"];
 type Result<M extends Method> = LoopbackMethodMap[M]["result"];
-type Write = Exclude<Method, "browser.check" | "browser.session.subscribe">;
+type Write = Exclude<Method, BrowserQuery | "browser.check" | "browser.session.subscribe">;
 export type BrowserCandidate = {
   target: BrowserTarget;
   // 验证部署在独立授权端绑定精确请求。Host 仍须逐次检查主体、授权和代际。
   intent(method: Write, params: Params<Write>, commandId: string): Promise<void>;
 };
+function profileTarget(value: unknown): value is BrowserProfileTarget {
+  const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  return (
+    record(value) &&
+    Object.keys(value).length === 5 &&
+    [value.projectId, value.serviceGeneration, value.workspaceId].every(
+      (id) => typeof id === "string" && id.length > 0 && id.length <= 128,
+    ) &&
+    typeof value.providerGeneration === "string" &&
+    uuid.test(value.providerGeneration) &&
+    typeof value.profileId === "string" &&
+    uuid.test(value.profileId)
+  );
+}
 type Size = { width: number; height: number };
 export function viewportPoint(
   box: Size & { left: number; top: number },
@@ -112,6 +129,7 @@ export function decodeBrowserFrame(
 
 export class HostBrowser {
   private connection?: ReadTransport;
+  private negotiated?: ReadonlySet<string>;
   private subscription?: BrowserSessionSubscribeResult;
   private seq = 0;
   private revision = 0;
@@ -123,7 +141,8 @@ export class HostBrowser {
   get ready() {
     return !!this.connection;
   }
-  connect(transport?: ReadTransport) {
+  connect(transport?: ReadTransport, methods?: ReadonlySet<string>) {
+    this.negotiated = methods;
     this.connection = transport;
     this.invalidate();
   }
@@ -203,16 +222,74 @@ export class HostBrowser {
       this.decoding = false;
     }
   }
+  query<M extends BrowserQuery>(method: M, params: Params<M>) {
+    return this.call(method, params);
+  }
+  command<M extends Exclude<BrowserCommand, "browser.profile.command">>(
+    method: M,
+    params: Params<M>,
+  ) {
+    return this.call(method, params, crypto.randomUUID());
+  }
+  profileCommand(params: Params<"browser.profile.command">, target?: BrowserProfileTarget) {
+    return this.call("browser.profile.command", params, crypto.randomUUID(), target);
+  }
   private async call<M extends Method>(
     method: M,
     params: Params<M>,
     commandId?: string,
+    expectedTarget?: BrowserProfileTarget,
   ): Promise<Result<M>> {
     const connection = this.connection;
-    if (!connection?.write) throw Error("Browser unavailable");
+    if (!connection || (this.negotiated && !this.negotiated.has(method)))
+      throw Error("Browser unavailable");
     const { projectId, serviceGeneration } = this.config.target;
     const context = { projectId, serviceGeneration };
-    if (commandId && ("userIntent" in params || method === "browser.session.open")) {
+    if (!commandId) {
+      if (
+        method !== "browser.session.subscribe" &&
+        method !== "browser.check" &&
+        !method.endsWith(".query")
+      )
+        throw Error("Browser command ID required");
+      const result = await connection.request(method, params, context);
+      if (this.connection !== connection) throw Error("Browser disconnected");
+      if (
+        "op" in params &&
+        (!record(result) ||
+          result.op !== params.op ||
+          ("fence" in params &&
+            (!equal(result.fence, params.fence) ||
+              !("trialId" in params) ||
+              result.trialId !== params.trialId)) ||
+          (params.op === "status" &&
+            (!profileTarget(result.target) ||
+              result.target.projectId !== projectId ||
+              result.target.serviceGeneration !== serviceGeneration ||
+              !Number.isSafeInteger(result.profileGeneration) ||
+              typeof result.busy !== "boolean")))
+      )
+        throw Error("Invalid browser query result");
+      return result as Result<M>;
+    }
+    if (!connection.write || method.endsWith(".query")) throw Error("Browser unavailable");
+    if (
+      "expectedProfileGeneration" in params &&
+      (!profileTarget(expectedTarget) ||
+        expectedTarget.projectId !== projectId ||
+        expectedTarget.serviceGeneration !== serviceGeneration ||
+        expectedTarget.profileId !== params.profileId ||
+        params.projectId !== projectId ||
+        params.serviceGeneration !== serviceGeneration ||
+        !Number.isSafeInteger(params.expectedProfileGeneration) ||
+        params.expectedProfileGeneration < 0)
+    )
+      throw Error("Invalid profile target");
+    if (
+      "userIntent" in params ||
+      method === "browser.session.open" ||
+      method.endsWith(".command")
+    ) {
       await this.config.intent(method as Write, params as Params<Write>, commandId);
       if (connection !== this.connection) throw Error("Browser disconnected");
     }
@@ -220,40 +297,66 @@ export class HostBrowser {
     try {
       result = await connection.write(method, params, context, commandId);
     } catch (error) {
-      if (!commandId || !record(error) || error.clientCode !== "TIMEOUT") throw error;
+      if (!record(error) || error.clientCode !== "TIMEOUT") throw error;
       result = { admissionState: "pending" };
     }
-    if (commandId) {
-      for (
-        let i = 0;
-        i < 100 &&
-        record(result) &&
-        result.admissionState === "pending" &&
-        this.connection === connection;
-        i++
-      ) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        const receipt = await connection.write("command.read", { commandId }, context);
-        result = record(receipt) ? (receipt.browserResult ?? receipt) : undefined;
-      }
-      if (!record(result)) throw Error("Invalid browser receipt");
-      const decision = commandDecision(result, "admit");
-      if (decision.kind !== "continue")
-        throw Object.assign(Error("Browser command failed"), decision);
-      const ack = result as BrowserAck;
+    for (
+      let i = 0;
+      i < 100 &&
+      record(result) &&
+      result.admissionState === "pending" &&
+      this.connection === connection;
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (this.connection !== connection) throw Error("Browser disconnected");
+      const receipt = await connection.write("command.read", { commandId }, context);
+      if (
+        !record(receipt) ||
+        (method.endsWith(".command") &&
+          (receipt.commandId !== commandId ||
+            receipt.method !== method ||
+            !record(receipt.browserResult)))
+      )
+        throw Error("Invalid browser receipt");
+      result = receipt.browserResult ?? receipt;
+    }
+    if (!record(result)) throw Error("Invalid browser receipt");
+    const decision = commandDecision(result, "admit");
+    if (decision.kind !== "continue")
+      throw Object.assign(Error("Browser command failed"), decision);
+    if (
+      "op" in params &&
+      (result.method !== method || result.op !== params.op || !hasDefiniteSubmission(result))
+    )
+      throw Error("Browser command unconfirmed");
+    if ("expectedProfileGeneration" in params) {
       if (
         this.connection !== connection ||
-        ack.commandId !== commandId ||
-        !ack.state ||
-        !equal(ack.state.fence.page.target, this.config.target) ||
-        ("fence" in params && !equal(params.fence.page, ack.state.fence.page)) ||
-        (method === "browser.control.take" && ack.state.owner !== "human") ||
-        (method === "browser.control.release" && ack.state.owner !== "agent") ||
-        (method === "browser.close" ? !ack.state.cleanupConfirmed : ack.state.phase !== "ready")
+        result.commandId !== commandId ||
+        result.completed !== true ||
+        !equal(result.target, expectedTarget) ||
+        result.previousProfileGeneration !== params.expectedProfileGeneration ||
+        !Number.isSafeInteger(result.profileGeneration) ||
+        result.profileGeneration !== params.expectedProfileGeneration + 1 ||
+        Object.keys(result).length !== 9
       )
-        throw Error("Browser command unconfirmed");
-      this.publish(ack.state);
+        throw Error("Browser profile command unconfirmed");
+      return result as Result<M>;
     }
+    const ack = result as BrowserAck;
+    if (
+      this.connection !== connection ||
+      ack.commandId !== commandId ||
+      !ack.state ||
+      !equal(ack.state.fence.page.target, this.config.target) ||
+      ("fence" in params && !equal(params.fence.page, ack.state.fence.page)) ||
+      (method === "browser.control.take" && ack.state.owner !== "human") ||
+      (method === "browser.control.release" && ack.state.owner !== "agent") ||
+      (method === "browser.close" ? !ack.state.cleanupConfirmed : ack.state.phase !== "ready")
+    )
+      throw Error("Browser command unconfirmed");
+    this.publish(ack.state);
     if (this.connection !== connection) throw Error("Browser disconnected");
     return result as Result<M>;
   }

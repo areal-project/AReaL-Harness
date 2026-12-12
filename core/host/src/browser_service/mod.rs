@@ -18,11 +18,67 @@ use std::{
 };
 use uuid::Uuid;
 
-type ClientEntry = (bool, Rc<RefCell<Subscriptions>>);
+#[derive(Clone)]
+pub(super) struct ClientEntry {
+    pub frames: bool,
+    pub subscriptions: Rc<RefCell<Subscriptions>>,
+    pub methods: Vec<&'static str>,
+}
+
+pub(super) struct Profile {
+    pub id: String,
+    pub generation: std::cell::Cell<u64>,
+    pub exclusive: tokio::sync::Mutex<()>,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Permission {
+    Observe,
+    View,
+    Submit,
+    Browse,
+    Capture,
+    Manage,
+    LocalHuman,
+}
+pub(super) type Permissions = std::collections::BTreeSet<Permission>;
+
+pub(super) fn is_read(method: &str) -> bool {
+    matches!(
+        method,
+        "browser.check"
+            | "browser.session.subscribe"
+            | "browser.annotation.query"
+            | "browser.profile.query"
+    )
+}
+
+pub(super) fn permissions(method: &str, op: &str, frames: bool) -> Permissions {
+    use Permission::*;
+    let mut required = Permissions::from([Observe, View]);
+    if !is_read(method) {
+        required.extend([Submit, Browse]);
+    }
+    if frames || method == "browser.capture" || op == "captureStyleTrialAfter" {
+        required.insert(Capture);
+    }
+    if matches!(op, "clearCache" | "clearAll" | "importChrome" | "devtools") {
+        required.insert(Manage);
+    }
+    if matches!(op, "external" | "devtools" | "fileHandoff" | "importChrome") {
+        required.insert(LocalHuman);
+    }
+    required
+}
+
 #[derive(Default)]
 pub(super) struct BrowserService {
     clients: RefCell<BTreeMap<String, ClientEntry>>,
     deployment: OnceCell<Deployment>,
+    profiles: RefCell<BTreeMap<String, Rc<Profile>>>,
     pages: RefCell<BTreeMap<String, Rc<Page>>>,
     pub leases: RefCell<BTreeMap<String, String>>,
     pub attach: tokio::sync::Mutex<()>,
@@ -96,7 +152,20 @@ impl BrowserService {
         }
     }
     pub fn enabled(&self) -> bool {
-        self.deployment.get().is_some()
+        self.deployment().and_then(Deployment::current).is_ok()
+    }
+    pub fn profile(&self, project: &str) -> Rc<Profile> {
+        self.profiles
+            .borrow_mut()
+            .entry(project.into())
+            .or_insert_with(|| {
+                Rc::new(Profile {
+                    id: uuid(),
+                    generation: std::cell::Cell::new(1),
+                    exclusive: tokio::sync::Mutex::new(()),
+                })
+            })
+            .clone()
     }
     pub fn owns(&self, project: &str) -> bool {
         self.deployment
@@ -171,11 +240,21 @@ impl Drop for Client<'_> {
     }
 }
 impl BrowserService {
-    pub fn connect(&self, connection: &str, frames: bool) -> Client<'_> {
+    pub fn connect(
+        &self,
+        connection: &str,
+        frames: bool,
+        methods: Vec<&'static str>,
+    ) -> Client<'_> {
         let subscriptions = Rc::new(RefCell::new(Subscriptions::default()));
-        self.clients
-            .borrow_mut()
-            .insert(connection.into(), (frames, subscriptions.clone()));
+        self.clients.borrow_mut().insert(
+            connection.into(),
+            ClientEntry {
+                frames,
+                subscriptions: subscriptions.clone(),
+                methods,
+            },
+        );
         Client {
             service: self,
             connection: connection.into(),

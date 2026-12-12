@@ -4,6 +4,21 @@
 
 **隔离候选协议。** 协商 `browserServiceV1` 后用 `browser.session.open` 新建，用 `browser.session.subscribe` 取得原子快照。按 sequence 消费 `browser.updated`，断序或收到 `browser.invalidated` 时重订。用 `subscription.close` 解除本连接的订阅。显式用户授权的 `browser.control.take` 排空后才进入 human。此时 `browser.capture` 返回线程 PNG 媒体引用，`browser.select` 按捕获选取或取消，`browser.check` 只核对同文档几何。用最新 fence 调用 `browser.control.release` 或 `browser.close`。未确认的清理保留 UNKNOWN。
 
+**扩展契约（默认关闭）。** [Host 协商](host.md)后才可使用以下方法。当前只冻结协议和恢复规则，不执行新操作。四个 command 走有序写通道，两个 query 只读。每个 op 的字段由 [Host schema](../../schemas/areal-host-protocol-v1.json) 限定。
+
+| 方法 | op |
+| --- | --- |
+| `browser.page.command` | setViewport、navigate、back、forward、reload、stop、selectPage、createTab、closeTab |
+| `browser.annotation.command` | endRegion、beginStyleTrial、applyStyleTrial、undoStyleTrial、redoStyleTrial、captureStyleTrialAfter、clearStyleTrial |
+| `browser.annotation.query` | styleTrialState（fence、trialId） |
+| `browser.transfer.command` | allowNextDownload、cancelFileHandoff、cancelDownload、authorizeFrameOrigin、reloadFrameOrigin、revokeFrameOrigin、openDocument、fileHandoff |
+| `browser.profile.command` | clearCache、clearAll、importChrome、external、devtools |
+| `browser.profile.query` | status（projectId、serviceGeneration） |
+
+Host 从已校验请求推导 op、权限和目标身份，与语义摘要、准入授权版本一起写入日志。读取要求 observe 和 view，写入另需 submit 和 browse，帧、截图和试改截图另需 capture。清理和导入另需 manage。DevTools 仅限本机人工控制并要求 manage。重复请求与恢复均按原目标合并准入和当前权限要求，撤权后不返回敏感结果。缺乏证据时保留 UNKNOWN，不重复派发。
+
+status 无需页面，返回 target、profileGeneration 和 busy。清理与导入携带项目、服务代次、profileId 和 expectedProfileGeneration。先查同一主体和项目的原命令，异参返回 ID_CONFLICT。成功回执须匹配 commandId、method、op 和原 target（projectId、serviceGeneration、workspaceId、providerGeneration、profileId），admissionState 为 accepted、submissionUnknown 为 false、completed 为 true，previousProfileGeneration 等于请求代次且 profileGeneration 恰好增加一代。external 和 devtools 仍需页面 fence。
+
 prepare 阶段的目标解析失败保留 `not_sent` 错误码，并在错误 `details` 中附加 `dispatch: not_sent` 和白名单 `reason`。原因包括 `ax_target_invalid`、`content_quads_unavailable`、`target_outside_viewport`、`hit_target_mismatch`，未细分的目标失败与未发送分别为 `target_unavailable`、`action_not_sent`。原因不包含网页内容；`hit_target_mismatch` 只表示命中节点不同，不能单独证明是子节点或遮挡。旧宿主未提供原因时 `reason` 为 null。该补充不改变目标接受规则或已派发操作的 UNKNOWN 语义。
 
 **设计契约，部分实现。** 当前源码支持具备 Browser 能力的 GUI 聊天自然发现固定工具包、经 Core 审批绑定同一原生页、观察/截图/诊断、Ref 动作、受限本地坐标动作、等待、导航、新页面和有界批量，以及人工直接介入和宿主缺失拒绝。实际集合通过 `describe` 发现；未公布的操作仍是提案。自然浏览流程的统一原生与安装包验收尚未完成，不改变现有 [Core UNKNOWN 规则](core.md#dynamic-tools)。

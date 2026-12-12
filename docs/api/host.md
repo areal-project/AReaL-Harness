@@ -4,6 +4,10 @@
 
 **BrowserService 候选。** [浏览器契约](browser.md) 的写操作要求 submit、实时项目授权和完整代次上下文。Host 先持久准入，按原主体、Host、项目和 commandId 去重。相同请求取原回执，摘要冲突返回 ID_CONFLICT。丢响应后以 `command.read` 查询 browserResult。observe 不授予像素，manage 不授予 submit，userIntent 不能替代授权。
 
+**浏览器扩展协商。** 客户端在 `browserServiceV1` 之外按组声明 `browserPageV1`、`browserAnnotationV1`、`browserTransferV1`、`browserProfileV1`。这四组默认关闭。Host 按客户端声明、启用组、提供方就绪状态和连接权限取交集。远程及声明扩展的 Unix 端查看 `browserMethods`，回环端分别查看 `methods` 和 `writeMethods`。旧端最多看到原八项。未协商的新操作返回 `CAPABILITY_UNAVAILABLE`。Unix 和远程均拒绝 `frames: true`。
+
+浏览器请求的 `context` 必含 projectId、serviceGeneration、gatewayGeneration 和 grantRevision。Unix 将 context 与写入专用的 UUID commandId 放在 params 内，远程和回环放在顶层。两个新增查询禁止 commandId，回环使用有界查询队列，无需写协商。恢复仍使用原项目上下文和原 commandId 调用 `command.read`。
+
 只有同一已认证的 `/host/socket` 协商 `gui-read-v1`、`browserServiceV1`、`browserFramesV1` 并获得 capture 权限后才能订阅帧，写入另需 `gui-write-v1`。订阅响应后发送 Binary，依次为四字节大端头长、最多 2048 字节的 UTF-8 BrowserFrameHeader、最多 524288 字节的 JPEG。客户端核对总长、streamId、订阅、fence、序号和解码尺寸。上限 1920×1080，每秒默认 5 帧、最多 10 帧，每连接两路。拉取背压允许丢帧，命令回执优先，慢写两秒断开。
 
 本机 WebSocket 的单个响应受 1 MiB 上限约束。响应超限时，仅原请求返回 `LIMIT_EXCEEDED` 与 `reason:responseTooLarge`，连接继续可用；这不证明写入未受理，已有 commandId 仍须查询原回执。后台工作区改动摘要使用 `workspace.review` 的 `summaryOnly:true`，省略 diff 与行级 hunks，保留文件增删统计；完整审查仍按普通请求读取。

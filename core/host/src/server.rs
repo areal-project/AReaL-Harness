@@ -1236,13 +1236,30 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     ensure!(hello.auth_token == host.token, "unauthorized");
     let browser_enabled =
         host.browsers().enabled() && hello.capabilities.iter().any(|v| v == "browserServiceV1");
+    let methods = gateway_owner::LocalSession::browser_methods(
+        |name| hello.capabilities.iter().any(|v| v == name),
+        true,
+        true,
+    );
     let mut response = if hello.protocol_versions.contains(&VERSION) {
-        json!({"version":VERSION,"id":request.id,"result":areal_protocol::host::LocalHelloResult { version: VERSION.into(), host_id: host.identity.host_id.clone(), generation: host.identity.generation.clone(), capabilities: CAPABILITIES.iter().map(|value| (*value).to_owned()).collect(), executable_version: host.identity.executable_version.clone(), executable_digest: host.identity.executable_digest.clone(), app_run_id: host.stop_admission.app_run_id.clone(), pid: Some(host.identity.pid.into()) }})
+        json!({"version":VERSION,"id":request.id,"result":areal_protocol::host::LocalHelloResult { browser_methods:None, version: VERSION.into(), host_id: host.identity.host_id.clone(), generation: host.identity.generation.clone(), capabilities: CAPABILITIES.iter().map(|value| (*value).to_owned()).collect(), executable_version: host.identity.executable_version.clone(), executable_digest: host.identity.executable_digest.clone(), app_run_id: host.stop_admission.app_run_id.clone(), pid: Some(host.identity.pid.into()) }})
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
     if browser_enabled && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.push(json!("browserServiceV1"));
+        caps.extend(
+            gateway_owner::LocalSession::browser_groups(&methods)
+                .into_iter()
+                .map(Value::from),
+        );
+        if hello
+            .capabilities
+            .iter()
+            .any(|v| gateway_owner::LocalSession::browser_extension(v))
+        {
+            response["result"]["browserMethods"] = json!(methods);
+        }
     }
     wire::write(&mut writer, &response).await?;
     if !hello.protocol_versions.contains(&VERSION) {
@@ -1266,7 +1283,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         connection.id.clone(),
         credentials.pid().and_then(|pid| u32::try_from(pid).ok()),
     );
-    let browser = browser_enabled.then(|| host.browsers().connect(&connection.id, false));
+    let browser = browser_enabled.then(|| host.browsers().connect(&connection.id, false, methods));
     let mut browser_tick = tokio::time::interval(Duration::from_millis(100));
     let mut subscription: Option<(String, u64)> = None;
     let mut changes = host.changes.subscribe();

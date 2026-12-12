@@ -1,0 +1,202 @@
+import { expect, test } from "vite-plus/test";
+import { HostBrowser } from "@areal/client";
+import { connectWebSocket } from "../../packages/client/src/websocket.js";
+
+const project = { projectId: "project", serviceGeneration: "core" };
+const target = { ...project, threadId: "thread" };
+const profile = {
+  ...project,
+  workspaceId: "workspace",
+  providerGeneration: crypto.randomUUID(),
+  profileId: crypto.randomUUID(),
+};
+const params = {
+  ...project,
+  op: "clearCache" as const,
+  profileId: profile.profileId,
+  expectedProfileGeneration: 3,
+};
+const fence = {
+  page: {
+    target,
+    pageId: crypto.randomUUID(),
+    providerGeneration: profile.providerGeneration,
+    sessionId: crypto.randomUUID(),
+  },
+  controlEpoch: 1,
+  pageGeneration: 1,
+  documentGeneration: 1,
+};
+const browserClient = () => new HostBrowser({ target, intent: async () => {} });
+const method = "browser.profile.command";
+function receipt(commandId: string | undefined) {
+  return {
+    commandId,
+    method,
+    op: params.op,
+    admissionState: "accepted",
+    submissionUnknown: false,
+    target: profile,
+    previousProfileGeneration: 3,
+    profileGeneration: 4,
+    completed: true,
+  };
+}
+
+async function connect(writes: boolean) {
+  const browser = browserClient();
+  const sent: Array<{
+    method: string;
+    commandId?: string;
+    context?: unknown;
+    params: Record<string, unknown>;
+  }> = [];
+  const identity = { hostId: "host", generation: "generation" };
+  const socket = {
+    readyState: 1,
+    close() {},
+    onopen: () => {},
+    onmessage: (_event: { data: string }) => {},
+    send(data: string) {
+      const request = JSON.parse(data);
+      sent.push(request);
+      const result =
+        request.method === "hello"
+          ? {
+              ...identity,
+              gatewayGeneration: identity.generation,
+              connectionId: "connection",
+              negotiatedCapabilities: [
+                "gui-read-v1",
+                "browserServiceV1",
+                ...(writes ? ["gui-write-v1"] : []),
+              ],
+              methods: ["browser.profile.query", "browser.annotation.query"],
+              writeMethods: [method],
+              writeLimits: {},
+            }
+          : request.method === "host.status"
+            ? {
+                ...identity,
+                state: "ready",
+                restartPending: false,
+                stopIntent: false,
+                projects: [],
+                capabilities: [],
+              }
+            : request.method === "browser.profile.query"
+              ? { op: "status", target: profile, profileGeneration: 3, busy: false }
+              : request.method === "browser.annotation.query"
+                ? {
+                    ...request.params,
+                    revision: 1,
+                    cursor: 0,
+                    steps: 0,
+                    canUndo: false,
+                    canRedo: false,
+                    stale: false,
+                  }
+                : receipt(request.commandId);
+      queueMicrotask(() =>
+        socket.onmessage({ data: JSON.stringify({ version: 1, id: request.id, result }) }),
+      );
+    },
+  };
+  const origin = "areal-ui://app";
+  await connectWebSocket(
+    {
+      browser,
+      writes,
+      origin,
+      bootstrap: async () => ({
+        ...identity,
+        origin,
+        version: 1,
+        ticket: "fixture",
+        expiresAt: Date.now() + 10000,
+        websocketUrl: "ws://127.0.0.1:12345/host/socket",
+      }),
+    },
+    () => true,
+    new AbortController().signal,
+    () => {},
+    () => {},
+    () => {
+      queueMicrotask(() => socket.onopen());
+      return socket as unknown as WebSocket;
+    },
+  );
+  return { browser, sent };
+}
+
+test("read-only hello and both browser queries carry scoped context without a command", async () => {
+  const { browser, sent } = await connect(false);
+  await browser.query("browser.profile.query", { op: "status", ...project });
+  await browser.query("browser.annotation.query", {
+    op: "styleTrialState",
+    fence,
+    trialId: crypto.randomUUID(),
+  });
+  expect(sent[0].params.capabilities).not.toContain("gui-write-v1");
+  expect(sent[0].params.capabilities).not.toContain("browserFramesV1");
+  expect(sent[0].params.capabilities).toContain("browserProfileV1");
+  expect(sent.slice(2)).toHaveLength(2);
+  for (const req of sent.slice(2)) {
+    expect(req.context).toEqual({ ...project, gatewayGeneration: "generation", grantRevision: 0 });
+    expect(req).not.toHaveProperty("commandId");
+  }
+  await expect(browser.profileCommand(params, profile)).rejects.toThrow();
+  expect(sent).toHaveLength(4);
+});
+test("profile command sends a unique ID and validates a pageless result", async () => {
+  const { browser, sent } = await connect(true);
+  await expect(browser.profileCommand(params, profile)).resolves.toMatchObject({ completed: true });
+  expect(sent[2]).toMatchObject({
+    method,
+    params,
+    context: { ...project, gatewayGeneration: "generation", grantRevision: 0 },
+    commandId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
+  await expect(browser.command("browser.page.command", { op: "back", fence })).rejects.toThrow();
+  expect(sent).toHaveLength(3);
+});
+test("command.read settles the original profile command without another mutation", async () => {
+  const browser = browserClient();
+  let id: string | undefined;
+  const calls: string[] = [];
+  browser.connect({
+    close() {},
+    request: async () => ({}),
+    write: async (m, p, _, commandId) => {
+      calls.push(m);
+      if (m === method) {
+        id = commandId;
+        return { admissionState: "pending", commandId };
+      }
+      expect(p.commandId).toBe(id);
+      return { commandId: id, method, browserResult: receipt(id) };
+    },
+  });
+  await expect(browser.profileCommand(params, profile)).resolves.toMatchObject({
+    profileGeneration: 4,
+  });
+  expect(calls).toEqual([method, "command.read"]);
+});
+test.each([
+  { op: "clearAll" },
+  { completed: false },
+  { target: { ...profile, workspaceId: "other" } },
+  { previousProfileGeneration: 2 },
+  { profileGeneration: 5 },
+  { submissionUnknown: true },
+  { commandId: "other" },
+  { extra: true },
+])("rejects invalid profile evidence %j", async (change) => {
+  const browser = browserClient();
+  browser.connect({
+    close() {},
+    request: async () => ({}),
+    write: async (_, __, ___, id) => ({ ...receipt(id), ...change }),
+  });
+  await expect(browser.profileCommand(params, profile)).rejects.toThrow();
+});

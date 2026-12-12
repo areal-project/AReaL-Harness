@@ -4,6 +4,21 @@
 
 **Isolated candidate protocol.** After negotiating `browserServiceV1`, create with `browser.session.open` and obtain an atomic snapshot with `browser.session.subscribe`. Consume `browser.updated` in sequence and resubscribe on gaps or `browser.invalidated`. Use `subscription.close` on the same connection. An explicitly authorized `browser.control.take` reaches human ownership after drain. Then `browser.capture` returns a thread PNG media reference, `browser.select` picks from that capture or cancels, and `browser.check` verifies geometry in the same document. Use the latest fence with `browser.control.release` or `browser.close`. Unconfirmed cleanup stays UNKNOWN.
 
+**Extensions (off by default).** The following methods require [Host negotiation](host.en.md). This phase defines contracts and recovery only. Execution remains disabled. Four commands use the ordered mutation lane and two queries are read-only. The [Host schema](../../schemas/areal-host-protocol-v1.json) closes each op.
+
+| Method | Op |
+| --- | --- |
+| `browser.page.command` | setViewport, navigate, back, forward, reload, stop, selectPage, createTab, closeTab |
+| `browser.annotation.command` | endRegion, beginStyleTrial, applyStyleTrial, undoStyleTrial, redoStyleTrial, captureStyleTrialAfter, clearStyleTrial |
+| `browser.annotation.query` | styleTrialState (fence, trialId) |
+| `browser.transfer.command` | allowNextDownload, cancelFileHandoff, cancelDownload, authorizeFrameOrigin, reloadFrameOrigin, revokeFrameOrigin, openDocument, fileHandoff |
+| `browser.profile.command` | clearCache, clearAll, importChrome, external, devtools |
+| `browser.profile.query` | status (projectId, serviceGeneration) |
+
+Host derives the op, permissions and target identity from validated input and journals them with the semantic digest and admitted grant revision. Reads require observe and view. Writes also require submit and browse. Frames and captures including style trials require capture. Clearing and importing require manage. DevTools requires local human control and manage. Duplicate requests and recovery enforce the union of admitted and current requirements on the original target. Revocation blocks sensitive results. Missing evidence leaves the outcome UNKNOWN without redispatch.
+
+Pageless status returns target, profileGeneration and busy. Clearing and importing carry the project, service generation, profileId and expectedProfileGeneration. Host looks up the original command for the principal and project before testing the writable generation. Changed inputs yield ID_CONFLICT. Success requires matching commandId, method, op and target (projectId, serviceGeneration, workspaceId, providerGeneration, profileId), accepted admissionState, false submissionUnknown and true completed. previousProfileGeneration must match the requested generation and profileGeneration must advance by exactly one. External opening and DevTools still require a page fence.
+
 Target-resolution failures during prepare retain the `not_sent` error code and add `dispatch: not_sent` and a whitelisted `reason` to error `details`. Reasons include `ax_target_invalid`, `content_quads_unavailable`, `target_outside_viewport`, and `hit_target_mismatch`; unspecified target and dispatch failures use `target_unavailable` and `action_not_sent`. Reasons contain no page content. `hit_target_mismatch` only indicates a different hit node, not whether it is a descendant or an overlay. When an older host supplies no reason, `reason` is null. This addition does not change target acceptance or UNKNOWN semantics for dispatched actions.
 
 **Design contract, partly implemented.** Current source supports natural discovery of the fixed tool bundle in Browser-capable GUI chats, Core-approved binding to the same native Page, observation/capture/diagnostics, Ref actions, restricted local coordinate actions, waits, navigation, new Pages and bounded batches, plus direct human intervention and missing-host rejection. Discover actual capabilities through `describe`; unadvertised operations remain proposals. Unified native and package acceptance of the natural browsing flow remains pending. Existing [Core UNKNOWN rules](core.en.md#dynamic-tools) remain in force.

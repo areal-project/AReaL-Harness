@@ -93,7 +93,7 @@ export interface ReadTransport {
   request(
     method: keyof LoopbackMethodMap,
     params: JsonObject,
-    context?: ReadContext,
+    context?: ReadContext | import("./protocol.js").BrowserContext,
   ): Promise<unknown>;
   close(): void;
 }
@@ -189,6 +189,9 @@ const UPLOAD_REJECTIONS = new Set([
   "TARGET_CHANGED",
   "RESOURCE_UNAVAILABLE",
 ]);
+export function hasDefiniteSubmission(value: unknown) {
+  return record(value) && value.submissionUnknown === false;
+}
 function uploadFailure(cause: unknown, submissionUnknown: boolean) {
   if (submissionUnknown)
     return Object.assign(new Error("SUBMISSION_UNKNOWN", { cause }), {
@@ -825,8 +828,7 @@ export class HostClient {
               error.submissionUnknown === true)
           )
             throw uploadFailure(error, true);
-          if (record(error) && error.submissionUnknown === false)
-            throw uploadFailure(error, pendingFinal);
+          if (hasDefiniteSubmission(error)) throw uploadFailure(error, pendingFinal);
           if (code && UPLOAD_REJECTIONS.has(code)) throw uploadFailure(error, pendingFinal);
           // 代际或授权可能在 Core 落盘后才失效；不可把交付失败当作拒绝，也不向新授权重发。
           if (!chunkTransportError && !recoverOriginalReceipt) throw uploadFailure(error, final);
