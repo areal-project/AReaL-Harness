@@ -14,7 +14,7 @@ import type {
   BrowserTarget,
   LoopbackMethodMap,
 } from "./protocol.js";
-import type { ReadTransport } from "./index.js";
+import { hasDefiniteSubmission, type ReadTransport } from "./index.js";
 import { record } from "./bootstrap.js";
 
 type Params<M extends Method> = LoopbackMethodMap[M]["request"]["params"];
@@ -327,7 +327,7 @@ export class HostBrowser {
       throw Object.assign(Error("Browser command failed"), decision);
     if (
       "op" in params &&
-      (result.method !== method || result.op !== params.op || result.submissionUnknown !== false)
+      (result.method !== method || result.op !== params.op || !hasDefiniteSubmission(result))
     )
       throw Error("Browser command unconfirmed");
     if ("expectedProfileGeneration" in params) {

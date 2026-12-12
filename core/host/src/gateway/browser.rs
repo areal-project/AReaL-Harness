@@ -114,7 +114,11 @@ fn record_policy(row: &Value, project: &str) -> Result<Permissions> {
             ensure!(
                 result["method"] == method
                     && result["op"] == op
-                    && result["submissionUnknown"] == false,
+                    && Session::command_ack(validate_uuid(&remote["commandId"])?, "accepted")
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .all(|(key, value)| result[key] == *value),
                 "FORBIDDEN"
             );
         }
@@ -856,7 +860,18 @@ mod tests {
         let command = uuid();
         let method = "browser.profile.command";
         let request = json!({"id":"1","commandId":command,"context":context,"method":method,"params":{"op":"clearCache","projectId":"project","serviceGeneration":"service","profileId":profile.id,"expectedProfileGeneration":1}});
-        let result = json!({"method":method,"commandId":command,"op":"clearCache","target":target,"previousProfileGeneration":1,"profileGeneration":2,"completed":true,"submissionUnknown":false,"admissionState":"accepted"});
+        let accepted = |command: &str, fields: Value| {
+            let mut result = Session::command_ack(command, "accepted");
+            result
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            result
+        };
+        let result = accepted(
+            &command,
+            json!({"method":method,"op":"clearCache","target":target,"previousProfileGeneration":1,"profileGeneration":2,"completed":true}),
+        );
         save(&request, &target, result.clone());
         {
             let _guard = profile.exclusive.try_lock().unwrap();
@@ -878,7 +893,10 @@ mod tests {
         save(
             &annotation,
             &page_target,
-            json!({"method":"browser.annotation.command","op":"captureStyleTrialAfter","commandId":capture,"admissionState":"accepted","submissionUnknown":false,"mediaRef":media,"captureId":uuid(),"width":1,"height":1,"mime":"image/png","state":{"fence":fence,"revision":1,"phase":"ready","owner":"human","cleanupConfirmed":false}}),
+            accepted(
+                &capture,
+                json!({"method":"browser.annotation.command","op":"captureStyleTrialAfter","mediaRef":media,"captureId":uuid(),"width":1,"height":1,"mime":"image/png","state":{"fence":fence,"revision":1,"phase":"ready","owner":"human","cleanupConfirmed":false}}),
+            ),
         );
         grant(&target, true, false);
         let _client =
