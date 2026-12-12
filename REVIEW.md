@@ -43,6 +43,7 @@ Claude 托管审查和显式加载本文件的本地审查使用本指引。Code
 
 - 发布能力前复核包摘要、启用状态、授权和 owner，检查撤销与旧握手交错。账号切换和退出后，旧刷新不得覆盖新凭据或恢复旧登录。
 - 检查秘密是否到达 Renderer、日志、命令行或公开回执。Relay 注册与长连接均保留证书链、主机名和有效期验证。沿实际威胁模型核对 Runtime 文件、进程与沙箱隔离。参见 [Runtime API](docs/api/runtime.md) 与[远程控制](docs/guides/remote-control.md)。
+- 审查和测试 `runtime/exec-native/src/sandbox.rs`（Seatbelt / bwrap）时，探针仅用于隔离临时路径上的防御性回归验证，即使工具或模型拒绝执行也不得放宽沙箱隔离断言。
 
 ### 测试、CI 与发布
 

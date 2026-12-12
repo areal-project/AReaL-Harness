@@ -48,7 +48,9 @@ elif args[:2] == ['pr', 'create']:
     print('https://github.com/base/repo/pull/2')
 elif args[:2] == ['pr', 'view']:
     if mode == 'view-error': sys.exit(1)
+    assert 'isDraft' in args[args.index('--json') + 1].split(',')
     print(json.dumps({'state': 'MERGED' if mode == 'merged' else 'OPEN', 'headRefOid': '0'*40 if mode == 'race' else sha,
+        **json.loads(os.environ['DRAFT_FIELDS']),
         'headRefName': 'codex/test', 'baseRefName': 'main',
         'headRepository': {'name': 'other' if mode == 'wrong-repo' else 'repo'},
         'headRepositoryOwner': {'login': 'fork'}}))
@@ -62,7 +64,7 @@ else: sys.exit(2)
             ["git", *args], cwd=self.repo, text=True, stderr=subprocess.PIPE
         ).strip()
 
-    def run_gate(self, mode="", expected=None):
+    def run_gate(self, mode="", expected=None, *, draft=False, draft_fields=None):
         return subprocess.run(
             [
                 sys.executable,
@@ -81,6 +83,7 @@ else: sys.exit(2)
                 "Test",
                 "--body-file",
                 str(self.body),
+                *(["--draft"] if draft else []),
             ],
             cwd=self.repo,
             env={
@@ -88,6 +91,9 @@ else: sys.exit(2)
                 "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
                 "SHA": self.sha,
                 "MODE": mode,
+                "DRAFT_FIELDS": json.dumps(
+                    {"isDraft": False} if draft_fields is None else draft_fields
+                ),
                 "CALLS": str(self.calls),
             },
             text=True,
@@ -105,6 +111,7 @@ else: sys.exit(2)
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["headRefOid"], self.sha)
+        self.assertIs(json.loads(result.stdout)["isDraft"], False)
         calls = self.commands()
         self.assertEqual(
             [c[:2] for c in calls],
@@ -116,6 +123,31 @@ else: sys.exit(2)
             ],
         )
         self.assertIn("fork:codex/test", calls[2])
+        self.assertNotIn("--draft", calls[2])
+
+    def test_creates_draft_and_returns_verified_receipt(self):
+        result = self.run_gate(draft=True, draft_fields={"isDraft": True})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.commands()[2][:2], ["pr", "create"])
+        self.assertIn("--draft", self.commands()[2])
+        self.assertIs(json.loads(result.stdout)["isDraft"], True)
+
+    def test_wrong_or_unconfirmed_draft_status_preserves_known_pr(self):
+        for draft, fields in (
+            (True, {"isDraft": False}),
+            (False, {"isDraft": True}),
+            (False, {}),
+            (True, {"isDraft": 1}),
+            (False, {"isDraft": 0}),
+        ):
+            with self.subTest(draft=draft, fields=fields):
+                before = len(self.commands())
+                result = self.run_gate(draft=draft, draft_fields=fields)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("https://github.com/base/repo/pull/2", result.stderr)
+                self.assertIn("do not recreate", result.stderr)
+                calls = self.commands()[before:]
+                self.assertEqual(sum(c[:2] == ["pr", "create"] for c in calls), 1)
 
     def test_stale_or_failed_remote_and_existing_pr_prevent_creation(self):
         for mode in ("stale", "read-error", "exists"):
