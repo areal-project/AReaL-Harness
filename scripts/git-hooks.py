@@ -211,9 +211,19 @@ def require_clean_head(expected):
         if result.returncode:
             raise subprocess.CalledProcessError(result.returncode, result.args)
 
-    if git("ls-files", "--others", "--exclude-standard", "-z"):
+    result = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        text=False,
+        check=True,
+    )
+    paths = [os.fsdecode(entry) for entry in result.stdout.split(b"\0") if entry]
+    if paths:
+        examples = ", ".join(repr(path) for path in paths[:5])
         raise ValueError(
-            "Untracked inputs are present; commit required source or use a clean worktree before validating the pushed HEAD"
+            f"Untracked inputs are present ({len(paths)} files): {examples}; "
+            "commit required source or use a clean worktree before validating the pushed HEAD"
         )
 
 
