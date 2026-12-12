@@ -11,6 +11,7 @@ import {
   useSidebarNavigation,
   type SidebarNavigationProps,
 } from "../state/useSidebarNavigation.js";
+import { searchSidebarRows } from "./sidebarRows.js";
 import { sanitizeProjectVisibleCounts } from "../state/useWorkbenchAppearance.js";
 import {
   computeVisualMoveTargets,
@@ -146,6 +147,38 @@ function renderSidebar({
     ),
   );
 }
+
+describe("searchSidebarRows", () => {
+  const owner = makeProject("p1", "Alpha", "/workspace/Alpha");
+  const projects = { p1: { title: "Custom display" } };
+
+  it("filters by archive and matches the localized fallback, renamed project and root", () => {
+    const active = makeSummary(owner, "a", "", false);
+    const archived = makeSummary(owner, "b", "Closed", false, { archived: true });
+    const rows = [archived, active];
+    for (const query of ["  NEW CHAT ", "custom", "/workspace/alpha"]) {
+      expect(searchSidebarRows(rows, projects, false, query, "New chat")).toEqual([
+        { row: active, displayTitle: "New chat", projectTitle: "Custom display" },
+      ]);
+    }
+    expect(searchSidebarRows(rows, {}, true, "", "New chat")).toEqual([
+      { row: archived, displayTitle: "Closed", projectTitle: "Alpha" },
+    ]);
+  });
+
+  it("breaks update ties by activity rank, creation time and id without reordering the catalog", () => {
+    const rows = [
+      makeSummary(owner, "b", "B", false),
+      makeSummary(owner, "a", "A", false),
+      makeSummary(owner, "c", "C", false, { summary: { id: "c", createdAt: 2000 } }),
+      makeSummary(owner, "d", "D", false, { activityRank: 1, updatedAt: 2000 }),
+      makeSummary(owner, "e", "E", false, { activityRank: 1 }),
+    ];
+    const results = searchSidebarRows(rows, projects, false, "", "New chat");
+    expect(results.map(({ row }) => row.summary.id)).toEqual(["d", "c", "a", "b", "e"]);
+    expect(rows.map((row) => row.summary.id)).toEqual(["b", "a", "c", "d", "e"]);
+  });
+});
 
 describe("ConversationNavigation pinned section", () => {
   it("renders pinned threads before pinned projects with visual separation so cross-project pinned threads do not appear nested under a collapsed pinned project", () => {

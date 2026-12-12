@@ -15,7 +15,7 @@ const vite = await createRendererSmokeServer({
       name: "sidebar-p0-render-instrumentation",
       enforce: "pre",
       transform(source, id) {
-        if (id.endsWith("/views/ConversationNavigation.tsx")) {
+        if (id.endsWith("/views/SidebarTaskRows.tsx")) {
           const anchor = "const actions = useSidebarActions();";
           assert.ok(source.includes(anchor), "Expected SidebarTaskRow hook anchor");
           return source.replace(

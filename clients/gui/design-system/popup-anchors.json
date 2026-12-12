@@ -11,7 +11,7 @@
   {
     "id": "project-row-more",
     "page": "ui-library",
-    "source": "renderer/src/views/ConversationNavigation.tsx",
+    "source": "renderer/src/views/SidebarProjectGroup.tsx",
     "triggerName": "DropdownMenuTrigger",
     "triggerIndex": 0,
     "row": "#popup-anchor-examples .project-row",
@@ -21,9 +21,9 @@
   {
     "id": "section-row-more",
     "page": "ui-library",
-    "source": "renderer/src/views/ConversationNavigation.tsx",
+    "source": "renderer/src/views/SidebarCustomSection.tsx",
     "triggerName": "DropdownMenuTrigger",
-    "triggerIndex": 1,
+    "triggerIndex": 0,
     "row": "#popup-anchor-examples .sidebar-custom-section-heading",
     "trigger": "button[aria-haspopup=\"menu\"]",
     "leave": "[data-testid=\"popup-anchor-leave\"]"
