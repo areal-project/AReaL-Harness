@@ -1,3 +1,4 @@
+import { buttonOrder } from "./modeBAx.js";
 import { randomUUID } from "node:crypto";
 import { guardedCapture } from "./modeBCapture.js";
 import type { Browser, Page, CDPSession } from "playwright-core";
@@ -115,6 +116,16 @@ export class ModeBSidecar {
       executablePath: options.executablePath,
       channel: "chromium",
     });
+    return this.attach(browser, headless, options.url);
+  }
+
+  static async attach(
+    browser: Browser,
+    headless: boolean,
+    url?: string,
+    viewport?: { width: number; height: number },
+    origin?: string,
+  ) {
     let ready = false;
     try {
       const session = await browser.newBrowserCDPSession();
@@ -122,12 +133,33 @@ export class ModeBSidecar {
       await session.detach();
       const pid = processInfo.find((entry) => entry.type === "browser")?.id;
       if (!pid) throw new Error("Chromium did not report its browser PID");
-      const context = await browser.newContext({ acceptDownloads: false });
+      const context = await browser.newContext({
+        acceptDownloads: false,
+        viewport,
+        serviceWorkers: "block",
+      });
+      if (origin) {
+        await context.routeWebSocket("**/*", (socket) => socket.close());
+        await context.route("**/*", async (route) => {
+          const request = route.request();
+          const u = new URL(request.url());
+          if (u.origin !== origin || u.username || u.password || request.method() !== "GET")
+            return route.abort();
+          // 候选仅允许部署方固定的站点。禁止自动跟随重定向到控制端口。
+          try {
+            const response = await route.fetch({ maxRedirects: 0, timeout: 4000 });
+            if (response.status() >= 300 && response.status() < 400) return route.abort();
+            await route.fulfill({ response });
+          } catch {
+            await route.abort().catch(() => {});
+          }
+        });
+      }
       const page = await context.newPage();
       const input = await context.newCDPSession(page);
       const sidecar = new ModeBSidecar(browser, page, pid, input, !headless);
       await sidecar.blockHuman();
-      if (options.url) await page.goto(options.url, { waitUntil: "load", timeout: 15_000 });
+      if (url) await page.goto(url, { waitUntil: "load", timeout: 15_000 });
       ready = true;
       return sidecar;
     } finally {
@@ -260,6 +292,58 @@ export class ModeBSidecar {
       }
       return { ...after, buffer };
     });
+  }
+
+  async pixels(
+    type: "jpeg" | "png",
+    clip?: { x: number; y: number; width: number; height: number },
+  ) {
+    const { identity, owner } = this.snapshot();
+    if (owner !== "human" && !(owner === "agent" && type === "jpeg")) return;
+    return this.track(() =>
+      guardedCapture(
+        this.page,
+        type,
+        () =>
+          this.snapshot().owner === owner &&
+          this.snapshot().identity.controlEpoch === identity.controlEpoch,
+        clip,
+        true,
+      ),
+    );
+  }
+
+  async buttonAt(x: number, y: number) {
+    const before = this.snapshot();
+    const { frameTree } = await this.input.send("Page.getFrameTree");
+    const { nodes } = await this.input.send("Accessibility.getFullAXTree");
+    const hit = await this.hit(x, y);
+    const buttons = buttonOrder(nodes, frameTree.frame.id);
+    if (
+      before.owner !== "agent" ||
+      !buttons.includes(hit.backendNodeId) ||
+      !this.control.validateCallback(before.identity).ok
+    )
+      throw Error("Unavailable button");
+    return hit;
+  }
+
+  async hit(x: number, y: number) {
+    const { backendNodeId } = await this.input.send("DOM.getNodeForLocation", { x, y });
+    const { model } = await this.input.send("DOM.getBoxModel", { backendNodeId });
+    const xs = model.border.filter((_, i) => i % 2 === 0),
+      ys = model.border.filter((_, i) => i % 2);
+    const left = Math.floor(Math.min(...xs)),
+      top = Math.floor(Math.min(...ys));
+    return {
+      backendNodeId,
+      rect: {
+        x: left,
+        y: top,
+        width: Math.ceil(Math.max(...xs)) - left,
+        height: Math.ceil(Math.max(...ys)) - top,
+      },
+    };
   }
 
   userTakeover() {

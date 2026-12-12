@@ -292,6 +292,15 @@ impl Session {
                         .extend(extra.as_object().unwrap().clone());
                     a
                 }
+                Err(e)
+                    if e.to_string() == "CAPTURE_BLOCKED"
+                        && page.snapshot()["phase"] == "ready" =>
+                {
+                    let mut a = Self::command_ack(&key, "rejected");
+                    a["error"] = json!({"code":"CAPTURE_BLOCKED"});
+                    a["state"] = page.snapshot();
+                    a
+                }
                 Err(_) => {
                     page.fail();
                     Self::command_ack(&key, "unknown")
@@ -300,6 +309,8 @@ impl Session {
             let mut outcome = record.clone();
             if value["admissionState"] == "accepted" {
                 outcome["admissionState"] = json!("accepted");
+            } else if value["admissionState"] == "rejected" {
+                outcome["admissionState"] = json!("rejected");
             } else {
                 value["error"] = json!({"code":"PROVIDER_LOST"});
             }

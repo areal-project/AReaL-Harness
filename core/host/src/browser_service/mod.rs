@@ -69,9 +69,30 @@ pub(super) fn validate_uuid(s: &Value) -> Result<&str> {
     Ok(s)
 }
 impl BrowserService {
-    pub fn init(&self, host: &Host) {
+    pub fn init(&self, host: &Rc<Host>) {
         if let Ok(deployment) = Deployment::load(host) {
+            let project = deployment.project_id.clone();
             let _ = self.deployment.set(deployment);
+            let host = Rc::downgrade(host);
+            tokio::task::spawn_local(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    let Some(host) = host.upgrade() else { break };
+                    let service = host.browsers();
+                    if let Ok(deployment) = service.deployment()
+                        && deployment.alive().await.is_err()
+                    {
+                        // 只撤销本代工具附件。运行中的任务仍由原调度连接持有。
+                        if let Some(lease) = service.leases.borrow_mut().remove(&project) {
+                            let _ = host
+                                .schedules
+                                .connections
+                                .workbench_detach(&host, &project, &lease);
+                        }
+                        break;
+                    }
+                }
+            });
         }
     }
     pub fn enabled(&self) -> bool {

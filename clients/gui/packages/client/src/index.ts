@@ -124,7 +124,14 @@ export interface HostReadCache {
     threadId: string;
   }): void | Promise<void>;
 }
+export {
+  HostBrowser,
+  viewportPoint,
+  decodeBrowserFrame,
+  type BrowserCandidate,
+} from "./browser.js";
 export interface HostClientOptions {
+  browser?: import("./browser.js").HostBrowser;
   bootstrap(): Promise<unknown>;
   origin: string;
   /** 只有桌面外壳签发的票据能协商写入；浏览器传 false 或不传。 */

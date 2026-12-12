@@ -112,7 +112,9 @@ export function useWorkspacePreview(
         .then((result) => {
           if (previewOwner.current !== owner || result.destination !== "internal") return;
           workspacePanels.exposePanel();
-          void openBrowser(false, result.url);
+          if (services.browserFrames)
+            workspacePanels.selectPanel(browserTabId(result.browser.pageId));
+          else void openBrowser(false, result.url);
         })
         .catch((cause) => {
           if (previewOwner.current === owner) setError(currentErrorText(cause));

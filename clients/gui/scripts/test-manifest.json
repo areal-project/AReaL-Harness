@@ -636,6 +636,14 @@
     "platformReason": "Requires attended native desktop input and macOS fixture acceptance."
   },
   {
+    "script": "test:browser-candidate",
+    "layer": "e2e",
+    "platforms": ["darwin"],
+    "areas": ["browser", "schedules"],
+    "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"],
+    "platformReason": "Uses the supervised macOS Chromium headless shell and its process identity checks."
+  },
+  {
     "script": "test:browser-attach",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],

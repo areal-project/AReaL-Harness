@@ -1,3 +1,4 @@
+import { HostBrowserPanel } from "./HostBrowserPanel.js";
 import { BrowserDetails } from "./BrowserDetails.js";
 import { errorText, rawText } from "./errors/errorCopy.js";
 import { browserLabel, devicePresets, deviceDimension } from "./browserPreview.js";
@@ -40,7 +41,14 @@ type PagePreviewRequest = WithoutPage<BrowserWorkspaceRequest>;
 const locations = new Map<string, { url: string }>();
 const regionDrafts = new Map<string, RegionDraft>();
 const styleTrialDrafts = new Map<string, StyleTrialDraft>();
-export function Preview({
+export function Preview(props: Parameters<typeof NativePreview>[0]) {
+  return props.services.browserFrames ? (
+    <HostBrowserPanel key={props.pageId} {...props} />
+  ) : (
+    <NativePreview {...props} />
+  );
+}
+function NativePreview({
   services,
   projectId,
   threadId,

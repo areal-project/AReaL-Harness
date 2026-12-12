@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 
 // 在隔离世界执行，页面脚本不能替换观察器、篡改检测结果或清除变更标记。
-function startGuard() {
+function startGuard(privateFields: boolean) {
   let changed = false;
   const observer = new MutationObserver(() => {
     changed = true;
@@ -20,6 +20,11 @@ function startGuard() {
       });
     } else if (!roots.has(root)) return false;
     for (const element of root.querySelectorAll("*")) {
+      if (
+        privateFields &&
+        element.matches("input,textarea,select,[contenteditable],[role=textbox],[role=searchbox]")
+      )
+        return false;
       if (element.matches("input,textarea,select")) {
         const hints = ["type", "name", "id", "placeholder", "aria-label", "autocomplete"]
           .map((key) => element.getAttribute(key))
@@ -59,7 +64,13 @@ function startGuard() {
   return null;
 }
 
-export async function guardedCapture(page: Page, type: "jpeg" | "png", valid: () => boolean) {
+export async function guardedCapture(
+  page: Page,
+  type: "jpeg" | "png",
+  valid: () => boolean,
+  clip?: { x: number; y: number; width: number; height: number },
+  privateFields = false,
+) {
   const frames = page.frames().map((frame) => ({ frame, url: frame.url() }));
   const unchanged = () =>
     valid() &&
@@ -91,13 +102,13 @@ export async function guardedCapture(page: Page, type: "jpeg" | "png", valid: ()
       worldName: "areal-mode-b-capture",
     });
     const { result } = await session.send("Runtime.evaluate", {
-      expression: `(${startGuard.toString()})()`,
+      expression: `(${startGuard.toString()})(${privateFields})`,
       contextId: executionContextId,
     });
     if (result.type !== "function" || !result.objectId) return;
     guard = result.objectId;
     if ((await opaque()) || !unchanged()) return;
-    bytes = await page.screenshot({ type, ...(type === "jpeg" ? { quality: 70 } : {}) });
+    bytes = await page.screenshot({ type, clip, ...(type === "jpeg" ? { quality: 70 } : {}) });
     if (await opaque()) return;
     const after = await finish(guard);
     guard = undefined;

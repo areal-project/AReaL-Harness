@@ -79,6 +79,9 @@ export async function connectWebSocket(
       : undefined;
   if (!current()) throw new Error("Connection cancelled");
   const socket = createSocket(bootstrap.websocketUrl);
+  const browser =
+    options.writes && options.origin === "areal-ui://app" ? options.browser : undefined;
+  if (browser) socket.binaryType = "arraybuffer";
   let sequence = 0;
   const pending = new Map<string, Pending>();
   const timedOutOpens = new Map<string, ReadContext | undefined>();
@@ -210,7 +213,8 @@ export async function connectWebSocket(
     });
   signal.addEventListener("abort", close, { once: true });
   const transport = { request, write, close };
-  let connected = false;
+  let connected = false,
+    browserNegotiated = false;
   let connectionIdentity: ReadConnectionIdentity | undefined;
   await new Promise<void>((resolve, reject) => {
     const deadline = setTimeout(() => {
@@ -232,7 +236,10 @@ export async function connectWebSocket(
       }
       pending.clear();
       reject(clientError("DISCONNECTED", "Host disconnected"));
-      if (connected && current()) onClose();
+      if (connected && current()) {
+        browser?.connect();
+        onClose();
+      }
     };
     socket.onopen = () => {
       if (!current() || !bootstrap) {
@@ -247,6 +254,7 @@ export async function connectWebSocket(
           ? [
               "gui-read-v1",
               "gui-write-v1",
+              ...(browser ? ["browserServiceV1", "browserFramesV1"] : []),
               "persistedHistoryV1",
               "sessionOpenAutoV1",
               "activationErrorV1",
@@ -278,6 +286,13 @@ export async function connectWebSocket(
             value.negotiatedCapabilities.includes("gui-write-v1") &&
             Array.isArray(value.writeMethods) &&
             record(value.writeLimits);
+          if (
+            browser &&
+            writable &&
+            value.negotiatedCapabilities.includes("browserServiceV1") &&
+            value.negotiatedCapabilities.includes("browserFramesV1")
+          )
+            browserNegotiated = true;
           connectionIdentity = {
             hostId,
             hostGeneration: generation,
@@ -311,11 +326,26 @@ export async function connectWebSocket(
     socket.onmessage = (event) => {
       if (!current()) return;
       try {
+        if (browser && event.data instanceof ArrayBuffer) {
+          void browser.frame(event.data);
+          return;
+        }
         if (typeof event.data !== "string" || exceedsHostFrameLimit(event.data))
           throw new Error("Invalid Host frame");
         const message: unknown = JSON.parse(event.data);
         if (!record(message) || message.version !== 1) throw new Error("Invalid Host envelope");
         if (typeof message.method === "string") {
+          if (
+            browser &&
+            (message.method === "browser.updated" || message.method === "browser.invalidated")
+          ) {
+            browser.event(
+              message.params as
+                | import("./protocol.js").BrowserUpdated
+                | import("./protocol.js").BrowserInvalidated,
+            );
+            return;
+          }
           onEvent(message.params);
           return;
         }
@@ -389,6 +419,7 @@ export async function connectWebSocket(
     const status = readStatus(result);
     connected = true;
     if (!connectionIdentity) throw new Error("Missing Host connection identity");
+    if (current() && browserNegotiated) browser?.connect(transport);
     return { transport, status, identity: connectionIdentity };
   } catch (error) {
     close();

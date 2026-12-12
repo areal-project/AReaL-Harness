@@ -304,6 +304,7 @@ export interface PlatformServices {
   onTheme(listener: (theme: { platform?: string; dark: boolean; id: string }) => void): () => void;
   preview(params: Exclude<PreviewRequest, { operation: "show" }>): Promise<Data>;
   preview(params: PreviewRequest): Promise<Data | null>;
+  browserFrames?(listener: (image?: ImageBitmap) => void): () => void;
   onPreviewEvent?(listener: (event: Data) => void): () => void;
 }
 export type PreparedCreator = CommandResponse<"prepareCreator">;

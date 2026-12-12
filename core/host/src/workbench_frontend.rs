@@ -28,7 +28,7 @@ impl Connections {
     ) -> Result<Option<String>> {
         if self.browsers.owns(project) {
             let _gate = self.browsers.attach.lock().await;
-            self.browsers.deployment()?.current()?;
+            self.browsers.deployment()?.alive().await?;
             if let Some(lease) = self.browsers.leases.borrow().get(project)
                 && self.workbench_identity(host, project, lease).is_ok()
             {

@@ -32,7 +32,13 @@ const evidence = {
   hosts: [],
   modelRequests: [],
   cleanup: [],
-  excluded: ["Electron UI", "Keychain", "real provider", "physical phone", "installed package"],
+  excluded: [
+    ...(process.argv.includes("--electron-candidate") ? [] : ["Electron UI"]),
+    "Keychain",
+    "external model",
+    "physical phone",
+    "installed package",
+  ],
 };
 const host = new HostClient();
 const coreClients = [];
@@ -87,6 +93,15 @@ const model = createServer(async (request, response) => {
       assert.match(JSON.parse(readLinked.content).text, /Linked schedule instructions/);
       linkedSkillRead = true;
     }
+    if (browserModel?.tools && JSON.stringify(body.messages).includes("HOST_SCHEDULE_candidate")) {
+      const tools = body.tools.map((t) => t.function?.name);
+      browserModel.tools.push(tools);
+      if (browserModel.disconnect) {
+        assert(tools.includes("browser_v1"));
+        browserModel.disconnect();
+        delete browserModel.disconnect;
+      }
+    }
     if (
       browserModel &&
       !browserModel.sent &&
@@ -98,7 +113,7 @@ const model = createServer(async (request, response) => {
       browserModel.sent = true;
       skillTool = {
         name: "browser_v1",
-        args: { operation: "act", parameters: { pageId, action: "click" } },
+        args: { operation: "act", parameters: { pageId, action: "click", x: 20, y: 20 } },
       };
     }
     const tool =
@@ -158,7 +173,7 @@ await new Promise((done) => model.listen(0, "127.0.0.1", done));
 const configPath = join(user, "config.toml");
 await writeFile(
   configPath,
-  `schema_version=1\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\n[permissions]\nmode="YOLO"\n`,
+  `schema_version=1\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\n[permissions]\nmode="ASK_PERMISSIONS"\n`,
 );
 async function until(check, label, timeout = 60000) {
   const deadline = Date.now() + timeout;
@@ -320,7 +335,7 @@ async function seed(id, at, paused = false, managed = false) {
 }
 let browserModel;
 async function browserCandidate() {
-  const { createServer: listen } = await import("node:net");
+  const { connect: connectLocal, createServer: listen } = await import("node:net");
   const { once } = await import("node:events");
   const { rename } = await import("node:fs/promises");
   const WS = createRequire(new URL("../clients/gui/app/package.json", import.meta.url))("ws");
@@ -329,7 +344,58 @@ async function browserCandidate() {
   const generation = randomUUID();
   const projectId = "candidate";
   const principal = "local-desktop";
-  const rect = { x: 0, y: 0, width: 1, height: 1 };
+  const rect = { x: 0, y: 0, width: 100, height: 80 };
+  const { chmod, readdir } = await import("node:fs/promises");
+  const automation = join(repository, "clients/gui/packages/browser-automation");
+  const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));
+  const library = await realpath(join(automation, "node_modules/playwright-core"));
+  const { registry } = require(join(library, "lib/server/registry/index.js"));
+  const pin = async (file) => ({ path: await realpath(file), sha256: hash(await readFile(file)) });
+  const worker = await pin(join(automation, "dist/modeBWorker.cjs"));
+  await chmod(worker.path, 0o700);
+  const chromium = await pin(registry.findExecutable("chromium-headless-shell").executablePath());
+  const runtime = await pin(resolve(binary, "../areal-browser-worker"));
+  evidence.browserArtifacts = {
+    worker: worker.sha256,
+    chromium: chromium.sha256,
+    runtime: runtime.sha256,
+  };
+  const scratch = await realpath(await mkdtemp("/tmp/ab-"));
+  let clicks = 0,
+    sensitive = false;
+  const site = createServer((req, res) => {
+    if (req.url === "/clicked") clicks++;
+    res.setHeader("Content-Type", "text/html");
+    res.end(
+      req.url === "/"
+        ? `<button style="position:absolute;top:0;left:0;width:100px;height:80px" onclick="fetch('/clicked')">Count</button>
+      <script>setInterval(async()=>{if(await (await fetch('/guard')).text()==='on') {
+      const field=document.createElement('input');field.type='password';document.body.append(field);field.remove();
+      }},5)</script>`
+        : sensitive
+          ? "on"
+          : "off",
+    );
+  });
+  site.listen(0, "127.0.0.1");
+  await once(site, "listening");
+  const origin = "http://127.0.0.1:" + site.address().port;
+  const pipe = join(dir, "worker.sock");
+  const stop = await serveModeB(pipe, {
+    hostGeneration: () => host.generation,
+    runtime: runtime.path,
+    worker,
+    chromium,
+    node: await pin(process.execPath),
+    library,
+    scratch,
+    workspace: join(root, projectId),
+    generation,
+    principal,
+    origin,
+    projectId,
+  });
+  let blockedFrames = 0;
   const calls = [];
   let releaseClick, releaseOpen;
   const provider = listen((socket) => {
@@ -341,45 +407,22 @@ async function browserCandidate() {
       const { id, fence, method, params, generation: received } = JSON.parse(bytes);
       assert.equal(received, generation);
       calls.push(method);
-      const reply = (result) =>
-        socket.end(JSON.stringify({ id, fence, generation, result }) + "\n");
-      if (method === "browser.session.open" && calls.filter((m) => m === method).length === 1) {
-        releaseOpen = () => reply({ confirmed: true });
-        return;
-      }
-      if (method === "areal/browser/prepare") {
-        return reply({
-          preparedActionId: randomUUID(),
-          pageId: fence.page.pageId,
-          operation: "act",
-          origin: "https://example.org",
-          fingerprint: "fixture",
-        });
-      }
-      if (method === "item/tool/call") {
-        assert.equal(params.arguments.parameters.action, "click");
-        releaseClick = () =>
-          reply({ success: true, contentItems: [{ type: "inputText", text: "clicked" }] });
-        return;
-      }
-      if (method === "frame")
-        return reply({
-          width: 1,
-          height: 1,
-          bytes:
-            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z",
-        });
-      if (method === "browser.capture")
-        return reply({
-          confirmed: true,
-          captureId: randomUUID(),
-          bytes:
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-        });
-      if (method === "browser.select")
-        return reply({ confirmed: true, selectionId: randomUUID(), rect });
-      if (method === "browser.check") return reply({ rect });
-      reply({ confirmed: true, drained: true, cleanupConfirmed: method === "browser.close" });
+      const upstream = connectLocal(pipe);
+      upstream.on("error", () => socket.destroy());
+      upstream.write(bytes);
+      let response = "";
+      upstream.on("data", (part) => (response += part));
+      upstream.on("end", () => {
+        const { result } = JSON.parse(response);
+        if (method === "frame" && result.blocked) blockedFrames++;
+        const reply = () => socket.end(response);
+        if (method === "browser.session.open" && calls.filter((m) => m === method).length === 1)
+          releaseOpen = reply;
+        else if (method === "item/tool/call") {
+          assert.equal(result.success, true);
+          releaseClick = reply;
+        } else reply();
+      });
     });
   });
   provider.listen(join(dir, "browser-provider.sock"));
@@ -423,6 +466,9 @@ async function browserCandidate() {
       expectedGeneration: host.generation,
     });
     assert(hello.result.negotiatedCapabilities.includes("browserFramesV1"));
+    const shell = new HostClient();
+    await shell.connect(home);
+    shell.close();
     browserModel = {};
     const project = await seed(projectId, Math.floor(Date.now() / 1000) + 5);
     await until(() => browserModel.ready, "scheduled browser model");
@@ -461,10 +507,14 @@ async function browserCandidate() {
       assert(!response.error, method + " " + JSON.stringify(response.error));
       return response.result;
     }
-    const open = { target, viewport: { width: 800, height: 600, scale: 1 } };
+    const open = {
+      target,
+      initialUrl: origin + "/",
+      viewport: { width: 800, height: 600, scale: 1 },
+    };
     const commandId = randomUUID();
     // 在监督端确认之前断开原 Unix 客户端，改从已认证的回环连接核对原回执。
-    const { connect: connectLocal } = await import("node:net");
+
     const { createInterface } = await import("node:readline");
     async function withLocal(operation) {
       const local = connectLocal(identity.socketPath);
@@ -575,6 +625,9 @@ async function browserCandidate() {
       "provider received approved click",
       12000,
     );
+    assert(responded, "Core requested explicit approval");
+    await until(() => clicks === 1, "real DOM click", 5000);
+    assert.equal(calls.filter((m) => m === "areal/browser/prepare").length, 1);
     const take = randomUUID();
     assert.equal(
       (await write("browser.control.take", { fence, userIntent: true }, take)).admissionState,
@@ -596,13 +649,26 @@ async function browserCandidate() {
         .code,
       "STALE_EPOCH",
     );
+    assert(events.some((e) => e.params.state?.owner === "transferring"));
+    assert.equal(human.fence.controlEpoch, fence.controlEpoch + 1);
+    sensitive = true;
+    await until(() => blockedFrames >= 2, "transient sensitive frames", 5000);
+    frame = undefined;
+    const blocked = await write("browser.capture", { fence: human.fence, mode: "viewport" });
+    assert.equal(blocked.error?.code, "CAPTURE_BLOCKED");
+    assert(!blocked.mediaRef && !blocked.captureId);
+    const before = blockedFrames;
+    await until(() => blockedFrames > before, "no late JPEG", 5000);
+    assert.equal(frame, undefined);
+    sensitive = false;
+    await until(() => frame, "safe frames resume", 5000);
     const capture = await write("browser.capture", { fence: human.fence, mode: "viewport" });
     assert.match(capture.mediaRef, /^areal:\/\/blob\/[a-f0-9]{64}$/);
     const pick = await write("browser.select", {
       fence: human.fence,
       op: "pick",
       captureId: capture.captureId,
-      point: { x: 0, y: 0 },
+      point: { x: 20, y: 20 },
     });
     const check = await request(
       "browser.check",
@@ -625,6 +691,8 @@ async function browserCandidate() {
       "confirmed close notification",
     );
     assert.equal(calls.filter((m) => m === "item/tool/call").length, 1);
+    assert.equal(clicks, 1);
+    assert.deepEqual(await readdir(scratch), []);
     await observer.close();
     const reopened = await write("browser.session.open", open);
     const next = await request(
@@ -653,6 +721,94 @@ async function browserCandidate() {
       async () => (await readTask(project)).runs[0].status === "completed",
       "candidate run settles",
     );
+    if (process.argv.includes("--electron-candidate")) {
+      const { electronCandidate } =
+        await import("../clients/gui/scripts/browser-candidate-electron.test.mjs");
+      const isolated = join(root, "electron");
+      await mkdir(isolated);
+      await electronCandidate({
+        root: isolated,
+        target,
+        grant,
+        origin,
+        calls,
+        bootstrap: () =>
+          host.request("web.ticket", {
+            origin: "areal-ui://app",
+            expectedGeneration: host.generation,
+          }),
+      });
+      evidence.checks.push(
+        "Electron Host preview rendered real JPEG, took control, captured, picked, checked, cancelled, returned, hid and closed",
+      );
+    }
+    await withLocal(async (sendLocal, receive) => {
+      const commandId = randomUUID();
+      await grant({ method: "browser.session.open", params: open, commandId });
+      sendLocal("browser.session.open", { ...open, context, commandId });
+      const { result } = await receive();
+      const [profile] = await readdir(scratch);
+      const flag = "--user-data-dir=" + join(scratch, profile, "profile/data");
+      const owned = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
+        .split("\n")
+        .filter(
+          (line) =>
+            line.includes(flag) &&
+            line.includes("--remote-debugging-pipe") &&
+            !line.includes("--type="),
+        );
+      assert.equal(owned.length, 1);
+      process.kill(Number.parseInt(owned[0], 10), "SIGKILL");
+      await until(
+        async () => !(await readdir(scratch)).length,
+        "crashed Chromium reclaimed",
+        10000,
+      );
+      const params = { fence: result.state.fence, userIntent: true, scope: "page" };
+      const closeId = randomUUID();
+      await grant({ method: "browser.close", params, commandId: closeId });
+      sendLocal("browser.close", { ...params, context, commandId: closeId });
+      assert.equal((await receive()).result.state.cleanupConfirmed, true);
+      evidence.checks.push(
+        "Chromium crash reclaimed the owned profile before cleanup confirmation",
+      );
+    });
+    const runner = await connect(project.service.endpoint, project.service.authFile);
+    coreClients.push(runner);
+    const runAgain = async (count) => {
+      const task = await readTask(project);
+      await runner.call("areal/task/runNow", {
+        requestId: randomUUID(),
+        taskId: task.id,
+        expectedRevision: task.revision,
+      });
+      await until(
+        async () => (await readTask(project)).runs[count - 1]?.status === "completed",
+        "candidate run " + count,
+      );
+    };
+    browserModel = {
+      sent: true,
+      disconnect: () => {
+        provider.close();
+        void stop();
+      },
+      tools: [],
+    };
+    await runAgain(2);
+    assert(browserModel.tools.length > 1);
+    await until(() => !provider.listening, "provider down");
+    await new Promise((done) => setTimeout(done, 500));
+    browserModel.tools = [];
+    await runAgain(3);
+    assert(
+      browserModel.tools.length > 0 &&
+        browserModel.tools.every((t) => !t.includes("browser_v1") && !t.includes("computer_v1")),
+    );
+    await runner.close();
+    evidence.checks.push(
+      "Shell disconnected before scheduled browser click; provider loss during second Run preserves progress and removes browser and computer on third",
+    );
     await stopHost();
     evidence.checks.push(
       "Host provider runs one approved click, drains takeover, streams JPEG, stores ThreadBlob, verifies selection and cleanup without Main",
@@ -663,14 +819,14 @@ async function browserCandidate() {
     const { rm } = await import("node:fs/promises");
     await rm(join(dir, "browser-candidate.json"), { force: true });
     await rm(join(dir, "browser-grant.json"), { force: true });
-    provider.close();
+    if (provider.listening) provider.close();
+    assert(await stop());
+    site.closeAllConnections();
+    site.close();
+    await (await import("node:fs/promises")).rmdir(scratch);
   }
 }
-let failure;
-try {
-  await browserCandidate();
-  browserModel = undefined;
-
+async function otherSchedules() {
   const firstHost = await startHost();
   const due = Math.floor(Date.now() / 1000) + 60;
   const missedAt = due - 12;
@@ -860,6 +1016,12 @@ try {
   await stopHost();
   assert.equal(hash(await readFile(binary)), evidence.binarySha256, "fixed binary unchanged");
   assert(evidence.modelRequests.length > 0, "real Core used local deterministic model");
+}
+let failure;
+try {
+  await browserCandidate();
+  browserModel = undefined;
+  if (!process.argv.includes("--electron-candidate")) await otherSchedules();
 } catch (error) {
   failure = error;
   evidence.error = { message: error.message, stack: error.stack };

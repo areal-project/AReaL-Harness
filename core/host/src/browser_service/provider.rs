@@ -56,6 +56,19 @@ impl Deployment {
         );
         Ok(())
     }
+    pub async fn alive(&self) -> Result<()> {
+        self.current()?;
+        let stream = tokio::time::timeout(
+            Duration::from_secs(1),
+            UnixStream::connect(self.root.join("browser-provider.sock")),
+        )
+        .await??;
+        ensure!(
+            stream.peer_cred()?.uid() == unsafe { libc::geteuid() },
+            "PROVIDER_LOST"
+        );
+        self.current()
+    }
     pub fn permit(
         &self,
         host: &Host,
