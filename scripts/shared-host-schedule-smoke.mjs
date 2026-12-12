@@ -413,6 +413,8 @@ async function browserCandidate() {
       let response = "";
       upstream.on("data", (part) => (response += part));
       upstream.on("end", () => {
+        // 关闭页面时在途帧可能只收到 EOF，保持传输失败语义，交由 Host 处理。
+        if (!response) return socket.destroy();
         const { result } = JSON.parse(response);
         if (method === "frame" && result.blocked) blockedFrames++;
         const reply = () => socket.end(response);

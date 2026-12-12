@@ -309,7 +309,7 @@ try {
     },
     { workspace, module: join(gui, "app/src/core/preview.cjs") },
   );
-  await page.locator(".composer-project").click();
+  await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   projectId = (
     await until(

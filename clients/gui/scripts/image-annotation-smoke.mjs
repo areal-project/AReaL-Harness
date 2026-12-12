@@ -174,7 +174,7 @@ function routeUploadFault(socket) {
             JSON.stringify({
               version: 1,
               id: frame.id,
-              error: { code: "COMMAND_FAILED", message: "IMAGE_UPLOAD_REJECTED" },
+              error: { code: "INVALID_PARAMS", message: "IMAGE_UPLOAD_REJECTED" },
             }),
           );
           upload.reject = undefined;
@@ -870,6 +870,8 @@ try {
   await json("queue-before.json", queued);
   await json("queue-after.json", edited);
   await capture("06-queue-edited");
+  await button("继续队列").click();
+  await until(async () => !(await queue()).paused, "Core confirms explicit queue resume");
   for (const response of live) response.end(event("", true));
   await until(
     async () =>

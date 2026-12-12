@@ -171,7 +171,7 @@ try {
     },
     { workspace, origin: new URL(url).origin },
   );
-  await page.locator(".composer-project").click();
+  await page.getByRole("button", { name: "不在项目中工作", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   const project = await until(
     async () => (await state()).projects.find((p) => p.root === workspace),

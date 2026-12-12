@@ -64,7 +64,7 @@ function fileWorkspace(backend, request) {
   };
 }
 
-/** @param {{backend:Pick<InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>,"snapshot"|"nativeBrowserWorkspace">,shell:Pick<typeof import("electron").shell,"showItemInFolder"|"openPath">,home:string,authorize:()=>void,openHtml:(request:{projectId:string,threadId:string,path:string,workspacePath:string,valid:()=>boolean})=>Promise<{pageId:string,url:string,dispatch:string}>,chooseSave:(options:import("electron").SaveDialogOptions)=>Promise<import("electron").SaveDialogReturnValue>}} options @param {unknown} request */
+/** @param {{backend:Pick<InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>,"snapshot"|"nativeBrowserWorkspace"|"ensureBrowserThread">,shell:Pick<typeof import("electron").shell,"showItemInFolder"|"openPath">,home:string,authorize:()=>void,openHtml:(request:{projectId:string,threadId:string,path:string,workspacePath:string,valid:()=>boolean})=>Promise<{pageId:string,url:string,dispatch:string}>,chooseSave:(options:import("electron").SaveDialogOptions)=>Promise<import("electron").SaveDialogReturnValue>}} options @param {unknown} request */
 async function fileOpen({ backend, shell, home, authorize, chooseSave, openHtml }, request) {
   if (!modelRecord(request)) throw new Error("无效文件打开请求");
   /** @type {Array<{id:string,label:string,application?:string}>} */
@@ -109,6 +109,13 @@ async function fileOpen({ backend, shell, home, authorize, chooseSave, openHtml 
       (typeof request.threadId !== "string" || !request.threadId || /^[\\/]{2}/.test(request.path)))
   )
     throw new Error("无效文件打开请求");
+  // 聊天中的 HTML 链接可在首次打开浏览器前触发，需先向原 Host 确认会话归属。
+  if (request.operation === "openHtml" && typeof request.threadId === "string") {
+    const before = fileWorkspace(backend, request);
+    await backend.ensureBrowserThread(request.projectId, request.threadId);
+    if (before.root !== fileWorkspace(backend, request).root)
+      throw new Error("会话工作目录已变化，请重新打开");
+  }
   const project = fileWorkspace(backend, request);
   const requestedPath =
     request.operation === "openHtml" && process.platform === "win32"
@@ -278,11 +285,8 @@ async function fileOpen({ backend, shell, home, authorize, chooseSave, openHtml 
   const application = target.application;
   if (!application) throw new Error("所选打开应用不可用，请重新选择");
   await new Promise((done, reject) => {
-    childProcess.execFile(
-      "/usr/bin/open",
-      ["-a", application, path],
-      { timeout: 15000 },
-      (error) => (error ? reject(error) : done(undefined)),
+    childProcess.execFile("/usr/bin/open", ["-a", application, path], { timeout: 15000 }, (error) =>
+      error ? reject(error) : done(undefined),
     );
   });
   return {};

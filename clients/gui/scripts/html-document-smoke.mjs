@@ -1,3 +1,4 @@
+import { readCoreThread } from "./support/core-observation.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
@@ -10,8 +11,16 @@ import { createServer, request } from "node:http";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { makeTempDir } from "./support/temp.mjs";
-import { selectConversation, captureSmokeFailure } from "./smoke-navigation.mjs";
-import { assertApplicationStopped, closeRecordedSmokeApplication } from "./application-cleanup.mjs";
+import {
+  selectConversation,
+  selectCreatedConversation,
+  captureSmokeFailure,
+} from "./smoke-navigation.mjs";
+import {
+  readFixtureHost,
+  settleFixtureHostAfterQuit,
+  closeRecordedSmokeApplication,
+} from "./application-cleanup.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -239,7 +248,12 @@ async function run(threadId, scenario) {
       ["completed", "failed", "interrupted"].includes(latest.status)
     );
   }, scenario.id);
-  const value = (await thread(threadId)).turns.at(-1);
+  // 渲染投影可延迟加载工具记录，核对原会话的完整 Core 回执。
+  const project = (await snapshot()).projects.find((p) => p.id === projectId);
+  const value = (await readCoreThread({ binary, env, gui, workspace, project, threadId })).turns.at(
+    -1,
+  );
+  assert.notEqual(value.id, previous);
   facts.histories[scenario.id] = value;
   assert.equal(value.status, "completed", JSON.stringify(value));
   if (scenario.input) {
@@ -279,7 +293,7 @@ try {
     browserEnabled: true,
     profile: { id: "fixture", revision: "v1" },
   });
-  await selectConversation(page, human.threadId);
+  await selectCreatedConversation(page, projectId, human.threadId);
   await run(human.threadId, { id: "human-link", reply: `[Open generated quiz](${outside})` });
   await page.getByText("Open generated quiz", { exact: true }).click();
   await page.locator(".preview-panel").waitFor();
@@ -348,7 +362,7 @@ try {
     browserEnabled: true,
     profile: { id: "fixture", revision: "v1" },
   });
-  await selectConversation(page, agent.threadId);
+  await selectCreatedConversation(page, projectId, agent.threadId);
   await run(agent.threadId, { id: "describe", input: { operation: "describe", parameters: {} } });
   const agentPage = (await preview(agent.threadId, "state")).browser.pageId;
   const opened = await run(agent.threadId, {
@@ -436,10 +450,8 @@ try {
 } finally {
   try {
     if (application) {
-      const metadata = await readFile(join(scratch, "core/service.json"), "utf8").then(
-        JSON.parse,
-        () => null,
-      );
+      const pid = application.process().pid;
+      const host = await readFixtureHost(env).catch(() => null);
       await application.evaluate(
         ({ app, BrowserWindow, dialog }, tracePath) => {
           const fs = process.getBuiltinModule("node:fs");
@@ -463,8 +475,9 @@ try {
         join(scratch, "quit-trace.jsonl"),
       );
       await closeRecordedSmokeApplication(application);
-      assert.ok(metadata, "isolated desktop service metadata is available");
-      await assertApplicationStopped(binary, env, metadata);
+      assert.ok(host, "isolated desktop Host identity is available");
+      const receipt = await settleFixtureHostAfterQuit(binary, env, scratch, { host, pid });
+      assert.equal(receipt?.state, "completed");
     }
     facts.cleanup = { stopped: true };
   } catch (error) {
