@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import type { Browser, Page } from "playwright-core";
+import { guardedCapture } from "./modeBCapture.js";
+import type { Browser, Page, CDPSession } from "playwright-core";
 import { logger } from "./logger.js";
 import {
   ModeBBrowserControlPlane,
   type ModeBDecision,
+  type Invalidation,
   type ModeBDragGesture,
 } from "./modeBControl.js";
 import { isAllowedBrowserUrl } from "./upstream/browser/browserCommandState.js";
@@ -25,6 +26,12 @@ export class ModeBSidecar {
     { action: ModeBSidecarAction; controlPlanId: string }
   >();
   private closing?: Promise<{ revokedGrants: string[] }>;
+  private readonly pending = new Set<Promise<void>>();
+  private transfer?: {
+    target: "human" | "agent";
+    promise: Promise<ReturnType<ModeBBrowserControlPlane["identity"]>>;
+  };
+  private releasing?: Promise<void>;
   private dragToken?: symbol;
   private dragGesture?: ModeBDragGesture;
   private mouseDown = false;
@@ -33,27 +40,80 @@ export class ModeBSidecar {
     private readonly browser: Browser,
     private readonly page: Page,
     readonly browserPid: number,
+    private readonly input: CDPSession,
+    private readonly headed: boolean,
   ) {
-    page.on("framenavigated", (frame) => {
-      if (frame !== page.mainFrame()) return;
-      this.control.advancePageGeneration();
-      void this.releaseMouse().catch(() => this.onBrowserLost());
+    page.on("framenavigated", (frame) =>
+      this.invalidate(frame === page.mainFrame() ? "navigation" : "subframe"),
+    );
+    page.on("framedetached", () => this.invalidate("subframe"));
+    page.once("close", () => this.invalidate("close"));
+    page.once("crash", () => this.invalidate("crash"));
+    browser.once("disconnected", () => this.invalidate("disconnect"));
+  }
+
+  private invalidate(reason: Invalidation) {
+    if (this.closing) return;
+    this.actions.clear();
+    this.dragToken = undefined;
+    this.dragGesture = undefined;
+    if (reason === "navigation" || reason === "subframe") {
+      this.control.invalidate(reason);
+      if (this.transfer) this.invalidate("timeout");
+      else if (this.mouseDown) void this.releaseMouse().catch(() => this.invalidate("close"));
+      return;
+    }
+    const receipt = this.control.invalidate(reason);
+    this.closing = Promise.resolve().then(async () => {
+      await this.browser.close();
+      return receipt;
     });
-    page.once("close", () => this.onBrowserLost());
-    page.once("crash", () => this.onBrowserLost());
-    browser.once("disconnected", () => this.onBrowserLost());
+    void this.closing.catch((error: unknown) => logger.debug("Sidecar close failed", error));
+  }
+
+  private track<T>(dispatch: () => Promise<T>) {
+    let settle!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    this.pending.add(barrier);
+    return dispatch().finally(() => {
+      this.pending.delete(barrier);
+      settle();
+    });
   }
 
   static async launch(options: { url?: string; executablePath?: string; headless?: boolean } = {}) {
     if (options.url && !isAllowedBrowserUrl(options.url))
       throw new Error("Unsupported browser URL");
     const { chromium } = await import("playwright-core");
+    const headless = options.headless ?? false;
+    if (
+      !headless &&
+      process.platform === "linux" &&
+      !process.env.DISPLAY &&
+      !process.env.WAYLAND_DISPLAY
+    )
+      throw new Error("headedUnavailable");
+    const env: Record<string, string> = {};
+    if (!headless) {
+      for (const key of [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "XAUTHORITY",
+        "__CF_USER_TEXT_ENCODING",
+      ]) {
+        const value = process.env[key];
+        if (value) env[key] = value;
+      }
+    }
     const browser = await chromium.launch({
+      env,
       chromiumSandbox: true,
-      headless: options.headless ?? false,
+      headless,
       executablePath: options.executablePath,
-      channel:
-        options.executablePath || existsSync(chromium.executablePath()) ? "chromium" : "chrome",
+      channel: "chromium",
     });
     let ready = false;
     try {
@@ -64,12 +124,47 @@ export class ModeBSidecar {
       if (!pid) throw new Error("Chromium did not report its browser PID");
       const context = await browser.newContext({ acceptDownloads: false });
       const page = await context.newPage();
-      const sidecar = new ModeBSidecar(browser, page, pid);
+      const input = await context.newCDPSession(page);
+      const sidecar = new ModeBSidecar(browser, page, pid, input, !headless);
+      await sidecar.blockHuman();
       if (options.url) await page.goto(options.url, { waitUntil: "load", timeout: 15_000 });
       ready = true;
       return sidecar;
     } finally {
       if (!ready) await browser.close();
+    }
+  }
+
+  private async windowState(windowState: "normal" | "minimized") {
+    const { windowId } = await this.input.send("Browser.getWindowForTarget");
+    await this.input.send("Browser.setWindowBounds", { windowId, bounds: { windowState } });
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const current = await this.input.send("Browser.getWindowForTarget");
+      if (current.windowId === windowId && current.bounds.windowState === windowState) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error("headedUnavailable");
+  }
+
+  private async blockHuman() {
+    if (!this.headed) return;
+    await this.input.send("Input.setIgnoreInputEvents", { ignore: true });
+    await this.windowState("minimized");
+  }
+
+  private async dispatchInput<T>(send: () => Promise<T>) {
+    if (!this.headed) return send();
+    // Chromium 的忽略输入开关也阻挡 CDP。仅在确认窗口已最小化时允许派发。
+    const fence = this.control.identity();
+    const { bounds } = await this.input.send("Browser.getWindowForTarget");
+    if (bounds.windowState !== "minimized") throw new Error("Window exposed");
+    await this.input.send("Input.setIgnoreInputEvents", { ignore: false });
+    try {
+      if (this.closing || fence.controlEpoch !== this.control.identity().controlEpoch)
+        throw new Error("Stale input");
+      return await send();
+    } finally {
+      await this.input.send("Input.setIgnoreInputEvents", { ignore: true });
     }
   }
 
@@ -108,25 +203,35 @@ export class ModeBSidecar {
     const { action, controlPlanId } = entry;
     const check = this.control.executePreparedPlan(controlPlanId);
     if (!check.ok) return check;
-    if (action.kind === "click") {
-      if (this.dragToken) throw new Error("Finish the active drag before clicking");
-      await this.page.mouse.click(action.x, action.y);
-      return check;
-    }
-    // 读取返回前再检查归属，避免导航或抢占期间把旧结果交给调用方。
-    const validate = () => this.control.validateCallback(check.identity, action.grantId);
-    try {
-      const text = await this.page.evaluate(
-        (selector) => document.querySelector(selector)?.textContent ?? null,
-        action.selector,
-      );
-      const afterRead = validate();
-      return afterRead.ok ? { ...afterRead, text } : afterRead;
-    } catch (error) {
-      const afterRead = validate();
-      if (!afterRead.ok) return afterRead;
-      throw error;
-    }
+    return this.track(async () => {
+      if (action.kind === "click") {
+        if (this.mouseDown || this.dragToken || this.releasing)
+          throw new Error("Finish the active drag before clicking");
+        this.mouseDown = true;
+        try {
+          await this.dispatchInput(() => this.page.mouse.click(action.x, action.y));
+          this.mouseDown = false;
+          return this.control.validateCallback(check.identity);
+        } catch (error) {
+          this.invalidate("close");
+          throw error;
+        }
+      }
+      // 读取返回前再检查归属，避免导航或抢占期间把旧结果交给调用方。
+      const validate = () => this.control.validateCallback(check.identity, action.grantId);
+      try {
+        const text = await this.page.evaluate(
+          (selector) => document.querySelector(selector)?.textContent ?? null,
+          action.selector,
+        );
+        const afterRead = validate();
+        return afterRead.ok ? { ...afterRead, text } : afterRead;
+      } catch (error) {
+        const afterRead = validate();
+        if (!afterRead.ok) return afterRead;
+        throw error;
+      }
+    });
   }
 
   async captureFrame(
@@ -134,47 +239,97 @@ export class ModeBSidecar {
   ): Promise<(Receipt & { buffer: Buffer }) | Rejection> {
     const check = this.control.validateCallback(this.control.identity());
     if (!check.ok) return check;
-    const buffer = await this.page.screenshot({
-      type,
-      ...(type === "jpeg" ? { quality: 70 } : {}),
+    return this.track(async () => {
+      const grants = this.snapshot().activeGrantIds;
+      const validate = (): ModeBDecision => {
+        const checkAfter = this.control.validateCallback(check.identity);
+        if (!checkAfter.ok) return checkAfter;
+        if (this.snapshot().activeGrantIds.length !== grants.length)
+          return { ok: false, code: "capture_blocked", reason: "Capture authorization changed" };
+        return checkAfter;
+      };
+      const buffer = await guardedCapture(this.page, type, () => validate().ok).catch(
+        () => undefined,
+      );
+      const after = validate();
+      if (!after.ok || !buffer) {
+        buffer?.fill(0);
+        return after.ok
+          ? ({ ok: false, code: "capture_blocked", reason: "Unsafe or changing page" } as const)
+          : after;
+      }
+      return { ...after, buffer };
     });
-    const afterCapture = this.control.validateCallback(check.identity);
-    return afterCapture.ok ? { ...afterCapture, buffer } : afterCapture;
   }
 
-  async userTakeover() {
-    const identity = this.control.userTakeover();
-    await this.releaseMouse();
-    if (this.control.snapshot().owner === "human") await this.page.bringToFront();
-    return identity;
+  userTakeover() {
+    return this.handover("human");
   }
-
   returnControlToAgent() {
-    return this.control.snapshot().owner === "human"
-      ? this.control.returnControlToAgent()
-      : this.control.identity();
+    return this.handover("agent");
+  }
+
+  private handover(target: "agent" | "human") {
+    if (this.transfer?.target === target) return this.transfer.promise;
+    if (this.closing || this.transfer) return Promise.reject(new Error("Control unavailable"));
+    if (this.snapshot().owner === target) return Promise.resolve(this.control.identity());
+    const token = this.control.beginTransfer(target);
+    this.actions.clear();
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Control drain timed out")), 2000);
+    });
+    const drain = async () => {
+      if (target === "agent") await this.blockHuman();
+      await Promise.all(this.pending);
+      await this.releaseMouse();
+      if (this.closing || this.pending.size || this.mouseDown)
+        throw new Error("Incomplete input drain");
+      if (target === "human") {
+        if (this.headed) await this.windowState("normal");
+        await this.page.bringToFront();
+        if (this.closing) throw new Error("Page closed");
+        if (this.headed) await this.input.send("Input.setIgnoreInputEvents", { ignore: false });
+      }
+      return this.control.commitTransfer(token);
+    };
+    const promise = Promise.race([drain(), timeout])
+      .catch((error) => {
+        this.invalidate("timeout");
+        throw error;
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        this.transfer = undefined;
+      });
+    this.transfer = { target, promise };
+    return promise;
   }
 
   async beginDrag(pointerId: string, origin: ViewportPoint) {
-    if (this.dragToken) throw new Error("A drag is already active");
+    if (this.mouseDown || this.releasing || this.dragToken)
+      throw new Error("A drag is already active");
     const check = this.control.beginDrag(pointerId, { ...origin });
     if (!check.ok) return check;
     const token = Symbol();
     const gesture: ModeBDragGesture = { pointerId, identity: check.identity };
     this.dragToken = token;
     this.dragGesture = gesture;
-    try {
-      await this.page.mouse.move(origin.x, origin.y);
-      const current = this.control.validateDrag(gesture);
-      if (!current.ok) return current;
-      if (this.dragToken !== token) throw new Error("Drag was released before pointer down");
-      this.mouseDown = true;
-      await this.page.mouse.down();
-      return { ...check, gesture };
-    } catch (error) {
-      if (this.dragToken === token) await this.endDrag(gesture);
-      throw error;
-    }
+    return this.track(async () => {
+      try {
+        await this.dispatchInput(() => this.page.mouse.move(origin.x, origin.y));
+        const current = this.control.validateDrag(gesture);
+        if (!current.ok) return current;
+        if (this.dragToken !== token) throw new Error("Drag was released before pointer down");
+        this.mouseDown = true;
+        await this.dispatchInput(() => this.page.mouse.down());
+        const after = this.control.validateDrag(gesture);
+        return after.ok ? { ...after, gesture } : after;
+      } catch (error) {
+        this.invalidate("close");
+        throw error;
+      }
+    });
   }
 
   async moveDrag(point: ViewportPoint, gesture?: ModeBDragGesture) {
@@ -185,20 +340,18 @@ export class ModeBSidecar {
     const check = this.control.validateDrag(active);
     if (!check.ok) return check;
     if (!this.mouseDown) throw new Error("No active pointer down");
-    await this.page.mouse.move(point.x, point.y);
-    return check;
+    return this.track(async () => {
+      await this.dispatchInput(() => this.page.mouse.move(point.x, point.y));
+      return this.control.validateDrag(active);
+    });
   }
 
   async endDrag(gesture?: ModeBDragGesture): Promise<ModeBDecision> {
-    if (gesture) {
-      const check = this.control.endDrag(gesture);
-      if (!check.ok) return check;
-      await this.releaseMouse();
-      return check;
-    }
-    const result = this.control.endDrag();
+    const check = this.control.validateDrag(gesture);
+    if (!check.ok) return check;
+    this.control.endDrag(gesture);
     await this.releaseMouse();
-    return result;
+    return this.control.validateCallback(check.identity);
   }
 
   async onWindowFocusLost() {
@@ -207,33 +360,29 @@ export class ModeBSidecar {
     return true;
   }
 
-  private async releaseMouse() {
+  private releaseMouse() {
     this.dragToken = undefined;
     this.dragGesture = undefined;
-    if (!this.mouseDown) return;
-    this.mouseDown = false;
-    try {
-      await this.page.mouse.up();
-    } catch (error) {
-      // 无法确认按键已释放时关闭本实例，避免带着未知指针状态交还控制权。
-      await this.closePage();
-      throw error;
+    if (!this.releasing) {
+      this.releasing = Promise.all(this.pending)
+        .then(async () => {
+          if (!this.mouseDown) return;
+          await this.dispatchInput(() => this.page.mouse.up());
+          this.mouseDown = false;
+        })
+        .catch((error) => {
+          this.invalidate(this.transfer ? "timeout" : "close");
+          throw error;
+        })
+        .finally(() => {
+          this.releasing = undefined;
+        });
     }
+    return this.releasing;
   }
 
-  closePage() {
-    if (!this.closing) {
-      const receipt = this.control.closePage();
-      this.actions.clear();
-      this.dragToken = undefined;
-      this.dragGesture = undefined;
-      this.mouseDown = false;
-      this.closing = this.browser.close().then(() => receipt);
-    }
-    return this.closing;
-  }
-
-  private onBrowserLost() {
-    void this.closePage().catch((error: unknown) => logger.debug("Sidecar close failed", error));
+  closePage(reason: "close" | "host_change" | "revoke" = "close") {
+    this.invalidate(reason);
+    return this.closing!;
   }
 }

@@ -899,3 +899,6 @@ async fn public_inputs_block_mutation_and_ancestor_replacement_in_full_access() 
     );
     backend.shutdown().await.unwrap();
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod browser_supervision;
