@@ -1,3 +1,4 @@
+import { commandDecision } from "./command.js";
 import type {
   BrowserAck,
   BrowserFence,
@@ -235,12 +236,14 @@ export class HostBrowser {
         const receipt = await connection.write("command.read", { commandId }, context);
         result = record(receipt) ? (receipt.browserResult ?? receipt) : undefined;
       }
+      if (!record(result)) throw Error("Invalid browser receipt");
+      const decision = commandDecision(result, "admit");
+      if (decision.kind !== "continue")
+        throw Object.assign(Error("Browser command failed"), decision);
       const ack = result as BrowserAck;
       if (
         this.connection !== connection ||
         ack.commandId !== commandId ||
-        ack.admissionState !== "accepted" ||
-        ack.submissionUnknown ||
         !ack.state ||
         !equal(ack.state.fence.page.target, this.config.target) ||
         ("fence" in params && !equal(params.fence.page, ack.state.fence.page)) ||

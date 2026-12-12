@@ -4,7 +4,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { closeSmokeApplication, stopAndAssertFixtureHost } from "./application-cleanup.mjs";
+import {
+  closeSmokeApplication,
+  readFixtureHost,
+  settleFixtureHostAfterQuit,
+} from "./application-cleanup.mjs";
 import { captureSmokeFailure } from "./smoke-navigation.mjs";
 import { createScene, coreBin, gui, sendReady } from "./support/journey-fixture.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
@@ -218,6 +222,10 @@ try {
 } finally {
   if (desktop) {
     const pid = desktop.app.process().pid;
+    const host = await readFixtureHost(desktop.env).catch((error) => {
+      failure ??= error;
+      return null;
+    });
     try {
       await closeSmokeApplication(desktop.app);
       result.electronExit = { pid, code: desktop.app.process().exitCode };
@@ -226,7 +234,12 @@ try {
       failure ??= error;
     }
     try {
-      await stopAndAssertFixtureHost(coreBin, desktop.env, evidence, { pid });
+      assert(host, "fixture Host identity before quit");
+      const receipt = await settleFixtureHostAfterQuit(coreBin, desktop.env, evidence, {
+        pid,
+        host,
+      });
+      assert.equal(receipt?.state, "completed", "original fixture Host stop is confirmed");
     } catch (error) {
       result.hostCleanupError = error.message;
       failure ??= error;
