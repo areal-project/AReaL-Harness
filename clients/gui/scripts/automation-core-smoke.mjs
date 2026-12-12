@@ -1,3 +1,4 @@
+import { readCoreThread as observeThread } from "./support/core-observation.mjs";
 import { prepareTaskBenchmark } from "./browser-task-benchmark-driver.mjs";
 import {
   chooseFixtureProject,
@@ -60,8 +61,6 @@ assert.ok(!options.appRoot || options.taskConfig, "--app-root requires a task co
 const productGUI = options.appRoot ? dirname(options.appRoot) : gui;
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
-const { CoreClient } = await import("../packages/runtime-client/core.js");
-const WebSocket = require("ws");
 const binary = process.env.AREAL_CORE_BIN || join(root, ".local/dev-bin/areal");
 assert.ok(isAbsolute(binary), "AREAL_CORE_BIN must be absolute");
 const scratch = await makeTempDir("areal-automation-core-");
@@ -391,6 +390,7 @@ const env = {
   AREAL_GUI_USER_DATA: join(scratch, "electron"),
   AREAL_CORE_HOME: join(scratch, "core"),
   AREAL_CORE_USER_HOME: userHome,
+  AREAL_CORE_CONFIG: join(userHome, ".areal/config.toml"),
   AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
   AREAL_CORE_DESKTOP_CONFIG: deployment,
   AREAL_CORE_BIN: binary,
@@ -403,12 +403,7 @@ const env = {
       }
     : {}),
 };
-for (const key of [
-  "AREAL_CORE_WORKSPACE",
-  "AREAL_CORE_CONFIG",
-  "AREAL_HARNESS_HOME",
-  "AREAL_HARNESS_CONFIG",
-])
+for (const key of ["AREAL_CORE_WORKSPACE", "AREAL_HARNESS_HOME", "AREAL_HARNESS_CONFIG"])
   delete env[key];
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 async function benchmarkSourceSnapshot() {
@@ -470,34 +465,8 @@ async function preview(operation, extra = {}) {
 }
 async function readCoreThread(id = threadId) {
   const owner = (await state()).projects.find((item) => item.id === projectId);
-  const thread = owner.state?.threads?.[id];
-  const instanceId = thread?.executionCore?.instanceId ?? owner.core.instanceId;
-  const executionRoot = thread?.worktree?.directory ?? workspace;
-  const descriptor = JSON.parse(
-    execFileSync(binary, ["service", "status", "--instance", instanceId, "--json"], {
-      env,
-      encoding: "utf8",
-      timeout: 20000,
-    }),
-  );
-  assert.equal(descriptor.state, "ready");
-  assert.equal(descriptor.workspace, executionRoot);
-  const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-  const principal = auth.principals.find((item) => item.permissions.includes("observe"));
-  assert.ok(principal?.token, "isolated observer principal exists");
-  const client = new CoreClient({
-    createSocket: () =>
-      new WebSocket(descriptor.endpoint, {
-        headers: { Authorization: `Bearer ${principal.token}` },
-        followRedirects: false,
-      }),
-  });
-  try {
-    await client.connect();
-    return (await client.request("thread/read", { threadId: id, includeTurns: true })).thread;
-  } finally {
-    client.close();
-  }
+  assert.ok(owner, "original automation project is available");
+  return observeThread({ binary, env, gui, workspace, project: owner, threadId: id });
 }
 function findObject(value, predicate) {
   if (typeof value === "string") {

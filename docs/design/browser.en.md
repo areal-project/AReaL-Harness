@@ -6,6 +6,59 @@
 
 This is a design specification, not an implementation claim. “Codex App-like” means the testable browser collaboration experience defined here, not private internals, every product feature, or pixel identity. See the [glossary](../../GLOSSARY.en.md) and [Browser API](../api/browser.en.md).
 
+## P5 isolated Electron candidate
+
+The default desktop still uses Main and WebContentsView. Only the isolated Electron entry supplies a HostBrowser to createHostReadServices. It requires browserServiceV1, browserFramesV1 and GUI read/write negotiation on one authenticated loopback connection. Missing capabilities and unsupported actions fail closed. The session never switches executors.
+
+On macOS build the GUI and the debug workspace including areal-browser-worker. Install the matching Playwright Chromium headless shell. Set AREAL_TEST_BIN_DIR to the absolute target/debug directory. Run `node scripts/shared-host-schedule-smoke.mjs` without Electron and `pnpm --dir clients/gui run test:browser-candidate` for the isolated renderer. The deployment pins the worker, Node and Chromium, restricts the Node process with Native and keeps Chromium’s own sandbox. The private pipe carries no debugging URL. The fixture grants individual commands and checks an approved button click by its page-side count. Scheduler tool publication follows the provider lease, independently of the desktop connection.
+
+“Verified” covers only the replay described in the last column. This candidate has one 800 × 600 page, headless control and a single deployment-approved loopback fixture. Actual window input, general site policy, region editing, annotation handoff and full observation remain in Phase 1. Only structural button identities are used in AX child order. Form subtrees and other frames cannot supply button identities. No field text or GET echo exception is published. Pixel reads reject form fields, transient mutations and changed documents. The full desktop GET exception stays under the existing privacy suite.
+
+| Operation | Status | Verified scope or remaining work |
+| --- | --- | --- |
+| `setViewport` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `show` | Migrated & Verified in P5 | Atomic subscription, JPEG decoding and display |
+| `navigate` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `back` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `forward` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `reload` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `stop` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `state` | Migrated & Verified in P5 | Current page projection |
+| `external` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `devtools` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `openLink` | Migrated & Verified in P5 | Fresh session on the pinned site |
+| `release` | Migrated & Verified in P5 | Close and wait for confirmed cleanup |
+| `claim` | Migrated & Verified in P5 | Fresh intent before control.release |
+| `takeover` | Migrated & Verified in P5 | Take after drain, wait for human |
+| `captureRegion` | Migrated & Verified in P5 | Viewport base image and ThreadBlob |
+| `captureElement` | Migrated & Verified in P5 | Crop PNG by selection |
+| `selectElement` | Migrated & Verified in P5 | Pick CSS point on capture |
+| `cancelElementSelection` | Migrated & Verified in P5 | Check returns invalid after cancellation |
+| `checkElement` | Migrated & Verified in P5 | Verify node identity and bounds |
+| `endRegion` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `beginStyleTrial` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `applyStyleTrial` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `undoStyleTrial` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `redoStyleTrial` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `styleTrialState` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `captureStyleTrialAfter` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `clearStyleTrial` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `newPage` | Migrated & Verified in P5 | First blank page |
+| `selectPage` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `subscribe` | Migrated & Verified in P5 | Session state and events |
+| `unsubscribe` | Migrated & Verified in P5 | Idempotent unsubscribe without closing |
+| `allowNextDownload` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `cancelFileHandoff` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `cancelDownload` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `authorizeFrameOrigin` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `reloadFrameOrigin` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `revokeFrameOrigin` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `hide` | Migrated & Verified in P5 | Unsubscribe only the current page and verify pulls stop |
+| `multi-tab` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `openDocument / CSP` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `browserData / profiles` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+| `file handoff` | Explicit Phase 1 Carryover | Desktop implementation retained, outside candidate scope |
+
 ## Problem Statement
 
 Users can preview pages in the desktop app, but the agent cannot reliably inspect, operate, diagnose, edit and verify the same live page. A separate automation browser splits user state; direct Electron access bypasses identity, permission, history and cancellation boundaries. The goal is to promote the existing preview into a controlled shared Browser, not build another agent system.

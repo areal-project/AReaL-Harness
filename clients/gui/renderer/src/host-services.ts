@@ -1,3 +1,4 @@
+import { candidatePreview } from "./host-browser-preview.js";
 import {
   createStreamingFrameCoalescer,
   HIDDEN_THINKING_COALESCE_MS,
@@ -1092,6 +1093,7 @@ export function createHostReadServices(
     auxRefreshTimer = undefined;
     windows.clear();
     hostBots.dispose();
+    options.browser?.connect();
     client.close();
   };
   if (typeof window !== "undefined")
@@ -1790,6 +1792,7 @@ export function createHostReadServices(
       },
       preview: unavailable,
     }),
+    ...(options.browser ? candidatePreview(options.browser) : {}),
     chooseProject: (pick) =>
       chooseHostProject(client, desktop?.pickProjectDirectory ?? pick, librarySourceId),
     ...(nativeFileOpen && {

@@ -130,6 +130,10 @@ impl Page {
             .request(method, &fence, &input)
             .await?;
         self.current(host, pixels)?;
+        if pixels && result["blocked"] == true && self.state.borrow()["fence"] == fence {
+            self.change("blocked", "human", "ready");
+            anyhow::bail!("CAPTURE_BLOCKED");
+        }
         ensure!(
             result["confirmed"] == true && self.state.borrow()["fence"] == fence,
             "PROVIDER_LOST"

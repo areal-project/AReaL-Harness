@@ -6,6 +6,59 @@
 
 本文件是设计规格，不表示功能已经实现。“Codex App-like”指这里定义的可验收浏览器协作体验，不承诺复刻私有实现、全部产品功能或视觉像素。术语见[领域词汇](../../GLOSSARY.md)，精确契约见[Browser API](../api/browser.md)。
 
+## P5 隔离 Electron 候选
+
+默认桌面继续使用 Main 和 WebContentsView。只有隔离 Electron 入口向 createHostReadServices 传入 HostBrowser，要求同一已认证回环连接协商 browserServiceV1、browserFramesV1 和 GUI 读写权限。能力缺失或操作不支持时拒绝，整个会话不切换执行器。
+
+在 macOS 构建 GUI 和包含 areal-browser-worker 的 debug 工作区，安装 Playwright 匹配的 Chromium headless shell。将 AREAL_TEST_BIN_DIR 设为 target/debug 的绝对路径。运行 `node scripts/shared-host-schedule-smoke.mjs` 验证无 Electron 调度，运行 `pnpm --dir clients/gui run test:browser-candidate` 验证隔离渲染器。部署固定 worker、Node 和 Chromium，Node 受 Native 限制，Chromium 保留自身沙箱。私有管道不传调试地址。验证端逐命令授权，以页面计数检查批准后的按钮点击。调度工具随 provider 租约发布，独立于桌面连接。
+
+“已验证”仅指末列的回放范围。候选只支持单个 800 × 600 页面、无头控制和部署指定的单个回环测试站点。真实窗口输入、通用站点策略、区域编辑、批注交接及完整观察留到第 1 阶段。AX 仅按子节点顺序使用按钮结构身份，表单子树和其他框架不能提供按钮身份。不发布字段文本或 GET 回显例外。像素读取遇到表单字段、瞬时变更或文档变化即拒绝。桌面 GET 例外仍由原隐私套件验证。
+
+| 操作 | 状态 | 已验证范围或剩余工作 |
+| --- | --- | --- |
+| `setViewport` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `show` | P5 已迁移并验证 | 原子订阅、JPEG 解码与绘制 |
+| `navigate` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `back` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `forward` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `reload` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `stop` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `state` | P5 已迁移并验证 | 当前页面投影 |
+| `external` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `devtools` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `openLink` | P5 已迁移并验证 | 固定站点新会话 |
+| `release` | P5 已迁移并验证 | close，等待清理确认 |
+| `claim` | P5 已迁移并验证 | 核实本次意图后 control.release |
+| `takeover` | P5 已迁移并验证 | take，排空后才进入 human |
+| `captureRegion` | P5 已迁移并验证 | 视口底图与 ThreadBlob |
+| `captureElement` | P5 已迁移并验证 | 按选中项裁剪 PNG |
+| `selectElement` | P5 已迁移并验证 | 在捕获上拾取 CSS 点 |
+| `cancelElementSelection` | P5 已迁移并验证 | 撤销后检查为无效 |
+| `checkElement` | P5 已迁移并验证 | 核实节点身份和矩形 |
+| `endRegion` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `beginStyleTrial` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `applyStyleTrial` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `undoStyleTrial` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `redoStyleTrial` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `styleTrialState` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `captureStyleTrialAfter` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `clearStyleTrial` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `newPage` | P5 已迁移并验证 | 首个空白页 |
+| `selectPage` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `subscribe` | P5 已迁移并验证 | 会话状态和事件 |
+| `unsubscribe` | P5 已迁移并验证 | 重复退订不关闭页面 |
+| `allowNextDownload` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `cancelFileHandoff` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `cancelDownload` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `authorizeFrameOrigin` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `reloadFrameOrigin` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `revokeFrameOrigin` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `hide` | P5 已迁移并验证 | 只退订当前页，验证无后续拉帧 |
+| `multi-tab` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `openDocument / CSP` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `browserData / profiles` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+| `file handoff` | 明确留到第 1 阶段 | 保留桌面实现，候选未覆盖 |
+
 ## Problem Statement
 
 用户已能在桌面预览 Web 页面，但 Agent 尚不能可靠地使用同一页面完成观察、交互、诊断、修改与验证。单独启动自动化浏览器会分裂用户状态；把 Electron 接口直接开放给模型又会绕开身份、权限、历史和取消边界。目标是把已有预览提升为受控共享 Browser，而非再造一套 Agent 系统。

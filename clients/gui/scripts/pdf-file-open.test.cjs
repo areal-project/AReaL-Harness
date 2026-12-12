@@ -73,8 +73,10 @@ test("HTML documents use the built-in opener with a local thread owner", async (
     const opened = [];
     let authorized = 0;
     let handoffError = "";
+    const scopes = [];
     const dependencies = {
       backend: {
+        ensureBrowserThread: async (project, thread) => scopes.push([project, thread]),
         snapshot: () => ({
           library: { settings: { fileOpenTarget: "finder" } },
           projects: [{ id: "p", root, state: { threads: { t: thread } } }],
@@ -106,6 +108,10 @@ test("HTML documents use the built-in opener with a local thread owner", async (
     assert.deepEqual(await fileOpen(dependencies, { ...request, path: "local.HTM" }), {});
     assert.deepEqual(opened, [outside, join(directory, "local.HTM")]);
     assert.equal(authorized, 4);
+    assert.deepEqual(scopes, [
+      ["p", "t"],
+      ["p", "t"],
+    ]);
     await assert.rejects(fileOpen(dependencies, { ...request, operation: "open" }), /当前工作区/);
     for (const path of ["alias.html", "alias.txt", "directory.html", "missing.html"])
       await assert.rejects(fileOpen(dependencies, { ...request, path }));

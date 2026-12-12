@@ -1,0 +1,162 @@
+import { describe, expect, test } from "vite-plus/test";
+import { HostBrowser, decodeBrowserFrame, viewportPoint } from "@areal/client";
+import type { BrowserSessionSubscribeResult } from "@areal/client/protocol";
+import { candidatePreview } from "./host-browser-preview.js";
+import { buttonOrder } from "../../packages/browser-automation/src/modeBAx.ts";
+
+const target = { projectId: "project", threadId: "thread", serviceGeneration: "core" };
+const page = { target, pageId: "page", sessionId: "session", providerGeneration: "provider" };
+const fence = { page, controlEpoch: 1, documentGeneration: 1, pageGeneration: 1 };
+const sub: BrowserSessionSubscribeResult = {
+  state: { fence, owner: "agent", phase: "ready", revision: 1, cleanupConfirmed: false },
+  sequence: 0,
+  subscriptionId: "sub",
+  stream: { streamId: "stream", maxFps: 5, maxBytes: 524288, codec: "jpeg" },
+};
+const jpeg = new Uint8Array([255, 216, 255, 192, 0, 7, 8, 4, 56, 7, 128, 255, 217]);
+function packet(fields: Record<string, unknown> = {}, data = jpeg) {
+  const header = new TextEncoder().encode(
+    JSON.stringify({
+      v: 1,
+      subscriptionId: "sub",
+      streamId: "stream",
+      fence,
+      seq: 2,
+      ptsMs: 1,
+      width: 1920,
+      height: 1080,
+      codec: "jpeg",
+      payloadBytes: data.length,
+      ...fields,
+    }),
+  );
+  const bytes = new Uint8Array(4 + header.length + data.length);
+  new DataView(bytes.buffer).setUint32(0, header.length);
+  bytes.set(header, 4);
+  bytes.set(data, 4 + header.length);
+  return bytes.buffer;
+}
+describe("browser JPEG", () => {
+  test("accepts exact limits and frame gaps", () => {
+    expect(decodeBrowserFrame(packet(), sub, 0)?.jpeg.size).toBe(jpeg.length);
+    const bytes = new Uint8Array(524288);
+    bytes.set(jpeg);
+    bytes.set([255, 217], bytes.length - 2);
+    expect(decodeBrowserFrame(packet({}, bytes), sub, 1)?.jpeg.size).toBe(524288);
+    expect(decodeBrowserFrame(packet({}, new Uint8Array(524289)), sub, 1)).toBeUndefined();
+  });
+  for (const fields of [
+    { seq: 1 },
+    { seq: 0 },
+    { seq: 2.5 },
+    { width: 1921 },
+    { height: 1081 },
+    { height: 20 },
+    { payloadBytes: 3 },
+    { v: 2 },
+    { codec: "png" },
+    { streamId: "other" },
+    { subscriptionId: "other" },
+    { fence: { ...fence, controlEpoch: 2 } },
+    { fence: { ...fence, page: { ...page, providerGeneration: "rotated" } } },
+    { extra: "x".repeat(2048) },
+  ]) {
+    test("rejects " + Object.keys(fields)[0] + " " + JSON.stringify(fields).slice(0, 24), () =>
+      expect(decodeBrowserFrame(packet(fields), sub, 1)).toBeUndefined(),
+    );
+  }
+  test("rejects truncation, invalid UTF-8, length and endianness", () => {
+    const bytes = packet();
+    for (const n of [0, 3, 4, 6, bytes.byteLength - 1])
+      expect(decodeBrowserFrame(bytes.slice(0, n), sub, 0)).toBeUndefined();
+    new Uint8Array(bytes)[4] = 255;
+    expect(decodeBrowserFrame(bytes, sub, 0)).toBeUndefined();
+    const view = new DataView(bytes);
+    view.setUint32(0, view.getUint32(0), true);
+    expect(decodeBrowserFrame(bytes, sub, 0)).toBeUndefined();
+  });
+});
+for (const [dpr, zoom, w, h] of [
+  [1, 1, 800, 600],
+  [2, 1, 800, 600],
+  [2, 1.25, 420, 860],
+  [1, 0.75, 1000, 280],
+  [2, 1.5, 390, 844],
+]) {
+  test(`CSS bounds at ${dpr}x and zoom ${zoom} in ${w}x${h}`, () => {
+    const viewport = { width: 800 / zoom, height: 600 / zoom };
+    const frame = { width: 800 * dpr, height: 600 * dpr };
+    const point = (x: number, y: number) =>
+      viewportPoint({ left: 10, top: 5, width: w, height: h }, frame, viewport, x + 10, y + 5);
+    const k = Math.min(w / 800, h / 600);
+    for (const [u, v] of [
+      [0.1, 0.95],
+      [0.5, 0.5],
+      [0.999, 0.001],
+    ]) {
+      const result = point(w / 2 + (u - 0.5) * 800 * k, h / 2 + (v - 0.5) * 600 * k);
+      expect(Math.abs(result!.x - u * viewport.width)).toBeLessThanOrEqual(2);
+      expect(Math.abs(result!.y - v * viewport.height)).toBeLessThanOrEqual(2);
+    }
+    expect(point(w, h)).toBeUndefined();
+    if (w / 800 !== h / 600) expect(point(1, 1)).toBeUndefined();
+  });
+}
+test("AX traversal respects frame, private subtree and child order, never reflecting GET values", () => {
+  const node = (nodeId: string, role: string, childIds: string[] = [], frameId = "main") => ({
+    nodeId,
+    frameId,
+    role: { value: role },
+    childIds,
+    backendDOMNodeId: Number(nodeId),
+    value: { value: "private-query" },
+    name: { value: "GET ?q=private-query" },
+  });
+  expect(
+    buttonOrder(
+      [
+        node("1", "RootWebArea", ["3", "2", "4", "5"]),
+        node("2", "button"),
+        node("3", "button"),
+        node("4", "searchbox", ["6"]),
+        node("5", "button", [], "child"),
+        node("6", "button"),
+      ],
+      "main",
+    ),
+  ).toEqual([3, 2]);
+});
+test("candidate never falls back or replays a pending take; release means page close", async () => {
+  const browser = new HostBrowser({ target, intent: async () => {} });
+  const calls: string[] = [];
+  let command = "";
+  const state = { ...sub.state };
+  browser.connect({
+    close() {},
+    request: async () => ({}),
+    write: async (method, _params, _context, id) => {
+      calls.push(method);
+      if (id) command = id;
+      if (method === "browser.control.take")
+        return { commandId: command, admissionState: "pending" };
+      if (method === "command.read") {
+        state.owner = "human";
+        return { browserResult: { commandId: command, admissionState: "accepted", state } };
+      }
+      if (method === "browser.close") state.cleanupConfirmed = true;
+      return { commandId: command, admissionState: "accepted", state };
+    },
+  });
+  const { preview } = candidatePreview(browser);
+  await preview({ ...target, operation: "newPage" });
+  await expect(preview({ ...target, operation: "reload" })).rejects.toThrow();
+  await expect(preview({ ...target, operation: "claim" })).rejects.toThrow();
+  await preview({ ...target, operation: "takeover", userIntent: true });
+  await preview({ ...target, operation: "release", userIntent: true });
+  expect(calls).toEqual([
+    "browser.session.open",
+    "browser.control.take",
+    "command.read",
+    "browser.close",
+  ]);
+});

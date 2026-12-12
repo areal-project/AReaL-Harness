@@ -50,6 +50,10 @@ pub struct Cleanup {
 }
 
 impl BrowserSession {
+    pub fn finished(&self) -> bool {
+        self.stop.is_closed()
+    }
+
     // 丢弃句柄同样关闭 stop 通道，后台任务继续回收，不依赖请求 future 存活。
     pub async fn stop(self) -> Cleanup {
         let _ = self.stop.send(());
@@ -73,7 +77,7 @@ fn utf8(path: &Path) -> Result<String> {
 }
 
 impl PinnedBinary {
-    fn verify(&self, scratch: &Path, workspace: &Path) -> Result<()> {
+    pub fn verify(&self, scratch: &Path, workspace: &Path) -> Result<()> {
         let failure = || denied("untrusted browser executable");
         if !canonical(&self.path)
             || self.path.starts_with(scratch)

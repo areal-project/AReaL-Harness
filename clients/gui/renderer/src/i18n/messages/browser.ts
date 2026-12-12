@@ -1,4 +1,11 @@
 export const browserMessages = {
+  "browser.candidate.take": { "zh-CN": "接管页面", en: "Take control" },
+  "browser.candidate.claim": { "zh-CN": "交还控制权", en: "Return control" },
+  "browser.candidate.failed": {
+    "zh-CN": "页面操作未确认，请检查页面状态。",
+    en: "Action unconfirmed. Check the page before trying again.",
+  },
+  "browser.candidate.wait": { "zh-CN": "等待页面画面…", en: "Waiting for the page…" },
   "browser.open": {
     "zh-CN": "打开浏览器",
     en: "Open browser",

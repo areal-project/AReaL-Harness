@@ -353,3 +353,29 @@ scenario("subframe navigation revokes document access", async (s, page) => {
   assert.equal(s.snapshot().identity.documentGeneration, fence.documentGeneration);
   assert.ok(s.snapshot().identity.controlEpoch > fence.controlEpoch);
 });
+
+scenario(
+  "candidate captures reject navigation after screenshot but before delivery",
+  async (s, page) => {
+    await s.userTakeover();
+    const screenshot = page.screenshot.bind(page);
+    page.screenshot = async (...args) => {
+      const bytes = await screenshot(...args);
+      await page.goto("about:blank#next");
+      return bytes;
+    };
+    assert.equal(await s.pixels("png"), undefined);
+  },
+);
+scenario(
+  "candidate refuses private AX descendants, subframe buttons and unapproved GET echoes",
+  async (s, page) => {
+    await page.setContent(
+      '<div role="textbox"><button>private</button></div><iframe srcdoc="<button>child</button>"></iframe><input type="search" name="q" value="private"><span>private</span>',
+    );
+    await assert.rejects(s.buttonAt(20, 15));
+    assert.equal(await s.pixels("jpeg"), undefined);
+    await s.userTakeover();
+    assert.equal(await s.pixels("png"), undefined);
+  },
+);
