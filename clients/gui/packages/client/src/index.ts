@@ -93,7 +93,7 @@ export interface ReadTransport {
   request(
     method: keyof LoopbackMethodMap,
     params: JsonObject,
-    context?: ReadContext,
+    context?: ReadContext | import("./protocol.js").BrowserContext,
   ): Promise<unknown>;
   close(): void;
 }

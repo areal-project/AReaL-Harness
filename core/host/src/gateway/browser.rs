@@ -1,6 +1,266 @@
 use super::*;
-use crate::server::browser_service::{id, uuid, validate_uuid};
+use crate::server::browser_service::{
+    Permission, Permissions, id, is_read, permissions, uuid, validate_uuid,
+};
 use areal_protocol::host as protocol;
+
+const EXTENSIONS: [(&str, &str); 4] = [
+    ("browser.page.", "browserPageV1"),
+    ("browser.annotation.", "browserAnnotationV1"),
+    ("browser.transfer.", "browserTransferV1"),
+    ("browser.profile.", "browserProfileV1"),
+];
+// 每组只有在执行器与授权检查都就绪后才允许开启。
+const ENABLED_GROUPS: &[&str] = &[];
+fn extension(method: &str) -> Option<&'static str> {
+    EXTENSIONS
+        .iter()
+        .find_map(|(prefix, group)| method.starts_with(prefix).then_some(*group))
+}
+impl gateway_owner::LocalSession {
+    pub(in crate::server) fn browser_extension(name: &str) -> bool {
+        EXTENSIONS.iter().any(|(_, group)| *group == name)
+    }
+    pub(in crate::server) fn browser_groups(methods: &[&str]) -> Vec<&'static str> {
+        EXTENSIONS
+            .iter()
+            .filter_map(|(prefix, group)| {
+                methods
+                    .iter()
+                    .any(|m| m.starts_with(prefix))
+                    .then_some(*group)
+            })
+            .collect()
+    }
+    pub(in crate::server) fn browser_methods(
+        offered: impl Fn(&str) -> bool,
+        read: bool,
+        write: bool,
+    ) -> Vec<&'static str> {
+        BROWSER_METHODS
+            .iter()
+            .copied()
+            .filter(|m| {
+                read && (write || is_read(m))
+                    && offered("browserServiceV1")
+                    && extension(m)
+                        .is_none_or(|group| offered(group) && ENABLED_GROUPS.contains(&group))
+            })
+            .collect()
+    }
+}
+
+fn check_digest(remote: &Value, method: &str, digest: &str) -> Result<()> {
+    ensure!(
+        remote["method"] == method && remote["semanticDigest"] == digest,
+        "ID_CONFLICT"
+    );
+    Ok(())
+}
+
+fn record_policy(row: &Value, project: &str) -> Result<Permissions> {
+    let remote = &row["remote"];
+    let method = id(&remote["method"])?;
+    ensure!(
+        BROWSER_METHODS.contains(&method) && !is_read(method),
+        "FORBIDDEN"
+    );
+    let extended = extension(method).is_some();
+    if !extended && remote.get("op").is_none() && remote.get("required_permissions").is_none() {
+        return Ok(permissions(method, method, false));
+    }
+    let op = id(&remote["op"])?;
+    let mut required: Permissions = serde_json::from_value(remote["required_permissions"].clone())
+        .map_err(|_| fail("FORBIDDEN"))?;
+    required.extend(permissions(method, op, false));
+    let identity = &remote["target_identity"];
+    let target = &remote["target"];
+    ensure!(
+        identity["workspaceId"] == project
+            && identity["target"] == *target
+            && remote["projectId"] == target["projectId"],
+        "FORBIDDEN"
+    );
+    validate_uuid(&identity["providerGeneration"])?;
+    if !extended {
+        ensure!(op == method, "FORBIDDEN");
+    }
+    let result = &row["browserResult"];
+    if !result.is_null() {
+        ensure!(result["commandId"] == remote["commandId"], "FORBIDDEN");
+        if extended {
+            let valid = match method {
+                "browser.page.command" => {
+                    serde_json::from_value::<protocol::BrowserPageCommandResult>(result.clone())
+                        .is_ok()
+                }
+                "browser.annotation.command" => serde_json::from_value::<
+                    protocol::BrowserAnnotationCommandResult,
+                >(result.clone())
+                .is_ok(),
+                "browser.transfer.command" => {
+                    serde_json::from_value::<protocol::BrowserTransferCommandResult>(result.clone())
+                        .is_ok()
+                }
+                "browser.profile.command" => {
+                    serde_json::from_value::<protocol::BrowserProfileCommandResult>(result.clone())
+                        .is_ok()
+                }
+                _ => false,
+            };
+            ensure!(valid, "FORBIDDEN");
+        }
+        if extended && result["admissionState"] == "accepted" {
+            ensure!(
+                result["method"] == method
+                    && result["op"] == op
+                    && result["submissionUnknown"] == false,
+                "FORBIDDEN"
+            );
+        }
+        if result.get("mediaRef").is_some() {
+            required.insert(Permission::Capture);
+        }
+    }
+    if matches!(op, "clearCache" | "clearAll" | "importChrome") {
+        ensure!(
+            method == "browser.profile.command"
+                && target["workspaceId"] == project
+                && target["providerGeneration"] == identity["providerGeneration"],
+            "FORBIDDEN"
+        );
+        validate_uuid(&target["profileId"])?;
+        let previous = identity["expectedProfileGeneration"]
+            .as_u64()
+            .filter(|n| *n < 9007199254740991)
+            .context("FORBIDDEN")?;
+        if result["admissionState"] == "accepted" {
+            ensure!(
+                result["completed"] == true
+                    && result["target"] == *target
+                    && result["previousProfileGeneration"] == previous
+                    && result["profileGeneration"] == previous + 1,
+                "FORBIDDEN"
+            );
+        }
+    } else {
+        let page = &identity["fence"]["page"];
+        ensure!(
+            page["target"] == *target
+                && page["providerGeneration"] == identity["providerGeneration"],
+            "FORBIDDEN"
+        );
+        if let Some(state) = result.get("state") {
+            ensure!(state["fence"]["page"] == *page, "FORBIDDEN");
+        }
+    }
+    Ok(required)
+}
+
+fn target_identity(
+    project: &str,
+    target: &Value,
+    provider: uuid::Uuid,
+    fence: &Value,
+    params: &Value,
+) -> Value {
+    let mut identity = json!({"workspaceId":project,"target":target,"providerGeneration":provider});
+    if !fence.is_null() {
+        identity["fence"] = fence.clone();
+    }
+    for key in [
+        "expectedProfileGeneration",
+        "captureId",
+        "selectionId",
+        "trialId",
+        "pageId",
+        "frameId",
+        "downloadId",
+        "revision",
+    ] {
+        if let Some(value) = params.get(key) {
+            identity[key] = value.clone();
+        }
+    }
+    identity
+}
+
+impl Session {
+    fn browser_record(
+        &self,
+        request: &Value,
+        project: &str,
+        target: &Value,
+        fence: &Value,
+        digest: &str,
+    ) -> Result<Value> {
+        let method = id(&request["method"])?;
+        let params = &request["params"];
+        let op = params["op"].as_str().unwrap_or(method);
+        let identity = target_identity(
+            project,
+            target,
+            self.host.browsers().deployment()?.generation,
+            fence,
+            params,
+        );
+        let mut record = json!({
+            "method":method,"operationId":uuid(),"params":{},
+            "remote":{
+                "hostId":self.host_peer,"devicePeerId":self.peer,"projectId":target["projectId"],
+                "commandId":request["commandId"],"method":method,"capability":"submit",
+                "admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,
+                "target":target,"op":op,"required_permissions":permissions(method,op,false),
+                "target_identity":identity
+            }
+        });
+        if let Some(thread) = target.get("threadId") {
+            record["threadId"] = thread.clone();
+        }
+        Ok(record)
+    }
+    fn browser_access(&self, alias: &str, required: &Permissions) -> Result<()> {
+        self.authorize(Some(alias), "observe")?;
+        if required.contains(&Permission::Submit) {
+            self.authorize(Some(alias), "submit")?;
+        }
+        if required.contains(&Permission::Manage) {
+            self.authorize(Some(alias), "manage")?;
+        }
+        ensure!(
+            !required.contains(&Permission::LocalHuman)
+                || (self.local && self.browser_device.is_none()),
+            "FORBIDDEN"
+        );
+        Ok(())
+    }
+    pub(super) fn authorize_browser_record(&self, alias: &str, row: &Value) -> Result<()> {
+        let project = self.project_id(alias)?;
+        let required = record_policy(row, &project)?;
+        self.browser_access(alias, &required)?;
+        let remote = &row["remote"];
+        ensure!(
+            remote["admittedGrantRevision"] == self.grant["revision"]
+                && remote["target"]["projectId"] == alias,
+            "FORBIDDEN"
+        );
+        let deployment = self.host.browsers().deployment()?;
+        if let Some(identity) = remote.get("target_identity") {
+            ensure!(
+                identity["providerGeneration"] == deployment.generation.to_string(),
+                "FORBIDDEN"
+            );
+        }
+        deployment.receipt_grant(
+            &self.host,
+            &self.peer,
+            &project,
+            &remote["target"],
+            &required,
+        )?;
+        Ok(())
+    }
+}
 
 fn validate(method: &str, params: &Value) -> Result<()> {
     fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T> {
@@ -53,13 +313,102 @@ fn validate(method: &str, params: &Value) -> Result<()> {
         "browser.close" => {
             parse::<protocol::BrowserCloseParams>(params)?;
         }
+        "browser.page.command" => {
+            parse::<protocol::BrowserPageCommandParams>(params)?;
+        }
+        "browser.annotation.command" => {
+            parse::<protocol::BrowserAnnotationCommandParams>(params)?;
+        }
+        "browser.annotation.query" => {
+            parse::<protocol::BrowserAnnotationQueryParams>(params)?;
+        }
+        "browser.transfer.command" => {
+            parse::<protocol::BrowserTransferCommandParams>(params)?;
+        }
+        "browser.profile.command" => {
+            parse::<protocol::BrowserProfileCommandParams>(params)?;
+        }
+        "browser.profile.query" => {
+            parse::<protocol::BrowserProfileQueryParams>(params)?;
+        }
         _ => anyhow::bail!("INVALID_PARAMS"),
     }
     ensure!(
         params.get("userIntent").is_none_or(|v| v == true),
         "INVALID_PARAMS"
     );
-    for key in ["captureId", "selectionId"] {
+    if extension(method).is_some() {
+        if let Some(fence) = params.get("fence") {
+            let page = &fence["page"];
+            for key in ["sessionId", "pageId", "providerGeneration"] {
+                validate_uuid(&page[key])?;
+            }
+            for key in ["projectId", "serviceGeneration", "threadId"] {
+                id(&page["target"][key])?;
+            }
+            for key in ["pageGeneration", "documentGeneration", "controlEpoch"] {
+                ensure!(
+                    fence[key].as_u64().is_some_and(|n| n <= 9007199254740991),
+                    "INVALID_PARAMS"
+                );
+            }
+        } else {
+            id(&params["projectId"])?;
+            id(&params["serviceGeneration"])?;
+        }
+        for key in ["expectedProfileGeneration", "revision"] {
+            if let Some(v) = params.get(key) {
+                ensure!(
+                    v.as_u64().is_some_and(|n| n <= 9007199254740991),
+                    "INVALID_PARAMS"
+                );
+            }
+        }
+        if params["op"] == "setViewport" {
+            ensure!(
+                ["width", "height"]
+                    .iter()
+                    .all(|k| params[k].as_u64().is_some_and(|n| (1..=4096).contains(&n)))
+                    && params["scale"]
+                        .as_f64()
+                        .is_some_and(|n| (0.5..=4.).contains(&n)),
+                "LIMIT_EXCEEDED"
+            );
+        }
+        if let Some(value) = params.get("value") {
+            ensure!(
+                value
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty() && v.len() <= 500),
+                "INVALID_PARAMS"
+            );
+        }
+        for (key, max) in [("url", 8192), ("origin", 2048)] {
+            if let Some(v) = params.get(key) {
+                let raw = v.as_str().context("INVALID_PARAMS")?;
+                let url = url::Url::parse(raw).map_err(|_| fail("INVALID_PARAMS"))?;
+                ensure!(
+                    raw.len() <= max
+                        && matches!(url.scheme(), "http" | "https")
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && (key != "origin" || url.origin().ascii_serialization() == raw),
+                    "INVALID_PARAMS"
+                );
+            }
+        }
+    }
+    for key in [
+        "captureId",
+        "selectionId",
+        "profileId",
+        "trialId",
+        "pageId",
+        "frameId",
+        "downloadId",
+        "intentId",
+        "documentRef",
+    ] {
         if let Some(value) = params.get(key) {
             validate_uuid(value)?;
         }
@@ -69,7 +418,7 @@ fn validate(method: &str, params: &Value) -> Result<()> {
 impl Session {
     pub(super) async fn browser_request(&mut self, method: &str, request: &Value) -> Result<Value> {
         let service = self.host.browsers();
-        let (frames, subscriptions) = service.client(&self.connection).context("FORBIDDEN")?;
+        let client = service.client(&self.connection).context("FORBIDDEN")?;
         let params = &request["params"];
         validate(method, params)?;
         let ctx = &request["context"];
@@ -78,7 +427,10 @@ impl Session {
         let alias = id(&ctx["projectId"])?;
         let generation = id(&ctx["serviceGeneration"])?;
         id(&ctx["gatewayGeneration"])?;
-        let write = !matches!(method, "browser.session.subscribe" | "browser.check");
+        let write = !is_read(method);
+        let op = params["op"].as_str().unwrap_or(method);
+        let required = permissions(method, op, params["frames"] == true);
+        ensure!(params["frames"] != true || client.frames, "FORBIDDEN");
         ensure!(
             request.get("commandId").is_some() == write,
             "INVALID_PARAMS"
@@ -91,55 +443,8 @@ impl Session {
                     .is_some_and(|v| v <= 9007199254740991),
             "STALE_GENERATION"
         );
-        let page_ref = if method == "browser.session.subscribe" {
-            &params["page"]
-        } else {
-            &params["fence"]["page"]
-        };
-        let open = method == "browser.session.open";
-        let target = if open {
-            &params["target"]
-        } else {
-            &page_ref["target"]
-        };
-        ensure!(
-            target["projectId"] == alias && target["serviceGeneration"] == generation,
-            "FORBIDDEN"
-        );
-        let thread = id(&target["threadId"])?;
         let project = self.project_id(alias)?;
-        let pixels = params["frames"] == true || method == "browser.capture";
-        let authorize = || -> Result<Value> {
-            self.host.admission()?;
-            self.authorize(Some(alias), "observe")?;
-            if write {
-                self.authorize(Some(alias), "submit")?;
-            }
-            ensure!(
-                self.project(alias)? == (project.clone(), generation.to_string()),
-                "STALE_GENERATION"
-            );
-            let grant = service
-                .deployment()?
-                .permit(&self.host, &self.peer, &project, target, pixels)?;
-            ensure!(!write || grant["browse"] == true, "FORBIDDEN");
-            Ok(grant)
-        };
-        authorize()?;
-        if !open {
-            validate_uuid(&page_ref["sessionId"])?;
-            validate_uuid(&page_ref["providerGeneration"])?;
-            if method != "browser.session.subscribe" {
-                for key in ["controlEpoch", "pageGeneration", "documentGeneration"] {
-                    ensure!(
-                        params["fence"][key]
-                            .as_u64()
-                            .is_some_and(|n| n <= 9007199254740991),
-                        "INVALID_PARAMS"
-                    );
-                }
-            }
-        }
+        self.browser_access(alias, &required)?;
         let command = if write {
             validate_uuid(&request["commandId"])?
         } else {
@@ -159,11 +464,8 @@ impl Session {
         );
         let replay = || -> Result<Option<Value>> {
             if write && let Some(record) = self.command_record(alias, command)? {
-                ensure!(
-                    record["remote"]["method"] == method
-                        && record["remote"]["semanticDigest"] == digest,
-                    "ID_CONFLICT"
-                );
+                check_digest(&record["remote"], method, &digest)?;
+                self.authorize_browser_record(alias, &record)?;
                 return Ok(Some(
                     record
                         .get("browserResult")
@@ -175,6 +477,76 @@ impl Session {
         };
         if let Some(result) = replay()? {
             return Ok(result);
+        }
+        ensure!(client.methods.contains(&method), "CAPABILITY_UNAVAILABLE");
+        if matches!(op, "status" | "clearCache" | "clearAll" | "importChrome") {
+            ensure!(
+                params["projectId"] == alias && params["serviceGeneration"] == generation,
+                "FORBIDDEN"
+            );
+            let profile = service.profile(&project);
+            let deployment = service.deployment()?;
+            let target = json!({"projectId":alias,"serviceGeneration":generation,"workspaceId":project,"providerGeneration":deployment.generation,"profileId":profile.id});
+            deployment.permit(&self.host, &self.peer, &project, &target, &required)?;
+            let lock = profile.exclusive.try_lock();
+            let current = profile.generation.get();
+            if op == "status" {
+                return Ok(
+                    json!({"op":"status","target":target,"profileGeneration":current,"busy":lock.is_err()}),
+                );
+            }
+            let _exclusive = lock.map_err(|_| fail("CONTROL_BUSY"))?;
+            ensure!(
+                params["profileId"] == profile.id && params["expectedProfileGeneration"] == current,
+                "STALE_GENERATION"
+            );
+            anyhow::bail!("CAPABILITY_UNAVAILABLE");
+        }
+        if extension(method).is_some() {
+            anyhow::bail!("CAPABILITY_UNAVAILABLE");
+        }
+        let page_ref = if method == "browser.session.subscribe" {
+            &params["page"]
+        } else {
+            &params["fence"]["page"]
+        };
+        let open = method == "browser.session.open";
+        let target = if open {
+            &params["target"]
+        } else {
+            &page_ref["target"]
+        };
+        ensure!(
+            target["projectId"] == alias && target["serviceGeneration"] == generation,
+            "FORBIDDEN"
+        );
+        let thread = id(&target["threadId"])?;
+
+        let authorize = || -> Result<Value> {
+            self.host.admission()?;
+            self.browser_access(alias, &required)?;
+            ensure!(
+                self.project(alias)? == (project.clone(), generation.to_string()),
+                "STALE_GENERATION"
+            );
+            service
+                .deployment()?
+                .permit(&self.host, &self.peer, &project, target, &required)
+        };
+        authorize()?;
+        if !open {
+            validate_uuid(&page_ref["sessionId"])?;
+            validate_uuid(&page_ref["providerGeneration"])?;
+            if method != "browser.session.subscribe" {
+                for key in ["controlEpoch", "pageGeneration", "documentGeneration"] {
+                    ensure!(
+                        params["fence"][key]
+                            .as_u64()
+                            .is_some_and(|n| n <= 9007199254740991),
+                        "INVALID_PARAMS"
+                    );
+                }
+            }
         }
         let intent = || -> Result<()> {
             let grant = authorize()?;
@@ -195,6 +567,7 @@ impl Session {
                 .frontend_browser_lease(&self.host, &self.source_id, &project)
                 .await?
                 .context("PROVIDER_LOST")?;
+            authorize()?;
             let response = connections
                 .workbench_request(
                     &self.host,
@@ -230,9 +603,12 @@ impl Session {
             service.reserve(&self.peer, &project, lease, authority, params)?
         } else {
             let page = service.lookup(page_ref, &self.peer, &project)?;
-            page.current(&self.host, pixels)?;
+            page.authorized(&self.host, &required)?;
             if method == "browser.session.subscribe" {
-                return subscriptions.borrow_mut().open(page, params, frames);
+                return client
+                    .subscriptions
+                    .borrow_mut()
+                    .open(page, params, client.frames);
             }
             let fence = &params["fence"];
             page.validate(fence)?;
@@ -240,7 +616,13 @@ impl Session {
             let rect = page.geometry(params)?;
             if method == "browser.check" {
                 if let Some(rect) = rect {
-                    let checked = service.deployment()?.request(method, fence, params).await?;
+                    let checked = service
+                        .deployment()?
+                        .request_checked(method, fence, params, || {
+                            authorize()?;
+                            page.validate(fence)
+                        })
+                        .await?;
                     authorize()?;
                     page.validate(fence)?;
                     if checked["rect"] == rect {
@@ -261,8 +643,15 @@ impl Session {
             }
             page
         };
-        let record = json!({"method":method,"operationId":uuid(),"params":{},"threadId":thread,"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":alias,"commandId":command,"method":method,"capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":target}});
+        let record = self.browser_record(
+            request,
+            &project,
+            target,
+            &page.snapshot()["fence"],
+            &digest,
+        )?;
         let admission = (|| -> Result<()> {
+            self.authorize_browser_record(alias, &record)?;
             let (revision, snapshot) = self.host.journal.native_snapshot(&project)?;
             self.host
                 .journal
@@ -283,7 +672,9 @@ impl Session {
         let scope = project.clone();
         // 断开客户端不能取消已经持久准入的操作。未证实的请求不再派发。
         let task = tokio::task::spawn_local(async move {
-            let result = page.perform(&host, &operation, &input, &key).await;
+            let policy = record_policy(&record, &scope)?;
+            let result = page.perform(&host, &operation, &input, &key, &policy).await;
+            let result = page.authorized(&host, &policy).and(result);
             let mut value = match result {
                 Ok(extra) => {
                     let mut a = Self::command_ack(&key, "accepted");
@@ -363,5 +754,196 @@ mod tests {
         p["viewport"]["height"] = json!(600);
         p["initialUrl"] = json!("界".repeat(3000));
         assert!(validate("browser.session.open", &p).is_err());
+    }
+    #[test]
+    fn browser_extensions_are_off_and_legacy_reads_do_not_gain_writes() {
+        assert_eq!(BROWSER_METHODS.len(), 14);
+        assert_eq!(
+            gateway_owner::LocalSession::browser_methods(|_| true, true, true).len(),
+            8
+        );
+        assert_eq!(
+            gateway_owner::LocalSession::browser_methods(|s| s == "browserServiceV1", true, false),
+            ["browser.session.subscribe", "browser.check"]
+        );
+        assert!(gateway_owner::LocalSession::browser_methods(|_| false, true, true).is_empty());
+        assert!(gateway_owner::LocalSession::browser_methods(|_| true, false, true).is_empty());
+        assert!(
+            permissions("browser.profile.command", "devtools", false).is_superset(
+                &Permissions::from([Permission::LocalHuman, Permission::Manage])
+            )
+        );
+        assert!(
+            !permissions("browser.profile.query", "status", false).contains(&Permission::Submit)
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_journal_rechecks_original_operation_after_restart() {
+        tokio::task::LocalSet::new()
+            .run_until(journal_restart())
+            .await;
+    }
+    async fn journal_restart() {
+        use areal_local_service::storage;
+        let root = tempfile::tempdir().unwrap();
+        let provider = uuid();
+        let host_id = uuid();
+        let generation = uuid();
+        let fixture = || {
+            let mut host = crate::server::schedules::tests::fixture(root.path());
+            host.identity.host_id = host_id.clone();
+            host.identity.generation = generation.clone();
+            Rc::new(host)
+        };
+        let host = fixture();
+        let dir = host.home.join("host");
+        let _listener =
+            std::os::unix::net::UnixListener::bind(dir.join("browser-provider.sock")).unwrap();
+        storage::write(
+            &dir.join("browser-candidate.json"),
+            &json!({"projectId":"project","generation":provider,"principal":LOCAL_PEER}),
+        )
+        .unwrap();
+        host.browsers().init(&host);
+        let mut session = Session::local(host.clone(), uuid()).unwrap();
+        let profile = host.browsers().profile("project");
+        let target = json!({"projectId":"project","serviceGeneration":"service","workspaceId":"project","providerGeneration":provider,"profileId":profile.id});
+        let context = json!({"projectId":"project","serviceGeneration":"service","gatewayGeneration":generation,"grantRevision":0});
+        let grant = |target: &Value, manage: bool, capture: bool| {
+            storage::write(&dir.join("browser-grant.json"),&json!({"principal":LOCAL_PEER,"hostGeneration":generation,"providerGeneration":provider,"target":target,"view":true,"browse":true,"manage":manage,"capture":capture})).unwrap();
+        };
+        let save = |request: &Value, target: &Value, result: Value| {
+            let method = request["method"].as_str().unwrap();
+            validate(method, &request["params"]).unwrap();
+            let digest = storage::digest(
+                json!([
+                    method,
+                    request["params"],
+                    context,
+                    generation,
+                    "project",
+                    provider
+                ])
+                .to_string()
+                .as_bytes(),
+            );
+            let record = session
+                .browser_record(
+                    request,
+                    "project",
+                    target,
+                    &request["params"]["fence"],
+                    &digest,
+                )
+                .unwrap();
+            let (rev, snapshot) = host.journal.native_snapshot("project").unwrap();
+            host.journal
+                .native_admit("project", rev, snapshot, record.clone(), false)
+                .unwrap();
+            let pending = session
+                .command_record("project", request["commandId"].as_str().unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(pending["remote"], record["remote"]);
+            let mut outcome = record.clone();
+            outcome["browserResult"] = result;
+            outcome["admissionState"] = json!("accepted");
+            host.journal
+                .native_finish("project", &record, Some(outcome))
+                .unwrap();
+        };
+        let command = uuid();
+        let method = "browser.profile.command";
+        let request = json!({"id":"1","commandId":command,"context":context,"method":method,"params":{"op":"clearCache","projectId":"project","serviceGeneration":"service","profileId":profile.id,"expectedProfileGeneration":1}});
+        let result = json!({"method":method,"commandId":command,"op":"clearCache","target":target,"previousProfileGeneration":1,"profileGeneration":2,"completed":true,"submissionUnknown":false,"admissionState":"accepted"});
+        save(&request, &target, result.clone());
+        {
+            let _guard = profile.exclusive.try_lock().unwrap();
+            assert!(
+                host.browsers()
+                    .profile("project")
+                    .exclusive
+                    .try_lock()
+                    .is_err()
+            );
+            profile.generation.set(2);
+        }
+        let capture = uuid();
+        let page_target =
+            json!({"projectId":"project","serviceGeneration":"service","threadId":"thread"});
+        let fence = json!({"page":{"target":page_target,"sessionId":uuid(),"pageId":uuid(),"providerGeneration":provider},"pageGeneration":1,"documentGeneration":1,"controlEpoch":1});
+        let annotation = json!({"id":"2","context":context,"method":"browser.annotation.command","commandId":capture,"params":{"op":"captureStyleTrialAfter","trialId":uuid(),"revision":1,"fence":fence}});
+        let media = format!("areal://blob/{}", "a".repeat(64));
+        save(
+            &annotation,
+            &page_target,
+            json!({"method":"browser.annotation.command","op":"captureStyleTrialAfter","commandId":capture,"admissionState":"accepted","submissionUnknown":false,"mediaRef":media,"captureId":uuid(),"width":1,"height":1,"mime":"image/png","state":{"fence":fence,"revision":1,"phase":"ready","owner":"human","cleanupConfirmed":false}}),
+        );
+        grant(&target, true, false);
+        let _client =
+            host.browsers()
+                .connect(&session.connection, false, vec!["browser.profile.command"]);
+        assert_eq!(session.request(&request).await.unwrap(), result);
+        drop(_client);
+        drop(session);
+        drop(host);
+        let host = fixture();
+        host.browsers().init(&host);
+        let mut session = Session::local(host.clone(), uuid()).unwrap();
+        let _client = host.browsers().connect(&session.connection, false, vec![]);
+        let read = |key: &str| json!({"commandId":key});
+        grant(&target, true, false);
+        let view = session
+            .command_read("project", &read(&command))
+            .await
+            .unwrap();
+        assert_eq!(view["browserResult"], result);
+        assert!(view.get("threadId").is_none());
+        assert_eq!(session.request(&request).await.unwrap(), result);
+        for (key, value) in [
+            ("op", json!("clearAll")),
+            ("expectedProfileGeneration", json!(2)),
+            ("profileId", json!(uuid())),
+        ] {
+            let mut bad = request.clone();
+            bad["params"][key] = value;
+            assert_eq!(
+                session.request(&bad).await.unwrap_err().to_string(),
+                "ID_CONFLICT"
+            );
+        }
+        grant(&target, false, true);
+        assert!(
+            session
+                .command_read("project", &read(&command))
+                .await
+                .is_err()
+        );
+        assert!(session.request(&request).await.is_err());
+        grant(&page_target, false, true);
+        assert_eq!(
+            session
+                .command_read("project", &read(&capture))
+                .await
+                .unwrap()["browserResult"]["mediaRef"],
+            media
+        );
+        grant(&page_target, true, false);
+        assert!(
+            session
+                .command_read("project", &read(&capture))
+                .await
+                .is_err()
+        );
+        assert!(session.request(&annotation).await.is_err());
+        let mut row = session
+            .command_record("project", &command)
+            .unwrap()
+            .unwrap();
+        row["browserResult"]["profileGeneration"] = json!(3);
+        assert!(record_policy(&row, "project").is_err());
+        row["remote"].as_object_mut().unwrap().remove("op");
+        assert!(record_policy(&row, "project").is_err());
     }
 }

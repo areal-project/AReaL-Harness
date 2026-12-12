@@ -9,6 +9,12 @@ const BROWSER_METHODS: &[&str] = &[
     "browser.select",
     "browser.check",
     "browser.close",
+    "browser.page.command",
+    "browser.annotation.command",
+    "browser.annotation.query",
+    "browser.transfer.command",
+    "browser.profile.command",
+    "browser.profile.query",
 ];
 #[path = "activate.rs"]
 mod activate;
@@ -167,6 +173,10 @@ impl RequestBudget {
                     | "browser.close"
                     | "browser.select"
                     | "browser.capture"
+                    | "browser.page.command"
+                    | "browser.annotation.command"
+                    | "browser.transfer.command"
+                    | "browser.profile.command"
             )
         ) {
             self.writes =
@@ -593,7 +603,17 @@ impl Session {
         };
         let browser =
             (session.gui_read && offered("browserServiceV1") && session.host.browsers().enabled())
-                .then(|| host_browser.browsers().connect(&session.connection, false));
+                .then(|| {
+                    host_browser.browsers().connect(
+                        &session.connection,
+                        false,
+                        gateway_owner::LocalSession::browser_methods(
+                            offered,
+                            session.authorize(None, "observe").is_ok(),
+                            session.gui_write && session.authorize(None, "submit").is_ok(),
+                        ),
+                    )
+                });
         let mut browser_tick = tokio::time::interval(Duration::from_millis(100));
         slot.connection = Some(session.connection.clone());
         session.host.gateway.active.borrow_mut().insert(
@@ -1042,9 +1062,10 @@ impl Session {
             if self.conversation_text_append {
                 negotiated.push("conversationTextAppendV1");
             }
-            if self.host.browsers().client(&self.connection).is_some() {
+            if let Some(client) = self.host.browsers().client(&self.connection) {
                 negotiated.push("browserServiceV1");
-                value["browserMethods"] = json!(BROWSER_METHODS);
+                negotiated.extend(gateway_owner::LocalSession::browser_groups(&client.methods));
+                value["browserMethods"] = json!(client.methods);
             }
             value["negotiatedCapabilities"] = json!(negotiated);
             value["authorityHostId"] = json!(self.host.identity.host_id);
@@ -1565,8 +1586,8 @@ impl Session {
             return Box::pin(self.browser_request(method, request)).await;
         }
         if method == "subscription.close"
-            && let Some((_, subs)) = self.host.browsers().client(&self.connection)
-            && subs.borrow_mut().close(
+            && let Some(client) = self.host.browsers().client(&self.connection)
+            && client.subscriptions.borrow_mut().close(
                 text(&request["context"], "projectId")?,
                 text(params, "subscriptionId")?,
             )?
@@ -2153,14 +2174,7 @@ impl Session {
                 self.host.browsers().client(&self.connection).is_some(),
                 "FORBIDDEN"
             );
-            let grant = self.host.browsers().deployment()?.receipt_grant(
-                &self.host,
-                &self.peer,
-                &self.project_id(project)?,
-                &row["remote"]["target"],
-                row["remote"]["method"] == "browser.capture",
-            )?;
-            ensure!(grant["browse"] == true, "FORBIDDEN");
+            self.authorize_browser_record(project, row)?;
             return Ok(Self::command_view(Some(row), command));
         }
         self.command_result(project, record.as_ref(), command).await

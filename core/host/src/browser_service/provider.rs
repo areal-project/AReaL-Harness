@@ -75,9 +75,9 @@ impl Deployment {
         principal: &str,
         project: &str,
         target: &Value,
-        pixels: bool,
+        required: &Permissions,
     ) -> Result<Value> {
-        let grant = self.receipt_grant(host, principal, project, target, pixels)?;
+        let grant = self.receipt_grant(host, principal, project, target, required)?;
         ensure!(
             host.slots
                 .borrow()
@@ -97,7 +97,7 @@ impl Deployment {
         principal: &str,
         project: &str,
         target: &Value,
-        pixels: bool,
+        required: &Permissions,
     ) -> Result<Value> {
         ensure!(
             principal == self.principal && project == self.project_id,
@@ -111,12 +111,24 @@ impl Deployment {
                 && grant["providerGeneration"] == self.generation.to_string()
                 && grant["target"] == *target
                 && grant["view"] == true
-                && (!pixels || grant["capture"] == true),
+                && (!required.contains(&Permission::Capture) || grant["capture"] == true)
+                && (!required.contains(&Permission::Browse) || grant["browse"] == true)
+                && (!required.contains(&Permission::Manage) || grant["manage"] == true),
             "FORBIDDEN"
         );
         Ok(grant)
     }
     pub async fn request(&self, method: &str, fence: &Value, params: &Value) -> Result<Value> {
+        self.request_checked(method, fence, params, || Ok(())).await
+    }
+
+    pub async fn request_checked(
+        &self,
+        method: &str,
+        fence: &Value,
+        params: &Value,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<Value> {
         let exchange = async {
             let mut stream = UnixStream::connect(self.root.join("browser-provider.sock")).await?;
             self.current()?;
@@ -124,12 +136,16 @@ impl Deployment {
                 stream.peer_cred()?.uid() == unsafe { libc::geteuid() },
                 "PROVIDER_LOST"
             );
+            // 连接监督端可能挂起，实际写入前重查本次授权。
+            authorize()?;
             let request = uuid();
             crate::wire::write(&mut stream,&json!({"id":request,"method":method,"fence":fence,"params":params,"generation":self.generation})).await?;
+            authorize()?;
             let reply = crate::wire::read(&mut BufReader::new(stream))
                 .await?
                 .context("PROVIDER_LOST")?;
             self.current()?;
+            authorize()?;
             ensure!(
                 reply["id"] == request
                     && reply["generation"] == self.generation.to_string()
@@ -214,8 +230,8 @@ mod tests {
         let _socket = UnixListener::bind(dir.path().join("browser-provider.sock")).unwrap();
         let service = candidate(dir.path());
         let page = page(&service);
-        let a = service.connect("loopback", true);
-        let b = service.connect("unix", false);
+        let a = service.connect("loopback", true, vec![]);
+        let b = service.connect("unix", false, vec![]);
         let request = json!({"frames":true});
         assert!(
             b.subscriptions

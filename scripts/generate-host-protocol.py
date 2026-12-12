@@ -350,7 +350,13 @@ def current_inventory(root):
 
 
 def check_inventory(document, root):
-    for transport, actual in current_inventory(root).items():
+    inventory = current_inventory(root)
+    browser = {method for method in inventory["remote"] if method.startswith("browser.")}
+    for name in ("RemoteReady", "RemoteDescription", "LocalHelloResult"):
+        methods = document["$defs"][name]["properties"]["browserMethods"]
+        if set(methods["items"]["enum"]) != browser or methods["maxItems"] != len(browser):
+            raise ValueError(f"{name} browser method inventory or bounds drift")
+    for transport, actual in inventory.items():
         if transport == "remoteLegacy":
             declared = set(
                 document["$defs"]["RemoteReady"]["properties"]["methods"]["items"]["enum"]

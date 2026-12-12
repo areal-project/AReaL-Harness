@@ -59,6 +59,10 @@ const BROWSER_WRITES: &[&str] = &[
     "browser.close",
     "browser.capture",
     "browser.select",
+    "browser.page.command",
+    "browser.annotation.command",
+    "browser.transfer.command",
+    "browser.profile.command",
 ];
 const WRITE_METHODS: &[&str] = &[
     "session.create",
@@ -277,7 +281,7 @@ impl Loopback {
     }
     fn browser_method_permitted(&self, device_id: &str, method: &str) -> bool {
         let capability = match method {
-            "browser.session.subscribe" | "browser.check" => "observe",
+            method if super::browser_service::is_read(method) => "observe",
             method if method.starts_with("browser.") => "submit",
             "session.create" | "session.send" | "session.control" | "attachment.upload" => "submit",
             "turn.stop" => "interrupt",
@@ -629,10 +633,21 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
     let browser_enabled = negotiated
         && host.browsers().enabled()
         && hello.capabilities.iter().any(|v| v == "browserServiceV1");
+    let permits = |cap| {
+        device_id
+            .as_deref()
+            .is_none_or(|id| host.loopback.browser_permits(id, cap))
+    };
+    let methods = super::gateway_owner::LocalSession::browser_methods(
+        |name| hello.capabilities.iter().any(|v| v == name),
+        permits("observe"),
+        writer.is_some() && permits("submit"),
+    );
     let browser = browser_enabled.then(|| {
         host.browsers().connect(
             &connection_id,
             hello.capabilities.iter().any(|v| v == "browserFramesV1"),
+            methods.clone(),
         )
     });
     let mut streams = super::browser_service::Streams::default();
@@ -698,10 +713,20 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
     };
     let mut result = serde_json::to_value(result)?;
     if browser_enabled {
-        result["methods"]
+        result["negotiatedCapabilities"]
             .as_array_mut()
-            .unwrap()
-            .extend([json!("browser.session.subscribe"), json!("browser.check")]);
+            .context("INVALID_PARAMS")?
+            .extend(
+                super::gateway_owner::LocalSession::browser_groups(&methods)
+                    .into_iter()
+                    .map(Value::from),
+            );
+        result["methods"].as_array_mut().unwrap().extend(
+            methods
+                .iter()
+                .filter(|m| super::browser_service::is_read(m))
+                .map(|m| json!(m)),
+        );
     }
     if let Some(device) = &device_id {
         result["scopes"] = host.loopback.browser_scopes(device)?;
@@ -710,7 +735,11 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         result["writeMethods"] = json!(
             WRITE_METHODS
                 .iter()
-                .chain(BROWSER_WRITES.iter().filter(|_| browser_enabled))
+                .chain(
+                    BROWSER_WRITES
+                        .iter()
+                        .filter(|m| browser_enabled && methods.contains(m))
+                )
                 .filter(|method| device_id
                     .as_ref()
                     .is_none_or(|device| host.loopback.browser_method_permitted(device, method)))
@@ -838,7 +867,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                             send(&mut socket,&reply).await?;
                             continue
                         }
-                        if let Some(method) = raw["method"].as_str().filter(|method| writable && (WRITE_METHODS.contains(method) || BROWSER_WRITES.contains(method))) {
+                        if let Some(method) = raw["method"].as_str().filter(|method| matches!(*method,"browser.annotation.query"|"browser.profile.query") || (writable && (WRITE_METHODS.contains(method) || BROWSER_WRITES.contains(method)))) {
                             let id = raw["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 64).context("invalid request")?.to_owned();
                             let lane = request_lane(method, &raw["params"]).context("missing Host method lane")?;
                             let (full, reason) = match lane {
@@ -1346,6 +1375,7 @@ fn known_loopback_method(method: &str) -> bool {
     METHODS.contains(&method)
         || WRITE_METHODS.contains(&method)
         || BROWSER_WRITES.contains(&method)
+        || super::browser_service::is_read(method)
         || method == "read"
 }
 
