@@ -24,4 +24,5 @@
 | Rust 与 TS 共享会话补丁、壳层增量、订阅新鲜度与命令回执准入语义 | `schemas/client-state-contract-vectors.json` · `cargo test -p areal-client-core --test client_state_contract_vectors` · `pnpm --dir clients/gui run test:unit` |
 | Host↔Desktop 生命周期回执结算与私有文件有界非阻塞读取一致 | `schemas/host-lifecycle-contract-vectors.json` + `core/host/tests/lifecycle_contract_vectors.rs` + `clients/gui/scripts/desktop-owner.test.cjs` |
 | 发审前按改动面一键快检（卫生、格式、clippy、GUI 静态/文案/诚实度/i18n/设计系统增量/术语拼写、NSH 清单/冒烟与文档） | `make pre-review`（`scripts/pre-review.py`、`clients/nsh/scripts/smoke.sh`） |
-| 准入回执/UNKNOWN 结算、跨实例账本恢复、多步手势起始身份绑定、仅清理归属 PID、隔离数据目录 | 行为测试 + 审查判断（[REVIEW.md](../../REVIEW.md)） |
+| 脚本只清理归属 PID，测试数据目录与真实安装隔离 | `make check-fault-isolation-gates` 静态拦截 `scripts/` 和 `clients/gui/scripts/` 中的 `pkill`、`killall`、`ps \| grep \| kill` 调用，以及向 `~/.areal` 或 `~/Library/Application Support/AReaL Harness GUI` 写入、删除或链接的操作。允许从真实目录只读复制。PID 归属和运行时路径仍须行为测试与审查。 |
+| 准入回执/UNKNOWN 结算、跨实例账本恢复、多步手势起始身份绑定 | 行为测试 + 审查判断（[REVIEW.md](../../REVIEW.md)） |
