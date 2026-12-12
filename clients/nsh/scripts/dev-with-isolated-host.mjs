@@ -242,8 +242,8 @@ try {
   }, 20000);
   refreshTimer.unref?.();
 
-  console.log(`Isolated Host ready (${origin}); launching \`nsh dev .\` in ${nshDir}`);
-  nshProc = spawn("nsh", ["dev", "."], {
+  console.log(`Isolated Host ready (${origin}); launching \`scripts/nsh.sh dev .\` in ${nshDir}`);
+  nshProc = spawn("./scripts/nsh.sh", ["dev", "."], {
     cwd: nshDir,
     env: {
       ...process.env,

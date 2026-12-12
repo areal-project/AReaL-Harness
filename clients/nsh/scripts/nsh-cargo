@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""只处理本项目 CLI 工作区生成的本机辅助程序。"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import time
+
+root = Path(__file__).resolve().parents[1]
+args = sys.argv[1:]
+source = json.dumps(os.environ["NSH_MACOS_SOURCE"], ensure_ascii=False)
+cargo = ["cargo", "--config", f"patch.crates-io.nsh-platform-macos.path={source}"]
+os.environ.pop("CARGO", None)
+identity = os.getenv("NSH_HELPER_IDENTITY")
+record = os.getenv("NSH_BUILD_RECORD")
+
+
+def option(key, default=None):
+    return args[args.index(key) + 1] if key in args else default
+
+
+package = option("-p", "")
+if package.endswith("-test"):
+    record = os.getenv("NSH_TEST_RECORD")
+manifest = Path(option("--manifest-path", ".")).resolve()
+if manifest not in [root / ".nsh" / ws / "Cargo.toml" for ws in ("rust", "rust-describe")]:
+    os.execvp("cargo", ["cargo", *args])
+if not ((identity or record) and args[:1] == ["build"]
+        and re.fullmatch(r"nsh-app-[\w-]+-(describe|test|macos-host)", package)):
+    os.execvp("cargo", cargo + args)
+
+
+def inspect(path):
+    stat = path.stat()
+    info = dict(path=str(path), inode=stat.st_ino, time=time.time_ns(),
+                stamp=f"{stat.st_size}:{stat.st_mtime_ns}",
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    for command in ["file", "otool -hv", "codesign -dvv", "codesign --verify --strict", "xattr -l"]:
+        result = sp.run([*command.split(), path], stdout=sp.PIPE, stderr=sp.STDOUT)
+        info[command] = [result.returncode, result.stdout.decode(errors="replace")]
+    return info
+
+
+target = Path(os.environ["CARGO_TARGET_DIR"]).resolve()
+profile = option("--profile", "release" if "--release" in args else "debug")
+expected = target / option("--target", "") / profile / package
+before = inspect(expected) if record and expected.exists() else None
+if record and package.endswith("-describe"):
+    # 仅矩阵给最终 crate 独立的元数据，避免编译缓存把上次的链接结果当作重链。
+    args = ["rustc", *args[1:], "--message-format=json-render-diagnostics", "--",
+            "-C", f"metadata={time.time_ns()}"]
+else:
+    args.append("--message-format=json-render-diagnostics")
+result = sp.run(cargo + args, stdout=sp.PIPE)
+if result.returncode:
+    sys.exit(result.returncode)
+messages = [json.loads(line) for line in result.stdout.splitlines() if line.startswith(b"{")]
+artifact, = [m for m in messages if m.get("executable") and m["target"]["name"] == package]
+path = Path(artifact["executable"]).resolve()
+if path != expected or expected.is_symlink():
+    sys.exit(f"unexpected helper path: {path} vs {expected}")
+linked = inspect(path) if record else None
+if identity:
+    if not re.fullmatch("[a-fA-F0-9]{40}", identity):
+        sys.exit("NSH_HELPER_IDENTITY must be a certificate SHA-1 fingerprint")
+    verify = ["codesign", "--verify", "--strict", f'-R=certificate leaf = H"{identity}"', path]
+    if sp.run(verify, stderr=sp.DEVNULL).returncode:
+        sp.run(["codesign", "--force", "--sign", identity, "--timestamp=none", path], check=True)
+        sp.run(verify, check=True)
+if record:
+    Path(record).write_text(json.dumps(dict(before=before, linked=linked, final=inspect(path),
+                                            fresh=artifact["fresh"], expected=str(expected))))
