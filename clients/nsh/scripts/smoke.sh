@@ -22,6 +22,11 @@ for arg in "$@"; do
   esac
 done
 
+if [ "$MANIFEST_ONLY" -eq 1 ] && [ "$REQUIRE_NSH" -eq 1 ]; then
+  echo "[nsh-smoke] --manifest-only conflicts with --require-nsh" >&2
+  exit 2
+fi
+
 python3 - "$NSH_DIR/nsh.json" <<'PY'
 import json
 import sys
@@ -56,6 +61,16 @@ if ! command -v nsh >/dev/null 2>&1; then
   fi
   echo "[nsh-smoke] nsh CLI not installed; manifest check passed, skipping nsh check/test"
   exit 0
+fi
+
+if [ "$REQUIRE_NSH" -eq 1 ]; then
+  cli="$(nsh --version)"
+  compiler="$(cd "$NSH_DIR" && rustc --version)"
+  echo "[nsh-smoke] $cli / $compiler"
+  if [[ "${cli% (*}" != "nsh 0.9.0" || "${compiler% (*}" != "rustc 1.100.0" ]]; then
+    echo "[nsh-smoke] expected nsh 0.9.0 and rustc 1.100.0" >&2
+    exit 1
+  fi
 fi
 
 run_nsh_clean() {

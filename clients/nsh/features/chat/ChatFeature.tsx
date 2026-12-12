@@ -1,3 +1,4 @@
+import { Send } from "nsh-icon-lucide";
 import { List, Text, View, cleanup, colorScheme, signal } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { ActionButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
@@ -30,7 +31,6 @@ export type ChatFeatureProps = {
 type FlatTranscriptRow = {
   key: string;
   turnId: string;
-  itemId: string;
   type: string;
   text: string;
 };
@@ -40,9 +40,8 @@ function flattenTurns(snapshot: ReadingSnapshot): FlatTranscriptRow[] {
   for (const turn of snapshot.turns) {
     for (const item of turn.items) {
       rows.push({
-        key: `${turn.id}:${item.id}`,
+        key: `chat.turn/${encodeURIComponent(turn.id)}/${encodeURIComponent(item.id)}`,
         turnId: turn.id,
-        itemId: item.id,
         type: item.type,
         text: item.text,
       });
@@ -458,6 +457,8 @@ export function ChatFeature(props: ChatFeatureProps) {
 
       {/* 原生虚拟化回收消息列表 + 原生 Markdown TextView */}
       <List
+        testID="chat.list"
+        role="list"
         each={flattenTurns(snapshot())}
         keyExtractor={(row) => row.key}
         initialScrollAtEnd
@@ -471,6 +472,9 @@ export function ChatFeature(props: ChatFeatureProps) {
       >
         {(row) => (
           <View
+            testID={row().key}
+            role="group"
+            accessibilityLabel={row().type === "userMessage" ? "Your message" : "Assistant message"}
             style={{
               marginBottom: tokens.spacing.sm,
               padding: tokens.spacing.md,
@@ -550,6 +554,9 @@ export function ChatFeature(props: ChatFeatureProps) {
           }}
         >
           <Input
+            testID="composer.input"
+            role="textbox"
+            accessibilityLabel="Message"
             multiline
             submitBehavior="submit"
             placeholder="输入消息（支持 macOS 中文拼音输入法，Enter 发送，Shift+Enter 换行）…"
@@ -572,6 +579,8 @@ export function ChatFeature(props: ChatFeatureProps) {
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.sm }}>
           <ActionButton
+            testID="composer.send"
+            icon={Send}
             label="Send"
             variant="primary"
             disabled={
@@ -583,6 +592,17 @@ export function ChatFeature(props: ChatFeatureProps) {
             }
             onPress={handleSend}
           />
+          {() => props.demo && benchmark().streaming ? (
+            <ActionButton
+              testID="composer.stop"
+              label="Stop Demo"
+              onPress={() => {
+                stopStream();
+                syncSnapshot(workflow.readSnapshot());
+                publishBenchmark({ ...benchmark(), streaming: false });
+              }}
+            />
+          ) : null}
           <ActionButton label="Newline" onPress={handleInsertNewline} />
           <ActionButton label="Edit Draft" onPress={handleEditDraft} />
           <ActionButton

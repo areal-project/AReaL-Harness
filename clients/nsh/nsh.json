@@ -6,7 +6,9 @@
   "dependencies": {
     "areal-nsh-native": {
       "path": "ext/areal-nsh-native"
-    }
+    },
+    "nsh-icon": "0.2.4",
+    "nsh-icon-lucide": "0.2.4"
   },
   "capabilities": {
     "application": true,

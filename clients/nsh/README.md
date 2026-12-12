@@ -1,13 +1,13 @@
 # AReaL Harness NSH（实验性探索目录）
 
-本目录是 Stage 0–2 演进的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.8.1 / `98b97b1`），物理隔离于 `clients/gui/` 且不进入主干默认发布 CI 阻断。
+本目录是 Stage 0–2 演进的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.9.0 / `24aaed6`），物理隔离于 `clients/gui/` 且不进入主干默认发布 CI 阻断。
 
 ## 本机非显性约束
 
-- **独立工具链**：本目录的 `rust-toolchain.toml` 固定为 `channel = "stable"`（因 `nsh 0.8.1` 需 `rustc >= 1.97`），不影响主仓 `1.94.0` 锁定。
-- **依赖源与版本对齐**：`ext/areal-nsh-native/Cargo.toml` 的 `nsh-core`/`nsh-base` 必须与 `nsh` CLI 同源同版本，混用 crates.io 与 git rev 会产生双份 `nsh-core` 冲突。
+- **独立工具链**：本目录的 `rust-toolchain.toml` 固定到双工作区实测版本 `1.100.0`（不推断上游最低版本），不影响主仓 `1.94.0` 锁定。
+- **依赖源与版本对齐**：`ext/areal-nsh-native/Cargo.toml` 的 `nsh-core` 和 `verification/Cargo.toml` 的 `nsh-base`、`nsh-engine`、`nsh-testing` 必须与 `nsh` CLI 同源同版本，混用 crates.io 与 git rev 会产生双份 `nsh-core` 冲突。
 - **macOS 窗口权限**：`nsh.json` 必须开启 `capabilities.application: true` 与 `capabilities.windows: true`，否则实窗启动直接报权限缺失。
-- **首次构建 `SIGKILL` 与输出过滤**：macOS arm64 首次覆写 `nsh-app-*` 辅助二进制时偶发 `SIGKILL`，复跑即可；在非交互终端请走 `bash scripts/smoke.sh` 剥离进度条刷屏。
+- **macOS 首次运行**：本机多次在描述程序输出 JSON 前收到 SIGKILL。系统日志有 syspolicyd 的可执行文件评估，未找到对应崩溃报告。复制到新 inode、清除副本扩展属性和 ad hoc 签名仍复现，不能据此认定是 vnode 缓存或库验证。经授权对本次构建的本地辅助程序使用 Developer ID 签名并核验后可运行。若复现，检查 `codesign -dvv`、`codesign --verify --strict` 与系统日志，确认 Cargo 是否重新生成了文件。不要关闭系统保护或提交已签名的产物。
 
 ## 分层边界
 
@@ -18,8 +18,6 @@
 - `ext/areal-nsh-native/`：独立 `[workspace]` nshm crate，桥接 `clients/client-core`。
 
 ## 本地验证
-
-> 注：本目录含独立 `rust-toolchain.toml`（`channel = "stable"`，因 `nsh 0.8.1` 依赖 `rustc >= 1.97`），不影响主仓 `1.94.0` 锁定。
 
 ```bash
 # 一键校验 nsh.json 权限并静默过滤进度条执行 nsh check / nsh test
@@ -43,14 +41,44 @@ NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并
 
 ## 真实 Host 端到端验证
 
-从本目录运行以下命令。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.8.1、Rust stable 和 Node 22+。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
+从本目录运行以下命令。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.9.0、Rust 1.100.0 和 Node 22+。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
 
 ```sh
 nsh build . -o .nsh/live-app
 nsh build verification/LiveProbe.tsx -o .nsh/live-probe
-cargo build --locked --manifest-path verification/Cargo.toml --target-dir .nsh/verification-target
+cargo build --locked --manifest-path verification/Cargo.toml
 node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
-  .nsh/verification-target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
+  verification/target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
 ```
 
 脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 Rust 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。
+
+## 0.9.0 兼容性样本
+
+- 图标在隔离副本用 `nsh add github:huacnlee/nsh-icon` 得到 0.2.4（`d901a89aabfacfaa2391a3170579519ed855afe8`）。仓库根包只提供绘制组件。改用 `nsh add nsh-icon@0.2.4` 和 `nsh add nsh-icon-lucide@0.2.4`，锁定同一 crates.io 来源的两个校验和。Lucide → icon → nsh-core 0.9.0，权限不变。包含 Search 的样本经 CLI 构建和手动注册加载，实际发送按钮使用 Send。
+- 在另一副本执行 `nsh add github:longbridge/nsh-longbridge`，清单新增 GitHub 依赖，锁文件解析到 0.1.0（`a1b62cce38f403fa4b6f5305f3e892d0e0472b12`）。其依赖要求 NSH 0.9、Rust 1.97，作为依赖时不应用上游工作区的 Git patch。样本 Button → nsh-base 0.9.0 和 nsh-core 0.9.0，`cargo tree -i nsh-core` 只有一份。CLI 构建和手动注册 `nsh_longbridge::__nsh_native_module()` 后 Headless 均加载成功。未验证主题完整性、实窗或签名包，保留 nsh/base。
+- `verification/tests/markdown.rs` 用独立测试模块将增量 Document 直接传给 JS，回传 Rust 后逐步比较完整解析，覆盖中文、未闭合标记和替换。`tests/EditorProbe.tsx` 用 RichEditorPlugin.captureKeys 捕获 Enter，测试先键入字符取得编辑焦点。生产输入继续使用 Input 和 ComposerController 的组合输入保护。扩展单测仅编译检查 OpenDialog 的多路径、取消和错误类型，不弹窗、不增加 picker 权限。
+
+## 验证入口
+
+从仓库根准备同一提交的 Host，再运行全套无头验证。Rust 子命令检查两个锁文件、构建与测试、扩展 release 依赖与符号，并确认不存在 ui-probe 特性。它只覆盖扩展 rlib，无法证明正式应用包无监听端口。
+
+```bash
+.agents/scripts/with-ci-env.sh make build
+export AREAL_TEST_BIN_DIR="$PWD/target/debug"
+.agents/scripts/with-ci-env.sh bash clients/nsh/verification/verify.sh all
+```
+
+从 clients/nsh 单独运行官方窗口代理。先用 target 创建临时窗口。attach 只连接自己启动的离线会话，记录端口、服务 PID、主窗口 main，退出后关闭该会话。使用空闲端口，避免替换已有会话。
+
+```bash
+unset AREAL_NSH_TICKET_FILE
+bash verification/verify.sh target
+# 独立终端运行 nsh dev --host 127.0.0.1 --port "$PORT" .
+bash verification/verify.sh attach "$PORT" "$DEV_PID"
+bash verification/verify.sh media "$ABSOLUTE_WINDOW_MP4"
+```
+
+`tests/Window.test.tsx` 使用官方 id: 选择器，动态段为编码后的项目、会话、回合和条目键。sidebar.resize 对应 Widen，composer.stop 仅停止离线演示流，不代表 Host 支持取消。官方 accessibility、layout 和 viewStyle 提供角色、禁用状态、边界、裁切、背景和透明度。本机实测 target 和显式端口 attach 都能定位 8 个常驻节点并调整、恢复侧栏宽度。用系统 AX 单独按宿主 PID 核对时，7 个常驻节点的 AXIdentifier 一致，composer.input 的原生 AXTextArea 没有暴露标识符。0.9.0 将 textbox 交给原生编辑器，保留其焦点语义。代理不提供的 AXIdentifier、编辑焦点和选区记为 null。真实拼音、帧率与签名包隔离不能用无头断言代替。
+
+媒体入口需要 ffprobe 和 GUI 的 pnpm 依赖，仅传入本次隔离窗口的连续录像。每次生成独立的 .nsh/video-*/media-manifest.json，调用 audit:video 时同时指定 R-FLOW-015、任务、输出目录和 --dry-run。离线 fallback 的 verified:false 只证明格式兼容，不上传或认定视觉验收通过。

@@ -242,3 +242,16 @@ impl SessionBridge {
         serde_json::to_string(&summary).map_err(|e| e.to_string())
     }
 }
+
+#[cfg(test)]
+#[test]
+fn open_dialog_returns_paths_cancel_or_error() {
+    use nsh_core::file_dialog::OpenDialog;
+    use std::path::PathBuf;
+
+    // 仅检查异步边界，测试中不轮询、不打开系统窗口。
+    async fn select(dialog: OpenDialog) -> Result<Option<Vec<PathBuf>>, String> {
+        pick_paths(dialog).await
+    }
+    drop(select(OpenDialog::files()));
+}
