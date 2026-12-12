@@ -1568,3 +1568,6 @@ export class HostClient {
   }
 }
 export { createNoiseReadTransport, remoteCapabilities, remoteReadConnection } from "./noise.js";
+export * from "./command.js";
+export * from "./sidebar.js";
+export * from "./find.js";

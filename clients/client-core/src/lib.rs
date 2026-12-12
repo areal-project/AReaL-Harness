@@ -1,7 +1,10 @@
+pub mod command;
+pub mod find;
 pub mod patch;
 pub mod recovery;
 pub mod remote;
 pub mod shell;
+pub mod sidebar;
 
 pub use patch::{
     ChangedItem, PatchError, PatchOutcome, apply_conversation_patch,
@@ -430,6 +433,46 @@ impl SessionClientCore {
             .map(|effect| ClientEffect::Recovery { effect })
             .collect()
     }
+}
+
+pub fn session_read_key(host: &Value, session: &Value) -> String {
+    let access = &session["access"];
+    let snapshot = if access["kind"] == "persisted" {
+        &access["snapshotId"]
+    } else {
+        &Value::Null
+    };
+    serde_json::json!([
+        host["hostId"],
+        host["hostGeneration"],
+        session["projectId"],
+        session["serviceGeneration"],
+        session["threadId"],
+        snapshot
+    ])
+    .to_string()
+}
+pub fn session_display_key(host_id: &str, session: &Value) -> String {
+    serde_json::json!([host_id, session["projectId"], session["threadId"]]).to_string()
+}
+pub fn sanitize_session_display(session: &Value) -> Value {
+    let mut display = session.clone();
+    display["cachedDisplay"] = Value::Bool(true);
+    if let Some(desktop) = display
+        .pointer_mut("/snapshot/thread/desktop")
+        .and_then(Value::as_object_mut)
+    {
+        for key in [
+            "queue",
+            "interactions",
+            "interactionRevision",
+            "promptPrediction",
+            "receipts",
+        ] {
+            desktop.remove(key);
+        }
+    }
+    display
 }
 
 #[cfg(test)]

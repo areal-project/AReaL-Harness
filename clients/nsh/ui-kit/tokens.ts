@@ -1,27 +1,24 @@
-/**
- * 单一设计 Token 源：对齐 `clients/gui/packages/ui/tokens.json` 的语义层级，
- * 禁止 `ui-kit` 反向依赖任何 Feature 或传输实现。
- */
+// 由 @areal/ui 生成，源 SHA-256 7c29a747733867de939e784e326030d1e1079d15661c14408d873985cdddd785
 export const tokens = {
-  spacing: {
-    xs: 4,
-    sm: 8,
-    md: 12,
-    lg: 16,
-    xl: 24,
+  "spacing": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24
   },
-  radius: {
-    sm: 6,
-    md: 10,
-    lg: 14,
+  "radius": {
+    "sm": 10,
+    "md": 12,
+    "lg": 16
   },
-  typography: {
-    title: 17,
-    subtitle: 14,
-    body: 14,
-    meta: 12,
-    micro: 11,
-  },
+  "typography": {
+    "title": 18,
+    "subtitle": 16,
+    "body": 14,
+    "meta": 12,
+    "micro": 11
+  }
 } as const;
 
 export type SurfacePalette = {
@@ -45,43 +42,42 @@ export type SurfacePalette = {
 };
 
 const LIGHT_PALETTE: SurfacePalette = {
-  bg: "#ffffff",
-  sidebarBg: "#f6f7f9",
-  surface: "#f8fafc",
-  surfaceElevated: "#ffffff",
-  border: "#e2e8f0",
-  borderStrong: "#cbd5e1",
-  text: "#0f172a",
-  muted: "#475569",
-  accent: "#2563eb",
-  accentText: "#ffffff",
-  userBubble: "#eff6ff",
-  userBorder: "#bfdbfe",
-  pillBg: "#f1f5f9",
-  warningBg: "#fef3c7",
-  warningText: "#92400e",
-  successBg: "#dcfce7",
-  successText: "#166534",
+  "bg": "#ffffff",
+  "sidebarBg": "#ffffff",
+  "surface": "#f8f8f8",
+  "surfaceElevated": "#f5f5f5",
+  "border": "#ededee",
+  "borderStrong": "#e4e4e5",
+  "text": "#1a1c1f",
+  "muted": "#535557",
+  "accent": "#1a1c1f",
+  "accentText": "#ffffff",
+  "userBubble": "#e8f1ff",
+  "userBorder": "#f2f3f3",
+  "pillBg": "#eeeeee",
+  "warningBg": "#f5f5f5",
+  "warningText": "#a55f09",
+  "successBg": "#f5f5f5",
+  "successText": "#1e813c"
 };
-
 const DARK_PALETTE: SurfacePalette = {
-  bg: "#141416",
-  sidebarBg: "#1b1b1f",
-  surface: "#1f2024",
-  surfaceElevated: "#25262b",
-  border: "#2e3038",
-  borderStrong: "#3f424d",
-  text: "#f4f4f5",
-  muted: "#a1a1aa",
-  accent: "#3b82f6",
-  accentText: "#ffffff",
-  userBubble: "#1e293b",
-  userBorder: "#334155",
-  pillBg: "#27272a",
-  warningBg: "#422006",
-  warningText: "#fcd34d",
-  successBg: "#052e16",
-  successText: "#86efac",
+  "bg": "#181818",
+  "sidebarBg": "#282828",
+  "surface": "#1f1f1f",
+  "surfaceElevated": "#252525",
+  "border": "#2b2b2b",
+  "borderStrong": "#333333",
+  "text": "#ffffff",
+  "muted": "#b9b9b9",
+  "accent": "#ffffff",
+  "accentText": "#2d2d2d",
+  "userBubble": "#20447a",
+  "userBorder": "#262626",
+  "pillBg": "#2d2d2d",
+  "warningBg": "#252525",
+  "warningText": "#ff8a30",
+  "successBg": "#252525",
+  "successText": "#46bf72"
 };
 
 export function surfacePalette(scheme: "light" | "dark"): SurfacePalette {

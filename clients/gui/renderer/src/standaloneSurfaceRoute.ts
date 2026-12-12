@@ -24,16 +24,21 @@ export function buildStandaloneSurfaceUrl(
   route: StandaloneSurfaceRoute,
   baseHref = "http://localhost/",
 ): string {
-  const url = new URL(baseHref);
+  const base = new URL(baseHref);
+  if (base.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(base.hostname))
+    throw new TypeError("Invalid Host origin");
+  // 只取本代 Host 的源，丢弃凭据、路径、查询串与片段。
+  const url = new URL(base.origin);
+  if (route.kind !== "bots" && route.kind !== "trajectory") throw new TypeError("Invalid surface");
   url.searchParams.set("surface", route.kind);
   if (route.kind === "trajectory") {
-    if (route.projectId) url.searchParams.set("projectId", route.projectId);
-    else url.searchParams.delete("projectId");
-    if (route.threadId) url.searchParams.set("threadId", route.threadId);
-    else url.searchParams.delete("threadId");
-  } else {
-    url.searchParams.delete("projectId");
-    url.searchParams.delete("threadId");
+    for (const name of ["projectId", "threadId"] as const) {
+      const id = route[name];
+      if (!id) continue;
+      if (!/^[\w.:-]+$/.test(id) || id === "." || id === "..")
+        throw new TypeError("Invalid surface identifier");
+      url.searchParams.set(name, id);
+    }
   }
   return url.toString();
 }
