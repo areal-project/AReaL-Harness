@@ -66,9 +66,6 @@ fn validate(method: &str, params: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn ack(command: &str, status: &str) -> Value {
-    json!({"commandId":command,"admissionState":status,"submissionUnknown":status=="unknown"})
-}
 impl Session {
     pub(super) async fn browser_request(&mut self, method: &str, request: &Value) -> Result<Value> {
         let service = self.host.browsers();
@@ -171,7 +168,7 @@ impl Session {
                     record
                         .get("browserResult")
                         .cloned()
-                        .unwrap_or_else(|| ack(command, "unknown")),
+                        .unwrap_or_else(|| Self::command_ack(command, "unknown")),
                 ));
             }
             Ok(None)
@@ -289,7 +286,7 @@ impl Session {
             let result = page.perform(&host, &operation, &input, &key).await;
             let mut value = match result {
                 Ok(extra) => {
-                    let mut a = ack(&key, "accepted");
+                    let mut a = Self::command_ack(&key, "accepted");
                     a.as_object_mut()
                         .unwrap()
                         .extend(extra.as_object().unwrap().clone());
@@ -297,7 +294,7 @@ impl Session {
                 }
                 Err(_) => {
                     page.fail();
-                    ack(&key, "unknown")
+                    Self::command_ack(&key, "unknown")
                 }
             };
             let mut outcome = record.clone();
@@ -311,7 +308,7 @@ impl Session {
             Ok::<_, anyhow::Error>(value)
         });
         if pending {
-            return Ok(ack(command, "pending"));
+            return Ok(Self::command_ack(command, "pending"));
         }
         let result = task.await??;
         authorize()?;

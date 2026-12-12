@@ -2046,11 +2046,24 @@ impl Session {
         Ok(None)
     }
 
+    fn command_ack(command: &str, status: &str) -> Value {
+        json!({
+            "commandId":command,
+            "admissionState":status,
+            "submissionUnknown":matches!(status, "unknown" | "notFound"),
+        })
+    }
     fn command_view(record: Option<&Value>, command: &str) -> Value {
         let Some(record) = record else {
-            return json!({"commandId":command,"admissionState":"notFound","submissionUnknown":true});
+            return Self::command_ack(command, "notFound");
         };
-        let mut result = json!({"commandId":command,"method":record["remote"]["method"],"target":record["remote"]["target"],"operationId":record["operationId"],"admissionState":record.get("admissionState").cloned().unwrap_or(json!("unknown")),"submissionUnknown":record.get("admissionState").is_none()});
+        let mut result = Self::command_ack(
+            command,
+            record["admissionState"].as_str().unwrap_or("unknown"),
+        );
+        result["method"] = record["remote"]["method"].clone();
+        result["target"] = record["remote"]["target"].clone();
+        result["operationId"] = record["operationId"].clone();
         if matches!(
             record["remote"]["method"].as_str(),
             Some(

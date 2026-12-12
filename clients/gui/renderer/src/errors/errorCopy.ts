@@ -15,9 +15,9 @@ type Entry = {
 export const ERROR_CODES = {
   FORBIDDEN: { action: "openSettings", retryable: false },
   CAPTURE_BLOCKED: { message: "errors.FORBIDDEN", action: "none", retryable: false },
-  CONTROL_BUSY: { message: "errors.COMMAND_CONFLICT", action: "refresh", retryable: false },
+  CONTROL_BUSY: { message: "errors.RESOURCE_BUSY", action: "refresh", retryable: false },
   ID_CONFLICT: { message: "errors.INVALID_PARAMS", action: "refresh", retryable: false },
-  PROVIDER_LOST: { message: "errors.SUBMISSION_UNKNOWN", action: "refresh", retryable: false },
+  PROVIDER_LOST: { message: "errors.RESOURCE_UNAVAILABLE", action: "refresh", retryable: false },
   STALE_EPOCH: { message: "errors.RESYNC_REQUIRED", action: "refresh", retryable: false },
   STALE_GENERATION: { message: "errors.SOURCE_CHANGED", action: "refresh", retryable: false },
   GRANT_CHANGED: { action: "refresh", retryable: false },
