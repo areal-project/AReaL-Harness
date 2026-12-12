@@ -7,15 +7,18 @@ Checks:
 3. Rust: no synchronous `credential_io::execute(` or non-shutdown `vault.idle()` in Host main loops (0-tolerance).
 4. Renderer: no NEW raw `localStorage.setItem` / `JSON.parse(localStorage...)` outside `safeStorage.ts` (ratchet baseline).
 5. Renderer: no functional/non-class `*ErrorBoundary` shells that do not delegate to class `<ErrorBoundary` (0-tolerance).
+6. Scripts: reject broad process cleanup and live user data mutations or symlinks.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 from collections import Counter
 import json
 from pathlib import Path
 import re
+import shlex
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -502,8 +505,397 @@ def check_renderer_error_boundaries(root: Path) -> list[str]:
     return violations
 
 
+LIVE_HOME = re.compile(
+    r"^(?:~|\$HOME|\$\{HOME\}|/(?:Users|home)/[^/]+|/root)/"
+    r"(?:\.areal|(?:Library/)?Application Support/AReaL Harness GUI)(?:/|$)"
+)
+PID_RULE = "owned-pid-only"
+DATA_RULE = "isolated-data-dir"
+
+
+def command_rule(argv: list[str]) -> str | None:
+    if not argv:
+        return None
+    command = Path(argv[0]).name
+    args = [arg for arg in argv[1:] if not arg.startswith("-")]
+    if command in {"env", "sudo", "xargs"}:
+        return command_rule([arg for arg in args if "=" not in arg])
+    if command in {"pkill", "killall"}:
+        return PID_RULE
+    if (
+        command in {"sh", "bash", "zsh", "dash"}
+        and len(argv) >= 3
+        and re.fullmatch("-[a-z]*c", argv[1])
+    ):
+        return next((rule for _, rule in shell_rules(argv[2])), None)
+    if command in {"cp", "install", "ditto"}:
+        args = args[-1:]
+    elif command not in {"mkdir", "rm", "rmdir", "touch", "ln", "mv", "tee", "truncate", "unlink"}:
+        return None
+    if any(LIVE_HOME.match(arg) for arg in args):
+        return DATA_RULE
+    return None
+
+
+def shell_rules(source: str):
+    # 跳过作为数据传入的 here-document，保留原始行号。
+    heredoc = None
+    pipeline = []
+    variables = {}
+    for line, text in enumerate(source.replace("\\\n", " ").splitlines(), 1):
+        if heredoc:
+            if text.strip() == heredoc:
+                heredoc = None
+            continue
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            continue
+        if "<<" in tokens and tokens.index("<<") + 1 < len(tokens):
+            heredoc = tokens[tokens.index("<<") + 1]
+        argv = []
+        for token in [*tokens, ";"]:
+            if token not in {";", "&&", "||", "|", "&", "(", ")"}:
+                if not argv and token in {
+                    "if",
+                    "then",
+                    "do",
+                    "else",
+                    "!",
+                    "sudo",
+                    "exec",
+                    "command",
+                    "env",
+                }:
+                    continue
+                if not argv and re.match(r"\w+=", token):
+                    name, value = token.split("=", 1)
+                    variables[name] = value
+                    continue
+                argv.append(re.sub(r"^\$\{?(\w+)\}?", lambda m: variables.get(m[1], m[0]), token))
+                continue
+            if not argv:
+                continue
+            pipeline.append(Path(argv[0]).name)
+            rule = command_rule(argv)
+            if (
+                pipeline[0] == "ps"
+                and "grep" in pipeline
+                and (pipeline[-1] == "kill" or (pipeline[-1] == "xargs" and "kill" in argv))
+            ):
+                rule = PID_RULE
+            if any(op in {">", ">>"} and LIVE_HOME.match(dest) for op, dest in zip(argv, argv[1:])):
+                rule = DATA_RULE
+            if rule:
+                yield line, rule
+            argv = []
+            if token != "|":
+                pipeline = []
+
+
+def python_rules(source: str):
+    variables = {}
+    imports = {}
+
+    def qualified(node):
+        name = ast.unparse(node)
+        head, dot, rest = name.partition(".")
+        return imports.get(head, head) + dot + rest
+
+    def value(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return variables.get(node.id, "?")
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.Add)):
+            return (
+                value(node.left) + ("/" if isinstance(node.op, ast.Div) else "") + value(node.right)
+            )
+        if isinstance(node, ast.JoinedStr):
+            return "".join(
+                value(part.value if isinstance(part, ast.FormattedValue) else part)
+                for part in node.values
+            )
+        if (
+            isinstance(node, ast.Subscript)
+            and ast.unparse(node.value) == "os.environ"
+            and value(node.slice) == "HOME"
+        ):
+            return "~"
+        if isinstance(node, ast.Call):
+            name = qualified(node.func)
+            if name in {"Path.home", "pathlib.Path.home"} or (
+                name in {"os.getenv", "os.environ.get"}
+                and node.args
+                and value(node.args[0]) == "HOME"
+            ):
+                return "~"
+            if name in {"Path", "pathlib.Path", "os.path.join", "os.path.expanduser", "str"}:
+                return "/".join(map(value, node.args))
+            if isinstance(node.func, ast.Attribute) and node.func.attr in {
+                "expanduser",
+                "resolve",
+                "joinpath",
+            }:
+                return "/".join(map(value, [node.func.value, *node.args]))
+        return "?"
+
+    for node in sorted(ast.walk(ast.parse(source)), key=lambda n: getattr(n, "lineno", 0)):
+        if isinstance(node, ast.ImportFrom) and node.module in {
+            "os",
+            "subprocess",
+            "shutil",
+            "pathlib",
+        }:
+            for alias in node.names:
+                imports[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    imports[alias.asname] = alias.name
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    variables[target.id] = value(node.value)
+        if not isinstance(node, ast.Call):
+            continue
+        name = qualified(node.func)
+        args = node.args
+        keywords = {kw.arg: value(kw.value) for kw in node.keywords}
+        if name in {
+            "os.system",
+            "os.popen",
+            "subprocess.run",
+            "subprocess.call",
+            "subprocess.Popen",
+            "subprocess.check_call",
+            "subprocess.check_output",
+        }:
+            command = (
+                args[0]
+                if args
+                else next((kw.value for kw in node.keywords if kw.arg == "args"), None)
+            )
+            if isinstance(command, (ast.List, ast.Tuple)):
+                rule = command_rule(list(map(value, command.elts)))
+            elif name.startswith("os.") or any(
+                kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value
+                for kw in node.keywords
+            ):
+                rule = next((rule for _, rule in shell_rules(value(command))), None)
+            else:
+                rule = command_rule([value(command)])
+            if rule:
+                yield node.lineno, rule
+            continue
+
+        method = name.split(".")[-1]
+        paths = list(map(value, args))
+        if isinstance(node.func, ast.Attribute) and not name.startswith(
+            ("os.", "shutil.", "io.", "builtins.")
+        ):
+            paths.insert(0, value(node.func.value))
+        # str.replace(old, new) 只处理文本，Path.replace(target) 才会移动文件。
+        if method == "replace" and name != "os.replace" and len(args) >= 2:
+            continue
+        if method in {"copy", "copy2", "copyfile", "copytree"}:
+            paths = [keywords.get("dst", paths[1] if len(paths) > 1 else "?")]
+        elif method in {"symlink", "symlink_to", "rename", "replace", "move"}:
+            paths = paths[:2] + [keywords.get(key, "?") for key in ("src", "dst", "target")]
+        elif method in {
+            "open",
+            "write_text",
+            "write_bytes",
+            "touch",
+            "unlink",
+            "mkdir",
+            "makedirs",
+            "remove",
+            "rmdir",
+            "rmtree",
+            "removedirs",
+        }:
+            if name == "os.open":
+                flags = (
+                    args[1]
+                    if len(args) > 1
+                    else next((kw.value for kw in node.keywords if kw.arg == "flags"), None)
+                )
+                if not flags or not re.search(
+                    r"\bO_(WRONLY|RDWR|CREAT|TRUNC|APPEND)\b", ast.unparse(flags)
+                ):
+                    continue
+            elif method == "open":
+                mode = keywords.get("mode", paths[1] if len(paths) > 1 else "r")
+                if not set(mode).intersection("wax+"):
+                    continue
+            paths = paths[:1] + [
+                keywords.get("file", "?"),
+                keywords.get("path", "?"),
+                keywords.get("name", "?"),
+            ]
+        else:
+            continue
+        if any(LIVE_HOME.match(path) for path in paths):
+            yield node.lineno, DATA_RULE
+
+
+JS_TOKEN = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[\w$]+|[^\s]""",
+    re.S,
+)
+
+
+def js_args(tokens: list[str], start: int):
+    # 按嵌套深度分参，避免把复制源或写入内容当成目标路径。
+    depth = 0
+    begin = start + 1
+    for i in range(begin, len(tokens)):
+        token = tokens[i]
+        if depth == 0 and token in {",", ")", "]"}:
+            if i > begin:
+                yield tokens[begin:i]
+            if token != ",":
+                return
+            begin = i + 1
+        elif token in {"(", "[", "{"}:
+            depth += 1
+        elif token in {")", "]", "}"}:
+            depth -= 1
+
+
+def javascript_rules(source: str):
+    matches = [m for m in JS_TOKEN.finditer(source) if not m[0].startswith(("//", "/*"))]
+    tokens = [m[0] for m in matches]
+    variables = {}
+
+    def value(expr):
+        if not expr:
+            return "?"
+        if "+" in expr:
+            split = expr.index("+")
+            return value(expr[:split]) + value(expr[split + 1 :])
+        if expr[0][0] in "'\"`":
+            literal = expr[0][1:-1]
+            if expr[0][0] == "`":
+                return re.sub(r"\$\{([^}]+)\}", lambda m: value(JS_TOKEN.findall(m[1])), literal)
+            return literal
+        if "".join(expr).startswith(
+            (
+                "homedir()",
+                "os.homedir()",
+                "userInfo().homedir",
+                "os.userInfo().homedir",
+                "process.env.HOME",
+            )
+        ):
+            return "~"
+        if "(" in expr:
+            start = expr.index("(")
+            if expr[start - 1] in {"join", "resolve"}:
+                return "/".join(value(part) for part in js_args(expr, start))
+            if expr[start - 1] == "realpath":
+                return value(expr[start + 1 :])
+        return variables.get(expr[0], "?")
+
+    for i, token in enumerate(tokens[:-1]):
+        if token in {"const", "let", "var"} and tokens[i + 2 : i + 3] == ["="]:
+            end = i + 3
+            while end < len(tokens) and tokens[end] != ";":
+                end += 1
+            variables[tokens[i + 1]] = value(tokens[i + 3 : end])
+        if tokens[i + 1] != "(":
+            continue
+        method = token.removesuffix("Sync")
+        if method not in {
+            "exec",
+            "execFile",
+            "spawn",
+            "writeFile",
+            "appendFile",
+            "createWriteStream",
+            "open",
+            "mkdir",
+            "rm",
+            "rmdir",
+            "unlink",
+            "truncate",
+            "cp",
+            "copyFile",
+            "rename",
+            "symlink",
+            "link",
+        }:
+            continue
+        args = list(js_args(tokens, i + 1))
+        if not args:
+            continue
+        first = value(args[0])
+        second = value(args[1]) if len(args) > 1 else "?"
+        if token == "exec" and i >= 2 and tokens[i - 1] == "." and tokens[i - 2] == "/":
+            continue
+        if method == "exec" or (
+            method == "spawn" and any("shell:true" in "".join(arg) for arg in args[1:])
+        ):
+            rule = next((rule for _, rule in shell_rules(first)), None)
+        elif method in {"spawn", "execFile"}:
+            argv = [first]
+            if len(args) > 1 and args[1][0] == "[":
+                argv.extend(value(part) for part in js_args(args[1], 0))
+            rule = command_rule(argv)
+        else:
+            if method == "open" and not set(second).intersection("wa+"):
+                continue
+            paths = [first]
+            if method in {"cp", "copyFile"}:
+                paths = [second]
+            elif method in {"rename", "symlink", "link"}:
+                paths.append(second)
+            rule = DATA_RULE if any(LIVE_HOME.match(path) for path in paths) else None
+        if rule:
+            yield source.count("\n", 0, matches[i].start()) + 1, rule
+
+
+def check_script_isolation(root: Path) -> list[str]:
+    violations = []
+    messages = {
+        PID_RULE: "stop only owned PIDs",
+        DATA_RULE: "use isolated data directories; never link to live user data",
+    }
+    for folder in ("scripts", "clients/gui/scripts"):
+        for path in sorted((root / folder).rglob("*")):
+            if not path.is_file() or path.is_symlink() or "node_modules" in path.parts:
+                continue
+            if path.suffix == ".py":
+                scan = python_rules
+            elif path.suffix in {".mjs", ".js", ".cjs", ".mts", ".ts", ".cts"}:
+                scan = javascript_rules
+            elif path.suffix in {".sh", ".bash", ".zsh"} or (
+                not path.suffix and path.stat().st_mode & 0o111
+            ):
+                scan = shell_rules
+            else:
+                continue
+            source = path.read_text(encoding="utf-8")
+            if not path.suffix and source.startswith("#!") and "python" in source.splitlines()[0]:
+                scan = python_rules
+            if not re.search(r"pkill|killall|\bps\b|\.areal|AReaL Harness GUI", source):
+                continue
+            for line, rule in scan(source):
+                violations.append(
+                    f"[{rule}] {path.relative_to(root).as_posix()}:{line}: {messages[rule]}"
+                )
+    return violations
+
+
 def run_checks(root: Path, baseline: dict[str, int] | None = None) -> list[str]:
-    violations = check_rust_sources(root) + check_renderer_error_boundaries(root)
+    violations = (
+        check_rust_sources(root)
+        + check_renderer_error_boundaries(root)
+        + check_script_isolation(root)
+    )
     raw_counts = collect_renderer_raw_localstorage(root)
     allowed = baseline or {}
     for rel, count in sorted(raw_counts.items()):
@@ -565,9 +957,15 @@ def self_test() -> None:
             "export function FakeErrorBoundary({ children }: any) { localStorage.setItem('k', 'v'); JSON.parse(localStorage.getItem('k')!); return children; }\n",
             encoding="utf-8",
         )
+        (root / "scripts").mkdir()
+        (root / "scripts/bad-smoke.sh").write_text(
+            'pkill app\nln -s "$HOME/.areal" "$tmp/link"\n', encoding="utf-8"
+        )
         found = run_checks(root, baseline={})
         tags = {item.split("]", 1)[0].lstrip("[") for item in found}
         expected = {
+            PID_RULE,
+            DATA_RULE,
             "rust-raw-read-dir",
             "rust-unbounded-http-body",
             "rust-sync-credential-io",
@@ -591,7 +989,7 @@ def self_test() -> None:
                 f"Expected exactly 1 read_dir violation after cfg(test), got: {read_dir_hits}"
             )
     print(
-        "fault-isolation-gates self-test passed (6/6 rules triggered, incl. post-cfg(test) and multiline)"
+        "fault-isolation-gates self-test passed (8/8 rules triggered, incl. post-cfg(test) and multiline)"
     )
 
 
@@ -627,7 +1025,7 @@ def main() -> int:
             print(item, file=sys.stderr)
         print(f"fault-isolation-gates: {len(violations)} violation(s) found", file=sys.stderr)
         return 1
-    print("fault-isolation-gates: passed (Rust + Renderer targeted checks)")
+    print("fault-isolation-gates: passed (Rust + Renderer + Script targeted checks)")
     return 0
 
 
