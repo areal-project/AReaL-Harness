@@ -3,6 +3,7 @@
 //    保留具体挪动元素的结构选择器、from -> to 坐标、是否可交互与 hadRecentInput 标记；
 // 2. 可选通过 CDP 模拟弱网（Slow 4G / 3G）、禁用缓存与移动端 4× CPU 节流；
 // 3. 可选在录屏画面上对挪动元素闪烁红框，并通过 ffmpeg 合成 before/after 左右对比视频。
+import { writeVideoManifest } from "./audit-video.mts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -347,7 +348,7 @@ export function renderLayoutShiftMarkdown(label, results, metadata = {}) {
  * 将 beforeDir 与 afterDir 中同名的 .webm 录屏左右拼接为对比 .mp4。
  * 依赖本机 ffmpeg；若不存在或无同名视频则返回明确诊断，不静默忽略。
  */
-export function compareLayoutShiftVideos(beforeDir, afterDir, outDir) {
+export function compareLayoutShiftVideos(beforeDir, afterDir, outDir, runId) {
   const probe = spawnSync("ffmpeg", ["-version"], { encoding: "utf8" });
   if (probe.error || probe.status !== 0) {
     throw new Error("未检测到 ffmpeg，无法合成 before/after 左右对比视频。");
@@ -357,6 +358,7 @@ export function compareLayoutShiftVideos(beforeDir, afterDir, outDir) {
     ? readdirSync(beforeDir).filter((file) => file.endsWith(".webm"))
     : [];
   const outputs = [];
+  const pairs = [];
   for (const file of beforeFiles) {
     const afterFile = join(afterDir, file);
     if (!existsSync(afterFile)) continue;
@@ -389,6 +391,8 @@ export function compareLayoutShiftVideos(beforeDir, afterDir, outDir) {
       throw new Error(`ffmpeg 合成 ${file} 失败：${result.stderr || result.stdout || "unknown"}`);
     }
     outputs.push(dest);
+    pairs.push({ before: join(beforeDir, file), after: afterFile, sideBySide: dest });
   }
+  writeVideoManifest(outDir, { comparisons: pairs }, runId);
   return outputs;
 }
