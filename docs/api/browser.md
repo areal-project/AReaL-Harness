@@ -2,6 +2,8 @@
 
 # Browser v1 契约
 
+**隔离候选协议。** 协商 `browserServiceV1` 后用 `browser.session.open` 新建，用 `browser.session.subscribe` 取得原子快照。按 sequence 消费 `browser.updated`，断序或收到 `browser.invalidated` 时重订。用 `subscription.close` 解除本连接的订阅。显式用户授权的 `browser.control.take` 排空后才进入 human。此时 `browser.capture` 返回线程 PNG 媒体引用，`browser.select` 按捕获选取或取消，`browser.check` 只核对同文档几何。用最新 fence 调用 `browser.control.release` 或 `browser.close`。未确认的清理保留 UNKNOWN。
+
 prepare 阶段的目标解析失败保留 `not_sent` 错误码，并在错误 `details` 中附加 `dispatch: not_sent` 和白名单 `reason`。原因包括 `ax_target_invalid`、`content_quads_unavailable`、`target_outside_viewport`、`hit_target_mismatch`，未细分的目标失败与未发送分别为 `target_unavailable`、`action_not_sent`。原因不包含网页内容；`hit_target_mismatch` 只表示命中节点不同，不能单独证明是子节点或遮挡。旧宿主未提供原因时 `reason` 为 null。该补充不改变目标接受规则或已派发操作的 UNKNOWN 语义。
 
 **设计契约，部分实现。** 当前源码支持具备 Browser 能力的 GUI 聊天自然发现固定工具包、经 Core 审批绑定同一原生页、观察/截图/诊断、Ref 动作、受限本地坐标动作、等待、导航、新页面和有界批量，以及人工直接介入和宿主缺失拒绝。实际集合通过 `describe` 发现；未公布的操作仍是提案。自然浏览流程的统一原生与安装包验收尚未完成，不改变现有 [Core UNKNOWN 规则](core.md#dynamic-tools)。

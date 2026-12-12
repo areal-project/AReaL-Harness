@@ -1,17 +1,13 @@
 **中文** | [English](0002-shared-browser-ownership.en.md)
 
-# 由既有桌面 ToolHost 提供共享浏览器
+# 共享浏览器的执行归属
 
-**状态：proposed（设计提案，尚未实施）**
+**状态：桌面默认路径保留，Host 候选仅供隔离验证。**
 
-现有 Core 独占历史，桌面原生页面归 Main。共享浏览器采用 Core 动态工具回调，经独立桌面适配器转发至同一原生页面；Core 不依赖 Electron，Main 不运行 Agent Loop。选择复用现有连接和单写历史，代价是 GUI 原生资源消失时 Browser 不能继续运行，尽管独立 Core 仍存活。
+Core 保留审批、工具结果和历史。默认桌面仍由 Electron Main 持有页面，Host 按原附件和专用 Core 连接转发。仅在隔离候选部署中，Host 的 BrowserService 独占指定项目的浏览器租约，管理页面、控制代次和命令回执。监督端负责独立 profile、页面操作和退出证明。执行器丢失时停止派发，禁止回落到 Main 或重放未知操作。
 
-## 考虑的方案
+## 取舍
 
-直接将浏览器放入 Runtime 会扩大 OS 执行协议与原生 UI 耦合；另起 agent-browser/ego-lite App 会分裂用户当前页面。两者保留为未来不同 Provider 的独立需求，不作为本次默认。
-
-## 后果
-
-执行结果必须标为 client 后端。适配器存活不证明 Main 页面可用。ToolHost 路由归属和普通观察订阅必须分开；关闭 GUI 不得关闭无关 Core 任务。
+这种划分让定时任务在没有桌面进程时也能验证交接。观察连接与工具租约独立。候选采用监督端契约夹具，真实 Chromium 的操作通道及桌面切换仍待验收。旧 Electron 共享 profile 和 cookie 不复制、不删除、不自动迁移。用户须在各工作区重新授权和登录。
 
 关联：[规格](../design/browser.md)、[契约](../api/browser.md)。

@@ -52,6 +52,14 @@ const METHODS: &[&str] = &[
     "artifact.read",
 ];
 // 桌面票据连接协商 gui-write-v1 后可用；沿用远程封装，由 Gateway 的本机主体执行。
+const BROWSER_WRITES: &[&str] = &[
+    "browser.session.open",
+    "browser.control.take",
+    "browser.control.release",
+    "browser.close",
+    "browser.capture",
+    "browser.select",
+];
 const WRITE_METHODS: &[&str] = &[
     "session.create",
     "session.send",
@@ -269,6 +277,8 @@ impl Loopback {
     }
     fn browser_method_permitted(&self, device_id: &str, method: &str) -> bool {
         let capability = match method {
+            "browser.session.subscribe" | "browser.check" => "observe",
+            method if method.starts_with("browser.") => "submit",
             "session.create" | "session.send" | "session.control" | "attachment.upload" => "submit",
             "turn.stop" => "interrupt",
             "interaction.respond" | "task.question.reply" => "answer",
@@ -616,6 +626,18 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         ),
     })
     .transpose()?;
+    let browser_enabled = negotiated
+        && host.browsers().enabled()
+        && hello.capabilities.iter().any(|v| v == "browserServiceV1");
+    let browser = browser_enabled.then(|| {
+        host.browsers().connect(
+            &connection_id,
+            hello.capabilities.iter().any(|v| v == "browserFramesV1"),
+        )
+    });
+    let mut streams = super::browser_service::Streams::default();
+    let mut stream_tick = tokio::time::interval(Duration::from_millis(50));
+    stream_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let result = protocol::LoopbackHelloResult {
         version: VERSION.into(),
         host_id: host.identity.host_id.clone(),
@@ -661,12 +683,26 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value6);
             }
+            if let Some(client) = &browser {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value7);
+                if client.frames {
+                    capabilities
+                        .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value8);
+                }
+            }
             capabilities
         }),
         write_methods: None,
         write_limits: None,
     };
     let mut result = serde_json::to_value(result)?;
+    if browser_enabled {
+        result["methods"]
+            .as_array_mut()
+            .unwrap()
+            .extend([json!("browser.session.subscribe"), json!("browser.check")]);
+    }
     if let Some(device) = &device_id {
         result["scopes"] = host.loopback.browser_scopes(device)?;
     }
@@ -674,6 +710,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         result["writeMethods"] = json!(
             WRITE_METHODS
                 .iter()
+                .chain(BROWSER_WRITES.iter().filter(|_| browser_enabled))
                 .filter(|method| device_id
                     .as_ref()
                     .is_none_or(|device| host.loopback.browser_method_permitted(device, method)))
@@ -791,7 +828,17 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                     Message::Text(bytes) => {
                         ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
                         let raw: Value = serde_json::from_str(&bytes)?;
-                        if let Some(method) = raw["method"].as_str().filter(|method| writable && WRITE_METHODS.contains(method)) {
+                        if matches!(raw["method"].as_str(),Some("browser.session.subscribe"|"browser.check")){
+                            let mut local=match &device_id{
+                                Some(device)=>super::gateway_owner::LocalSession::browser_with_key(host.clone(),connection_id.clone(),device.clone(),token_key)?,
+                                None=>super::gateway_owner::LocalSession::new_with_key(host.clone(),connection_id.clone(),token_key)?,
+                            };
+                            let reply=Box::pin(local_request(&host,&mut local,device_id.as_deref(),activation_errors,raw)).await;
+                            ensure!(host.loopback.current(device_id.as_deref()),"FORBIDDEN");
+                            send(&mut socket,&reply).await?;
+                            continue
+                        }
+                        if let Some(method) = raw["method"].as_str().filter(|method| writable && (WRITE_METHODS.contains(method) || BROWSER_WRITES.contains(method))) {
                             let id = raw["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 64).context("invalid request")?.to_owned();
                             let lane = request_lane(method, &raw["params"]).context("missing Host method lane")?;
                             let (full, reason) = match lane {
@@ -844,7 +891,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                             }
                             continue;
                         }
-                        if let (false, Some(id)) = (writable, raw["method"].as_str().filter(|method| WRITE_METHODS.contains(method)).and(raw["id"].as_str())) {
+                        if let (false, Some(id)) = (writable, raw["method"].as_str().filter(|method| WRITE_METHODS.contains(method) || BROWSER_WRITES.contains(method)).and(raw["id"].as_str())) {
                             send(&mut socket,&json!({"version":VERSION,"id":id,"error":read_error(&wire::error("methodNotFound","method is not available on this connection"))})).await?;
                             continue;
                         }
@@ -989,6 +1036,9 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                 "subscription.close" => {
                                     let context=input.context.context("INVALID_PARAMS")?;
                                     let params: protocol::ReadSubscriptionParams=serde_json::from_value(input.params)?;
+                                    if let Some(client)=&browser && client.subscriptions.borrow_mut().close(&context.project_id,&params.subscription_id)?{
+                                        return Ok(json!({"closed":true}));
+                                    }
                                     if let Some(index)=watched.iter().position(|value|value.subscription()==params.subscription_id) {
                                         ensure!(watched[index].project()==context.project_id, "FORBIDDEN");
                                         watched.remove(index);
@@ -1053,6 +1103,22 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                         event["error"]=read_error(&error);
                         shell=None;
                         notify(&mut socket,event).await?;
+                    }
+                }
+            }
+            _=stream_tick.tick(),if browser_enabled=>{
+                let client=browser.as_ref().unwrap();
+                ensure!(host.loopback.current(device_id.as_deref()),"FORBIDDEN");
+                let events=client.subscriptions.borrow_mut().poll(&host)?;
+                for event in events{notify(&mut socket,event).await?;}
+                streams.poll(&host,&client.subscriptions.borrow());
+            }
+            frame=streams.next(),if browser_enabled && command.is_none() && recovery.is_empty() && queries.is_empty() && commands.is_empty()=>{
+                if let Some(frame)=frame{
+                    let client=browser.as_ref().unwrap();
+                    ensure!(host.loopback.current(device_id.as_deref()),"FORBIDDEN");
+                    if frame.current(&host,&client.subscriptions.borrow())?{
+                        send_browser_frame(&mut socket,frame.bytes).await?;
                     }
                 }
             }
@@ -1277,7 +1343,10 @@ fn verified_loopback_project(host: &Host, supplied: &str) -> bool {
 }
 
 fn known_loopback_method(method: &str) -> bool {
-    METHODS.contains(&method) || WRITE_METHODS.contains(&method) || method == "read"
+    METHODS.contains(&method)
+        || WRITE_METHODS.contains(&method)
+        || BROWSER_WRITES.contains(&method)
+        || method == "read"
 }
 
 #[cfg(test)]
@@ -1499,6 +1568,28 @@ fn loopback_log_cause(
         return code.to_owned();
     }
     wire::sanitize_detail(message)
+}
+// 部分 WS 帧无法撤回，慢写超时必须丢弃整个连接，不能继续复用半帧。
+async fn send_browser_frame<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        socket.send(Message::Binary(bytes.into())),
+    )
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn browser_slow_consumer_stops_binary_write() {
+    let (send, _stalled) = tokio::io::duplex(1);
+    let mut socket = WebSocketStream::from_raw_socket(send, Role::Server, None).await;
+    let error = send_browser_frame(&mut socket, vec![0; 524288])
+        .await
+        .unwrap_err();
+    assert!(error.is::<tokio::time::error::Elapsed>());
 }
 async fn notify(socket: &mut Socket, event: Value) -> Result<()> {
     let method = event["event"].as_str().context("invalid event")?;

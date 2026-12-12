@@ -2,6 +2,8 @@
 
 # 架构与目录
 
+**隔离浏览器候选。** [ADR 0002](../adr/0002-shared-browser-ownership.md) 限定了下文 Main 所有权的例外。指定项目的 Host 以原 Core 连接承接 `browser_v1`，单独维护 provider 代次。其它动态工具、终端与默认桌面保持原路由。
+
 共享 Host 的[目标设计与阶段](../development/shared-host-spec.md)由 [ADR 0016](../adr/0016-shared-host.md)确定，契约见 [Host API](../api/host.md)。每用户 Rust Host 持有认证控制、项目监督、凭据、提交 journal、定时激活与执行准备，以及已实现的 Remote Gateway 和 provider subscription 传输；Core 保留执行和历史权威。GUI 默认连接 Rust Host。Main 提供嵌入式浏览器适配和系统通知。Main 持有桌面启动的 Host 生命周期管道。关闭窗口保留 Host、定时任务和远程接入。退出应用等待本代 Host 完成停止。空闲项目按十五分钟连续空闲窗口休眠，不改变用户调度意图。Host 按来源保存的休眠偏好保护真实运行中的工作。Host-owned 与 `legacyPending` 分别报告；旧后台仅经显式恢复路径检查和退役。Remote 方法按实际能力协商，不因入口可连接而推断所有客户端方法已受支持。
 
 AReaL-Harness 采用 **Clients → Core → Runtime** 分层。Core 是会话、Turn、模型循环与 Agent 状态的唯一所有者；Runtime 只处理执行权限、操作事实和资源生命周期。客户端不维护另一套权威历史。

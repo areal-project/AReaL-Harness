@@ -87,6 +87,20 @@ const model = createServer(async (request, response) => {
       assert.match(JSON.parse(readLinked.content).text, /Linked schedule instructions/);
       linkedSkillRead = true;
     }
+    if (
+      browserModel &&
+      !browserModel.sent &&
+      JSON.stringify(body.messages).includes("HOST_SCHEDULE_candidate")
+    ) {
+      assert(body.tools.some((tool) => tool.function?.name === "browser_v1"));
+      browserModel.ready = true;
+      const pageId = await until(() => browserModel.pageId, "open before scheduled click", 20000);
+      browserModel.sent = true;
+      skillTool = {
+        name: "browser_v1",
+        args: { operation: "act", parameters: { pageId, action: "click" } },
+      };
+    }
     const tool =
       skillTool ??
       (goal?.goal?.limitsPending
@@ -304,8 +318,359 @@ async function seed(id, at, paused = false, managed = false) {
   await core.close();
   return { registration, launchInputs, task, service: ensured.service };
 }
+let browserModel;
+async function browserCandidate() {
+  const { createServer: listen } = await import("node:net");
+  const { once } = await import("node:events");
+  const { rename } = await import("node:fs/promises");
+  const WS = createRequire(new URL("../clients/gui/app/package.json", import.meta.url))("ws");
+  const dir = join(home, "host");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const generation = randomUUID();
+  const projectId = "candidate";
+  const principal = "local-desktop";
+  const rect = { x: 0, y: 0, width: 1, height: 1 };
+  const calls = [];
+  let releaseClick, releaseOpen;
+  const provider = listen((socket) => {
+    let bytes = "";
+    socket.on("error", () => {});
+    socket.on("data", (chunk) => {
+      bytes += chunk;
+      if (!bytes.endsWith("\n")) return;
+      const { id, fence, method, params, generation: received } = JSON.parse(bytes);
+      assert.equal(received, generation);
+      calls.push(method);
+      const reply = (result) =>
+        socket.end(JSON.stringify({ id, fence, generation, result }) + "\n");
+      if (method === "browser.session.open" && calls.filter((m) => m === method).length === 1) {
+        releaseOpen = () => reply({ confirmed: true });
+        return;
+      }
+      if (method === "areal/browser/prepare") {
+        return reply({
+          preparedActionId: randomUUID(),
+          pageId: fence.page.pageId,
+          operation: "act",
+          origin: "https://example.org",
+          fingerprint: "fixture",
+        });
+      }
+      if (method === "item/tool/call") {
+        assert.equal(params.arguments.parameters.action, "click");
+        releaseClick = () =>
+          reply({ success: true, contentItems: [{ type: "inputText", text: "clicked" }] });
+        return;
+      }
+      if (method === "frame")
+        return reply({
+          width: 1,
+          height: 1,
+          bytes:
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z",
+        });
+      if (method === "browser.capture")
+        return reply({
+          confirmed: true,
+          captureId: randomUUID(),
+          bytes:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        });
+      if (method === "browser.select")
+        return reply({ confirmed: true, selectionId: randomUUID(), rect });
+      if (method === "browser.check") return reply({ rect });
+      reply({ confirmed: true, drained: true, cleanupConfirmed: method === "browser.close" });
+    });
+  });
+  provider.listen(join(dir, "browser-provider.sock"));
+  await once(provider, "listening");
+  let ws;
+  try {
+    await writeFile(
+      join(dir, "browser-candidate.json"),
+      JSON.stringify({ generation, projectId, principal }),
+      { mode: 0o600 },
+    );
+    const identity = await startHost();
+    const ticket = await host.request("web.ticket", {
+      origin: "areal-ui://app",
+      expectedGeneration: host.generation,
+    });
+    ws = new WS(ticket.websocketUrl, { origin: ticket.origin, followRedirects: false });
+    await once(ws, "open");
+    const replies = new Map(),
+      events = [];
+    let frame;
+    ws.on("message", (data, binary) => {
+      if (binary) {
+        frame = data;
+        return;
+      }
+      const value = JSON.parse(data);
+      if (value.id) replies.set(value.id, value);
+      else events.push(value);
+    });
+    async function request(method, params, context, commandId) {
+      const id = randomUUID();
+      ws.send(JSON.stringify({ version: 1, id, method, params, context, commandId }));
+      return until(() => replies.get(id), method, 15000);
+    }
+    const capabilities = ["gui-read-v1", "gui-write-v1", "browserServiceV1", "browserFramesV1"];
+    const hello = await request("hello", {
+      protocolVersions: [1],
+      capabilities,
+      ticket: ticket.ticket,
+      expectedGeneration: host.generation,
+    });
+    assert(hello.result.negotiatedCapabilities.includes("browserFramesV1"));
+    browserModel = {};
+    const project = await seed(projectId, Math.floor(Date.now() / 1000) + 5);
+    await until(() => browserModel.ready, "scheduled browser model");
+    const { threadId } = await until(
+      async () => (await readTask(project)).runs[0],
+      "scheduled browser thread",
+    );
+    const target = { projectId, serviceGeneration: project.service.generation, threadId };
+    const context = {
+      projectId,
+      serviceGeneration: target.serviceGeneration,
+      gatewayGeneration: host.generation,
+      grantRevision: 0,
+    };
+    async function grant(intent, capture = true) {
+      const path = join(dir, "browser-grant.json");
+      await writeFile(
+        path + ".next",
+        JSON.stringify({
+          principal,
+          target,
+          providerGeneration: generation,
+          hostGeneration: host.generation,
+          view: true,
+          browse: true,
+          capture,
+          intent,
+        }),
+        { mode: 0o600 },
+      );
+      await rename(path + ".next", path);
+    }
+    async function write(method, params, commandId = randomUUID()) {
+      await grant({ method, params, commandId });
+      const response = await request(method, params, context, commandId);
+      assert(!response.error, method + " " + JSON.stringify(response.error));
+      return response.result;
+    }
+    const open = { target, viewport: { width: 800, height: 600, scale: 1 } };
+    const commandId = randomUUID();
+    // 在监督端确认之前断开原 Unix 客户端，改从已认证的回环连接核对原回执。
+    const { connect: connectLocal } = await import("node:net");
+    const { createInterface } = await import("node:readline");
+    async function withLocal(operation) {
+      const local = connectLocal(identity.socketPath);
+      const lines = createInterface({ input: local })[Symbol.asyncIterator]();
+      const sendLocal = (method, params) =>
+        local.write(JSON.stringify({ version: 1, id: randomUUID(), method, params }) + "\n");
+      try {
+        sendLocal("hello", {
+          protocolVersions: [1],
+          capabilities: ["browserServiceV1"],
+          authToken: JSON.parse(await readFile(identity.authFile, "utf8")),
+        });
+        const greeting = JSON.parse((await lines.next()).value);
+        assert(greeting.result.capabilities.includes("browserServiceV1"));
+        await operation(sendLocal, async () => JSON.parse((await lines.next()).value));
+      } finally {
+        local.destroy();
+      }
+    }
+    await withLocal(async (sendLocal) => {
+      await grant({ method: "browser.session.open", params: open, commandId });
+      sendLocal("browser.session.open", { ...open, context, commandId });
+      await until(() => releaseOpen, "admitted open before lost reply", 5000);
+    });
+    releaseOpen();
+    const opened = await until(
+      async () => {
+        const receipt = (await request("command.read", { commandId }, context)).result;
+        return receipt?.browserResult;
+      },
+      "recover lost open response",
+      5000,
+    );
+    assert.equal(opened.admissionState, "accepted");
+    assert.deepEqual(await write("browser.session.open", open, commandId), opened);
+    assert.equal(calls.filter((m) => m === "browser.session.open").length, 1);
+    assert.equal(
+      (
+        await request(
+          "browser.session.open",
+          { ...open, initialUrl: "about:blank" },
+          context,
+          commandId,
+        )
+      ).error.code,
+      "ID_CONFLICT",
+    );
+    const fence = opened.state.fence;
+    const sub = { page: fence.page, frames: true };
+    await grant(null, false);
+    assert.equal(
+      (await request("browser.session.subscribe", sub, context)).error.code,
+      "FORBIDDEN",
+    );
+    await grant(null);
+    assert.equal(
+      (
+        await request("browser.session.subscribe", sub, {
+          ...context,
+          gatewayGeneration: randomUUID(),
+        })
+      ).error.code,
+      "STALE_GENERATION",
+    );
+    assert.equal(
+      (
+        await request(
+          "browser.session.subscribe",
+          { ...sub, page: { ...fence.page, providerGeneration: randomUUID() } },
+          context,
+        )
+      ).error.code,
+      "STALE_GENERATION",
+    );
+    assert.equal(
+      (await request("browser.control.take", { fence, userIntent: true }, context, randomUUID()))
+        .error.code,
+      "FORBIDDEN",
+    );
+    const subscribed = await request("browser.session.subscribe", sub, context);
+    await until(() => frame, "binary frame", 5000);
+    const size = frame.readUInt32BE();
+    const header = JSON.parse(frame.subarray(4, size + 4));
+    assert.equal(frame.length, 4 + size + header.payloadBytes);
+    assert.equal(header.streamId, subscribed.result.stream.streamId);
+    assert.deepEqual(header.fence, fence);
+    const observer = await connect(project.service.endpoint, project.service.authFile);
+    coreClients.push(observer);
+    browserModel.pageId = fence.page.pageId;
+    let responded = false;
+    await until(
+      async () => {
+        if (releaseClick) return true;
+        const { data } = await observer.call("areal/interaction/list", { threadId });
+        const approval = data.find((v) => v.kind === "approval" && v.status === "pending");
+        if (approval && !responded) {
+          responded = true;
+          await observer.call("areal/interaction/respond", {
+            threadId,
+            turnId: approval.turnId,
+            requestId: approval.requestId,
+            decision: "allowOnce",
+            argumentsDigest: approval.argumentsDigest,
+          });
+        }
+        return false;
+      },
+      "provider received approved click",
+      12000,
+    );
+    const take = randomUUID();
+    assert.equal(
+      (await write("browser.control.take", { fence, userIntent: true }, take)).admissionState,
+      "pending",
+    );
+    assert(!calls.includes("browser.control.take"));
+    releaseClick();
+    const human = await until(
+      async () => {
+        const receipt = (await request("command.read", { commandId: take }, context)).result;
+        return receipt.admissionState === "accepted" && receipt.browserResult.state;
+      },
+      "drained takeover",
+      5000,
+    );
+    assert.equal(human.owner, "human");
+    assert.equal(
+      (await request("browser.capture", { fence, mode: "viewport" }, context, randomUUID())).error
+        .code,
+      "STALE_EPOCH",
+    );
+    const capture = await write("browser.capture", { fence: human.fence, mode: "viewport" });
+    assert.match(capture.mediaRef, /^areal:\/\/blob\/[a-f0-9]{64}$/);
+    const pick = await write("browser.select", {
+      fence: human.fence,
+      op: "pick",
+      captureId: capture.captureId,
+      point: { x: 0, y: 0 },
+    });
+    const check = await request(
+      "browser.check",
+      { fence: human.fence, selectionId: pick.selectionId },
+      context,
+    );
+    assert.deepEqual(check.result.rect, rect);
+    const release = await write("browser.control.release", {
+      fence: human.fence,
+      userIntent: true,
+    });
+    const closed = await write("browser.close", {
+      fence: release.state.fence,
+      userIntent: true,
+      scope: "session",
+    });
+    assert.equal(closed.state.cleanupConfirmed, true);
+    await until(
+      () => events.some((event) => event.params.state?.cleanupConfirmed),
+      "confirmed close notification",
+    );
+    assert.equal(calls.filter((m) => m === "item/tool/call").length, 1);
+    await observer.close();
+    const reopened = await write("browser.session.open", open);
+    const next = await request(
+      "browser.session.subscribe",
+      { page: reopened.state.fence.page, frames: true },
+      context,
+    );
+    assert(next.result.stream);
+    const revoked = once(ws, "close", { signal: AbortSignal.timeout(5000) });
+    await grant(null, false);
+    await revoked;
+    assert.equal(ws.readyState, WS.CLOSED);
+    await withLocal(async (sendLocal, receive) => {
+      const params = { fence: reopened.state.fence, userIntent: true, scope: "page" };
+      const commandId = randomUUID();
+      await grant({ method: "browser.close", params, commandId });
+      sendLocal("browser.session.subscribe", { page: params.fence.page, frames: true, context });
+      assert.equal((await receive()).error.code, "FORBIDDEN");
+      sendLocal("browser.close", { ...params, commandId, context });
+      assert.equal((await receive()).result.state.cleanupConfirmed, true);
+    });
+    evidence.checks.push(
+      "Lost Unix response recovered on loopback, forged intent and stale generations rejected, pixel revocation disconnected the stream",
+    );
+    await until(
+      async () => (await readTask(project)).runs[0].status === "completed",
+      "candidate run settles",
+    );
+    await stopHost();
+    evidence.checks.push(
+      "Host provider runs one approved click, drains takeover, streams JPEG, stores ThreadBlob, verifies selection and cleanup without Main",
+    );
+  } finally {
+    releaseClick?.();
+    ws?.terminate();
+    const { rm } = await import("node:fs/promises");
+    await rm(join(dir, "browser-candidate.json"), { force: true });
+    await rm(join(dir, "browser-grant.json"), { force: true });
+    provider.close();
+  }
+}
 let failure;
 try {
+  await browserCandidate();
+  browserModel = undefined;
+
   const firstHost = await startHost();
   const due = Math.floor(Date.now() / 1000) + 60;
   const missedAt = due - 12;
@@ -331,7 +696,7 @@ try {
   assert(Date.now() < missedAt * 1000, "Host exited before offline occurrence");
   await until(() => Date.now() >= (missedAt + 1) * 1000, "offline window elapsed");
   const restarted = await startHost();
-  assert.notEqual(restarted.generation, evidence.hosts[0].generation);
+  assert.notEqual(restarted.generation, firstHost.generation);
   assert.equal(restarted.hostId, evidence.hosts[0].hostId);
   await until(
     async () => (await status("scheduled"))?.state === "ready",

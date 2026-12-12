@@ -1,0 +1,171 @@
+//! Host 本代唯一的页面与控制权所有者。连接只持有订阅，不持有页面。
+mod capture;
+mod control;
+mod provider;
+mod session;
+
+use super::Host;
+use anyhow::{Context, Result, ensure};
+pub(super) use capture::Streams;
+pub(super) use provider::Deployment;
+use serde_json::{Value, json};
+pub(super) use session::Subscriptions;
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    time::Duration,
+};
+use uuid::Uuid;
+
+type ClientEntry = (bool, Rc<RefCell<Subscriptions>>);
+#[derive(Default)]
+pub(super) struct BrowserService {
+    clients: RefCell<BTreeMap<String, ClientEntry>>,
+    deployment: OnceCell<Deployment>,
+    pages: RefCell<BTreeMap<String, Rc<Page>>>,
+    pub leases: RefCell<BTreeMap<String, String>>,
+    pub attach: tokio::sync::Mutex<()>,
+}
+
+pub(super) struct Authority {
+    pub device: Option<String>,
+    pub remote: Option<(String, Value, gateway_owner::TransportKind, String)>,
+}
+use super::gateway_owner;
+pub(super) struct Page {
+    authority: Authority,
+    principal: String,
+    project: String,
+    lease: String,
+    viewport: Value,
+    state: RefCell<Value>,
+    selection: RefCell<Option<Value>>,
+    capture: RefCell<Option<Value>>,
+    plan: RefCell<Option<String>>,
+    executing: std::cell::Cell<bool>,
+    drained: tokio::sync::Notify,
+    updates: tokio::sync::broadcast::Sender<Value>,
+}
+impl Host {
+    pub(super) fn browsers(&self) -> &BrowserService {
+        &self.schedules.connections.browsers
+    }
+}
+pub(super) fn uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+pub(super) fn id(s: &Value) -> Result<&str> {
+    s.as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .context("INVALID_PARAMS")
+}
+pub(super) fn validate_uuid(s: &Value) -> Result<&str> {
+    let s = id(s)?;
+    ensure!(
+        Uuid::parse_str(s).is_ok_and(|u| u.to_string() == s),
+        "INVALID_PARAMS"
+    );
+    Ok(s)
+}
+impl BrowserService {
+    pub fn init(&self, host: &Host) {
+        if let Ok(deployment) = Deployment::load(host) {
+            let _ = self.deployment.set(deployment);
+        }
+    }
+    pub fn enabled(&self) -> bool {
+        self.deployment.get().is_some()
+    }
+    pub fn owns(&self, project: &str) -> bool {
+        self.deployment
+            .get()
+            .is_some_and(|d| d.project_id == project)
+    }
+    pub fn deployment(&self) -> Result<&Deployment> {
+        self.deployment.get().context("FORBIDDEN")
+    }
+    pub fn lookup(&self, page: &Value, principal: &str, project: &str) -> Result<Rc<Page>> {
+        let pages = self.pages.borrow();
+        let current = pages
+            .get(validate_uuid(&page["pageId"])?)
+            .filter(|p| p.principal == principal && p.project == project)
+            .context("FORBIDDEN")?;
+        ensure!(
+            current.state.borrow()["fence"]["page"] == *page,
+            "STALE_GENERATION"
+        );
+        Ok(current.clone())
+    }
+    pub fn reserve(
+        &self,
+        principal: &str,
+        project: &str,
+        lease: String,
+        authority: Authority,
+        params: &Value,
+    ) -> Result<Rc<Page>> {
+        let deployment = self.deployment()?;
+        let page_id = uuid();
+        let page = json!({"target":params["target"],"sessionId":uuid(),"pageId":page_id,"providerGeneration":deployment.generation});
+        let fence = json!({"page":page,"pageGeneration":1,"documentGeneration":1,"controlEpoch":1});
+        let mut pages = self.pages.borrow_mut();
+        pages.retain(|_, p| p.state.borrow()["cleanupConfirmed"] != true);
+        ensure!(pages.len() < 32, "LIMIT_EXCEEDED");
+        ensure!(
+            !pages.values().any(|p| p.project == project
+                && p.state.borrow()["fence"]["page"]["target"]["threadId"]
+                    == params["target"]["threadId"]),
+            "CONTROL_BUSY"
+        );
+        let page = Rc::new(Page {
+            authority,
+            principal: principal.into(),
+            project: project.into(),
+            lease,
+            viewport: params["viewport"].clone(),
+            state: RefCell::new(
+                json!({"fence":fence,"revision":0,"owner":"transferring","phase":"draining","cleanupConfirmed":false}),
+            ),
+            capture: Default::default(),
+            selection: Default::default(),
+            plan: Default::default(),
+            executing: Default::default(),
+            drained: Default::default(),
+            updates: tokio::sync::broadcast::channel(32).0,
+        });
+        pages.insert(page_id, page.clone());
+        Ok(page)
+    }
+}
+pub(super) struct Client<'a> {
+    service: &'a BrowserService,
+    connection: String,
+    pub frames: bool,
+    pub subscriptions: Rc<RefCell<Subscriptions>>,
+}
+impl Drop for Client<'_> {
+    fn drop(&mut self) {
+        self.service.clients.borrow_mut().remove(&self.connection);
+    }
+}
+impl BrowserService {
+    pub fn connect(&self, connection: &str, frames: bool) -> Client<'_> {
+        let subscriptions = Rc::new(RefCell::new(Subscriptions::default()));
+        self.clients
+            .borrow_mut()
+            .insert(connection.into(), (frames, subscriptions.clone()));
+        Client {
+            service: self,
+            connection: connection.into(),
+            frames,
+            subscriptions,
+        }
+    }
+    pub fn client(&self, connection: &str) -> Option<ClientEntry> {
+        self.clients.borrow().get(connection).cloned()
+    }
+    pub fn remove(&self, page: &Rc<Page>) {
+        self.pages.borrow_mut().retain(|_, v| !Rc::ptr_eq(v, page));
+    }
+}

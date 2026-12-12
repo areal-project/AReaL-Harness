@@ -2,6 +2,10 @@
 
 # Shared Host protocol
 
+**BrowserService candidate.** Writes in the [browser contract](browser.en.md) require submit, live project authorization and complete generation context. Host journals admission before dispatch and deduplicates by principal, Host, project and commandId. Identical requests return their receipt. Digest conflicts return ID_CONFLICT. Recover browserResult with `command.read` after a lost reply. Observation grants no pixels, manage grants no submit authority, and userIntent alone grants nothing.
+
+Frames require capture permission and negotiation of `gui-read-v1`, `browserServiceV1` and `browserFramesV1` on the same authenticated `/host/socket`. Writes also require `gui-write-v1`. After the subscription response, each Binary message carries a four-byte big-endian header length, up to 2048 bytes of UTF-8 BrowserFrameHeader and up to 524288 JPEG bytes. Clients check total length, streamId, subscription, fence, sequence and decoded dimensions. Limits are 1920×1080, 5 fps by default, 10 fps maximum and two streams per connection. Pull-based backpressure allows drops. Command replies take priority and stalled writes disconnect after two seconds.
+
 Local WebSocket responses are limited to 1 MiB. An oversized response returns `LIMIT_EXCEEDED` with `reason:responseTooLarge` for that request while keeping the connection open. This does not prove that a write was rejected; an existing commandId must still be reconciled through its original receipt. Background workspace change summaries use `workspace.review` with `summaryOnly:true` to omit the diff and line hunks while retaining file change counts. Full reviews use the ordinary request.
 
 Prediction requests and cancellation through `desktop.command` use bounded read-query admission rather than the ordinary command queue. During project connection recovery, ordinary workspace and conversation commands that depend on Core return `RECONNECTING`; explicit connection, reconciliation, and interruption entry points remain available. Recovery does not replay unresolved writes.

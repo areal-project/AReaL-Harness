@@ -26,6 +26,25 @@ impl Connections {
         source: &str,
         project: &str,
     ) -> Result<Option<String>> {
+        if self.browsers.owns(project) {
+            let _gate = self.browsers.attach.lock().await;
+            self.browsers.deployment()?.current()?;
+            if let Some(lease) = self.browsers.leases.borrow().get(project)
+                && self.workbench_identity(host, project, lease).is_ok()
+            {
+                return Ok(Some(lease.clone()));
+            }
+            let attached = self.workbench_desktop_attach(host, project).await?;
+            let lease = attached["lease"]
+                .as_str()
+                .context("INVALID_RESPONSE")?
+                .to_string();
+            self.browsers
+                .leases
+                .borrow_mut()
+                .insert(project.into(), lease.clone());
+            return Ok(Some(lease));
+        }
         let owner = {
             let mut frontends = self.frontends.borrow_mut();
             frontends
@@ -82,6 +101,18 @@ impl Connections {
 
     // 共享连接就绪和Main重连都发布同一专用租约，不能让两次异步attach抢占工具宿主。
     pub(crate) fn frontend_project_ready(&self, host: &Rc<Host>, project: &str) {
+        if self.browsers.owns(project) {
+            let host = host.clone();
+            let project = project.to_owned();
+            tokio::task::spawn_local(async move {
+                let _ = host
+                    .schedules
+                    .connections
+                    .frontend_publish_browser(&host, "", &project)
+                    .await;
+            });
+            return;
+        }
         let Some(source) = host.gateway.workbench.active_source() else {
             return;
         };
@@ -323,10 +354,16 @@ impl Connections {
     }
 
     pub(crate) fn frontend_owns(&self, lease: &str) -> bool {
-        self.frontends
+        self.browsers
+            .leases
             .borrow()
             .values()
-            .any(|frontend| frontend.leases.contains_key(lease))
+            .any(|value| value == lease)
+            || self
+                .frontends
+                .borrow()
+                .values()
+                .any(|frontend| frontend.leases.contains_key(lease))
     }
     pub(crate) fn frontend_subscribe(
         &self,
@@ -729,6 +766,10 @@ impl Connections {
                 host, &source, input, false, true,
             )
             .await?;
+            ensure!(
+                !self.browsers.owns(&target.canonical_id),
+                "CAPABILITY_UNAVAILABLE"
+            );
             let lease = self
                 .frontend_browser_lease(host, &source, &target.canonical_id)
                 .await?
@@ -825,7 +866,9 @@ impl Connections {
             super::super::workbench_route::backend_project_alias(host, &source, project)?;
         }
         if call == "core.attach" {
-            let value = if input["scope"].is_null() {
+            let value = if input["scope"].is_null() && self.browsers.owns(project) {
+                self.workbench_attach(host, project, None).await?
+            } else if input["scope"].is_null() {
                 let lease = self
                     .frontend_browser_lease(host, &source, project)
                     .await?

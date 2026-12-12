@@ -2,6 +2,10 @@
 
 # 共享 Host 协议
 
+**BrowserService 候选。** [浏览器契约](browser.md) 的写操作要求 submit、实时项目授权和完整代次上下文。Host 先持久准入，按原主体、Host、项目和 commandId 去重。相同请求取原回执，摘要冲突返回 ID_CONFLICT。丢响应后以 `command.read` 查询 browserResult。observe 不授予像素，manage 不授予 submit，userIntent 不能替代授权。
+
+只有同一已认证的 `/host/socket` 协商 `gui-read-v1`、`browserServiceV1`、`browserFramesV1` 并获得 capture 权限后才能订阅帧，写入另需 `gui-write-v1`。订阅响应后发送 Binary，依次为四字节大端头长、最多 2048 字节的 UTF-8 BrowserFrameHeader、最多 524288 字节的 JPEG。客户端核对总长、streamId、订阅、fence、序号和解码尺寸。上限 1920×1080，每秒默认 5 帧、最多 10 帧，每连接两路。拉取背压允许丢帧，命令回执优先，慢写两秒断开。
+
 本机 WebSocket 的单个响应受 1 MiB 上限约束。响应超限时，仅原请求返回 `LIMIT_EXCEEDED` 与 `reason:responseTooLarge`，连接继续可用；这不证明写入未受理，已有 commandId 仍须查询原回执。后台工作区改动摘要使用 `workspace.review` 的 `summaryOnly:true`，省略 diff 与行级 hunks，保留文件增删统计；完整审查仍按普通请求读取。
 
 `desktop.command` 的预测建议请求与取消按只读查询准入，使用有界查询队列，不占普通命令队列。项目连接正在恢复时，依赖 Core 的普通工作区与会话命令返回 `RECONNECTING`；明确连接、核对与中断入口保留。恢复不会重放未决写入。

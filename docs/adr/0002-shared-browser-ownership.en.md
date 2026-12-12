@@ -1,17 +1,13 @@
 [中文](0002-shared-browser-ownership.md) | **English**
 
-# Provide the Shared Browser through the existing desktop ToolHost
+# Shared browser execution ownership
 
-**Status: proposed; not implemented**
+**Status — The desktop path remains the default. The Host candidate is limited to isolated verification.**
 
-Core already owns history while Main owns native pages. Route Core dynamic-tool callbacks through the independent desktop adapter to the existing live page. Core does not depend on Electron and Main runs no agent loop. This preserves one history writer and existing transport, at the cost of Browser availability when GUI resources disappear even though Core survives.
+Core owns approvals, tool results and history. Electron Main still owns desktop pages by default. Host forwards calls through the original attachment and dedicated Core connection. In an isolated candidate deployment, Host BrowserService exclusively holds the selected project's browser lease and manages pages, control epochs and command receipts. The supervisor owns the private profile, page operations and exit evidence. Provider loss stops dispatch. Never fall back to Main or replay an uncertain action.
 
-## Considered options
+## Trade-offs
 
-Moving the browser into Runtime couples its OS execution protocol to native UI. A separate agent-browser or Ego Lite application splits the current user page. Either can become a separate provider only for a later explicit requirement.
-
-## Consequences
-
-Record execution as client-backed. Adapter liveness does not prove Main/page availability. Separate tool-host ownership from observation subscriptions. GUI exit must preserve unrelated Core work.
+Scheduled runs can exercise handover without a desktop process. Observation connections remain independent of the tool lease. The candidate uses a supervised provider contract fixture. Real Chromium command transport and desktop cutover still need acceptance. The old shared Electron profile and cookies are never copied, deleted or automatically migrated. Each workspace requires fresh authorization and sign-in.
 
 Related: [spec](../design/browser.en.md), [contract](../api/browser.en.md).
