@@ -1164,5 +1164,324 @@
       "clear": false,
       "desktopSettlement": "unconfirmed"
     }
+  ],
+  "commandDecision": [
+    {
+      "name": "settle accepted",
+      "input": {"op": "settle", "result": {"commandId": "r", "admissionState": "accepted"}},
+      "expected": {"kind": "continue"}
+    },
+    {
+      "name": "admit accepted",
+      "input": {"op": "admit", "result": {"commandId": "r", "admissionState": "accepted"}},
+      "expected": {"kind": "continue"}
+    },
+    {
+      "name": "outcome accepted",
+      "input": {"op": "outcome", "result": {"commandId": "r", "admissionState": "accepted"}, "requestId": "r"},
+      "expected": {"outcome": {"admissionState": "accepted", "accepted": true, "status": "completed"}}
+    },
+    {
+      "name": "settle pending",
+      "input": {"op": "settle", "result": {"commandId": "r", "admissionState": "pending"}},
+      "expected": {"kind": "continue"}
+    },
+    {
+      "name": "admit pending",
+      "input": {"op": "admit", "result": {"commandId": "r", "admissionState": "pending"}},
+      "expected": {"kind": "unconfirmed", "requestId": "r", "submissionUnknown": true}
+    },
+    {
+      "name": "outcome pending",
+      "input": {"op": "outcome", "result": {"commandId": "r", "admissionState": "pending"}, "requestId": "r"},
+      "expected": {"outcome": {"admissionState": "pending"}}
+    },
+    {
+      "name": "settle unknown",
+      "input": {"op": "settle", "result": {"commandId": "r", "admissionState": "unknown"}},
+      "expected": {"kind": "unconfirmed", "requestId": "r", "submissionUnknown": true}
+    },
+    {
+      "name": "admit unknown",
+      "input": {"op": "admit", "result": {"commandId": "r", "admissionState": "unknown"}},
+      "expected": {"kind": "unconfirmed", "requestId": "r", "submissionUnknown": true}
+    },
+    {
+      "name": "outcome unknown",
+      "input": {"op": "outcome", "result": {"commandId": "r", "admissionState": "unknown"}, "requestId": "r"},
+      "expected": {"outcome": {"admissionState": "unknown"}}
+    },
+    {
+      "name": "settle notFound",
+      "input": {"op": "settle", "result": {"commandId": "r", "admissionState": "notFound"}},
+      "expected": {"kind": "unconfirmed", "requestId": "r", "submissionUnknown": true}
+    },
+    {
+      "name": "admit notFound",
+      "input": {"op": "admit", "result": {"commandId": "r", "admissionState": "notFound"}},
+      "expected": {"kind": "unconfirmed", "requestId": "r", "submissionUnknown": true}
+    },
+    {
+      "name": "outcome notFound",
+      "input": {"op": "outcome", "result": {"commandId": "r", "admissionState": "notFound"}, "requestId": "r"},
+      "expected": {"outcome": {"admissionState": "notFound"}}
+    },
+    {
+      "name": "settle rejected",
+      "input": {"op": "settle", "result": {"commandId": "r", "admissionState": "rejected", "error": {"message": "Denied", "code": "FORBIDDEN", "reason": "grant"}}},
+      "expected": {"kind": "rejected", "requestId": "r", "submissionUnknown": false, "message": "Denied", "code": "FORBIDDEN", "reason": "grant"}
+    },
+    {
+      "name": "admit rejected",
+      "input": {"op": "admit", "result": {"commandId": "r", "admissionState": "rejected", "error": {"message": "Denied", "code": "FORBIDDEN", "reason": "grant"}}},
+      "expected": {"kind": "rejected", "requestId": "r", "submissionUnknown": false, "message": "Denied", "code": "FORBIDDEN", "reason": "grant"}
+    },
+    {
+      "name": "outcome rejected",
+      "input": {"op": "outcome", "result": {"commandId": "r", "admissionState": "rejected", "error": {"message": "Denied", "code": "FORBIDDEN", "reason": "grant"}}, "requestId": "r"},
+      "expected": {"outcome": {"admissionState": "rejected", "accepted": false, "status": "failed", "message": "Denied"}}
+    },
+    {
+      "name": "invalidResult",
+      "input": {"op": "outcome", "result": null, "requestId": "r"},
+      "expected": {"errorCode": "invalidResult"}
+    },
+    {
+      "name": "identityChanged",
+      "input": {"op": "outcome", "result": {"commandId": "old"}, "requestId": "r"},
+      "expected": {"errorCode": "identityChanged"}
+    },
+    {
+      "name": "invalidState",
+      "input": {"op": "outcome", "result": {"commandId": "r", "admissionState": "done"}, "requestId": "r"},
+      "expected": {"errorCode": "invalidState"}
+    },
+    {
+      "name": "session.send",
+      "input": {"op": "outcome", "result": {"commandId": "r", "method": "session.send", "admissionState": "accepted", "target": {"threadId": "t", "operation": "steer"}, "turnId": "v", "threadId": "top"}, "requestId": "r"},
+      "expected": {"outcome": {"admissionState": "accepted", "accepted": true, "status": "completed", "threadId": "top", "turnId": "v", "operation": {"method": "turn/start", "requestId": "r", "target": {"kind": "thread", "threadId": "top"}}}}
+    },
+    {
+      "name": "session.control",
+      "input": {"op": "outcome", "result": {"commandId": "r", "method": "session.control", "admissionState": "accepted", "target": {"threadId": "t", "operation": "steer"}, "turnId": "v"}, "requestId": "r"},
+      "expected": {"outcome": {"admissionState": "accepted", "accepted": true, "status": "completed", "threadId": "t", "turnId": "v", "operation": {"method": "turn/steer", "requestId": "r", "target": {"kind": "thread", "threadId": "t"}}}}
+    },
+    {
+      "name": "zone UTC",
+      "input": {"op": "zone", "configuration": {"options": {"appendInstructions": "AREAL_TASK_DRAFT_V1\nTime zone: UTC\nrest"}}},
+      "expected": "UTC"
+    },
+    {
+      "name": "zone ",
+      "input": {"op": "zone", "configuration": {"options": {"appendInstructions": "AREAL_TASK_DRAFT_V1\nTime zone: "}}},
+      "expected": ""
+    },
+    {
+      "name": "zone None",
+      "input": {"op": "zone", "configuration": {"options": {"appendInstructions": "other\nTime zone: UTC"}}},
+      "expected": null
+    },
+    {
+      "name": "closed side",
+      "input": {"op": "close", "threadId": "t"},
+      "expected": {"method": "areal/side/close", "threadId": "t", "accepted": true, "cleanupConfirmed": true}
+    }
+  ],
+  "receiptSelection": [
+    {
+      "name": "draft before native",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": true, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "draft"}
+    },
+    {
+      "name": "original project wins",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": true, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}, "gatewayOwner": "other"},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "other", "source": "draft"}
+    },
+    {
+      "name": "owner blocks native",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": false, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}, "gatewayOwner": "other"},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "other", "source": "none"}
+    },
+    {
+      "name": "missing receipt",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": true, "desktop": true, "draft": {}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "native"}
+    },
+    {
+      "name": "wrong thread",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["other"], "tasks": true, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "native"}
+    },
+    {
+      "name": "no drafts",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": [], "tasks": true, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "native"}
+    },
+    {
+      "name": "no permission",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": false, "desktop": false, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "none"}
+    },
+    {
+      "name": "wrong request",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": true, "desktop": false, "draft": {"requestId": "old", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "none"}
+    },
+    {
+      "name": "unconfirmed draft",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": true, "desktop": false, "draft": {"requestId": "r", "submissionUnknown": true, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "none"}
+    },
+    {
+      "name": "missing turn",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": true, "desktop": false, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "none"}
+    },
+    {
+      "name": "forged native",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": false, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "old"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "none"}
+    },
+    {
+      "name": "pending stays pending",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "pending", "threads": ["t"], "tasks": true, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "none"}
+    },
+    {
+      "name": "no fallback on unknown",
+      "input": {"hostId": "new", "requestId": "r", "fallbackOwner": "p", "state": "unknown", "threads": ["t"], "tasks": true, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"new\",\"r\"]", "owner": "p", "source": "none"}
+    },
+    {
+      "name": "no fallback on rejection",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "rejected", "threads": ["t"], "tasks": true, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "none"}
+    },
+    {
+      "name": "native only",
+      "input": {"hostId": "h", "requestId": "r", "fallbackOwner": "p", "state": "notFound", "threads": ["t"], "tasks": false, "desktop": true, "draft": {"requestId": "r", "submissionUnknown": false, "receipt": {"threadId": "t", "turnId": "v"}}, "native": {"outcomes": {"r": {"operation": {"requestId": "r"}}}}},
+      "expected": {"key": "[\"h\",\"r\"]", "owner": "p", "source": "native"}
+    }
+  ],
+  "sidebarPage": [
+    {
+      "name": "limit None",
+      "input": {"rows": [{"owner": {"id": "p"}, "summary": {"id": "A"}}, {"owner": {"id": "p"}, "summary": {"id": "B"}}, {"owner": {"id": "p"}, "summary": {"id": "C"}, "failed": true}, {"owner": {"id": "p"}, "summary": {"id": "D"}, "attention": true}, {"owner": {"id": "p"}, "summary": {"id": "E"}, "running": true}]},
+      "expected": {"indices": [0, 1, 2, 3, 4], "hiddenCount": 0}
+    },
+    {
+      "name": "limit 0",
+      "input": {"rows": [{"owner": {"id": "p"}, "summary": {"id": "A"}}, {"owner": {"id": "p"}, "summary": {"id": "B"}}, {"owner": {"id": "p"}, "summary": {"id": "C"}, "failed": true}, {"owner": {"id": "p"}, "summary": {"id": "D"}, "attention": true}, {"owner": {"id": "p"}, "summary": {"id": "E"}, "running": true}], "limit": 0},
+      "expected": {"indices": [2, 3, 4], "hiddenCount": 2}
+    },
+    {
+      "name": "limit 1",
+      "input": {"rows": [{"owner": {"id": "p"}, "summary": {"id": "A"}}, {"owner": {"id": "p"}, "summary": {"id": "B"}}, {"owner": {"id": "p"}, "summary": {"id": "C"}, "failed": true}, {"owner": {"id": "p"}, "summary": {"id": "D"}, "attention": true}, {"owner": {"id": "p"}, "summary": {"id": "E"}, "running": true}], "limit": 1},
+      "expected": {"indices": [0, 2, 3, 4], "hiddenCount": 1}
+    }
+  ],
+  "sidebarMove": [
+    {
+      "name": "index 0",
+      "input": {"rows": [{"owner": {"id": "p"}, "summary": {"id": "A"}}, {"owner": {"id": "p"}, "summary": {"id": "B"}}, {"owner": {"id": "p"}, "summary": {"id": "C"}, "failed": true}], "index": 0, "limit": 1},
+      "expected": {"moveUpBefore": null, "moveDownBefore": "p:C", "moveDownExpandTo": 2}
+    },
+    {
+      "name": "index 1",
+      "input": {"rows": [{"owner": {"id": "p"}, "summary": {"id": "A"}}, {"owner": {"id": "p"}, "summary": {"id": "B"}}, {"owner": {"id": "p"}, "summary": {"id": "C"}, "failed": true}], "index": 1, "limit": 1},
+      "expected": {"moveUpBefore": "p:A", "moveDownBefore": null, "moveUpExpandTo": 2, "moveDownExpandTo": 3}
+    },
+    {
+      "name": "index 2",
+      "input": {"rows": [{"owner": {"id": "p"}, "summary": {"id": "A"}}, {"owner": {"id": "p"}, "summary": {"id": "B"}}, {"owner": {"id": "p"}, "summary": {"id": "C"}, "failed": true}], "index": 2, "limit": 1},
+      "expected": {"moveUpBefore": "p:B", "moveDownBefore": null, "moveUpExpandTo": 3}
+    },
+    {
+      "name": "index 3",
+      "input": {"rows": [{"owner": {"id": "p"}, "summary": {"id": "A"}}, {"owner": {"id": "p"}, "summary": {"id": "B"}}, {"owner": {"id": "p"}, "summary": {"id": "C"}, "failed": true}], "index": 3, "limit": 1},
+      "expected": {"errorCode": "invalidIndex"}
+    }
+  ],
+  "sidebarSearch": [
+    {
+      "name": "query  archived False",
+      "input": {"rows": [{"normalizedSearch": "z 中文", "idTieRank": 1, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é 中文", "idTieRank": 0, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é", "idTieRank": 2, "updatedAt": 3, "activityRank": 0, "createdAt": 0, "archived": false}, {"normalizedSearch": "archived", "idTieRank": 3, "updatedAt": 5, "activityRank": 0, "createdAt": 0, "archived": true}, {"normalizedSearch": "newer", "idTieRank": 4, "updatedAt": 2, "activityRank": 1, "createdAt": 1, "archived": false}, {"normalizedSearch": "busy", "idTieRank": 5, "updatedAt": 2, "activityRank": 0, "createdAt": 0, "archived": false}], "needle": "", "archived": false},
+      "expected": [2, 5, 4, 1, 0]
+    },
+    {
+      "name": "query \u4e2d\u6587 archived False",
+      "input": {"rows": [{"normalizedSearch": "z 中文", "idTieRank": 1, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é 中文", "idTieRank": 0, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é", "idTieRank": 2, "updatedAt": 3, "activityRank": 0, "createdAt": 0, "archived": false}, {"normalizedSearch": "archived", "idTieRank": 3, "updatedAt": 5, "activityRank": 0, "createdAt": 0, "archived": true}, {"normalizedSearch": "newer", "idTieRank": 4, "updatedAt": 2, "activityRank": 1, "createdAt": 1, "archived": false}, {"normalizedSearch": "busy", "idTieRank": 5, "updatedAt": 2, "activityRank": 0, "createdAt": 0, "archived": false}], "needle": "中文", "archived": false},
+      "expected": [1, 0]
+    },
+    {
+      "name": "query \u00e9 archived False",
+      "input": {"rows": [{"normalizedSearch": "z 中文", "idTieRank": 1, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é 中文", "idTieRank": 0, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é", "idTieRank": 2, "updatedAt": 3, "activityRank": 0, "createdAt": 0, "archived": false}, {"normalizedSearch": "archived", "idTieRank": 3, "updatedAt": 5, "activityRank": 0, "createdAt": 0, "archived": true}, {"normalizedSearch": "newer", "idTieRank": 4, "updatedAt": 2, "activityRank": 1, "createdAt": 1, "archived": false}, {"normalizedSearch": "busy", "idTieRank": 5, "updatedAt": 2, "activityRank": 0, "createdAt": 0, "archived": false}], "needle": "é", "archived": false},
+      "expected": [1]
+    },
+    {
+      "name": "query archived archived False",
+      "input": {"rows": [{"normalizedSearch": "z 中文", "idTieRank": 1, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é 中文", "idTieRank": 0, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é", "idTieRank": 2, "updatedAt": 3, "activityRank": 0, "createdAt": 0, "archived": false}, {"normalizedSearch": "archived", "idTieRank": 3, "updatedAt": 5, "activityRank": 0, "createdAt": 0, "archived": true}, {"normalizedSearch": "newer", "idTieRank": 4, "updatedAt": 2, "activityRank": 1, "createdAt": 1, "archived": false}, {"normalizedSearch": "busy", "idTieRank": 5, "updatedAt": 2, "activityRank": 0, "createdAt": 0, "archived": false}], "needle": "archived", "archived": false},
+      "expected": []
+    },
+    {
+      "name": "query  archived True",
+      "input": {"rows": [{"normalizedSearch": "z 中文", "idTieRank": 1, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é 中文", "idTieRank": 0, "updatedAt": 2, "activityRank": 1, "createdAt": 0, "archived": false}, {"normalizedSearch": "é", "idTieRank": 2, "updatedAt": 3, "activityRank": 0, "createdAt": 0, "archived": false}, {"normalizedSearch": "archived", "idTieRank": 3, "updatedAt": 5, "activityRank": 0, "createdAt": 0, "archived": true}, {"normalizedSearch": "newer", "idTieRank": 4, "updatedAt": 2, "activityRank": 1, "createdAt": 1, "archived": false}, {"normalizedSearch": "busy", "idTieRank": 5, "updatedAt": 2, "activityRank": 0, "createdAt": 0, "archived": false}], "needle": "", "archived": true},
+      "expected": [3]
+    }
+  ],
+  "findInThread": [
+    {
+      "name": "paged",
+      "input": {"initial": [{"itemId": "a", "turnId": "v", "revision": 1, "text": "😀中中"}], "threadId": "t", "rows": [{"itemId": "b", "turnId": "v", "revision": 1, "text": "中"}, {"itemId": "a", "turnId": "v", "revision": 1, "text": "😀中中"}], "needle": "中", "historyComplete": true},
+      "expected": {"previousCurrent": true, "result": {"unloadedHistory": false, "hits": [{"rowKey": "[\"t\",\"v\",\"b\"]", "startUtf16": 0, "endUtf16": 1, "revision": 1}, {"rowKey": "[\"t\",\"v\",\"a\"]", "startUtf16": 2, "endUtf16": 3, "revision": 1}, {"rowKey": "[\"t\",\"v\",\"a\"]", "startUtf16": 3, "endUtf16": 4, "revision": 1}]}}
+    },
+    {
+      "name": "revision",
+      "input": {"initial": [{"itemId": "a", "turnId": "v", "revision": 1, "text": "😀中中"}], "threadId": "t", "rows": [{"itemId": "a", "turnId": "v", "revision": 2, "text": "中😀"}], "needle": "😀", "historyComplete": false},
+      "expected": {"previousCurrent": false, "result": {"unloadedHistory": true, "hits": [{"rowKey": "[\"t\",\"v\",\"a\"]", "startUtf16": 1, "endUtf16": 3, "revision": 2}]}}
+    },
+    {
+      "name": "evicted",
+      "input": {"initial": [{"itemId": "a", "turnId": "v", "revision": 1, "text": "😀中中"}], "threadId": "t", "rows": [], "needle": "中", "historyComplete": false},
+      "expected": {"previousCurrent": false, "result": {"unloadedHistory": true, "hits": []}}
+    },
+    {
+      "name": "other thread",
+      "input": {"initial": [{"itemId": "a", "turnId": "v", "revision": 1, "text": "😀中中"}], "threadId": "other", "rows": [{"itemId": "a", "turnId": "v", "revision": 1, "text": "x"}], "needle": "中", "historyComplete": true},
+      "expected": {"previousCurrent": false, "result": {"unloadedHistory": false, "hits": []}}
+    },
+    {
+      "name": "empty query",
+      "input": {"initial": [{"itemId": "a", "turnId": "v", "revision": 1, "text": "😀中中"}], "threadId": "t", "rows": [{"itemId": "a", "turnId": "v", "revision": 1, "text": "😀中中"}], "needle": "", "historyComplete": false},
+      "expected": {"previousCurrent": true, "result": {"unloadedHistory": true, "hits": []}}
+    }
+  ],
+  "displayCache": [
+    {
+      "name": "live",
+      "input": {"host": {"hostId": "h", "hostGeneration": "g"}, "session": {"projectId": "p", "threadId": "t", "serviceGeneration": "s", "access": {"kind": "live"}, "snapshot": {"thread": {"desktop": {"queue": [1], "interactions": [2], "interactionRevision": 4, "promptPrediction": "x", "receipts": ["r"], "title": "safe"}}}}},
+      "expected": {"read": "[\"h\",\"g\",\"p\",\"s\",\"t\",null]", "display": "[\"h\",\"p\",\"t\"]", "sanitized": {"projectId": "p", "threadId": "t", "serviceGeneration": "s", "access": {"kind": "live"}, "snapshot": {"thread": {"desktop": {"title": "safe"}}}, "cachedDisplay": true}}
+    },
+    {
+      "name": "restart",
+      "input": {"host": {"hostId": "h", "hostGeneration": "g2"}, "session": {"projectId": "p", "threadId": "t", "serviceGeneration": "s2", "access": {"kind": "live"}, "snapshot": {"thread": {"desktop": {"queue": [1], "interactions": [2], "interactionRevision": 4, "promptPrediction": "x", "receipts": ["r"], "title": "safe"}}}}},
+      "expected": {"read": "[\"h\",\"g2\",\"p\",\"s2\",\"t\",null]", "display": "[\"h\",\"p\",\"t\"]", "sanitized": {"projectId": "p", "threadId": "t", "serviceGeneration": "s2", "access": {"kind": "live"}, "snapshot": {"thread": {"desktop": {"title": "safe"}}}, "cachedDisplay": true}}
+    },
+    {
+      "name": "snapshot",
+      "input": {"host": {"hostId": "h", "hostGeneration": "g"}, "session": {"projectId": "p", "threadId": "t", "serviceGeneration": "s", "access": {"kind": "persisted", "snapshotId": "snap"}, "snapshot": {"thread": {"desktop": {"queue": [1], "interactions": [2], "interactionRevision": 4, "promptPrediction": "x", "receipts": ["r"], "title": "safe"}}}}},
+      "expected": {"read": "[\"h\",\"g\",\"p\",\"s\",\"t\",\"snap\"]", "display": "[\"h\",\"p\",\"t\"]", "sanitized": {"projectId": "p", "threadId": "t", "serviceGeneration": "s", "access": {"kind": "persisted", "snapshotId": "snap"}, "snapshot": {"thread": {"desktop": {"title": "safe"}}}, "cachedDisplay": true}}
+    },
+    {
+      "name": "other project",
+      "input": {"host": {"hostId": "h", "hostGeneration": "g"}, "session": {"projectId": "other", "threadId": "t", "serviceGeneration": "s", "access": {"kind": "live"}, "snapshot": {"thread": {"desktop": {"queue": [1], "interactions": [2], "interactionRevision": 4, "promptPrediction": "x", "receipts": ["r"], "title": "safe"}}}}},
+      "expected": {"read": "[\"h\",\"g\",\"other\",\"s\",\"t\",null]", "display": "[\"h\",\"other\",\"t\"]", "sanitized": {"projectId": "other", "threadId": "t", "serviceGeneration": "s", "access": {"kind": "live"}, "snapshot": {"thread": {"desktop": {"title": "safe"}}}, "cachedDisplay": true}}
+    },
+    {
+      "name": "other host",
+      "input": {"host": {"hostId": "other", "hostGeneration": "g"}, "session": {"projectId": "p", "threadId": "t", "serviceGeneration": "s", "access": {"kind": "live"}, "snapshot": {"thread": {"desktop": {"queue": [1], "interactions": [2], "interactionRevision": 4, "promptPrediction": "x", "receipts": ["r"], "title": "safe"}}}}},
+      "expected": {"read": "[\"other\",\"g\",\"p\",\"s\",\"t\",null]", "display": "[\"other\",\"p\",\"t\"]", "sanitized": {"projectId": "p", "threadId": "t", "serviceGeneration": "s", "access": {"kind": "live"}, "snapshot": {"thread": {"desktop": {"title": "safe"}}}, "cachedDisplay": true}}
+    }
   ]
 }

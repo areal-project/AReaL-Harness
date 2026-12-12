@@ -1,52 +1,20 @@
+import {
+  selectDisplayedRows,
+  computeVisualMoveTargets as moveTargets,
+  searchSidebarRows as search,
+  sidebarKey,
+} from "@areal/client";
 import type { Snapshot } from "../services.js";
-import { sidebarKey, type CatalogRow } from "../state/useSidebarNavigation.js";
+import type { CatalogRow } from "../state/useSidebarNavigation.js";
 
 export const EMPTY_ROWS: readonly CatalogRow[] = [];
-
-const isExemptPaginationRow = (row: CatalogRow) =>
-  Boolean(row.attention || row.running || row.failed);
-
-export function selectDisplayedRows(fullRows: readonly CatalogRow[], limit: number | undefined) {
-  if (limit === undefined) {
-    return {
-      entries: fullRows.map((row, fullIndex) => ({ row, fullIndex })),
-      hiddenCount: 0,
-    };
-  }
-  const entries: Array<{ row: CatalogRow; fullIndex: number }> = [];
-  for (let fullIndex = 0; fullIndex < fullRows.length; fullIndex += 1) {
-    const row = fullRows[fullIndex];
-    if (fullIndex < limit || isExemptPaginationRow(row)) {
-      entries.push({ row, fullIndex });
-    }
-  }
-  return {
-    entries,
-    hiddenCount: fullRows.length - entries.length,
-  };
-}
-
-/**
- * 基于未分页视觉列表位置 `fullIndex` 计算单步上/下移的 `before` 目标与可见条数扩展量（Round 3 N6）。
- */
+export { selectDisplayedRows };
 export function computeVisualMoveTargets(
   rows: readonly CatalogRow[],
   fullIndex: number,
   limit: number | undefined,
 ) {
-  const moveUpBefore = fullIndex > 0 ? sidebarKey(rows[fullIndex - 1]) : null;
-  const moveDownBefore = fullIndex + 2 < rows.length ? sidebarKey(rows[fullIndex + 2]) : null;
-  const moveUpExpandTo =
-    limit !== undefined && fullIndex > 0 && (fullIndex >= limit || fullIndex - 1 >= limit)
-      ? Math.max(limit, Math.max(fullIndex, fullIndex - 1) + 1)
-      : undefined;
-  const moveDownExpandTo =
-    limit !== undefined &&
-    fullIndex + 1 < rows.length &&
-    (fullIndex >= limit || fullIndex + 1 >= limit)
-      ? Math.max(limit, Math.max(fullIndex, fullIndex + 1) + 1)
-      : undefined;
-  return { moveUpBefore, moveDownBefore, moveUpExpandTo, moveDownExpandTo };
+  return moveTargets(rows, fullIndex, limit, (row) => sidebarKey(row.owner.id, row.summary.id));
 }
 
 export function searchSidebarRows(
@@ -56,23 +24,27 @@ export function searchSidebarRows(
   query: string,
   fallbackTitle: string,
 ) {
-  const needle = query.trim().toLowerCase();
-  return [...summaries]
+  const entries = summaries
     .filter((row) => !!row.archived === archived)
-    .sort(
-      (a, b) =>
-        b.updatedAt - a.updatedAt ||
-        a.activityRank - b.activityRank ||
-        (b.summary.createdAt ?? 0) - (a.summary.createdAt ?? 0) ||
-        a.summary.id.localeCompare(b.summary.id),
-    )
     .map((row) => {
       const displayTitle = row.isUntitledFallback ? fallbackTitle : row.title;
       const projectTitle = projects?.[row.owner.id]?.title || row.owner.root.split("/").pop() || "";
       return { row, displayTitle, projectTitle };
-    })
-    .filter(({ row, displayTitle, projectTitle }) => {
-      if (!needle) return true;
-      return `${displayTitle} ${projectTitle} ${row.owner.root}`.toLowerCase().includes(needle);
     });
+  // 排序规则由平台决定，纯核仅比较显式排名，保留等价字符串的输入顺序。
+  const ranks = new Map(
+    [...entries]
+      .sort((a, b) => a.row.summary.id.localeCompare(b.row.summary.id))
+      .map((entry, i) => [entry, i]),
+  );
+  const rows = entries.map((entry) => ({
+    archived,
+    updatedAt: entry.row.updatedAt,
+    activityRank: entry.row.activityRank,
+    createdAt: entry.row.summary.createdAt ?? 0,
+    idTieRank: ranks.get(entry)!,
+    normalizedSearch:
+      `${entry.displayTitle} ${entry.projectTitle} ${entry.row.owner.root}`.toLowerCase(),
+  }));
+  return search(rows, archived, query.trim().toLowerCase()).map((i) => entries[i]);
 }
