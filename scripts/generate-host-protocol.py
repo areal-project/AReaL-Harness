@@ -271,7 +271,11 @@ def current_inventory(root):
     match = re.search(r"const METHODS: &\[&str\] = &\[(.*?)\];", remote, re.S)
     if not match:
         raise ValueError("Remote METHODS declaration moved; update inventory extractor")
-    local = set()
+    browser_match = re.search(r"const BROWSER_METHODS: &\[&str\] = &\[(.*?)\];", remote, re.S)
+    if not browser_match:
+        raise ValueError("Browser method inventory missing")
+    browser = set(re.findall(r'"(browser[.a-z]+)"', browser_match[1]))
+    local = browser | {"command.read", "subscription.close"}
     for source, start, end in (
         (server, "fn client_state(", "fn "),
         (server, "async fn dispatch(&self", "async fn register("),
@@ -324,10 +328,12 @@ def current_inventory(root):
     if not diagnostics_match:
         raise ValueError("Diagnostics METHODS declaration moved; update inventory extractor")
     return {
-        "loopback": {"hello"}
+        "loopback": browser
+        | {"hello"}
         | set(re.findall(r'"([A-Za-z][A-Za-z0-9_.:/-]*)"', loopback_match[1])),
         "local": local,
-        "remote": set(
+        "remote": browser
+        | set(
             re.findall(
                 r'"([A-Za-z][A-Za-z0-9_.:/-]*)"',
                 match[1]

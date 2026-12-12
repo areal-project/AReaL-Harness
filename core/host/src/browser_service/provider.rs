@@ -1,0 +1,229 @@
+//! 隔离候选部署的监督端契约。Host 不接收客户端提供的可执行文件、端点或 profile。
+use super::*;
+use std::{
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+use tokio::{io::BufReader, net::UnixStream};
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(in crate::server) struct Deployment {
+    pub project_id: String,
+    pub generation: Uuid,
+    pub principal: String,
+    #[serde(skip)]
+    root: PathBuf,
+    #[serde(skip)]
+    socket: (u64, u64),
+}
+fn private(path: &Path) -> Result<Value> {
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = f.metadata()?;
+    ensure!(
+        m.is_file()
+            && m.uid() == unsafe { libc::geteuid() }
+            && m.mode() & 0o077 == 0
+            && m.len() <= 16384,
+        "FORBIDDEN"
+    );
+    Ok(serde_json::from_reader(f)?)
+}
+fn identity(path: &Path) -> Result<(u64, u64)> {
+    let m = path.symlink_metadata()?;
+    ensure!(
+        m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() },
+        "PROVIDER_LOST"
+    );
+    Ok((m.dev(), m.ino()))
+}
+impl Deployment {
+    pub(super) fn load(host: &Host) -> Result<Self> {
+        let root = host.home.join("host");
+        let mut result: Self =
+            serde_json::from_value(private(&root.join("browser-candidate.json"))?)?;
+        result.socket = identity(&root.join("browser-provider.sock"))?;
+        result.root = root;
+        Ok(result)
+    }
+    pub fn current(&self) -> Result<()> {
+        ensure!(
+            identity(&self.root.join("browser-provider.sock")).ok() == Some(self.socket),
+            "PROVIDER_LOST"
+        );
+        Ok(())
+    }
+    pub fn permit(
+        &self,
+        host: &Host,
+        principal: &str,
+        project: &str,
+        target: &Value,
+        pixels: bool,
+    ) -> Result<Value> {
+        let grant = self.receipt_grant(host, principal, project, target, pixels)?;
+        ensure!(
+            host.slots
+                .borrow()
+                .get(project)
+                .is_some_and(|s| s.state == "ready"
+                    && s.service
+                        .as_ref()
+                        .is_some_and(|s| target["serviceGeneration"] == s.identity.generation)),
+            "STALE_GENERATION"
+        );
+        self.current()?;
+        Ok(grant)
+    }
+    pub fn receipt_grant(
+        &self,
+        host: &Host,
+        principal: &str,
+        project: &str,
+        target: &Value,
+        pixels: bool,
+    ) -> Result<Value> {
+        ensure!(
+            principal == self.principal && project == self.project_id,
+            "FORBIDDEN"
+        );
+        let grant = private(&self.root.join("browser-grant.json"))
+            .map_err(|_| anyhow::anyhow!("FORBIDDEN"))?;
+        ensure!(
+            grant["principal"] == principal
+                && grant["hostGeneration"] == host.identity.generation
+                && grant["providerGeneration"] == self.generation.to_string()
+                && grant["target"] == *target
+                && grant["view"] == true
+                && (!pixels || grant["capture"] == true),
+            "FORBIDDEN"
+        );
+        Ok(grant)
+    }
+    pub async fn request(&self, method: &str, fence: &Value, params: &Value) -> Result<Value> {
+        let exchange = async {
+            let mut stream = UnixStream::connect(self.root.join("browser-provider.sock")).await?;
+            self.current()?;
+            ensure!(
+                stream.peer_cred()?.uid() == unsafe { libc::geteuid() },
+                "PROVIDER_LOST"
+            );
+            let request = uuid();
+            crate::wire::write(&mut stream,&json!({"id":request,"method":method,"fence":fence,"params":params,"generation":self.generation})).await?;
+            let reply = crate::wire::read(&mut BufReader::new(stream))
+                .await?
+                .context("PROVIDER_LOST")?;
+            self.current()?;
+            ensure!(
+                reply["id"] == request
+                    && reply["generation"] == self.generation.to_string()
+                    && reply["fence"] == *fence
+                    && reply["result"].is_object(),
+                "PROVIDER_LOST"
+            );
+            Ok::<_, anyhow::Error>(reply["result"].clone())
+        };
+        tokio::time::timeout(Duration::from_secs(10), exchange)
+            .await
+            .map_err(|_| anyhow::anyhow!("PROVIDER_LOST"))?
+            .map_err(|_| anyhow::anyhow!("PROVIDER_LOST"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    fn candidate(dir: &Path) -> BrowserService {
+        let service = BrowserService::default();
+        let deployment = Deployment {
+            project_id: "project".into(),
+            generation: Uuid::new_v4(),
+            principal: "owner".into(),
+            root: dir.into(),
+            socket: identity(&dir.join("browser-provider.sock")).unwrap(),
+        };
+        assert!(service.deployment.set(deployment).is_ok());
+        service
+    }
+    fn page(service: &BrowserService) -> Rc<Page> {
+        service.reserve("owner","project","lease".into(),Authority{device:None,remote:None},&json!({"target":{"projectId":"project","serviceGeneration":"generation","threadId":"thread"},"viewport":{"width":16,"height":16,"scale":1}})).unwrap()
+    }
+    #[test]
+    fn browser_provider_rotation_does_not_rebind_existing_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("browser-provider.sock");
+        let _old = UnixListener::bind(&path).unwrap();
+        let service = candidate(dir.path());
+        assert!(service.deployment().unwrap().current().is_ok());
+        std::fs::remove_file(&path).unwrap();
+        let _new = UnixListener::bind(&path).unwrap();
+        assert!(service.deployment().unwrap().current().is_err());
+    }
+    #[test]
+    fn browser_fences_identity_and_never_confirms_uncertain_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let _socket = UnixListener::bind(dir.path().join("browser-provider.sock")).unwrap();
+        let service = candidate(dir.path());
+        let page = page(&service);
+        let fence = page.snapshot()["fence"].clone();
+        let key = &fence["page"];
+        assert!(service.lookup(key, "other", "project").is_err());
+        assert!(service.lookup(key, "owner", "other").is_err());
+        let mut forged = key.clone();
+        forged["providerGeneration"] = json!(uuid());
+        assert_eq!(
+            service
+                .lookup(&forged, "owner", "project")
+                .err()
+                .unwrap()
+                .to_string(),
+            "STALE_GENERATION"
+        );
+        page.plan.replace(Some("approved".into()));
+        page.begin("browser.control.take");
+        assert_eq!(
+            page.validate(&fence).unwrap_err().to_string(),
+            "STALE_EPOCH"
+        );
+        assert!(page.plan.borrow().is_none());
+        page.begin("browser.close");
+        page.fail();
+        assert_eq!(page.snapshot()["cleanupConfirmed"], false);
+    }
+    #[test]
+    fn browser_subscriptions_are_connection_scoped_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let _socket = UnixListener::bind(dir.path().join("browser-provider.sock")).unwrap();
+        let service = candidate(dir.path());
+        let page = page(&service);
+        let a = service.connect("loopback", true);
+        let b = service.connect("unix", false);
+        let request = json!({"frames":true});
+        assert!(
+            b.subscriptions
+                .borrow_mut()
+                .open(page.clone(), &request, b.frames)
+                .is_err()
+        );
+        let open = || {
+            a.subscriptions
+                .borrow_mut()
+                .open(page.clone(), &request, a.frames)
+        };
+        let first = open().unwrap();
+        assert_eq!(first["stream"]["maxFps"], 5);
+        assert!(open().is_ok());
+        assert!(open().is_err());
+        let id = first["subscriptionId"].as_str().unwrap();
+        assert!(!b.subscriptions.borrow_mut().close("project", id).unwrap());
+        assert!(a.subscriptions.borrow_mut().close("project", id).unwrap());
+        assert!(open().is_ok());
+        drop(a);
+        assert!(service.client("loopback").is_none());
+    }
+}

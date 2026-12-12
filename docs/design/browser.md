@@ -2,6 +2,8 @@
 
 # Shared Browser：GUI 与 Harness 共同操作环境
 
+**Host 候选的控制权。** 每个页面绑定规范执行项目、服务代、线程、会话、页面和 provider 代。接管立即推进 controlEpoch，撤销旧计划，等待已派发操作和监督端排空。迟到回执只能结算原调用。归还再次换代。仅在退出、独立 profile 清理都确认后报告关闭。旧 Electron 共享 profile 不复制、不删除、不自动迁移。
+
 本文件是设计规格，不表示功能已经实现。“Codex App-like”指这里定义的可验收浏览器协作体验，不承诺复刻私有实现、全部产品功能或视觉像素。术语见[领域词汇](../../GLOSSARY.md)，精确契约见[Browser API](../api/browser.md)。
 
 ## Problem Statement

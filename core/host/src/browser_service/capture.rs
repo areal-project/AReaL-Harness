@@ -1,0 +1,231 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use tokio::{task::JoinSet, time::Instant};
+
+fn bounds(r: &Value, w: u64, h: u64) -> Result<()> {
+    for (position, extent, max) in [("x", "width", w), ("y", "height", h)] {
+        let start = r[position].as_u64().context("INVALID_PARAMS")?;
+        let count = r
+            .get(extent)
+            .map_or(Some(1), Value::as_u64)
+            .context("INVALID_PARAMS")?;
+        ensure!(
+            start < max && count > 0 && count <= max - start,
+            "CAPTURE_BLOCKED"
+        );
+    }
+    Ok(())
+}
+impl Page {
+    pub fn geometry(&self, params: &Value) -> Result<Option<Value>> {
+        if params["mode"] == "region" {
+            bounds(
+                &params["rect"],
+                self.viewport["width"].as_u64().unwrap(),
+                self.viewport["height"].as_u64().unwrap(),
+            )?;
+        }
+        if params["op"] == "pick" {
+            let capture = self.capture.borrow();
+            let capture = capture
+                .as_ref()
+                .filter(|c| c["captureId"] == params["captureId"])
+                .context("CAPTURE_BLOCKED")?;
+            bounds(
+                &params["point"],
+                capture["width"].as_u64().unwrap(),
+                capture["height"].as_u64().unwrap(),
+            )?;
+        }
+        if let Some(id) = params.get("selectionId") {
+            validate_uuid(id)?;
+            return Ok(self
+                .selection
+                .borrow()
+                .as_ref()
+                .filter(|s| s["selectionId"] == *id)
+                .map(|s| s["rect"].clone()));
+        }
+        Ok(None)
+    }
+    pub(super) async fn media(
+        &self,
+        host: &Host,
+        method: &str,
+        params: &Value,
+        result: &Value,
+    ) -> Result<Value> {
+        let w = self.viewport["width"].as_u64().unwrap();
+        let h = self.viewport["height"].as_u64().unwrap();
+        if method == "browser.capture" {
+            let bytes = STANDARD.decode(id_bytes(result)?)?;
+            ensure!(
+                bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
+                "CAPTURE_BLOCKED"
+            );
+            let width = u32::from_be_bytes(bytes[16..20].try_into()?) as u64;
+            let height = u32::from_be_bytes(bytes[20..24].try_into()?) as u64;
+            ensure!(
+                (1..=w).contains(&width) && (1..=h).contains(&height),
+                "CAPTURE_BLOCKED"
+            );
+            let service = host.slots.borrow()[&self.project]
+                .service
+                .clone()
+                .context("STALE_GENERATION")?;
+            let state = self.snapshot();
+            let thread = id(&state["fence"]["page"]["target"]["threadId"])?;
+            let blob =
+                crate::server::conversation_media::upload(&service, thread, "image/png", bytes)
+                    .await?;
+            ensure!(blob["mimeType"] == "image/png", "CAPTURE_BLOCKED");
+            let value = json!({"captureId":validate_uuid(&result["captureId"])?,"mediaRef":blob["uri"],"mime":"image/png","width":width,"height":height});
+            self.capture.replace(Some(value.clone()));
+            self.selection.take();
+            return Ok(value);
+        }
+        if params["op"] == "cancel" {
+            self.selection.take();
+            return Ok(json!({}));
+        }
+        let rect = &result["rect"];
+        let _: areal_protocol::host::BrowserRect = serde_json::from_value(rect.clone())?;
+        bounds(rect, w, h)?;
+        let value = json!({"selectionId":validate_uuid(&result["selectionId"])?,"rect":rect});
+        self.selection.replace(Some(value.clone()));
+        Ok(value)
+    }
+}
+fn id_bytes(result: &Value) -> Result<&str> {
+    result["bytes"].as_str().context("CAPTURE_BLOCKED")
+}
+
+pub(in crate::server) struct Frame {
+    pub bytes: Vec<u8>,
+    page: Rc<Page>,
+    fence: Value,
+    pub subscription: String,
+}
+impl Frame {
+    pub fn current(&self, host: &Host, subscriptions: &Subscriptions) -> Result<bool> {
+        if !subscriptions
+            .streams()
+            .any(|(id, _, _)| id == self.subscription)
+        {
+            return Ok(false);
+        }
+        self.page.current(host, true)?;
+        Ok(self.page.validate(&self.fence).is_ok())
+    }
+}
+// 码流中的 SOF 尺寸必须与头一致，不能只信任上游提供的解码预算。
+fn dimensions(jpeg: &[u8]) -> Option<(u64, u64)> {
+    let mut bytes = jpeg.strip_prefix(&[255, 216])?;
+    while let [255, marker, hi, lo, rest @ ..] = bytes {
+        let size = usize::from(u16::from_be_bytes([*hi, *lo])).checked_sub(2)?;
+        let segment = rest.get(..size)?;
+        if matches!(marker, 0xc0..=0xc2) {
+            let height = u16::from_be_bytes(segment.get(1..3)?.try_into().ok()?);
+            let width = u16::from_be_bytes(segment.get(3..5)?.try_into().ok()?);
+            return Some((width.into(), height.into()));
+        }
+        if *marker == 0xda {
+            return None;
+        }
+        bytes = &rest[size..];
+    }
+    None
+}
+fn encode(header: Value, jpeg: &[u8]) -> Result<Vec<u8>> {
+    let bytes = serde_json::to_vec(&header)?;
+    ensure!(
+        bytes.len() <= 2048
+            && jpeg.len() <= 524288
+            && dimensions(jpeg).is_some_and(|(w, h)| header["width"] == w && header["height"] == h)
+            && jpeg.ends_with(&[255, 217])
+            && header["payloadBytes"] == jpeg.len()
+            && (1..=1920).contains(&header["width"].as_u64().unwrap_or_default())
+            && (1..=1080).contains(&header["height"].as_u64().unwrap_or_default()),
+        "LIMIT_EXCEEDED"
+    );
+    let mut frame = (bytes.len() as u32).to_be_bytes().to_vec();
+    frame.extend(bytes);
+    frame.extend(jpeg);
+    Ok(frame)
+}
+// 拉取式背压：上一帧写完才拉下一帧，慢端不积压历史像素。
+#[derive(Default)]
+pub(in crate::server) struct Streams {
+    next: BTreeMap<String, (Instant, u64)>,
+    pending: JoinSet<Result<Frame>>,
+}
+impl Streams {
+    pub fn poll(&mut self, host: &Rc<Host>, subscriptions: &Subscriptions) {
+        self.next
+            .retain(|key, _| subscriptions.streams().any(|(id, _, _)| key == id));
+        if !self.pending.is_empty() {
+            return;
+        }
+        for (subscription, page, stream) in subscriptions.streams() {
+            let (next, seq) = self
+                .next
+                .entry(subscription.into())
+                .or_insert((Instant::now(), 0));
+            let state = page.snapshot();
+            if *next > Instant::now() || state["phase"] != "ready" {
+                continue;
+            }
+            *next = Instant::now()
+                + Duration::from_millis(1000_u64.div_ceil(stream["maxFps"].as_u64().unwrap()));
+            *seq += 1;
+            let seq = *seq;
+            let host = host.clone();
+            let subscription = subscription.to_string();
+            let stream = stream.clone();
+            self.pending.spawn_local(async move{
+                page.current(&host,true)?;
+                let fence=state["fence"].clone();
+                let reply=host.browsers().deployment()?.request("frame",&fence,&stream).await?;
+                let jpeg=STANDARD.decode(id_bytes(&reply)?)?;
+                let header=json!({"v":1,"streamId":stream["streamId"],"subscriptionId":subscription,"fence":fence,"seq":seq,"ptsMs":chrono::Utc::now().timestamp_millis(),"width":reply["width"],"height":reply["height"],"codec":"jpeg","payloadBytes":jpeg.len()});
+                Ok(Frame{bytes:encode(header,&jpeg)?,page,fence,subscription})
+            });
+        }
+    }
+    pub async fn next(&mut self) -> Option<Frame> {
+        if self.pending.is_empty() {
+            return std::future::pending().await;
+        }
+        self.pending.join_next().await?.ok()?.ok()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn browser_frame_budget() {
+        let data = [255, 216, 255, 192, 0, 7, 8, 4, 56, 7, 128, 255, 217];
+        let h = json!({"payloadBytes":data.len(),"width":1920,"height":1080});
+        let v = encode(h.clone(), &data).unwrap();
+        assert_eq!(
+            v.len(),
+            4 + u32::from_be_bytes(v[..4].try_into().unwrap()) as usize + data.len()
+        );
+        for (key, val) in [
+            ("width", json!(1921)),
+            ("height", json!(1081)),
+            ("payloadBytes", json!(5)),
+            ("extra", json!("x".repeat(2048))),
+        ] {
+            let mut bad = h.clone();
+            bad[key] = val;
+            assert!(encode(bad, &data).is_err());
+        }
+        let mut oversized = data.to_vec();
+        oversized.resize(524289, 255);
+        oversized[524288] = 217;
+        let mut h = h;
+        h["payloadBytes"] = json!(oversized.len());
+        assert!(encode(h, &oversized).is_err());
+    }
+}

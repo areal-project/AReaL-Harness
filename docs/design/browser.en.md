@@ -2,6 +2,8 @@
 
 # Shared Browser: a joint GUI and Harness environment
 
+**Host candidate control.** Each page binds the canonical execution project, service generation, thread, session, page and provider generation. Takeover immediately advances controlEpoch, discards old plans and waits for outstanding actions and supervisor drain. Late receipts can settle only their original calls. Release advances the epoch again. Close requires evidence of exit and private profile cleanup. The old shared Electron profile is never copied, deleted or automatically migrated.
+
 This is a design specification, not an implementation claim. “Codex App-like” means the testable browser collaboration experience defined here, not private internals, every product feature, or pixel identity. See the [glossary](../../GLOSSARY.en.md) and [Browser API](../api/browser.en.md).
 
 ## Problem Statement

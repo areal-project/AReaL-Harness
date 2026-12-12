@@ -133,6 +133,7 @@ impl Drop for CoreObservation {
 const MAX_PENDING: usize = 64;
 
 pub(super) struct Connections {
+    pub browsers: super::browser_service::BrowserService,
     sessions: RefCell<BTreeMap<String, Rc<CoreSession>>>,
     terminals: RefCell<BTreeMap<String, Rc<CoreSession>>>,
     terminal_connecting: Cell<usize>,
@@ -142,6 +143,7 @@ pub(super) struct Connections {
 impl Default for Connections {
     fn default() -> Self {
         Self {
+            browsers: Default::default(),
             sessions: RefCell::new(BTreeMap::new()),
             terminals: RefCell::new(BTreeMap::new()),
             terminal_connecting: Cell::new(0),
@@ -1640,6 +1642,14 @@ async fn callback(
             .borrow()
             .clone()
             .context("desktop tool host unavailable")?;
+        if params["tool"] == "browser_v1" && host.browsers().owns(&connection.project_id) {
+            let result = host
+                .browsers()
+                .tool(host, &connection.project_id, &lease, method, params)
+                .await?;
+            connection.require_current(host)?;
+            return Ok(result);
+        }
         if let Some(result) = host
             .schedules
             .connections

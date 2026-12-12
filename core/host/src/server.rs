@@ -2,6 +2,8 @@
 mod analytics;
 #[path = "bots.rs"]
 pub(crate) mod bots;
+#[path = "browser_service/mod.rs"]
+mod browser_service;
 #[path = "cloud.rs"]
 mod cloud;
 #[path = "cloud_sessions.rs"]
@@ -719,6 +721,7 @@ async fn run_local_mode_inner(
         read_models: Default::default(),
         loopback: loopback::Loopback::default(),
     });
+    host.browsers().init(&host);
     let interrupted_stop = host
         .stop
         .borrow()
@@ -1231,11 +1234,16 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     );
     let hello: Hello = serde_json::from_value(request.params)?;
     ensure!(hello.auth_token == host.token, "unauthorized");
-    let response = if hello.protocol_versions.contains(&VERSION) {
+    let browser_enabled =
+        host.browsers().enabled() && hello.capabilities.iter().any(|v| v == "browserServiceV1");
+    let mut response = if hello.protocol_versions.contains(&VERSION) {
         json!({"version":VERSION,"id":request.id,"result":areal_protocol::host::LocalHelloResult { version: VERSION.into(), host_id: host.identity.host_id.clone(), generation: host.identity.generation.clone(), capabilities: CAPABILITIES.iter().map(|value| (*value).to_owned()).collect(), executable_version: host.identity.executable_version.clone(), executable_digest: host.identity.executable_digest.clone(), app_run_id: host.stop_admission.app_run_id.clone(), pid: Some(host.identity.pid.into()) }})
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
+    if browser_enabled && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
+        caps.push(json!("browserServiceV1"));
+    }
     wire::write(&mut writer, &response).await?;
     if !hello.protocol_versions.contains(&VERSION) {
         return Ok(());
@@ -1258,6 +1266,8 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         connection.id.clone(),
         credentials.pid().and_then(|pid| u32::try_from(pid).ok()),
     );
+    let browser = browser_enabled.then(|| host.browsers().connect(&connection.id, false));
+    let mut browser_tick = tokio::time::interval(Duration::from_millis(100));
     let mut subscription: Option<(String, u64)> = None;
     let mut changes = host.changes.subscribe();
     let mut tick = tokio::time::interval(Duration::from_secs(3));
@@ -1275,6 +1285,10 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         // 仅在宿主变更通知或周期对账触发时刷新订阅，避免每条流式事件与常规请求都全量探测所有项目。
         let mut refresh_subscription = false;
         tokio::select! {
+            _=browser_tick.tick(),if browser.is_some()=>{
+                let events=browser.as_ref().unwrap().subscriptions.borrow_mut().poll(&host)?;
+                for event in events{write_local_frame(&mut writer,&json!({"version":1,"method":event["event"],"params":event}),frame_limit).await?;}
+            }
             response=credential_responses.recv(), if credential_requests > 0 => {
                 credential_requests -= 1;
                 write_local_frame(&mut writer,&response.context("credential response task ended")?,frame_limit).await?;
@@ -1286,6 +1300,12 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
             value=wire::read_buffered_limit(&mut reader,&mut frame_bytes,frame_limit)=> {
                 let Some(value)=value? else {return Ok(());};
                 let request:wire::Request=serde_json::from_value(value)?;
+                if browser_enabled && request.version==VERSION && (request.method.starts_with("browser.")||request.method=="command.read"||request.method=="subscription.close"){
+                    let mut local=gateway_owner::LocalSession::new(host.clone(),connection.id.clone())?;
+                    let reply=Box::pin(local.unix_browser(request)).await;
+                    write_local_frame(&mut writer,&reply,frame_limit).await?;
+                    continue;
+                }
                 if request.version == VERSION && !request.id.is_empty() && request.method == "gui.importSecret" {
                     let admitted = (|| -> Result<crate::migration::ImportSecret> {
                         host.validate_client_state(&request.method, &request.params)?;

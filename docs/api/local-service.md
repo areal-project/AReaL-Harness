@@ -2,6 +2,8 @@
 
 # 共享本地服务
 
+**仅供隔离验证的浏览器部署。** Host 启动时读取私有目录下的 `host/browser-candidate.json`，固定 projectId、principal、generation 和同用户监督端 `browser-provider.sock`。部署方在私有 `browser-grant.json` 中绑定主体、本代 Host、provider、目标及 view、browse、capture 和针对具体命令的 intent。验证入口为 `scripts/shared-host-schedule-smoke.mjs`。默认安装不配置此入口。Unix 协商 `browserServiceV1` 后将 context 和写入 commandId 放在 params 内。Unix 和 Noise 均拒绝 frames=true。
+
 Electron Main 持有其启动的 Host 的生命周期。关闭最后一个窗口时，同一 Host 和 Remote 连接继续工作。退出应用会停止这一代 Host 并断开 Remote。重新启动会创建新的 Host 代际并恢复已保存的设备授权。
 
 底层服务已支持 `{kind:"host",hostId,generation}` owner 和 `OwnerLifetime`。可信宿主独占生命期写端，通过 `AREAL_SERVICE_OWNER` 与 `AREAL_SERVICE_LIFETIME_FD` 向服务启动入口传递身份与读端。旧 GUI 环境入口仍可用，两组环境不能混用。描述中的 Host owner 是扩展类型，旧严格客户端必须拒绝未知类型，不能据此接管或停止服务。真实进程检查使用 `python3 scripts/host-lifetime-smoke.py`，验证 owner 匹配、管理客户端退出后服务存活及写端 EOF 后的整链清理。
