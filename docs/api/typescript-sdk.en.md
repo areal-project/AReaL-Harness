@@ -61,6 +61,8 @@ await servePlugin({
 
 PluginOptions accepts plugin and optional config/commands/input/output. Default stdio is a dedicated protocol stream; log to stderr. It shares no connection with @areal/runtime.
 
-tools.register allows 32 definitions during initialization only. execute context contains signal only; results are limited to 96 KiB within the unchanged 128 KiB transport frame. Core stores large originals and sends a bounded 16 KiB text projection with read_tool_result retrieval. fs.resolve/stat/readText/writeText supports regular UTF-8 files below `/repo`, up to 32 KiB. Writes require createIfAbsent or replaceIfVersion. Observed versions are isolated by Thread and must be read again after restart/eviction. Injection accepts only tools/fs/sandboxPolicy; unknown DSH services fail.
+tools.register allows 32 definitions during initialization only. execute context contains signal only; results are limited to 96 KiB within the unchanged 128 KiB transport frame. Core stores large originals and sends a bounded 16 KiB text projection with read_tool_result retrieval.
+
+fs.resolve/stat/readText/writeText supports regular UTF-8 files below `/repo`, up to 32 KiB. `fs.readText` preserves a leading byte order mark (BOM) as U+FEFF. Its three bytes count toward the file size and the read and write limits. Writes require createIfAbsent or replaceIfVersion. Observed versions are isolated by Thread and must be read again after restart/eviction. Injection accepts only tools/fs/sandboxPolicy; unknown DSH services fail.
 
 The Host uses v1 JSONL, 128 KiB frames and a 10-second handshake. Each call allows 32 file requests, 16 concurrent and an 8 KiB journal. Calls within a Host are serial; Core binds callId/Scope/operationId. Timeout/cancellation closes the generation. Frozen objects are not isolation and Node code must be trusted. Native Host v2 process brokering is a [separate contract](native-host.en.md).
