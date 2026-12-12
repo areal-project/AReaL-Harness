@@ -10,6 +10,8 @@ fn main() -> Result<(), String> {
     let mut config = EngineConfig::new(bundle);
     config.ui_sets = vec![
         nsh_base::registry(),
+        nsh_icon::__nsh_native_module(),
+        nsh_icon_lucide::__nsh_native_module(),
         areal_nsh_native::__nsh_native_module(),
     ];
     let mut app = Headless::start(config).map_err(|e| e.to_string())?;

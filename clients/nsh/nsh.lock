@@ -6,6 +6,28 @@
       "version": "0.1.0",
       "path": "ext/areal-nsh-native",
       "module": "areal-nsh-native"
+    },
+    {
+      "name": "nsh-icon",
+      "version": "0.2.4",
+      "source": "crates.io",
+      "checksum": "sha256-c00d480508e25545d1ca6bd0e629cf2a334479108089da7a28d8330ccc5d5b28",
+      "dir": "nsh-icon/0.2.4",
+      "module": "nsh-icon"
+    },
+    {
+      "name": "nsh-icon-lucide",
+      "version": "0.2.4",
+      "source": "crates.io",
+      "checksum": "sha256-51a28cff789bb4f16dea5f4ba40a0c0be676553d32ec0bef54c0b8019f940846",
+      "dir": "nsh-icon-lucide/0.2.4",
+      "module": "nsh-icon-lucide/native",
+      "exports": {
+        "nsh-icon-lucide": "tsx/index.ts"
+      },
+      "dependencies": [
+        "nsh-icon"
+      ]
     }
   ]
 }

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# 所有实窗步骤仅针对离线样本，绝不自动发现或替换其他开发会话。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset AREAL_NSH_TICKET_FILE
+native=ext/areal-nsh-native
+case "${1:-all}" in
+  all)
+    bash scripts/smoke.sh --require-nsh
+    bash verification/verify.sh rust
+    bash verification/verify.sh host
+    ;;
+  rust)
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    for dir in "$native" verification; do
+      manifest="$dir/Cargo.toml"
+      cargo tree --locked -d --manifest-path "$manifest"
+      cargo metadata --locked --format-version 1 --manifest-path "$manifest" |
+        python3 -c 'import json, sys
+cores = [(p["version"],p["source"]) for p in json.load(sys.stdin)["packages"] if p["name"]=="nsh-core"]
+print(cores)
+if cores != [("0.9.0","registry+https://github.com/rust-lang/crates.io-index")]:
+    sys.exit("unexpected nsh-core graph")'
+      cargo build --locked --manifest-path "$manifest"
+      cargo test --locked --manifest-path "$manifest"
+    done
+    manifest="$native/Cargo.toml"
+    cargo build --release --locked --manifest-path "$manifest"
+    cargo tree --locked --manifest-path "$manifest" -e normal,build,features >"$work/tree"
+    target="$(cargo metadata --locked --format-version 1 --no-deps --manifest-path "$manifest" |
+      python3 -c 'import json,sys;print(json.load(sys.stdin)["target_directory"])')"
+    nm "$target/release/libareal_nsh_native.rlib" >"$work/symbols"
+    test -s "$work/symbols"
+    if grep -Ei 'nsh[-_](testing|agent|dev|inspector)|ui[-_]probe|feature "(agent|testing|dev-protocol)"' "$work/tree" "$work/symbols"; then
+      echo "unexpected debug dependency or symbol" >&2
+      exit 1
+    fi
+    if cargo build --release --locked --manifest-path "$manifest" --features ui-probe >"$work/rejected" 2>&1; then
+      echo "unexpected ui-probe feature" >&2
+      exit 1
+    fi
+    grep -E 'does not (contain|have).*feature.*ui-probe' "$work/rejected"
+    ;;
+  host)
+    : "${AREAL_TEST_BIN_DIR:?set the absolute directory of the matching areal build}"
+    nsh build . -o .nsh/live-app
+    nsh build verification/LiveProbe.tsx -o .nsh/live-probe
+    node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
+      verification/target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
+    ;;
+  target)
+    nsh test --target macos tests/Window.test.tsx
+    ;;
+  attach)
+    port="${2:?explicit dev port required}"
+    pid="${3:?explicit dev server PID required}"
+    [[ "$port" =~ ^[0-9]+$ && "$pid" =~ ^[0-9]+$ ]]
+    [[ "$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t)" == "$pid" ]]
+    [[ "$(lsof -a -p "$pid" -d cwd -Fn | grep '^n')" == "n$(pwd -P)" ]]
+    nsh test --attach="$port" --device macos tests/Window.test.tsx
+    ;;
+  media)
+    video="${2:?absolute path of isolated window recording required}"
+    [[ "$video" = /* && -s "$video" ]]
+    ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$video" | grep -qx video
+    mkdir -p .nsh
+    out="$(mktemp -d "$PWD/.nsh/video-XXXXXXXX")"
+    python3 - "$out" "$video" <<'PY'
+from pathlib import Path
+import json, sys
+out = Path(sys.argv[1])
+media = dict(mediaId="impl01", role="implementation", kind="video", path=sys.argv[2], runId=out.name)
+(out/"media-manifest.json").write_text(json.dumps(dict(runId=out.name, media=[media]), indent=2)+"\n")
+PY
+    echo "$out/media-manifest.json"
+    pnpm --dir ../gui audit:video -- --media-manifest "$out/media-manifest.json" \
+      --question-id R-FLOW-015 --task 'Check chat continuity during sidebar resize' --out "$out/qa" --dry-run
+    ;;
+  *) echo "expected all, rust, host, target, attach or media" >&2; exit 2 ;;
+esac

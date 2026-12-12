@@ -193,6 +193,9 @@ export function AppShell(props: AppShellProps) {
     >
       <ResizablePanel
         fixed
+        testID="sidebar.root"
+        role="navigation"
+        accessibilityLabel="Conversations"
         size={sidebarWidth()}
         minSize={MIN_SIDEBAR_WIDTH}
         maxSize={MAX_SIDEBAR_WIDTH}
@@ -218,7 +221,7 @@ export function AppShell(props: AppShellProps) {
         <StatusPill label={`Sidebar: ${sidebarWidth()}px`} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
           <ActionButton label="Narrow" onPress={() => adjustSidebar(-24)} />
-          <ActionButton label="Widen" onPress={() => adjustSidebar(24)} />
+          <ActionButton testID="sidebar.resize" label="Widen" onPress={() => adjustSidebar(24)} />
           <ActionButton
             label={colorScheme() === "dark" ? "Light Theme" : "Dark Theme"}
             onPress={toggleTheme}
@@ -245,26 +248,34 @@ export function AppShell(props: AppShellProps) {
         </Text>
         <View style={{ gap: tokens.spacing.xs }}>
           {() =>
-            projects().flatMap((project) =>
-              (project.summaries?.items ?? []).map((summary) => {
-                const isSelected =
-                  active()?.projectId === project.projectId &&
-                  active()?.threadId === summary.id;
-                return (
-                  <ActionButton
-                    label={summary.name ?? summary.id}
-                    active={isSelected}
-                    variant={isSelected ? "secondary" : "ghost"}
-                    onPress={() =>
-                      active.set({
-                        projectId: project.projectId,
-                        threadId: summary.id,
-                      })
-                    }
-                  />
-                );
-              }),
-            )
+            projects().map((project) => (
+              <View
+                role="group"
+                accessibilityLabel="Project threads"
+                testID={`sidebar.project/${encodeURIComponent(project.projectId)}`}
+                style={{ gap: tokens.spacing.xs }}
+              >
+                {(project.summaries?.items ?? []).map((summary) => {
+                  const isSelected =
+                    active()?.projectId === project.projectId &&
+                    active()?.threadId === summary.id;
+                  return (
+                    <ActionButton
+                      testID={`sidebar.thread/${encodeURIComponent(project.projectId)}/${encodeURIComponent(summary.id)}`}
+                      label={summary.name ?? summary.id}
+                      active={isSelected}
+                      variant={isSelected ? "secondary" : "ghost"}
+                      onPress={() =>
+                        active.set({
+                          projectId: project.projectId,
+                          threadId: summary.id,
+                        })
+                      }
+                    />
+                  );
+                })}
+              </View>
+            ))
           }
         </View>
       </ResizablePanel>

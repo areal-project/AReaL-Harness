@@ -8,6 +8,11 @@ publish = false
 
 [dependencies]
 areal-nsh-native = { path = "../ext/areal-nsh-native" }
-nsh-base = "=0.8.1"
-nsh-engine = { version = "=0.8.1", features = ["websocket"] }
-nsh-testing = "=0.8.1"
+nsh-base = "=0.9.0"
+nsh-engine = { version = "=0.9.0", features = ["websocket"] }
+nsh-testing = "=0.9.0"
+nsh-icon = "=0.2.4"
+nsh-icon-lucide = "=0.2.4"
+
+[dev-dependencies]
+nsh-core = "=0.9.0"

@@ -234,7 +234,7 @@ test("projects shell snapshot and delta via Rust SessionBridge with stale genera
   expect(staleErr).toContain("stale or foreign shell stream identity");
 });
 
-test("handles 1,500-turn thread install and 200 textAppend deltas via nsh 0.8.1 Rust bridge within budget", () => {
+test("handles 1,500-turn thread install and 200 textAppend deltas via the NSH Rust bridge within budget", () => {
   const bridge = new SessionBridge();
   const turns = Array.from({ length: 1500 }, (_, i) => ({
     id: `turn-${i}`,
@@ -400,4 +400,14 @@ test("runs interactive 1,500-turn load and 64 KiB textAppend burst benchmarks in
   expect(app.texts().some((line) => line.includes("Stream 200/200"))).toBe(true);
   await app.press("Reset Demo");
   expect(app.texts()).toContain("Turns: 1");
+});
+
+test("stops the offline demo stream through its semantic control", async () => {
+  const app = await open("./App.tsx");
+  expect(app.count("id:composer.stop")).toBe(0);
+  await app.press("Stream 64 KiB (Live)");
+  expect(app.count("id:composer.stop")).toBe(1);
+  await app.press("id:composer.stop");
+  expect(app.count("id:composer.stop")).toBe(0);
+  expect(app.enabled("Stream 64 KiB (Live)")).toBe(true);
 });
