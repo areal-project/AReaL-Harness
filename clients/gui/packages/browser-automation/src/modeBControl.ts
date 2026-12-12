@@ -10,11 +10,12 @@
 
 export type BrowserPresentationMode = "preview_stream" | "human_takeover" | "closed";
 
-export type BrowserControlOwner = "agent" | "human" | "closed";
+export type BrowserControlOwner = "agent" | "transferring" | "human" | "closed";
 
 export type ModeBPageIdentity = {
   pageId: string;
   pageGeneration: number;
+  documentGeneration: number;
   controlEpoch: number;
 };
 
@@ -31,6 +32,7 @@ export type ModeBRejectionCode =
   | "control_epoch_stale"
   | "page_closed"
   | "plan_not_found"
+  | "capture_blocked"
   | "grant_revoked";
 
 export type ModeBDecision =
@@ -59,8 +61,24 @@ export type ModeBSnapshot = {
   pendingPlanIds: string[];
 };
 
+export type Invalidation =
+  | "navigation"
+  | "subframe"
+  | "recreate"
+  | "take"
+  | "release"
+  | "close"
+  | "revoke"
+  | "crash"
+  | "disconnect"
+  | "host_change"
+  | "timeout";
+type Transfer = Readonly<{ target: "human" | "agent"; fence: ModeBPageIdentity }>;
+
 export class ModeBBrowserControlPlane {
   private readonly pageId: string;
+  private documentGeneration = 1;
+  private transfer?: Transfer;
   private pageGeneration = 1;
   private controlEpoch = 1;
   private owner: BrowserControlOwner = "agent";
@@ -78,6 +96,7 @@ export class ModeBBrowserControlPlane {
     return {
       pageId: this.pageId,
       pageGeneration: this.pageGeneration,
+      documentGeneration: this.documentGeneration,
       controlEpoch: this.controlEpoch,
     };
   }
@@ -95,7 +114,7 @@ export class ModeBBrowserControlPlane {
 
   /** 授予与当前页面生命周期绑定的文档/文件读取授权；关闭页面时强制全部撤销。 */
   grantDocument(grantId: string): boolean {
-    if (this.owner === "closed") return false;
+    if (this.owner !== "agent") return false;
     this.grants.add(grantId);
     return true;
   }
@@ -114,7 +133,7 @@ export class ModeBBrowserControlPlane {
     if (this.owner === "closed") {
       return { ok: false, code: "page_closed", reason: "Browser page is closed" };
     }
-    if (this.owner === "human") {
+    if (this.owner !== "agent") {
       return {
         ok: false,
         code: "user_preempted",
@@ -163,7 +182,8 @@ export class ModeBBrowserControlPlane {
     }
     if (
       callbackIdentity.pageId !== this.pageId ||
-      callbackIdentity.pageGeneration !== this.pageGeneration
+      callbackIdentity.pageGeneration !== this.pageGeneration ||
+      callbackIdentity.documentGeneration !== this.documentGeneration
     ) {
       return {
         ok: false,
@@ -171,7 +191,7 @@ export class ModeBBrowserControlPlane {
         reason: `Callback pageGeneration ${callbackIdentity.pageGeneration} does not match current ${this.pageGeneration}`,
       };
     }
-    if (this.owner === "human") {
+    if (this.owner !== "agent") {
       return {
         ok: false,
         code: "user_preempted",
@@ -195,24 +215,29 @@ export class ModeBBrowserControlPlane {
     return { ok: true, identity: this.identity() };
   }
 
-  /** 场景 1：用户点击“接管”切到真 Chrome 窗口 -> 立即递增 controlEpoch、抢占控制权并释放进行中的拖拽。 */
-  userTakeover(): ModeBPageIdentity {
-    if (this.owner === "closed") return this.identity();
-    this.owner = "human";
-    this.presentation = "human_takeover";
-    this.controlEpoch += 1;
-    if (this.drag.active) {
-      this.drag = { active: false, lastReleaseReason: "user_preempted" };
-    }
-    return this.identity();
+  beginTransfer(target: "human" | "agent"): Transfer {
+    if (this.owner !== (target === "human" ? "agent" : "human"))
+      throw new Error("Control transfer unavailable");
+    this.invalidate(target === "human" ? "take" : "release");
+    this.owner = "transferring";
+    this.presentation = "preview_stream";
+    this.transfer = { target, fence: this.identity() };
+    return this.transfer;
   }
 
-  /** 用户交还控制权回 Agent（递增 controlEpoch 避免抢占前的旧计划复活）。 */
-  returnControlToAgent(): ModeBPageIdentity {
-    if (this.owner === "closed") return this.identity();
-    this.owner = "agent";
-    this.presentation = "preview_stream";
-    this.controlEpoch += 1;
+  commitTransfer(token: Transfer) {
+    const { controlEpoch, pageGeneration, documentGeneration } = token.fence;
+    if (
+      this.owner !== "transferring" ||
+      this.transfer !== token ||
+      controlEpoch !== this.controlEpoch ||
+      pageGeneration !== this.pageGeneration ||
+      documentGeneration !== this.documentGeneration
+    )
+      throw new Error("Stale transfer");
+    this.transfer = undefined;
+    this.owner = token.target;
+    this.presentation = token.target === "human" ? "human_takeover" : "preview_stream";
     return this.identity();
   }
 
@@ -264,30 +289,36 @@ export class ModeBBrowserControlPlane {
     return true;
   }
 
-  /** 场景 3：页面发生导航/重建换代 -> 递增 pageGeneration 与 controlEpoch，所有旧代际回调全部失效。 */
-  advancePageGeneration(): ModeBPageIdentity {
-    if (this.owner === "closed") return this.identity();
-    this.pageGeneration += 1;
-    this.controlEpoch += 1;
+  invalidate(reason: Invalidation) {
+    const revokedGrants = [...this.grants];
+    if (this.owner === "closed") return { revokedGrants };
+    this.transfer = undefined;
     this.grants.clear();
-    if (this.drag.active) {
-      this.drag = { active: false, lastReleaseReason: "page_closed" };
+    this.plans.clear();
+    this.controlEpoch++;
+    if (this.drag.active)
+      this.drag = {
+        active: false,
+        lastReleaseReason: reason === "take" ? "user_preempted" : "page_closed",
+      };
+    if (reason === "navigation" || reason === "recreate") this.documentGeneration++;
+    if (reason === "recreate") this.pageGeneration++;
+    if (reason === "timeout") {
+      this.owner = "transferring";
+      this.presentation = "closed";
+    } else if (!["navigation", "subframe", "recreate", "take", "release"].includes(reason)) {
+      this.owner = "closed";
+      this.presentation = "closed";
     }
+    return { revokedGrants };
+  }
+
+  advancePageGeneration() {
+    this.invalidate("recreate");
     return this.identity();
   }
 
-  /** 场景 4：关闭页面/会话 -> 立即清空全部文档授权、失效未决计划并释放拖拽。 */
-  closePage(): { revokedGrants: string[] } {
-    const revokedGrants = [...this.grants];
-    this.grants.clear();
-    this.plans.clear();
-    this.owner = "closed";
-    this.presentation = "closed";
-    this.pageGeneration += 1;
-    this.controlEpoch += 1;
-    if (this.drag.active) {
-      this.drag = { active: false, lastReleaseReason: "page_closed" };
-    }
-    return { revokedGrants };
+  closePage() {
+    return this.invalidate("close");
   }
 }

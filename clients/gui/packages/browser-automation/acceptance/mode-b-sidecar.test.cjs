@@ -103,9 +103,10 @@ async function run() {
     await sidecar.userTakeover();
     assert.equal(sidecar.snapshot().owner, "human");
     rejected(await execute(preempted), "user_preempted");
-    sidecar.returnControlToAgent();
+    await sidecar.returnControlToAgent();
+    assert.equal(sidecar.grantDocument("doc"), true);
     rejected(await execute(preempted), "plan_not_found");
-    rejected(await execute(delayed), "control_epoch_stale");
+    rejected(await execute(delayed), "plan_not_found");
     assert.equal(await text("#count"), "A:0");
     accepted(await execute(prepare(click)));
     assert.equal(await text("#count"), "A:1");
@@ -128,15 +129,16 @@ async function run() {
     );
 
     const stale = prepare(click);
-    const generation = sidecar.snapshot().identity.pageGeneration;
-    accepted(await execute(prepare({ kind: "click", x: 10, y: 150 })));
-    await wait(() => sidecar.snapshot().identity.pageGeneration > generation);
-    rejected(await execute(stale), "page_generation_stale");
+    const generation = sidecar.snapshot().identity.documentGeneration;
+    const navigation = await execute(prepare({ kind: "click", x: 10, y: 150 }));
+    if (!navigation.ok) rejected(navigation, "page_generation_stale");
+    await wait(() => sidecar.snapshot().identity.documentGeneration > generation);
+    rejected(await execute(stale), "plan_not_found");
     rejected(sidecar.prepareAction(readAction("#count")), "grant_revoked");
     assert.equal(sidecar.grantDocument("doc"), true);
     assert.equal(await text("#count"), "B:0");
     console.log(
-      "PASS 3 navigation: real link A -> B advanced pageGeneration, page_generation_stale, DOM B:0",
+      "PASS 3 navigation: real link A -> B advanced documentGeneration, plan_not_found, DOM B:0",
     );
 
     const approvedRead = prepare(readAction("#count"));
@@ -164,7 +166,190 @@ async function run() {
   }
 }
 
-run().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
+const { test } = require("node:test");
+test("real Chromium preview, preemption, drag, navigation and process exit", run);
+function scenario(name, check, headless = true) {
+  test(name, { timeout: 30000 }, async (t) => {
+    const sidecar = await ModeBSidecar.launch({
+      headless,
+      executablePath: process.env.CHROMIUM_EXECUTABLE_PATH,
+    });
+    t.after(() => sidecar.closePage());
+    await sidecar.page.setContent(fixture("A"));
+    await check(sidecar, sidecar.page);
+  });
+}
+const button = { kind: "click", x: 20, y: 20 };
+scenario("take waits for click and rejects its stale receipt", async (s, page) => {
+  const clicked = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const click = page.mouse.click.bind(page.mouse);
+  let dispatched = 0;
+  page.mouse.click = async (...args) => {
+    dispatched++;
+    await click(...args);
+    clicked.resolve();
+    await resume.promise;
+  };
+  const pending = s.executePreparedAction(accepted(s.prepareAction(button)).planId);
+  await clicked.promise;
+  const take = s.userTakeover();
+  const owner = s.snapshot().owner;
+  rejected(s.prepareAction(button), "user_preempted");
+  resume.resolve();
+  const result = await pending;
+  await take;
+  assert.equal(result.ok, false);
+  assert.equal(owner, "transferring");
+  assert.equal(dispatched, 1);
+  assert.equal(await page.textContent("#count"), "A:1");
+});
+scenario("transient secret emits zero bytes", async (s, page) => {
+  const screenshot = page.screenshot.bind(page);
+  page.screenshot = async (...args) => {
+    await page.evaluate(() =>
+      document.body.append(Object.assign(document.createElement("input"), { type: "password" })),
+    );
+    const bytes = await screenshot(...args);
+    await page.evaluate(() => document.querySelector("input").remove());
+    return bytes;
+  };
+  const result = await s.captureFrame();
+  assert.equal(result.buffer?.length ?? 0, 0);
+  rejected(result, "capture_blocked");
+});
+scenario("take waits for mouse up", async (s, page) => {
+  accepted(await s.beginDrag("mouse", { x: 10, y: 70 }));
+  const resume = Promise.withResolvers();
+  const up = page.mouse.up.bind(page.mouse);
+  page.mouse.up = async () => {
+    await resume.promise;
+    await up();
+  };
+  const take = s.userTakeover();
+  const duplicate = s.userTakeover();
+  const owner = s.snapshot().owner;
+  resume.resolve();
+  await Promise.all([take, duplicate]);
+  assert.equal(owner, "transferring");
+  assert.equal(take, duplicate);
+  assert.equal(s.snapshot().owner, "human");
+});
+scenario("navigation invalidates both plan stores", async (s, page) => {
+  accepted(s.prepareAction(button));
+  await page.goto("about:blank#next");
+  assert.deepEqual(s.snapshot().pendingPlanIds, []);
+  assert.equal(s.actions.size, 0);
+});
+for (const failure of ["hang", "reject", "close"]) {
+  scenario("mouse release fails closed: " + failure, async (s, page) => {
+    accepted(await s.beginDrag("mouse", { x: 10, y: 70 }));
+    const resume = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    page.mouse.up = () => {
+      started.resolve();
+      return resume.promise;
+    };
+    const take = s.userTakeover();
+    await started.promise;
+    assert.equal(await s.onWindowFocusLost(), false);
+    if (failure === "close") {
+      await s.closePage();
+      resume.resolve();
+    } else if (failure === "reject") resume.reject(new Error("up failed"));
+    await assert.rejects(take);
+    resume.resolve();
+    await s.closePage();
+    assert.equal(s.snapshot().owner, failure === "close" ? "closed" : "transferring");
+    assert.ok(page.isClosed());
+  });
+}
+scenario("sensitive inputs, shadow DOM and unreadable frames deny capture", async (s, page) => {
+  for (const html of [
+    '<input autocomplete="one-time-code">',
+    '<input autocomplete="cc-number">',
+    '<input name="secret">',
+    '<div id="host"></div><script>host.attachShadow({mode:"closed"}).innerHTML="<input type=password>"</script>',
+    '<iframe src="data:text/html,private"></iframe>',
+    '<div id="host"></div><script>host.attachShadow({mode:"open"}).innerHTML=\'<input type=password>\'</script>',
+  ]) {
+    await page.setContent(html);
+    rejected(await s.captureFrame(), "capture_blocked");
+  }
+});
+scenario("revocation fences late capture and transfer", async (s, page) => {
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  page.screenshot = async () => {
+    started.resolve();
+    await resume.promise;
+    return Buffer.from("private");
+  };
+  const capture = s.captureFrame();
+  await started.promise;
+  const take = s.userTakeover();
+  const closing = s.closePage("revoke");
+  assert.equal(closing, s.closePage());
+  resume.resolve();
+  await assert.rejects(take);
+  rejected(await capture, "page_closed");
+  await closing;
+});
+if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+  test("headedUnavailable without display", async () => {
+    await assert.rejects(ModeBSidecar.launch({ headless: false }), /headedUnavailable/);
+  });
+} else if (process.env.MODE_B_HEADED === "1") {
+  scenario(
+    "headed Chromium blocks human input before and after takeover",
+    async (s, page) => {
+      const state = async () =>
+        (await s.input.send("Browser.getWindowForTarget")).bounds.windowState;
+      assert.equal(await state(), "minimized");
+      await page.mouse.click(20, 20);
+      assert.equal(await page.textContent("#count"), "A:0");
+      accepted(await s.executePreparedAction(accepted(s.prepareAction(button)).planId));
+      await s.userTakeover();
+      assert.equal(await state(), "normal");
+      await page.mouse.click(20, 20);
+      assert.equal(await page.textContent("#count"), "A:2");
+      const release = s.returnControlToAgent();
+      assert.equal(s.snapshot().owner, "transferring");
+      await release;
+      assert.equal(await state(), "minimized");
+      await page.mouse.click(20, 20);
+      assert.equal(await page.textContent("#count"), "A:2");
+    },
+    false,
+  );
+} else console.log("SKIP headed verification (set MODE_B_HEADED=1)");
+for (const reason of ["crash", "disconnect", "host_change"]) {
+  scenario(reason + " revokes plans without restoring agent control", async (s, page) => {
+    s.grantDocument("doc");
+    const plan = accepted(s.prepareAction(button));
+    if (reason === "crash") {
+      const crashed = once(page, "crash");
+      void s.input.send("Page.crash").catch(() => {});
+      await crashed;
+    } else if (reason === "disconnect") await s.browser.close();
+    else await s.closePage("host_change");
+    assert.equal(s.snapshot().owner, "closed");
+    assert.deepEqual(s.snapshot().activeGrantIds, []);
+    assert.deepEqual(s.snapshot().pendingPlanIds, []);
+    rejected(await s.executePreparedAction(plan.planId), "page_closed");
+    await assert.rejects(s.returnControlToAgent());
+  });
+}
+scenario("subframe navigation revokes document access", async (s, page) => {
+  await page.setContent('<iframe srcdoc="one"></iframe>');
+  s.grantDocument("doc");
+  const fence = s.snapshot().identity;
+  const moved = page.waitForEvent("framenavigated");
+  await page.evaluate(() => {
+    document.querySelector("iframe").srcdoc = "two";
+  });
+  await moved;
+  assert.deepEqual(s.snapshot().activeGrantIds, []);
+  assert.equal(s.snapshot().identity.documentGeneration, fence.documentGeneration);
+  assert.ok(s.snapshot().identity.controlEpoch > fence.controlEpoch);
 });
