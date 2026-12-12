@@ -7,6 +7,7 @@
 // 用法：
 //   node scripts/layout-shift-audit.mjs [--out <目录>] [--network slow4g|3g|none] [--record-video] [--label before] [--strict]
 //   node scripts/layout-shift-audit.mjs --compare <beforeDir> <afterDir> [--out <compareDir>]
+import { analyzeComparison, analyzeVideo, writeVideoManifest } from "./support/audit-video.mts";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -60,7 +61,9 @@ if (compareIndex > 0) {
     join(resolve(beforeDir), "videos"),
     join(resolve(afterDir), "videos"),
     compareOut,
+    flagValue("--run-id") ?? undefined,
   );
+  await analyzeComparison(compareOut, flagValue);
   console.log(JSON.stringify({ compared: videos.length, outDir: compareOut, videos }));
   process.exit(0);
 }
@@ -68,7 +71,8 @@ if (compareIndex > 0) {
 const outArg = flagValue("--out");
 const networkPreset = flagValue("--network") ?? "slow4g";
 const label = flagValue("--label") ?? "baseline";
-const recordVideo = process.argv.includes("--record-video");
+const recordVideo =
+  process.argv.includes("--record-video") || process.argv.includes("--analyze-video");
 const strict = process.argv.includes("--strict");
 const requestedWidths = (flagValue("--widths") ?? "desktop,mobile")
   .split(",")
@@ -528,6 +532,20 @@ try {
     },
     results,
   };
+
+  if (recordVideo) {
+    const manifest = writeVideoManifest(
+      videoDir,
+      {
+        recordings: results
+          .map((item) => item.video)
+          .filter(Boolean)
+          .map((file) => join(outDir, file)),
+      },
+      flagValue("--run-id") ?? undefined,
+    );
+    await analyzeVideo(manifest, outDir, flagValue);
+  }
 
   await writeFile(join(outDir, "report.json"), JSON.stringify(jsonReport, null, 2));
   await writeFile(join(outDir, "report.md"), renderLayoutShiftMarkdown(label, results, metadata));
