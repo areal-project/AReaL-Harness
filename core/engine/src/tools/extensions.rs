@@ -1361,7 +1361,7 @@ impl Invocation<'_> {
         update: impl FnOnce(&mut ToolExecution, &mut Option<Vec<Value>>),
     ) -> rt::Result<()> {
         let mut state = self.cell.state.lock().await;
-        let mut candidate = state.thread.clone();
+        let mut candidate = state.tool_progress_candidate();
         let item = candidate
             .turns
             .last_mut()

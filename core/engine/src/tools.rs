@@ -1008,6 +1008,15 @@ pub(super) enum ToolOrigin<'a> {
 #[error("steering was admitted before tool dispatch")]
 pub(super) struct ResponseSteered;
 
+impl State {
+    // 时间随工具记录一起提交，写入失败时保留原会话的可见时间。
+    pub(super) fn tool_progress_candidate(&self) -> Thread {
+        let mut candidate = self.thread.clone();
+        candidate.updated_at = candidate.updated_at.max(now());
+        candidate
+    }
+}
+
 impl Engine {
     pub(super) async fn tool_output_budget(&self, cell: &Cell, call: &ToolCall) -> usize {
         skill::output_budget(cell, call).await
@@ -1427,7 +1436,7 @@ impl Engine {
                 }
                 anyhow::bail!(crate::outcome::TurnCancelled);
             }
-            let mut candidate = state.thread.clone();
+            let mut candidate = state.tool_progress_candidate();
             let turn = candidate.turns.last_mut().unwrap();
             anyhow::ensure!(!turn.items.iter().any(|item| matches!(item, Item::DynamicToolCall { call_id, .. } if call_id == &call.id)), "duplicate tool call ID; refusing replay");
             turn.items.push(item.clone());
@@ -1791,7 +1800,7 @@ impl Engine {
         let projection_ms = projection_started.elapsed().as_secs_f64() * 1000.0;
         let commit_started = std::time::Instant::now();
         let mut state = cell.state.lock().await;
-        let mut candidate = state.thread.clone();
+        let mut candidate = state.tool_progress_candidate();
         let item = candidate
             .turns
             .last_mut()
