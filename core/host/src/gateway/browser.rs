@@ -756,7 +756,7 @@ mod tests {
         assert!(validate("browser.session.open", &p).is_err());
     }
     #[test]
-    fn browser_extensions_are_off_and_legacy_reads_do_not_gain_writes() {
+    fn browser_extensions_are_off_and_read_only_clients_do_not_gain_writes() {
         assert_eq!(BROWSER_METHODS.len(), 14);
         assert_eq!(
             gateway_owner::LocalSession::browser_methods(|_| true, true, true).len(),
