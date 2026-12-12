@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
-import { startReadingFrameProbe, stopReadingFrameProbe } from "./support/reading-frame-probe.mjs";
+import {
+  assertUpwardWheelContract,
+  startReadingFrameProbe,
+  stopReadingFrameProbe,
+} from "./support/reading-frame-probe.mjs";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
@@ -336,6 +340,8 @@ async function createLongActiveTurnReplayServer() {
 
   const vite = await createRendererSmokeServer({
     entry: "test-fixtures/conversation-reading.tsx",
+    // 冷启动时动态加载 Markdown 依赖，开发服务器热重载会清掉已投递的历史快照。
+    server: { hmr: false },
     include: ["@areal/workbench/history-projection"],
     plugins: [
       {
@@ -521,6 +527,20 @@ test("bench-20261209-monkey-moon production-shape replay locks in PR #213, PR #2
   });
   await waitFrames(page, 6);
 
+  // 中断的 Turn 0 默认展开。先落实下方断言要求的折叠态，避免过程组内部展开动画与前插混在一起。
+  const turn0Toggle = page
+    .locator('section[data-turn-id="turn-bench-0"] [data-testid="turn-elapsed"] button')
+    .first();
+  if ((await turn0Toggle.getAttribute("aria-expanded")) === "true") {
+    await turn0Toggle.click();
+    await page
+      .locator('section[data-turn-id="turn-bench-0"] .turn-progress-body')
+      .waitFor({ state: "hidden" });
+    await page.locator(".messages").focus();
+    await page.keyboard.press("End");
+    await waitFrames(page, 6);
+  }
+
   // 2) 启动 Turn 1 每 30ms 流式文本增量。
   let streamTick = 0;
   const streamTimer = setInterval(() => {
@@ -580,6 +600,9 @@ test("bench-20261209-monkey-moon production-shape replay locks in PR #213, PR #2
 
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await startReadingFrameProbe(page, {
+      anchor: { turnId: "turn-bench-1" },
+      captureBaselineText: false,
+      archiveSelector: 'section[data-turn-id="turn-bench-0"]',
       olderItemId: "bench-u0",
       liveItemId: "bench-live-tail",
     });
@@ -615,54 +638,15 @@ test("bench-20261209-monkey-moon production-shape replay locks in PR #213, PR #2
     clearInterval(streamTimer);
   }
 
-  // 验证连续上滚期间仅允许合法的前置插页补偿或贴底写入，不得出现将用户拉回底部的反向回拉写。
-  // 注：Turn 0 被驱逐页在读到顶部时若触发合法前置插页，scrollHeight 会同步增加；此处只排除明确属于前置插页补偿的写入，
-  // 并严格校验：在 Turn 1 活跃区域内（historyCalls 未增长的帧）以及整体探针中绝不发生反向回拉。
   const historyCalls = replay.snapshot();
   assert.ok(
     historyCalls.calls >= 4,
     `expected 4 archive-page reload RPCs across evicted Turn 0 history, got ${JSON.stringify(historyCalls)}`,
   );
 
-  // 校验连续向上滚轮期间 0 次反向回拉 scrollTop 写入（delta > 2px）：
-  // 1) reading-frame-probe 中标记为 frame=N 的写入发生在 sample(N) 与 sample(N+1) 之间；
-  // 2) 允许首帧滚轮发出前仍处于 atTail 的正常 following 贴底写入，以及滚动到 Turn 0 顶部触发被驱逐归档页前置插页时的等量高度补偿；
-  // 3) 任何非贴底、非归档前置插页补偿的正向 scrollTop 写入一律视为流式反向回拉缺陷。
-  const frameByNumber = new Map(upwardWheelProbe.frames.map((frame) => [frame.frame, frame]));
-  const totalPrependDeltaByFrame = new Map();
-  for (const write of upwardWheelProbe.writes) {
-    if (write.delta > 2) {
-      totalPrependDeltaByFrame.set(
-        write.frame,
-        (totalPrependDeltaByFrame.get(write.frame) ?? 0) + write.delta,
-      );
-    }
-  }
-  const reversePullbacks = upwardWheelProbe.writes.filter((write) => {
-    if (write.delta <= 2) return false;
-    const beforeFrame = frameByNumber.get(write.frame);
-    const afterFrame = frameByNumber.get(write.frame + 1) ?? beforeFrame;
-    // 首个滚轮事件到达前的正常 following 贴底写入（remaining <= 2）。
-    if (write.frame <= 3 && afterFrame && afterFrame.remaining <= 2) return false;
-    // Turn 0 顶部触发被驱逐归档页前置插页时的合法锚点补偿：
-    // 必须同时满足位于顶部触发区、该帧存在真实 scrollHeight 增长且补偿量不超过总增长量（排除流式尾部增长叠加后的反向回拉）。
-    const heightGrowth =
-      beforeFrame && afterFrame ? afterFrame.scrollHeight - beforeFrame.scrollHeight : 0;
-    const frameSumDelta = totalPrependDeltaByFrame.get(write.frame) ?? write.delta;
-    if (
-      write.before <= 900 &&
-      write.after <= 1100 &&
-      heightGrowth > 20 &&
-      frameSumDelta <= heightGrowth + 4
-    ) {
-      return false;
-    }
-    return true;
-  });
-  assert.deepEqual(
-    reversePullbacks,
-    [],
-    `detected reverse pull-back scrollTop writes during 30ms streaming upward wheel: ${JSON.stringify(reversePullbacks)}`,
+  assert.ok(
+    assertUpwardWheelContract(upwardWheelProbe) > 0,
+    "expected committed archive compensation",
   );
 
   // 3) PR #213 回归锁：跨压缩边界回读被驱逐页后，Turn 0 必须恰好只有 1 条 userMessage 且全线程 0 个重复 itemId。
@@ -757,39 +741,34 @@ test("bench-20261209-monkey-moon production-shape replay locks in PR #213, PR #2
   );
 
   // 展开 Turn 0 过程组再二次校验展开后的全部条目仍无重复 itemId、无全宽分隔线。
-  const turn0Toggle = page
-    .locator('section[data-turn-id="turn-bench-0"] [data-testid="turn-elapsed"] button')
-    .first();
-  if ((await turn0Toggle.count()) > 0) {
-    await turn0Toggle.click();
-    await waitFrames(page, 6);
-    const expandedAudit = await page.evaluate(() => {
-      const allItemIds = [...document.querySelectorAll("[data-side-item-id]")].map(
-        (node) => node.dataset.sideItemId,
-      );
-      const seen = new Set();
-      const duplicateIds = [];
-      for (const id of allItemIds) {
-        if (seen.has(id)) duplicateIds.push(id);
-        seen.add(id);
-      }
-      return {
-        duplicateIds,
-        fullWidthDividers: document.querySelectorAll(".conversation-event").length,
-        inlineCompactions: document.querySelectorAll('[data-compaction-inline="true"]').length,
-        turn0UserMessages: document.querySelectorAll(
-          'section[data-turn-id="turn-bench-0"] .user-message',
-        ).length,
-      };
-    });
-    assert.equal(expandedAudit.turn0UserMessages, 1);
-    assert.deepEqual(expandedAudit.duplicateIds, []);
-    assert.equal(expandedAudit.fullWidthDividers, 0);
-    assert.ok(
-      expandedAudit.inlineCompactions >= 1,
-      "expanded Turn 0 progress should render quiet inline compaction rows instead of full-width dividers",
+  await turn0Toggle.click();
+  await waitFrames(page, 6);
+  const expandedAudit = await page.evaluate(() => {
+    const allItemIds = [...document.querySelectorAll("[data-side-item-id]")].map(
+      (node) => node.dataset.sideItemId,
     );
-  }
+    const seen = new Set();
+    const duplicateIds = [];
+    for (const id of allItemIds) {
+      if (seen.has(id)) duplicateIds.push(id);
+      seen.add(id);
+    }
+    return {
+      duplicateIds,
+      fullWidthDividers: document.querySelectorAll(".conversation-event").length,
+      inlineCompactions: document.querySelectorAll('[data-compaction-inline="true"]').length,
+      turn0UserMessages: document.querySelectorAll(
+        'section[data-turn-id="turn-bench-0"] .user-message',
+      ).length,
+    };
+  });
+  assert.equal(expandedAudit.turn0UserMessages, 1);
+  assert.deepEqual(expandedAudit.duplicateIds, []);
+  assert.equal(expandedAudit.fullWidthDividers, 0);
+  assert.ok(
+    expandedAudit.inlineCompactions >= 1,
+    "expanded Turn 0 progress should render quiet inline compaction rows instead of full-width dividers",
+  );
 
   assert.deepEqual(errors, []);
 });

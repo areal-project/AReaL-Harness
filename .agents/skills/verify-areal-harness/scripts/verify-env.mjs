@@ -756,28 +756,65 @@ function sessionEnv(session) {
   return { ...env, ...session.env };
 }
 
+function coreRemediation(session) {
+  const quote = (path) => "'" + path.replaceAll("'", "'\\''") + "'";
+  const core = resolve(session.coreBin);
+  const app = core.match(/^(.+\.app)\/Contents\//)?.[1];
+  if (app) return `pnpm --dir clients/gui run dist:local --replace-installed ${quote(app)}`;
+  for (const profile of ["debug", "release-local", "release"]) {
+    if (core === join(REPO_ROOT, "target", profile, "areal")) {
+      return profile === "debug" ? "make build" : `make ${profile}`;
+    }
+  }
+  // 固定验证槽要求同批回执，不能只拷贝单个二进制。
+  const evidence = join(session.evidenceDir, "deployment.json");
+  return `make build && python3 scripts/verification.py deploy --source-dir target/debug --bin-dir ${quote(dirname(core))} --evidence ${quote(evidence)}`;
+}
+
+export async function checkBuildIdentity(session, run = execFileAsync) {
+  const report = join(session.evidenceDir, `doctor-build-${randomUUID()}.json`);
+  const result = { name: "buildIdentity", passed: false, report, errors: [], remediationCommands: [] };
+  try {
+    // doctor 先落盘再以 1 报告检查失败，保留原始证据，不把整段 stdout 包进错误文本。
+    const failure = await run(
+      "python3",
+      [join(REPO_ROOT, "scripts/verification.py"), "doctor", "--core", session.coreBin, "--report", report],
+      { cwd: REPO_ROOT, timeout: 30_000 },
+    ).then(() => null, (error) => error);
+    const parsed = await readJsonOptional(report);
+    if (!parsed) throw failure ?? new Error("Missing build doctor report");
+    result.passed = !failure && parsed.passed === true;
+    if (result.passed) return result;
+    result.errors = parsed.errors?.length ? parsed.errors : [failure?.message ?? "build doctor failed"];
+    if (result.errors.some((message) => message.startsWith("Renderer ") || message.includes(join(GUI_ROOT, "renderer/dist/")))) {
+      result.remediationCommands.push("make gui-build");
+    }
+    if (result.errors.some((message) =>
+      /^(Core[ /]|artifact changed since build|missing real artifact)/.test(message) ||
+      message.includes(join(dirname(session.coreBin), "verification-build.json"))
+    )) {
+      result.remediationCommands.push(coreRemediation(session));
+    }
+  } catch (error) {
+    result.errors = [`buildIdentity: ${error.message}`];
+  }
+  return result;
+}
+
 async function cmdDoctor(flags) {
   const session = await loadSession(flags.session);
   const env = sessionEnv(session);
   const checks = [];
   const errors = [];
 
+  const remediationCommands = [];
+
   // 1. 构建与源码身份一致性（Core / Runtime / Runtime-FS / Renderer）
   if (!flags["skip-build-check"]) {
-    const buildReport = join(session.evidenceDir, `doctor-build-${Date.now()}.json`);
-    try {
-      const { stdout } = await execFileAsync(
-        "python3",
-        [join(REPO_ROOT, "scripts/verification.py"), "doctor", "--core", session.coreBin, "--report", buildReport],
-        { cwd: REPO_ROOT, timeout: 30_000 },
-      );
-      const parsed = JSON.parse(stdout);
-      checks.push({ name: "buildIdentity", passed: Boolean(parsed.passed), report: buildReport });
-      if (!parsed.passed) errors.push(...(parsed.errors ?? ["build doctor failed"]));
-    } catch (error) {
-      checks.push({ name: "buildIdentity", passed: false, report: buildReport, error: error.message });
-      errors.push(`buildIdentity: ${error.stdout || error.message}`);
-    }
+    const build = await checkBuildIdentity(session);
+    checks.push(build);
+    errors.push(...build.errors);
+    remediationCommands.push(...build.remediationCommands);
   }
 
   // 2. 进程存活
@@ -889,6 +926,7 @@ async function cmdDoctor(flags) {
     passed: errors.length === 0,
     checks,
     errors,
+    remediationCommands,
   };
   await writeFile(
     join(session.evidenceDir, "doctor-status.json"),
@@ -1144,7 +1182,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+if (import.meta.main) main().catch((error) => {
   console.error(error?.stack || String(error));
   process.exit(1);
 });
