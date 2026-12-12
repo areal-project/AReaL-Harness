@@ -158,6 +158,7 @@ describe("shared client state", () => {
 });
 
 import * as core from "@areal/client";
+import { desktopDecision, draftReceiptMatches } from "./host-command-lifecycle.js";
 import { searchSidebarRows as searchCatalog } from "./views/sidebarRows.js";
 
 function contracts<T>(group: string, run: (input: T) => unknown) {
@@ -186,7 +187,7 @@ contracts<{
     case "outcome":
       return core.commandOutcome(i.result, i.requestId);
     default:
-      return core.commandDecision(i.result, i.op);
+      return desktopDecision(i.result, i.op);
   }
 });
 contracts<{
@@ -203,7 +204,7 @@ contracts<{
 }>("receiptSelection", (i) => {
   const source =
     core.shouldReadDraft(i.state, i.threads, i.tasks) &&
-    core.draftReceiptMatches(i.draft, i.requestId, i.threads)
+    draftReceiptMatches(i.draft, i.requestId, i.threads)
       ? "draft"
       : core.shouldReadNative(i.state, i.gatewayOwner, i.desktop) &&
           core.nativeReceiptMatches(i.native, i.requestId)

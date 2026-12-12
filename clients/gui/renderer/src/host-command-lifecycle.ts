@@ -9,7 +9,7 @@ import {
   chooseReceiptOwner,
   shouldReadDraft,
   shouldReadNative,
-  draftReceiptMatches,
+  draftReceiptMatches as matchesDraft,
   nativeReceiptMatches,
   taskDraftTimeZone,
 } from "@areal/client";
@@ -37,12 +37,30 @@ export function closedSidePublisher(
   };
 }
 
+// 恢复通知和工作台回执的字段归桌面适配器，纯核只判定协议状态。
+export function desktopDecision(result: HostCommandResult, mode: "settle" | "admit") {
+  const decision = commandDecision(result, mode);
+  if (decision.kind === "continue") return decision;
+  const status = { submissionUnknown: decision.kind === "unknown" };
+  return decision.kind === "unknown"
+    ? ({ ...decision, ...status, kind: "unconfirmed" } as const)
+    : { ...decision, ...status };
+}
+export function draftReceiptMatches(
+  draft: unknown,
+  requestId: string,
+  threads: readonly string[],
+): draft is { receipt: { threadId: string; turnId: string } } {
+  const confirmed = (draft as JsonObject | null)?.submissionUnknown === false;
+  return matchesDraft(draft, confirmed, requestId, threads);
+}
+
 function checkAdmission(
   result: HostCommandResult,
   mode: "settle" | "admit",
   operation?: RecoveryOperation,
 ) {
-  const decision = commandDecision(result, mode);
+  const decision = desktopDecision(result, mode);
   if (decision.kind === "continue") return;
   const { kind, requestId, ...details } = decision;
   const rejected = kind === "rejected";

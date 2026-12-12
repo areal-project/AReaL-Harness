@@ -17,12 +17,10 @@ export function commandDecision(result: JsonObject, mode: "settle" | "admit") {
   const detail = object(result.error) ? result.error : undefined;
   const reason = typeof detail?.reason === "string" ? { reason: detail.reason } : {};
   const requestId = result.commandId;
-  if (state !== "rejected")
-    return { kind: "unconfirmed", requestId, submissionUnknown: true, ...reason } as const;
+  if (state !== "rejected") return { kind: "unknown", requestId, ...reason } as const;
   return {
     kind: "rejected",
     requestId,
-    submissionUnknown: false,
     ...reason,
     ...(typeof detail?.message === "string" && detail.message ? { message: detail.message } : {}),
     ...(typeof detail?.code === "string" && detail.code ? { code: detail.code } : {}),
@@ -96,13 +94,14 @@ export const shouldReadNative = (
 ) => state === "notFound" && gatewayOwner === undefined && authorized;
 export function draftReceiptMatches(
   draft: unknown,
+  confirmed: boolean,
   requestId: string,
   threads: readonly string[],
 ): draft is { receipt: { threadId: string; turnId: string } } {
   return (
     object(draft) &&
     draft.requestId === requestId &&
-    draft.submissionUnknown === false &&
+    confirmed &&
     object(draft.receipt) &&
     typeof draft.receipt.threadId === "string" &&
     threads.includes(draft.receipt.threadId) &&
