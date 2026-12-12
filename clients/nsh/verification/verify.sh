@@ -6,10 +6,16 @@ unset AREAL_NSH_TICKET_FILE
 native=ext/areal-nsh-native
 case "${1:-all}" in
   all)
+    bash verification/verify.sh cold-start
     bash scripts/smoke.sh --require-nsh
+    for workspace in .nsh/rust-describe .nsh/rust; do
+      scripts/nsh.sh verify-graph "$workspace/Cargo.toml"
+    done
     bash verification/verify.sh rust
     bash verification/verify.sh host
     ;;
+  cold-start) python3 verification/cold-start.py ;;
+  release) bash verification/release.sh "$2" "$3" "$4" ;;
   rust)
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
@@ -44,13 +50,13 @@ if cores != [("0.9.0","registry+https://github.com/rust-lang/crates.io-index")]:
     ;;
   host)
     : "${AREAL_TEST_BIN_DIR:?set the absolute directory of the matching areal build}"
-    nsh build . -o .nsh/live-app
-    nsh build verification/LiveProbe.tsx -o .nsh/live-probe
+    scripts/nsh.sh build . -o .nsh/live-app
+    scripts/nsh.sh build verification/LiveProbe.tsx -o .nsh/live-probe
     node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
       verification/target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
     ;;
   target)
-    nsh test --target macos tests/Window.test.tsx
+    scripts/nsh.sh test --target macos tests/Window.test.tsx
     ;;
   attach)
     port="${2:?explicit dev port required}"
@@ -58,7 +64,7 @@ if cores != [("0.9.0","registry+https://github.com/rust-lang/crates.io-index")]:
     [[ "$port" =~ ^[0-9]+$ && "$pid" =~ ^[0-9]+$ ]]
     [[ "$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t)" == "$pid" ]]
     [[ "$(lsof -a -p "$pid" -d cwd -Fn | grep '^n')" == "n$(pwd -P)" ]]
-    nsh test --attach="$port" --device macos tests/Window.test.tsx
+    scripts/nsh.sh test --attach="$port" --device macos tests/Window.test.tsx
     ;;
   media)
     video="${2:?absolute path of isolated window recording required}"
@@ -77,5 +83,5 @@ PY
     pnpm --dir ../gui audit:video -- --media-manifest "$out/media-manifest.json" \
       --question-id R-FLOW-015 --task 'Check chat continuity during sidebar resize' --out "$out/qa" --dry-run
     ;;
-  *) echo "expected all, rust, host, target, attach or media" >&2; exit 2 ;;
+  *) echo "expected all, cold-start, release, rust, host, target, attach or media" >&2; exit 2 ;;
 esac

@@ -79,7 +79,11 @@ run_nsh_clean() {
   log_file="$(mktemp "${TMPDIR:-/tmp}/areal-nsh-smoke.XXXXXX")"
   trap 'rm -f "$log_file"' RETURN
   set +e
-  (cd "$NSH_DIR" && CI=1 NO_COLOR=1 TERM=dumb nsh "$subcmd" . >"$log_file" 2>&1)
+  local -a command=(scripts/nsh.sh "$subcmd" .)
+  if [[ "$REQUIRE_NSH" == 1 && "$subcmd" == test && "$(uname -sm)" == "Darwin arm64" ]]; then
+    command=(python3 verification/cold-start.py test)
+  fi
+  (cd "$NSH_DIR" && CI=1 NO_COLOR=1 TERM=dumb "${command[@]}" >"$log_file" 2>&1)
   local status=$?
   set -e
   # 剥离 TTY 进度条回车覆盖帧，避免刷屏截断真实编译或单测报错。
