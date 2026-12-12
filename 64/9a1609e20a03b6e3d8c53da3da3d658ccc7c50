@@ -1,0 +1,39 @@
+clients/gui/design-system/popup-anchors.json
+  s_22cd3f858ae310::t_aacf83bd4dad67 14,24,26
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_22cd3f858ae310::t_62a063c9a32dd9 14,151-182
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  s_22cd3f858ae310::t_651614e9d2c95d 1,6,9,16,18-19,21-22,262-272
+clients/gui/renderer/src/views/SidebarCustomSection.tsx
+  s_22cd3f858ae310::t_d7cea5d46e9a5b 1-218
+clients/gui/renderer/src/views/SidebarOrganizeMenu.tsx
+  s_22cd3f858ae310::t_c22716fcd8661a 1-169
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_22cd3f858ae310::t_bd633de45ccefb 1-514
+clients/gui/renderer/src/views/SidebarScrollTree.tsx
+  s_22cd3f858ae310::t_cd19d83c2c814c 1-387
+clients/gui/renderer/src/views/SidebarTaskRows.tsx
+  s_22cd3f858ae310::t_25376bde71b2af 1-284
+clients/gui/renderer/src/views/sidebarRows.ts
+  s_22cd3f858ae310::t_fe0cee56a20701 1-78
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_22cd3f858ae310::t_f72907e3c967dc 18
+clients/gui/scripts/sidebar-p2-ui-smoke.mjs
+  s_22cd3f858ae310::t_ba1a8cf7e6be51 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "649a1609e20a03b6e3d8c53da3da3d658ccc7c50",
+  "prompts": {},
+  "sessions": {
+    "s_22cd3f858ae310": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a269d2-1a0c-7b73-bb16-cd057f585773",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
