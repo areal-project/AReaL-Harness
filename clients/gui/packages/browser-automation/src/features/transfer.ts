@@ -1,3 +1,5 @@
+import { connect } from "node:net";
+import { once } from "node:events";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   constants,
@@ -334,6 +336,71 @@ async function readVersion(path: string, valid: () => boolean) {
 }
 
 // 私有头只在提供方内部传递。虚拟源没有监听套接字，其他标签和复用端口均取不到内容。
+type DocumentSource = { read(name: string): Promise<Buffer>; close(): void };
+type Binding = { documentRef: string; fence: Fence; scope: string; socket: string; secret: string };
+const bindings = new WeakMap<Page, { binding: Binding; source: DocumentSource }>();
+
+// 仅 Host 能在私有提供方通道发起绑定。单连接串行传输，避免多资源响应串线。
+async function bindDocument(ctx: Context) {
+  const page = selected(ctx).side.page;
+  const binding = ctx.params as Binding;
+  const socket = connect(binding.socket);
+  socket.on("error", () => socket.destroy());
+  await once(socket, "connect");
+  socket.write(binding.secret);
+  const input = socket[Symbol.asyncIterator]();
+  let carry: Buffer = Buffer.alloc(0);
+  async function exact(size: number) {
+    const result = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      if (!carry.length) {
+        const next = await input.next();
+        check(!next.done && Buffer.isBuffer(next.value));
+        carry = next.value;
+      }
+      const n = carry.copy(result, offset);
+      carry = carry.subarray(n);
+      offset += n;
+    }
+    return result;
+  }
+  let pending = Promise.resolve();
+  function close() {
+    clearTimeout(timer);
+    page.off("close", close);
+    socket.destroy();
+    if (bindings.get(page)?.source === source) bindings.delete(page);
+  }
+  const source: DocumentSource = {
+    close,
+    read(name) {
+      const result = pending.then(async () => {
+        const bytes = Buffer.from(name);
+        check(bytes.length > 0 && bytes.length <= 4096 && !socket.destroyed);
+        const header = Buffer.alloc(4);
+        header.writeUInt32BE(bytes.length);
+        socket.write(Buffer.concat([header, bytes]));
+        const size = (await exact(4)).readUInt32BE();
+        check(size <= MAX_BYTES);
+        return exact(size);
+      });
+      pending = result.then(
+        () => {},
+        () => {},
+      );
+      return result;
+    },
+  };
+  bindings.get(page)?.source.close();
+  const timer = setTimeout(() => {
+    if (bindings.get(page)?.source === source) close();
+  }, 10000).unref();
+  bindings.set(page, { binding, source });
+  page.once("close", close);
+  return { confirmed: true };
+}
+
 function ephemeralOrigin() {
   return "https://" + randomBytes(16).toString("hex") + ".invalid";
 }
@@ -342,6 +409,7 @@ export async function prepareDocument(
   target: Target,
   scope: string,
   origin = ephemeralOrigin(),
+  source?: DocumentSource,
 ) {
   check(
     input.projectId === target.projectId && input.threadId === target.threadId && input.valid(),
@@ -351,19 +419,20 @@ export async function prepareDocument(
       !/^(?:[a-z]+:|[\\/]{2})/i.test(input.path) &&
       /\.html?$/i.test(input.path),
   );
-  const root = await realpath(input.workspacePath);
+  const root = source ? input.workspacePath : await realpath(input.workspacePath);
   const requested = resolve(root, input.path);
-  const file = await realpath(requested);
+  const file = source ? requested : await realpath(requested);
   check(
     /\.html?$/i.test(file) && !basename(file).startsWith(".") && !basename(file).includes("\\"),
   );
   check(scope === "exactHtml" || (scope === "workspaceDirectory" && within(root, file)));
-  const bytes = await readVersion(file, input.valid);
-  check(
-    (await realpath(requested)) === file &&
-      (await realpath(input.workspacePath)) === root &&
-      input.valid(),
-  );
+  const bytes = source ? await source.read(basename(file)) : await readVersion(file, input.valid);
+  if (!source)
+    check(
+      (await realpath(requested)) === file &&
+        (await realpath(input.workspacePath)) === root &&
+        input.valid(),
+    );
 
   const prefix = "/" + randomBytes(16).toString("hex") + "/";
   const entry = origin + prefix + encodeURIComponent(basename(file));
@@ -377,6 +446,7 @@ export async function prepareDocument(
     revoke() {
       live = false;
       secret.fill(0);
+      source?.close();
     },
     async resource(raw: string, header: string) {
       check(
@@ -406,7 +476,11 @@ export async function prepareDocument(
       check(mime && (entryRequest || scope === "workspaceDirectory"));
       const path = resolve(dirname(file), ...parts);
       check(within(dirname(file), path));
-      const body = entryRequest ? bytes : await readVersion(path, valid);
+      const body = entryRequest
+        ? bytes
+        : source
+          ? await source.read(parts.join("/"))
+          : await readVersion(path, valid);
       check(valid());
       return {
         body,
@@ -431,8 +505,31 @@ async function openDocument(ctx: Context, p: Params) {
   const origin = ephemeralOrigin();
   const file = ctx.transferHooks?.resolveDocument?.(p.documentRef, origin);
   check(file);
-  const doc = await prepareDocument(file, p.fence.page.target, p.scope, origin);
-  check(selected(ctx) === tab && tab.generation === p.fence.documentGeneration);
+  const pending = bindings.get(page);
+  if (pending) {
+    check(
+      pending.binding.documentRef === p.documentRef &&
+        pending.binding.scope === p.scope &&
+        same(pending.binding.fence, p.fence),
+    );
+    bindings.delete(page);
+  }
+  const doc = await prepareDocument(
+    file,
+    p.fence.page.target,
+    p.scope,
+    origin,
+    pending?.source,
+  ).catch((error) => {
+    pending?.source.close();
+    throw error;
+  });
+  try {
+    check(file.valid() && selected(ctx) === tab && tab.generation === p.fence.documentGeneration);
+  } catch (error) {
+    doc.revoke();
+    throw error;
+  }
   documents.get(page)?.();
   let loading = true;
   const route = async (route: Route) => {
@@ -667,6 +764,7 @@ export const transfer = {
   prefix: "browser.transfer.",
   enabled: true,
   async handle(ctx: Context): Promise<Record<string, unknown>> {
+    if (ctx.method === "browser.transfer.bindDocument") return bindDocument(ctx);
     const p = ctx.params as Params;
     const receipt = { confirmed: true, op: p.op, fence: p.fence };
     try {
