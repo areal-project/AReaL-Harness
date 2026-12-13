@@ -498,10 +498,14 @@ test("real multi-page session stops in-flight resources without closing a tab", 
   await pages.command("first", { op: "stop" });
   await end.promise;
   assert(!first.loading && !first.side.page.isClosed());
+  await first.side.page.setContent(
+    "<style>html{scrollbar-gutter:stable}body{height:1000px}</style>",
+  );
   await pages.resize(first, { width: 500, height: 400, scale: 2 });
+  assert.deepEqual(first.viewport, { width: 500, height: 400, scale: 2 });
   await first.side.userTakeover();
   assert.equal(await first.side.page.evaluate(() => devicePixelRatio), 2);
-  assert.ok(await first.side.pixels("png"));
+  assert.equal((await first.side.pixels("png")).readUInt32BE(16), first.viewport.width);
   assert.equal(await first.side.page.evaluate(() => devicePixelRatio), 2);
   await first.side.returnControlToAgent();
   const second = await pages.command("first", { op: "createTab" });

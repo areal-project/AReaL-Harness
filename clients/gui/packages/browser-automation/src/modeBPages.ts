@@ -51,8 +51,11 @@ export class Pages {
       deviceScaleFactor: scale,
       mobile: false,
     });
-    const { cssLayoutViewport: v } = await tab.side.input.send("Page.getLayoutMetrics");
-    tab.viewport = { width: v.clientWidth, height: v.clientHeight, scale };
+    // 经典滚动条会随页面内容改变 clientWidth。下一页和帧的尺寸必须保留完整的设备视口。
+    const applied = tab.side.page.viewportSize();
+    if (!applied || applied.width !== width || applied.height !== height)
+      throw Error("Viewport mismatch");
+    tab.viewport = { ...applied, scale };
   }
   async command(id: string, p: PageInput) {
     const tab = this.tabs.get(id)!;

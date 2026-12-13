@@ -148,6 +148,7 @@ async function inspect(
     // 每个子文档都要有自己的隔离上下文。跨进程或不可读的文档不能参与合成。
     let loading = false;
     let scale = 1;
+    let viewport: { width: number; height: number } | undefined;
     const pending = [frameTree];
     while (pending.length) {
       const tree = pending.pop()!;
@@ -168,6 +169,7 @@ async function inspect(
         )
           return;
         if (!["interactive", "complete"].includes(state)) return;
+        viewport = { width, height };
         scale = 1 / dpr;
         loading = state === "interactive";
       }
@@ -203,7 +205,9 @@ async function inspect(
     }
     if (loading || (!fullPage && scale !== 1)) {
       const { cssVisualViewport: v } = await session.send("Page.getLayoutMetrics");
-      const rect = clip ?? { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight };
+      // clientWidth 不含非覆盖式滚动条，整帧必须与输入坐标所用的 CSS 视口一致。
+      if (!viewport) return;
+      const rect = clip ?? { x: 0, y: 0, ...viewport };
       if (!(scale >= 0.25 && scale <= 2) || !unchanged()) return;
       // 有设备模拟时必须在设置 DPR 的原会话中截图，另一个会话退出会重置设备参数。
       const result = await (viewportSession ?? session).send("Page.captureScreenshot", {

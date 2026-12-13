@@ -193,7 +193,7 @@ module.exports = async function ({ headed = false } = {}) {
             mobile: false,
           });
           await page.setContent(
-            `<body style="margin:0;height:1800px"><iframe style="position:absolute;left:7px;top:${410 / zoom}px;zoom:${zoom};border:0" srcdoc="<button style=width:100px;height:90px>Frame</button>"></iframe>`,
+            `<style>html{scrollbar-gutter:stable}</style><body style="margin:0;height:1800px"><iframe style="position:absolute;left:7px;top:${410 / zoom}px;zoom:${zoom};border:0" srcdoc="<button style=width:100px;height:90px>Frame</button>"></iframe>`,
           );
           await page.evaluate(() => scrollTo(0, 400));
           assert(Math.abs((await page.evaluate(() => devicePixelRatio)) - dpr) < 0.001);
