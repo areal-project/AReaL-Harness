@@ -4,6 +4,7 @@ import type { BrowserAction } from "./host-tool-types.js";
 import type { Dialog } from "playwright-core";
 import { browserCommandSchema, type BrowserCommand } from "./upstream/schema/commands.js";
 import { failure, success } from "./host-tool.js";
+import { interruptCapture } from "./modeBCapture.js";
 import type { ModeBSidecar } from "./modeBSidecar.js";
 
 const refused = new Set(["evaluate", "recordingStart", "recordingStatus", "recordingCancel"]);
@@ -83,6 +84,7 @@ export class PageCommands {
   private dialog?: { id: string; handle: Dialog };
   constructor(readonly side: ModeBSidecar) {
     side.page.on("dialog", (handle) => {
+      interruptCapture(side.page);
       if (
         side.snapshot().owner !== "agent" ||
         this.dialog ||

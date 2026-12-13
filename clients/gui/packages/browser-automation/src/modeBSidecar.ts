@@ -425,31 +425,6 @@ export class ModeBSidecar {
     }
   }
 
-  private async metrics() {
-    const { frameTree } = await this.input.send("Page.getFrameTree");
-    const { executionContextId } = await this.input.send("Page.createIsolatedWorld", {
-      frameId: frameTree.frame.id,
-      worldName: "areal-window-metrics",
-    });
-    const { result } = await this.input.send("Runtime.evaluate", {
-      expression: "[innerWidth,innerHeight,devicePixelRatio]",
-      contextId: executionContextId,
-      returnByValue: true,
-    });
-    const [width, height, deviceScaleFactor] = result.value as number[];
-    if (
-      !Number.isInteger(width) ||
-      !Number.isInteger(height) ||
-      width < 1 ||
-      height < 1 ||
-      width > 1920 ||
-      height > 1080 ||
-      !(deviceScaleFactor >= 0.5 && deviceScaleFactor <= 4)
-    )
-      throw Error("Invalid viewport");
-    return { width, height, deviceScaleFactor, mobile: false };
-  }
-
   async pixels(
     type: "jpeg" | "png",
     clip?: { x: number; y: number; width: number; height: number },
@@ -462,35 +437,7 @@ export class ModeBSidecar {
       !this.inspector &&
       this.snapshot().owner === owner &&
       this.snapshot().identity.controlEpoch === identity.controlEpoch;
-    return this.track(async () => {
-      if (!valid()) return;
-      const metrics = await this.metrics();
-      // Playwright 的 CSS 像素路径会重写整个设备模拟参数。非默认 DPR 只调整本次截图的缩放。
-      const screenshot = async () => {
-        const { cssVisualViewport: v } = await this.input.send("Page.getLayoutMetrics");
-        const rect = clip ?? { x: 0, y: 0, width: metrics.width, height: metrics.height };
-        if (!valid()) throw Error("Stale screenshot");
-        const result = await this.input.send("Page.captureScreenshot", {
-          format: type,
-          ...(type === "jpeg" ? { quality: 70 } : {}),
-          clip: {
-            ...rect,
-            x: rect.x + v.pageX,
-            y: rect.y + v.pageY,
-            scale: 1 / metrics.deviceScaleFactor,
-          },
-          captureBeyondViewport: false,
-        });
-        return Buffer.from(result.data, "base64");
-      };
-      const page =
-        metrics.deviceScaleFactor !== 1
-          ? new Proxy(this.page, {
-              get: (target, key) => (key === "screenshot" ? screenshot : Reflect.get(target, key)),
-            })
-          : this.page;
-      return guardedCapture(page, type, valid, clip);
-    });
+    return this.track(() => guardedCapture(this.page, type, valid, clip));
   }
 
   async submitSearch(frameId: string, backendNodeId: number, valid: () => void) {

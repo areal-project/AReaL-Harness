@@ -89,7 +89,8 @@ const model = createServer(async (request, response) => {
     ) {
       assert(body.tools.some((tool) => tool.function?.name === "browser_v1"));
       browserModel.ready = true;
-      const pageId = await until(() => browserModel.pageId, "open before scheduled click", 20000);
+      // 模型等待的总时限要覆盖 Host 打开页面（30 秒）、恢复回执、订阅和首帧。
+      const pageId = await until(() => browserModel.pageId, "open before scheduled click", 45000);
       const next = browserModel.audit.shift();
       browserModel.sent = !browserModel.audit.length;
       skillTool = { name: "browser_v1", args: next(pageId) };

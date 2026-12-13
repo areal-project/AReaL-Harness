@@ -56,10 +56,50 @@ function startGuard() {
   return null;
 }
 
+// 模态框会挂起渲染进程，甚至可能阻塞创建 CDP 会话。每次截图都需要一个独立的取消点，
+// 使处理对话框的命令可以继续，迟到的字节不得交付。
+const pending = new WeakMap<Page, Set<() => void>>();
+export function interruptCapture(page: Page) {
+  for (const cancel of pending.get(page) ?? []) cancel();
+}
+
 export async function guardedCapture(
   page: Page,
   type: "jpeg" | "png",
   valid: () => boolean,
+  clip?: { x: number; y: number; width: number; height: number },
+  fullPage = false,
+) {
+  if (!valid()) return;
+  const active = pending.get(page) ?? new Set<() => void>();
+  pending.set(page, active);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const cancelled = new Promise<undefined>((resolve) =>
+    signal.addEventListener("abort", () => resolve(undefined), { once: true }),
+  );
+  const cancel = () => controller.abort();
+  const timer = setTimeout(cancel, 2500);
+  timer.unref();
+  active.add(cancel);
+  try {
+    const capture = inspect(page, type, () => !signal.aborted && valid(), signal, clip, fullPage)
+      .catch(() => undefined)
+      .then((bytes) => {
+        if (!signal.aborted && valid()) return bytes;
+        bytes?.fill(0);
+      });
+    return await Promise.race([capture, cancelled]);
+  } finally {
+    active.delete(cancel);
+    clearTimeout(timer);
+  }
+}
+async function inspect(
+  page: Page,
+  type: "jpeg" | "png",
+  valid: () => boolean,
+  signal: AbortSignal,
   clip?: { x: number; y: number; width: number; height: number },
   fullPage = false,
 ) {
@@ -72,12 +112,11 @@ export async function guardedCapture(
   const session = await page.context().newCDPSession(page);
   let bytes: Buffer | undefined;
   const guards: string[] = [];
-  let expired = false;
-  const timer = setTimeout(() => {
-    expired = true;
+  const detach = () => {
     void session.detach().catch(() => {});
-  }, 2500);
-  timer.unref();
+  };
+  if (signal.aborted) return detach();
+  signal.addEventListener("abort", detach, { once: true });
   // 封闭的 shadow root 无法安装观察器。拒绝整帧，避免把未检查的内容当成安全。
   const opaque = async () => {
     const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
@@ -109,11 +148,15 @@ export async function guardedCapture(
       });
       if (tree === frameTree) {
         const ready = await session.send("Runtime.evaluate", {
-          expression: "[document.readyState,devicePixelRatio]",
+          expression: "[document.readyState,devicePixelRatio,innerWidth,innerHeight]",
           contextId: executionContextId,
           returnByValue: true,
         });
-        const [state, dpr] = ready.result.value as [string, number];
+        const [state, dpr, width, height] = ready.result.value as [string, number, number, number];
+        if (
+          !(width >= 1 && height >= 1 && width <= 1920 && height <= 1080 && dpr >= 0.5 && dpr <= 4)
+        )
+          return;
         if (!["interactive", "complete"].includes(state)) return;
         scale = 1 / dpr;
         loading = state === "interactive";
@@ -148,7 +191,7 @@ export async function guardedCapture(
       )
         return;
     }
-    if (loading) {
+    if (loading || (!fullPage && scale !== 1)) {
       const { cssVisualViewport: v } = await session.send("Page.getLayoutMetrics");
       const rect = clip ?? { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight };
       if (!(scale >= 0.25 && scale <= 2) || !unchanged()) return;
@@ -173,16 +216,16 @@ export async function guardedCapture(
       const after = await finish(guards.pop()!);
       if (after.result.value !== true) return;
     }
-    if (expired || !unchanged()) return;
+    if (!unchanged()) return;
     const output = bytes;
     bytes = undefined;
     return output;
   } catch {
     return;
   } finally {
-    clearTimeout(timer);
     bytes?.fill(0);
     await Promise.allSettled(guards.map(finish));
     await session.detach().catch(() => {});
+    signal.removeEventListener("abort", detach);
   }
 }

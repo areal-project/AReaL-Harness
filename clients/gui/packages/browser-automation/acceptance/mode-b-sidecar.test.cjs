@@ -264,6 +264,34 @@ for (const failure of ["hang", "reject", "close"]) {
     assert.ok(page.isClosed());
   });
 }
+scenario("a stalled frame times out and erases its late pixels", async (s, page) => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const shot = page.screenshot.bind(page);
+  const late = Buffer.from([1, 2, 3]);
+  page.screenshot = async () => {
+    started.resolve();
+    await release.promise;
+    return late;
+  };
+  try {
+    const result = s.pixels("jpeg");
+    await started.promise;
+    assert.equal(await result, undefined);
+  } finally {
+    release.resolve();
+    page.screenshot = shot;
+  }
+  assert.equal(
+    await waitForCondition(
+      () => late.every((byte) => byte === 0),
+      5000,
+      new AbortController().signal,
+    ),
+    "matched",
+  );
+  assert.ok((await s.pixels("jpeg"))?.length);
+});
 scenario("sensitive inputs, shadow DOM and unreadable frames deny capture", async (s, page) => {
   for (const html of [
     '<input autocomplete="one-time-code">',
