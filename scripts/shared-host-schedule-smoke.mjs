@@ -138,7 +138,7 @@ const model = createServer(async (request, response) => {
     response.destroy(error);
   }
 });
-async function setup() {
+async function setup(electronCandidate) {
   root = await realpath(await mkdtemp("/tmp/ah-host-schedules-"));
   home = join(root, "host");
   user = join(root, "user");
@@ -159,7 +159,7 @@ async function setup() {
     modelRequests: [],
     cleanup: [],
     excluded: [
-      ...(process.argv.includes("--electron-candidate") ? [] : ["Electron UI"]),
+      ...(electronCandidate ? [] : ["Electron UI"]),
       "Keychain",
       "external model",
       "physical phone",
@@ -440,6 +440,7 @@ export async function serveSmokeBrowser({ core, home, registration }) {
 async function browserCandidate({
   capabilities = [],
   fixture,
+  electronCandidate,
   run,
   headed = false,
   persistent = false,
@@ -1347,9 +1348,7 @@ async function browserCandidate({
       async () => (await readTask(project)).runs[0].status === "completed",
       "candidate run settles",
     );
-    if (process.argv.includes("--electron-candidate")) {
-      const { electronCandidate } =
-        await import("../clients/gui/scripts/browser-candidate-electron.test.mjs");
+    if (electronCandidate) {
       const isolated = join(root, "electron");
       await mkdir(isolated);
       await electronCandidate({
@@ -1666,12 +1665,12 @@ async function otherSchedules() {
   assert(evidence.modelRequests.length > 0, "real Core used local deterministic model");
 }
 async function execute(options) {
-  await setup();
+  await setup(options?.electronCandidate);
   let failure;
   try {
     await browserCandidate(options);
     browserModel = undefined;
-    if (!options && !process.argv.includes("--electron-candidate")) await otherSchedules();
+    if (!options) await otherSchedules();
   } catch (error) {
     failure = error;
     evidence.error = { message: error.message, stack: error.stack };
@@ -1724,7 +1723,7 @@ async function execute(options) {
 // 夹具包含独立的 Host、调度模型和原生浏览器，调用方在排空并接管后执行检查。
 let active = false;
 export async function withBrowserCandidate(options) {
-  assert.equal(typeof options.run, "function");
+  assert.equal(typeof (options.electronCandidate ?? options.run), "function");
   assert(!active, "Only one candidate per process");
   active = true;
   try {
@@ -1740,10 +1739,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.argv.includes("--tool-audit")) await execute({ audit: true });
   else if (process.argv.includes("--headed")) await execute({ headed: true });
   else {
-    if (!process.argv.includes("--electron-candidate")) {
-      // 每次启动独立 Host、项目、模型及站点，避免跨用例复用调度或审批。
-      execFileSync(process.execPath, [process.argv[1], "--headed"], { stdio: "inherit" });
-    }
+    // 每次启动独立 Host、项目、模型及站点，避免跨用例复用调度或审批。
+    execFileSync(process.execPath, [process.argv[1], "--headed"], { stdio: "inherit" });
     await execute();
   }
 }

@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { withBrowserCandidate } from "../../../scripts/shared-host-schedule-smoke.mjs";
 import { writeFile, readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 const gui = fileURLToPath(new URL("../", import.meta.url));
@@ -213,4 +214,8 @@ export async function electronCandidate({
   } finally {
     await electron.close();
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await withBrowserCandidate({ electronCandidate });
 }
