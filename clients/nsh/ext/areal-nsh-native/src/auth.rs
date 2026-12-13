@@ -135,6 +135,7 @@ fn endpoint() -> Result<Value> {
 }
 fn persistent_key() -> Result<SecKey> {
     match ItemSearchOptions::new()
+        // 过渡：到 0.2.0 删此查询适配，改用直接指定数据保护钥匙串的接口。
         .ignore_legacy_keychains()
         .class(ItemClass::key())
         .key_class(KeyClass::private())
