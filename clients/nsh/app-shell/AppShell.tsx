@@ -1,4 +1,4 @@
-import { Application } from "nsh/desktop";
+import { Application, Window, windowState } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import {
   Scroll,
@@ -6,6 +6,8 @@ import {
   Text,
   View,
   cleanup,
+  computed,
+  untracked,
   colorScheme,
   perfStats,
   setColorScheme,
@@ -14,6 +16,20 @@ import {
   signal,
 } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { installActions, shellActions } from "./actions";
+import { commands } from "./commands";
+import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
+import { Sidebar } from "../features/sidebar/Sidebar";
+import {
+  locate,
+  navigationAfter,
+  projectIndex,
+  type Navigation,
+  type ShellProjectRow,
+} from "../features/sidebar/index";
+import { ReviewPane } from "../features/diff/Review";
+import { launch, surfaceUrl, type Surface, type BoundSession } from "../features/surfaces/launch";
+import { Notices, notify } from "../ui-kit/Workbench";
 import { ChatFeature } from "../features/chat/ChatFeature";
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
@@ -37,12 +53,7 @@ export type AppShellProps = {
   demo: boolean;
 };
 
-export type ShellProjectRow = {
-  projectId: string;
-  name?: string;
-  summaries?: { items?: Array<{ id: string; name?: string }> };
-};
-
+export type { ShellProjectRow };
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 420;
 
@@ -71,11 +82,13 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
   let pending = Promise.resolve();
   const save = (key: string, value: string) => {
     // Storage 异步完成，按编辑顺序提交，退出时等待已入队的保存。
-    pending = pending.then(() => Storage.setItem(key, value)).catch(() => {});
-    return pending;
+    const write = pending.then(() => Storage.setItem(key, value));
+    pending = write.catch(() => {});
+    return write;
   };
   const memoryLedgers = new Map<string, string>();
-  const memoryDrafts = new Map<string, { text: string; revision: number }>();
+  type Draft = Parameters<ThreadPersistenceStore["saveDraft"]>[2];
+  const memoryDrafts = new Map<string, Draft>();
   const ledgerKey = (projectId: string, threadId: string) =>
     JSON.stringify(["areal:nsh", namespace, "ledger", projectId, threadId]);
   const draftKey = (projectId: string, threadId: string) =>
@@ -88,6 +101,7 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
       if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
       try {
         const stored = await Storage.getItem(key);
+        if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
         if (stored) memoryLedgers.set(key, stored);
         return stored ?? null;
       } catch {
@@ -96,18 +110,27 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
     },
     async saveLedger(projectId, threadId, ledgerJson) {
       const key = ledgerKey(projectId, threadId);
-      memoryLedgers.set(key, ledgerJson);
       await save(key, ledgerJson);
+      memoryLedgers.set(key, ledgerJson);
     },
     async loadDraft(projectId, threadId) {
       const key = draftKey(projectId, threadId);
       if (memoryDrafts.has(key)) return memoryDrafts.get(key) ?? null;
       try {
         const raw = await Storage.getItem(key);
+        if (memoryDrafts.has(key)) return memoryDrafts.get(key) ?? null;
         if (!raw) return null;
-        const parsed = JSON.parse(raw) as { text?: unknown; revision?: unknown };
+        const parsed = JSON.parse(raw) as {
+          text?: unknown;
+          revision?: unknown;
+          attachments?: unknown;
+        };
         if (typeof parsed.text === "string" && typeof parsed.revision === "number") {
-          const entry = { text: parsed.text, revision: parsed.revision };
+          const entry: Draft = {
+            text: parsed.text,
+            revision: parsed.revision,
+            ...(Array.isArray(parsed.attachments) ? { attachments: parsed.attachments } : {}),
+          };
           memoryDrafts.set(key, entry);
           return entry;
         }
@@ -119,7 +142,9 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
     async saveDraft(projectId, threadId, draft) {
       const key = draftKey(projectId, threadId);
       memoryDrafts.set(key, draft);
-      await save(key, JSON.stringify(draft));
+      await save(key, JSON.stringify(draft)).catch(() =>
+        notify("Draft kept in memory. Storage unavailable."),
+      );
     },
   };
 }
@@ -131,7 +156,10 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
 export function AppShell(props: AppShellProps) {
   const shellBridge = new SessionBridge();
   let threadStore: ReturnType<typeof createThreadPersistenceStore>;
-  const Chat = props.slots?.chat ?? ChatFeature;
+  const Chat: (
+    props: Parameters<typeof ChatFeature>[0] & ChatActions,
+  ) => ReturnType<typeof ChatFeature> = props.slots?.chat ?? ChatFeature;
+  const host: WorkbenchHost = props.adapter;
   const sidebarWidth = signal(220);
   const inspectorOpen = signal(false);
   const fpsOverlay = signal(false);
@@ -141,21 +169,151 @@ export function AppShell(props: AppShellProps) {
   const metrics = signal<BenchmarkMetrics>({ turnCount: 0, streaming: false });
   let disposed = false;
 
-  // 默认开启原生 perfStats 采样（不在窗口叠加浮层，避免遮挡，可通过侧栏按钮按需展开）。
+  // 只在离线演示中采样性能。
   try {
-    setFpsEnabled(true);
+    setFpsEnabled(props.demo);
     setFpsMode("hidden");
   } catch {
     // headless 测试环境无图形性能监视器。
   }
 
+  const navigation = signal<Navigation[]>([]);
+  const groups = computed(() => projectIndex(projects(), navigation()));
+  const palette = signal(false);
+  const busy = signal("");
+  const findOpen = signal(false);
+  const step = signal<ChatActions["findStepSignal"]>(undefined);
+  const focus = signal(0);
+  const turns = signal<string[]>([]);
+  const anchors = new Map<string, Anchor>();
+  let connection = "",
+    generation = "";
+  let switchId = 0;
+  const select = async (target: Target) => {
+    const id = ++switchId;
+    if (!locate(groups(), target)) return;
+    await threadStore.flush();
+    if (disposed || id !== switchId || !locate(groups(), target)) return;
+    findOpen.set(false);
+    step.set(undefined);
+    if (!active() || keyOf(active()!) !== keyOf(target)) {
+      turns.set([]);
+      active.set(target);
+    }
+    focus.update((n) => n + 1);
+  };
+  const mutations = commands(host, groups, select, (message) => {
+    if (message === "Request declined") {
+      busy.set("");
+      notify(message);
+    } else busy.set(message);
+  });
+  const actions = shellActions(
+    () => palette.set(true),
+    () => {
+      const group =
+        groups().find((g) => g.project.projectId === active()?.projectId) ?? groups()[0];
+      if (!group || !host.command || !host.authority?.()?.capabilities.canSend)
+        return notify("New conversation unavailable");
+      void mutations.run(group);
+    },
+    () => findOpen.set(true),
+    (direction) => {
+      findOpen.set(true);
+      step.set({ seq: (step()?.seq ?? 0) + 1, direction });
+    },
+  );
+  installActions(actions);
+
+  function bound(): BoundSession | null {
+    const origin = host.httpOrigin?.();
+    const target = active();
+    if (!origin || !host.authority?.() || !connection || (target && !locate(groups(), target)))
+      return null;
+    // 网页用来源别名查找项目，草稿和会话订阅仍按原项目隔离。
+    const row = locate(groups(), target);
+    const webProjectId = row?.owner.id;
+    if (
+      row &&
+      groups().some(
+        (g) =>
+          g.project.projectId !== target?.projectId &&
+          (g.project.alias?.projectId ?? g.project.projectId) === webProjectId,
+      )
+    )
+      return null;
+    return { origin, generation, connection, target, webProjectId };
+  }
+  let returning: (() => Promise<void>) | undefined;
+  async function openSurface(kind: Surface) {
+    const session = bound();
+    if (!session) return notify("Reconnect to open in browser");
+    const target = session.target;
+    const readDraft = async () =>
+      target ? JSON.stringify(await threadStore.loadDraft(target.projectId, target.threadId)) : "";
+    const draft = await readDraft();
+    const anchor = target && JSON.stringify(anchors.get(keyOf(target)));
+    const resume = async () => {
+      const current = await readDraft();
+      if (disposed) return;
+      try {
+        surfaceUrl(kind, session, bound());
+        if (target && (current !== draft || JSON.stringify(anchors.get(keyOf(target))) !== anchor))
+          return;
+        if (target) focus.update((n) => n + 1);
+      } catch {
+        notify("Conversation changed while away");
+      }
+    };
+    returning = resume;
+    try {
+      await launch(kind, session, bound);
+    } catch {
+      if (returning === resume) returning = undefined;
+      notify("Cannot open browser. Reconnect and retry.");
+    }
+  }
+  const stopFocus = Window.get("main")?.on("focusChange", ({ focused }) => {
+    if (!focused || !returning) return;
+    const run = returning;
+    returning = undefined;
+    void run();
+  });
+  function chatAdapter(target: Target): WorkbenchHost {
+    return {
+      ...host,
+      onSessionEvent(listener) {
+        return host.onSessionEvent((raw) => {
+          if (disposed || active() !== target) return;
+          listener(raw);
+          const event = JSON.parse(raw);
+          if (event.event === "session.invalidated") {
+            turns.set([]);
+            return;
+          }
+          for (const turn of event.patch?.turns ?? []) {
+            if (turn.head?.id === turn.id && !turns().includes(turn.id))
+              turns.set([turn.id, ...turns()]);
+          }
+        });
+      },
+      async openThread(projectId, threadId) {
+        const opened = await host.openThread(projectId, threadId);
+        if (!disposed && active() === target) {
+          const thread = opened.snapshot.thread as { turns?: Array<{ id: string }> };
+          turns.set((thread.turns ?? []).map((t) => t.id).reverse());
+        }
+        return opened;
+      },
+    };
+  }
   const slotProps = (): ShellSlotProps => ({
     adapter: props.adapter,
     projects: projects(),
     active: active(),
-    select: (target) => active.set(target),
+    select,
   });
-  let previous: ReturnType<typeof active>;
+  let previous: ReturnType<typeof active> = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const reconnect = () => {
     clearTimeout(retry);
@@ -170,26 +328,31 @@ export function AppShell(props: AppShellProps) {
             owner ? JSON.stringify([owner.hostId, owner.principal]) : "demo",
           );
           shellBridge.installShellSnapshot(JSON.stringify(identity), JSON.stringify(snapshot));
-        } else if (delta)
-          shellBridge.applyShellDelta(JSON.stringify(identity), JSON.stringify(delta));
+          connection = identity.connectionId;
+          generation = identity.gatewayGeneration;
+        } else if (
+          !delta ||
+          !shellBridge.applyShellDelta(JSON.stringify(identity), JSON.stringify(delta))
+        )
+          return;
+        navigation.set(navigationAfter(navigation(), snapshot, delta));
         const rows = parseShellProjects(shellBridge.shellProjectsJson);
         projects.set(rows);
+        if (delta) mutations.updated();
+        if (active() && !locate(groups(), active())) {
+          switchId++;
+          active.set(null);
+          turns.set([]);
+        }
         status.set("No conversations available");
         if (!active()) {
-          if (
-            previous &&
-            rows.some(
-              (row) =>
-                row.projectId === previous?.projectId &&
-                row.summaries?.items?.some((item) => item.id === previous?.threadId),
-            )
-          ) {
-            active.set(previous);
-            return;
-          }
-          const first = rows.find((row) => row.summaries?.items?.length);
-          const thread = first?.summaries?.items?.[0];
-          if (first && thread) active.set({ projectId: first.projectId, threadId: thread.id });
+          const restored = locate(groups(), previous);
+          const first = groups()
+            .filter((group) => !group.hidden)
+            .flatMap((group) => group.rows)
+            .find((row) => !row.archived);
+          active.set(restored?.target ?? first?.target ?? null);
+          previous = null;
         }
       })
       .catch((error) => {
@@ -200,6 +363,10 @@ export function AppShell(props: AppShellProps) {
   };
   const stop = props.adapter.onDisconnect?.(() => {
     previous = active();
+    connection = "";
+    switchId++;
+    turns.set([]);
+    mutations.reset();
     projects.set([]);
     active.set(null);
     status.set("Start AReaL Host or reconnect");
@@ -213,6 +380,7 @@ export function AppShell(props: AppShellProps) {
   });
   cleanup(() => {
     unsubscribeQuit();
+    stopFocus?.();
     disposed = true;
     clearTimeout(retry);
     stop?.();
@@ -258,9 +426,13 @@ export function AppShell(props: AppShellProps) {
         testID="sidebar.root"
         role="navigation"
         accessibilityLabel="Conversations"
+        visible={!inspectorOpen() || (windowState()?.contentBounds.size.width ?? 1120) >= 840}
         size={sidebarWidth()}
         minSize={MIN_SIDEBAR_WIDTH}
-        maxSize={MAX_SIDEBAR_WIDTH}
+        maxSize={Math.max(
+          MIN_SIDEBAR_WIDTH,
+          Math.min(MAX_SIDEBAR_WIDTH, (windowState()?.contentBounds.size.width ?? 1120) - 380),
+        )}
         onResize={(event) => sidebarWidth.set(clampSidebarWidth(event.size))}
         style={{
           padding: tokens.spacing.md,
@@ -274,71 +446,61 @@ export function AppShell(props: AppShellProps) {
             color: surfacePalette(colorScheme()).text,
           }}
         >
-          AReaL NSH
+          {props.demo ? "AReaL NSH" : "AReaL"}
         </Text>
-        <StatusPill
-          label={props.demo ? "Benchmark Demo" : "Local Host"}
-          tone={props.demo ? "accent" : "success"}
-        />
-        <StatusPill label={`Sidebar: ${sidebarWidth()}px`} />
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
-          <ActionButton label="Narrow" onPress={() => adjustSidebar(-24)} />
-          <ActionButton testID="sidebar.resize" label="Widen" onPress={() => adjustSidebar(24)} />
-          <ActionButton
-            label={colorScheme() === "dark" ? "Light Theme" : "Dark Theme"}
-            onPress={toggleTheme}
+        {props.demo && <StatusPill label={`Sidebar: ${sidebarWidth()}px`} />}
+        {props.slots?.sidebar ? (
+          () => props.slots!.sidebar!(slotProps())
+        ) : (
+          <Sidebar
+            groups={groups()}
+            active={active()}
+            select={select}
+            actions={actions}
+            open={palette()}
+            close={() => palette.set(false)}
+            busy={busy()}
+            manage={
+              projects().length > 0 &&
+              !!host.command &&
+              !!host.authority?.()?.capabilities.canManage
+            }
+            change={(change) => {
+              const group = groups().find(
+                (g) => g.project.projectId === change.row.target.projectId,
+              );
+              if (group) void mutations.run(group, change);
+            }}
           />
+        )}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
+          {!props.demo && (
+            <ActionButton label="Bots" variant="ghost" onPress={() => void openSurface("bots")} />
+          )}
+          {!props.demo && (
+            <ActionButton
+              label="Trajectory"
+              variant="ghost"
+              onPress={() => void openSurface("trajectory")}
+            />
+          )}
           <ActionButton
-            label={inspectorOpen() ? "Hide Inspector" : "Show Inspector"}
+            label={inspectorOpen() ? "Hide Inspector" : props.demo ? "Show Inspector" : "Changes"}
             active={inspectorOpen()}
             onPress={() => inspectorOpen.set(!inspectorOpen())}
           />
           <ActionButton
-            label={fpsOverlay() ? "Hide FPS Pill" : "FPS Overlay"}
-            active={fpsOverlay()}
-            onPress={toggleFpsOverlay}
+            label={colorScheme() === "dark" ? "Light Theme" : "Dark Theme"}
+            onPress={toggleTheme}
           />
-        </View>
-        <Text
-          style={{
-            fontSize: tokens.typography.micro,
-            color: surfacePalette(colorScheme()).muted,
-            marginTop: tokens.spacing.xs,
-          }}
-        >
-          CONVERSATIONS
-        </Text>
-        <View style={{ gap: tokens.spacing.xs }}>
-          {() =>
-            props.slots?.sidebar?.(slotProps()) ??
-            projects().map((project) => (
-              <View
-                role="group"
-                accessibilityLabel="Project threads"
-                testID={`sidebar.project/${encodeURIComponent(project.projectId)}`}
-                style={{ gap: tokens.spacing.xs }}
-              >
-                {(project.summaries?.items ?? []).map((summary) => {
-                  const isSelected =
-                    active()?.projectId === project.projectId && active()?.threadId === summary.id;
-                  return (
-                    <ActionButton
-                      testID={`sidebar.thread/${encodeURIComponent(project.projectId)}/${encodeURIComponent(summary.id)}`}
-                      label={summary.name ?? summary.id}
-                      active={isSelected}
-                      variant={isSelected ? "secondary" : "ghost"}
-                      onPress={() =>
-                        active.set({
-                          projectId: project.projectId,
-                          threadId: summary.id,
-                        })
-                      }
-                    />
-                  );
-                })}
-              </View>
-            ))
-          }
+          <ActionButton label="Narrow" onPress={() => adjustSidebar(-24)} />
+          <ActionButton testID="sidebar.resize" label="Widen" onPress={() => adjustSidebar(24)} />
+          {props.demo && (
+            <ActionButton
+              label={fpsOverlay() ? "Hide FPS Pill" : "FPS Overlay"}
+              onPress={toggleFpsOverlay}
+            />
+          )}
         </View>
       </ResizablePanel>
 
@@ -347,7 +509,19 @@ export function AppShell(props: AppShellProps) {
           const target = active();
           return target ? (
             <Chat
-              adapter={props.adapter}
+              adapter={chatAdapter(target)}
+              findOpen={findOpen()}
+              findStepSignal={step()}
+              onFindClose={() => findOpen.set(false)}
+              focusComposerSignal={focus()}
+              onAnchorChange={(anchor) => {
+                if (active() === target) anchors.set(keyOf(target), anchor);
+              }}
+              restoreAnchor={
+                anchors.has(keyOf(target))
+                  ? { threadId: target.threadId, ...anchors.get(keyOf(target))! }
+                  : null
+              }
               projectId={target.projectId}
               threadId={target.threadId}
               demo={props.demo}
@@ -369,6 +543,7 @@ export function AppShell(props: AppShellProps) {
           );
         }}
         {() => props.slots?.surfaces?.(slotProps()) ?? null}
+        <Notices />
       </ResizablePanel>
 
       <ResizablePanel
@@ -383,96 +558,119 @@ export function AppShell(props: AppShellProps) {
           backgroundColor: surfacePalette(colorScheme()).sidebarBg,
         }}
       >
-        {() => props.slots?.diff?.(slotProps()) ?? null}
-        <Scroll style={{ flex: 1 }}>
-          <View style={{ gap: tokens.spacing.sm }}>
-            <Text
-              style={{
-                fontSize: tokens.typography.title,
-                color: surfacePalette(colorScheme()).text,
+        {() => {
+          if (!inspectorOpen()) return null;
+          if (props.slots?.diff) return props.slots.diff(slotProps());
+          const target = active();
+          const project = untracked(() =>
+            projects().find((p) => p.projectId === target?.projectId),
+          );
+          if (!props.demo && (!target || !project))
+            return <ActionButton label="Close changes" onPress={() => inspectorOpen.set(false)} />;
+          if (!props.demo && target && project)
+            return (
+              <ReviewPane
+                host={host}
+                target={target}
+                project={project}
+                turns={turns()}
+                close={() => inspectorOpen.set(false)}
+              />
+            );
+          return null;
+        }}
+        {props.demo && <ActionButton label="Close" onPress={() => inspectorOpen.set(false)} />}
+        {props.demo && (
+          <Scroll style={{ flex: 1 }}>
+            <View style={{ gap: tokens.spacing.sm }}>
+              <Text
+                style={{
+                  fontSize: tokens.typography.title,
+                  color: surfacePalette(colorScheme()).text,
+                }}
+              >
+                Inspector
+              </Text>
+              <StatusPill label={props.demo ? "Mode: offline demo" : "Mode: ordinary-host-ws"} />
+              <Text
+                style={{
+                  fontSize: tokens.typography.micro,
+                  color: surfacePalette(colorScheme()).muted,
+                }}
+              >
+                NSH LIVE TELEMETRY
+              </Text>
+              {() => {
+                const stats = perfStats();
+                const bench = metrics();
+                const fpsLabel = stats
+                  ? `${Math.round(stats.fps)} fps${stats.refreshRate ? ` / ${Math.round(stats.refreshRate)} Hz` : ""}`
+                  : "waiting for frames…";
+                const dropLabel = stats ? `${(stats.dropped * 100).toFixed(1)}%` : "—";
+                return (
+                  <View style={{ gap: tokens.spacing.xs }}>
+                    <MetricRow
+                      label="Frame Rate"
+                      value={fpsLabel}
+                      hint={`Dropped frames: ${dropLabel}`}
+                    />
+                    <MetricRow
+                      label="NSH Physical Memory"
+                      value={formatMemoryMiB(stats?.memory)}
+                      hint="Electron renderer working set: 401–508 MiB"
+                    />
+                    <MetricRow
+                      label="Loaded Turns (Native List)"
+                      value={`${bench.turnCount} turns`}
+                      hint={
+                        bench.installMs !== undefined
+                          ? `Last install: ${bench.installMs} ms (Electron P50: 67.3 ms)`
+                          : "Click Load 1,500 Turns to measure"
+                      }
+                    />
+                    <MetricRow
+                      label="64 KiB textAppend Stream"
+                      value={
+                        bench.streamSteps !== undefined
+                          ? `${bench.streamSteps}/${bench.streamTotalSteps ?? 200} · ${((bench.streamWireBytes ?? 0) / 1024).toFixed(1)} KB`
+                          : "Idle"
+                      }
+                      hint={
+                        bench.streamMs !== undefined
+                          ? `Elapsed: ${bench.streamMs} ms (Electron WS: 214.7 KB)`
+                          : "Click Stream 64 KiB (Live) to watch Markdown stream"
+                      }
+                    />
+                  </View>
+                );
               }}
-            >
-              Inspector
-            </Text>
-            <StatusPill label={props.demo ? "Mode: offline demo" : "Mode: ordinary-host-ws"} />
-            <Text
-              style={{
-                fontSize: tokens.typography.micro,
-                color: surfacePalette(colorScheme()).muted,
-              }}
-            >
-              NSH LIVE TELEMETRY
-            </Text>
-            {() => {
-              const stats = perfStats();
-              const bench = metrics();
-              const fpsLabel = stats
-                ? `${Math.round(stats.fps)} fps${stats.refreshRate ? ` / ${Math.round(stats.refreshRate)} Hz` : ""}`
-                : "waiting for frames…";
-              const dropLabel = stats ? `${(stats.dropped * 100).toFixed(1)}%` : "—";
-              return (
-                <View style={{ gap: tokens.spacing.xs }}>
-                  <MetricRow
-                    label="Frame Rate"
-                    value={fpsLabel}
-                    hint={`Dropped frames: ${dropLabel}`}
-                  />
-                  <MetricRow
-                    label="NSH Physical Memory"
-                    value={formatMemoryMiB(stats?.memory)}
-                    hint="Electron renderer working set: 401–508 MiB"
-                  />
-                  <MetricRow
-                    label="Loaded Turns (Native List)"
-                    value={`${bench.turnCount} turns`}
-                    hint={
-                      bench.installMs !== undefined
-                        ? `Last install: ${bench.installMs} ms (Electron P50: 67.3 ms)`
-                        : "Click Load 1,500 Turns to measure"
-                    }
-                  />
-                  <MetricRow
-                    label="64 KiB textAppend Stream"
-                    value={
-                      bench.streamSteps !== undefined
-                        ? `${bench.streamSteps}/${bench.streamTotalSteps ?? 200} · ${((bench.streamWireBytes ?? 0) / 1024).toFixed(1)} KB`
-                        : "Idle"
-                    }
-                    hint={
-                      bench.streamMs !== undefined
-                        ? `Elapsed: ${bench.streamMs} ms (Electron WS: 214.7 KB)`
-                        : "Click Stream 64 KiB (Live) to watch Markdown stream"
-                    }
-                  />
-                </View>
-              );
-            }}
-            <Text
-              style={{
-                fontSize: tokens.typography.micro,
-                color: surfacePalette(colorScheme()).muted,
-                marginTop: tokens.spacing.xs,
-              }}
-            >
-              WHAT TO CHECK VS ELECTRON
-            </Text>
-            <MetricRow
-              label="1. 1,500-Turn Markdown Scroll"
-              value="Load 1,500 Turns → scroll fast"
-              hint="Watch FPS & dropped % in this panel."
-            />
-            <MetricRow
-              label="2. Concurrent 64 KiB Stream + IME"
-              value="Stream 64 KiB → type Chinese"
-              hint="Verify Enter during Pinyin composition never sends early."
-            />
-            <MetricRow
-              label="3. Split Pane Resize"
-              value="Drag divider between panes"
-              hint="Compare native AppKit frame pacing against Electron."
-            />
-          </View>
-        </Scroll>
+              <Text
+                style={{
+                  fontSize: tokens.typography.micro,
+                  color: surfacePalette(colorScheme()).muted,
+                  marginTop: tokens.spacing.xs,
+                }}
+              >
+                WHAT TO CHECK VS ELECTRON
+              </Text>
+              <MetricRow
+                label="1. 1,500-Turn Markdown Scroll"
+                value="Load 1,500 Turns → scroll fast"
+                hint="Watch FPS & dropped % in this panel."
+              />
+              <MetricRow
+                label="2. Concurrent 64 KiB Stream + IME"
+                value="Stream 64 KiB → type Chinese"
+                hint="Verify Enter during Pinyin composition never sends early."
+              />
+              <MetricRow
+                label="3. Split Pane Resize"
+                value="Drag divider between panes"
+                hint="Compare native AppKit frame pacing against Electron."
+              />
+            </View>
+          </Scroll>
+        )}
       </ResizablePanel>
     </ResizablePanelGroup>
   );

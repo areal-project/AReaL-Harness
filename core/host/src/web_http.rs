@@ -12,12 +12,34 @@ fn response(status: StatusCode, bytes: impl Into<Bytes>, mime: &str) -> Response
         .unwrap()
 }
 
+// 只接受独立页面生成器的固定顺序和标识符，不把任意查询串传给网页或认证端点。
+fn standalone_query(query: &str) -> bool {
+    fn valid_id(raw: &str) -> bool {
+        let id = percent_encoding::percent_decode_str(raw);
+        let Ok(id) = id.decode_utf8() else {
+            return false;
+        };
+        (1..=256).contains(&id.len())
+            && !matches!(id.as_ref(), "." | "..")
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+    }
+    query == "surface=bots"
+        || (query.len() <= 1600
+            && query
+                .strip_prefix("surface=trajectory&projectId=")
+                .and_then(|rest| rest.split_once("&threadId="))
+                .is_some_and(|(project, thread)| valid_id(project) && valid_id(thread)))
+}
+
 pub(super) fn reject_invalid_target<B>(
     origin: &str,
     request: &Request<B>,
 ) -> Option<Response<Full<Bytes>>> {
-    let valid = request.uri().query().is_none()
-        && request.uri().authority().is_none()
+    let valid = request.uri().query().is_none_or(|query| {
+        request.method() == Method::GET && request.uri().path() == "/" && standalone_query(query)
+    }) && request.uri().authority().is_none()
         && request.headers().get_all("host").iter().count() == 1
         && request
             .headers()
@@ -172,6 +194,50 @@ pub(super) async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_pages_only_accept_the_two_root_get_routes() {
+        let allowed = |method, uri: &str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("host", "127.0.0.1:3210")
+                .body(())
+                .unwrap();
+            reject_invalid_target("http://127.0.0.1:3210", &request).is_none()
+        };
+        for uri in [
+            "/?surface=bots",
+            "/?surface=trajectory&projectId=p%3A1&threadId=t_2.3-4",
+        ] {
+            assert!(allowed(Method::GET, uri));
+            assert!(!allowed(Method::POST, uri));
+            assert!(!allowed(Method::HEAD, uri));
+        }
+        for uri in [
+            "/host/socket?surface=bots",
+            "/host/auth/ticket?surface=bots",
+            "/index.html?surface=bots",
+            "/?surface=settings",
+            "/?surface=bots&ticket=bad",
+            "/?surface=bots&surface=bots",
+            "/?surface=trajectory&projectId=p",
+            "/?surface=trajectory&projectId=&threadId=t",
+            "/?surface=trajectory&projectId=p&threadId=t&token=bad",
+            "/?surface=trajectory&projectId=p&threadId=t&threadId=t",
+            "/?surface=trajectory&projectId=..&threadId=t",
+            "/?surface=trajectory&projectId=p&threadId=%2Ftmp",
+            "/?surface=trajectory&projectId=p%26secret%3Dx&threadId=t",
+            "/?surface=trajectory&projectId=p&threadId=%252F",
+            "/?surface=trajectory&projectId=p&threadId=%00",
+            &format!(
+                "/?surface=trajectory&projectId=p&threadId={}",
+                "x".repeat(257)
+            ),
+        ] {
+            assert!(!allowed(Method::GET, uri), "{uri}");
+        }
+    }
 
     #[tokio::test]
     async fn invalid_target_shows_only_the_bound_origin() {

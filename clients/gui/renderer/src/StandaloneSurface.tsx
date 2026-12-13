@@ -14,6 +14,22 @@ const LazyModelTrajectoryPane = React.lazy(async () => {
   return { default: ModelTrajectoryPane };
 });
 
+// 独立页持有自己的会话选择。普通 open 只在读取快照期间观察，随后即释放。
+export function retainTrajectory(
+  reads: Pick<NonNullable<PlatformServices["reads"]>, "selectSession">,
+  target: { projectId: string; threadId: string },
+  failed: () => void,
+) {
+  let active = true;
+  void reads.selectSession({ ...target, mode: "auto" }).catch(() => {
+    if (active) failed();
+  });
+  return () => {
+    active = false;
+    void reads.selectSession(null).catch(() => {});
+  };
+}
+
 function StandaloneTrajectorySurface({
   services,
   projectId,
@@ -54,13 +70,15 @@ function StandaloneTrajectorySurface({
     if (!projectId || !threadId || !projectReady) return;
     let active = true;
     setOpenFailed(false);
+    if (services.reads)
+      return retainTrajectory(services.reads, { projectId, threadId }, () => setOpenFailed(true));
     void action("open", { projectId, threadId }).catch(() => {
       if (active) setOpenFailed(true);
     });
     return () => {
       active = false;
     };
-  }, [action, projectId, threadId, projectReady, openAttempt]);
+  }, [action, services.reads, projectId, threadId, projectReady, openAttempt]);
 
   const thread = (project?.state?.threads?.[threadId] ?? undefined) as Data | undefined;
   const title =
