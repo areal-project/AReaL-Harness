@@ -53,8 +53,7 @@ module.exports = async function ({ headed = false } = {}) {
     return result;
   };
   const pick = async () => {
-    const { cssLayoutViewport: view } = await side.input.send("Page.getLayoutMetrics");
-    const point = { x: 40 + view.pageX, y: 40 + view.pageY };
+    const point = await side.documentPoint(40, 40);
     const hit = await side.hit(point.x, point.y);
     const { frameId } = await side.input.send("DOM.getNodeForLocation", point);
     capture = { id: randomUUID() };

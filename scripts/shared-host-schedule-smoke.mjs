@@ -90,14 +90,9 @@ const model = createServer(async (request, response) => {
       assert(body.tools.some((tool) => tool.function?.name === "browser_v1"));
       browserModel.ready = true;
       const pageId = await until(() => browserModel.pageId, "open before scheduled click", 20000);
-      const next = browserModel.audit?.shift();
-      browserModel.sent = !browserModel.audit?.length;
-      skillTool = next
-        ? { name: "browser_v1", args: next(pageId) }
-        : {
-            name: "browser_v1",
-            args: { operation: "act", parameters: { pageId, action: "click", x: 20, y: 20 } },
-          };
+      const next = browserModel.audit.shift();
+      browserModel.sent = !browserModel.audit.length;
+      skillTool = { name: "browser_v1", args: next(pageId) };
     }
     const tool =
       skillTool ??
@@ -508,13 +503,13 @@ async function browserCandidate({
           if (method === "item/tool/call") {
             const { browserApproval, ...original } = params;
             if (audit) console.log("execute", params.arguments.operation, result.error ?? "ok");
-            assert(!result.error, params.arguments.operation);
+            assert(!result.error, JSON.stringify([params.arguments.operation, result.error]));
             if (result.success === false)
               assert.fail(result.contentItems?.[0]?.text ?? "Browser operation failed");
             latestFence = fence;
             if (audit && params.arguments.operation === "newPage" && result.tabs)
               browserModel.pageId = result.tabs.next.page.pageId;
-            if (audit && params.arguments.operation === "observe") {
+            if (params.arguments.operation === "observe") {
               const observation = JSON.parse(result.contentItems[0].text);
               snapshotId = observation.observationId;
               button = observation.nodes.find(
@@ -649,7 +644,15 @@ async function browserCandidate({
             }),
           ],
         }
-      : {};
+      : {
+          audit: [
+            (pageId) => ({ operation: "observe", parameters: { pageId } }),
+            (pageId) => ({
+              operation: "act",
+              parameters: { pageId, snapshotId, action: { kind: "click", ref: button } },
+            }),
+          ],
+        };
     if (attach) browserModel = { sent: true };
     const project = await seed(
       projectId,
@@ -949,8 +952,10 @@ async function browserCandidate({
     await until(() => clicks === 1, "real DOM click", 5000);
     assert.equal(
       calls.filter((m) => m === "areal/browser/prepare").length,
-      audit ? traces.filter((t) => !t.discoveryOnly).length : 1,
+      audit ? traces.filter((t) => !t.discoveryOnly).length : 2,
     );
+    assert.equal(approvedPlans, traces.filter((t) => !t.discoveryOnly).length);
+    assert.equal(traces.filter((t) => t.operation === "act").length, 1);
     if (audit) {
       fence = latestFence;
       releaseClick();
@@ -975,7 +980,6 @@ async function browserCandidate({
         items.map((i) => i.execution?.outcome),
         traces.map(() => "succeeded"),
       );
-      assert.equal(approvedPlans, traces.filter((t) => !t.discoveryOnly).length);
       evidence.approvals = { approvedPlans, total: responded.size };
     }
     const take = randomUUID();
@@ -997,7 +1001,7 @@ async function browserCandidate({
     );
     assert.equal(human.owner, "human");
     assert.equal(clicks, 1);
-    assert.equal(calls.filter((method) => method === "item/tool/call").length, audit ? 11 : 1);
+    assert.equal(calls.filter((method) => method === "item/tool/call").length, audit ? 11 : 2);
     if (audit) {
       assert.equal(
         new Set(traces.filter((t) => !t.discoveryOnly).map((t) => t.callId)).size,
@@ -1095,7 +1099,11 @@ async function browserCandidate({
       () => events.some((event) => event.params.state?.cleanupConfirmed),
       "confirmed close notification",
     );
-    assert.equal(calls.filter((m) => m === "item/tool/call").length, 1);
+    assert.equal(calls.filter((m) => m === "item/tool/call").length, 2);
+    assert.deepEqual(
+      traces.map((t) => t.operation),
+      ["observe", "act"],
+    );
     assert.equal(clicks, 1);
     assert.deepEqual(await readdir(scratch), []);
     await observer.close();

@@ -510,7 +510,8 @@ export class ModeBSidecar {
     const before = this.snapshot();
     const { frameTree } = await this.input.send("Page.getFrameTree");
     const { nodes } = await this.input.send("Accessibility.getFullAXTree");
-    const hit = await this.hit(x, y);
+    const point = await this.documentPoint(x, y);
+    const hit = await this.hit(point.x, point.y);
     const buttons = buttonOrder(nodes, frameTree.frame.id);
     if (
       before.owner !== "agent" ||
@@ -521,13 +522,14 @@ export class ModeBSidecar {
     return hit;
   }
 
-  async hit(x: number, y: number) {
+  async documentPoint(x: number, y: number) {
     // Chromium 命中测试使用文档坐标，输入和 BoxModel 使用视口 CSS 坐标。
     const { cssVisualViewport: viewport } = await this.input.send("Page.getLayoutMetrics");
-    const { backendNodeId } = await this.input.send("DOM.getNodeForLocation", {
-      x: Math.round(x + viewport.pageX),
-      y: Math.round(y + viewport.pageY),
-    });
+    return { x: Math.round(x + viewport.pageX), y: Math.round(y + viewport.pageY) };
+  }
+
+  async hit(x: number, y: number) {
+    const { backendNodeId } = await this.input.send("DOM.getNodeForLocation", { x, y });
     const { model } = await this.input.send("DOM.getBoxModel", { backendNodeId });
     const xs = model.border.filter((_, i) => i % 2 === 0),
       ys = model.border.filter((_, i) => i % 2);

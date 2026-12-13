@@ -70,7 +70,7 @@ type Input = {
     point: Point;
     selectionId?: string;
     captureId?: string;
-    arguments: { operation: string; parameters: Point & { action: string; pageId: string } };
+    arguments: unknown;
     browserApproval: { plan: { preparedActionId: string } };
   };
 };
@@ -202,12 +202,10 @@ async function run() {
   let side: ModeBSidecar | undefined,
     current: Input["fence"] | undefined,
     epoch = 0;
-  let capture: Capture | undefined,
-    origin = "";
-  let approvedHit: Awaited<ReturnType<ModeBSidecar["buttonAt"]>> | undefined;
+  let capture: Capture | undefined;
   let selection: Selection | undefined;
   function invalidate(page: ModeBSidecar, keepDocument = false) {
-    capture = selection = approvedHit = undefined;
+    capture = selection = undefined;
     grants.clear();
     tools.get(page)?.clear();
     transfers.get(page)?.reset(keepDocument);
@@ -286,7 +284,6 @@ async function run() {
       epoch = page.snapshot().identity.controlEpoch;
       invalidate(page);
     }
-    origin = new URL(page.page.url()).origin;
     const feature = [annotation, transfer, profile].find((x) => method.startsWith(x.prefix));
     const dispatchEpoch = epoch;
     const valid = () =>
@@ -425,8 +422,7 @@ async function run() {
       return { confirmed: true };
     }
     if (method === "browser.select" && p.op === "pick" && capture && capture.id === p.captureId) {
-      const { cssLayoutViewport: viewport } = await page.input.send("Page.getLayoutMetrics");
-      const point = { x: p.point.x + viewport.pageX, y: p.point.y + viewport.pageY };
+      const point = await page.documentPoint(p.point.x, p.point.y);
       const hit = await page.hit(point.x, point.y);
       const node = await page.input.send("DOM.getNodeForLocation", point);
       if (!valid() || node.backendNodeId !== hit.backendNodeId || !(await capture.valid()))
@@ -444,124 +440,86 @@ async function run() {
       const hit = await page.hit(selection.point.x, selection.point.y);
       return valid() && same(hit, selection.hit) ? { rect: hit.rect } : {};
     }
-    const { operation, parameters } = p.arguments;
-    if (operation !== "act" || parameters.action !== "click") {
-      if (!tools.has(page)) tools.set(page, new BrowserTools(page));
-      return tools.get(page)!.dispatch(method, p, fence, valid, async (url, create, submitted) => {
-        if (create) {
-          const next = randomUUID();
-          const tab = await pages.add(next, pages.tabs.get(id)!.viewport);
-          try {
-            await pages.command(next, { op: "navigate", url });
-            if (!valid()) throw Error("STALE_GENERATION");
-          } catch (error) {
-            pages.tabs.delete(next);
-            await tab.side.page.close();
-            throw error;
-          }
-          invalidate(page);
-          side = tab.side;
-          epoch = side.snapshot().identity.controlEpoch;
-          current = {
-            ...fence,
-            page: { ...fence.page, pageId: next },
-            documentGeneration: tab.generation,
-            pageGeneration: fence.pageGeneration + 1,
-            controlEpoch: fence.controlEpoch + 1,
-          };
-          return {
-            pageId: next,
-            tabs: { ids: [...pages.tabs.keys()], next: current, viewport: tab.viewport },
-          };
+    if (!tools.has(page)) tools.set(page, new BrowserTools(page));
+    return tools.get(page)!.dispatch(method, p, fence, valid, async (url, create, submitted) => {
+      if (create) {
+        const next = randomUUID();
+        const tab = await pages.add(next, pages.tabs.get(id)!.viewport);
+        try {
+          await pages.command(next, { op: "navigate", url });
+          if (!valid()) throw Error("STALE_GENERATION");
+        } catch (error) {
+          pages.tabs.delete(next);
+          await tab.side.page.close();
+          throw error;
         }
-        if (submitted) {
-          if (!same(current, fence) || side !== page || page.snapshot().owner !== "agent")
-            throw Error("STALE_GENERATION");
-        } else if (url) {
-          revokeDocument(page.page);
-          await pages.command(id, { op: "navigate", url });
-        } else {
-          const documentRef = p.browserApproval.plan.preparedActionId;
-          const hooks = transfers.get(page);
-          const path = p.approvedDocument?.scope.canonicalFile;
-          if (!hooks || !path || p.approvedDocument?.scope.kind !== "exactHtml")
-            throw Error("FORBIDDEN");
-          await openDocument(
-            {
-              method,
-              params: p,
-              pages,
-              network,
-              grants,
-              window: page.input,
-              pageId: id,
-              side: controls,
-              captureGranted: false,
-              capture: async () => undefined,
-              selection: async () => undefined,
-              resetCapture: () => false,
-              png: async () => undefined,
-              transferHooks: {
-                ...hooks,
-                resolveDocument: (ref, origin) =>
-                  ref === documentRef && origin && valid()
-                    ? {
-                        ...fence.page.target,
-                        documentRef,
-                        path,
-                        workspacePath: "/",
-                        valid: hooks.bindDocument(origin),
-                      }
-                    : undefined,
-              },
-            },
-            { fence, documentRef, scope: "exactHtml" },
-            "agent",
-          );
-        }
-        if (pages.tabs.get(id)?.generation !== fence.documentGeneration + 1)
+        invalidate(page);
+        side = tab.side;
+        epoch = side.snapshot().identity.controlEpoch;
+        current = {
+          ...fence,
+          page: { ...fence.page, pageId: next },
+          documentGeneration: tab.generation,
+          pageGeneration: fence.pageGeneration + 1,
+          controlEpoch: fence.controlEpoch + 1,
+        };
+        return {
+          pageId: next,
+          tabs: { ids: [...pages.tabs.keys()], next: current, viewport: tab.viewport },
+        };
+      }
+      if (submitted) {
+        if (!same(current, fence) || side !== page || page.snapshot().owner !== "agent")
           throw Error("STALE_GENERATION");
-        invalidate(page, !url);
-        epoch = page.snapshot().identity.controlEpoch;
-        current = { ...fence, documentGeneration: fence.documentGeneration + 1 };
-        return undefined;
-      });
-    }
-    const { x, y, pageId, action } = parameters;
-    if (
-      operation !== "act" ||
-      action !== "click" ||
-      pageId !== fence.page.pageId ||
-      !same(parameters, { x, y, pageId, action }) ||
-      !Number.isSafeInteger(x) ||
-      !Number.isSafeInteger(y)
-    )
-      throw Error();
-    if (method === "areal/browser/prepare") {
-      approvedHit = await page.buttonAt(x, y);
-      if (!valid()) throw Error();
-      const plan = page.prepareAction({ kind: "click", x, y });
-      if (!plan.ok) throw Error();
-      return {
-        preparedActionId: plan.planId,
-        pageId,
-        operation,
-        origin,
-        parameters,
-        fingerprint: createHash("sha256")
-          .update(JSON.stringify([parameters, fence, approvedHit]))
-          .digest("hex"),
-      };
-    }
-    if (method === "item/tool/call") {
-      const hit = approvedHit;
-      approvedHit = undefined;
-      if (!hit || !same(hit, await page.buttonAt(x, y)) || !valid()) throw Error();
-      const result = await page.executePreparedAction(p.browserApproval.plan.preparedActionId);
-      if (result.ok && valid())
-        return { success: true, contentItems: [{ type: "inputText", text: "clicked" }] };
-    }
-    throw Error();
+      } else if (url) {
+        revokeDocument(page.page);
+        await pages.command(id, { op: "navigate", url });
+      } else {
+        const documentRef = p.browserApproval.plan.preparedActionId;
+        const hooks = transfers.get(page);
+        const path = p.approvedDocument?.scope.canonicalFile;
+        if (!hooks || !path || p.approvedDocument?.scope.kind !== "exactHtml")
+          throw Error("FORBIDDEN");
+        await openDocument(
+          {
+            method,
+            params: p,
+            pages,
+            network,
+            grants,
+            window: page.input,
+            pageId: id,
+            side: controls,
+            captureGranted: false,
+            capture: async () => undefined,
+            selection: async () => undefined,
+            resetCapture: () => false,
+            png: async () => undefined,
+            transferHooks: {
+              ...hooks,
+              resolveDocument: (ref, origin) =>
+                ref === documentRef && origin && valid()
+                  ? {
+                      ...fence.page.target,
+                      documentRef,
+                      path,
+                      workspacePath: "/",
+                      valid: hooks.bindDocument(origin),
+                    }
+                  : undefined,
+            },
+          },
+          { fence, documentRef, scope: "exactHtml" },
+          "agent",
+        );
+      }
+      if (pages.tabs.get(id)?.generation !== fence.documentGeneration + 1)
+        throw Error("STALE_GENERATION");
+      invalidate(page, !url);
+      epoch = page.snapshot().identity.controlEpoch;
+      current = { ...fence, documentGeneration: fence.documentGeneration + 1 };
+      return undefined;
+    });
   }
   console.log(headed ? "READY WINDOW" : "READY");
   let queue = Promise.resolve();

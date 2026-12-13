@@ -48,6 +48,16 @@ export async function browserHostJourney() {
       const { intentId } = await transfer("allowNextDownload", { url: origin + "/" });
       assert(intentId);
       await transfer("cancelFileHandoff", { intentId });
+      const next = await transfer("allowNextDownload", { url: origin + "/" });
+      const handoff = await transfer("fileHandoff", { intentId: next.intentId });
+      assert(handoff.downloadId);
+      await transfer("cancelDownload", { downloadId: handoff.downloadId });
+      const duplicate = await write("browser.transfer.command", {
+        op: "fileHandoff",
+        fence,
+        intentId: next.intentId,
+      });
+      assert.equal(duplicate.error?.code, "FORBIDDEN");
       const external = await current("browser.profile.command", { op: "external" });
       assert.equal(external.webUrl, origin + "/");
       assert.equal(

@@ -424,7 +424,8 @@ impl BrowserService {
         let pixels = matches!(
             params["arguments"]["operation"].as_str(),
             Some("capture" | "observe")
-        );
+        ) || (params["arguments"]["operation"] == "command"
+            && params["arguments"]["parameters"]["command"]["method"] == "snapshot");
         let required = permissions(method, "", pixels);
         page.authorized(host, &required)?;
         ensure!(
@@ -474,11 +475,30 @@ impl BrowserService {
         if args["operation"] == "newPage" {
             page.validate_tab(&json!({"op":"createTab"}))?;
         }
+        let authorize = || {
+            page.validate(fence)?;
+            page.authorized(host, &required).map(|_| ())
+        };
+        // 接管先提升纪元再等在途输入排空。只允许已派发的原点击收回执，不能再发输入或返回观察数据。
+        let settling_click = || {
+            let state = page.snapshot();
+            let mut expected = fence.clone();
+            expected["controlEpoch"] = json!(fence["controlEpoch"].as_u64().unwrap() + 1);
+            !prepare
+                && args["operation"] == "act"
+                && args["parameters"]["action"]["kind"] == "click"
+                && state["phase"] == "draining"
+                && state["owner"] == "transferring"
+                && state["fence"] == expected
+        };
         let mut result = self
             .deployment()?
-            .request_checked(method, fence, &input, || {
-                page.validate(fence)?;
-                page.authorized(host, &required).map(|_| ())
+            .exchange(method, fence, &input, authorize, || {
+                if settling_click() {
+                    page.authorized(host, &required).map(|_| ())
+                } else {
+                    authorize()
+                }
             })
             .await?;
         let changed = result
@@ -487,9 +507,19 @@ impl BrowserService {
             == Some(json!(true));
         page.authorized(host, &required)?;
         // 已派发的调用可以结算原 Core 请求，但迟到的计划和页面变化不能写入接管后的代际。
-        if !prepare && page.snapshot()["phase"] == "draining" {
-            let _: areal_protocol::DynamicToolResponse = serde_json::from_value(result.clone())?;
-            return Ok(result);
+        if settling_click() {
+            ensure!(!changed && result["success"] == true, "PROVIDER_LOST");
+            let content = &result["contentItems"][0];
+            ensure!(content["type"] == "inputText", "PROVIDER_LOST");
+            let receipt: Value =
+                serde_json::from_str(content["text"].as_str().context("PROVIDER_LOST")?)?;
+            ensure!(
+                receipt["dispatch"] == "confirmed" && receipt["pageId"] == fence["page"]["pageId"],
+                "PROVIDER_LOST"
+            );
+            return Ok(
+                json!({"success":true,"contentItems":[{"type":"inputText","text":json!({"pageId":receipt["pageId"],"dispatch":"confirmed"}).to_string()}]}),
+            );
         }
         page.validate(fence)?;
         if !prepare && args["operation"] == "capture" && result.get("bytes").is_some() {

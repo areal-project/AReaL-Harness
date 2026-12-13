@@ -80,6 +80,7 @@ type Outcome = "completed" | "cancelled" | "UNKNOWN";
 type Saving = { id: string; done: Promise<Outcome>; stop: (outcome: Outcome) => void };
 type Permit = {
   id: string;
+  downloadId?: string;
   fence: Fence;
   url: string;
   epoch: number;
@@ -196,7 +197,7 @@ async function handoff(ctx: Context, p: Params, record: Permit, download?: Downl
   const choosePath = hooks.choosePath;
   const controller = new AbortController();
   const { signal } = controller;
-  const id = randomUUID();
+  const id = record.downloadId ?? randomUUID();
   const stop = (outcome: Outcome) => controller.abort(outcome);
   const invalidate = () => stop("UNKNOWN");
   const navigation = (frame: Frame) => {
@@ -754,18 +755,43 @@ async function dispatch(ctx: Context, p: Params) {
   const page = tab.side.page;
   check(ctx.pageId === p.fence.page.pageId && tab.generation === p.fence.documentGeneration);
   switch (p.op) {
-    case "allowNextDownload":
+    case "allowNextDownload": {
+      // 本机授权按钮位于另一个窗口。仅当前仍可见的标签可恢复前台，实际焦点由隔离世界再确认。
+      const activity = ctx.transferHooks?.state();
+      if (ctx.side?.headed && activity?.selected && activity.visible && !activity.focused)
+        await ctx.side.activate();
       return allow(ctx, p);
+    }
     case "cancelFileHandoff":
     case "fileHandoff": {
       const record = permitsByPage.get(page);
       check(record && record.id === p.intentId);
+      if (p.op === "fileHandoff" && ctx.side?.headed) {
+        // 原生下载由同页事件交给系统面板。预留一次取消句柄，不能由调用方指定文件源或路径。
+        check(
+          !record.downloadId &&
+            same(record.fence, p.fence) &&
+            ctx.transferHooks &&
+            focused(ctx.transferHooks) &&
+            page.url() === record.url &&
+            performance.now() < record.expires &&
+            tab.side.snapshot().identity.controlEpoch === record.epoch,
+        );
+        record.downloadId = randomUUID();
+        return { downloadId: record.downloadId };
+      }
       if (p.op === "cancelFileHandoff") check(same(record.fence, p.fence));
       record.clear();
       if (p.op === "fileHandoff") return handoff(ctx, p, record);
       return {};
     }
     case "cancelDownload": {
+      const record = permitsByPage.get(page);
+      if (record?.downloadId && record.downloadId === p.downloadId) {
+        check(same(record.fence, p.fence));
+        record.clear();
+        return {};
+      }
       const saving = saves.get(page);
       check(saving && saving.id === p.downloadId);
       saving.stop("cancelled");

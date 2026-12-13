@@ -220,6 +220,17 @@ impl Deployment {
         params: &Value,
         authorize: impl Fn() -> Result<()>,
     ) -> Result<Value> {
+        self.exchange(method, fence, params, &authorize, &authorize)
+            .await
+    }
+    pub(super) async fn exchange(
+        &self,
+        method: &str,
+        fence: &Value,
+        params: &Value,
+        before_send: impl Fn() -> Result<()>,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<Value> {
         let exchange = async {
             let mut stream = UnixStream::connect(self.root.join("browser-provider.sock")).await?;
             self.current()?;
@@ -228,7 +239,7 @@ impl Deployment {
                 "PROVIDER_LOST"
             );
             // 连接监督端可能挂起，实际写入前重查本次授权。
-            authorize()?;
+            before_send()?;
             let request = uuid();
             let mut message = json!({"id":request,"method":method,"fence":fence,"params":params,"generation":self.generation});
             if let Some(provider) = &self.bundled {
