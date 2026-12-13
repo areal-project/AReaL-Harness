@@ -1,27 +1,342 @@
 const assert = require("node:assert/strict");
-const { transfer } = require("../dist/features/transfer.cjs");
-module.exports = async function () {
-  let effects = 0;
-  const resources = new Proxy(
-    {},
-    {
-      get() {
-        effects++;
-        throw Error("unexpected access");
+const { mkdtemp, writeFile, stat, readFile, readdir, rm } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { once } = require("node:events");
+const { createServer } = require("node:http");
+const { randomUUID } = require("node:crypto");
+const { chromium } = require("playwright-core");
+const { Pages } = require("../dist/modeBPages.cjs");
+const { NetworkPolicy } = require("../dist/modeBPolicy.cjs");
+const { transfer, downloadStatus, frameAllowed } = require("../dist/features/transfer.cjs");
+
+async function fixture(run) {
+  const browser = await chromium.launch({
+    headless: true,
+    channel: "chromium",
+    chromiumSandbox: true,
+    executablePath: process.env.CHROMIUM_EXECUTABLE_PATH,
+  });
+  const root = await mkdtemp(join(tmpdir(), "transfer-"));
+  let redirect = false,
+    requests = 0;
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    if (req.url === "/frame") {
+      requests++;
+      if (redirect) res.writeHead(302, { Location: "/unauthorized" });
+    }
+    res.end("Hello");
+  });
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const network = new NetworkPolicy(async () => [1]);
+    await network.install(context);
+    const pages = new Pages(context, network);
+    const pageId = randomUUID();
+    const tab = await pages.add(pageId, { width: 640, height: 480, scale: 1 });
+    const { page } = tab.side;
+    const url = origin + "/";
+    await page.goto(url);
+    await tab.side.userTakeover();
+    const target = { projectId: "project", threadId: "thread", serviceGeneration: "service" };
+    const fence = {
+      page: { pageId, target, providerGeneration: randomUUID(), sessionId: randomUUID() },
+      pageGeneration: 1,
+      documentGeneration: tab.generation,
+      controlEpoch: 1,
+    };
+    const listeners = new Set();
+    const hooks = {
+      state: () => ({ selected: true, visible: true, focused: true }),
+      onInvalidate(fn) {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    };
+    const ctx = {
+      method: "browser.transfer.command",
+      pages,
+      pageId,
+      network,
+      window: tab.side.input,
+      grants: new Map(),
+      transferHooks: hooks,
+    };
+    async function call(op, fields = {}, reject = false) {
+      const result = await transfer.handle({ ...ctx, params: { fence, op, ...fields } });
+      assert.equal(result.rejected, reject ? true : undefined, op);
+      assert.equal(result.confirmed, true);
+      return result;
+    }
+    await run({
+      ctx,
+      call,
+      page,
+      fence,
+      tab,
+      hooks,
+      root,
+      url,
+      origin,
+      blur() {
+        for (const fn of listeners) fn();
+      },
+      redirect() {
+        redirect = true;
+      },
+      requests: () => requests,
+    });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+async function downloads({ ctx, call, page, fence, tab, hooks, root, url, blur }) {
+  const allow = async () => (await call("allowNextDownload", { url })).intentId;
+  const consume = (intentId, reject = false) => call("fileHandoff", { intentId }, reject);
+  const denied = () => call("allowNextDownload", { url }, true);
+  await call("allowNextDownload", { url: url + "other" }, true);
+  const state = hooks.state;
+  for (const key of ["visible", "selected", "focused"]) {
+    hooks.state = () => ({ ...state(), [key]: false });
+    await denied();
+  }
+  hooks.state = state;
+  tab.loading = true;
+  await denied();
+  tab.loading = false;
+  const first = await allow();
+  await denied();
+  await call("cancelFileHandoff", { intentId: randomUUID() }, true);
+  const other = await ctx.pages.add(randomUUID(), tab.viewport);
+  await other.side.userTakeover();
+  const otherId = [...ctx.pages.tabs.keys()][1];
+  const bad = await transfer.handle({
+    ...ctx,
+    pageId: otherId,
+    window: other.side.input,
+    params: {
+      op: "cancelFileHandoff",
+      intentId: first,
+      fence: {
+        ...fence,
+        page: { ...fence.page, pageId: otherId },
+        documentGeneration: other.generation,
       },
     },
+  });
+  assert.equal(bad.rejected, true);
+  await call("cancelFileHandoff", { intentId: first });
+  await consume(first, true);
+  const lost = await allow();
+  blur();
+  await consume(lost, true);
+  let cancelled = 0,
+    dialogs = 0;
+  const path = join(root, "result");
+  let source;
+  hooks.source = () => ({
+    ...source,
+    cancel: async () => {
+      cancelled++;
+    },
+  });
+  const dialog = async () => {
+    dialogs++;
+    return path;
+  };
+  source = { length: 1, chunks: [Buffer.of(1)] };
+  await consume(await allow(), true);
+  hooks.choosePath = dialog;
+  const max = 64 * 1024 * 1024;
+  source.length = max + 1;
+  await consume(await allow(), true);
+  assert.equal(dialogs, 0);
+  assert.equal(cancelled, 2);
+  hooks.choosePath = async () => undefined;
+  source.length = 1;
+  await consume(await allow());
+  assert.equal(await downloadStatus(page).done, "cancelled");
+  assert.deepEqual(await readdir(root), []);
+  hooks.choosePath = dialog;
+  const block = Buffer.alloc(1024 * 1024, 7);
+  async function* chunks() {
+    for (let i = 0; i < 64; i++) yield block;
+  }
+  source = { length: max, chunks: chunks() };
+  const id = await allow();
+  await consume(id);
+  const full = downloadStatus(page);
+  await consume(id, true);
+  await denied();
+  assert.equal(await full.done, "completed");
+  assert.equal((await stat(path)).size, max);
+  assert.deepEqual(await readdir(root), ["result"]);
+  await rm(path);
+  source = {
+    async *chunks() {
+      yield* chunks();
+      yield Buffer.of(1);
+      assert.fail("read past limit");
+    },
+  };
+  source.chunks = source.chunks();
+  await consume(await allow());
+  assert.equal(await downloadStatus(page).done, "UNKNOWN");
+  assert.deepEqual(await readdir(root), []);
+  source = {
+    navigationWithoutCommit: true,
+    async *chunks() {
+      yield Buffer.of(2);
+    },
+  };
+  source.chunks = source.chunks();
+  const original = await allow();
+  fence.documentGeneration = ++tab.generation;
+  await consume(original);
+  assert.equal(await downloadStatus(page).done, "completed");
+  assert.deepEqual(await readFile(path), Buffer.of(2));
+  await rm(path);
+  for (const key of ["documentGeneration", "pageGeneration", "controlEpoch"]) {
+    const grant = await allow();
+    if (key === "documentGeneration") {
+      tab.generation += 2;
+      fence.documentGeneration += 2;
+    } else fence[key]++;
+    await consume(grant, true);
+  }
+  const swapped = await allow();
+  fence.page.target.threadId = "changed";
+  await consume(swapped, true);
+  fence.page.target.threadId = "thread";
+  const unproved = await allow();
+  source.navigationWithoutCommit = false;
+  fence.documentGeneration = ++tab.generation;
+  await consume(unproved, true);
+  const sameUrl = await allow();
+  await page.reload();
+  fence.documentGeneration = tab.generation;
+  await consume(sameUrl, true);
+  const timers = new Map();
+  const native = setTimeout;
+  global.setTimeout = (fn, ms, ...args) => {
+    const handle = native(fn, ms, ...args);
+    if ([30000, 120000].includes(ms)) timers.set(ms, fn);
+    return handle;
+  };
+  try {
+    const expired = await allow();
+    timers.get(30000)();
+    await consume(expired, true);
+    for (const reason of ["cancel", "blur", "timeout", "navigation", "close"]) {
+      const delayed = Promise.withResolvers(),
+        started = Promise.withResolvers();
+      source = {
+        chunks: (async function* () {
+          yield Buffer.of(5);
+          started.resolve();
+          await delayed.promise;
+          yield Buffer.of(6);
+        })(),
+      };
+      const { downloadId } = await consume(await allow());
+      const active = downloadStatus(page);
+      await started.promise;
+      await call("cancelDownload", { downloadId: randomUUID() }, true);
+      if (reason === "cancel") await call("cancelDownload", { downloadId });
+      if (reason === "blur") blur();
+      if (reason === "timeout") timers.get(120000)();
+      if (reason === "navigation") {
+        await page.reload();
+        fence.documentGeneration = tab.generation;
+      }
+      if (reason === "close") await page.close();
+      const outcome = reason === "cancel" ? "cancelled" : "UNKNOWN";
+      assert.equal(await active.done, outcome);
+      delayed.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(await active.done, outcome);
+      assert.deepEqual(await readdir(root), []);
+    }
+  } finally {
+    global.setTimeout = native;
+  }
+}
+async function documents({ call, hooks, page, root, fence }) {
+  const path = join(root, "report.html");
+  await writeFile(
+    path,
+    `<script src="app.js"></script><iframe src="child.html"></iframe><script>window.inline=new Function("return 42")()</script>`,
   );
-  assert.equal(transfer.enabled, false);
-  await assert.rejects(
-    transfer.handle({
-      method: "browser.transfer.command",
-      params: { op: "allowNextDownload" },
-      pages: resources,
-      network: resources,
-      grants: resources,
-      window: resources,
-    }),
-    /CAPABILITY_UNAVAILABLE/,
+  await writeFile(join(root, "app.js"), "window.loaded=true");
+  const documentRef = randomUUID();
+  hooks.resolveDocument = (id) =>
+    id === documentRef
+      ? { path, workspacePath: root, ...fence.page.target, valid: () => true }
+      : undefined;
+  const scope = "workspaceDirectory";
+  await call("openDocument", { documentRef: "file:///private", scope }, true);
+  await call("openDocument", { documentRef, scope });
+  assert.equal(await page.evaluate(() => window.inline), 42);
+  assert.equal(await page.evaluate(() => window.loaded), true);
+  assert.equal(
+    await page.evaluate(async () =>
+      fetch("https://example.org").then(
+        () => true,
+        () => false,
+      ),
+    ),
+    false,
   );
-  assert.equal(effects, 0);
+  assert.equal(new URL(page.url()).hostname.endsWith(".invalid"), true);
+  const resource = new URL("app.js", page.url()).href;
+  const other = await page.context().newPage();
+  await assert.rejects(other.goto(resource, { timeout: 3000 }));
+  await page.close();
+  await assert.rejects(other.goto(resource, { timeout: 3000 }));
+}
+async function frames({ call, hooks, page, origin, requests, redirect }) {
+  const other = origin.replace("127.0.0.1", "localhost");
+  await page.setContent(
+    '<iframe src="' + other + '/frame"></iframe><iframe src="' + other + '/frame"></iframe>',
+  );
+  const [, frame, sibling] = page.frames();
+  const frameId = randomUUID();
+  hooks.frames = () => [{ frameId, frame, revision: 3 }];
+  const p = { frameId, origin: other, revision: 3 };
+  await call("authorizeFrameOrigin", { ...p, origin }, true);
+  await call("authorizeFrameOrigin", { ...p, revision: 2 }, true);
+  await call("authorizeFrameOrigin", p);
+  assert(frameAllowed(frame));
+  assert(!frameAllowed(sibling));
+  const before = requests();
+  await call("reloadFrameOrigin", p);
+  assert.equal(requests(), before + 1);
+  await call("revokeFrameOrigin", { ...p, revision: 2 }, true);
+  await call("revokeFrameOrigin", p);
+  assert(!frameAllowed(frame));
+  assert(frame.isDetached());
+  assert(!sibling.isDetached());
+  await call("reloadFrameOrigin", p, true);
+  hooks.frames = () => [{ frameId, frame: sibling, revision: 4 }];
+  const next = { ...p, revision: 4 };
+  await call("authorizeFrameOrigin", next);
+  redirect();
+  await call("reloadFrameOrigin", next, true);
+  assert(!frameAllowed(sibling));
+}
+module.exports = async () => {
+  assert(transfer.enabled);
+  await fixture(downloads);
+  await fixture(frames);
+  await fixture(documents);
+  console.log("transfer contracts passed");
 };
+module.exports.documents = () => fixture(documents);
+module.exports.frames = () => fixture(frames);

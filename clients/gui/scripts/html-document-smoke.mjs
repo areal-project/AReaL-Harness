@@ -27,6 +27,11 @@ const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
+if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
+  await require("../packages/browser-automation/acceptance/transfer.test.cjs").documents();
+  console.log("candidate openDocument passed");
+  process.exit(0);
+}
 const binary = process.env.AREAL_CORE_BIN;
 assert.ok(binary && isAbsolute(binary), "Set AREAL_CORE_BIN to an isolated fixed deployment");
 const scratch = await makeTempDir("areal-html-document-");

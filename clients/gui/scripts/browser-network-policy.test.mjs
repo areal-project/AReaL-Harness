@@ -211,3 +211,60 @@ test("private document headers cannot be forged or leak to ordinary origins", as
   );
   assert.equal(headers["X-Areal-Local-Document"], "forged");
 });
+
+test("candidate frame grants cannot cross parent, origin, revision or page ownership", async () => {
+  const worker = createRequire(require.resolve("../packages/browser-automation/package.json"));
+  const { outputFiles } = worker("esbuild").buildSync({
+    entryPoints: [worker.resolve("./src/features/transfer.ts")],
+    bundle: true,
+    platform: "node",
+    write: false,
+    format: "cjs",
+  });
+  const candidate = { exports: {} };
+  new Function("module", "exports", "require", outputFiles[0].text)(
+    candidate,
+    candidate.exports,
+    worker,
+  );
+  const { transfer, frameAllowed } = candidate.exports;
+  const main = {};
+  const frame = {
+    parentFrame: () => main,
+    isDetached: () => false,
+    url: () => "https://frame.example/a",
+  };
+  const sibling = { ...frame };
+  const page = {
+    mainFrame: () => main,
+    url: () => "https://parent.example",
+    isClosed: () => false,
+    route: async () => {},
+    on() {},
+  };
+  const input = {};
+  const side = { input, page, snapshot: () => ({ owner: "human", identity: { controlEpoch: 1 } }) };
+  const tab = { side, generation: 1 };
+  const frameId = crypto.randomUUID();
+  const params = {
+    op: "authorizeFrameOrigin",
+    frameId,
+    revision: 1,
+    origin: "https://frame.example",
+    fence: { page: { pageId: "page" }, documentGeneration: 1 },
+  };
+  const ctx = {
+    params,
+    pageId: "page",
+    method: "browser.transfer.command",
+    window: input,
+    pages: { tabs: new Map([["page", tab]]) },
+    grants: new Map(),
+    transferHooks: { frames: () => [{ frameId, frame, revision: 1 }] },
+  };
+  assert.equal((await transfer.handle(ctx)).rejected, undefined);
+  assert(frameAllowed(frame));
+  assert(!frameAllowed(sibling));
+  tab.generation++;
+  assert(!frameAllowed(frame));
+});
