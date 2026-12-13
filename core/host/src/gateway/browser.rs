@@ -323,21 +323,19 @@ impl Session {
                 let grant = deployment.permit(&host, &principal, &scope, &identity, &required)?;
                 ensure!(profile.generation.get() == previous, "STALE_GENERATION");
                 ensure!(
-                    if deployment.candidate {
-                        grant["intent"] == intent
-                    } else {
-                        service
-                            .client(&connection)
-                            .is_some_and(|c| c.methods.contains(&"browser.profile.command"))
-                    },
+                    service
+                        .client(&connection)
+                        .is_some_and(|client| client.methods.contains(&"browser.profile.command"))
+                        && (!deployment.candidate || grant["intent"] == intent),
                     "FORBIDDEN"
                 );
                 Ok(())
             };
             let mut ack = Self::command_ack(key, "unknown");
-            if let Ok(extra) = service
-                .profile_request(&host, &input, &identity, check)
-                .await
+            if check().is_ok()
+                && let Ok(extra) = service
+                    .profile_request(&host, &input, &identity, check)
+                    .await
                 && check().is_ok()
                 && let Some(fields) = extra.as_object()
             {
@@ -1045,7 +1043,7 @@ mod tests {
         let command = uuid();
         let method = "browser.profile.command";
         let request = json!({"id":"1","commandId":command,"context":context,"method":method,"params":{"op":"clearCache","projectId":"project","serviceGeneration":"service","profileId":profile.id,"expectedProfileGeneration":1}});
-        // 越过协商层直接验证未启用执行器的准入路径。缺 manage 时没有日志，已准入而无证据时保留 UNKNOWN。
+        // 缺 manage 时没有日志。模拟准入后原连接不再具备该方法，禁止派发并保留 UNKNOWN。
         {
             let mut slots = host.slots.borrow_mut();
             let slot = slots.get_mut("project").unwrap();
