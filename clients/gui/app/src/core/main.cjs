@@ -11,7 +11,6 @@ const {
   dialog,
   nativeTheme,
   nativeImage,
-  WebContentsView,
   shell,
   Notification,
   crashReporter,
@@ -34,17 +33,12 @@ const {
   nativeNotificationDelivery,
 } = require("@areal/workbench/node/native-notifications");
 const { MenuBar } = require("./menu-bar.cjs");
-const { fileWorkspace } = require("./file-open.cjs");
 const { normalizeNativeImage, exportDiagnostics: saveDiagnostics } = require("./bug-reports.cjs");
-const hostBrowser = process.env.AREAL_BROWSER_CANDIDATE === "1";
 const diagnostics = require("@areal/workbench/node/diagnostics");
 const { startSnapShots } = require("./snapshots/host.cjs");
 const cfg = require("./service-config.cjs");
 const { readLibraryStartupSettings } = require("@areal/workbench/node/library-startup");
 const { createDesktopNetworkPolicyCoordinator } = require("@areal/workbench/node/desktop-network");
-const sharedBrowserProfile = hostBrowser
-  ? undefined
-  : require("./shared-browser-profile.cjs").sharedBrowserProfile;
 const { SharedCoreBackend } = require("./service-client.cjs");
 const { nativeText } = require("@areal/workbench/node/native-i18n");
 const { confirmHostQuit, confirmHostStop, hostActivityLabel } = require("./host-quit.cjs");
@@ -156,8 +150,6 @@ function startDesktop() {
   let snapShots;
   /** @type {InstanceType<typeof SharedCoreBackend>|undefined} */
   let backend;
-  /** @type {InstanceType<typeof import("./preview.cjs").CorePreview>|undefined} */
-  let preview;
   /** @type {Awaited<ReturnType<typeof setupUpdater>>|undefined} */
   let updates;
   let themeId = "system";
@@ -190,9 +182,6 @@ function startDesktop() {
     onDidFailLoad: checkStaleBundle,
     onWindowBlur: () => snapShots?.setSnapShotShortcutSuppressed(false),
     onRendererReset: () => snapShots?.setSnapShotShortcutSuppressed(false),
-    onDisposePreview: async () => {
-      await preview?.dispose({ deadlineMs: 4_000 });
-    },
     onReportLifecycleError: (error) => backend?.reportLifecycleError(error),
   });
 
@@ -218,7 +207,6 @@ function startDesktop() {
     announceWindowOpened: () => windowController.announceWindowOpened(),
     settleWindow: (owner) => windowController.settleWindow(owner),
     getBackend: () => backend,
-    getPreview: () => preview,
   });
 
   const collectHostDiagnostics = () =>
@@ -296,20 +284,7 @@ function startDesktop() {
   let diagnosticTopology = "";
   let appliedNetworkPolicyKey = "";
   const networkPolicyCoordinator = createDesktopNetworkPolicyCoordinator(
-    () => [
-      { session: session.defaultSession },
-      ...(sharedBrowserProfile
-        ? [
-            {
-              session: sharedBrowserProfile.session,
-              options: {
-                onExternalBlockChange: (/** @type {boolean} */ blocked) =>
-                  sharedBrowserProfile.setExternalNetworkBlocked(blocked),
-              },
-            },
-          ]
-        : []),
-    ],
+    () => [{ session: session.defaultSession }],
     (status) => {
       if (status.blocked && status.code) {
         console.error("Desktop network policy degraded; external network blocked", status.code);
@@ -455,7 +430,6 @@ function startDesktop() {
 
   function publish() {
     refreshHostMenu();
-    preview?.releaseInvalidOwners();
     if (publishPending) return;
     publishPending = true;
     setImmediate(() => {
@@ -553,61 +527,6 @@ function startDesktop() {
             }
           };
 
-          if (!hostBrowser) {
-            /** @type {typeof import("./native-browser-tools")} */
-            const { NativeBrowserTools } = require("./generated/native-browser-tools.cjs");
-            const nativeBrowserTools = new NativeBrowserTools({
-              preview: () => {
-                const window = windowController.getWindow();
-                if (quitCoordinator.isQuitting() || !preview || !window || window.isDestroyed())
-                  throw new Error("Browser host unavailable");
-                return preview;
-              },
-              current: (frame) => {
-                const window = windowController.getWindow();
-                return (
-                  !quitCoordinator.isQuitting() &&
-                  !!window &&
-                  !window.isDestroyed() &&
-                  serviceBackend.nativeBrowserCurrent(frame)
-                );
-              },
-              call: (method, params) => serviceBackend.nativeBrowserCall(method, params),
-              reveal: (projectId, threadId, pageId) => {
-                const window = windowController.getWindow();
-                if (window && !window.isDestroyed())
-                  sendDesktopEvent(window.webContents, "areal-core:preview-event", {
-                    kind: "reveal",
-                    projectId,
-                    threadId,
-                    pageId,
-                  });
-              },
-            });
-            serviceBackend.onNativeBrowserRequest = (frame, signal) =>
-              nativeBrowserTools.callback(frame, signal);
-            serviceBackend.onNativeBrowserRevoked = (projectId, threadId) =>
-              preview?.revokeThread(projectId, threadId);
-            serviceBackend.onBrowserDisconnected = () => {
-              preview?.revokeAll();
-            };
-          }
-          /** @param {Parameters<InstanceType<typeof import("./preview.cjs").CorePreview>["openDocument"]>[0]} request */
-          const openHtml = async (request) => {
-            const window = windowController.getWindow();
-            if (!preview || !window || window.isDestroyed())
-              throw new Error("Browser host unavailable");
-            const result = await preview.openDocument(request);
-            if (result.dispatch === "confirmed" && !window.isDestroyed())
-              sendDesktopEvent(window.webContents, "areal-core:preview-event", {
-                kind: "reveal",
-                projectId: request.projectId,
-                threadId: request.threadId,
-                pageId: result.pageId,
-              });
-            return result;
-          };
-
           let recoveryPending = 0;
           const hasUpdateWork = async () => {
             const lifecycle = serviceBackend.snapshot().lifecycle;
@@ -685,8 +604,6 @@ function startDesktop() {
             windowController,
             quitCoordinator,
             serviceBackend,
-            getPreview: () => preview,
-            openHtml,
             bugReports,
             exportDiagnostics,
             showMessageBox,
@@ -769,29 +686,7 @@ function startDesktop() {
             publish();
           })();
 
-          windowLoaded = windowController.createWindow((createdWindow) => {
-            if (hostBrowser) return;
-            const { CorePreview, developmentApproval } = require("./preview.cjs");
-            preview = new CorePreview(
-              createdWindow,
-              WebContentsView,
-              (projectId, threadId) => serviceBackend.ownsThread(projectId, threadId),
-              () => serviceBackend.snapshot().library?.settings ?? {},
-              (projectId, threadId) => serviceBackend.browserCoreIdentity(projectId, threadId),
-              () => serviceBackend.status.browserControlEndpoints ?? [],
-              developmentApproval(
-                createdWindow,
-                () =>
-                  !quitCoordinator.isQuitting() &&
-                  serviceBackend.status.connected === true &&
-                  serviceBackend.nativeBrowser?.closed === false,
-                () => preview,
-              ),
-              undefined,
-              (projectId, threadId) =>
-                fileWorkspace(serviceBackend, { projectId, threadId, operation: "openDocument" }),
-            );
-          });
+          windowLoaded = windowController.createWindow();
           let createdWindow;
           try {
             createdWindow = await windowLoaded;

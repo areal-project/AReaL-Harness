@@ -71,11 +71,6 @@ export type Requests = {
     | { operation: "forceQuit" };
   hostInstallation: HostInstallationRequest;
   serviceStatus: Record<string, never>;
-  browserData:
-    | { operation: "status" }
-    | { operation: "importChrome" }
-    | { operation: "clearCache" }
-    | { operation: "clearAll" };
   exportDiagnostics: Record<string, never>;
   connectService: Record<string, never>;
   remoteControl: RemoteRequest;
@@ -109,20 +104,6 @@ export type ServiceStatus = {
       "serviceId" | "generation" | "lifecycle"
     > & { root: string; started: boolean }
   >;
-};
-
-export type BrowserImportResult = {
-  success: boolean;
-  cookies: { imported: number; skipped: number; failed: number };
-  localStorage: {
-    originsImported: number;
-    entriesImported: number;
-    originsSkipped: number;
-    originsFailed: number;
-    error?: string;
-  };
-  issues?: string[];
-  error?: string;
 };
 
 export type NetworkInspection = {
@@ -252,29 +233,23 @@ export type Response<N extends Name, P = Requests[N]> = N extends "bugReport"
         ? HostInstallation
         : N extends "serviceStatus"
           ? ServiceStatus
-          : N extends "browserData"
-            ? P extends { operation: "status" }
-              ? { persistent: true; shared: true; busy: boolean }
-              : P extends { operation: "importChrome" }
-                ? BrowserImportResult
-                : { success: true }
-            : N extends "remoteControl"
-              ? P extends { operation: "pair" }
-                ? { payload: string; qr: string; expiresAt: number }
-                : P extends { operation: "networkPropose" }
-                  ? NetworkProposal
-                  : P extends { operation: "networkProposeScope" }
-                    ? NetworkProposal & {
-                        sourceScope?: "private" | "public";
-                        scope: "private" | "public";
-                      }
-                    : P extends { operation: "relayRoomsList" }
-                      ? RelayRoomsListResult
-                      : P extends { operation: "relayRoomRevoke" }
-                        ? RelayRoomRevokeResult | RemoteStatus
-                        : RemoteStatus
-              : N extends "serviceLifecycle"
-                ? P extends { operation: "check" }
-                  ? import("../shared.js").LifecycleProjection
-                  : QuitResult
-                : never;
+          : N extends "remoteControl"
+            ? P extends { operation: "pair" }
+              ? { payload: string; qr: string; expiresAt: number }
+              : P extends { operation: "networkPropose" }
+                ? NetworkProposal
+                : P extends { operation: "networkProposeScope" }
+                  ? NetworkProposal & {
+                      sourceScope?: "private" | "public";
+                      scope: "private" | "public";
+                    }
+                  : P extends { operation: "relayRoomsList" }
+                    ? RelayRoomsListResult
+                    : P extends { operation: "relayRoomRevoke" }
+                      ? RelayRoomRevokeResult | RemoteStatus
+                      : RemoteStatus
+            : N extends "serviceLifecycle"
+              ? P extends { operation: "check" }
+                ? import("../shared.js").LifecycleProjection
+                : QuitResult
+              : never;

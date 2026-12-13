@@ -1819,19 +1819,29 @@ export function createHostReadServices(
         media.addEventListener?.("change", handleChange);
         return () => media.removeEventListener?.("change", handleChange);
       },
-      preview: unavailable,
     }),
+    preview: unavailable,
     ...desktopProvider?.services,
     ...(options.browser
       ? {
           ...candidatePreview(options.browser),
-          browserData: async (params: Data) => profile.data(options.browser!, params),
+          browserProfile: async (params: Data) => profile.data(options.browser!, params),
         }
       : {}),
     chooseProject: (pick) =>
       chooseHostProject(client, desktop?.pickProjectDirectory ?? pick, librarySourceId),
     ...(nativeFileOpen && {
       async fileOpen(request) {
+        if (request.operation === "openHtml") {
+          const { projectId, threadId, path } = request;
+          const project = snapshot.projects.find((p) => p.id === projectId);
+          const root = project?.root;
+          if (!desktopProvider || !root) throw Error("Browser owner unavailable");
+          const prefix = root.endsWith("/") ? root : root + "/";
+          const relativePath = path.startsWith(prefix) ? path.slice(prefix.length) : path;
+          await desktopProvider.openHtml(projectId, threadId, relativePath);
+          return {};
+        }
         if (request.operation !== "setDefault") return nativeFileOpen(request);
         const catalog = await nativeFileOpen({ operation: "targets" });
         if (!isFileOpenTargets(catalog)) throw new Error("所选打开应用不可用，请重新选择");

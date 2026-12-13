@@ -55,7 +55,6 @@ impl Deployment {
         let candidate = !production.try_exists()?;
         if candidate
             && !(cfg!(debug_assertions) && root.join("browser-candidate.json").try_exists()?)
-            && std::env::var("AREAL_BROWSER_CANDIDATE").as_deref() == Ok("1")
         {
             let (provider, root, generation) = super::bundled::Bundled::launch(host)?;
             return Ok(Self {

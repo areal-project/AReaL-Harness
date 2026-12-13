@@ -4,9 +4,9 @@
 
 **Local human discovery.** With `browserTransferV1`, two closed operations on `browser.transfer.command` require a current human-owned fence, `userIntent: true`, local workbench authorization and a fresh command ID. `discoverFrames` reports up to 64 direct cross-origin child frames. Each row contains only `frameId`, the exact HTTP(S) origin, `revision` and `documentGeneration`. Authorization, reload and revocation bind the selected row. `registerDocument` accepts a workspace-relative HTML path and an explicit `exactHtml` or `workspaceDirectory` scope. It returns an opaque `documentRef` for this project, thread and fence. Absolute paths, traversal, symlinks, changed files and entries above 20 MiB fail closed. `openDocument` retains the MIME allowlist and CSP. Neither operation is available to Agent tools or paired devices.
 
-**BrowserService candidate.** Writes in the [browser contract](browser.en.md) require submit, live project authorization and complete generation context. Host journals admission before dispatch and deduplicates by principal, Host, project and commandId. Identical requests return their receipt. Digest conflicts return ID_CONFLICT. Recover browserResult with `command.read` after a lost reply. Observation grants no pixels, manage grants no submit authority, and userIntent alone grants nothing.
+**BrowserService.** Writes in the [browser contract](browser.en.md) require submit, live project authorization and complete generation context. Host journals admission before dispatch and deduplicates by principal, Host, project and commandId. Identical requests return their receipt. Digest conflicts return ID_CONFLICT. Recover browserResult with `command.read` after a lost reply. Observation grants no pixels, manage grants no submit authority, and userIntent alone grants nothing.
 
-**Browser extension negotiation.** Alongside `browserServiceV1`, clients offer `browserPageV1`, `browserAnnotationV1`, `browserTransferV1` and `browserProfileV1` independently. All four groups are off by default. Host intersects offers with enabled groups, provider readiness and connection permissions. Remote and extension-aware Unix clients inspect `browserMethods`. Loopback separates `methods` and `writeMethods`. Older clients see at most the original eight methods. Unnegotiated new operations return `CAPABILITY_UNAVAILABLE`. Unix and remote reject `frames: true`.
+**Browser extension negotiation.** Alongside `browserServiceV1`, clients offer `browserPageV1`, `browserAnnotationV1`, `browserTransferV1` and `browserProfileV1` independently. Host intersects offers with enabled groups, provider readiness and connection permissions. Remote and extension-aware Unix clients inspect `browserMethods`. Loopback separates `methods` and `writeMethods`. Older clients see at most the original eight methods. Unnegotiated new operations return `CAPABILITY_UNAVAILABLE`. Unix and remote reject `frames: true`.
 
 Browser `context` requires projectId, serviceGeneration, gatewayGeneration and grantRevision. Unix puts context and the write-only UUID commandId inside params. Remote and loopback put them at the top level. Both new queries forbid commandId and use the bounded loopback query queue without write negotiation. Recover through `command.read` with the original project context and commandId.
 
@@ -142,7 +142,7 @@ After a transient status-probe failure, the Host's internal shared Core connecti
 
 Main startup prepares its source and configuration, then connects the native attachment and Host shell snapshot without starting Node workbench or reading its project projection. Reconnect validates the source again. A failed shell subscription revokes the new native attachment. Source publication does not imply launch readiness; the first project activation waits for native configuration from that source before continuing the original request.
 
-Local Main binds its source and validated launch options with `desktop.core.subscribe`. Optional `environmentCredentials` accepts only configured environment credential names; values remain in Host memory and are excluded from launch records. Tool callbacks in `desktop.core.event` carry the original `sourceId/projectId/lease/coreInstanceId/coreGeneration/connectionId` plus `guiProjectId/workspacePath` for native preview. The logical project and execution checkout are distinct. `desktop.core.callback` only answers the original request on the same attachment; media upload retains the execution project and lease. Disconnect revokes dedicated connections without replaying callbacks or submissions. When Main subscribes to ready projects or a Core becomes ready later, Host publishes the `areal.browser.v1` schedule bundle on the attachment’s dedicated project lease. Native attachment and session preparation reuse that lease. The old Node observer only withdraws its own tool publication and cannot replace the native tool host. Before the first preview, Main resolves `browser.scope` through `desktop.core.call`. Host uses the existing checkout ownership resolver and confirms the Thread is not archived in Core, then returns the logical project, execution workspace, and original native lease. This requires neither an earlier tool callback nor a Node projection.
+Local Main binds its source and validated launch options with `desktop.core.subscribe`. Optional `environmentCredentials` carries configured names only. Values remain in Host memory. The native attachment has no browser callback authority.
 
 The native attachment subscription response and `host.networkSettings` events provide the HTTP proxy, bypass list, and CA path to the current local source. Host publishes new values after saving a valid change and excludes legacy proxy URLs containing user information. Shared browser snapshots omit these fields. Local Main calls `desktop.command` with the current attachment ID. Host takes the source and connection from that attachment and uses the same Rust desktop command dispatcher.
 
@@ -172,9 +172,9 @@ Rust Host owns Cloud session bindings in the original source’s `cloud-sessions
 
 ## Scheduled project activation and preparation
 
-`scheduledPreparation` means Host registers as the Core schedule host through a persistent authenticated connection and handles `areal/task/prepare`. Ordinary GUI tool and schedule connections may differ but must share the authenticated principal. Source conversations and execution anchors retain connection and directory-ownership validation. Core owns Tasks, Runs, preparation results, and triggering. Host does not advertise browser tools on behalf of an absent Main.
+Host registers for `scheduledPreparation` over an authenticated Core connection and handles `areal/task/prepare`. Core owns tasks, runs and triggering. Host checks the principal, source thread and execution directory.
 
-An online GUI publishes its current Browser bundles through Core `areal/task/tools/ready`. Run scheduling lifetime binds to Host; desktop tools bind to the actual GUI connection. GUI exit does not terminate plain-model execution, and old tool calls are not forwarded to a later connection. Registration is connection-scoped state, not a persistent Host task record.
+A healthy provider keeps scheduled browser tools available after the desktop disconnects. Host preserves the original Core connection, Turn, call, plan digest and fence through prepare, approval and one execution. Provider loss settles the run and removes unavailable tools from subsequent runs. Scheduled read-only describe remains discovery. An explicit ask-preset describe follows the approval path.
 
 The `scheduledActivation` capability identifies Host-owned scheduled project activation. GUI reads `scheduleActivationSuppressed:boolean` and optional `scheduleActivationError:string` from `host.status.projects`. Errors contain domain codes, not child-process stderr or secrets.
 
@@ -463,3 +463,52 @@ Host crash closes its owned lifetime pipes. The existing service-host, launcher,
 ## Desktop-owned Host
 
 Electron Main starts its child with `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` and owns the lifetime pipe writer. Main checks the authenticated appRunId, PID and generation. When a standalone Host is running, Main requests `ifIdle` against the observed generation. Canceling its active work requires confirmation for that generation. Closing the window keeps the Host alive. Quit, bundle replacement and update installation wait for stop settlement, process exit and lease release. Pipe EOF triggers cleanup when Main dies.
+
+## Browser operation coverage
+
+The 42 original rows retain their names and order. There are 41 active rows and one profile row with an owner-approved retirement. Status, clearCache and clearAll remain active. The owner formally retired `importChrome`. It always refuses before accessing personal Chrome data. Page, annotation, attach and document refer to the browser-feasibility, browser-annotations, browser-attach and html-document suites. Electron refers to test:browser-candidate.
+
+| # | Operation | Executor | Evidence |
+|---|---|---|---|
+| 1 | `setViewport` | `browser.page.command` | Resize to 400 × 600 at 1.5× · page |
+| 2 | `show` | `browser.session.subscribe` | Decode and draw a JPEG · electron |
+| 3 | `navigate` | `browser.page.command` | Commit a second address · page |
+| 4 | `back` | `browser.page.command` | Return to the first entry · page |
+| 5 | `forward` | `browser.page.command` | Restore the next entry · page |
+| 6 | `reload` | `browser.page.command` | Reload with a fresh epoch · page |
+| 7 | `stop` | `browser.page.command` | Stop pending navigation · page |
+| 8 | `state` | `browser.session.subscribe` | Same page identity in the projection · electron |
+| 9 | `external` | `browser.profile.query / profile.command` | Verify current web URL for the local opener · page |
+| 10 | `devtools` | `browser.profile.query / profile.command` | Reject missing manage, block capture and resume on release · page |
+| 11 | `openLink` | `browser.session.open` | Open fixture in an isolated target · electron |
+| 12 | `release` | `browser.close` | Wait for cleanup confirmation · electron |
+| 13 | `claim` | `browser.control` | Resume verified frame delivery to Agent · page |
+| 14 | `takeover` | `browser.control` | Drain input on the original target · attach |
+| 15 | `captureRegion` | `browser.capture` | Store a viewport PNG for the thread · electron |
+| 16 | `captureElement` | `browser.capture` | Crop selected element · electron |
+| 17 | `selectElement` | `browser.select` | Resolve a viewport CSS point · electron |
+| 18 | `cancelElementSelection` | `browser.select` | Invalidate selection · electron |
+| 19 | `checkElement` | `browser.check` | Check 120 × 60 rectangle · document |
+| 20 | `endRegion` | `browser.annotation.command` | Consume capture and reject stale state · annotation |
+| 21 | `beginStyleTrial` | `browser.annotation.command` | Bind the selected element · annotation |
+| 22 | `applyStyleTrial` | `browser.annotation.command` | Apply a revision · annotation |
+| 23 | `undoStyleTrial` | `browser.annotation.command` | Revert the edit · annotation |
+| 24 | `redoStyleTrial` | `browser.annotation.command` | Reapply the edit · annotation |
+| 25 | `styleTrialState` | `browser.annotation.query` | Read current revision · annotation |
+| 26 | `captureStyleTrialAfter` | `browser.annotation.command` | Require capture grant for PNG · annotation |
+| 27 | `clearStyleTrial` | `browser.annotation.command` | Release trial state · annotation |
+| 28 | `newPage` | `browser.session.open` | Create a blank target · electron |
+| 29 | `selectPage` | `browser.page.command` | Select the original tab · page |
+| 30 | `subscribe` | `browser.session.subscribe` | Receive state and frames · electron |
+| 31 | `unsubscribe` | `subscription.close` | Confirm subscription closure · page |
+| 32 | `allowNextDownload` | `browser.transfer.command` | Bind next download to foreground page · page |
+| 33 | `cancelFileHandoff` | `browser.transfer.command` | Revoke an unused intent · page |
+| 34 | `cancelDownload` | `browser.transfer.command` | Cancel by ID, test active cancellation at provider · page |
+| 35 | `authorizeFrameOrigin` | `browser.transfer.command` | Bind frame, origin and revision · page |
+| 36 | `reloadFrameOrigin` | `browser.transfer.command` | Reload only authorized child · page |
+| 37 | `revokeFrameOrigin` | `browser.transfer.command` | Detach the authorized frame · page |
+| 38 | `hide` | `subscription.close` | Stop streaming without closing the page · electron |
+| 39 | `multi-tab` | `browser.page.command` | Two tabs return to one · page |
+| 40 | `openDocument / CSP` | `browser.transfer.command` | Reject traversal and render scoped HTML · document |
+| 41 | `browserData / profiles` | `browser.profile.query / profile.command` | Active profile controls verified. Owner formally retired importChrome · page |
+| 42 | `file handoff` | `browser.transfer.command` | One-shot native save permission. Panel confirmation remains an owner check · page |

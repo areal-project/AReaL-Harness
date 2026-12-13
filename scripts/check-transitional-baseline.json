@@ -3,8 +3,6 @@
   "clients/cli/src/run.rs": 1,
   "clients/gui/app/src/core/main.cjs": 1,
   "clients/gui/app/src/core/service-client.cjs": 1,
-  "clients/gui/packages/browser-automation/acceptance/navigation-benchmark.cjs": 6,
-  "clients/gui/packages/browser-automation/src/upstream/browser/browserCommandPageHandlers.ts": 1,
   "clients/gui/packages/browser-data/src/chromeCookieManager.ts": 6,
   "clients/gui/packages/chatgpt-provider/core.js": 2,
   "clients/gui/packages/client/src/node/gui-source.ts": 10,

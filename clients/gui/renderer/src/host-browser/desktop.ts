@@ -77,7 +77,7 @@ export function desktopBrowser(
   }
   const services: Pick<
     PlatformServices,
-    "preview" | "onPreviewEvent" | "browserFrames" | "browserData"
+    "preview" | "onPreviewEvent" | "browserFrames" | "browserProfile"
   > = {
     preview,
     onPreviewEvent(listener) {
@@ -90,9 +90,8 @@ export function desktopBrowser(
         if (display === listener) display = undefined;
       };
     },
-    async browserData(params) {
-      if (params.operation === "importChrome") throw Error("CAPABILITY_UNAVAILABLE");
-      const target = resolve(params.projectId);
+    async browserProfile(params) {
+      const target = resolve(params.projectId, params.threadId);
       if (!target) throw Error("Browser owner unavailable");
       return profile.data(bind(target, params.projectId ?? target.projectId).browser, {
         ...params,
@@ -100,5 +99,31 @@ export function desktopBrowser(
       });
     },
   };
-  return { channel, services };
+  async function openHtml(projectId: string, threadId: string, relativePath: string) {
+    if (
+      !/\.html?$/i.test(relativePath) ||
+      relativePath.split(/[\\/]/).some((part) => !part || part === "." || part === "..") ||
+      relativePath.includes(":")
+    )
+      throw Error("FORBIDDEN");
+    const owner = { projectId, threadId, userIntent: true } as const;
+    async function take(page: Data) {
+      if (page.browser?.control === "agent")
+        await preview({ ...owner, operation: "takeover", pageId: page.browser.pageId });
+    }
+    await take(await preview({ ...owner, operation: "state" }));
+    const page = await preview({ ...owner, operation: "newPage" });
+    const pageId = page.browser?.pageId;
+    if (typeof pageId !== "string") throw Error("Browser page unavailable");
+    await take(page);
+    const request = { ...owner, pageId, scope: "exactHtml" } as const;
+    const { documentRef } = await preview({
+      ...request,
+      operation: "registerDocument",
+      relativePath,
+    });
+    await preview({ ...request, operation: "openDocument", documentRef });
+    for (const listener of listeners) listener({ kind: "reveal", projectId, threadId, pageId });
+  }
+  return { channel, services, openHtml };
 }

@@ -1,8 +1,10 @@
 # E4（P1）：Main 职责下沉：预览与浏览器自动化拆分
 
-## 1. 背景与当前问题
+> 此提案记录迁移前的方案。当前页面、控制权和执行归属见 [浏览器架构](../../../docs/design/browser.md)。
 
-- [preview.cjs](../app/src/core/preview.cjs) 有 3863 行，其中 `class CorePreview`（第 440 行起）约 3400 行，一个类同时承担：
+## 1. 历史背景
+
+- 当时的预览入口 有 3863 行，其中 `class CorePreview`（第 440 行起）约 3400 行，一个类同时承担：
   - 原生页面生命周期（WebContentsView 创建、按项目和 Thread 驻留、释放）
   - 浏览器自动化命令的规划、观察失效、批量执行和超时（`nativeWithin`、`batchWithin`、`invalidateActionObservation`）
   - 人工输入接管与截图隐私守卫（`captureGuardStartScript`、`captureHumanFrames`）

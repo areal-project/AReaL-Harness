@@ -41,10 +41,6 @@ it("dispatches shell actions only on their named bridge and retains the original
   const generic = vi.fn();
   const shell = {
     bugReport: vi.fn(async () => ({ ok: true, value: { reports: [] } })),
-    browserData: vi.fn(async () => ({
-      ok: true,
-      value: { persistent: true, shared: true, busy: false },
-    })),
     exportDiagnostics: vi.fn(async () => ({ ok: true, value: { canceled: true } })),
     revealProviderKey: vi.fn(async () => ({ ok: true, value: { apiKey: "fixture-key" } })),
     pluginArchive: vi.fn(async () => ({ ok: true, value: { canceled: true } })),
@@ -56,9 +52,6 @@ it("dispatches shell actions only on their named bridge and retains the original
   } as unknown as import("./services.js").PlatformServices;
   await expect(call(services, "bugReport", { operation: "list" })).resolves.toEqual({
     reports: [],
-  });
-  await expect(call(services, "browserData", { operation: "status" })).resolves.toMatchObject({
-    persistent: true,
   });
   await expect(call(services, "exportDiagnostics", {})).resolves.toEqual({ canceled: true });
   await expect(

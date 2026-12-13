@@ -122,7 +122,6 @@ export type OwnedPreviewRequest = PreviewOwner &
       }
   );
 
-/** Hide without a capture deliberately allows unscoped owner fields; Main decides global hiding. */
 export type PreviewRequest =
   | OwnedPreviewRequest
   | {

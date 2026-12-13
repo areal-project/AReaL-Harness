@@ -49,7 +49,6 @@ function quitFixture(overrides = {}) {
   const { EventEmitter } = require("node:events");
   const { createQuitCoordinator } = require("../app/src/core/generated/quit-coordinator.cjs");
   const events = [];
-  const suppressed = [];
   const relaunched = [];
   const exited = [];
   const dialogs = [];
@@ -172,10 +171,6 @@ function quitFixture(overrides = {}) {
             },
             reportLifecycleError: () => {},
           },
-    getPreview: () => ({
-      setPresentationSuppressed: (value) => suppressed.push(value),
-      dispose: async () => {},
-    }),
   });
   return {
     coordinator,
@@ -203,7 +198,6 @@ function quitFixture(overrides = {}) {
     events,
     dialogs,
     release,
-    suppressed,
     relaunched,
     exited,
     setAlive: (v) => {
@@ -236,7 +230,6 @@ test("quit reports checking before backend readiness and cancels back to idle", 
   assert.equal(f.events.at(-1).value.state, "idle");
   assert.equal(f.context.quitting, false);
   assert.equal(f.context.quitAttempt, null);
-  assert.deepEqual(f.suppressed, [true, false]);
 });
 
 test("quit shows feedback before window cleanup and restores presentation on failure", async () => {
@@ -254,7 +247,6 @@ test("quit shows feedback before window cleanup and restores presentation on fai
   await assert.rejects(pending, /window cleanup failed/);
   assert.equal(f.events.at(-1).value.state, "idle");
   assert.equal(f.context.quitAttempt, null);
-  assert.deepEqual(f.suppressed, [true, false]);
 });
 
 test("idle quit stops the Host even when schedules prevent hibernation", async () => {
@@ -584,7 +576,6 @@ test("committed main frame survives aborted navigation did-fail-load and keeps d
       shutdown: async () => {},
       reportLifecycleError: () => {},
     }),
-    getPreview: () => ({ setPresentationSuppressed: () => {}, dispose: async () => {} }),
   });
 
   await controller.createWindow();
@@ -736,7 +727,6 @@ test("normal window close still requests window-closing settlement when mounted 
   const mainFrame = { url: "areal-ui://app/" };
   const sent = [];
   let hidden = 0;
-  let previewDisposed = 0;
   let fakeWin;
   class FakeBrowserWindow extends EventEmitter {
     static getAllWindows() {
@@ -771,9 +761,6 @@ test("normal window close still requests window-closing settlement when mounted 
     isExitReady: () => false,
     hasActiveQuitPhase: () => false,
     shouldPreventUnload: () => false,
-    onDisposePreview: async () => {
-      previewDisposed++;
-    },
   });
   await controller.createWindow();
   fakeWin.emit("unresponsive");
@@ -788,7 +775,6 @@ test("normal window close still requests window-closing settlement when mounted 
     "normal close must still ask renderer to settle Host resources",
   );
   assert.equal(hidden, 0, "window must stay open until window-closing is acknowledged");
-  assert.equal(previewDisposed, 0, "preview must not be disposed before settlement");
   // 清理待决的 windowCloseGate 定时，避免阻塞测试进程退出。
   const closeReqId = sent.find((item) => item.channel === "areal-core:window-closing").value;
   controller.decideWindowClose(
@@ -797,123 +783,6 @@ test("normal window close still requests window-closing settlement when mounted 
   );
   await new Promise(setImmediate);
   assert.equal(hidden, 0);
-});
-
-test("late preview subscribe from old frame cannot revoke new frame subscription", async () => {
-  const {
-    registerDesktopIpcHandlers,
-  } = require("../app/src/core/generated/desktop-ipc-handlers.cjs");
-  const { createWindowController } = require("../app/src/core/generated/window-controller.cjs");
-  const { EventEmitter } = require("node:events");
-  const oldFrame = { url: "areal-ui://app/" };
-  const newFrame = { url: "areal-ui://app/" };
-  const handlers = new Map();
-  const sent = [];
-  let fakeWin;
-  class FakeBrowserWindow extends EventEmitter {
-    static getAllWindows() {
-      return fakeWin ? [fakeWin] : [];
-    }
-    constructor() {
-      super();
-      fakeWin = this;
-      this.webContents = Object.assign(new EventEmitter(), {
-        mainFrame: oldFrame,
-        isDestroyed: () => false,
-        setWindowOpenHandler: () => {},
-      });
-    }
-    isDestroyed() {
-      return false;
-    }
-    async loadURL() {
-      this.webContents.emit("did-finish-load");
-    }
-  }
-  const windowController = createWindowController({
-    BrowserWindow: FakeBrowserWindow,
-    diagnostics: { record: () => {} },
-    sendDesktopEvent: (_owner, channel, value) => sent.push({ channel, value }),
-    isQuitting: () => false,
-    isExitReady: () => false,
-    hasActiveQuitPhase: () => false,
-    shouldPreventUnload: () => false,
-  });
-  await windowController.createWindow();
-
-  let resolveOldEnsure;
-  let ensureCount = 0;
-  const activeListeners = new Set();
-  const preview = {
-    suppressedPresentation: false,
-    subscribe: (_projectId, _threadId, listener) => {
-      activeListeners.add(listener);
-      return {
-        snapshot: { pages: [] },
-        unsubscribe: () => {
-          activeListeners.delete(listener);
-        },
-      };
-    },
-  };
-  registerDesktopIpcHandlers({
-    app: { getPath: () => "/tmp" },
-    shell: {},
-    nativeTheme: new EventEmitter(),
-    cfg: {},
-    diagnostics: { record: () => {} },
-    handleDesktopIpc: (channel, fn) => handlers.set(channel, fn),
-    onDesktopIpc: () => {},
-    sendDesktopEvent: (_owner, channel, value) => sent.push({ channel, value }),
-    windowController,
-    quitCoordinator: { isQuitting: () => false },
-    serviceBackend: {
-      ensureBrowserThread: () => {
-        ensureCount++;
-        if (ensureCount === 1) {
-          return new Promise((resolve) => {
-            resolveOldEnsure = resolve;
-          });
-        }
-        return Promise.resolve();
-      },
-    },
-    getPreview: () => preview,
-    openHtml: async () => {},
-    bugReports: {},
-    exportDiagnostics: async () => {},
-    showMessageBox: async () => ({ response: 0 }),
-    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
-    showSaveDialog: async () => ({ canceled: true }),
-    nativeState: () => ({}),
-    getNotificationTarget: () => null,
-    consumeNotificationTarget: () => {},
-    themes: [],
-    getTheme: () => ({}),
-    setThemeId: () => {},
-    requestStopService: async () => {},
-    updater: { state: () => ({}), download: async () => {} },
-    recoverInstall: async () => {},
-  });
-
-  const previewHandler = handlers.get("areal-core:preview");
-  const req = { operation: "subscribe", projectId: "p1", threadId: "t1" };
-  // 旧 frame 先发起 subscribe 并在 ensureBrowserThread 挂起。
-  const oldSubscribe = previewHandler({ sender: fakeWin.webContents, senderFrame: oldFrame }, req);
-  // 导航切换到新 frame，新 frame 先完成 subscribe。
-  fakeWin.webContents.mainFrame = newFrame;
-  await previewHandler({ sender: fakeWin.webContents, senderFrame: newFrame }, req);
-  assert.equal(activeListeners.size, 1);
-  // 旧 frame 的 ensureBrowserThread 迟到返回：必须报错拒绝，且不能撤销新 frame 的订阅。
-  resolveOldEnsure();
-  await assert.rejects(oldSubscribe);
-  assert.equal(activeListeners.size, 1, "new frame subscription must remain active");
-  for (const listener of activeListeners) listener({ kind: "page-updated" });
-  assert.equal(
-    sent.filter((item) => item.channel === "areal-core:preview-event").length,
-    1,
-    "new frame must still receive preview updates after late old-frame rejection",
-  );
 });
 
 test("handleBeforeQuit failure with unresponsive renderer shows quit.failed instead of startupFailed", async () => {

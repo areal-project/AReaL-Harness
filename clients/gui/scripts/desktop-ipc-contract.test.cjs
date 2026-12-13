@@ -545,7 +545,7 @@ test("preload window close rejects detached listeners and ignores their late suc
   ipc.send = (channel, value) => replies.push({ channel, ...value });
   let bridge;
   runInNewContext(readFileSync(preloadPath, "utf8"), {
-    process: { env: { AREAL_BROWSER_CANDIDATE: "1" } },
+    process: { env: {} },
     require: (name) => {
       assert.equal(name, "electron");
       return {

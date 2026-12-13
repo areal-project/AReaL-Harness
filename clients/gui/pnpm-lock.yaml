@@ -80,9 +80,6 @@ importers:
       '@areal/browser-automation':
         specifier: workspace:*
         version: link:../packages/browser-automation
-      '@areal/browser-data':
-        specifier: workspace:*
-        version: link:../packages/browser-data
       '@areal/chatgpt-provider':
         specifier: workspace:*
         version: link:../packages/chatgpt-provider

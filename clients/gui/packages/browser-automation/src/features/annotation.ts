@@ -3,9 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ModeBSidecar } from "../modeBSidecar.js";
 import type { FeatureContext } from "./context.js";
 
-const { validateEdit } = require("../../../../app/src/core/browser-style-trial.cjs") as {
-  validateEdit(property: string, value: unknown): void;
-};
+import { validateEdit } from "./styleEdit.js";
 
 type Input = {
   op: string;

@@ -1,4 +1,13 @@
 export const browserMessages = {
+  "browser.trial.close": { "zh-CN": "结束选择", en: "End selection" },
+  "browser.trial.property": { "zh-CN": "样式属性", en: "Property" },
+  "browser.trial.value": { "zh-CN": "试改值", en: "New value" },
+  "browser.trial.apply": { "zh-CN": "应用", en: "Apply" },
+  "browser.trial.undo": { "zh-CN": "撤销", en: "Undo" },
+  "browser.trial.redo": { "zh-CN": "重做", en: "Redo" },
+  "browser.trial.after": { "zh-CN": "截取试改结果", en: "Capture result" },
+  "browser.trial.element": { "zh-CN": "截取元素", en: "Capture element" },
+  "browser.trial.saved": { "zh-CN": "已截取", en: "Captured" },
   "browser.candidate.take": { "zh-CN": "接管页面", en: "Take control" },
   "browser.candidate.claim": { "zh-CN": "交还控制权", en: "Return control" },
   "browser.candidate.failed": {

@@ -5,8 +5,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
-import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -591,7 +589,7 @@ test("late history, interaction, and native sampling cannot grant success or a n
     try {
       const result = await driver.run({
         app: {
-          evaluate: async (_callback, args) => {
+          readBenchmark: async (args) => {
             if (args?.taskURL && ++samples === 2) now = 180200;
             return [];
           },
@@ -652,36 +650,6 @@ test("a nonzero child exit rejects claimed success while preserving known failur
   assert.equal(applyChildExit(structuredClone(completed), { code: 0 }).grading.qualityPassed, true);
 });
 
-test("Main native snapshot identity overrides page fields and distinguishes reloads and new pages", async () => {
-  let pageId = 17,
-    timeOrigin = 1000;
-  const contents = {
-    get id() {
-      return pageId;
-    },
-    isDestroyed: () => false,
-    getURL: () => "http://127.0.0.1:123/task",
-    mainFrame: { processId: 9, routingId: 4 },
-    executeJavaScript: async () => ({
-      snapshot: { kind: "miniwob", nativePageId: "forged", documentId: "forged" },
-      timeOrigin,
-    }),
-  };
-  const app = {
-    evaluate: async (callback, args) =>
-      callback({ webContents: { getAllWebContents: () => [contents] } }, args),
-  };
-  const [initial] = await readNativeTaskSnapshots(app, contents.getURL(), "({})");
-  assert.equal(initial.nativePageId, 17);
-  assert.equal(initial.documentId, "9:4:1000");
-  timeOrigin = 2000;
-  const [reload] = await readNativeTaskSnapshots(app, contents.getURL(), "({})");
-  assert.notEqual(reload.documentId, initial.documentId);
-  pageId = 18;
-  const [newPage] = await readNativeTaskSnapshots(app, contents.getURL(), "({})");
-  assert.notEqual(newPage.nativePageId, initial.nativePageId);
-});
-
 test("MiniWoB restart evidence remains failed after sampling the original identity again", async () => {
   const directory = await mkdtemp(join(tmpdir(), "browser-native-restart-"));
   const config = join(directory, "config.json");
@@ -705,7 +673,7 @@ test("MiniWoB restart evidence remains failed after sampling the original identi
   try {
     const result = await driver.run({
       app: {
-        evaluate: async (_callback, args) => {
+        readBenchmark: async (args) => {
           if (!args?.taskURL) return [];
           samples++;
           if (samples === 1) return [structuredClone(initial)];
@@ -789,12 +757,14 @@ test("TodoMVC verification preserves the agent Active outcome and samples All be
   try {
     const result = await driver.run({
       app: {
-        evaluate: async (_callback, args) => {
-          if (args?.filter) {
-            filter = args.filter;
-            clicks.push(filter);
-            return { ok: true };
-          }
+        browserCommand: async ({ filter: next, documentId, pageId }) => {
+          assert.equal(documentId, identity.documentId);
+          assert.equal(pageId, identity.nativePageId);
+          filter = next;
+          clicks.push(filter);
+          return { ok: true };
+        },
+        readBenchmark: async (args) => {
           if (!args?.taskURL) return [];
           return [
             structuredClone(
@@ -815,7 +785,7 @@ test("TodoMVC verification preserves the agent Active outcome and samples All be
         },
       },
       page: {
-        evaluate: async (_callback, request) => ({
+        browserCommand: async (request) => ({
           url: `${driver.fixture.url}#/active`,
           browser: { pageId: request.pageId ?? "owned-todo", control: "human" },
           workspace: { pages: [{ pageId: "owned-todo", url: `${driver.fixture.url}#/active` }] },
@@ -864,50 +834,13 @@ test("TodoMVC verification preserves the agent Active outcome and samples All be
   }
 });
 
-test("serialized Main verifier resolves the actual arm adapter without a global require", async () => {
-  const taskURL = "http://127.0.0.1:123/task";
-  let adapterCommands = 0;
-  const contents = {
-    id: 17,
-    isDestroyed: () => false,
-    getURL: () => taskURL,
-    mainFrame: { processId: 9, routingId: 4 },
-    executeJavaScript: async () => 1000,
-    debugger: {
-      isAttached: () => true,
-      sendCommand: async () => {
-        adapterCommands++;
-        throw Error("controlled adapter boundary reached");
-      },
-    },
-  };
-  const appRoot = fileURLToPath(new URL("../app/", import.meta.url));
-  const app = {
-    evaluate: async (callback, args) =>
-      vm.runInNewContext(`(${callback.toString()})(electron, args)`, {
-        process,
-        electron: {
-          app: { getAppPath: () => appRoot },
-          webContents: { fromId: (id) => (id === 17 ? contents : null) },
-        },
-        args,
-      }),
-  };
-  await assert.rejects(
-    clickTodoVerificationFilter(app, taskURL, { nativePageId: 17, documentId: "9:4:1000" }, "All"),
-    /controlled adapter boundary reached/,
-  );
-  assert.ok(adapterCommands > 0, "The real resolved adapter receives a CDP command in Main");
-});
-
-test("TodoMVC verification uses the real preview contract and waits for human takeover", async () => {
-  const { validatePreview } = createRequire(import.meta.url)("@areal/workbench/desktop-contract");
+test("TodoMVC verification sends explicit human intent and waits for human takeover", async () => {
   const taskURL = "http://127.0.0.1:123/task";
   const operations = [];
   let takenOver = false;
   const page = {
-    evaluate: async (_callback, request) => {
-      validatePreview(request);
+    browserCommand: async (request) => {
+      if (request.operation === "takeover") assert.equal(request.userIntent, true);
       operations.push(request.operation);
       if (request.operation === "takeover") takenOver = true;
       return {
@@ -932,46 +865,6 @@ test("TodoMVC verification uses the real preview contract and waits for human ta
   );
 });
 
-test("native sampling survives a temporary surface destroyed during the awaited task read", async () => {
-  const taskURL = "http://127.0.0.1:123/task";
-  let destroyed = false;
-  const temporary = {
-    id: 88,
-    isDestroyed: () => false,
-    getURL: () => {
-      if (destroyed) throw TypeError("Object has been destroyed");
-      return "about:blank";
-    },
-  };
-  const target = {
-    id: 17,
-    isDestroyed: () => false,
-    getURL: () => taskURL,
-    mainFrame: { processId: 9, routingId: 4 },
-    executeJavaScript: async () => {
-      destroyed = true;
-      return { snapshot: { kind: "miniwob", url: taskURL }, timeOrigin: 1000 };
-    },
-  };
-  const app = {
-    evaluate: async (callback, args) =>
-      callback({ webContents: { getAllWebContents: () => [target, temporary] } }, args),
-  };
-  const snapshots = await readNativeTaskSnapshots(app, taskURL, "({})", 17);
-  assert.equal(snapshots.length, 1);
-  assert.equal(snapshots[0].nativePageId, 17);
-  assert.equal(snapshots[0].documentId, "9:4:1000");
-  assert.equal(snapshots[0].nativeReadDiagnostics[0].nativePageId, 88);
-  assert.equal(snapshots[0].nativeReadDiagnostics[0].error, "Object has been destroyed");
-  target.isDestroyed = () => true;
-  const unavailable = await readNativeTaskSnapshots(app, taskURL, "({})", 17);
-  assert.equal(unavailable.length, 1);
-  assert.equal(unavailable[0].nativePageId, 17);
-  assert.equal(unavailable[0].documentId, null);
-  assert.ok(unavailable[0].unavailable);
-  assert.equal(unavailable[0].kind, undefined);
-});
-
 test("an unsettled timed-out TodoMVC task cannot start verification or take human control", async (t) => {
   let now = 0,
     reads = 0,
@@ -985,7 +878,7 @@ test("an unsettled timed-out TodoMVC task cannot start verification or take huma
   try {
     const result = await driver.run({
       app: {
-        evaluate: async (_callback, args) =>
+        readBenchmark: async (args) =>
           args?.taskURL
             ? [
                 {
@@ -1224,33 +1117,14 @@ test("generated native capture binds exact receipt URL and records page, dimensi
   const url = "http://abc.localhost:1234/private/report.html";
   const bytes = Buffer.from("deterministic-native-image");
   let captures = 0;
-  const target = {
-    id: 17,
-    isDestroyed: () => false,
-    getURL: () => url,
-    capturePage: async () => {
-      captures++;
-      return {
-        isEmpty: () => false,
-        getSize: () => ({ width: 800, height: 600 }),
-        toPNG: () => bytes,
-      };
-    },
-  };
-  const other = {
-    id: 18,
-    isDestroyed: () => false,
-    getURL: () => "http://abc.localhost:1234/private/other.html",
-    capturePage: async () => {
-      throw Error("Unowned page must not be captured");
-    },
-  };
+  const record = { nativePageId: 17, documentId: "current", url };
   const app = {
-    evaluate: async (callback, args) =>
-      vm.runInNewContext(`(${callback.toString()})(electron, args)`, {
-        electron: { webContents: { getAllWebContents: () => [other, target] } },
-        args,
-      }),
+    documentReceipts: async () => [record, { ...record, url: "https://other.example" }],
+    guardedCapture: async (row) => {
+      assert.equal(row, record);
+      captures++;
+      return { ...record, width: 800, height: 600, pngBase64: bytes.toString("base64") };
+    },
   };
   try {
     const result = await captureGeneratedNativePage(app, [url], path);
@@ -1277,5 +1151,47 @@ test("generated native capture binds exact receipt URL and records page, dimensi
     await assert.rejects(readFile(join(directory, "missing.png")), { code: "ENOENT" });
   } finally {
     await rm(directory, { recursive: true });
+  }
+});
+
+test("benchmark observations refuse absent adapters, stale identities and unrelated URLs", async () => {
+  const url = "https://site.example/task";
+  const current = { url, nativePageId: 17, documentId: "first" };
+  await assert.rejects(readNativeTaskSnapshots({}, url, "todo", 17), /unavailable/);
+  const read = (patch) =>
+    readNativeTaskSnapshots(
+      { readBenchmark: async () => [{ ...current, ...patch }] },
+      url,
+      "todo",
+      17,
+    );
+  assert.deepEqual(await read({}), [current]);
+  for (const patch of [
+    { nativePageId: 24 },
+    { documentId: null },
+    { url: "https://other.example/" },
+  ])
+    await assert.rejects(read(patch), /Stale or unowned/);
+  await assert.rejects(clickTodoVerificationFilter({}, url, current, "All"), /unavailable/);
+});
+test("document capture refuses changed document identity before output", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "areal-guarded-capture-"));
+  try {
+    const path = join(directory, "stale.png");
+    const record = { nativePageId: 17, documentId: "old", url: "https://site.example/task" };
+    const app = {
+      documentReceipts: async () => [record],
+      guardedCapture: async () => ({
+        ...record,
+        documentId: "new",
+        width: 1,
+        height: 1,
+        pngBase64: "AA==",
+      }),
+    };
+    assert.equal((await captureGeneratedNativePage(app, [record.url], path)).status, "failed");
+    await assert.rejects(readFile(path), { code: "ENOENT" });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });

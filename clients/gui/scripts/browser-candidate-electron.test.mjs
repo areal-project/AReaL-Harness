@@ -94,6 +94,7 @@ export async function electronCandidate({
         [
           "browser.session.open",
           "browser.page.command",
+          "browser.annotation.command",
           "browser.control.take",
           "browser.control.release",
           "browser.close",
@@ -121,6 +122,25 @@ export async function electronCandidate({
     assert.equal(reloaded.documentGeneration, 2);
     await assert.rejects(preview({ operation: "devtools", pageId }));
     await page.waitForFunction(() => document.querySelector("canvas")?.width === 800);
+    const box = await page.locator("canvas").boundingBox();
+    assert.ok(box);
+    const scale = Math.min(box.width / 800, box.height / 600);
+    await page.mouse.click(
+      box.x + (box.width - 800 * scale) / 2 + 20 * scale,
+      box.y + (box.height - 600 * scale) / 2 + 20 * scale,
+    );
+    const press = (name) => page.getByRole("button", { name }).click();
+    await press(/选择元素并试改|Select an element and try changes/);
+    await page.getByRole("textbox", { name: /试改值|New value/ }).fill("#278abc");
+    await press(/^应用$|^Apply$/);
+    await press(/^撤销$|^Undo$/);
+    await press(/^重做$|^Redo$/);
+    await press(/截取试改结果|Capture result/);
+    await page.getByText(/已截取|Captured/).waitFor();
+    await press(/结束选择|End selection/);
+    await page.getByRole("textbox", { name: /试改值|New value/ }).waitFor({ state: "detached" });
+    for (const method of ["browser.annotation.command", "browser.annotation.query"])
+      assert(calls.includes(method));
     const { captureId, mediaRef } = await preview({ operation: "captureRegion", pageId });
     assert.match(mediaRef, /^areal:\/\/blob\//);
     const pick = await preview({ operation: "selectElement", pageId, captureId, x: 20, y: 20 });

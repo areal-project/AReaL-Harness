@@ -68,15 +68,14 @@ export function useWorkspacePreview(
             : services.preview({ ...params, projectId: project.id, threadId: targetThread });
         let value = await request({ operation: "state" });
         if (previewOwner.current !== targetOwner) return;
-        if (create || !value.workspace?.selectedPageId)
-          value = await request({ operation: "newPage" });
+        if (create || !value.workspace?.selectedPageId) {
+          value = await request(url ? { operation: "openLink", url } : { operation: "newPage" });
+        } else if (url && value.browser?.pageId) {
+          value = await request({ operation: "navigate", pageId: value.browser.pageId, url });
+        }
         if (previewOwner.current !== targetOwner) return;
-        const pageId = value.browser?.pageId;
+        const pageId = value.workspace?.selectedPageId;
         if (!pageId) return;
-        if (url) await request({ operation: "navigate", pageId, url });
-        if (previewOwner.current !== targetOwner) return;
-        await request({ operation: "selectPage", pageId });
-        if (previewOwner.current !== targetOwner) return;
         workspacePanels.exposePanel();
         workspacePanels.selectPanel(browserTabId(pageId));
       } catch (cause) {

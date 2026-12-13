@@ -46,14 +46,14 @@ results.push(
   await build({
     metafile: true,
     absWorkingDir: gui,
-    entryPoints: ["app/src/core/native-host-transport.ts", "app/src/core/native-browser-tools.ts"],
+    entryPoints: ["app/src/core/native-host-transport.ts"],
     outdir: "app/src/core/generated",
     outExtension: { ".js": ".cjs" },
     bundle: true,
     platform: "node",
     format: "cjs",
     target: "node22",
-    external: ["@areal/client/node", "@areal/browser-automation/host-tool"],
+    external: ["@areal/client/node"],
   }),
 );
 results.push(

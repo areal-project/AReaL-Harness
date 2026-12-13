@@ -60,7 +60,6 @@ export interface QuitCoordinatorOptions {
   getBackend: () =>
     | InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>
     | undefined;
-  getPreview: () => InstanceType<typeof import("./preview.cjs").CorePreview> | undefined;
   releasePackageForInstall?: (params: {
     backend: unknown;
     packaged: boolean;
@@ -325,7 +324,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     const beginQuit = (phase: QuitPhase) => {
       attempt.approved = true;
       quitting = true;
-      if (intent !== "install") options.getPreview()?.setPresentationSuppressed(true);
       setQuitProgress(attempt, phase);
     };
 
@@ -342,7 +340,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       if (!backend) {
         if (intent === "install") throw new Error(nativeText("lifecycle.preparing"));
         beginQuit("finishing");
-        await options.getPreview()?.dispose();
         exitReady = true;
         recordQuitStage(attempt, "exit-ready");
         if (intent === "relaunch") {
@@ -365,7 +362,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       if (intent === "install" && (!window || window.isDestroyed())) return { canceled: true };
       // 检查和窗口清理也可能等待；先反馈，但保留清理所需的 IPC 准入。
       if (intent !== "install") {
-        options.getPreview()?.setPresentationSuppressed(true);
         setQuitProgress(attempt, "checking");
         recordQuitStage(attempt, "checking");
       }
@@ -437,12 +433,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       recordQuitStage(attempt, "finalizing");
       recordQuitStage(attempt, "disconnect");
       await backend.shutdown();
-      // 后端已断开后，内嵌浏览器释放超限或失败不得阻塞 Cmd+Q 退出。
-      await Promise.resolve()
-        .then(() => options.getPreview()?.dispose({ deadlineMs: 4_000 }))
-        .catch((disposeError) => {
-          console.error("Preview dispose failed during quit", disposeError);
-        });
       lastQuitIntent = intent;
       exitReady = true;
       recordQuitStage(attempt, "exit-ready");
@@ -460,7 +450,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         options.announceWindowOpened();
         if (attempt.approved) quitting = false;
         setQuitProgress(attempt, null);
-        if (intent !== "install") options.getPreview()?.setPresentationSuppressed(false);
         quitAttempt = null;
       }
     };
@@ -494,7 +483,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     if (window && !window.isDestroyed()) {
       options.sendDesktopEvent(window.webContents, "areal-core:quit-progress", { state: "idle" });
     }
-    options.getPreview()?.setPresentationSuppressed(false);
     options.announceWindowOpened();
     return true;
   }

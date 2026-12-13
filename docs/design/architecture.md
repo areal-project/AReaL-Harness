@@ -2,7 +2,7 @@
 
 # 架构与目录
 
-**隔离浏览器候选。** [ADR 0002](../adr/0002-shared-browser-ownership.md) 限定了下文 Main 所有权的例外。指定项目的 Host 以原 Core 连接承接 `browser_v1`，单独维护 provider 代次。其它动态工具、终端与默认桌面保持原路由。
+Core 负责审批、工具历史和线程媒体。Host BrowserService 负责工作区租约、连接与页面身份、控制轮次、授权及命令回执。Runtime 监督固定版本的 Chromium 工作进程。Electron 通过 Host 提交请求并绘制获授权的画面，Main 保留应用生命周期、通知与安全的系统打开器。提供方失联即停止派发。恢复时查询原回执，证据不足保留 UNKNOWN。
 
 共享 Host 的[目标设计与阶段](../development/shared-host-spec.md)由 [ADR 0016](../adr/0016-shared-host.md)确定，契约见 [Host API](../api/host.md)。每用户 Rust Host 持有认证控制、项目监督、凭据、提交 journal、定时激活与执行准备，以及已实现的 Remote Gateway 和 provider subscription 传输；Core 保留执行和历史权威。GUI 默认连接 Rust Host。Main 提供嵌入式浏览器适配和系统通知。Main 持有桌面启动的 Host 生命周期管道。关闭窗口保留 Host、定时任务和远程接入。退出应用等待本代 Host 完成停止。空闲项目按十五分钟连续空闲窗口休眠，不改变用户调度意图。Host 按来源保存的休眠偏好保护真实运行中的工作。Host-owned 与 `legacyPending` 分别报告；旧后台仅经显式恢复路径检查和退役。Remote 方法按实际能力协商，不因入口可连接而推断所有客户端方法已受支持。
 
@@ -12,7 +12,7 @@ AReaL-Harness 采用 **Clients → Core → Runtime** 分层。Core 是会话、
 
 持锁 Host 独占提交 Journal；回执按原命令 ID 查询，缓存不改变持久完成边界，也不允许重放 UNKNOWN。
 
-Electron Main 经认证附件向 Host 登记嵌入式浏览器。Host 将工具调用送到原附件和项目的专用 Core 连接。已受理的历史生命周期请求仍按原来源、请求 ID 和代际查询。
+桌面断开后，健康提供方继续支持定时浏览器工具。准备、审批及单次执行始终绑定原 Core 连接、Turn、调用、计划摘要和代次围栏。提供方失联后结算本次运行，后续运行不再发布不可用工具。定时只读 describe 仍按发现处理，显式询问预设下的 describe 走审批流程。
 
 Renderer 通过 Host 订阅业务状态。Electron IPC 单独发布菜单栏、启动恢复等外壳状态，订阅绑定当前窗口的主文档。
 
@@ -141,7 +141,7 @@ GUI 重连遇到本工作台管理项目的纯二进制版本冲突时，复用�
 
 GUI 首次展示与后台就绪分别判定。Renderer 在主题和图标加载页可绘制后，通过现有窄 IPC 通知 Main；Main 结合原生绘制事件，只消费一次自动展示机会。关闭窗口取消尚未发生的自动展示，后续恢复不能重新打开或抢焦点。后台、项目及原会话沿现有观察链恢复。初始恢复成功前只显示图标与加载状态，不挂载首页、侧栏、新会话或 Projectless 准备入口；成功后一次性挂载完整工作台。失败留在加载页，通过现有所有者恢复。执行入口继续受连接、会话恢复及 Core 准入约束。恢复失败保留原选择和草稿，并使用现有重试、后台详情及退出路径。
 
-Renderer 的 `state/` 所有者分别管理启动、导航、工作区、任务、外观与通知的界面状态，领域 store 通过 `useSyncExternalStore` 订阅；持久化沿用原偏好键和所有者。`App.tsx` 保留读取与写入跨领域状态的编排 effect，不能把 Core 收据、历史或 UNKNOWN 恢复变成 store 内的重发逻辑。视图组合归 `app-shell/`，原生预览的 Electron 适配归 `app/src/core/preview-native/`，不依赖 Electron 的 URL、坐标、观察与计划逻辑归 `preview/`。窗口、WebContentsView 与后台焦点仍由 Main 的既有所有者管理。
+Renderer 的 `state/` 所有者分别管理启动、导航、工作区、任务、外观与通知的界面状态，领域 store 通过 `useSyncExternalStore` 订阅；持久化沿用原偏好键和所有者。`App.tsx` 保留读取与写入跨领域状态的编排 effect，不能把 Core 收据、历史或 UNKNOWN 恢复变成 store 内的重发逻辑。
 
 Renderer 通过 Host 分别订阅资料库和当前会话。Host 校验连接、会话身份及序列，失效时客户端重新读取原状态。已受理的请求继续使用原请求 ID 核查。支持有界历史的 Core 通过 `areal/thread/observe` 提供近期窗口，较早历史和超大条目由分页与分片读取；Renderer 在主动向上滚轮、键盘、滚动条或触摸阅读时，每次新输入最多读取一页，并在合并后恢复阅读锚点。短历史可通过后续输入继续读取，加载中与失败期间的输入不排队。时间线可聚焦以接收导航键；正常阅读没有普通历史加载按钮，加载只显示状态，失败提供独立重试。Desktop 每个窗口最多缓存 4 页较早正文；卸载页只保留当前快照内的轻量游标记录，在原位置提供可回读占位，回读仍受相同正文缓存上限约束。各阅读视图通过版本化目标保护当前正文页；缓存不足时拒绝新页而不驱逐目标。重新观察或游标失效重建窗口与占位，受保护正文等待权威核实。Messages 的显式阅读状态负责恢复、取消与定位，Desktop history 的 ensureAnchor 在有限扫描内取回缺失正文；缺页拓扑与正文驻留分别管理以保留语义分组身份。显示窗口不包含另一份完整权威历史。正在变化的单个 Item 通知仍整体替换，单条记录解析与活动条目增长的限制见 [Core 历史契约](../api/core.md)。
 
@@ -171,13 +171,13 @@ Fork 与 Side 复用 Core/Runtime 的会话、历史和执行所有者。`conver
 
 提示词预测复用这两个 Composer。只有已显示且开启该功能的 GUI 请求最新成功轮次的候选；Core 保留该轮实际模型实例，独立发送无工具 `promptPrediction` 请求。一个持久化的 `DesktopState.promptPrediction` 标签槽负责来源、去重、恢复与失效；专用通知只更新该槽，Thread 快照负责恢复。待定尝试在重启后不可重试，已有候选原样恢复。预测不创建 Turn/Item、不进入 Solve 上下文。Lexical 在真实文档外显示候选，裸 Tab 仅接受到草稿；新输入暂时隐藏而不删除候选。模型容量、取消和最终发布验证归 Core；设置、需求与呈现归 GUI。详见[Core API](../api/core.md#下一条提示词预测)。
 
-共享 Browser 的普通网络加载使用 Chromium 的系统代理、DNS 与站点策略；Main 只隔离活动控制端口，网页不取得产品 bridge。适配器把用户新发送绑定到确切 Turn 和 GUI 连接，首次经 Core 审批的工具发现才懒绑定当前原生页；不以 `thread/resume` 抢宿主。人工键鼠事件由 Main 在派发前撤销页面读取与动作代次，排空在途输入后交付首个用户事件。Core 的读取和动作许可绑定页面、控制代次及具体计划，UNKNOWN 不重放。产品流程及局限见 [Browser 契约](../api/browser.md)。
+观察按 AX 子节点顺序处理，跟踪匿名祖先污染，先过滤字段及子树，再计量和去重。只有同页、同一控制轮次、已批准且未过期的原生 GET 表单可以显示结果标题或 Ref，且来源、路径、参数名、值、重复次数及提交控件须完全一致。POST、密码、验证码、同值歧义、目标变化、分类失败及接管或导航中断均须脱敏。字段值与网址查询串始终隐藏。预览、工具、区域、元素及样式试改前后截图都在采集前后用隔离环境检查各帧及影子树。敏感字段、瞬态变化、不可读或超时均不输出字节、不生成媒体、不缓存像素。文本例外不扩大像素权限。
 
-本地 HTML 的入口快照、文件范围和原生页授权由 Main 的 `preview-native/documents.cjs` 唯一持有；人工文件打开与 Agent `openDocument` 共用该 owner。它按需启动仅交付文档内容的独立 loopback listener，复用共享 Browser Profile 的请求身份 hook，不暴露产品接口。Core 审批文件范围，Renderer 只接收既有页面状态与 reveal 事件。
+获授权的本机用户可在项目和线程对应的规范工作区内登记相对 HTML 路径。Host 拒绝符号链接和越界访问，核对文件身份并限制入口为 20 MiB。非透明 documentRef 绑定目标和代次。exactHtml 和 workspaceDirectory 强制执行 MIME、私有请求头及 CSP。Agent 另行审批并绑定文件摘要。不开放任意文件网址或目标路径。一次性下载要求前台焦点和用户亲自选址。取消、失焦、切换标签、系统选择器不可用或超过 64 MiB 都会中止并清理临时数据。
 
 客户端设计规则与页面模式归 [`clients/gui/design-system/`](../../clients/gui/design-system/README.md)。首批基础值、纯调色板、基础控件，以及Composer表面/工具栏和设置页面/分区/组/行的纯布局由私有 workspace 包 [`@areal/ui`](../../clients/gui/packages/ui/README.md)承接，原 renderer 保留其余控件、命名主题、偏好与开发预览；规则目录不承载业务执行或第二份可编辑值。迁移边界见 [D-004](../../design/decisions/004-local-ui-package.md)。[设计系统架构](../../clients/gui/design-system/architecture.md)明确架构、Base、独立题目与反馈的阶段准入；包构建和目录生成不代表完整 Base 或视觉验收完成。
 
-有限浏览器动作仍由 Main 的原生预览所有者执行。观察持有独立视口及原生 OPTION 身份，准备和执行复核同一目标；状态等待只读原生事实。scroll/hover 后失效观察保留批量确认前缀与调用去重，固定 select 语义不开放任意脚本入口。
+顶层工具和 47 个嵌套命令分别审计。命令套件使用真实 Core 审批，检查拒绝重放、安全定位输入、待决弹窗和受保护截图。43 个方法有安全用例。任意 evaluate（含 Playwright 与定位器求值）、recordingStart、recordingStatus（含 outputPath）和 recordingCancel 固定拒绝。两组退役决定仍须所有者在合并前确认。
 
 SnapShots 的本机窗口捕获、系统全局快捷键、辅助功能读取进程和透明过渡窗口归 `app/src/core/snapshots/` 的 Main owner。设置复用 Library 的 `snapShot` 键。`renderer/src/snapshots/` 固定触发时的草稿归属，在 IndexedDB 保存图片与来源后才确认删除 Main 待交付文件；删除、会话创建后的迁移与已受理发送沿现有 Composer 生命周期处理。图片沿既有 Core blob 上传，来源上下文作为不可信窗口数据绑定图片，不新增 Agent 工具执行通道。接口见[桌面能力契约](../api/desktop.md#snapshots-桌面能力)。
 
@@ -261,7 +261,7 @@ macOS 系统静态代理由 GUI 可信后台适配器读取，转换成标准代
 
 平台公开输入物化与清单属于外部消费端；只读目录身份、文件操作拒绝及 OS 挂载保护属于 Runtime。Runtime 文件助手在受权读取和进程预算内生成有界派生图与动画视图，Core 登记返回的媒体并由模型适配器计量最终请求字节；外部消费端不维护 Core 的模型循环。契约见[工具](../guides/tools.md)、[Runtime](../api/runtime.md)和[评测](../benchmarks/README.md)。
 
-共享 Browser 沿用 Core 会话、审批与历史所有权，独立桌面适配器负责认证工具回调，Electron Main 拥有原生页面，Renderer 投影状态。已实现能力通过 Host 发现；所有项目共用 Main 拥有的持久 Browser Profile；Page 和控制权继续按聊天隔离。云浏览器仍未提供。契约和限制见[Browser 规格](browser.md)、[Browser API](../api/browser.md)及[所有权决策](../adr/0002-shared-browser-ownership.md)。人工独立 Frame 授权与逐 Frame 截图隐私检查也归 Main，绑定当前 Human Page，不授予 Agent 跨源权限，复用既有 ThreadBlob/MediaRef。源码实现不等于安装版或真人验收通过。
+工作区分别持有持久配置，不自动迁移 Electron 共享配置。排空活动后，clearCache 保留登录状态，clearAll 删除本工作区站点数据。Host 校验配置代次并拒绝过期写入。本机开发者工具要求管理权限和人工独占，开启时暂停 Agent 操作、画面和截图。交还控制会关闭开发者工具，恢复前必须重新核验目标。
 
 `core/engine/src/observations.rs` 在显式启用实验策略时，于模型历史投影层实施旧工具观察的软预算，原文由 Store 保留，不改变 Runtime 操作。配置与兼容性见[配置指南](../guides/configuration.md)。
 
@@ -285,3 +285,52 @@ Cloud 的服务地址与 token 由 Host Vault 按来源保存为同一修订；�
 程序化工具位于 `core/engine/src/tools/program`，`tools/edit_files` 提供直接批量编辑入口，两者通过 `tools/composition` 复用原生子调用的准入、预算和结算：无宿主 I/O 的解释器仅产生调用请求，Core 沿既有入口持有权限、预算、历史和结算，Runtime 继续持有原生效果与进程生命周期；不增加 Clients 到 Runtime 的旁路。契约见[程序化工具调用](../guides/programmatic-tools.md)。
 
 原生 schema 发现复用 Core registry 投影及 Turn 内展示状态。环境发现通过有界只读 Runtime helper 完成；来源观察、重复投影、验证绑定和上下文预算审计归 Core；临时路径别名及清理归 Runtime。接口细节见[工具](../guides/tools.md)。
+
+## 浏览器操作验收
+
+原 42 行保持名称与顺序。41 行继续执行，另 1 行含所有者正式批准的退役项。配置的状态查询、clearCache 和 clearAll 仍可用。所有者正式决定停用 `importChrome`，在访问个人 Chrome 数据前固定拒绝。page、annotation、attach、document 分别对应 browser-feasibility、browser-annotations、browser-attach、html-document 套件。electron 对应 test:browser-candidate。
+
+| 序号 | 操作 | 执行器 | 证据 |
+|---|---|---|---|
+| 1 | `setViewport` | `browser.page.command` | 调整到 400 × 600，缩放 1.5 倍 · page |
+| 2 | `show` | `browser.session.subscribe` | 解码并绘制 JPEG · electron |
+| 3 | `navigate` | `browser.page.command` | 提交第二个地址 · page |
+| 4 | `back` | `browser.page.command` | 返回首项 · page |
+| 5 | `forward` | `browser.page.command` | 恢复下一项 · page |
+| 6 | `reload` | `browser.page.command` | 刷新后切换纪元 · page |
+| 7 | `stop` | `browser.page.command` | 停止加载 · page |
+| 8 | `state` | `browser.session.subscribe` | 投影保持原页面身份 · electron |
+| 9 | `external` | `browser.profile.query / profile.command` | 校验当前网页地址后交给本机打开器 · page |
+| 10 | `devtools` | `browser.profile.query / profile.command` | 拒绝无管理权请求，阻断采集，交还后恢复 · page |
+| 11 | `openLink` | `browser.session.open` | 在隔离目标打开站点 · electron |
+| 12 | `release` | `browser.close` | 等待清理确认 · electron |
+| 13 | `claim` | `browser.control` | 重验画面后交还 Agent · page |
+| 14 | `takeover` | `browser.control` | 排空原目标上的在途输入 · attach |
+| 15 | `captureRegion` | `browser.capture` | 保存所属线程的视口 PNG · electron |
+| 16 | `captureElement` | `browser.capture` | 裁剪选中元素 · electron |
+| 17 | `selectElement` | `browser.select` | 按视口 CSS 坐标选取 · electron |
+| 18 | `cancelElementSelection` | `browser.select` | 撤销选择 · electron |
+| 19 | `checkElement` | `browser.check` | 核验 120 × 60 矩形 · document |
+| 20 | `endRegion` | `browser.annotation.command` | 消费捕获并拒绝过期状态 · annotation |
+| 21 | `beginStyleTrial` | `browser.annotation.command` | 绑定选中元素 · annotation |
+| 22 | `applyStyleTrial` | `browser.annotation.command` | 增加试改版本 · annotation |
+| 23 | `undoStyleTrial` | `browser.annotation.command` | 撤销修改 · annotation |
+| 24 | `redoStyleTrial` | `browser.annotation.command` | 重做修改 · annotation |
+| 25 | `styleTrialState` | `browser.annotation.query` | 读取当前版本 · annotation |
+| 26 | `captureStyleTrialAfter` | `browser.annotation.command` | 试改后截图要求捕获权限 · annotation |
+| 27 | `clearStyleTrial` | `browser.annotation.command` | 释放试改状态 · annotation |
+| 28 | `newPage` | `browser.session.open` | 新建空白页 · electron |
+| 29 | `selectPage` | `browser.page.command` | 选择原标签页 · page |
+| 30 | `subscribe` | `browser.session.subscribe` | 接收状态和画面 · electron |
+| 31 | `unsubscribe` | `subscription.close` | 确认退订 · page |
+| 32 | `allowNextDownload` | `browser.transfer.command` | 仅授权前台页面的下一次下载 · page |
+| 33 | `cancelFileHandoff` | `browser.transfer.command` | 撤销未使用的许可 · page |
+| 34 | `cancelDownload` | `browser.transfer.command` | 按 ID 取消，在提供方验证传输中撤销 · page |
+| 35 | `authorizeFrameOrigin` | `browser.transfer.command` | 绑定嵌入页、来源和版本 · page |
+| 36 | `reloadFrameOrigin` | `browser.transfer.command` | 仅重载授权子帧 · page |
+| 37 | `revokeFrameOrigin` | `browser.transfer.command` | 移除获授权的子帧 · page |
+| 38 | `hide` | `subscription.close` | 停流并保留页面 · electron |
+| 39 | `multi-tab` | `browser.page.command` | 两个标签页恢复为一个 · page |
+| 40 | `openDocument / CSP` | `browser.transfer.command` | 拒绝越界访问，渲染授权 HTML · document |
+| 41 | `browserData / profiles` | `browser.profile.query / profile.command` | 状态与清理已验证。所有者正式决定停用 importChrome · page |
+| 42 | `file handoff` | `browser.transfer.command` | 一次性原生保存授权。系统面板确认待机主验收 · page |

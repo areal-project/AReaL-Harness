@@ -15,10 +15,9 @@ const { HostClient } = createRequire(new URL("../clients/gui/app/package.json", 
 );
 const repository = await realpath(new URL("..", import.meta.url).pathname);
 let root, home, user, configPath, evidence;
-const binary = join(
-  resolve(process.env.AREAL_TEST_BIN_DIR ?? join(repository, ".local/shared-host-bin")),
-  "areal",
-);
+const binary = process.env.AREAL_TEST_BIN_DIR
+  ? resolve(process.env.AREAL_TEST_BIN_DIR, "areal")
+  : process.env.AREAL_CORE_BIN || join(repository, ".local/shared-host-bin/areal");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const host = new HostClient();
 const coreClients = [];
@@ -152,7 +151,9 @@ async function setup() {
       cwd: repository,
       encoding: "utf8",
     }).trim(),
-    diffSha256: hash(execFileSync("git", ["diff"], { cwd: repository })),
+    diffSha256: hash(
+      execFileSync("git", ["diff", "HEAD"], { cwd: repository, maxBuffer: 16 * 1024 * 1024 }),
+    ),
     checks: [],
     hosts: [],
     modelRequests: [],
@@ -369,7 +370,7 @@ async function browserCandidate({
   const projectId = "candidate";
   const principal = "local-desktop";
   const rect = { x: 0, y: 0, width: 100, height: 80 };
-  const { chmod, readdir } = await import("node:fs/promises");
+  const { chmod, readdir, access, constants } = await import("node:fs/promises");
   const automation = join(repository, "clients/gui/packages/browser-automation");
   const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));
   const library = await realpath(join(automation, "node_modules/playwright-core"));
@@ -377,10 +378,37 @@ async function browserCandidate({
   const pin = async (file) => ({ path: await realpath(file), sha256: hash(await readFile(file)) });
   const worker = await pin(join(automation, "dist/modeBWorker.cjs"));
   await chmod(worker.path, 0o700);
-  const chromium = await pin(
-    registry.findExecutable(headed ? "chromium" : "chromium-headless-shell").executablePath(),
-  );
-  const runtime = await pin(resolve(binary, "../areal-browser-worker"));
+  // 便携构建只携带 Core 和通用运行时。缺少测试专用二进制时使用同一检出的锁文件构建。
+  const chromePath = registry
+    .findExecutable(headed ? "chromium" : "chromium-headless-shell")
+    .executablePath();
+  const runtimePath = resolve(binary, "../areal-browser-worker");
+  async function ensureInput(path, program, args) {
+    try {
+      await access(path, constants.X_OK);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      execFileSync(program, args, { cwd: repository, stdio: ["ignore", "inherit", "inherit"] });
+      await access(path, constants.X_OK);
+    }
+  }
+  await ensureInput(chromePath, process.execPath, [
+    join(library, "cli.js"),
+    "install",
+    "chromium",
+    headed ? "--no-shell" : "--only-shell",
+  ]);
+  if (runtimePath === join(repository, "target/debug/areal-browser-worker"))
+    await ensureInput(runtimePath, "cargo", [
+      "build",
+      "--locked",
+      "-p",
+      "areal-runtime-exec-native",
+      "--bin",
+      "areal-browser-worker",
+    ]);
+  const chromium = await pin(chromePath);
+  const runtime = await pin(runtimePath);
   evidence.browserArtifacts = {
     headed,
     worker: worker.sha256,

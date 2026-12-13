@@ -1,3 +1,4 @@
+import { openProjectInDesktop } from "./support/journey-fixture.mjs";
 import { readHostSnapshot, readNativeState } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -25,7 +26,7 @@ assert.ok(
   "Use an existing private fixed Core build",
 );
 const scratch = await makeTempDir("areal-quit-progress-");
-const workspace = join(scratch, "workspace");
+const workspace = join(scratch, "demo");
 await mkdir(workspace);
 execFileSync("git", ["init", "-b", "main"], { cwd: workspace, stdio: "ignore" });
 const env = { ...process.env };
@@ -48,11 +49,6 @@ const requests = [],
   checks = [];
 const server = createServer(async (request, response) => {
   try {
-    if (request.url === "/quit-preview") {
-      response.writeHead(200, { "Content-Type": "text/html" });
-      response.end("<h1>QUIT_PREVIEW_PAGE</h1>");
-      return;
-    }
     let raw = "";
     for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw);
@@ -80,7 +76,6 @@ const record = value => appendFileSync(${JSON.stringify(eventsPath)}, JSON.strin
 globalThis.quitFixtureApprove = false;
 globalThis.quitFixtureHold = true;
 require('electron').dialog.showMessageBox = async (...args) => {
-  if (args.at(-1).title === '允许本地开发站点') return { response: 1 };
   const { buttons, cancelId } = args.at(-1);
   record({ event: 'native-confirmation', cancelId, buttonCount: buttons.length });
   while (globalThis.quitFixtureHold) await new Promise(resolve => setTimeout(resolve, 20));
@@ -137,8 +132,9 @@ const coreHashes = Object.fromEntries(
   ),
 );
 const source = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-const diffSha256 = sha(execFileSync("git", ["diff", "HEAD"], { cwd: root }));
-let nativeId;
+const diffSha256 = sha(
+  execFileSync("git", ["diff", "HEAD"], { cwd: root, maxBuffer: 16 * 1024 * 1024 }),
+);
 const nativeViews = () =>
   app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].contentView.children.map((view) => ({
@@ -213,13 +209,7 @@ const assertProgress = async (locale, capture) => {
   const dialog = progress(locale);
   await until(() => dialog.isVisible(), "Approved quit displays a visible progress dialog", 10000);
   assert.equal(child.exitCode, null, "Progress is observed while the application remains alive");
-  if (nativeId) {
-    const view = (await nativeViews()).find((view) => view.id === nativeId);
-    if (view || !capture.includes("finishing"))
-      assert.equal(view?.visible, false, "Existing native preview cannot cover quit progress");
-    if (view)
-      assert.equal(view.focused, false, "Hidden native preview does not retain keyboard focus");
-  }
+  assert.deepEqual(await nativeViews(), [], "Main must not mount child pages over quit progress");
   const animation = await dialog.evaluate((element) => {
     const animations = element
       .getAnimations({ subtree: true })
@@ -273,11 +263,7 @@ try {
   originalHost = await readFixtureHost(env);
   assert.ok(originalHost, "Original native Host identity is available");
   await assertNativeBackend();
-  await app.evaluate(({ dialog }, workspace) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
-  }, workspace);
-  await page.locator(".composer-project").click();
-  await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
+  await openProjectInDesktop(app, page, workspace);
   const projectId = await until(async () => project(await snapshot())?.id, "Workspace registered");
   await until(
     async () => (await workbench().getAttribute("data-project-id")) === projectId,
@@ -322,31 +308,6 @@ try {
     "Host observes the active turn",
   );
   await assertNativeBackend();
-  const previewUrl = `http://127.0.0.1:${server.address().port}/quit-preview`;
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+t" : "Control+t");
-  await page.locator(".preview-panel").waitFor();
-  await app.evaluate(({ app, BrowserWindow }) => {
-    app.focus({ steal: true });
-    BrowserWindow.getAllWindows()[0].focus();
-  });
-  const navigation = await page.evaluate((request) => window.arealDesktop.preview(request), {
-    operation: "navigate",
-    projectId,
-    threadId,
-    url: previewUrl,
-  });
-  assert.ok(navigation?.browser?.pageId, "Native preview returns the original page identity");
-  nativeId = await until(
-    async () =>
-      app.evaluate(
-        ({ BrowserWindow }, url) =>
-          BrowserWindow.getAllWindows()[0].contentView.children.find(
-            (view) => view.webContents?.getURL() === url && view.getVisible(),
-          )?.webContents.id,
-        previewUrl,
-      ),
-    "Native preview visible before quit",
-  );
 
   await app.evaluate(() => {
     globalThis.quitFixtureHold = true;
@@ -375,11 +336,6 @@ try {
   await until(mainReady, "IPC usable after native cancellation");
   assert.equal(child.exitCode, null);
   await progress("zh-CN").waitFor({ state: "hidden" });
-  assert.equal(
-    (await nativeViews()).find((view) => view.id === nativeId)?.visible,
-    true,
-    "Canceled quit restores the same native page",
-  );
   await page.getByTestId("chat-input").fill("Editing still works after cancel");
   assert.match(
     await page.getByTestId("chat-input").innerText(),
@@ -392,7 +348,7 @@ try {
     "UI send and pause close the real model stream; native cancellation leaves editing and Core IPC usable",
   );
 
-  await app.evaluate(({ webContents }, id) => webContents.fromId(id).focus(), nativeId);
+  await page.getByTestId("chat-input").focus();
   await writeFile(stopGate, "held");
   await writeFile(failStop, "known failure before original stop");
   await app.evaluate(() => {
@@ -422,11 +378,10 @@ try {
       .filter((item) => item.event === "native-confirmation")
       .map(({ cancelId, buttonCount }) => [cancelId, buttonCount]),
     [
-      [2, 3],
-      [2, 3],
+      [0, 2],
       [0, 2],
     ],
-    "Stop and quit requires the Host decision and its separate stop confirmation",
+    "Each quit attempt requires one decision for the original Host",
   );
   await assertProgress("zh-CN", "quit-progress-zh.png");
   await rm(stopGate);
@@ -438,11 +393,6 @@ try {
   assert.equal(stillActive?.id, active.id);
   assert.equal(stillActive.status, "inProgress");
   assert.equal(held.size, 1, "Known pre-stop failure leaves the original stream active");
-  assert.equal(
-    (await nativeViews()).find((view) => view.id === nativeId)?.visible,
-    true,
-    "Failed quit restores the same native page",
-  );
   checks.push(
     "Approved Chinese progress animates and cannot dismiss; known stop failure clears it and restores Core IPC",
   );
@@ -455,6 +405,7 @@ try {
     .click();
   await page.getByRole("tablist", { name: "Language", exact: true }).waitFor();
   await rm(failStop);
+  await page.getByTestId("chat-input").focus();
   await writeFile(stopGate, "held");
   await writeFile(finishGate, "held");
   await quit();
@@ -578,7 +529,7 @@ try {
         errors,
         gui: { pid: child?.pid, exitCode: child?.exitCode, signalCode: child?.signalCode },
         boundaries:
-          "Isolated source Electron with real fixed Core and deterministic loopback SSE model. UI sends two distinct turns and pauses the first; the second remains active through cancellation and known failure. The native preview is shown through the production bridge. Native WebContentsView identity/visibility observed through Main. Native folder picker and quit confirmation responses injected; confirmation is held to inspect the pre-approval UI. Stop gate delays before the original Host stop request, with one known pre-stop failure. Final gate delays real prepareQuit after backend stop. Application-menu quit callback and native window close callback, no physical Command+Q. No packaged app or real provider.",
+          "Isolated source Electron with real fixed Core and deterministic loopback SSE model. UI sends two distinct turns and pauses the first; the second remains active through cancellation and known failure. The quit window must remain free of embedded target pages. Native folder picker and quit confirmation responses injected; confirmation is held to inspect the pre-approval UI. Stop gate delays before the original Host stop request, with one known pre-stop failure. Final gate delays real prepareQuit after backend stop. Application-menu quit callback and native window close callback, no physical Command+Q. No packaged app or real provider.",
       },
       null,
       2,

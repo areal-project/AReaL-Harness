@@ -15,10 +15,6 @@
     },
     "./host-tool-types": {
       "types": "./src/host-tool-types.ts"
-    },
-    "./electron": {
-      "types": "./src/electron.ts",
-      "default": "./dist/electron.cjs"
     }
   },
   "files": [
@@ -32,7 +28,7 @@
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
     "acceptance": "node acceptance/run.mjs",
-    "acceptance:profile": "node acceptance/shared-profile-run.mjs",
+    "acceptance:profile": "node -e \"require('./acceptance/profile.test.cjs')()\"",
     "acceptance:headed": "node -e \"require('./acceptance/annotation.test.cjs')({headed:true}).then(require('./acceptance/transfer.test.cjs').headed)\"",
     "acceptance:mode-b": "node acceptance/mode-b-sidecar.test.cjs"
   },

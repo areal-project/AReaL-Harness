@@ -7,6 +7,7 @@ await build({
     "src/index.ts",
     "src/host-tool.ts",
     "src/modeBAx.ts",
+    "src/modeBCommands.ts",
     "src/modeBTransferState.ts",
     "src/modeBBroker.ts",
     "src/modeBProvider.ts",
@@ -26,29 +27,6 @@ await build({
   packages: "external",
   sourcemap: true,
   legalComments: "eof",
-});
-
-await build({
-  absWorkingDir: root,
-  entryPoints: ["src/upstream/browserVideoRecorderPreload.ts"],
-  outfile: "dist/browserVideoRecorderPreload.cjs",
-  platform: "node",
-  target: "node22",
-  format: "cjs",
-  bundle: true,
-  packages: "external",
-});
-
-await build({
-  absWorkingDir: root,
-  entryPoints: ["src/electron.ts"],
-  outfile: "dist/electron.cjs",
-  platform: "node",
-  target: "node22",
-  format: "cjs",
-  bundle: true,
-  packages: "external",
-  sourcemap: true,
 });
 
 // 监督进程只允许固定的 worker 和 Playwright 管道。把闭合命令校验器一并封入受摘要保护的入口。

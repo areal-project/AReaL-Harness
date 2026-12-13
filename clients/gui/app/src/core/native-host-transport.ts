@@ -98,18 +98,6 @@ export type DesktopCallback = {
   coreRequestId: unknown;
 };
 
-export type DesktopThreadScope = Pick<
-  DesktopCallback,
-  | "sourceId"
-  | "projectId"
-  | "guiProjectId"
-  | "workspacePath"
-  | "lease"
-  | "coreInstanceId"
-  | "coreGeneration"
-  | "connectionId"
-> & { threadId: string };
-
 /** Main只持有原生附件；Host创建的租约无需Node投影预先登记。 */
 export async function createNativeHostTransport(options: {
   home: string;
@@ -117,8 +105,8 @@ export async function createNativeHostTransport(options: {
   assertOwned?: (client: HostClient) => void;
   launch: unknown;
   environmentCredentials?: Record<string, string>;
-  onCallback: (frame: DesktopCallback, signal: AbortSignal) => Promise<unknown>;
-  onEvent: (frame: Fields) => void;
+  onCallback?: (frame: DesktopCallback, signal: AbortSignal) => Promise<unknown>;
+  onEvent?: (frame: Fields) => void;
   onNotice?: (notice: unknown) => void;
   onNetworkSettings?: (settings: NetworkSettings) => void;
   onClosed: () => void;
@@ -186,7 +174,7 @@ export async function createNativeHostTransport(options: {
                 String(frame.params.requestId) === String(entry.coreRequestId)))
           )
             entry.controller.abort();
-        options.onEvent(frame);
+        options.onEvent?.(frame);
         return;
       }
       if (
@@ -217,6 +205,7 @@ export async function createNativeHostTransport(options: {
         .then(async () => {
           let response: { result: unknown } | { error: { message: string } };
           try {
+            if (!options.onCallback) throw Error("Desktop tool unavailable");
             const result = await options.onCallback(
               frame as DesktopCallback,
               entry.controller.signal,

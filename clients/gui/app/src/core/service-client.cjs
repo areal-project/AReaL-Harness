@@ -88,28 +88,20 @@ class SharedCoreBackend {
     this.lifecycleError = undefined;
     /** @type {Promise<void>|undefined} */
     this.shutdownPromise = undefined;
-    /** @type {(()=>void)|undefined} */
-    this.onBrowserDisconnected = undefined;
     /** @type {Awaited<ReturnType<typeof createNativeHostTransport>>|undefined} */
-    this.nativeBrowser = undefined;
+    this.nativeHost = undefined;
     /** @type {Awaited<ReturnType<typeof createNativeShellTransport>>|undefined} */
     this.nativeShell = undefined;
     /** @type {ReturnType<typeof createNativeHostTransport>|undefined} */
-    this.nativeBrowserConnecting = undefined;
+    this.nativeHostConnecting = undefined;
     /** @type {object|undefined} */
-    this.nativeBrowserEpoch = undefined;
+    this.nativeHostEpoch = undefined;
     /** @type {string|undefined} */
-    this.nativeBrowserSource = undefined;
+    this.nativeHostSource = undefined;
     /** @type {Record<string,unknown>} */
     this.nativeNetworkSettings = {};
     this.nativeNetworkSettingsVerified = false;
     this.libraryAvailable = false;
-    /** @type {Map<string,import('./native-host-transport').DesktopThreadScope>} */
-    this.nativeBrowserScopes = new Map();
-    /** @type {((frame:import('./native-host-transport').DesktopCallback,signal:AbortSignal)=>Promise<unknown>)|undefined} */
-    this.onNativeBrowserRequest = undefined;
-    /** @type {((projectId:string,threadId:string)=>void)|undefined} */
-    this.onNativeBrowserRevoked = undefined;
     this.prerequisiteCheck = prerequisiteCheck;
     this.onNotification = onNotification;
     /** @type {Notify} */
@@ -134,7 +126,7 @@ class SharedCoreBackend {
       },
       projects: [],
     };
-    /** @type {{connected:boolean,busy?:boolean,browserControlEndpoints?:string[]}} */
+    /** @type {{connected:boolean,busy?:boolean}} */
     this.status = { connected: false };
     /** @type {{state:string,stage?:string,message?:string,recovery?:string,prerequisite?:unknown}} */
     this.connectionState = { state: "connecting" };
@@ -159,142 +151,68 @@ class SharedCoreBackend {
   get saved() {
     return this.value.projects;
   }
-  /** @param {string} projectId @param {string} threadId */
-  nativeBrowserScope(projectId, threadId) {
-    const scope = this.nativeBrowserScopes.get(JSON.stringify([projectId, threadId]));
-    return scope && this.nativeBrowserEpoch && !this.disposed ? scope : undefined;
-  }
-  /** @param {import('./native-host-transport').DesktopCallback} frame */
-  nativeBrowserCurrent(frame) {
-    if (!this.nativeBrowserEpoch || this.disposed || !record(frame.params)) return false;
-    const scope = this.nativeBrowserScopes.get(
-      JSON.stringify([frame.guiProjectId, frame.params.threadId]),
-    );
-    return (
-      !!scope &&
-      scope.lease === frame.lease &&
-      scope.coreInstanceId === frame.coreInstanceId &&
-      scope.coreGeneration === frame.coreGeneration &&
-      scope.connectionId === frame.connectionId
-    );
-  }
-  /** @param {string} projectId @param {string} threadId */
-  browserCoreIdentity(projectId, threadId) {
-    return this.nativeBrowserScope(projectId, threadId)?.coreInstanceId ?? null;
-  }
-  /** @param {Record<string,unknown>} request */
-  nativeBrowserWorkspace(request) {
-    if (typeof request.projectId !== "string" || typeof request.threadId !== "string")
-      return undefined;
-    const scope = this.nativeBrowserScope(request.projectId, request.threadId);
-    if (!scope || !this.ownsThread(request.projectId, request.threadId)) return undefined;
-    const project = this.value.projects.find((project) => project.id === request.projectId);
-    return {
-      ...project,
-      id: request.projectId,
-      state: project?.state ?? null,
-      root: scope.workspacePath,
-      executionProjectId: scope.projectId,
-    };
-  }
   /** @param {string} method @param {Record<string,unknown>} params @returns {Promise<unknown>} */
-  async nativeBrowserCall(method, params) {
-    const epoch = this.nativeBrowserEpoch;
-    const transport = this.nativeBrowser ?? (await this.nativeBrowserConnecting);
-    if (!epoch || this.nativeBrowserEpoch !== epoch || !transport || transport.closed)
-      throw new Error("Native browser attachment unavailable");
+  async nativeHostCall(method, params) {
+    const epoch = this.nativeHostEpoch;
+    const transport = this.nativeHost ?? (await this.nativeHostConnecting);
+    if (!epoch || this.nativeHostEpoch !== epoch || !transport || transport.closed)
+      throw new Error("Native host attachment unavailable");
     return transport.call(method, params);
   }
 
-  closeNativeBrowser() {
+  closeNativeHost() {
     this.verifiedDesktopHost = undefined;
-    this.nativeBrowserEpoch = undefined;
-    this.nativeBrowserSource = undefined;
+    this.nativeHostEpoch = undefined;
+    this.nativeHostSource = undefined;
     this.nativeNetworkSettings = {};
     this.nativeNetworkSettingsVerified = false;
     this.libraryAvailable = false;
-    const original = this.nativeBrowser;
-    this.nativeBrowser = undefined;
-    this.nativeBrowserConnecting = undefined;
-    this.nativeBrowserScopes.clear();
+    const original = this.nativeHost;
+    this.nativeHost = undefined;
+    this.nativeHostConnecting = undefined;
     this.nativeShell?.close();
     this.nativeShell = undefined;
     original?.close();
-    if (original) this.onBrowserDisconnected?.();
   }
   /** @param {InstanceType<typeof import('@areal/client/gui-source').GuiSourceSession>} source
    * @param {Record<string,unknown>} options */
-  async connectNativeBrowser(source, options) {
-    this.closeNativeBrowser();
+  async connectNativeHost(source, options) {
+    this.closeNativeHost();
     const epoch = {};
-    this.nativeBrowserEpoch = epoch;
-    this.nativeBrowserSource = source.sourceId;
-    this.nativeBrowserConnecting = createNativeHostTransport({
+    this.nativeHostEpoch = epoch;
+    this.nativeHostSource = source.sourceId;
+    this.nativeHostConnecting = createNativeHostTransport({
       home: source.home,
       assertOwned: (client) => this.desktopOwner.assertOwned(client),
       sourceId: source.sourceId,
       launch: { ...options, applicationOwner: undefined },
       environmentCredentials: source.environmentCredentials,
-      onCallback: async (frame, signal) => {
-        if (
-          this.disposed ||
-          this.nativeBrowserEpoch !== epoch ||
-          !record(frame.params) ||
-          typeof frame.params.threadId !== "string"
-        )
-          throw new Error("Original native browser attachment unavailable");
-        this.nativeBrowserScopes.set(JSON.stringify([frame.guiProjectId, frame.params.threadId]), {
-          ...frame,
-          threadId: frame.params.threadId,
-        });
-        this.onChange();
-        if (!this.onNativeBrowserRequest) throw new Error("Native browser host unavailable");
-        return this.onNativeBrowserRequest(frame, signal);
-      },
-      onEvent: (frame) => {
-        if (this.nativeBrowserEpoch !== epoch) return;
-        for (const [key, scope] of this.nativeBrowserScopes) {
-          if (scope.lease !== frame.lease) continue;
-          if (
-            frame.method !== "host/connectionClosed" &&
-            !(
-              frame.method === "areal/thread/archived" &&
-              record(frame.params) &&
-              frame.params.threadId === scope.threadId
-            )
-          )
-            continue;
-          this.nativeBrowserScopes.delete(key);
-          this.onNativeBrowserRevoked?.(scope.guiProjectId, scope.threadId);
-        }
-      },
       onNotice: (notice) => {
-        if (this.nativeBrowserEpoch === epoch && this.status.connected)
-          this.onNotification?.(notice);
+        if (this.nativeHostEpoch === epoch && this.status.connected) this.onNotification?.(notice);
       },
       onNetworkSettings: (settings) => {
-        if (this.nativeBrowserEpoch !== epoch || this.disposed) return;
+        if (this.nativeHostEpoch !== epoch || this.disposed) return;
         this.nativeNetworkSettings = settings;
         this.nativeNetworkSettingsVerified = true;
         this.onChange();
       },
       onClosed: () => {
-        if (this.nativeBrowserEpoch !== epoch || this.disposed) return;
+        if (this.nativeHostEpoch !== epoch || this.disposed) return;
         this.disconnected();
       },
     });
-    const transport = await this.nativeBrowserConnecting;
-    if (this.disposed || this.nativeBrowserEpoch !== epoch) {
+    const transport = await this.nativeHostConnecting;
+    if (this.disposed || this.nativeHostEpoch !== epoch) {
       transport.close();
-      throw new Error("Native browser attachment changed");
+      throw new Error("Native host attachment changed");
     }
-    this.nativeBrowser = transport;
-    this.nativeBrowserConnecting = undefined;
+    this.nativeHost = transport;
+    this.nativeHostConnecting = undefined;
   }
   /** @param {{home:string,sourceId:string}} source */
   async connectNativeShell(source) {
-    const epoch = this.nativeBrowserEpoch;
-    const transport = this.nativeBrowser;
+    const epoch = this.nativeHostEpoch;
+    const transport = this.nativeHost;
     if (!epoch || !transport || !this.options.guiProfile)
       throw new Error("Native source attachment unavailable");
     const shell = await createNativeShellTransport({
@@ -304,10 +222,10 @@ class SharedCoreBackend {
       generation: transport.generation,
       onShell: (value) => this.acceptNativeShell(value, source.sourceId, epoch),
       onClosed: () => {
-        if (this.nativeBrowserEpoch === epoch && !this.disposed) this.disconnected();
+        if (this.nativeHostEpoch === epoch && !this.disposed) this.disconnected();
       },
     });
-    if (this.nativeBrowserEpoch !== epoch || this.disposed) {
+    if (this.nativeHostEpoch !== epoch || this.disposed) {
       shell.close();
       throw new Error("Original native source changed");
     }
@@ -315,44 +233,9 @@ class SharedCoreBackend {
     this.verifiedDesktopHost = { hostId: transport.hostId, generation: transport.generation };
     this.identity = `${transport.hostId}:${transport.generation}`;
   }
-  /** @param {string} projectId @param {string} threadId */
-  ownsThread(projectId, threadId) {
-    return (
-      !this.value.library.projects[projectId]?.hidden &&
-      !!this.nativeBrowserScope(projectId, threadId)
-    );
-  }
-  /** @param {string} projectId @param {string} threadId */
-  async ensureBrowserThread(projectId, threadId) {
-    if (!this.nativeBrowserEpoch) await this.init();
-    const epoch = this.nativeBrowserEpoch;
-    const scope = await this.nativeBrowserCall("browser.scope", { projectId, threadId });
-    if (!epoch || this.nativeBrowserEpoch !== epoch || this.disposed)
-      throw new Error("Original native browser attachment changed");
-    if (
-      !record(scope) ||
-      scope.sourceId !== this.nativeBrowserSource ||
-      scope.guiProjectId !== projectId ||
-      scope.threadId !== threadId ||
-      ![
-        "projectId",
-        "workspacePath",
-        "lease",
-        "coreInstanceId",
-        "coreGeneration",
-        "connectionId",
-      ].every((key) => typeof scope[key] === "string" && scope[key])
-    )
-      throw new Error("Invalid native browser Thread scope");
-    this.nativeBrowserScopes.set(
-      JSON.stringify([projectId, threadId]),
-      /** @type {import('./native-host-transport').DesktopThreadScope} */ (scope),
-    );
-    this.onChange();
-  }
   /** @param {import('@areal/client').ShellView} shell @param {string} sourceId @param {object} epoch */
   acceptNativeShell(shell, sourceId, epoch) {
-    if (this.disposed || this.nativeBrowserEpoch !== epoch || this.nativeBrowserSource !== sourceId)
+    if (this.disposed || this.nativeHostEpoch !== epoch || this.nativeHostSource !== sourceId)
       return;
     const navigation = shell.navigation.find((source) => source.sourceId === sourceId);
     if (!navigation) throw new Error("Original native GUI navigation unavailable");
@@ -397,7 +280,7 @@ class SharedCoreBackend {
   }
   snapshot() {
     const desktopCapabilities = {
-      currentCommands: this.status.connected === true && this.nativeBrowser?.closed === false,
+      currentCommands: this.status.connected === true && this.nativeHost?.closed === false,
     };
     const baseConnection =
       this.initializing && this.connectionState.state === "ready"
@@ -428,9 +311,8 @@ class SharedCoreBackend {
   }
   disconnected() {
     this.verifiedDesktopHost = undefined;
-    this.closeNativeBrowser();
+    this.closeNativeHost();
     this.terminalConnections.close();
-    this.onBrowserDisconnected?.();
     const message = "后台服务已断开，请重新连接";
     this.connectionState = { state: "unavailable", message };
     this.status = { ...this.status, connected: false };
@@ -632,7 +514,7 @@ class SharedCoreBackend {
       const prepared = await source.prepareNative(options, process.env);
       if (this.disposed) throw new Error("GUI 连接已关闭");
       this.setStartupStage("attach");
-      await this.connectNativeBrowser(source, prepared.options);
+      await this.connectNativeHost(source, prepared.options);
       await this.connectNativeShell(source);
       this.status = { connected: true };
       this.connectionState = { state: "ready" };
@@ -640,7 +522,7 @@ class SharedCoreBackend {
       this.reconnectAttempts = 0;
       this.lifecycleError = null;
     } catch (error) {
-      this.closeNativeBrowser();
+      this.closeNativeHost();
       this.status.connected = false;
       throw error;
     } finally {
@@ -650,10 +532,10 @@ class SharedCoreBackend {
   }
   /** @param {string} path @returns {Promise<unknown>} */
   async addProject(path) {
-    if (!this.nativeBrowserEpoch) await this.init();
-    const epoch = this.nativeBrowserEpoch;
-    const result = await this.nativeBrowserCall("worktree.project.add", { root: path });
-    if (!epoch || this.nativeBrowserEpoch !== epoch || this.disposed)
+    if (!this.nativeHostEpoch) await this.init();
+    const epoch = this.nativeHostEpoch;
+    const result = await this.nativeHostCall("worktree.project.add", { root: path });
+    if (!epoch || this.nativeHostEpoch !== epoch || this.disposed)
       throw Object.assign(new Error("Project source changed; read the original registration"), {
         code: "RESYNC_REQUIRED",
         submissionUnknown: false,
@@ -666,28 +548,15 @@ class SharedCoreBackend {
       throw new Error("Invalid native project registration");
     return result.projectId;
   }
-  /** @param {Record<string,unknown>} identity */
-  async browserClaim(identity) {
-    this.assertLifecycleScope("browserClaim", identity);
-    if (typeof identity.projectId === "string" && typeof identity.threadId === "string") {
-      const scope = this.nativeBrowserScope(identity.projectId, identity.threadId);
-      if (scope) {
-        if (identity.coreInstanceId !== scope.coreInstanceId)
-          throw new Error("Browser Core changed");
-        return { claimed: true };
-      }
-    }
-    throw new Error("后台尚未连接");
-  }
   /** @param {Record<string,unknown>} request */
   async nativeGuiTerminalCommand(request) {
-    const epoch = this.nativeBrowserEpoch;
+    const epoch = this.nativeHostEpoch;
     try {
-      const value = await this.nativeBrowserCall("terminal.command", {
+      const value = await this.nativeHostCall("terminal.command", {
         ...request,
         guiOwned: true,
       });
-      if (!epoch || this.nativeBrowserEpoch !== epoch)
+      if (!epoch || this.nativeHostEpoch !== epoch)
         throw Object.assign(new Error("Original terminal attachment changed"), {
           code: "RESYNC_REQUIRED",
         });
@@ -708,10 +577,10 @@ class SharedCoreBackend {
   }
   /** @param {import('@areal/workbench/shell-ipc').TerminalRequest} request */
   async terminalProcess(request) {
-    if (this.disposed || !this.status.connected || !this.nativeBrowserEpoch)
+    if (this.disposed || !this.status.connected || !this.nativeHostEpoch)
       throw new Error("原终端连接不可用");
     this.assertLifecycleScope("manage", request);
-    const epoch = this.nativeBrowserEpoch;
+    const epoch = this.nativeHostEpoch;
     const owner = "id" in request ? this.guiTerminals.get(request.id) : undefined;
     if (request.guiOwned !== true && !owner)
       throw Object.assign(new Error("缺少原窗口终端归属"), { code: "INVALID_DESKTOP_REQUEST" });
@@ -734,7 +603,7 @@ class SharedCoreBackend {
     const starting = request.operation === "processStart" || recovery;
     const scope = starting ? readGuiThreadIdentity(request) : undefined;
     const pending = this.nativeGuiTerminalCommand(params).then((value) => {
-      if (epoch !== this.nativeBrowserEpoch)
+      if (epoch !== this.nativeHostEpoch)
         throw Object.assign(new Error("原终端连接已改变"), {
           code: "RESYNC_REQUIRED",
           submissionUnknown: semantics.effect === "mutation",
@@ -770,12 +639,12 @@ class SharedCoreBackend {
       });
     this.assertLifecycleScope(name, request);
     if (["cloud", "cloudSession"].includes(name)) {
-      const epoch = this.nativeBrowserEpoch;
-      const value = await this.nativeBrowserCall(
+      const epoch = this.nativeHostEpoch;
+      const value = await this.nativeHostCall(
         name === "cloud" ? "cloud.settings" : "cloud.session",
         request,
       );
-      if (!epoch || this.nativeBrowserEpoch !== epoch || this.disposed)
+      if (!epoch || this.nativeHostEpoch !== epoch || this.disposed)
         throw Object.assign(new Error("Original native source changed"), {
           code: "RESYNC_REQUIRED",
         });
@@ -783,9 +652,9 @@ class SharedCoreBackend {
     }
     const { guiOwned: _guiOwned, ...params } = request;
     const semantics = commandSemantics(name, params);
-    const epoch = this.nativeBrowserEpoch;
-    const source = this.nativeBrowserSource;
-    const transport = this.nativeBrowser;
+    const epoch = this.nativeHostEpoch;
+    const source = this.nativeHostSource;
+    const transport = this.nativeHost;
     if (!epoch || !transport || transport.closed)
       throw Object.assign(new Error("Host 操作入口尚未就绪，请重新连接"), {
         code: "CAPABILITY_UNAVAILABLE",
@@ -794,7 +663,7 @@ class SharedCoreBackend {
     if (semantics.requestId) params[semantics.requestId] ??= randomUUID();
     try {
       const value = await transport.command(name, params);
-      if (this.disposed || this.nativeBrowserEpoch !== epoch || this.nativeBrowserSource !== source)
+      if (this.disposed || this.nativeHostEpoch !== epoch || this.nativeHostSource !== source)
         throw Object.assign(new Error("Original native source changed"), {
           code: "RESYNC_REQUIRED",
           submissionUnknown: semantics.effect === "mutation",
@@ -820,9 +689,9 @@ class SharedCoreBackend {
   }
   /** @param {Record<string,unknown>} request @returns {Promise<unknown>} */
   async nativeResourceRead(request) {
-    const epoch = this.nativeBrowserEpoch;
-    const value = await this.nativeBrowserCall("resources.command", request);
-    if (!epoch || this.nativeBrowserEpoch !== epoch || this.disposed)
+    const epoch = this.nativeHostEpoch;
+    const value = await this.nativeHostCall("resources.command", request);
+    if (!epoch || this.nativeHostEpoch !== epoch || this.disposed)
       throw Object.assign(new Error("Original native source changed"), { code: "RESYNC_REQUIRED" });
     return value;
   }
@@ -1109,7 +978,7 @@ class SharedCoreBackend {
         hostId: client.hostId,
         generation: client.generation,
         strategy,
-        ...(this.nativeBrowserEpoch && client.identity ? { pid: client.identity.pid } : {}),
+        ...(this.nativeHostEpoch && client.identity ? { pid: client.identity.pid } : {}),
       };
       this.hostReferences.set(reference.requestId, reference);
       this.hostStopResources.set(reference.requestId, this.terminalConnections);
@@ -1165,7 +1034,7 @@ class SharedCoreBackend {
   assertLifecycleScope(name, request = {}) {
     if (
       ["list", "open", "reconcile", "queue"].includes(name) ||
-      (name !== "browserClaim" && commandSemantics(name, request).effect === "read") ||
+      commandSemantics(name, request).effect === "read" ||
       (name === "manage" && request.operation === "toolAcknowledge")
     )
       return;
@@ -1189,7 +1058,7 @@ class SharedCoreBackend {
     // Continue checking every owned handle even when one cleanup fails.
     for (const terminal of Array.from(this.guiTerminals.values())) {
       try {
-        if (!this.status.connected || terminal.epoch !== this.nativeBrowserEpoch)
+        if (!this.status.connected || terminal.epoch !== this.nativeHostEpoch)
           throw new Error("后台已断开，GUI 终端清理未确认，请从后台资源入口检查");
         /** @param {string} operation @param {boolean} [mutation] */
         const call = (operation, mutation = false) =>
@@ -1245,7 +1114,7 @@ class SharedCoreBackend {
       try {
         await this.settleGuiTerminals();
       } finally {
-        this.closeNativeBrowser();
+        this.closeNativeHost();
         this.terminalConnections.close();
       }
     })());

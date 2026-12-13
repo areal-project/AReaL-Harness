@@ -25,8 +25,7 @@ export interface BrowserPage {
   resource: string;
 }
 
-// One window-local projection of Main's pages, also while a file/terminal is active.
-// Page identity, selection, permissions and native lifetime remain with Main/Core.
+// 视图仅投影 Host 的当前工作区。换代后不能沿用此前订阅。
 export function useBrowserWorkspace(
   services: PlatformServices,
   projectId: string,
@@ -88,8 +87,12 @@ export function useBrowserWorkspace(
         }
         if (value.workspace?.workspaceId && value.workspace.workspaceId !== subscribedWorkspace) {
           const snapshot = await services.preview({ operation: "subscribe", projectId, threadId });
-          if (alive) {
-            subscribedWorkspace = snapshot.workspaceId;
+          if (
+            alive &&
+            current.current.owner === owner &&
+            snapshot.workspace?.workspaceId === value.workspace.workspaceId
+          ) {
+            subscribedWorkspace = value.workspace.workspaceId;
             again = true;
           }
         }

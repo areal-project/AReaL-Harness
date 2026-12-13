@@ -31,7 +31,6 @@ export interface WindowControllerOptions {
   onDidFailLoad?: () => boolean;
   onWindowBlur?: () => void;
   onRendererReset?: () => void;
-  onDisposePreview?: () => Promise<void>;
   onReportLifecycleError?: (error: unknown) => void;
 }
 
@@ -75,10 +74,6 @@ export function createWindowController(options: WindowControllerOptions) {
 
   function getWindow() {
     return window;
-  }
-
-  function isBrowserWindowClosed() {
-    return browserWindowClosed;
   }
 
   function isStartupPresented() {
@@ -564,8 +559,6 @@ export function createWindowController(options: WindowControllerOptions) {
         if (options.isExitReady()) return;
         event.preventDefault();
         if (options.isQuitting() || options.hasActiveQuitPhase() || windowClosePromise) return;
-        // A close-to-background still ends this createdWindow's Browser ownership. Fence
-        // native callbacks before hiding; reopening creates fresh Pages on demand.
         browserWindowClosed = true;
         if (startupPresentation !== "presented") {
           startupPresentation = "suppressed";
@@ -574,13 +567,7 @@ export function createWindowController(options: WindowControllerOptions) {
         invalidatePendingNavigation();
         const closingOwner = createdWindow;
         windowClosePromise = settleWindow(closingOwner)
-          .then(async () => {
-            // 预览释放异常或挂起只记诊断，绝不锁死普通关窗动作。
-            await Promise.resolve()
-              .then(() => options.onDisposePreview?.())
-              .catch((disposeError) => {
-                console.error("Preview dispose failed during window close", disposeError);
-              });
+          .then(() => {
             if (!closingOwner.isDestroyed()) closingOwner.hide();
           })
           .catch((error) => {
@@ -619,7 +606,6 @@ export function createWindowController(options: WindowControllerOptions) {
 
   return {
     getWindow,
-    isBrowserWindowClosed,
     isStartupPresented,
     isRendererAlive,
     isRendererResponsive,

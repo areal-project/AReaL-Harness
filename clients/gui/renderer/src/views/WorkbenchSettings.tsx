@@ -146,6 +146,17 @@ export function WorkbenchSettings({
         />
       ) : settingsTab === "browser" ? (
         <BrowserSettings
+          profile={
+            services.browserProfile && project?.id && thread?.id
+              ? (operation) =>
+                  services.browserProfile!({
+                    projectId: project.id,
+                    threadId: thread.id,
+                    operation,
+                  })
+              : undefined
+          }
+          key={JSON.stringify([project?.id, thread?.id])}
           settings={library.settings}
           action={resourceAction}
           connected={snapshot.connection?.state === "ready"}

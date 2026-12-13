@@ -29,7 +29,6 @@ test("retired shell operations reject generic IPC and validate their named reque
     ["serviceLifecycle", "hostLifecycle", { operation: "check" }],
     ["hostInstallation", "hostInstallation", { operation: "status" }],
     ["bugReport", "bugReport", { operation: "list" }],
-    ["browserData", "browserData", { operation: "status" }],
     ["exportDiagnostics", "exportDiagnostics", {}],
     ["manage", "pluginArchive", { operation: "pluginArchivePick", projectId: "project" }],
     [
@@ -403,45 +402,6 @@ test("the contract accepts typed examples and rejects invalid requests and respo
         return Number(match[1]);
       });
     assert.deepEqual(diagnostics, expectedLines, result.stdout);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("validated preview requests narrow required fields by operation without asserting raw payloads", () => {
-  const directory = mkdtempSync(join(tmpdir(), "areal-preview-types-"));
-  try {
-    const fixture = join(directory, "fixture.mts"),
-      config = join(directory, "tsconfig.json");
-    writeFileSync(
-      fixture,
-      `import {validatePreview} from ${JSON.stringify(resolve("packages/workbench/client/desktop-contract.js"))};
-let request: unknown = JSON.parse('{}');
-validatePreview(request);
-if (request.operation === 'selectElement') { const x: number = request.x; const page: string = request.pageId; const capture: string = request.captureId; }
-if (request.operation === 'applyStyleTrial') { const trial: string = request.trialId; const property: string = request.property; const value: string = request.value; }
-if (request.operation === 'navigate') { const url: string = request.url; }
-if (request.operation === 'cancelDownload') { const id: string = request.downloadId; const intent: true = request.userIntent; }
-if (request.operation === 'hide' && request.captureId !== undefined) { const project: string = request.projectId; const thread: string = request.threadId; }
-`,
-    );
-    writeFileSync(
-      config,
-      JSON.stringify({ extends: resolve("app/tsconfig.json"), include: [], files: [fixture] }),
-    );
-    const result = spawnSync(
-      process.execPath,
-      [
-        resolve("renderer/node_modules/@typescript/native/bin/tsc"),
-        "--ignoreConfig",
-        "-p",
-        config,
-        "--pretty",
-        "false",
-      ],
-      { encoding: "utf8" },
-    );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

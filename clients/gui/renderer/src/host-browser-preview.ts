@@ -6,7 +6,7 @@ import type { HostBrowser } from "@areal/client";
 import type { BrowserState } from "@areal/client/protocol";
 import type { Data, PlatformServices, PreviewRequest } from "./services.js";
 
-// 仅用于独立候选入口。每个连接只绑定部署指定的一个执行目标，不接受跨工作区请求。
+// 每个浏览器会话只绑定一个执行目标，不接受跨工作区请求。
 export function candidatePreview(
   browser: HostBrowser,
 ): Pick<PlatformServices, "preview" | "onPreviewEvent" | "browserFrames"> {
@@ -50,6 +50,8 @@ export function candidatePreview(
       browser: page,
       phase: current.phase,
       documentGeneration: current.fence.documentGeneration,
+      controlEpoch: current.fence.controlEpoch,
+      pageGeneration: current.fence.pageGeneration,
       workspace: {
         workspaceId: sessionId,
         sequence: current.revision,
