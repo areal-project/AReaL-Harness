@@ -649,7 +649,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
-    "requires": ["electron", "browser", "core-binary", "git", "gui-build"]
+    "requires": ["browser", "core-binary", "native-runtime", "git", "gui-build"]
   },
   {
     "script": "test:browser-annotations",
