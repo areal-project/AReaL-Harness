@@ -118,6 +118,16 @@ impl Deployment {
                         .is_some_and(|s| target["serviceGeneration"] == s.identity.generation)),
             "STALE_GENERATION"
         );
+        if target.get("threadId").is_some() {
+            ensure!(
+                host.browsers()
+                    .profile(project)
+                    .exclusive
+                    .try_lock()
+                    .is_ok(),
+                "CONTROL_BUSY"
+            );
+        }
         self.current()?;
         Ok(grant)
     }

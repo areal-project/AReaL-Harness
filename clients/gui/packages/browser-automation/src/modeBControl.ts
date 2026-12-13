@@ -225,7 +225,7 @@ export class ModeBBrowserControlPlane {
     return this.transfer;
   }
 
-  commitTransfer(token: Transfer) {
+  verifyTransfer(token: Transfer) {
     const { controlEpoch, pageGeneration, documentGeneration } = token.fence;
     if (
       this.owner !== "transferring" ||
@@ -235,6 +235,10 @@ export class ModeBBrowserControlPlane {
       documentGeneration !== this.documentGeneration
     )
       throw new Error("Stale transfer");
+  }
+
+  commitTransfer(token: Transfer) {
+    this.verifyTransfer(token);
     this.transfer = undefined;
     this.owner = token.target;
     this.presentation = token.target === "human" ? "human_takeover" : "preview_stream";

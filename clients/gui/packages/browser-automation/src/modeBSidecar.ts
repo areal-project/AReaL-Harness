@@ -1,7 +1,7 @@
 import { buttonOrder } from "./modeBAx.js";
 import { randomUUID } from "node:crypto";
 import { guardedCapture } from "./modeBCapture.js";
-import type { Browser, Page, CDPSession } from "playwright-core";
+import type { Browser, BrowserContext, Page, CDPSession } from "playwright-core";
 import { logger } from "./logger.js";
 import {
   ModeBBrowserControlPlane,
@@ -20,6 +20,9 @@ export type ModeBSidecarAction =
 type Rejection = Extract<ModeBDecision, { ok: false }>;
 type Receipt = Extract<ModeBDecision, { ok: true }>;
 
+// macOS 最小化时不为前台标签合成新页面。让空白页占前台，受控标签保持原有 target 和视口。
+const covers = new WeakMap<BrowserContext, Page>();
+
 export class ModeBSidecar {
   private readonly control = new ModeBBrowserControlPlane(randomUUID());
   private readonly actions = new Map<
@@ -36,6 +39,8 @@ export class ModeBSidecar {
   private dragToken?: symbol;
   private dragGesture?: ModeBDragGesture;
   private mouseDown = false;
+  private inspector?: { session: CDPSession; targetId: string; pageId: string };
+  private openingInspector = false;
 
   private constructor(
     private readonly browser: Browser,
@@ -128,7 +133,14 @@ export class ModeBSidecar {
     const page = await context.newPage();
     policy.manage(page);
     const input = await context.newCDPSession(page);
-    const side = new ModeBSidecar(context.browser()!, page, 0, input, false, true);
+    const side = new ModeBSidecar(
+      context.browser()!,
+      page,
+      0,
+      input,
+      process.argv[3] === "--headed",
+      true,
+    );
     await side.blockHuman();
     return side;
   }
@@ -195,6 +207,16 @@ export class ModeBSidecar {
   private async blockHuman() {
     if (!this.headed) return;
     await this.input.send("Input.setIgnoreInputEvents", { ignore: true });
+    await this.closeDevTools();
+    if (process.platform === "darwin") {
+      const context = this.page.context();
+      let cover = covers.get(context);
+      if (!cover || cover.isClosed()) {
+        cover = await context.newPage();
+        covers.set(context, cover);
+      }
+      await cover.bringToFront();
+    }
     await this.windowState("minimized");
   }
 
@@ -308,23 +330,147 @@ export class ModeBSidecar {
     });
   }
 
+  async devtoolsActive(): Promise<boolean> {
+    if (this.openingInspector) return true;
+    const inspector = this.inspector;
+    if (!this.headed) return false;
+    const { targetInfos } = await (inspector?.session ?? this.input).send("Target.getTargets", {
+      filter: [{ type: "other" }, { type: "page" }],
+    });
+    // 原生快捷键也可能打开检查器。遇到未授权的前端立即冻结，不能把它交回 Agent。
+    if (
+      targetInfos.some((t) => t.url.startsWith("devtools://") && t.targetId !== inspector?.targetId)
+    ) {
+      this.invalidate("timeout");
+      throw Error("Unapproved inspector");
+    }
+    if (!inspector) return false;
+    const { session, targetId, pageId } = inspector;
+    const frontend = targetInfos.find((t) => t.targetId === targetId);
+    if (frontend) {
+      if (!frontend.url.startsWith("devtools://devtools/bundled/"))
+        throw Error("Invalid inspector frontend");
+      return true;
+    }
+    const { targetInfo } = await this.input.send("Target.getTargetInfo");
+    if (targetInfo.targetId !== pageId || this.page.isClosed() || this.inspector !== inspector)
+      throw Error("Stale inspector target");
+    await session.detach();
+    this.inspector = undefined;
+    return false;
+  }
+
+  async openDevTools() {
+    if (
+      !this.headed ||
+      this.openingInspector ||
+      this.inspector ||
+      this.transfer ||
+      this.snapshot().owner !== "human"
+    )
+      throw Error("FORBIDDEN");
+    this.openingInspector = true;
+    const epoch = this.snapshot().identity.controlEpoch;
+    try {
+      await Promise.all(this.pending);
+      const { targetInfo } = await this.input.send("Target.getTargetInfo");
+      const session = await this.browser.newBrowserCDPSession();
+      const { targetId } = await session.send("Target.openDevTools", {
+        targetId: targetInfo.targetId,
+      });
+      this.inspector = { session, targetId, pageId: targetInfo.targetId };
+      const frontend = await session.send("Target.getTargetInfo", { targetId });
+      if (
+        !frontend.targetInfo.url.startsWith("devtools://devtools/bundled/") ||
+        this.snapshot().identity.controlEpoch !== epoch ||
+        this.snapshot().owner !== "human"
+      )
+        throw Error("Stale inspector");
+    } catch (error) {
+      this.invalidate("timeout");
+      throw error;
+    } finally {
+      this.openingInspector = false;
+    }
+  }
+
+  private async closeDevTools() {
+    if (this.openingInspector) throw Error("Inspector opening");
+    if (!(await this.devtoolsActive())) return;
+    const { session, targetId } = this.inspector!;
+    await session.send("Target.closeTarget", { targetId });
+    while (await this.devtoolsActive()) {
+      if (this.closing) throw Error("Inspector close unconfirmed");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  private async metrics() {
+    const { frameTree } = await this.input.send("Page.getFrameTree");
+    const { executionContextId } = await this.input.send("Page.createIsolatedWorld", {
+      frameId: frameTree.frame.id,
+      worldName: "areal-window-metrics",
+    });
+    const { result } = await this.input.send("Runtime.evaluate", {
+      expression: "[innerWidth,innerHeight,devicePixelRatio]",
+      contextId: executionContextId,
+      returnByValue: true,
+    });
+    const [width, height, deviceScaleFactor] = result.value as number[];
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width < 1 ||
+      height < 1 ||
+      width > 1920 ||
+      height > 1080 ||
+      !(deviceScaleFactor >= 0.5 && deviceScaleFactor <= 4)
+    )
+      throw Error("Invalid viewport");
+    return { width, height, deviceScaleFactor, mobile: false };
+  }
+
   async pixels(
     type: "jpeg" | "png",
     clip?: { x: number; y: number; width: number; height: number },
   ) {
     const { identity, owner } = this.snapshot();
     if (owner !== "human" && !(owner === "agent" && type === "jpeg")) return;
-    return this.track(() =>
-      guardedCapture(
-        this.page,
-        type,
-        () =>
-          this.snapshot().owner === owner &&
-          this.snapshot().identity.controlEpoch === identity.controlEpoch,
-        clip,
-        true,
-      ),
-    );
+    if (await this.devtoolsActive()) return;
+    const valid = () =>
+      !this.openingInspector &&
+      !this.inspector &&
+      this.snapshot().owner === owner &&
+      this.snapshot().identity.controlEpoch === identity.controlEpoch;
+    return this.track(async () => {
+      if (!valid()) return;
+      const metrics = await this.metrics();
+      // Playwright 的 CSS 像素路径会重写整个设备模拟参数。非默认 DPR 只调整本次截图的缩放。
+      const screenshot = async () => {
+        const { cssVisualViewport: v } = await this.input.send("Page.getLayoutMetrics");
+        const rect = clip ?? { x: 0, y: 0, width: metrics.width, height: metrics.height };
+        if (!valid()) throw Error("Stale screenshot");
+        const result = await this.input.send("Page.captureScreenshot", {
+          format: type,
+          ...(type === "jpeg" ? { quality: 70 } : {}),
+          clip: {
+            ...rect,
+            x: rect.x + v.pageX,
+            y: rect.y + v.pageY,
+            scale: 1 / metrics.deviceScaleFactor,
+          },
+          captureBeyondViewport: false,
+        });
+        return Buffer.from(result.data, "base64");
+      };
+      const page =
+        metrics.deviceScaleFactor !== 1
+          ? new Proxy(this.page, {
+              get: (target, key) => (key === "screenshot" ? screenshot : Reflect.get(target, key)),
+            })
+          : this.page;
+      return guardedCapture(page, type, valid, clip, true);
+    });
   }
 
   async buttonAt(x: number, y: number) {
@@ -378,16 +524,30 @@ export class ModeBSidecar {
       timer = setTimeout(() => reject(new Error("Control drain timed out")), 2000);
     });
     const drain = async () => {
-      if (target === "agent") await this.blockHuman();
-      await Promise.all(this.pending);
+      if (target === "agent") {
+        await this.blockHuman();
+      }
       await this.releaseMouse();
       if (this.closing || this.pending.size || this.mouseDown)
         throw new Error("Incomplete input drain");
+      this.control.verifyTransfer(token);
       if (target === "human") {
+        const context = this.page.context();
+        const cover = covers.get(context);
+        if (cover) {
+          await cover.close();
+          covers.delete(context);
+          this.control.verifyTransfer(token);
+        }
         if (this.headed) await this.windowState("normal");
+        this.control.verifyTransfer(token);
         await this.page.bringToFront();
-        if (this.closing) throw new Error("Page closed");
-        if (this.headed) await this.input.send("Input.setIgnoreInputEvents", { ignore: false });
+        this.control.verifyTransfer(token);
+        if (this.headed) {
+          if (await this.devtoolsActive()) throw Error("Inspector active");
+          this.control.verifyTransfer(token);
+          await this.input.send("Input.setIgnoreInputEvents", { ignore: false });
+        }
       }
       return this.control.commitTransfer(token);
     };

@@ -357,7 +357,7 @@ async fn supervise(
     ready: &mut Option<oneshot::Sender<Result<()>>>,
     headed: bool,
 ) -> bool {
-    let startup = sleep(Duration::from_secs(15));
+    let startup = sleep(Duration::from_secs(if headed { 22 } else { 15 }));
     tokio::pin!(startup);
     let mut line = Vec::new();
     let mut exited = false;
@@ -403,4 +403,167 @@ async fn supervise(
     }
     let _ = timeout(Duration::from_secs(2), backend.terminate(id)).await;
     timeout(Duration::from_secs(3), wait).await.unwrap_or(false)
+}
+
+// 持久区只交给 Chromium，工作进程的 HOME、管道与临时文件仍随 Lease 回收。
+// 锁在数据目录外，清空数据时不更换锁的 inode。
+pub struct WorkspaceProfile {
+    directory: PathBuf,
+    guard: File,
+    generation: u64,
+}
+
+fn private_directory(path: &Path, uid: u32) -> io::Result<()> {
+    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(path)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
+    }
+    let m = path.symlink_metadata()?;
+    if !canonical(path) || !m.is_dir() || m.uid() != uid || m.mode() & 0o7777 != 0o700 {
+        return Err(io::Error::other("unsafe browser directory"));
+    }
+    Ok(())
+}
+
+impl WorkspaceProfile {
+    fn partition(scratch: &Path, owner: &BrowserOwner) -> io::Result<(PathBuf, u32)> {
+        let uid = owner.user.parse::<u32>().map_err(io::Error::other)?;
+        if !canonical(scratch)
+            || !canonical(&owner.workspace)
+            || !owner.workspace.is_dir()
+            || scratch.starts_with(&owner.workspace)
+            || owner.workspace.starts_with(scratch)
+            || owner.host.is_empty()
+            || owner.auth_domain.is_empty()
+        {
+            return Err(io::Error::other("invalid browser owner"));
+        }
+        private_directory(scratch, uid)?;
+        let key = Sha256::digest(serde_json::to_vec(&(
+            uid,
+            &owner.host,
+            &owner.workspace,
+            &owner.auth_domain,
+        ))?);
+        Ok((scratch.join(format!("workspace-{key:x}")), uid))
+    }
+
+    // status 不能创建分区、修改缓存或取得写租约。
+    pub fn status(scratch: &Path, owner: &BrowserOwner) -> io::Result<(u64, bool)> {
+        let (directory, uid) = Self::partition(scratch, owner)?;
+        match directory.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((1, false)),
+            Ok(m)
+                if m.is_dir()
+                    && canonical(&directory)
+                    && m.uid() == uid
+                    && m.mode() & 0o7777 == 0o700 =>
+            {
+                let guard = File::open(&directory)?;
+                let busy = match guard.try_lock_shared() {
+                    Ok(()) => false,
+                    Err(fs::TryLockError::WouldBlock) => true,
+                    Err(fs::TryLockError::Error(e)) => return Err(e),
+                };
+                if !same(&directory, &guard) {
+                    return Err(io::Error::other("browser generation changed"));
+                }
+                Ok((Self::read_generation(&directory, uid)?, busy))
+            }
+            _ => Err(io::Error::other("unsafe browser directory")),
+        }
+    }
+
+    fn read_generation(directory: &Path, uid: u32) -> io::Result<u64> {
+        let counter = directory.join("generation");
+        let generation = match counter.symlink_metadata() {
+            Ok(m) if m.is_file() && m.nlink() == 1 && m.uid() == uid && m.len() <= 16 => {
+                fs::read_to_string(counter)?
+                    .parse::<u64>()
+                    .map_err(io::Error::other)?
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 1,
+            _ => return Err(io::Error::other("invalid profile generation")),
+        };
+        if !(1..=9007199254740991).contains(&generation) {
+            return Err(io::Error::other("invalid profile generation"));
+        }
+        Ok(generation)
+    }
+
+    pub fn acquire(scratch: &Path, owner: &BrowserOwner) -> io::Result<Self> {
+        let (directory, uid) = Self::partition(scratch, owner)?;
+        private_directory(&directory, uid)?;
+        let guard = File::open(&directory)?;
+        guard.try_lock().map_err(io::Error::other)?;
+        let generation = Self::read_generation(&directory, uid)?;
+        let profile = Self {
+            directory,
+            guard,
+            generation,
+        };
+        profile.check()?;
+        Ok(profile)
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn data(&self) -> PathBuf {
+        self.directory.join("data")
+    }
+    pub fn cache(&self) -> PathBuf {
+        self.directory.join("cache")
+    }
+    fn check(&self) -> io::Result<()> {
+        if !same(&self.directory, &self.guard)
+            || self.generation == 0
+            || self.generation > 9007199254740991
+        {
+            return Err(io::Error::other("browser generation changed"));
+        }
+        let uid = self.guard.metadata()?.uid();
+        for path in [self.data(), self.cache()] {
+            private_directory(&path, uid)?;
+        }
+        let default = self.data().join("Default");
+        match default.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Ok(m) if m.is_dir() && canonical(&default) && m.uid() == uid => {}
+            _ => return Err(io::Error::other("unsafe browser profile")),
+        }
+        Ok(())
+    }
+    pub fn clear(&mut self, expected: u64, all: bool) -> io::Result<u64> {
+        self.check()?;
+        if expected != self.generation || expected >= 9007199254740991 {
+            return Err(io::Error::other("stale browser generation"));
+        }
+        // Chromium 的单例锁是符号链接，不能用 exists() 跟随它。
+        if !matches!(self.data().join("SingletonLock").symlink_metadata(),Err(e) if e.kind()==io::ErrorKind::NotFound)
+        {
+            return Err(io::Error::other("browser still owns profile"));
+        }
+        let mut counter = tempfile::NamedTempFile::new_in(&self.directory)?;
+        write!(counter, "{}", expected + 1)?;
+        counter.as_file().sync_all()?;
+        fs::remove_dir_all(self.cache())?;
+        if all {
+            fs::remove_dir_all(self.data())?;
+        } else {
+            for name in ["Cache", "Code Cache", "GPUCache"] {
+                let path = self.data().join("Default").join(name);
+                if let Err(e) = fs::remove_dir_all(path)
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(e);
+                }
+            }
+        }
+        self.check()?;
+        counter.persist(self.directory.join("generation"))?;
+        self.guard.sync_all()?;
+        self.generation += 1;
+        Ok(self.generation)
+    }
 }
