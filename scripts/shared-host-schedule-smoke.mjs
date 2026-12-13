@@ -1223,6 +1223,26 @@ async function browserCandidate({
       fence: human.fence,
       userIntent: true,
     });
+    // 重试原接管只能读取旧回执，不能再次派发，也不能让旧纪元恢复截图权限。
+    const duplicate = await request(
+      "browser.control.take",
+      { fence, userIntent: true },
+      context,
+      take,
+    );
+    assert.deepEqual(duplicate.result?.state, human);
+    assert.equal(calls.filter((m) => m === "browser.control.take").length, 1);
+    const stale = await request(
+      "browser.capture",
+      { fence: human.fence, mode: "viewport" },
+      context,
+      randomUUID(),
+    );
+    assert.equal(stale.error?.code, "STALE_EPOCH");
+    assert(!stale.result);
+    evidence.checks.push(
+      "Duplicate takeover returned its original receipt once and stale capture was refused",
+    );
     const closed = await write("browser.close", {
       fence: release.state.fence,
       userIntent: true,

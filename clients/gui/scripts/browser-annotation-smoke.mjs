@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const { withBrowserCandidate } = await import("../../../scripts/shared-host-schedule-smoke.mjs");
 await withBrowserCandidate({
