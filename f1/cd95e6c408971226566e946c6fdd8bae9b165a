@@ -1,0 +1,36 @@
+clients/gui/packages/browser-automation/src/modeBCapture.ts
+  s_055327472ac8f3::t_0627c4c83a552f 59-65,72-104,115
+  s_055327472ac8f3::t_2fc2d6942fef6b 117-119,151,155-159,194,219,229
+clients/gui/packages/browser-automation/src/modeBCommands.ts
+  s_055327472ac8f3::t_0627c4c83a552f 7,87
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_055327472ac8f3::t_0627c4c83a552f 440
+scripts/shared-host-schedule-smoke.mjs
+  s_055327472ac8f3::t_69008852dd7428 92-93
+clients/gui/packages/browser-automation/acceptance/mode-b-sidecar.test.cjs
+  s_055327472ac8f3::t_7dacc14bb49347 268-286
+  s_055327472ac8f3::t_69008852dd7428 267,287
+  s_055327472ac8f3::t_3f511530fbe724 288-294
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f1cd95e6c408971226566e946c6fdd8bae9b165a",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0627c4c83a552f": 7,
+    "t_6563e2e32cfd46": 7,
+    "t_69008852dd7428": 7,
+    "t_7dacc14bb49347": 7
+  }
+}
