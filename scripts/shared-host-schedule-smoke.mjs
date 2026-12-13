@@ -344,33 +344,8 @@ async function seed(id, at, paused = false, managed = false) {
   return { registration, launchInputs, task, service: ensured.service };
 }
 let browserModel;
-async function browserCandidate({
-  capabilities = [],
-  fixture,
-  run,
-  headed = false,
-  persistent = false,
-  audit = false,
-  attach,
-} = {}) {
-  const interactive = !!attach || process.argv.includes("--ask-preset");
-  const group = process.argv.includes("--commands")
-    ? process.argv[process.argv.indexOf("--commands") + 1]
-    : undefined;
-  const traces = [];
-  let snapshotId, button, latestFence;
-  evidence.browserTools = traces;
-  const { connect: connectLocal, createServer: listen } = await import("node:net");
-  const { once } = await import("node:events");
-  const { rename } = await import("node:fs/promises");
-  const WS = createRequire(new URL("../clients/gui/app/package.json", import.meta.url))("ws");
-  const dir = join(home, "host");
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const generation = randomUUID();
-  const projectId = "candidate";
-  const principal = "local-desktop";
-  const rect = { x: 0, y: 0, width: 100, height: 80 };
-  const { chmod, readdir, access, constants } = await import("node:fs/promises");
+async function browserInputs(core, headed) {
+  const { chmod, access, constants } = await import("node:fs/promises");
   const automation = join(repository, "clients/gui/packages/browser-automation");
   const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));
   const library = await realpath(join(automation, "node_modules/playwright-core"));
@@ -382,7 +357,7 @@ async function browserCandidate({
   const chromePath = registry
     .findExecutable(headed ? "chromium" : "chromium-headless-shell")
     .executablePath();
-  const runtimePath = resolve(binary, "../areal-browser-worker");
+  const runtimePath = resolve(core, "../areal-browser-worker");
   async function ensureInput(path, program, args) {
     try {
       await access(path, constants.X_OK);
@@ -409,6 +384,90 @@ async function browserCandidate({
     ]);
   const chromium = await pin(chromePath);
   const runtime = await pin(runtimePath);
+  return { serveModeB, worker, node: await pin(process.execPath), runtime, library, chromium };
+}
+
+// 源码版 Electron 没有打包资源。仅在本次隔离目录按已登记项目部署真实监督端。
+export async function serveSmokeBrowser({ core, home, registration }) {
+  const { readFileSync } = await import("node:fs");
+  const { rm, rmdir } = await import("node:fs/promises");
+  const { serveModeB, runtime, ...pins } = await browserInputs(core, false);
+  const { projectId, workspace } = registration;
+  const directory = join(home, "host");
+  const generation = randomUUID();
+  const scratch = await realpath(await mkdtemp("/tmp/ab-"));
+  const deployment = join(directory, "browser-deployment.json");
+  const permissions = join(directory, "browser-permissions.json");
+  const principal = "local-desktop";
+  const read = (name) => JSON.parse(readFileSync(join(directory, name), "utf8"));
+  const stop = await serveModeB(join(directory, "browser-provider.sock"), {
+    ...pins,
+    runtime: runtime.path,
+    generation,
+    hostGeneration: () => read("host.json").generation,
+    controlPorts: () => [read("web-bind.json").port],
+    principal,
+    projectId,
+    workspace,
+    scratch,
+  });
+  const files = [];
+  async function save(path, data) {
+    await writeFile(path, JSON.stringify(data), { mode: 0o600, flag: "wx" });
+    files.push(path);
+  }
+  async function cleanup() {
+    try {
+      for (const path of files) await rm(path);
+    } finally {
+      assert(await stop());
+      await rmdir(scratch);
+    }
+  }
+  try {
+    await save(permissions, {
+      providerGeneration: generation,
+      projects: { [projectId]: { [principal]: { view: true, browse: true, capture: true } } },
+    });
+    await save(deployment, { generation, projects: { [projectId]: workspace } });
+    return cleanup;
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+async function browserCandidate({
+  capabilities = [],
+  fixture,
+  run,
+  headed = false,
+  persistent = false,
+  audit = false,
+  attach,
+} = {}) {
+  const interactive = !!attach || process.argv.includes("--ask-preset");
+  const group = process.argv.includes("--commands")
+    ? process.argv[process.argv.indexOf("--commands") + 1]
+    : undefined;
+  const traces = [];
+  let snapshotId, button, latestFence;
+  evidence.browserTools = traces;
+  const { connect: connectLocal, createServer: listen } = await import("node:net");
+  const { once } = await import("node:events");
+  const { rename } = await import("node:fs/promises");
+  const WS = createRequire(new URL("../clients/gui/app/package.json", import.meta.url))("ws");
+  const dir = join(home, "host");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const generation = randomUUID();
+  const projectId = "candidate";
+  const principal = "local-desktop";
+  const rect = { x: 0, y: 0, width: 100, height: 80 };
+  const { readdir } = await import("node:fs/promises");
+  const { serveModeB, worker, node, runtime, library, chromium } = await browserInputs(
+    binary,
+    headed,
+  );
   evidence.browserArtifacts = {
     headed,
     worker: worker.sha256,
@@ -510,7 +569,7 @@ async function browserCandidate({
       : {}),
     worker,
     chromium,
-    node: await pin(process.execPath),
+    node,
     library,
     scratch,
     workspace: join(root, projectId),

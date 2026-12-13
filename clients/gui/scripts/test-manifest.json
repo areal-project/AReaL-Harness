@@ -430,7 +430,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["migration"],
-    "requires": ["electron", "core-binary", "git", "gui-build"],
+    "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"],
     "ciSmoke": "migration",
     "qualificationJourney": "send-stream"
   },
