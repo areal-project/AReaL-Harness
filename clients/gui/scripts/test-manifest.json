@@ -759,7 +759,8 @@
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
     "ciSmoke": "browser-navigation",
-    "requires": ["browser", "core-binary", "native-runtime", "git", "gui-build"]
+    "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"],
+    "notes": "Exercises Host navigation and redirects, then checks the Electron preview and takeover on a fresh Host."
   },
   {
     "script": "test:regressions",
