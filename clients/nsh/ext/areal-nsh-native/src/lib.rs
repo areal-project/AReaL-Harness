@@ -11,6 +11,7 @@ use nsh_base::text_view::{Document, MarkdownStream, Parser};
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 mod auth;
+mod uploads;
 fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
     serde_json::from_str(raw).map_err(|_| "Invalid bridge input".into())
 }
@@ -19,6 +20,7 @@ fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
 #[class]
 pub struct MarkdownDocument {
     stream: MarkdownStream,
+    text: String,
 }
 #[class]
 impl MarkdownDocument {
@@ -26,11 +28,18 @@ impl MarkdownDocument {
     pub fn new() -> Self {
         Self {
             stream: MarkdownStream::new(Parser::new()),
+            text: String::new(),
         }
     }
     /// 追加或替换文本，返回当前文档。
     pub fn update(&mut self, source: String) -> Document {
+        self.text.clone_from(&source);
         self.stream.update(source)
+    }
+    /// 仅将新增后缀跨桥传入，MarkdownStream 自行复用已稳定的块。
+    pub fn append(&mut self, suffix: String) -> Document {
+        self.text.push_str(&suffix);
+        self.stream.update(self.text.clone())
     }
 }
 
@@ -143,7 +152,7 @@ impl SessionBridge {
     pub fn restore_ledger_json(&mut self, ledger_json: String) -> Result<(), String> {
         let ledger: SubmissionLedger =
             serde_json::from_str(&ledger_json).map_err(|e| format!("invalid ledger: {e}"))?;
-        self.core = SessionClientCore::restore_with_ledger(ledger);
+        self.core.submissions = SessionClientCore::restore_with_ledger(ledger).submissions;
         Ok(())
     }
 
@@ -269,6 +278,14 @@ impl SessionBridge {
             .transpose()
     }
 
+    /// 选择并读取附件，取消时不发起上传。
+    pub async fn pick_uploads() -> Result<Option<String>, String> {
+        pick_paths(nsh_core::file_dialog::OpenDialog::files().multiple(true))
+            .await?
+            .map(uploads::prepare)
+            .transpose()
+    }
+
     /// 判断命令是否应继续核查。
     pub fn settle_command(&self, raw: String) -> Result<String, String> {
         Ok(json!(command::settle_host_command(&parse(&raw)?)).to_string())
@@ -295,13 +312,24 @@ impl SessionBridge {
             return Ok(json!(ReceiptOutcome::StillUnknown).to_string());
         }
         let locator=serde_json::from_value(json!({"hostId":host,"commandId":id,"method":"session.send","projectId":project,"threadId":thread,"state":{"kind":"inFlight"}})).map_err(|_|"Invalid locator")?;
-        Ok(json!(recovery::receipt_outcome(
+        let mut outcome = json!(recovery::receipt_outcome(
             &locator,
             &host,
             &project,
             &parse(&raw)?
-        ))
-        .to_string())
+        ));
+        if outcome["outcome"] == "accepted"
+            && let Some(id) = wire["receipt"]["queueItemId"]
+                .as_str()
+                .or_else(|| wire["queueItemId"].as_str())
+                .filter(|id| !id.is_empty())
+        {
+            if outcome["turnId"].is_string() {
+                return Ok(json!(ReceiptOutcome::StillUnknown).to_string());
+            }
+            outcome["queueItemId"] = json!(id);
+        }
+        Ok(outcome.to_string())
     }
     /// 选择原所有者和授权内的回执来源。
     pub fn select_receipt(&self, raw: String) -> Result<String, String> {

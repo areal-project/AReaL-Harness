@@ -7,9 +7,33 @@ export type ComposerKeyEvent = {
   isComposing?: boolean;
 };
 
-export type ComposerKeyOutcome = "noop" | "cancelComposition" | "insertNewline" | "submit" | "dismiss";
+export type ComposerKeyOutcome =
+  | "noop"
+  | "cancelComposition"
+  | "insertNewline"
+  | "submit"
+  | "dismiss";
+
+export type Token = { kind: "file" | "slash"; label: string; start: number; end: number };
+
+export function tokensForDraft(draft: string): Token[] {
+  const found: Token[] = [];
+  const token = /(?:^|\s)([@/])([^\s]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(draft))) {
+    const label = match[1] + match[2];
+    found.push({
+      kind: match[1] === "@" ? "file" : "slash",
+      label,
+      start: token.lastIndex - label.length,
+      end: token.lastIndex,
+    });
+  }
+  return found;
+}
 
 export type ComposerStateSnapshot = {
+  tokens: Token[];
   draft: string;
   isComposing: boolean;
   compositionBuffer: string;
@@ -33,6 +57,7 @@ export class ComposerController {
     const combined = this.composing ? `${this.draft}${this.compositionBuffer}` : this.draft;
     return {
       draft: this.draft,
+      tokens: tokensForDraft(this.draft),
       isComposing: this.composing,
       compositionBuffer: this.compositionBuffer,
       lineCount: Math.max(1, combined.split("\n").length),
