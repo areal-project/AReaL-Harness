@@ -12,7 +12,7 @@ import { ActionButton } from "../../ui-kit/SurfacePrimitives";
 
 // 仅供显式探针使用。物理输入法和系统 AX 签收前，日常输入保留 Input。
 export function RichComposer(props: {
-  value: string;
+  value: () => string;
   change: (value: string) => void;
   composing: (active: boolean) => void;
   submit: () => void;
@@ -24,7 +24,7 @@ export function RichComposer(props: {
   const keys = new RichEditorPlugin("candidates");
   const submit = new RichEditorPlugin("send");
   const editor = createRichEditor({
-    content: props.value,
+    content: props.value(),
     format: "text",
     plugins: [keys, submit, starterKit()],
   });
@@ -52,15 +52,19 @@ export function RichComposer(props: {
       index.set((index() + (key === "ArrowDown" ? 1 : -1) + options().length) % options().length);
   });
   submit.captureKeys(["Enter"], () => {
-    if (!marked && !editor.composing && !popup()) props.submit();
+    if (!marked && !editor.composing && !popup()) {
+      props.change(editor.getText());
+      props.submit();
+    }
   });
   show("");
   effect(() => {
     if (props.focus) editor.focus();
   });
   effect(() => {
-    if (!marked && !editor.composing && props.value !== editor.getText())
-      editor.setContent(props.value, "text");
+    const value = props.value();
+    if (!marked && !editor.composing && value !== editor.getText())
+      editor.setContent(value, "text");
   });
   cleanup(() => {
     editor.dispose();
@@ -99,12 +103,12 @@ export function RichComposer(props: {
       />
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         {() =>
-          tokensForDraft(props.value).map((token) => (
+          tokensForDraft(props.value()).map((token) => (
             <ActionButton
               label={token.label}
               onPress={() => {
                 if (marked || editor.composing) return;
-                const prefix = props.value.slice(0, token.start);
+                const prefix = props.value().slice(0, token.start);
                 const start = 1 + prefix.length + prefix.split("\n").length - 1;
                 editor.run(setTextSelection(start, start + token.label.length));
                 editor.focus();

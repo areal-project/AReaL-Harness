@@ -557,7 +557,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         >
           {props.richEditorProbe ? (
             <RichComposer
-              value={composerState().draft}
+              value={() => composerState().draft}
               change={handleDraftChange}
               composing={(active) =>
                 composerState.set(

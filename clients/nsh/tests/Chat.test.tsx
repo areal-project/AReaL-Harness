@@ -201,3 +201,14 @@ test("session actions bind review, upload and interrupt to the current thread", 
   await calls.interrupt("turn");
   expect(methods.join(",")).toBe("attention.read,interaction.respond,attachment.upload,turn.stop");
 });
+
+test("Host user content is visible and indexed even without a top-level text field", () => {
+  const initial = snapshot([""]);
+  const item = initial.turns[0].items[0];
+  item.type = "userMessage";
+  item.content = [
+    { type: "text", text: "中文🙂" },
+    { type: "file", name: "notes.txt" },
+  ];
+  expect(new Rows(initial).at(0).text).toBe("中文🙂\nnotes.txt");
+});

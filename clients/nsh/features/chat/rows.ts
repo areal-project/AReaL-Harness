@@ -7,7 +7,11 @@ export type Hit = { rowKey: string; revision: number; startUtf16: number; endUtf
 export type Anchor = { firstVisibleKey: string | null; offsetPt: number; atEnd: boolean };
 
 function content(item: TimelineItem) {
-  if (item.type === "agentMessage" || item.type === "userMessage") return item.text ?? "";
+  if (item.type === "userMessage" && Array.isArray(item.content)) {
+    return item.content.map((part) => part.text ?? part.name ?? part.type).join("\n");
+  }
+  if (item.type === "agentMessage" || item.type === "userMessage")
+    return item.text ?? item.preview ?? "";
   const fields = item as TimelineItem & Record<string, unknown>;
   return (
     [
@@ -20,6 +24,8 @@ function content(item: TimelineItem) {
       "questions",
       "text",
       "output",
+      "execution",
+      "contentItems",
       "error",
     ]
       .map((k) => fields[k])

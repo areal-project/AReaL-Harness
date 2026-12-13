@@ -14,6 +14,8 @@ export type SessionCapabilities = {
 };
 
 export type TimelineItem = {
+  content?: { type: string; text?: string; name?: string }[];
+  preview?: string;
   id: string;
   type: string;
   text: string;
