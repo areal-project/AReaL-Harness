@@ -1,51 +1,112 @@
 import { expect, test } from "vite-plus/test";
 import { HostBrowser } from "@areal/client";
+import type { BrowserTransferCommandParams } from "@areal/client/protocol";
 import { transfer } from "./transfer.js";
-test("transfer disabled rejects before dispatch", async () => {
-  const target = { projectId: "project", threadId: "thread", serviceGeneration: "service" };
-  const fence = {
-    page: { target, sessionId: "session", pageId: "page", providerGeneration: "provider" },
-    pageGeneration: 1,
-    documentGeneration: 1,
-    controlEpoch: 1,
-  };
-  let effects = 0;
+
+const target = { projectId: "project", threadId: "thread", serviceGeneration: "service" };
+const pageId = crypto.randomUUID();
+const fence = {
+  page: { target, sessionId: crypto.randomUUID(), pageId, providerGeneration: crypto.randomUUID() },
+  pageGeneration: 1,
+  documentGeneration: 1,
+  controlEpoch: 1,
+};
+const owner = { ...target, pageId, userIntent: true as const };
+const intentId = crypto.randomUUID(),
+  downloadId = crypto.randomUUID();
+const frame = { frameId: crypto.randomUUID(), revision: 2, origin: "https://example.org" };
+const cases = [
+  { operation: "allowNextDownload", url: "https://example.org/" },
+  { operation: "cancelFileHandoff", intentId },
+  { operation: "fileHandoff", intentId },
+  { operation: "cancelDownload", downloadId },
+  { operation: "authorizeFrameOrigin", ...frame },
+  { operation: "reloadFrameOrigin", ...frame },
+  { operation: "revokeFrameOrigin", ...frame },
+  { operation: "openDocument", documentRef: crypto.randomUUID(), scope: "exactHtml" },
+] as const;
+const method = "browser.transfer.command";
+function setup(override: Record<string, unknown> = {}, enabled = true) {
+  const writes: unknown[] = [];
+  const intents: unknown[] = [];
   const browser = new HostBrowser({
     target,
-    intent: async () => {
-      effects++;
+    intent: async (...args) => {
+      intents.push(args);
     },
   });
-  expect(transfer.enabled).toBe(false);
-  await expect(
-    transfer.run(browser, fence, {
-      ...target,
-      pageId: "page",
-      captureId: "capture",
-      operation: "allowNextDownload",
-      userIntent: true,
-    }),
-  ).rejects.toThrow("CAPABILITY_UNAVAILABLE");
   browser.connect(
     {
       close() {},
       async request() {
-        effects++;
-        return {};
+        throw Error();
       },
-      async write() {
-        effects++;
-        return {};
+      async write(name, input, _, commandId) {
+        const params = input as BrowserTransferCommandParams;
+        writes.push([name, params, commandId]);
+        return {
+          commandId,
+          method,
+          op: params.op,
+          admissionState: "accepted",
+          submissionUnknown: false,
+          state: { fence, revision: 4, phase: "ready", owner: "human", cleanupConfirmed: false },
+          ...(params.op === "allowNextDownload"
+            ? { intentId }
+            : params.op === "fileHandoff"
+              ? { downloadId }
+              : {}),
+          ...override,
+        };
       },
     },
-    new Set(["browser.page.command"]),
+    new Set(enabled ? [method] : []),
   );
-  await expect(
-    browser.command("browser.transfer.command", {
-      op: "allowNextDownload",
-      fence,
-      url: "https://example.org/",
-    }),
-  ).rejects.toThrow("CAPABILITY_UNAVAILABLE");
-  expect(effects).toBe(0);
+  return { writes, browser, intents };
+}
+for (const input of cases)
+  test("transfer " + input.operation, async () => {
+    const { browser, writes, intents } = setup();
+    const request = { ...owner, ...input, path: "never-forward" };
+    expect(transfer.enabled && transfer.handles(request)).toBe(true);
+    const result = await transfer.run(browser, fence, request);
+    const { operation, ...fields } = input;
+    expect(writes).toEqual([[method, { op: operation, ...fields, fence }, result.commandId]]);
+    expect(intents).toEqual(writes);
+    expect(result.op).toBe(operation);
+    if (operation === "allowNextDownload") expect(result.intentId).toBe(intentId);
+    if (operation === "fileHandoff") expect(result.downloadId).toBe(downloadId);
+  });
+test("invalid origins, references, scopes, owners and intent fail before dispatch", async () => {
+  const { browser, writes, intents } = setup();
+  for (const request of [
+    { ...owner, ...cases[0], url: "file:///tmp/a" },
+    { ...owner, ...cases[0], pageId: "other" },
+    { ...owner, ...cases[0], threadId: "other" },
+    { ...owner, ...cases[1], intentId: "bad" },
+    { ...owner, ...cases[4], origin: "https://example.org/path" },
+    { ...owner, ...cases[4], revision: -1 },
+    { ...owner, ...cases[7], scope: "all" },
+    { ...owner, ...cases[7], documentRef: "file:///tmp/a" },
+  ])
+    await expect(transfer.run(browser, fence, request)).rejects.toThrow();
+  expect(writes.length + intents.length).toBe(0);
+});
+test("missing negotiation cannot mint intent", async () => {
+  const { browser, intents } = setup({}, false);
+  await expect(transfer.run(browser, fence, { ...owner, ...cases[0] })).rejects.toThrow(
+    "CAPABILITY_UNAVAILABLE",
+  );
+  expect(intents).toEqual([]);
+});
+test("unconfirmed handoff cannot appear successful", async () => {
+  for (const override of [
+    { downloadId: undefined },
+    { op: "openDocument" },
+    { submissionUnknown: true },
+    { commandId: crypto.randomUUID() },
+  ]) {
+    const { browser } = setup(override);
+    await expect(transfer.run(browser, fence, { ...owner, ...cases[2] })).rejects.toThrow();
+  }
 });

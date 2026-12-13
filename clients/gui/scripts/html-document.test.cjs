@@ -255,3 +255,63 @@ test("entry names that cannot pass the content route fail before a grant is crea
   assert.equal(f.documents.grants.size, 0);
   assert.equal(f.documents.server, null);
 });
+
+test("candidate document bytes, private headers, scope and CSP match native policy", async (t) => {
+  const worker = require("node:module").createRequire(
+    require.resolve("../packages/browser-automation/package.json"),
+  );
+  const compiled = worker("esbuild").buildSync({
+    entryPoints: [worker.resolve("./src/features/transfer.ts")],
+    platform: "node",
+    bundle: true,
+    write: false,
+    format: "cjs",
+  }).outputFiles[0].text;
+  const candidate = { exports: {} };
+  new Function("module", "exports", "require", compiled)(candidate, candidate.exports, worker);
+  const { prepareDocument } = candidate.exports;
+  const f = await fixture(t);
+  const target = { projectId: "project", threadId: "thread" };
+  const path = join(f.root, "index.html");
+  const input = { ...target, path, workspacePath: f.root, valid: () => true };
+  const prepare = (scope = "workspaceDirectory", owner = target) =>
+    prepareDocument(input, owner, scope);
+  await writeFile(path, "<b>approved</b>");
+  const original = await get(await f.bind(path));
+  const doc = await prepare();
+  const exact = await prepare("exactHtml");
+  const read = (name, grant = doc) =>
+    grant.resource(grant.entry.slice(0, grant.entry.lastIndexOf("/") + 1) + name, grant.header);
+  await writeFile(path, "changed");
+  const result = await read("index.html");
+  assert.equal(result.body.toString(), original.body);
+  for (const [name, value] of Object.entries(result.headers))
+    assert.equal(String(value), original.headers[name.toLowerCase()]);
+  assert.notEqual(doc.origin, exact.origin);
+  await assert.rejects(doc.resource(doc.entry, exact.header));
+  await assert.rejects(doc.resource(exact.entry, doc.header));
+  await assert.rejects(prepare("workspaceDirectory", { ...target, threadId: "other" }));
+  await assert.rejects(prepare("workspaceDirectory", { ...target, projectId: "other" }));
+  await assert.rejects(prepareDocument({ ...input, path: "file://" + path }, target, "exactHtml"));
+  await writeFile(join(f.root, "app.js"), "ok");
+  assert.equal((await read("app.js")).body.toString(), "ok");
+  await assert.rejects(read("app.js", exact));
+  await writeFile(join(f.scratch, "outside.js"), "secret");
+  await symlink(join(f.scratch, "outside.js"), join(f.root, "link.js"));
+  for (const name of [
+    "../outside.js",
+    "%2e%2e/outside.js",
+    "link.js",
+    "%2fapp.js",
+    ".hidden.js",
+    "other.html",
+    "data.json",
+  ])
+    await assert.rejects(read(name));
+  await truncate(path, 20 * 1024 * 1024);
+  assert.equal((await read("index.html", await prepare())).body.length, 20 * 1024 * 1024);
+  await truncate(path, 20 * 1024 * 1024 + 1);
+  await assert.rejects(prepare());
+  doc.revoke();
+  await assert.rejects(read("index.html"));
+});
