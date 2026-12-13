@@ -61,10 +61,13 @@ export function RichComposer(props: {
   effect(() => {
     if (props.focus) editor.focus();
   });
+  // 输入法提交时，组合态会先于原生文档变更。仅同步外部草稿变更，避免回写旧值。
+  let synced = props.value();
   effect(() => {
     const value = props.value();
-    if (!marked && !editor.composing && value !== editor.getText())
-      editor.setContent(value, "text");
+    if (marked || editor.composing || value === synced) return;
+    synced = value;
+    if (value !== editor.getText()) editor.setContent(value, "text");
   });
   cleanup(() => {
     editor.dispose();
