@@ -1,3 +1,4 @@
+import { HumanResources } from "./host-browser/HumanResources.js";
 import { useEffect, useRef, useState } from "react";
 import { browserFeatures } from "./host-browser-preview.js";
 import { browserLabel } from "./browserPreview.js";
@@ -123,7 +124,11 @@ export function HostBrowserPanel({
         className="preview-viewport-toolbar"
         style={{ overflowX: "auto", justifyContent: "flex-start" }}
       >
-        <Button size="sm" disabled={busy || !ready} onClick={() => void act()}>
+        <Button
+          size="sm"
+          disabled={busy || !snapshot?.browser || snapshot.phase !== "ready"}
+          onClick={() => void act()}
+        >
           {t(human ? "browser.candidate.claim" : "browser.candidate.take")}
         </Button>
         {failed && <span role="alert">{t("browser.candidate.failed")}</span>}
@@ -224,6 +229,13 @@ export function HostBrowserPanel({
           ↔
         </Button>
       </form>
+      {human && services.hostBrowser && (
+        <HumanResources
+          key={JSON.stringify([projectId, threadId, selected, snapshot?.documentGeneration])}
+          {...owner}
+          services={services}
+        />
+      )}
       {browserFeatures.map((f) => f.enabled && f.panel({ ...owner, services }))}
       <canvas
         ref={canvas}

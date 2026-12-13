@@ -2,6 +2,8 @@
 
 # Browser v1 contract
 
+**Local human discovery.** With `browserTransferV1`, two closed operations on `browser.transfer.command` require a current human-owned fence, `userIntent: true`, local workbench authorization and a fresh command ID. `discoverFrames` reports up to 64 direct cross-origin child frames. Each row contains only `frameId`, the exact HTTP(S) origin, `revision` and `documentGeneration`. Authorization, reload and revocation bind the selected row. `registerDocument` accepts a workspace-relative HTML path and an explicit `exactHtml` or `workspaceDirectory` scope. It returns an opaque `documentRef` for this project, thread and fence. Absolute paths, traversal, symlinks, changed files and entries above 20 MiB fail closed. `openDocument` retains the MIME allowlist and CSP. Neither operation is available to Agent tools or paired devices.
+
 **Isolated candidate protocol.** After negotiating `browserServiceV1`, create with `browser.session.open` and obtain an atomic snapshot with `browser.session.subscribe`. Consume `browser.updated` in sequence and resubscribe on gaps or `browser.invalidated`. Use `subscription.close` on the same connection. An explicitly authorized `browser.control.take` reaches human ownership after drain. Then `browser.capture` returns a thread PNG media reference, `browser.select` picks from that capture or cancels, and `browser.check` verifies geometry in the same document. Use the latest fence with `browser.control.release` or `browser.close`. Unconfirmed cleanup stays UNKNOWN.
 
 **Extensions (off by default).** The following methods require [Host negotiation](host.en.md). This phase defines contracts and recovery only. Execution remains disabled. Four commands use the ordered mutation lane and two queries are read-only. The [Host schema](../../schemas/areal-host-protocol-v1.json) closes each op.
@@ -11,7 +13,7 @@
 | `browser.page.command` | setViewport, navigate, back, forward, reload, stop, selectPage, createTab, closeTab |
 | `browser.annotation.command` | endRegion, beginStyleTrial, applyStyleTrial, undoStyleTrial, redoStyleTrial, captureStyleTrialAfter, clearStyleTrial |
 | `browser.annotation.query` | styleTrialState (fence, trialId) |
-| `browser.transfer.command` | allowNextDownload, cancelFileHandoff, cancelDownload, authorizeFrameOrigin, reloadFrameOrigin, revokeFrameOrigin, openDocument, fileHandoff |
+| `browser.transfer.command` | discoverFrames, registerDocument, allowNextDownload, cancelFileHandoff, cancelDownload, authorizeFrameOrigin, reloadFrameOrigin, revokeFrameOrigin, openDocument, fileHandoff |
 | `browser.profile.command` | clearCache, clearAll, importChrome, external, devtools |
 | `browser.profile.query` | status (projectId, serviceGeneration) |
 

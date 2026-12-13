@@ -2,6 +2,8 @@
 
 # 共享 Host 协议
 
+**本机人工发现。** 协商 `browserTransferV1` 后，`browser.transfer.command` 的两个封闭操作均要求当前人工独占的 fence、`userIntent: true`、本机工作台授权和新的命令 ID。`discoverFrames` 最多返回 64 个跨源直属子帧，每行只有 `frameId`、精确的 HTTP(S) 来源、`revision` 和 `documentGeneration`。授权、重载、撤销都绑定选中的行。`registerDocument` 接受工作区内 HTML 文件的相对路径和明确的 `exactHtml` 或 `workspaceDirectory` 范围，仅返回绑定项目、线程与当前代际的 `documentRef`。拒绝绝对路径、目录穿越、符号链接、已变化的文件和超过 20 MiB 的入口。`openDocument` 继续执行 MIME 白名单与 CSP。Agent 工具和配对设备均无权调用这两个操作。
+
 **BrowserService 候选。** [浏览器契约](browser.md) 的写操作要求 submit、实时项目授权和完整代次上下文。Host 先持久准入，按原主体、Host、项目和 commandId 去重。相同请求取原回执，摘要冲突返回 ID_CONFLICT。丢响应后以 `command.read` 查询 browserResult。observe 不授予像素，manage 不授予 submit，userIntent 不能替代授权。
 
 **浏览器扩展协商。** 客户端在 `browserServiceV1` 之外按组声明 `browserPageV1`、`browserAnnotationV1`、`browserTransferV1`、`browserProfileV1`。这四组默认关闭。Host 按客户端声明、启用组、提供方就绪状态和连接权限取交集。远程及声明扩展的 Unix 端查看 `browserMethods`，回环端分别查看 `methods` 和 `writeMethods`。旧端最多看到原八项。未协商的新操作返回 `CAPABILITY_UNAVAILABLE`。Unix 和远程均拒绝 `frames: true`。

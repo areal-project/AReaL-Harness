@@ -143,6 +143,7 @@ impl Page {
             self.plan.take();
             self.capture.take();
             self.selection.take();
+            self.document.take();
         }
         self.change(
             "control",
@@ -308,6 +309,20 @@ impl Page {
             );
         }
         let fence = self.snapshot()["fence"].clone();
+        if method == "browser.transfer.command" && params["op"] == "registerDocument" {
+            // 文件名仅在 Host 使用。向受监督的浏览器和回执传递不透明引用。
+            let prepared = self.register_document(host, params).await;
+            self.authorized(host, required)?;
+            intent.verify(host, self, method, params, command)?;
+            ensure!(self.snapshot()["fence"] == fence, "STALE_GENERATION");
+            self.change("control", "human", "ready");
+            let Ok(document) = prepared else {
+                return Ok(json!({"error":{"code":"FORBIDDEN"}}));
+            };
+            let value = json!({"method":method, "op":"registerDocument","documentRef":document.reference,"state":self.snapshot()});
+            self.document.replace(Some(document));
+            return Ok(value);
+        }
         let mut input = params.clone();
         input["commandId"] = json!(command);
         if method == "browser.transfer.command" && params["op"] == "openDocument" {

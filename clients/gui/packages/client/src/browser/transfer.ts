@@ -2,6 +2,8 @@ import type { BrowserTransferCommandParams as Params, BrowserUpdated } from "../
 import { isHostUuid } from "../host-uuid.js";
 
 const fields = {
+  discoverFrames: ["userIntent"],
+  registerDocument: ["userIntent", "relativePath", "scope"],
   allowNextDownload: ["url"],
   cancelFileHandoff: ["intentId"],
   cancelDownload: ["downloadId"],
@@ -38,8 +40,18 @@ export const transfer = {
         value >= 0
       )
         continue;
+      if (key === "userIntent" && value === true) continue;
       if (typeof value !== "string") throw Error("INVALID_PARAMS");
-      if (key === "scope") {
+      if (key === "relativePath") {
+        if (
+          new TextEncoder().encode(value).length <= 4096 &&
+          /\.html?$/i.test(value) &&
+          value
+            .split("/")
+            .every((part) => part.length && !part.startsWith(".") && !/[\\:?#\0]/.test(part))
+        )
+          continue;
+      } else if (key === "scope") {
         if (value === "exactHtml" || value === "workspaceDirectory") continue;
       } else if (key === "origin" || key === "url") {
         const url = new URL(value);

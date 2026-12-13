@@ -14,6 +14,7 @@ export async function browserHostJourney() {
       grant,
       context,
       origin,
+      secondOrigin,
       target,
       events,
       frame,
@@ -78,6 +79,22 @@ export async function browserHostJourney() {
       await page("selectPage", { pageId: initial.page.pageId });
       assert.equal(fence.page.pageId, initial.page.pageId);
       assert.equal((await page("closeTab", { pageId: newId })).pages.length, 1);
+      await page("navigate", { url: origin + "/" });
+      await page("navigate", { url: origin + "/frame-parent" });
+      const discovered = await until(
+        async () => {
+          const receipt = await transfer("discoverFrames", { userIntent: true });
+          assert(!JSON.stringify(receipt).includes("DO_NOT_EXPOSE"));
+          return receipt.frames[0];
+        },
+        "human frame discovery",
+        5000,
+      );
+      const { frameId, origin: embedded, revision, documentGeneration } = discovered;
+      assert.equal(embedded, secondOrigin);
+      assert.equal(documentGeneration, fence.documentGeneration);
+      for (const op of ["authorizeFrameOrigin", "reloadFrameOrigin", "revokeFrameOrigin"])
+        await transfer(op, { frameId, origin: embedded, revision });
       await page("navigate", { url: origin + "/" });
       const stale = await request(
         "browser.capture",

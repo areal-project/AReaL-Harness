@@ -9,6 +9,8 @@ pub(super) static FEATURE: Feature = Feature {
                 params["op"].as_str(),
                 Some(
                     "allowNextDownload"
+                        | "discoverFrames"
+                        | "registerDocument"
                         | "cancelFileHandoff"
                         | "cancelDownload"
                         | "fileHandoff"
@@ -46,6 +48,29 @@ fn receipt(params: &Value, result: &Value) -> Result<Value> {
     }
     // 只投影协议声明的标识，不将路径、私有头或文档内容带入持久回执。
     let mut value = json!({"method":"browser.transfer.command","op":params["op"]});
+    if params["op"] == "discoverFrames" {
+        let frames = result["frames"].as_array().context("PROVIDER_LOST")?;
+        ensure!(frames.len() <= 64, "PROVIDER_LOST");
+        let mut seen = std::collections::BTreeSet::new();
+        for frame in frames {
+            let raw = frame["origin"].as_str().context("PROVIDER_LOST")?;
+            let url = url::Url::parse(raw)?;
+            ensure!(
+                matches!(url.scheme(), "http" | "https")
+                    && raw.len() <= 2048
+                    && url.origin().ascii_serialization() == raw
+                    && frame.as_object().is_some_and(|v| v.len() == 4)
+                    && seen.insert(validate_uuid(&frame["frameId"])?)
+                    && frame["revision"]
+                        .as_u64()
+                        .is_some_and(|n| n <= 9007199254740991)
+                    && frame["documentGeneration"] == params["fence"]["documentGeneration"],
+                "PROVIDER_LOST"
+            );
+        }
+        value["frames"] = json!(frames);
+        return Ok(value);
+    }
     let key = match params["op"].as_str() {
         Some("allowNextDownload") => "intentId",
         Some("fileHandoff") => "downloadId",
@@ -56,7 +81,103 @@ fn receipt(params: &Value, result: &Value) -> Result<Value> {
     Ok(value)
 }
 
+pub(super) struct Document {
+    pub reference: String,
+    fence: Value,
+    scope: String,
+    path: std::path::PathBuf,
+    version: FileVersion,
+}
+type FileVersion = (u64, u64, u64, i64, i64, i64, i64);
+fn version(m: &std::fs::Metadata) -> FileVersion {
+    use std::os::unix::fs::MetadataExt;
+    (
+        m.dev(),
+        m.ino(),
+        m.len(),
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec(),
+    )
+}
+fn registered_file(
+    root: &std::path::Path,
+    relative: &str,
+) -> Result<(std::path::PathBuf, FileVersion)> {
+    ensure!(
+        relative.len() <= 4096
+            && relative.split('/').all(|x| !x.is_empty()
+                && !x.starts_with('.')
+                && !x.contains(['\\', ':', '?', '#', '\0'])),
+        "FORBIDDEN"
+    );
+    let file = root.join(relative);
+    ensure!(
+        file.extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "html" | "htm"))
+            && file.canonicalize()? == file
+            && file.starts_with(root),
+        "FORBIDDEN"
+    );
+    let m = file.symlink_metadata()?;
+    ensure!(m.is_file() && m.len() <= 20 * 1024 * 1024, "FORBIDDEN");
+    Ok((file, version(&m)))
+}
 impl Page {
+    pub(super) async fn register_document(&self, host: &Host, params: &Value) -> Result<Document> {
+        let root = host
+            .slots
+            .borrow()
+            .get(&self.project)
+            .context("FORBIDDEN")?
+            .registration
+            .workspace
+            .canonicalize()?;
+        let relative = params["relativePath"]
+            .as_str()
+            .context("FORBIDDEN")?
+            .to_owned();
+        let (path, version) =
+            tokio::task::spawn_blocking(move || registered_file(&root, &relative)).await??;
+        Ok(Document {
+            reference: uuid(),
+            fence: params["fence"].clone(),
+            scope: id(&params["scope"])?.to_owned(),
+            path,
+            version,
+        })
+    }
+    fn document_source(
+        &self,
+        grant: &Value,
+        reference: &str,
+        scope: &str,
+    ) -> Result<(std::path::PathBuf, Option<FileVersion>)> {
+        let state = self.snapshot();
+        if let Some(doc) = self
+            .document
+            .borrow()
+            .as_ref()
+            .filter(|d| d.reference == reference)
+        {
+            ensure!(
+                doc.fence == state["fence"]
+                    && doc.scope == scope
+                    && self.authority.device.is_none()
+                    && self.authority.remote.is_none()
+                    && doc.path.canonicalize()? == doc.path
+                    && version(&doc.path.symlink_metadata()?) == doc.version,
+                "FORBIDDEN"
+            );
+            return Ok((doc.path.clone(), Some(doc.version)));
+        }
+        Ok((
+            document_path(grant, &state["fence"]["page"]["target"], reference, scope)?,
+            None,
+        ))
+    }
     pub(super) async fn resolve_document(
         &self,
         host: &Host,
@@ -67,13 +188,7 @@ impl Page {
             host,
             &permissions("browser.transfer.command", "openDocument", false),
         )?;
-        let state = self.snapshot();
-        let file = document_path(
-            &grant,
-            &state["fence"]["page"]["target"],
-            document_ref,
-            scope,
-        )?;
+        let (file, _) = self.document_source(&grant, document_ref, scope)?;
         bind_source(host, self, document_ref, scope, &file, None).await?;
         Ok(file)
     }
@@ -95,8 +210,10 @@ pub(super) async fn tool_document(
         .registration
         .workspace
         .canonicalize()?;
-    let path = std::path::Path::new(id(&args["parameters"]["path"])?);
-    let file = workspace.join(path).canonicalize()?;
+    let path = std::path::Path::new(args["parameters"]["path"].as_str().context("FORBIDDEN")?);
+    let requested = workspace.join(path);
+    let file = requested.canonicalize()?;
+    ensure!(requested == file, "FORBIDDEN");
     ensure!(
         file.starts_with(&workspace)
             && file
@@ -189,6 +306,12 @@ async fn bind_source(
     if approved.is_some() {
         request["agent"] = json!(true);
     }
+    let registered = page
+        .document
+        .borrow()
+        .as_ref()
+        .filter(|d| d.reference == reference)
+        .map(|d| d.version);
     let verify = || -> Result<()> {
         ensure!(page.snapshot()["fence"] == fence, "STALE_GENERATION");
         let grant = page.authorized(
@@ -200,7 +323,7 @@ async fn bind_source(
             return Ok(());
         }
         ensure!(
-            document_path(&grant, &fence["page"]["target"], reference, scope)? == file,
+            page.document_source(&grant, reference, scope)?.0 == file,
             "FORBIDDEN"
         );
         Ok(())
@@ -246,7 +369,7 @@ async fn bind_source(
             }
             return;
         }
-        let _ = serve_source(stream, file, directory_access, || {
+        let _ = serve_source(stream, file, directory_access, registered, || {
             weak.upgrade().is_some_and(|page| {
                 let state = page.snapshot();
                 let generation = state["fence"]["documentGeneration"].as_u64();
@@ -269,6 +392,7 @@ async fn serve_source(
     mut stream: tokio::net::UnixStream,
     file: std::path::PathBuf,
     directory: bool,
+    registered: Option<FileVersion>,
     valid: impl Fn() -> bool,
 ) -> Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -279,8 +403,23 @@ async fn serve_source(
         stream.read_exact(&mut name).await?;
         let name = String::from_utf8(name)?;
         let entry = file.clone();
-        let bytes =
-            tokio::task::spawn_blocking(move || read_resource(&entry, directory, &name)).await?;
+        let bytes = tokio::task::spawn_blocking(move || {
+            let verify = || -> Result<()> {
+                if let Some(expected) = registered {
+                    ensure!(
+                        entry.canonicalize()? == entry
+                            && version(&entry.symlink_metadata()?) == expected,
+                        "FORBIDDEN"
+                    );
+                }
+                Ok(())
+            };
+            verify()?;
+            let bytes = read_resource(&entry, directory, &name)?;
+            verify()?;
+            Ok::<_, anyhow::Error>(bytes)
+        })
+        .await?;
         ensure!(valid(), "FORBIDDEN");
         match bytes {
             Ok(body) => {
@@ -294,7 +433,7 @@ async fn serve_source(
 
 fn read_resource(entry: &std::path::Path, directory: bool, name: &str) -> Result<Vec<u8>> {
     use std::io::Read;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::OpenOptionsExt;
     const LIMIT: u64 = 20 * 1024 * 1024;
     ensure!(
         name.split('/')
@@ -338,17 +477,6 @@ fn read_resource(entry: &std::path::Path, directory: bool, name: &str) -> Result
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)?;
-    let version = |m: &std::fs::Metadata| {
-        (
-            m.dev(),
-            m.ino(),
-            m.len(),
-            m.mtime(),
-            m.mtime_nsec(),
-            m.ctime(),
-            m.ctime_nsec(),
-        )
-    };
     let same = |m: &std::fs::Metadata| m.is_file() && version(m) == version(&before);
     ensure!(same(&source.metadata()?), "FORBIDDEN");
     let mut body = Vec::with_capacity(before.len() as usize);
@@ -437,4 +565,35 @@ mod tests {
         f.set_len(20 * 1024 * 1024 + 1).unwrap();
         assert!(read_resource(&file, false, "entry.html").is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn browser_registration_is_relative_regular_and_versioned() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let file = root.join("report.html");
+    std::fs::write(&file, "first").unwrap();
+    std::os::unix::fs::symlink(&file, root.join("link.html")).unwrap();
+    for bad in [
+        "link.html",
+        "report.html?token",
+        "../report.html",
+        "file:///report.html",
+        "/report.html",
+        "./report.html",
+        "data.txt",
+        "a//b.html",
+    ] {
+        assert!(registered_file(&root, bad).is_err());
+    }
+    let (_, first) = registered_file(&root, "report.html").unwrap();
+    std::fs::rename(&file, root.join("old")).unwrap();
+    std::fs::write(&file, "first").unwrap();
+    assert_ne!(registered_file(&root, "report.html").unwrap().1, first);
+    std::fs::File::create(file)
+        .unwrap()
+        .set_len(20 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(registered_file(&root, "report.html").is_err());
 }

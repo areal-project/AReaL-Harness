@@ -742,10 +742,15 @@ async function frameCommand(ctx: Context, p: Params) {
   }
   check(p.op === "reloadFrameOrigin" && frameAllowed(frame));
   current.beginReload();
-  const response = await frame.goto(frame.url(), { timeout: 6000, waitUntil: "load" }).catch(() => {
-    current.active = false;
-    throw Error("FORBIDDEN");
-  });
+  // 带片段的同址 goto 会成为同文档跳转，没有网络响应。仅重新加载原请求的网络部分。
+  const address = new URL(frame.url());
+  address.hash = "";
+  const response = await frame
+    .goto(address.href, { timeout: 6000, waitUntil: "load" })
+    .catch(() => {
+      current.active = false;
+      throw Error("FORBIDDEN");
+    });
   check(response?.ok() && current.valid() && frameAllowed(frame));
   return {};
 }
@@ -755,6 +760,26 @@ async function dispatch(ctx: Context, p: Params) {
   const page = tab.side.page;
   check(ctx.pageId === p.fence.page.pageId && tab.generation === p.fence.documentGeneration);
   switch (p.op) {
+    case "discoverFrames": {
+      const hooks = ctx.transferHooks;
+      check(hooks);
+      const origin = new URL(page.url()).origin;
+      const frames = hooks.frames().flatMap(({ frameId, frame, revision }) => {
+        if (frame.isDetached() || frame.parentFrame() !== page.mainFrame()) return [];
+        const url = new URL(frame.url());
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          url.origin === origin ||
+          url.username ||
+          url.password ||
+          url.origin.length > 2048
+        )
+          return [];
+        return [{ frameId, origin: url.origin, revision, documentGeneration: tab.generation }];
+      });
+      check(frames.length <= 64);
+      return { frames };
+    }
     case "allowNextDownload": {
       // 本机授权按钮位于另一个窗口。仅当前仍可见的标签可恢复前台，实际焦点由隔离世界再确认。
       const activity = ctx.transferHooks?.state();

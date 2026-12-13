@@ -401,6 +401,10 @@ async function browserCandidate({
   const blocked = "http://127.0.0.1:" + control.address().port;
   const second = createServer((req, res) => {
     secondHits++;
+    if (req.url.startsWith("/public?")) {
+      res.setHeader("Content-Type", "text/html");
+      return res.end("<h1>DO_NOT_EXPOSE</h1>");
+    }
     if (req.url === "/redirect") {
       res.writeHead(302, { Location: blocked + "/control" });
       return res.end();
@@ -421,6 +425,12 @@ async function browserCandidate({
   const secondOrigin = "http://127.0.0.1:" + second.address().port;
   const site = createServer((req, res) => {
     if (attach) return attach.site(req, res);
+    if (req.url === "/frame-parent") {
+      res.setHeader("Content-Type", "text/html");
+      return res.end(
+        `<iframe src="${secondOrigin}/public?secret=DO_NOT_EXPOSE#fragment"></iframe>`,
+      );
+    }
     if (req.url === "/cross") {
       res.writeHead(302, { Location: secondOrigin + "/" });
       return res.end();

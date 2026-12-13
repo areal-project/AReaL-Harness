@@ -33,6 +33,10 @@ export type OwnedPreviewOperation =
   | "subscribe"
   | "unsubscribe"
   | "allowNextDownload"
+  | "discoverFrames"
+  | "registerDocument"
+  | "openDocument"
+  | "fileHandoff"
   | "cancelFileHandoff"
   | "cancelDownload"
   | "authorizeFrameOrigin"
@@ -79,6 +83,10 @@ export type OwnedPreviewRequest = PreviewOwner &
     | { operation: "selectPage" | "cancelFileHandoff"; pageId: string }
     | {
         operation:
+          | "discoverFrames"
+          | "registerDocument"
+          | "openDocument"
+          | "fileHandoff"
           | "authorizeFrameOrigin"
           | "reloadFrameOrigin"
           | "revokeFrameOrigin"

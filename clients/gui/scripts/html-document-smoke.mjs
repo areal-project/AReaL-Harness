@@ -32,10 +32,17 @@ if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
   const { withBrowserCandidate } = await import("../../../scripts/shared-host-schedule-smoke.mjs");
   await withBrowserCandidate({
     capabilities: ["browserPageV1", "browserTransferV1"],
-    async run({ human, target, project, request, write, context, calls, events, until }) {
+    async run({ human, project, request, write, context, calls, events, until }) {
       const method = "browser.transfer.command";
       const { fence } = human;
-      const documentRef = crypto.randomUUID();
+      const registration = await write(method, {
+        op: "registerDocument",
+        fence,
+        userIntent: true,
+        relativePath: "../report.html",
+        scope: "exactHtml",
+      });
+      assert.equal(registration.error?.code, "FORBIDDEN");
       const commandId = crypto.randomUUID();
       const scope = "workspaceDirectory";
       const path = join(project.registration.workspace, "report.html");
@@ -44,8 +51,18 @@ if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
         join(dirname(path), "app.js"),
         'const button=document.createElement("button"); button.style.cssText="position:absolute;left:0;top:0;width:120px;height:60px"; button.textContent="Ready"; document.body.append(button)',
       );
+      const registered = await write(method, {
+        op: "registerDocument",
+        fence,
+        userIntent: true,
+        relativePath: "report.html",
+        scope,
+      });
+      assert.equal(registered.admissionState, "accepted", JSON.stringify(registered.error));
+      const { documentRef } = registered;
+      assert(documentRef && !JSON.stringify(registered).includes("report.html"));
       const params = { op: "openDocument", fence, documentRef, scope };
-      const overrides = { documents: { [documentRef]: { target, path, scope } } };
+      const overrides = {};
       const invalid = await request(
         method,
         { ...params, documentRef: "file:///private" },

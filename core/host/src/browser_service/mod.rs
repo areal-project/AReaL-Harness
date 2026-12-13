@@ -92,7 +92,13 @@ pub(super) fn permissions(method: &str, op: &str, frames: bool) -> Permissions {
     }
     if matches!(
         op,
-        "external" | "devtools" | "allowNextDownload" | "fileHandoff" | "importChrome"
+        "external"
+            | "devtools"
+            | "allowNextDownload"
+            | "fileHandoff"
+            | "importChrome"
+            | "discoverFrames"
+            | "registerDocument"
     ) {
         required.insert(LocalHuman);
     }
@@ -123,6 +129,7 @@ pub(super) struct Page {
     tabs: RefCell<Vec<Value>>,
     state: RefCell<Value>,
     selection: RefCell<Option<Value>>,
+    document: RefCell<Option<transfer::Document>>,
     capture: RefCell<Option<Value>>,
     plan: RefCell<Option<String>>,
     executing: std::cell::Cell<bool>,
@@ -257,6 +264,7 @@ impl BrowserService {
             ),
             capture: Default::default(),
             selection: Default::default(),
+            document: Default::default(),
             plan: Default::default(),
             executing: Default::default(),
             drained: Default::default(),

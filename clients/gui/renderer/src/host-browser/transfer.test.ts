@@ -24,6 +24,13 @@ const cases = [
   { operation: "reloadFrameOrigin", ...frame },
   { operation: "revokeFrameOrigin", ...frame },
   { operation: "openDocument", documentRef: crypto.randomUUID(), scope: "exactHtml" },
+  { operation: "discoverFrames", userIntent: true },
+  {
+    operation: "registerDocument",
+    userIntent: true,
+    relativePath: "site/index.html",
+    scope: "exactHtml",
+  },
 ] as const;
 const method = "browser.transfer.command";
 function setup(override: Record<string, unknown> = {}, enabled = true) {
@@ -55,6 +62,11 @@ function setup(override: Record<string, unknown> = {}, enabled = true) {
             ? { intentId }
             : params.op === "fileHandoff"
               ? { downloadId }
+              : {}),
+          ...(params.op === "discoverFrames"
+            ? { frames: [{ ...frame, documentGeneration: 1 }] }
+            : params.op === "registerDocument"
+              ? { documentRef: crypto.randomUUID() }
               : {}),
           ...override,
         };
@@ -108,5 +120,31 @@ test("unconfirmed handoff cannot appear successful", async () => {
   ]) {
     const { browser } = setup(override);
     await expect(transfer.run(browser, fence, { ...owner, ...cases[2] })).rejects.toThrow();
+  }
+});
+
+test("human discovery rejects unsafe file names, wrong generations and private frame content", async () => {
+  const { browser, writes } = setup();
+  for (const relativePath of [
+    "/index.html",
+    "../index.html",
+    "a/../b.html",
+    "file:///x.html",
+    "result.html?query",
+    "script.js",
+    "a\\b.html",
+  ])
+    await expect(
+      transfer.run(browser, fence, { ...owner, ...cases[9], relativePath }),
+    ).rejects.toThrow();
+  expect(writes).toHaveLength(0);
+  for (const fields of [
+    { origin: "https://example.org/?q=private" },
+    { documentGeneration: 2 },
+    { text: "private" },
+    { revision: -1 },
+  ]) {
+    const bad = setup({ frames: [{ ...frame, documentGeneration: 1, ...fields }] });
+    await expect(transfer.run(bad.browser, fence, { ...owner, ...cases[8] })).rejects.toThrow();
   }
 });

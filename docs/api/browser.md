@@ -2,6 +2,8 @@
 
 # Browser v1 契约
 
+**本机人工发现。** 协商 `browserTransferV1` 后，`browser.transfer.command` 的两个封闭操作均要求当前人工独占的 fence、`userIntent: true`、本机工作台授权和新的命令 ID。`discoverFrames` 最多返回 64 个跨源直属子帧，每行只有 `frameId`、精确的 HTTP(S) 来源、`revision` 和 `documentGeneration`。授权、重载、撤销都绑定选中的行。`registerDocument` 接受工作区内 HTML 文件的相对路径和明确的 `exactHtml` 或 `workspaceDirectory` 范围，仅返回绑定项目、线程与当前代际的 `documentRef`。拒绝绝对路径、目录穿越、符号链接、已变化的文件和超过 20 MiB 的入口。`openDocument` 继续执行 MIME 白名单与 CSP。Agent 工具和配对设备均无权调用这两个操作。
+
 **隔离候选协议。** 协商 `browserServiceV1` 后用 `browser.session.open` 新建，用 `browser.session.subscribe` 取得原子快照。按 sequence 消费 `browser.updated`，断序或收到 `browser.invalidated` 时重订。用 `subscription.close` 解除本连接的订阅。显式用户授权的 `browser.control.take` 排空后才进入 human。此时 `browser.capture` 返回线程 PNG 媒体引用，`browser.select` 按捕获选取或取消，`browser.check` 只核对同文档几何。用最新 fence 调用 `browser.control.release` 或 `browser.close`。未确认的清理保留 UNKNOWN。
 
 **扩展契约（默认关闭）。** [Host 协商](host.md)后才可使用以下方法。当前只冻结协议和恢复规则，不执行新操作。四个 command 走有序写通道，两个 query 只读。每个 op 的字段由 [Host schema](../../schemas/areal-host-protocol-v1.json) 限定。
@@ -11,7 +13,7 @@
 | `browser.page.command` | setViewport、navigate、back、forward、reload、stop、selectPage、createTab、closeTab |
 | `browser.annotation.command` | endRegion、beginStyleTrial、applyStyleTrial、undoStyleTrial、redoStyleTrial、captureStyleTrialAfter、clearStyleTrial |
 | `browser.annotation.query` | styleTrialState（fence、trialId） |
-| `browser.transfer.command` | allowNextDownload、cancelFileHandoff、cancelDownload、authorizeFrameOrigin、reloadFrameOrigin、revokeFrameOrigin、openDocument、fileHandoff |
+| `browser.transfer.command` | discoverFrames、registerDocument、allowNextDownload、cancelFileHandoff、cancelDownload、authorizeFrameOrigin、reloadFrameOrigin、revokeFrameOrigin、openDocument、fileHandoff |
 | `browser.profile.command` | clearCache、clearAll、importChrome、external、devtools |
 | `browser.profile.query` | status（projectId、serviceGeneration） |
 
