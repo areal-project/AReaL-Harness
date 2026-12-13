@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { connect } from "../examples/desktop-api/client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
@@ -13,33 +14,12 @@ const { HostClient } = createRequire(new URL("../clients/gui/app/package.json", 
   "@areal/client/node",
 );
 const repository = await realpath(new URL("..", import.meta.url).pathname);
-const root = await realpath(await mkdtemp("/tmp/ah-host-schedules-"));
-const home = join(root, "host");
-const user = join(root, "user");
+let root, home, user, configPath, evidence;
 const binary = join(
   resolve(process.env.AREAL_TEST_BIN_DIR ?? join(repository, ".local/shared-host-bin")),
   "areal",
 );
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const evidence = {
-  root,
-  binary,
-  binarySha256: hash(await readFile(binary)),
-  scriptSha256: hash(await readFile(new URL(import.meta.url))),
-  commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: repository, encoding: "utf8" }).trim(),
-  diffSha256: hash(execFileSync("git", ["diff"], { cwd: repository })),
-  checks: [],
-  hosts: [],
-  modelRequests: [],
-  cleanup: [],
-  excluded: [
-    ...(process.argv.includes("--electron-candidate") ? [] : ["Electron UI"]),
-    "Keychain",
-    "external model",
-    "physical phone",
-    "installed package",
-  ],
-};
 const host = new HostClient();
 const coreClients = [];
 let modelFailure;
@@ -160,21 +140,48 @@ const model = createServer(async (request, response) => {
     response.destroy(error);
   }
 });
-await mkdir(user);
-const linkedSkillRoot = join(root, "external-skill");
-await mkdir(linkedSkillRoot);
-await writeFile(
-  join(linkedSkillRoot, "SKILL.md"),
-  "---\nname: Linked skill\ndescription: Scheduled fixture\n---\nLinked schedule instructions.\n",
-);
-await mkdir(join(user, ".agents/skills"), { recursive: true });
-await symlink(linkedSkillRoot, join(user, ".agents/skills/linked-skill"));
-await new Promise((done) => model.listen(0, "127.0.0.1", done));
-const configPath = join(user, "config.toml");
-await writeFile(
-  configPath,
-  `schema_version=1\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\n[permissions]\nmode="ASK_PERMISSIONS"\n`,
-);
+async function setup() {
+  root = await realpath(await mkdtemp("/tmp/ah-host-schedules-"));
+  home = join(root, "host");
+  user = join(root, "user");
+  evidence = {
+    root,
+    binary,
+    binarySha256: hash(await readFile(binary)),
+    scriptSha256: hash(await readFile(new URL(import.meta.url))),
+    commit: execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: repository,
+      encoding: "utf8",
+    }).trim(),
+    diffSha256: hash(execFileSync("git", ["diff"], { cwd: repository })),
+    checks: [],
+    hosts: [],
+    modelRequests: [],
+    cleanup: [],
+    excluded: [
+      ...(process.argv.includes("--electron-candidate") ? [] : ["Electron UI"]),
+      "Keychain",
+      "external model",
+      "physical phone",
+      "installed package",
+    ],
+  };
+  await mkdir(user);
+  const linkedSkillRoot = join(root, "external-skill");
+  await mkdir(linkedSkillRoot);
+  await writeFile(
+    join(linkedSkillRoot, "SKILL.md"),
+    "---\nname: Linked skill\ndescription: Scheduled fixture\n---\nLinked schedule instructions.\n",
+  );
+  await mkdir(join(user, ".agents/skills"), { recursive: true });
+  await symlink(linkedSkillRoot, join(user, ".agents/skills/linked-skill"));
+  await new Promise((done) => model.listen(0, "127.0.0.1", done));
+  configPath = join(user, "config.toml");
+  await writeFile(
+    configPath,
+    `schema_version=1\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\n[permissions]\nmode="ASK_PERMISSIONS"\n`,
+  );
+}
 async function until(check, label, timeout = 60000) {
   const deadline = Date.now() + timeout;
   for (;;) {
@@ -334,7 +341,7 @@ async function seed(id, at, paused = false, managed = false) {
   return { registration, launchInputs, task, service: ensured.service };
 }
 let browserModel;
-async function browserCandidate() {
+async function browserCandidate({ capabilities = [], run } = {}) {
   const { connect: connectLocal, createServer: listen } = await import("node:net");
   const { once } = await import("node:events");
   const { rename } = await import("node:fs/promises");
@@ -500,10 +507,15 @@ async function browserCandidate() {
       ws.send(JSON.stringify({ version: 1, id, method, params, context, commandId }));
       return until(() => replies.get(id), method, 15000);
     }
-    const capabilities = ["gui-read-v1", "gui-write-v1", "browserServiceV1", "browserFramesV1"];
     const hello = await request("hello", {
       protocolVersions: [1],
-      capabilities,
+      capabilities: [
+        "gui-read-v1",
+        "gui-write-v1",
+        "browserServiceV1",
+        "browserFramesV1",
+        ...capabilities,
+      ],
       ticket: ticket.ticket,
       expectedGeneration: host.generation,
     });
@@ -525,7 +537,7 @@ async function browserCandidate() {
       gatewayGeneration: host.generation,
       grantRevision: 0,
     };
-    async function grant(intent, capture = true) {
+    async function grant(intent, capture = true, overrides = {}) {
       const path = join(dir, "browser-grant.json");
       await writeFile(
         path + ".next",
@@ -537,14 +549,15 @@ async function browserCandidate() {
           view: true,
           browse: true,
           capture,
+          ...overrides,
           intent,
         }),
         { mode: 0o600 },
       );
       await rename(path + ".next", path);
     }
-    async function write(method, params, commandId = randomUUID()) {
-      await grant({ method, params, commandId });
+    async function write(method, params, commandId = randomUUID(), overrides) {
+      await grant({ method, params, commandId }, true, overrides);
       const response = await request(method, params, context, commandId);
       assert(!response.error, method + " " + JSON.stringify(response.error));
       return response.result;
@@ -566,7 +579,7 @@ async function browserCandidate() {
       try {
         sendLocal("hello", {
           protocolVersions: [1],
-          capabilities: ["browserServiceV1"],
+          capabilities: ["browserServiceV1", ...capabilities],
           authToken: JSON.parse(await readFile(identity.authFile, "utf8")),
         });
         const greeting = JSON.parse((await lines.next()).value);
@@ -686,6 +699,40 @@ async function browserCandidate() {
       5000,
     );
     assert.equal(human.owner, "human");
+    if (run) {
+      const revoke = async () => {
+        const { rm } = await import("node:fs/promises");
+        await rm(join(dir, "browser-grant.json"), { force: true });
+      };
+      await run({
+        request,
+        write,
+        grant,
+        revoke,
+        withLocal,
+        until,
+        hello: hello.result,
+        human,
+        open,
+        target,
+        context,
+        generation,
+        project,
+        root,
+        origin,
+        secondOrigin,
+        events,
+        calls,
+        subscription: subscribed.result,
+        connected: () => ws.readyState === WS.OPEN,
+        frame: () => frame,
+        setSensitive: (value) => {
+          sensitive = value;
+        },
+      });
+      evidence.checks.push("browser candidate extension");
+      return;
+    }
     assert.equal(
       (await request("browser.capture", { fence, mode: "viewport" }, context, randomUUID())).error
         .code,
@@ -1071,54 +1118,75 @@ async function otherSchedules() {
   assert.equal(hash(await readFile(binary)), evidence.binarySha256, "fixed binary unchanged");
   assert(evidence.modelRequests.length > 0, "real Core used local deterministic model");
 }
-let failure;
-try {
-  await browserCandidate();
-  browserModel = undefined;
-  if (!process.argv.includes("--electron-candidate")) await otherSchedules();
-} catch (error) {
-  failure = error;
-  evidence.error = { message: error.message, stack: error.stack };
-} finally {
-  for (const core of coreClients) core.socket.close();
-  host.close();
-  const cleanup = new HostClient();
-  let cleanupIdentity;
+async function execute(options) {
+  await setup();
+  let failure;
   try {
-    await cleanup.connect(home);
-    const identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
-    assert.equal(identity.hostId, cleanup.hostId);
-    assert.equal(identity.generation, cleanup.generation);
-    cleanupIdentity = identity;
-    const receipt = await cleanup.stop(randomUUID(), cleanup.generation, "cancel");
-    assert.equal(receipt.state, "completed");
-    cleanup.close();
-    await waitExit(identity.pid);
-    evidence.cleanup.push({ pid: identity.pid, stopped: true, receipt });
+    await browserCandidate(options);
+    browserModel = undefined;
+    if (!options && !process.argv.includes("--electron-candidate")) await otherSchedules();
   } catch (error) {
-    if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) {
-      evidence.cleanup.push({ error: error.message });
-      failure ??= error;
-      if (cleanupIdentity) {
-        const current = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
-        assert.deepEqual(
-          current,
-          cleanupIdentity,
-          "failed cleanup still targets the same test Host",
-        );
-        cleanup.close();
-        process.kill(current.pid, "SIGTERM");
-        await waitExit(current.pid);
-        evidence.cleanup.push({ pid: current.pid, forcedAfterFailure: true, stopped: true });
-      }
-    }
+    failure = error;
+    evidence.error = { message: error.message, stack: error.stack };
   } finally {
-    cleanup.close();
+    for (const core of coreClients) core.socket.close();
+    host.close();
+    const cleanup = new HostClient();
+    let cleanupIdentity;
+    try {
+      await cleanup.connect(home);
+      const identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+      assert.equal(identity.hostId, cleanup.hostId);
+      assert.equal(identity.generation, cleanup.generation);
+      cleanupIdentity = identity;
+      const receipt = await cleanup.stop(randomUUID(), cleanup.generation, "cancel");
+      assert.equal(receipt.state, "completed");
+      cleanup.close();
+      await waitExit(identity.pid);
+      evidence.cleanup.push({ pid: identity.pid, stopped: true, receipt });
+    } catch (error) {
+      if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) {
+        evidence.cleanup.push({ error: error.message });
+        failure ??= error;
+        if (cleanupIdentity) {
+          const current = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+          assert.deepEqual(
+            current,
+            cleanupIdentity,
+            "failed cleanup still targets the same test Host",
+          );
+          cleanup.close();
+          process.kill(current.pid, "SIGTERM");
+          await waitExit(current.pid);
+          evidence.cleanup.push({ pid: current.pid, forcedAfterFailure: true, stopped: true });
+        }
+      }
+    } finally {
+      cleanup.close();
+    }
+    model.closeAllConnections();
+    await new Promise((done) => model.close(done));
+    evidence.state = failure ? "failed" : "passed";
+    await writeFile(join(root, "result.json"), JSON.stringify(evidence, null, 2) + "\n");
   }
-  model.closeAllConnections();
-  await new Promise((done) => model.close(done));
-  evidence.state = failure ? "failed" : "passed";
-  await writeFile(join(root, "result.json"), JSON.stringify(evidence, null, 2) + "\n");
+  console.log(JSON.stringify({ state: evidence.state, root, checks: evidence.checks }));
+  if (failure) throw failure;
+  return evidence;
 }
-console.log(JSON.stringify({ state: evidence.state, root, checks: evidence.checks }));
-if (failure) throw failure;
+
+// 夹具包含独立的 Host、调度模型和原生浏览器，调用方在排空并接管后执行检查。
+let active = false;
+export async function withBrowserCandidate(options) {
+  assert.equal(typeof options.run, "function");
+  assert(!active, "Only one candidate per process");
+  active = true;
+  try {
+    modelFailure = undefined;
+    coreClients.length = 0;
+    return await execute(options);
+  } finally {
+    active = false;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await execute();

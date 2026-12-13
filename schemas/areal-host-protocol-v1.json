@@ -59600,6 +59600,10 @@
               "type": "boolean",
               "const": false
             },
+            "webUrl": {
+              "type": "string",
+              "maxLength": 8192
+            },
             "state": {
               "$ref": "#/$defs/BrowserState"
             }
