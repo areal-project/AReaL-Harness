@@ -18,7 +18,8 @@ export function commandAudit(group, origin) {
     }
     if (!["/commands", "/fields", "/other"].includes(req.url)) return false;
     res.setHeader("content-type", "text/html");
-    res.end(`<style>body{margin:0;height:1010px}button,input,select{display:block;width:160px;height:44px;margin:0}</style>
+    // 让整页尺寸由夹具决定，避免系统滚动条占用 15 CSS 像素时缩窄文档。
+    res.end(`<style>body{margin:0;width:800px;height:1010px}button,input,select{display:block;width:160px;height:44px;margin:0}</style>
     <button id="press" onclick="fetch('/event/click')">Click here</button>
     <button id="dialog" onclick="setTimeout(()=>fetch('/event/'+confirm('Held')),60)">Confirm</button>
     ${req.url === "/fields" ? '<input id="draft" aria-label="Draft"><input type=checkbox id="check" aria-label="Check"><select id="select" aria-label="Choice"><option value="a">First</option><option value="b">Second</option></select>' : ""}
@@ -140,7 +141,10 @@ export function commandAudit(group, origin) {
         assert(result.bytes && result.captureId);
         const png = Buffer.from(result.bytes, "base64");
         assert.equal(png.readUint32BE(16), command.clip ? 50 : command.action ? 160 : 800);
-        if (command.fullPage) assert(png.readUint32BE(20) > 600);
+        assert.equal(
+          png.readUint32BE(20),
+          command.fullPage ? 1010 : command.clip ? 50 : command.action ? 44 : 600,
+        );
       } else {
         assert.equal(result.success, true, command.method + " " + text);
         const data = JSON.parse(text);
