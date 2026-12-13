@@ -1,3 +1,7 @@
+if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
+  await (await import("./browser-host-loading.mjs")).loadingJourney(false);
+  process.exit(0);
+}
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { makeTempDir } from "./support/temp.mjs";

@@ -61,6 +61,7 @@ export async function guardedCapture(
   type: "jpeg" | "png",
   valid: () => boolean,
   clip?: { x: number; y: number; width: number; height: number },
+  fullPage = false,
 ) {
   if (!valid()) return;
   const frames = page.frames().map((frame) => ({ frame, url: frame.url() }));
@@ -127,6 +128,26 @@ export async function guardedCapture(
     if (guards.length !== frames.length) return;
     if ((await opaque()) || !unchanged()) return;
     // 已提交但仍有资源未完成时，Playwright 等待字体可能永远不收敛。沿用同一隔离检查和时限。
+    if (fullPage || clip) {
+      const { cssContentSize: size, cssVisualViewport: v } =
+        await session.send("Page.getLayoutMetrics");
+      if (
+        fullPage &&
+        (size.width > 4096 || size.height > 8192 || size.width * size.height > 8388608 || loading)
+      )
+        return;
+      if (
+        clip &&
+        (!Object.values(clip).every(Number.isFinite) ||
+          clip.x < 0 ||
+          clip.y < 0 ||
+          clip.width <= 0 ||
+          clip.height <= 0 ||
+          clip.x + clip.width > v.clientWidth ||
+          clip.y + clip.height > v.clientHeight)
+      )
+        return;
+    }
     if (loading) {
       const { cssVisualViewport: v } = await session.send("Page.getLayoutMetrics");
       const rect = clip ?? { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight };
@@ -142,6 +163,7 @@ export async function guardedCapture(
       bytes = await page.screenshot({
         type,
         scale: "css",
+        fullPage,
         timeout: 2000,
         clip,
         ...(type === "jpeg" ? { quality: 70 } : {}),

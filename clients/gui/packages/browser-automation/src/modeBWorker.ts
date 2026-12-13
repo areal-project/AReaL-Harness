@@ -4,6 +4,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
 import { transferState } from "./modeBTransferState.js";
 import type { Browser } from "playwright-core";
+import { success, failure } from "./host-tool.js";
 import { BrowserTools } from "./modeBTools.js";
 import { ModeBSidecar } from "./modeBSidecar.js";
 
@@ -197,6 +198,11 @@ async function run() {
   await network.install(context);
   const pages = new Pages(context, network);
   const tools = new WeakMap<ModeBSidecar, BrowserTools>();
+  const lifecycle = new Map<string, string>();
+  const created = new Set<string>();
+  const defaults = new Map<string, Viewport>();
+  let visible = true,
+    sessionName = "";
   const grants = new Map<string, unknown>();
   browser.once("disconnected", () => process.exit(1));
   let side: ModeBSidecar | undefined,
@@ -215,7 +221,7 @@ async function run() {
     if (method === "browser.session.open" && !current) {
       const tab = await pages.add(id, p.viewport);
       side = tab.side;
-
+      defaults.set(id, tab.viewport);
       if (p.initialUrl && p.initialUrl !== "about:blank")
         await pages.command(id, { op: "navigate", url: p.initialUrl });
       // 调整视口和首次导航都可能激活窗口。仅在确认隐藏后发布可执行的会话。
@@ -369,6 +375,8 @@ async function run() {
     }
     if (method === "browser.control.take" || method === "browser.control.release") {
       if (!same({ ...current, controlEpoch: current.controlEpoch + 1 }, fence)) throw Error();
+      await tools.get(page)?.commands.dismiss();
+      visible = true;
       const result = await (method === "browser.control.take"
         ? page.userTakeover()
         : page.returnControlToAgent());
@@ -381,7 +389,12 @@ async function run() {
     }
     if (!same(current, fence)) throw Error();
     if (method === "frame" || method === "browser.capture") {
-      if (await controls.devtoolsActive()) return { blocked: true };
+      if (
+        tools.get(page)?.commands.pending ||
+        (!visible && method === "frame") ||
+        (await controls.devtoolsActive())
+      )
+        return { blocked: true };
       const frame = method === "frame";
       const snapshot =
         !frame && p.mode === "viewport"
@@ -443,85 +456,231 @@ async function run() {
       return valid() && same(hit, selection.hit) ? { rect: hit.rect } : {};
     }
     if (!tools.has(page)) tools.set(page, new BrowserTools(page));
-    return tools.get(page)!.dispatch(method, p, fence, valid, async (url, create, submitted) => {
-      if (create) {
-        const next = randomUUID();
-        const tab = await pages.add(next, pages.tabs.get(id)!.viewport);
-        try {
-          await pages.command(next, { op: "navigate", url });
-          if (!valid()) throw Error("STALE_GENERATION");
-        } catch (error) {
-          pages.tabs.delete(next);
-          await tab.side.page.close();
-          throw error;
+    return tools.get(page)!.dispatch(
+      method,
+      p,
+      fence,
+      valid,
+      async (url, create, submitted) => {
+        if (create) {
+          const next = randomUUID();
+          const tab = await pages.add(next, pages.tabs.get(id)!.viewport);
+          try {
+            await pages.command(next, { op: "navigate", url });
+            if (!valid()) throw Error("STALE_GENERATION");
+          } catch (error) {
+            pages.tabs.delete(next);
+            await tab.side.page.close();
+            throw error;
+          }
+          invalidate(page);
+          created.add(next);
+          defaults.set(next, tab.viewport);
+          side = tab.side;
+          epoch = side.snapshot().identity.controlEpoch;
+          current = {
+            ...fence,
+            page: { ...fence.page, pageId: next },
+            documentGeneration: tab.generation,
+            pageGeneration: fence.pageGeneration + 1,
+            controlEpoch: fence.controlEpoch + 1,
+          };
+          return {
+            pageId: next,
+            tabs: { ids: [...pages.tabs.keys()], next: current, viewport: tab.viewport },
+          };
+        }
+        if (submitted) {
+          if (!same(current, fence) || side !== page || page.snapshot().owner !== "agent")
+            throw Error("STALE_GENERATION");
+        } else if (url) {
+          revokeDocument(page.page);
+          await pages.command(id, { op: "navigate", url });
+        } else {
+          const documentRef = p.browserApproval.plan.preparedActionId;
+          const hooks = transfers.get(page);
+          const path = p.approvedDocument?.scope.canonicalFile;
+          if (!hooks || !path || p.approvedDocument?.scope.kind !== "exactHtml")
+            throw Error("FORBIDDEN");
+          await openDocument(
+            {
+              method,
+              params: p,
+              pages,
+              network,
+              grants,
+              window: page.input,
+              pageId: id,
+              side: controls,
+              captureGranted: false,
+              capture: async () => undefined,
+              selection: async () => undefined,
+              resetCapture: () => false,
+              png: async () => undefined,
+              transferHooks: {
+                ...hooks,
+                resolveDocument: (ref, origin) =>
+                  ref === documentRef && origin && valid()
+                    ? {
+                        ...fence.page.target,
+                        documentRef,
+                        path,
+                        workspacePath: "/",
+                        valid: hooks.bindDocument(origin),
+                      }
+                    : undefined,
+              },
+            },
+            { fence, documentRef, scope: "exactHtml" },
+            "agent",
+          );
+        }
+        if (pages.tabs.get(id)?.generation !== fence.documentGeneration + 1)
+          throw Error("STALE_GENERATION");
+        invalidate(page, !url);
+        epoch = page.snapshot().identity.controlEpoch;
+        current = { ...fence, documentGeneration: fence.documentGeneration + 1 };
+        return undefined;
+      },
+      async (command) => {
+        const target = ("tabId" in command && command.tabId) || id;
+        if (!pages.tabs.has(target)) throw Error("STALE_GENERATION");
+        const summary = (pageId: string) => ({
+          pageId,
+          status: lifecycle.get(pageId) ?? "active",
+          selected: pageId === id,
+        });
+        const done = (value: unknown = {}) => success({ pageId: id, value });
+        const op = command.method;
+        let next: string | undefined = id;
+        switch (command.method) {
+          case "list":
+            return done({ tabs: [...pages.tabs.keys()].map(summary), sessionName });
+          case "listUserTabs":
+            return done(
+              [...pages.tabs]
+                .filter(([, t]) => t.side.snapshot().owner === "human")
+                .map(([key]) => summary(key)),
+            );
+          case "nameSession":
+            if (command.name.length > 128) throw Error();
+            sessionName = command.name;
+            return done();
+          case "browserVisibilityGet":
+            return done({ visible });
+          case "browserVisibilitySet":
+            visible = command.visible;
+            return done({ visible });
+          case "markDeliverable":
+          case "markHandoff":
+          case "finalize": {
+            lifecycle.set(
+              target,
+              command.method === "markHandoff"
+                ? "handoff"
+                : command.method === "finalize" && command.deliverable === false
+                  ? "active"
+                  : "deliverable",
+            );
+            return done(summary(target));
+          }
+          case "turnEnded":
+          case "cancelRequest":
+            return done({ pending: false });
+          case "back":
+          case "forward":
+          case "reload": {
+            revokeDocument(page.page);
+            await pages.command(id, { op });
+            if (pages.tabs.get(id)?.generation !== fence.documentGeneration + 1)
+              throw Error("STALE_GENERATION");
+            invalidate(page);
+            epoch = page.snapshot().identity.controlEpoch;
+            current = { ...fence, documentGeneration: fence.documentGeneration + 1 };
+            return {
+              ...done({ documentGeneration: current.documentGeneration }),
+              documentChanged: true,
+            };
+          }
+          case "browserViewportSet":
+          case "browserViewportReset": {
+            const tab = pages.tabs.get(id)!;
+            if (!defaults.has(id)) defaults.set(id, tab.viewport);
+            const viewport =
+              command.method === "browserViewportSet"
+                ? { width: command.width, height: command.height, scale: 1 }
+                : defaults.get(id)!;
+            await pages.command(id, { op: "setViewport", ...viewport });
+            break;
+          }
+          case "newTab":
+            next = await pages.command(id, { op: "createTab" });
+            if (!next) throw Error();
+            created.add(next);
+            defaults.set(next, pages.tabs.get(next)!.viewport);
+            break;
+          case "claimTab":
+          case "activateTab":
+            if (pages.tabs.get(target)?.side.snapshot().owner !== "agent") throw Error("FORBIDDEN");
+            next = await pages.command(id, { op: "selectPage", pageId: target });
+            break;
+          case "close":
+            next = await pages.command(id, { op: "closeTab", pageId: target });
+            lifecycle.delete(target);
+            created.delete(target);
+            defaults.delete(target);
+            break;
+          case "finalizeTabs": {
+            const keep = new Map(command.keep.map((k) => [k.tabId, k.status]));
+            if (
+              keep.size !== command.keep.length ||
+              [...keep.keys()].some((key) => !pages.tabs.has(key))
+            )
+              throw Error("STALE_GENERATION");
+            for (const [key, status] of keep) lifecycle.set(key, status);
+            for (const key of created) {
+              if (keep.has(key) || !pages.tabs.has(key) || !next) continue;
+              next = await pages.command(next, { op: "closeTab", pageId: key });
+              lifecycle.delete(key);
+              created.delete(key);
+              defaults.delete(key);
+            }
+            break;
+          }
+          case "closeSession":
+            if (command.closeTabs) {
+              next = undefined;
+              break;
+            }
+            await page.userTakeover();
+            visible = true;
+            break;
+          default:
+            return failure("unsupported", "Unsupported command");
         }
         invalidate(page);
+        const ids = next ? [...pages.tabs.keys()] : [];
+        if (!next) return { ...done({ closed: true }), closed: true, tabs: { ids } };
+        const tab = pages.tabs.get(next)!;
         side = tab.side;
+        if (command.method !== "closeSession") {
+          if (side.snapshot().owner !== "agent") throw Error("FORBIDDEN");
+          await side.confirmHidden();
+        }
         epoch = side.snapshot().identity.controlEpoch;
         current = {
           ...fence,
           page: { ...fence.page, pageId: next },
           documentGeneration: tab.generation,
-          pageGeneration: fence.pageGeneration + 1,
+          pageGeneration: fence.pageGeneration + Number(next !== id),
           controlEpoch: fence.controlEpoch + 1,
         };
         return {
-          pageId: next,
-          tabs: { ids: [...pages.tabs.keys()], next: current, viewport: tab.viewport },
+          ...success({ pageId: next, tabs: ids, viewport: tab.viewport }),
+          tabs: { ids, next: current, viewport: tab.viewport },
         };
-      }
-      if (submitted) {
-        if (!same(current, fence) || side !== page || page.snapshot().owner !== "agent")
-          throw Error("STALE_GENERATION");
-      } else if (url) {
-        revokeDocument(page.page);
-        await pages.command(id, { op: "navigate", url });
-      } else {
-        const documentRef = p.browserApproval.plan.preparedActionId;
-        const hooks = transfers.get(page);
-        const path = p.approvedDocument?.scope.canonicalFile;
-        if (!hooks || !path || p.approvedDocument?.scope.kind !== "exactHtml")
-          throw Error("FORBIDDEN");
-        await openDocument(
-          {
-            method,
-            params: p,
-            pages,
-            network,
-            grants,
-            window: page.input,
-            pageId: id,
-            side: controls,
-            captureGranted: false,
-            capture: async () => undefined,
-            selection: async () => undefined,
-            resetCapture: () => false,
-            png: async () => undefined,
-            transferHooks: {
-              ...hooks,
-              resolveDocument: (ref, origin) =>
-                ref === documentRef && origin && valid()
-                  ? {
-                      ...fence.page.target,
-                      documentRef,
-                      path,
-                      workspacePath: "/",
-                      valid: hooks.bindDocument(origin),
-                    }
-                  : undefined,
-            },
-          },
-          { fence, documentRef, scope: "exactHtml" },
-          "agent",
-        );
-      }
-      if (pages.tabs.get(id)?.generation !== fence.documentGeneration + 1)
-        throw Error("STALE_GENERATION");
-      invalidate(page, !url);
-      epoch = page.snapshot().identity.controlEpoch;
-      current = { ...fence, documentGeneration: fence.documentGeneration + 1 };
-      return undefined;
-    });
+      },
+    );
   }
   console.log(headed ? "READY WINDOW" : "READY");
   let queue = Promise.resolve();

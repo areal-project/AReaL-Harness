@@ -192,6 +192,26 @@ impl Page {
                     selected = tabs[index.min(tabs.len() - 1)].clone();
                 }
             }
+            Some("closeSession") => tabs.clear(),
+            Some("finalizeTabs") => {
+                let ids = result["ids"].as_array().context("PROVIDER_LOST")?;
+                ensure!(
+                    params["keep"]
+                        .as_array()
+                        .context("INVALID_PARAMS")?
+                        .iter()
+                        .all(|entry| ids.contains(&entry["tabId"])),
+                    "PROVIDER_LOST"
+                );
+                tabs.retain(|tab| ids.contains(&tab["pageId"]));
+                if !tabs.is_empty() && !tabs.contains(&selected) {
+                    selected = tabs
+                        .iter()
+                        .find(|tab| **tab == result["next"]["page"])
+                        .context("PROVIDER_LOST")?
+                        .clone();
+                }
+            }
             Some("setViewport") => extra["viewport"] = result["viewport"].clone(),
             _ => {}
         }
@@ -436,11 +456,18 @@ impl BrowserService {
             .context("FORBIDDEN")?;
         let state = page.snapshot();
         let fence = &state["fence"];
-        let pixels = matches!(
-            params["arguments"]["operation"].as_str(),
-            Some("capture" | "observe")
-        ) || (params["arguments"]["operation"] == "command"
-            && params["arguments"]["parameters"]["command"]["method"] == "snapshot");
+        let nested = &params["arguments"]["parameters"]["command"];
+        let command = if params["arguments"]["operation"] == "command" {
+            nested["method"].as_str()
+        } else {
+            None
+        };
+        let image = params["arguments"]["operation"] == "capture"
+            || command == Some("screenshot")
+            || command == Some("playwright") && nested["action"]["name"] == "elementScreenshot";
+        let pixels = image
+            || params["arguments"]["operation"] == "observe"
+            || matches!(command, Some("snapshot" | "playwright" | "elementInfo"));
         let required = permissions(method, "", pixels);
         page.authorized(host, &required)?;
         ensure!(
@@ -487,7 +514,7 @@ impl BrowserService {
                     .await?;
             page.validate(fence)?;
         }
-        if args["operation"] == "newPage" {
+        if args["operation"] == "newPage" || command == Some("newTab") {
             page.validate_tab(&json!({"op":"createTab"}))?;
         }
         let authorize = || {
@@ -537,7 +564,7 @@ impl BrowserService {
             );
         }
         page.validate(fence)?;
-        if !prepare && args["operation"] == "capture" && result.get("bytes").is_some() {
+        if !prepare && image && result.get("bytes").is_some() {
             let media = page.media(host, "item/tool/call", params, &result).await?;
             page.authorized(host, &required)?;
             page.validate(fence)?;
@@ -547,13 +574,52 @@ impl BrowserService {
                 {"type":"arealMedia","modality":"image","media":{"uri":media["mediaRef"],"mimeType":"image/png","sizeBytes":media["sizeBytes"]}}
             ]});
         }
-        if !prepare && args["operation"] == "newPage" && result["success"] == true {
-            let tabs = result
-                .as_object_mut()
-                .context("PROVIDER_LOST")?
-                .remove("tabs")
-                .context("PROVIDER_LOST")?;
-            page.commit_tabs(&json!({"op":"createTab"}), &tabs, fence, "agent")?;
+        if !prepare && result["success"] == true {
+            let tab_id = nested.get("tabId").unwrap_or(&fence["page"]["pageId"]);
+            let action = match command {
+                Some("newTab") => Some(json!({"op":"createTab"})),
+                Some("activateTab" | "claimTab") => {
+                    Some(json!({"op":"selectPage","pageId":tab_id}))
+                }
+                Some("browserViewportSet" | "browserViewportReset") => {
+                    Some(json!({"op":"setViewport"}))
+                }
+                Some("close") => Some(json!({"op":"closeTab","pageId":tab_id})),
+                Some("closeSession") if nested["closeTabs"] == true => {
+                    Some(json!({"op":"closeSession"}))
+                }
+                Some("closeSession") => Some(json!({"op":"release"})),
+                Some("finalizeTabs") => Some(json!({"op":"finalizeTabs","keep":nested["keep"]})),
+                _ if args["operation"] == "newPage" => Some(json!({"op":"createTab"})),
+                _ => None,
+            };
+            if let Some(action) = action {
+                let mut tabs = result
+                    .as_object_mut()
+                    .context("PROVIDER_LOST")?
+                    .remove("tabs")
+                    .context("PROVIDER_LOST")?;
+                if result["closed"] == true {
+                    ensure!(result["cleanupConfirmed"] == true, "PROVIDER_LOST");
+                    tabs["cleanupConfirmed"] = json!(true);
+                    for key in ["closed", "cleanupConfirmed"] {
+                        result.as_object_mut().unwrap().remove(key);
+                    }
+                }
+                page.commit_tabs(
+                    &action,
+                    &tabs,
+                    fence,
+                    if action["op"] == "release" {
+                        "human"
+                    } else {
+                        "agent"
+                    },
+                )?;
+                if page.snapshot()["cleanupConfirmed"] == true {
+                    self.remove(&page);
+                }
+            }
         }
         if prepare {
             *page.plan.borrow_mut() = Some(digest(&result));

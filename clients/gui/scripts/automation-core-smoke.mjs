@@ -1,3 +1,7 @@
+if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
+  (await import("./browser-command-audit.mjs")).runAudits();
+  process.exit(0);
+}
 import { readCoreThread as observeThread } from "./support/core-observation.mjs";
 import { prepareTaskBenchmark } from "./browser-task-benchmark-driver.mjs";
 import {

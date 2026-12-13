@@ -88,27 +88,11 @@ Main 的 `NativeDocuments` 唯一持有入口快照、有效 grant 和按需启�
 
 ## ZCode 命令适配
 
-新增 `{operation:"command",parameters:{pageId,command}}`。`describe` 的 `command` 字段返回实际方法、有效示例和不支持项。通过 `describe` 的 `parameters.topic` 指定 `command.<method>` 或 `command.playwright.<action>` 获取对应的上游严格 schema，避免完整 schema 被结果预算截断。命令 schema 与执行器复用 ZCode `3c5b227649371507ddc4eb46ac5133afe6db1cab`，来源和适配点见[包说明](../../clients/gui/packages/browser-automation/README.md)。
+`browser_v1` 使用 `{operation:"command",parameters:{pageId,command}}`。Host 核对原连接、Turn、调用、页面、文档代次与控制纪元，Core 审批单次准备好的命令。实际派发前重新验证选择器和引用。标签页或视口变更发布新的代际标识。
 
-命令组包括 Playwright 风格定位器与跨域 iframe、语义快照、页面和元素求值、CUA 输入、整页/裁剪/元素截图、视口管理、alert/confirm、下载、WebM 录制与标签交付。所有命令沿既有 Core 准备和审批路径，不提供任意 Node 或原始 CDP。`evaluate` 只在已授权网页上下文运行；这不授予宿主文件或产品 bridge 访问。录制输出路径由可信项目根约束。
+Host 候选实现了 43 个命令名。`pnpm --dir clients/gui run test:automation --suite browser` 通过真实 Core 和本地模型逐项执行代表性用例。[上游契约](../../clients/gui/packages/browser-automation/README.md)还定义了其他变体。使用当前 Ref 或可见的 CSS 定位器。Agent 不可直接访问子帧、上传文件、指定任意主机路径、强制点击或等待网络空闲。页面文字通过脱敏后的无障碍树投影返回。截图需要有效的采集权限和逐帧隐私检查，裁剪和整页 PNG 也适用。媒体引用只交给原获批 Turn。alert、confirm 等待明确答复，取消或接管时关闭。
 
-命令 `navigate` 接受本次主文档提交后的 `dom-ready` 作为可交互完成证据，无需等待图片等全部资源。成功回执只确认导航完成，业务结果仍须单独验证。
-
-准备记录绑定原始命令和涉及的每个真实 Page。执行不因审批等待而换目标；取消、页面接管、关闭、原生代次变化撤销后续输入。命令 `navigate` 不租借渲染窗口，仍执行页面隐私检查。隐藏页面的截图和输入等路径继续临时借用不可聚焦透明窗口取得 compositor surface，然后交还同一个 WebContentsView。截图经 Core Blob 返回，交付前后复核来源页控制代次。未知副作用保留 UNKNOWN，不重发。
-
-上游声明并非全部可执行。普通 `fill`/`waitFor` 应改用 locator；上传、file chooser 和 `networkidle` 明确不支持。locator `downloadMedia` 复用上游下载锚点实现，并绑定修改操作审批与下载回执。Electron WebContentsView 的 `prompt()` 不可用。该适配不提供完整 Playwright/ZCode JavaScript SDK、外部 CDP、扩展或 CLI 无头后端。全部项目和聊天共用 Main 持有的 `persist:areal-embedded-browser` Session。关闭 Workspace 或聊天只销毁 Page 和控制引用，保留 Cookie、localStorage、IndexedDB 及登录状态。Profile 存放在当前 GUI userData 中，隔离测试 home 和不同安装配置不共享。旧临时 Session 不自动迁移。共享登录不授予其他聊天的页面控制权。
-
-`pnpm --dir clients/gui run test:automation --suite browser` 通过真实 Core、隔离 Electron 和确定性本地模型验证命令效果、审批拒绝、截图媒体和录屏产物。包内直接执行器验收与这一模型调用链分别保留证据，不能代替真实供应商或安装包验收。
-
-
-### 桌面设备视口与错误恢复
-
-可信 GUI 的 `setViewport {projectId, threadId, pageId, viewport}` 使用判别状态。`viewport` 为 `{mode:"auto"}` 或 `{mode:"device", width, height}`。设备宽高是 240 至 2560 的整数 CSS 像素。`state.browser.viewport` 返回当前页状态。省略新操作的旧客户端仍使用自适应视口。设备选择只改变布局视口，不模拟移动设备的 UA、触摸或硬件能力。
-
-Electron 在原生页面所有者中维护设备尺寸。手机、平板与桌面预设分别为 390×844、768×1024 与 1440×900，旋转交换宽高。原生显示区域按面板可用空间等比缩小，页面仍以目标 CSS 宽高排版。GUI 缩放先转换原生 DIP bounds，随后计算显示比例。Agent CDP 鼠标输入在最终派发处转换显示坐标。尺寸、旋转与显示比例变化均失效旧截图、计划与 viewportRevision。页面批注、试改或浏览器命令期间拒绝 GUI 视口变更。浏览器命令与 GUI 共用已有页级视口状态。宽高编辑累积在同一个页级草稿中，未确认时显示待应用；回执只清理匹配的草稿。GUI 按工作区事件序号接收投影，迟到的旧状态不能覆盖已确认尺寸。截图另含 `viewport.bitmapScale {x,y}`，表示每个 CSS 像素对应的实际位图像素数。设备模式使用原生显示比例与截图实际像素尺寸计算该值。截图输入、元素批注和试改按同一比例双向转换，不把原生整数边界裁剪后的图像拉伸成完整逻辑视口。
-
-页面加载错误提供重新加载当前页面。可信导航被网络政策拒绝时返回 `BROWSER_PERMISSION_DENIED`。原生预览命令失败通过 `{previewFailure: DesktopError}` 值跨 IPC 返回，由 Renderer 适配器恢复带 code 的错误，避免 Electron 丢失异常自定义字段。GUI 保留页面内容并提示核对网址与权限。其他操作错误保留具体说明。UNKNOWN 工具动作仍绑定原 Core Item，只提供原动作核对入口。读取页面状态与重新加载页面都不重放原动作，也不替代 Core 的结果核对。
-
+候选拒绝任意 `evaluate`（含 Playwright 和 locator 求值），也拒绝通过 `recordingStart`、`recordingStatus`（含 `outputPath`）和 `recordingCancel` 操作无保护的录制。拒绝后不执行网页代码、不写文件。这两类停用决定仍需所有者在合并前确认。可使用经审批的定位器输入和受保护截图。视频 QA 运行器不依赖这些录制命令。
 
 ## 原生控件与状态等待
 

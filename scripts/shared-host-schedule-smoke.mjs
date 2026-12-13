@@ -344,6 +344,7 @@ async function seed(id, at, paused = false, managed = false) {
 let browserModel;
 async function browserCandidate({
   capabilities = [],
+  fixture,
   run,
   headed = false,
   persistent = false,
@@ -351,6 +352,9 @@ async function browserCandidate({
   attach,
 } = {}) {
   const interactive = !!attach || process.argv.includes("--ask-preset");
+  const group = process.argv.includes("--commands")
+    ? process.argv[process.argv.indexOf("--commands") + 1]
+    : undefined;
   const traces = [];
   let snapshotId, button, latestFence;
   evidence.browserTools = traces;
@@ -425,6 +429,8 @@ async function browserCandidate({
   const secondOrigin = "http://127.0.0.1:" + second.address().port;
   const site = createServer((req, res) => {
     if (attach) return attach.site(req, res);
+    if (fixture?.(req, res)) return;
+    if (nested?.site(req, res)) return;
     if (req.url === "/frame-parent") {
       res.setHeader("Content-Type", "text/html");
       return res.end(
@@ -451,6 +457,9 @@ async function browserCandidate({
   site.listen(0, "127.0.0.1");
   await once(site, "listening");
   const origin = "http://127.0.0.1:" + site.address().port;
+  const nested = group
+    ? (await import("../clients/gui/scripts/browser-command-audit.mjs")).commandAudit(group, origin)
+    : undefined;
   const pipe = join(dir, "worker.sock");
   let ticketUrl;
   const stop = await serveModeB(pipe, {
@@ -505,20 +514,31 @@ async function browserCandidate({
         try {
           if (method === "areal/browser/prepare") {
             assert(!prepared);
-            if (audit) console.log("prepare", params.arguments.operation, result.error ?? "ok");
+            if (audit)
+              console.log(
+                "prepare",
+                params.arguments.parameters.command?.method ?? params.arguments.operation,
+                result.error ?? "ok",
+              );
             assert(result.fingerprint && result.preparedActionId);
             assert(params.turnId && params.callId && params.hostGeneration && params.threadId);
             prepared = { params, fence, plan: result };
           }
           if (method === "item/tool/call") {
             const { browserApproval, ...original } = params;
-            if (audit) console.log("execute", params.arguments.operation, result.error ?? "ok");
+            if (audit)
+              console.log(
+                "execute",
+                params.arguments.parameters.command?.method ?? params.arguments.operation,
+                result.error ?? "ok",
+              );
             assert(!result.error, JSON.stringify([params.arguments.operation, result.error]));
-            if (result.success === false)
+            const command = params.arguments.parameters.command;
+            const refused = command && nested?.inspect(command, result);
+            if (!refused && result.success === false)
               assert.fail(result.contentItems?.[0]?.text ?? "Browser operation failed");
             latestFence = fence;
-            if (audit && params.arguments.operation === "newPage" && result.tabs)
-              browserModel.pageId = result.tabs.next.page.pageId;
+            if (audit && result.tabs?.next) browserModel.pageId = result.tabs.next.page.pageId;
             if (params.arguments.operation === "observe") {
               const observation = JSON.parse(result.contentItems[0].text);
               snapshotId = observation.observationId;
@@ -546,6 +566,8 @@ async function browserCandidate({
             }
             traces.push({
               operation: params.arguments.operation,
+              command: command?.method,
+              refused,
               turnId: params.turnId,
               callId: params.callId,
               hostGeneration: params.hostGeneration,
@@ -558,7 +580,13 @@ async function browserCandidate({
           const reply = () => socket.end(response);
           if (method === "browser.session.open" && calls.filter((m) => m === method).length === 1)
             releaseOpen = reply;
-          else if (!attach && method === "item/tool/call" && params.arguments.operation === "act") {
+          else if (
+            !attach &&
+            method === "item/tool/call" &&
+            (group === "tabs"
+              ? params.arguments.parameters.command?.method === "closeSession"
+              : params.arguments.operation === "act")
+          ) {
             assert.equal(result.success, true);
             releaseClick = reply;
           } else reply();
@@ -671,6 +699,19 @@ async function browserCandidate({
             }),
           ],
         };
+    if (nested) {
+      browserModel.audit = [...nested.tasks, ...browserModel.audit.slice(-1)];
+      browserModel.audit.splice(-1, 0, (pageId) => ({
+        operation: "observe",
+        parameters: { pageId },
+      }));
+      if (group === "tabs")
+        browserModel.audit.push((pageId) => ({
+          operation: "command",
+          parameters: { pageId, command: { method: "closeSession" } },
+        }));
+    }
+    const expectedCalls = browserModel.audit.length;
     if (attach) browserModel = { sent: true };
     const project = await seed(
       projectId,
@@ -941,6 +982,7 @@ async function browserCandidate({
     browserModel.pageId = fence.page.pageId;
     const responded = new Set();
     let approvedPlans = 0;
+    let denied;
     await until(
       async () => {
         if (modelFailure) throw modelFailure;
@@ -949,28 +991,43 @@ async function browserCandidate({
         const approval = data.find((v) => v.kind === "approval" && v.status === "pending");
         if (approval && !responded.has(approval.requestId)) {
           responded.add(approval.requestId);
+          const command = prepared?.params.arguments.parameters.command;
+          const deny =
+            (group === "input" &&
+              command?.method === "playwright" &&
+              command.action.selector === "#press") ||
+            (group === "privacy" && command?.method === "handleDialog" && !denied);
           if (prepared) {
             assert.equal(approval.turnId, prepared.params.turnId);
-            approvedPlans++;
+            if (deny) {
+              denied = {
+                turnId: approval.turnId,
+                callId: prepared.params.callId,
+                command: command.method,
+                position: traces.length,
+              };
+              evidence.denied = denied;
+              prepared = undefined;
+            } else approvedPlans++;
           }
           await observer.call("areal/interaction/respond", {
             threadId,
             turnId: approval.turnId,
             requestId: approval.requestId,
-            decision: "allowOnce",
+            decision: deny ? "deny" : "allowOnce",
             argumentsDigest: approval.argumentsDigest,
           });
         }
         return false;
       },
       "provider received approved click",
-      audit ? 30000 : 12000,
+      nested ? 90000 : audit ? 30000 : 12000,
     );
     assert(responded.size, "Core requested explicit approval");
     await until(() => clicks === 1, "real DOM click", 5000);
     assert.equal(
       calls.filter((m) => m === "areal/browser/prepare").length,
-      audit ? traces.filter((t) => !t.discoveryOnly).length : 2,
+      audit ? traces.filter((t) => !t.discoveryOnly).length + Number(!!denied) : 2,
     );
     assert.equal(approvedPlans, traces.filter((t) => !t.discoveryOnly).length);
     assert.equal(traces.filter((t) => t.operation === "act").length, 1);
@@ -993,12 +1050,39 @@ async function browserCandidate({
       const items = settled.items.filter(
         (i) => i.type === "dynamicToolCall" && i.tool === "browser_v1",
       );
+      if (group === "input" || group === "privacy") {
+        assert(denied && !traces.some((t) => t.callId === denied.callId));
+        const [refused] = items.splice(denied.position, 1);
+        assert.notEqual(refused.execution?.outcome, "succeeded");
+      }
       assert.equal(items.length, traces.length);
       assert.deepEqual(
         items.map((i) => i.execution?.outcome),
-        traces.map(() => "succeeded"),
+        traces.map((t) => (t.refused ? "failed" : "succeeded")),
       );
       evidence.approvals = { approvedPlans, total: responded.size };
+    }
+    if (nested) {
+      evidence.commands = nested.verify();
+      const { access } = await import("node:fs/promises");
+      await assert.rejects(access(join(root, projectId, "automation", "refused.webm")), {
+        code: "ENOENT",
+      });
+    }
+    if (group === "tabs") {
+      const receipt = await until(
+        () => events.findLast((e) => e.params.state?.owner === "human")?.params.state,
+        "closeSession hands control to human",
+        5000,
+      );
+      assert.equal(
+        (await write("browser.close", { fence: receipt.fence, userIntent: true, scope: "session" }))
+          .state.cleanupConfirmed,
+        true,
+      );
+      await observer.close();
+      evidence.checks.push("Core approved tab and workspace commands");
+      return;
     }
     const take = randomUUID();
     assert.equal(
@@ -1019,7 +1103,10 @@ async function browserCandidate({
     );
     assert.equal(human.owner, "human");
     assert.equal(clicks, 1);
-    assert.equal(calls.filter((method) => method === "item/tool/call").length, audit ? 11 : 2);
+    assert.equal(
+      calls.filter((method) => method === "item/tool/call").length,
+      expectedCalls - Number(!!denied),
+    );
     if (audit) {
       assert.equal(
         new Set(traces.filter((t) => !t.discoveryOnly).map((t) => t.callId)).size,

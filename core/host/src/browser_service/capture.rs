@@ -65,10 +65,23 @@ impl Page {
             );
             let width = u32::from_be_bytes(bytes[16..20].try_into()?) as u64;
             let height = u32::from_be_bytes(bytes[20..24].try_into()?) as u64;
-            ensure!(
-                (1..=w).contains(&width) && (1..=h).contains(&height),
-                "CAPTURE_BLOCKED"
-            );
+            let command = &params["arguments"]["parameters"]["command"];
+            if method == "item/tool/call"
+                && command["method"] == "screenshot"
+                && command["fullPage"] == true
+            {
+                ensure!(
+                    (1..=4096).contains(&width)
+                        && (1..=8192).contains(&height)
+                        && width * height <= 8388608,
+                    "CAPTURE_BLOCKED"
+                );
+            } else {
+                ensure!(
+                    (1..=w).contains(&width) && (1..=h).contains(&height),
+                    "CAPTURE_BLOCKED"
+                );
+            }
             let service = host.slots.borrow()[&self.project]
                 .service
                 .clone()

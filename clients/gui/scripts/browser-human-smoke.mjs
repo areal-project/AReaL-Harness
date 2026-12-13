@@ -1,3 +1,7 @@
+if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
+  await (await import("./browser-host-loading.mjs")).loadingJourney(true);
+  process.exit(0);
+}
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import {

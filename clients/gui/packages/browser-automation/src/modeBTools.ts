@@ -19,7 +19,14 @@ type ToolCall = {
 function requireCurrent(ok: unknown): asserts ok {
   if (!ok) throw Error("plan_stale");
 }
-const methods = ["getState", "capabilities", "snapshot"];
+import type { BrowserAction, WaitParameters } from "./host-tool-types.js";
+import {
+  PageCommands,
+  actionCommand,
+  methods,
+  parseCommand,
+  type WorkspaceCommand,
+} from "./modeBCommands.js";
 const operations = [
   "describe",
   "observe",
@@ -35,12 +42,14 @@ const operations = [
 ];
 
 export class BrowserTools {
+  readonly commands: PageCommands;
   private echo?: Approval;
   private plan?: { summary: unknown; fence: Fence; args: unknown; expires: number };
   private snapshot?: { id: string; refs: Map<string, number>; fence: Fence };
   private readonly events: { kind: string; sequence: number; type: string; status?: number }[] = [];
   private sequence = 0;
   constructor(private readonly side: ModeBSidecar) {
+    this.commands = new PageCommands(side);
     const record = (kind: string, type: string, status?: number) => {
       if (side.snapshot().owner !== "agent") return;
       this.events.push({ kind, type, sequence: ++this.sequence, status });
@@ -68,6 +77,7 @@ export class BrowserTools {
       create?: boolean,
       submitted?: boolean,
     ) => Promise<{ pageId: string; tabs: unknown } | undefined>,
+    workspace: WorkspaceCommand = async () => failure("unavailable", "Session unavailable"),
   ) {
     const { side } = this;
     const { pageId, target } = fence.page;
@@ -83,39 +93,75 @@ export class BrowserTools {
       pageGeneration: fence.pageGeneration,
       documentGeneration: fence.documentGeneration,
     });
-    const getState = isDeepStrictEqual(args, {
-      operation: "command",
-      parameters: { pageId, command: { method: "getState" } },
-    });
-    const capabilities = isDeepStrictEqual(args, {
-      operation: "command",
-      parameters: { pageId, command: { method: "capabilities" } },
-    });
-    const snapshot = isDeepStrictEqual(args, {
-      operation: "command",
-      parameters: { pageId, command: { method: "snapshot" } },
-    });
-    if (getState || capabilities || snapshot) {
+    const command = parseCommand(args, pageId);
+    if (command) {
+      const bound = await this.commands.bind(
+        command,
+        {
+          side,
+          check,
+          pageId,
+          resolve: (ref) => {
+            const current = this.snapshot;
+            requireCurrent(current && isDeepStrictEqual(current.fence, fence));
+            const node = current.refs.get(ref);
+            requireCurrent(node);
+            return node;
+          },
+        },
+        () =>
+          this.observe(
+            fence,
+            check,
+            command.method === "snapshot" ? { nodes: command.maxElements } : undefined,
+          ),
+        async (c) => {
+          if (c.method === "capabilities") return success({ pageId, methods });
+          if (c.method === "getState") return success(state());
+          if (c.method === "navigate") {
+            await navigate(c.url);
+            return {
+              ...success({ ...state(), documentGeneration: fence.documentGeneration + 1 }),
+              documentChanged: true,
+            };
+          }
+          return workspace(c);
+        },
+      );
       return this.approved(
         method,
         call,
         fence,
-        state(),
-        async () => {
-          if (snapshot) return this.observe(fence, check);
-          return success(getState ? state() : { methods });
-        },
+        { ...state(), ...(bound.signature ? { targetDigest: bound.signature } : {}) },
+        bound.execute,
         check,
       );
+    }
+    if (
+      args &&
+      typeof args === "object" &&
+      "operation" in args &&
+      args.operation === "describe" &&
+      "parameters" in args &&
+      Object.keys(args).length === 2
+    ) {
+      const topic = (args.parameters as { topic?: string })?.topic;
+      if (
+        typeof topic === "string" &&
+        Object.keys(args.parameters as object).length === 1 &&
+        (methods.some((name) => topic === "command." + name) ||
+          topic === "command.playwright.locator")
+      ) {
+        const describe = () =>
+          success({ ...state(), topic, methods, operations, pages: [{ pageId }] });
+        if (method === "item/tool/call" && !call.browserApproval) return describe();
+        return this.approved(method, call, fence, state(), async () => describe(), check);
+      }
     }
     requireCurrent(
       validToolInput(args) && args.operation !== "command" && operations.includes(args.operation),
     );
-    requireCurrent(
-      args.operation === "describe"
-        ? Object.keys(args.parameters).length === 0
-        : args.parameters.pageId === pageId,
-    );
+    requireCurrent(args.operation === "describe" || args.parameters.pageId === pageId);
     const search = async () => {
       if (
         args.operation !== "act" ||
@@ -145,6 +191,71 @@ export class BrowserTools {
       return { facts, backendNodeId, frameId: frame.id, loader: frame.loaderId };
     };
     const form = await search();
+    const resolve = (ref: string) => {
+      const current = this.snapshot;
+      requireCurrent(current && isDeepStrictEqual(current.fence, fence));
+      const node = current.refs.get(ref);
+      requireCurrent(node);
+      return node;
+    };
+    const bindAction = async (action: BrowserAction) => {
+      requireCurrent(
+        action.kind !== "pressAt" && !(action.kind === "press" && action.key === "Enter"),
+      );
+      return this.commands.bind(
+        actionCommand(action),
+        { side, check, pageId, resolve },
+        () => this.observe(fence, check),
+        workspace,
+      );
+    };
+    const secondary =
+      args.operation === "act" && !form && args.parameters.action.kind !== "click"
+        ? await bindAction(args.parameters.action)
+        : undefined;
+    const wait = async ({ timeoutMs, condition }: WaitParameters) => {
+      if (!condition) await delay(timeoutMs);
+      else if (condition.kind === "documentReady")
+        await side.page.waitForLoadState(
+          condition.state === "complete" ? "load" : "domcontentloaded",
+          { timeout: timeoutMs },
+        );
+      else {
+        const id = resolve(condition.ref),
+          deadline = performance.now() + timeoutMs;
+        while (true) {
+          check();
+          const { nodes } = await side.input.send("Accessibility.getFullAXTree");
+          const node = nodes.find((n) => n.backendDOMNodeId === id && !n.ignored);
+          check();
+          requireCurrent(node);
+          if (condition.kind === "accessibleName") {
+            const { result, refs } = await observeAx(
+              side.input,
+              { pageId, pageGeneration: fence.pageGeneration, controlEpoch: fence.controlEpoch },
+              check,
+            );
+            if (
+              result.nodes.some((n) => n.ref && refs.get(n.ref) === id && n.name === condition.name)
+            )
+              break;
+          } else {
+            const prop = node.properties?.find(
+              (p) => p.name === (condition.kind === "enabled" ? "disabled" : "checked"),
+            );
+            if (
+              condition.kind === "enabled"
+                ? !prop?.value.value === condition.value
+                : prop && String(prop.value.value) === String(condition.value)
+            )
+              break;
+          }
+          requireCurrent(performance.now() < deadline);
+          await delay(50);
+        }
+      }
+      check();
+    };
     const click = async () => {
       if (args.operation !== "act" || args.parameters.action.kind !== "click") return;
       const observed = this.snapshot;
@@ -162,6 +273,7 @@ export class BrowserTools {
     const targetPoint = await click();
     const summary = {
       ...state(),
+      ...(secondary ? { targetDigest: secondary.signature } : {}),
       ...(targetPoint
         ? { targetDigest: createHash("sha256").update(JSON.stringify(targetPoint)).digest("hex") }
         : {}),
@@ -235,15 +347,7 @@ export class BrowserTools {
             };
           }
           case "wait": {
-            const { timeoutMs, condition } = args.parameters;
-            if (condition?.kind === "documentReady")
-              await side.page.waitForLoadState(
-                condition.state === "complete" ? "load" : "domcontentloaded",
-                { timeout: timeoutMs },
-              );
-            else if (!condition) await delay(timeoutMs);
-            else return failure("unsupported_condition", "Unsupported condition");
-            check();
+            await wait(args.parameters);
             return success({ ...summary, matched: true });
           }
           case "runBatch": {
@@ -253,8 +357,18 @@ export class BrowserTools {
             );
             const receipts = [];
             for (const step of steps) {
-              requireCurrent(step.operation === "wait" && !step.condition);
-              await delay(step.timeoutMs);
+              if (step.operation === "wait") await wait(step);
+              else {
+                this.echo = undefined;
+                const action = await bindAction(step.action);
+                const receipt = await action.execute();
+                requireCurrent(
+                  receipt &&
+                    typeof receipt === "object" &&
+                    "success" in receipt &&
+                    receipt.success === true,
+                );
+              }
               check();
               receipts.push({ operation: step.operation, dispatch: "confirmed" });
             }
@@ -268,6 +382,7 @@ export class BrowserTools {
               observed && observed.id === snapshotId && isDeepStrictEqual(fence, observed.fence),
             );
             this.echo = undefined;
+            if (secondary) return secondary.execute();
             if (form) {
               const expiresAt = Date.now() + 30000;
               const { facts, frameId, backendNodeId } = form;

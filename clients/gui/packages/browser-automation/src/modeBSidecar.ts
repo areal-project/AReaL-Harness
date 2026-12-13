@@ -306,8 +306,20 @@ export class ModeBSidecar {
     });
   }
 
+  async agentInput<T>(send: () => Promise<T>) {
+    const identity = this.control.identity();
+    if (
+      this.snapshot().owner !== "agent" ||
+      (await this.devtoolsActive()) ||
+      !this.control.validateCallback(identity).ok
+    )
+      throw Error("FORBIDDEN");
+    return this.track(() => this.dispatchInput(send));
+  }
   async captureFrame(
     type: "jpeg" | "png" = "jpeg",
+    clip?: ViewportPoint & { width: number; height: number },
+    fullPage = false,
   ): Promise<(Receipt & { buffer: Buffer }) | Rejection> {
     const check = this.control.validateCallback(this.control.identity());
     if (!check.ok) return check;
@@ -320,9 +332,13 @@ export class ModeBSidecar {
           return { ok: false, code: "capture_blocked", reason: "Capture authorization changed" };
         return checkAfter;
       };
-      const buffer = await guardedCapture(this.page, type, () => validate().ok).catch(
-        () => undefined,
-      );
+      const buffer = await guardedCapture(
+        this.page,
+        type,
+        () => validate().ok,
+        clip,
+        fullPage,
+      ).catch(() => undefined);
       const after = validate();
       if (!after.ok || !buffer) {
         buffer?.fill(0);
