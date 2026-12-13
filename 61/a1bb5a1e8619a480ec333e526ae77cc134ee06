@@ -1,0 +1,52 @@
+clients/gui/packages/browser-automation/acceptance/wrapped-inline.cjs
+  s_055327472ac8f3::t_9961d316f0e74e 2-5
+  s_055327472ac8f3::t_8d27e64a445381 6-10
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_055327472ac8f3::t_9b60e1c7cea89d 218,221-222
+clients/gui/packages/browser-automation/src/modeBCapture.ts
+  s_055327472ac8f3::t_d64897c7b4120e 99,109-110,112,117,130-138
+  s_055327472ac8f3::t_6ce8cf36874a35 100,111,113-116,129
+  s_055327472ac8f3::t_fb9ba076c8c90e 118-119,139-148
+clients/gui/packages/browser-automation/acceptance/page-actions.cjs
+  s_055327472ac8f3::t_9961d316f0e74e 1-163
+  s_055327472ac8f3::t_ab5ac566d644a0 164-216
+clients/gui/packages/browser-automation/acceptance/navigation-recovery.cjs
+  s_055327472ac8f3::t_1de0d6b1a0010e 1
+  s_055327472ac8f3::t_0d4e3ee3d8facd 2-9
+clients/gui/packages/browser-automation/src/modeBAx.ts
+  s_055327472ac8f3::t_9106fa9c3be7c2 9,26
+scripts/shared-host-schedule-smoke.mjs
+  s_055327472ac8f3::t_9b60e1c7cea89d 604-608
+  s_055327472ac8f3::t_6fc393b3209a3f 609-612
+clients/gui/packages/browser-automation/src/modeBTools.ts
+  s_055327472ac8f3::t_9106fa9c3be7c2 148-161
+  s_055327472ac8f3::t_31a78e3eb6d2ab 162,165-167,296-297
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_055327472ac8f3::t_9106fa9c3be7c2 513-541
+  s_055327472ac8f3::t_9b60e1c7cea89d 207-210
+  s_055327472ac8f3::t_4a4129816008d6 547
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "61a1bb5a1e8619a480ec333e526ae77cc134ee06",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1de0d6b1a0010e": 5,
+    "t_6ce8cf36874a35": 5,
+    "t_9106fa9c3be7c2": 5,
+    "t_9961d316f0e74e": 5,
+    "t_9b60e1c7cea89d": 5,
+    "t_d64897c7b4120e": 5
+  }
+}
