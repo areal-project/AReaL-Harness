@@ -382,7 +382,7 @@ scenario(
 
 for (const name of ["annotation", "transfer", "profile"]) {
   const verify = require("./" + name + ".test.cjs");
-  test(name + " rejects disabled operations without side effects", async () => {
+  test(name + " contracts", async () => {
     await verify();
   });
 }
@@ -470,6 +470,12 @@ test("real multi-page session stops in-flight resources without closing a tab", 
   await pages.command("first", { op: "stop" });
   await end.promise;
   assert(!first.loading && !first.side.page.isClosed());
+  await pages.resize(first, { width: 500, height: 400, scale: 2 });
+  await first.side.userTakeover();
+  assert.equal(await first.side.page.evaluate(() => devicePixelRatio), 2);
+  assert.ok(await first.side.pixels("png"));
+  assert.equal(await first.side.page.evaluate(() => devicePixelRatio), 2);
+  await first.side.returnControlToAgent();
   const second = await pages.command("first", { op: "createTab" });
   const third = await pages.command(second, { op: "createTab" });
   assert.equal(context.pages().length, 3);
@@ -482,3 +488,249 @@ test("real multi-page session stops in-flight resources without closing a tab", 
   assert.equal(await pages.command("first", { op: "closeTab", pageId: "first" }), undefined);
   assert.equal(context.pages().length, 0);
 });
+
+if (process.env.MODE_B_HEADED === "1") {
+  scenario(
+    "headed same-target form continuity and bundled inspector exclusion",
+    async (s, page) => {
+      const target = async () => (await s.input.send("Target.getTargetInfo")).targetInfo.targetId;
+      const original = await target();
+      await page.setContent('<input id="name" value="draft">');
+      await s.userTakeover();
+      await page.locator("#name").focus();
+      await page.keyboard.press("End");
+      if (process.platform === "darwin") {
+        const front = execFileSync(
+          "/usr/bin/osascript",
+          [
+            "-l",
+            "JavaScript",
+            "-e",
+            'ObjC.import("AppKit");$.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier',
+          ],
+          { encoding: "utf8" },
+        );
+        assert.equal(Number(front), s.browserPid);
+        // 只向本测试创建的 Chromium PID 发送真实系统键盘事件，目标变化不回退到全局键盘。
+        execFileSync("/usr/bin/python3", [
+          "-c",
+          `import ctypes as c,sys
+cg=c.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+assert cg.CGPreflightPostEventAccess()
+cg.CGEventCreateKeyboardEvent.restype=c.c_void_p
+for down in [True,False]:
+    event=cg.CGEventCreateKeyboardEvent(None,7,down)
+    cg.CGEventPostToPid(int(sys.argv[1]),c.c_void_p(event))
+`,
+          String(s.browserPid),
+        ]);
+        await page.waitForFunction(
+          () => document.querySelector("#name").value === "draftx",
+          undefined,
+          { timeout: 3000 },
+        );
+        await page.keyboard.press("Backspace");
+      }
+      await page.keyboard.type("-human");
+      assert.equal(await page.inputValue("#name"), "draft-human");
+      await s.openDevTools();
+      assert.equal(await s.devtoolsActive(), true);
+      assert.equal(await s.pixels("jpeg"), undefined);
+      assert.equal(await s.pixels("png"), undefined);
+      rejected(s.prepareAction(button), "user_preempted");
+      const browserSession = await page.context().browser().newBrowserCDPSession();
+      const { targetInfos } = await browserSession.send("Target.getTargets", { filter: [{}] });
+      const inspector = targetInfos.find(
+        (t) => t.type === "other" && t.url.startsWith("devtools://devtools/bundled/"),
+      );
+      assert.ok(inspector);
+      await browserSession.send("Target.closeTarget", { targetId: inspector.targetId });
+      await browserSession.detach();
+      const deadline = Date.now() + 3000;
+      while (await s.devtoolsActive()) {
+        assert.ok(Date.now() < deadline, "DevTools still attached");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(await target(), original);
+      assert.equal(s.snapshot().owner, "human");
+      await s.openDevTools();
+      await s.returnControlToAgent();
+      assert.equal(await s.devtoolsActive(), false);
+      assert.equal(await target(), original);
+      assert.equal(await page.inputValue("#name"), "draft-human");
+      assert.equal(s.snapshot().owner, "agent");
+      await page.locator("#name").evaluate((node) => node.remove());
+      assert.ok(await s.pixels("jpeg"));
+    },
+    false,
+  );
+}
+
+if (process.env.MODE_B_RUNTIME) {
+  test(
+    "private-pipe persistent workspaces preserve cookies and storage across exact generation clears",
+    { timeout: 180000 },
+    async (t) => {
+      const fs = require("node:fs/promises");
+      const { join } = require("node:path");
+      const { connect } = require("node:net");
+      const { createHash, randomUUID } = require("node:crypto");
+      const { serveModeB } = require("../dist/modeBBroker.cjs");
+      const { chromium } = require("playwright-core");
+      const root = await fs.realpath(await fs.mkdtemp("/tmp/b4-"));
+      const scratch = join(root, "scratch"),
+        socket = join(root, "provider.sock");
+      const workspaces = new Map([
+        ["one", join(root, "one")],
+        ["two", join(root, "two")],
+      ]);
+      for (const path of [scratch, ...workspaces.values()]) await fs.mkdir(path, { mode: 0o700 });
+      const generation = randomUUID();
+      const pin = async (path) => ({
+        path: await fs.realpath(path),
+        sha256: createHash("sha256")
+          .update(await fs.readFile(path))
+          .digest("hex"),
+      });
+      const worker = await pin(join(__dirname, "../dist/modeBWorker.cjs"));
+      await fs.chmod(worker.path, 0o700);
+      const reports = new Map();
+      const site = createServer((req, res) => {
+        const url = new URL(req.url, "http://localhost");
+        if (url.pathname === "/seen") {
+          reports.set(url.searchParams.get("id"), [
+            req.headers.cookie ?? "",
+            url.searchParams.get("value"),
+          ]);
+          return res.end();
+        }
+        res.setHeader("Content-Type", "text/html");
+        res.end(`<script>
+      const {searchParams}=new URL(location.href);
+      const set=searchParams.get("set");
+      if(set){localStorage.keyValue=set;document.cookie="workspace="+set+"; Max-Age=3600; Path=/";}
+      fetch("/seen?id="+searchParams.get("id")+"&value="+(localStorage.keyValue??""));
+      </script><button>fixture</button>`);
+      });
+      site.listen(0, "127.0.0.1");
+      await once(site, "listening");
+      const origin = "http://127.0.0.1:" + site.address().port;
+      const stop = await serveModeB(socket, {
+        runtime: process.env.MODE_B_RUNTIME,
+        displaySession: {
+          AREAL_BROWSER_TEST_KEYCHAIN: "1",
+          ...Object.fromEntries(
+            ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"]
+              .filter((k) => process.env[k])
+              .map((k) => [k, process.env[k]]),
+          ),
+        },
+        headed: true,
+        worker,
+        chromium: await pin(chromium.executablePath()),
+        node: await pin(process.execPath),
+        library: await fs.realpath(join(__dirname, "../node_modules/playwright-core")),
+        scratch,
+        projectId: "one",
+        workspace: workspaces.get("one"),
+        workspaces,
+        hostGeneration: () => generation,
+        generation,
+        principal: "fixture",
+        controlPorts: () => [1],
+      });
+      t.after(async () => {
+        site.close();
+        assert.equal(await stop(), true);
+        await fs.rm(root, { recursive: true });
+      });
+      async function call(method, fence, params = {}) {
+        const stream = connect(socket);
+        const id = randomUUID();
+        stream.setTimeout(30000, () => stream.destroy(Error("timeout: " + method)));
+        stream.write(JSON.stringify({ generation, id, method, params, fence }) + "\n");
+        let data = "";
+        for await (const chunk of stream) data += chunk;
+        assert.ok(data, method);
+        const response = JSON.parse(data);
+        assert.equal(response.id, id);
+        return response.result;
+      }
+      const manage = (op, expectedProfileGeneration) =>
+        call(
+          op === "status" ? "browser.profile.query" : "browser.profile.command",
+          { workspaceId: "one", providerGeneration: generation },
+          { op, expectedProfileGeneration },
+        );
+      async function visit(projectId, value, set = "", take = false) {
+        const id = randomUUID();
+        const fence = {
+          page: {
+            sessionId: id,
+            pageId: randomUUID(),
+            providerGeneration: generation,
+            target: { projectId },
+          },
+          controlEpoch: 1,
+          documentGeneration: 1,
+          pageGeneration: 1,
+        };
+        const initialUrl = origin + "/?id=" + id + "&set=" + set;
+        const result = await call("browser.session.open", fence, {
+          initialUrl,
+          viewport: { width: 800, height: 600, scale: 1 },
+        });
+        assert.equal(result.confirmed, true, JSON.stringify(result));
+        assert.equal(
+          await waitForCondition(() => reports.has(id), 5000, new AbortController().signal),
+          "matched",
+        );
+        assert.deepEqual(reports.get(id), [value ? "workspace=" + value : "", value]);
+        if (take) {
+          assert.equal((await manage("status")).busy, true);
+          const preview = async () => {
+            const frame = await call("frame", fence);
+            assert.equal(frame.width, 800, JSON.stringify(Object.keys(frame)));
+            assert.equal(frame.height, 600);
+            assert.ok(frame.bytes.length > 0);
+          };
+          await preview();
+          fence.controlEpoch++;
+          assert.equal((await call("browser.control.take", fence)).drained, true);
+          assert.equal(
+            (await call("browser.profile.command", fence, { op: "external" })).webUrl,
+            initialUrl,
+          );
+          assert.equal(
+            (await call("browser.profile.command", fence, { op: "devtools" })).devtools,
+            true,
+          );
+          assert.equal((await call("frame", fence)).blocked, true);
+          assert.equal((await call("browser.capture", fence)).blocked, true);
+          fence.controlEpoch++;
+          assert.equal((await call("browser.control.release", fence)).confirmed, true);
+          await preview();
+        }
+        const processes = ownedPids(process.pid).filter(
+          (pid) => pid !== process.pid && !exited(pid),
+        );
+        assert.ok(processes.length >= 3, "missing worker or Chromium process tree");
+        assert.equal((await call("browser.close", fence)).cleanupConfirmed, true);
+        assert.equal(
+          await waitForCondition(() => processes.every(exited), 5000, new AbortController().signal),
+          "matched",
+        );
+        console.log("PASS private pipe:", processes.length, "owned processes exited");
+      }
+      assert.equal((await manage("status")).profileGeneration, 1);
+      await visit("one", "a", "a", true);
+      await visit("two", "", "");
+      await visit("two", "b", "b");
+      assert.equal((await manage("clearCache", 1)).profileGeneration, 2);
+      await visit("one", "a");
+      assert.equal((await manage("clearAll", 2)).profileGeneration, 3);
+      await visit("one", "");
+      await visit("two", "b");
+    },
+  );
+}

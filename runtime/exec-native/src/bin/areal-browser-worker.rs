@@ -24,6 +24,8 @@ struct Worker {
     native: NativeBackend,
     node: PathBuf,
     library: PathBuf,
+    profile: Option<WorkspaceProfile>,
+    headed: bool,
 }
 fn lost() -> Error {
     Error::new(ErrorCode::Unavailable, "browser worker unavailable")
@@ -56,19 +58,41 @@ impl Backend for Worker {
         let socket = e.cwd.join("pipe");
         let listener = UnixListener::bind(&socket).map_err(|_| lost())?;
         let mut chrome = Command::new(&e.builtin_executables[0]);
+        if self.headed {
+            chrome.args(["--start-minimized", "--no-startup-window"]);
+        } else {
+            chrome.arg("--headless");
+        }
+        // 本机隔离验收不允许访问系统钥匙串。
+        if cfg!(debug_assertions) && std::env::var_os("AREAL_BROWSER_TEST_KEYCHAIN").is_some() {
+            chrome.arg("--use-mock-keychain");
+        }
+        let data = if let Some(profile) = &self.profile {
+            chrome.arg(format!("--disk-cache-dir={}", profile.cache().display()));
+            profile.data()
+        } else {
+            e.cwd.join("data")
+        };
         chrome
             .env_clear()
             .envs(&e.env)
             .current_dir(&e.cwd)
             .args([
-                "--headless",
+                "--no-default-browser-check",
+                "--disable-session-crashed-bubble",
+                "--disable-sync",
+                "--disable-infobars",
+                "--disable-component-update",
+                "--disable-background-timer-throttling",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
                 "--remote-debugging-pipe",
                 "--disable-background-networking",
                 "--no-first-run",
                 "--disable-extensions",
                 "--disable-breakpad",
             ])
-            .arg(format!("--user-data-dir={}", e.cwd.join("data").display()))
+            .arg(format!("--user-data-dir={}", data.display()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -87,11 +111,23 @@ impl Backend for Worker {
             self.node.display().to_string(),
             e.argv[0].clone(),
             self.library.display().to_string(),
+            if self.headed {
+                "--headed"
+            } else {
+                "--headless"
+            }
+            .into(),
+            if self.profile.is_some() {
+                "--persistent"
+            } else {
+                "--ephemeral"
+            }
+            .into(),
         ];
         let mut events = self.native.start(e).await?;
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
-            let connected = timeout(Duration::from_secs(5), listener.accept()).await;
+            let connected = timeout(Duration::from_secs(10), listener.accept()).await;
             drop(listener);
             let _ = std::fs::remove_file(socket);
             let child = if let Ok(Ok((pipe, _))) = connected {
@@ -144,6 +180,10 @@ impl Backend for Worker {
                     let _ = c.kill().await;
                 }
                 exited &= c.wait().await.is_ok();
+                #[cfg(target_os = "linux")]
+                {
+                    exited &= reap_orphans().await;
+                }
                 #[cfg(target_os = "macos")]
                 {
                     exited &= if let Some(mut d) = descendants {
@@ -171,7 +211,7 @@ impl Backend for Worker {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    if !cfg!(target_os = "macos") {
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return Err(lost());
     }
     let mut args = std::env::args().skip(1);
@@ -207,7 +247,54 @@ async fn main() -> Result<()> {
         workspace,
         auth_domain: args.next().ok_or_else(lost)?,
     };
+    let mode = args.next().unwrap_or_else(|| "--headless".into());
+    let headed = mode == "--headed";
+    let persistent = args.next().as_deref() == Some("--persistent");
+    if persistent && mode == "status" {
+        let (generation, busy) = WorkspaceProfile::status(&scratch, &owner).map_err(|_| lost())?;
+        println!("{generation} {}", u8::from(busy));
+        return Ok(());
+    }
+    let mut profile = if persistent {
+        Some(WorkspaceProfile::acquire(&scratch, &owner).map_err(|_| lost())?)
+    } else {
+        None
+    };
+    if matches!(mode.as_str(), "clearCache" | "clearAll") {
+        let profile = profile.as_mut().ok_or_else(lost)?;
+        {
+            let expected = args.next().and_then(|v| v.parse().ok()).ok_or_else(lost)?;
+            profile
+                .clear(expected, mode == "clearAll")
+                .map_err(|_| lost())?;
+        }
+        println!("{}", profile.generation());
+        return Ok(());
+    }
+    if !headed && mode != "--headless" {
+        return Err(lost());
+    }
+    let display_session = headed.then(|| {
+        std::env::vars()
+            .filter(|(k, _)| {
+                matches!(
+                    k.as_str(),
+                    "__CF_USER_TEXT_ENCODING"
+                        | "XDG_RUNTIME_DIR"
+                        | "WAYLAND_DISPLAY"
+                        | "DISPLAY"
+                        | "XAUTHORITY"
+                )
+            })
+            .collect()
+    });
+    #[cfg(target_os = "linux")]
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+        return Err(lost());
+    }
     let backend = Arc::new(Worker {
+        profile,
+        headed,
         native: NativeBackend::launch_with_profile(SandboxProfile::Native).await?,
         node: node.path,
         library,
@@ -217,10 +304,18 @@ async fn main() -> Result<()> {
         chromium,
         scratch,
         network: NetworkRequest::Inherit,
-        display_session: None,
+        display_session,
     };
-    let session = deployment.launch(backend.clone(), owner, false).await?;
-    println!("READY");
+    let session = deployment.launch(backend.clone(), owner, headed).await?;
+    if let Some(profile) = &backend.profile {
+        println!("PROFILE {}", profile.generation());
+    }
+    // 仅调试构建的临时会话可运行无窗口控制面契约。发布构建绝不能声明模拟交接。
+    if cfg!(debug_assertions) && !persistent && !headed {
+        println!("READY TEST");
+    } else {
+        println!("READY");
+    }
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     loop {
         tokio::select! {
@@ -239,4 +334,65 @@ async fn main() -> Result<()> {
     } else {
         Err(lost())
     }
+}
+
+// 独立 worker 是子收割器。只在 Native 与 Chromium 主进程均已退出后回收本代孤儿。
+// 未 wait 的直属子进程在此之前不会复用 PID。
+#[cfg(target_os = "linux")]
+async fn reap_orphans() -> bool {
+    for _ in 0..50 {
+        let pid = unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) };
+        if pid < 0 {
+            return std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD);
+        }
+        if pid == 0 {
+            let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+                return false;
+            };
+            for task in tasks.flatten() {
+                let Ok(children) = std::fs::read_to_string(task.path().join("children")) else {
+                    continue;
+                };
+                for child in children
+                    .split_whitespace()
+                    .filter_map(|s| s.parse::<i32>().ok())
+                    .filter(|i| *i > 1)
+                {
+                    unsafe {
+                        libc::kill(child, libc::SIGKILL);
+                    }
+                }
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
+    false
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[tokio::test]
+async fn browser_reaps_detached_linux_descendants_before_unlock() {
+    // 此测试独占浏览器 worker 的测试进程，不能在共享的 Host 上设置 subreaper。
+    assert_eq!(
+        unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
+        0
+    );
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", "setsid sleep 15 </dev/null >/dev/null 2>&1 & echo $!"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let pid = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .trim()
+        .parse::<i32>()
+        .unwrap();
+    assert!(pid > 1);
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+    assert!(reap_orphans().await);
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
 }
