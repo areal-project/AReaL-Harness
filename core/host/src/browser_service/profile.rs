@@ -282,10 +282,14 @@ mod tests {
         let result = session.request(&request).await.unwrap();
         drain.await.unwrap();
         assert_eq!(page.snapshot()["cleanupConfirmed"], true);
-        assert_eq!(
-            result,
-            json!({"commandId":command,"method":method,"op":"clearCache","admissionState":"accepted","submissionUnknown":false,"target":target,"previousProfileGeneration":1,"profileGeneration":2,"completed":true})
-        );
+        // 生成的 clearCache 类型同时约束了方法、操作、受理状态和封闭字段集合。
+        let receipt: areal_protocol::host::BrowserProfileCommandResultVariant1 =
+            serde_json::from_value(result.clone()).unwrap();
+        assert_eq!(receipt.command_id, command);
+        assert_eq!(json!(receipt.target), target);
+        assert_eq!(receipt.previous_profile_generation, 1);
+        assert_eq!(receipt.profile_generation, 2);
+        assert!(receipt.completed && !receipt.submission_unknown);
         let read = json!({"id":"3","method":"command.read","context":context,"params":{"commandId":command}});
         assert_eq!(
             session.request(&read).await.unwrap()["browserResult"],
