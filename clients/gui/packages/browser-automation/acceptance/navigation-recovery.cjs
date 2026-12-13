@@ -1,10 +1,13 @@
 if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
-  require("./page-actions.cjs")
-    .recovery()
-    .catch((error) => {
-      console.error(error);
-      process.exitCode = 1;
-    });
+  require("node:child_process").execFileSync(
+    process.execPath,
+    [
+      "--test",
+      "--test-name-pattern=^recovery$",
+      require("node:path").join(__dirname, "page-actions.test.cjs"),
+    ],
+    { stdio: "inherit" },
+  );
   return;
 }
 const { createHash, randomUUID } = require("node:crypto");

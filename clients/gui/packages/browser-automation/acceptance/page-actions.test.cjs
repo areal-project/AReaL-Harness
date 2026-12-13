@@ -54,7 +54,7 @@ async function withPage(run) {
   }
 }
 
-exports.inline = () =>
+const inline = () =>
   withPage(async ({ page, execute, side }) => {
     let html;
     await page.route("https://inline.example/**", (route) =>
@@ -112,7 +112,7 @@ exports.inline = () =>
       console.log("PASS", kind, expected);
     }
   });
-exports.recovery = async () => {
+const recovery = async () => {
   const requests = [];
   const server = createServer((req, res) => {
     const url = req.url;
@@ -214,3 +214,7 @@ exports.recovery = async () => {
     server.close();
   }
 };
+
+const { test } = require("node:test");
+test("inline", inline);
+test("recovery", recovery);

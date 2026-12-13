@@ -1,5 +1,13 @@
 if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
-  (await import("../../../scripts/browser-command-audit.mjs")).runAudits();
+  (await import("node:child_process")).execFileSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../../../scripts/automation-core-smoke.mjs", import.meta.url)),
+      "--suite",
+      "browser",
+    ],
+    { stdio: "inherit" },
+  );
   process.exit(0);
 }
 import { createRequire } from "node:module";

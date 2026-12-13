@@ -1,11 +1,14 @@
 "use strict";
 if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
-  require("./page-actions.cjs")
-    .inline()
-    .catch((error) => {
-      console.error(error);
-      process.exitCode = 1;
-    });
+  require("node:child_process").execFileSync(
+    process.execPath,
+    [
+      "--test",
+      "--test-name-pattern=^inline$",
+      require("node:path").join(__dirname, "page-actions.test.cjs"),
+    ],
+    { stdio: "inherit" },
+  );
   return;
 }
 const assert = require("node:assert/strict");

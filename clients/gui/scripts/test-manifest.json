@@ -628,6 +628,7 @@
   },
   {
     "script": "test:browser-feasibility",
+    "testFiles": ["scripts/browser-host-journey.mjs"],
     "layer": "e2e",
     "platforms": ["darwin"],
     "areas": ["browser"],
@@ -659,6 +660,7 @@
   },
   {
     "script": "test:browser-loading",
+    "testFiles": ["scripts/browser-host-loading.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
@@ -879,6 +881,7 @@
   },
   {
     "script": "test:automation",
+    "testFiles": ["scripts/browser-command-audit.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["schedules"],
