@@ -177,3 +177,25 @@ test("cold start, explicit grant, revocation and re-auth discard stale authority
     client.close();
   }
 });
+
+test("trajectory retains its session until unmount and ignores a late open failure", async () => {
+  const { retainTrajectory } = await import("./StandaloneSurface.js");
+  let rejectOpen!: (error: Error) => void;
+  const pending = new Promise<void>((_, reject) => {
+    rejectOpen = reject;
+  });
+  const selectSession = vi.fn(async (target: unknown) => {
+    if (target) await pending;
+  });
+  const failed = vi.fn();
+  const target = { projectId: "project", threadId: "thread" };
+  const action = vi.fn();
+  const release = retainTrajectory({ selectSession }, target, failed, action);
+  expect(action).not.toHaveBeenCalled();
+  expect(selectSession.mock.calls).toEqual([[{ ...target, mode: "auto" }]]);
+  release();
+  expect(selectSession).toHaveBeenLastCalledWith(null);
+  rejectOpen(new Error("previous connection closed"));
+  await Promise.allSettled(selectSession.mock.results.map((result) => result.value));
+  expect(failed).not.toHaveBeenCalled();
+});

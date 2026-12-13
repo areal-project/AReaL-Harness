@@ -16,6 +16,7 @@
   },
   "capabilities": {
     "application": true,
+    "openUrl": { "schemes": ["http"] },
     "picker": true,
     "windows": true,
     "network": {

@@ -97,7 +97,17 @@ export function ActionButton(props: {
         Boolean(props.disabled),
       )}
     >
-      {props.icon && <Icon icon={props.icon} size={14} class="text-white" />}
+      {props.icon && (
+        <Icon
+          icon={props.icon}
+          size={14}
+          class={
+            (props.variant === "primary") !== (colorScheme() === "dark")
+              ? "text-white"
+              : "text-black"
+          }
+        />
+      )}
       <Text
         style={{
           fontSize: tokens.typography.meta,
