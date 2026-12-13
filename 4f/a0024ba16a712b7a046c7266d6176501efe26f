@@ -1,0 +1,25 @@
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_055327472ac8f3::t_ce1099b4775059 440
+clients/gui/packages/browser-automation/src/modeBCapture.ts
+  s_055327472ac8f3::t_ce1099b4775059 1,72,87-93,95,114,208-209
+  s_055327472ac8f3::t_d4dd66a912dcb0 94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4fa0024ba16a712b7a046c7266d6176501efe26f",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ce1099b4775059": 7
+  }
+}
