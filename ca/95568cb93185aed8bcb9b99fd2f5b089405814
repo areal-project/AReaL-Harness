@@ -1,0 +1,287 @@
+docs/api/browser.md
+  s_055327472ac8f3::t_c006a2cb98366c 7,9,20,22,24,26,30,32,34,36,38,63-110
+clients/gui/app/src/core/service-client.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 92,96,98,100,129,155-159,163,165-166,170-172,179-180,182-184,191,194,200,204-205,207,209-210,214-215,225,228,238,283,314,517,525,535-538,553,555,559,580,583,606,642-643,647,655-657,666,692-694,981,1037,1061,1117
+clients/gui/packages/browser-automation/README.en.md
+  s_055327472ac8f3::t_c006a2cb98366c 7,9,11,13
+clients/gui/scripts/architecture-smoke.mjs
+  s_055327472ac8f3::t_467c0991121716 3
+  s_055327472ac8f3::t_4970c0174a72d8 22-25,27-28,35,179,181
+  s_055327472ac8f3::t_cb2252d6323b3c 109,117,123-125,127,213
+  s_055327472ac8f3::t_ed5fd8b5502188 180,183,194,197,232-233
+  s_055327472ac8f3::t_ef254c86e30d0f 217
+  s_055327472ac8f3::t_c006a2cb98366c 66,220,222-223,238
+  s_055327472ac8f3::t_f1f70e2cdb98cc 226,228
+  s_055327472ac8f3::t_57da1c86b33b72 26,126,221,227,229,231
+clients/gui/scripts/browser-task-benchmark.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 247,250,253
+clients/gui/scripts/build-snapshots.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 49,56
+docs/adr/0002-shared-browser-ownership.md
+  s_055327472ac8f3::t_c006a2cb98366c 5,7,11,13-62
+clients/gui/renderer/src/services.ts
+  s_055327472ac8f3::t_c006a2cb98366c 236,308-310,312,394
+  s_055327472ac8f3::t_30ef139b1415c6 311
+clients/gui/scripts/browser-diagnostics-contract.test.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 31-33,35-38,40-42,44-46
+  s_055327472ac8f3::t_2655652541cec8 34
+  s_055327472ac8f3::t_86f9b6e975087a 39
+  s_055327472ac8f3::t_a25f28b40bcd22 43
+clients/gui/renderer/src/desktop-services.ts
+  s_055327472ac8f3::t_871f9ad4f680c7 19
+  s_055327472ac8f3::t_c006a2cb98366c 13-15,17-18,151
+  s_055327472ac8f3::t_b2fb72d0b1bd9e 16
+clients/gui/packages/browser-automation/acceptance/navigation-benchmark-run.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 1-2,6-7,9-10,12-14,16-17,19-27,29-30
+  s_055327472ac8f3::t_cc41ed4da12317 15
+  s_055327472ac8f3::t_ad0019c65b1196 28
+  s_055327472ac8f3::t_ab177b348111f9 31-32
+scripts/shared-host-schedule-smoke.mjs
+  s_055327472ac8f3::t_7070b6d57f1608 154-156
+  s_055327472ac8f3::t_c006a2cb98366c 18-20,381,393-394
+  s_055327472ac8f3::t_1a92f2b0a663f9 373,382-392,395-411
+clients/gui/packages/browser-automation/NOTICE
+  s_055327472ac8f3::t_253f66aa847611 5-6
+clients/gui/renderer/src/Preview.tsx
+  s_055327472ac8f3::t_c006a2cb98366c 3-5,20-23
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 268,454,616,740,874-875,893-894,922-923,978-979,997,1006-1008,1046-1047,1079-1080,1103-1104,1154-1155,1164-1165,1176,1343-1344,1430-1431,1442,1458,1471,1504,1521,1566,1575,1577,1583
+clients/gui/packages/browser-automation/src/features/annotation.ts
+  s_055327472ac8f3::t_871f9ad4f680c7 6
+clients/gui/README.md
+  s_055327472ac8f3::t_4970c0174a72d8 130
+  s_055327472ac8f3::t_871f9ad4f680c7 348
+clients/gui/app/src/core/main.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 689
+clients/gui/packages/browser-automation/package.json
+  s_055327472ac8f3::t_7070b6d57f1608 31
+clients/gui/renderer/src/settings/BrowserDataSettings.tsx
+  s_055327472ac8f3::t_c006a2cb98366c 5,11,20,27-28
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 548
+clients/gui/app/src/core/window-controller.ts
+  s_055327472ac8f3::t_c006a2cb98366c 570
+clients/gui/app/src/core/file-open.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 33,63-64,95,103,108
+clients/gui/packages/workbench/client/shell-ipc.ts
+  s_055327472ac8f3::t_c006a2cb98366c 15
+clients/gui/scripts/browser-annotation-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 2
+clients/gui/scripts/browser-google-smoke.mjs
+  s_055327472ac8f3::t_7070b6d57f1608 1-2
+  s_055327472ac8f3::t_9ed68451eac084 3-5,8-11
+clients/gui/scripts/browser-actions-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 1-2
+clients/gui/scripts/browser-task-benchmark.test.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 433-434,438-442
+  s_055327472ac8f3::t_0df017874e1332 443
+clients/gui/scripts/browser-task-paired.test.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 592,676,767,788,837,842-843,881,1120-1124,1126,1156-1165,1167-1171,1173-1188,1191-1197
+  s_055327472ac8f3::t_37ef637242b5dc 760-766
+  s_055327472ac8f3::t_af880cea6bae55 1166,1172,1189-1190
+clients/gui/app/src/core/native-host-transport.ts
+  s_055327472ac8f3::t_c006a2cb98366c 108-109,177,208
+docs/adr/0002-shared-browser-ownership.en.md
+  s_055327472ac8f3::t_c006a2cb98366c 5,7,11,13-62
+docs/api/host.en.md
+  s_055327472ac8f3::t_c006a2cb98366c 7,9,145,175,177,466-514
+clients/gui/renderer/src/host-browser/requests.ts
+  s_055327472ac8f3::t_c006a2cb98366c 1-142
+clients/gui/scripts/browser-network-policy.test.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 7-18,20-26,28-29,31-40,42-45,48,50
+  s_055327472ac8f3::t_94908df11c09d4 27
+  s_055327472ac8f3::t_9aa94fb8aacea9 30
+  s_055327472ac8f3::t_9f4d6622d312e2 46
+clients/gui/scripts/browser-task-benchmark-driver.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 64-77,81,92,122-128,130,136-143,196,637-639
+  s_055327472ac8f3::t_999131ad091f29 129
+  s_055327472ac8f3::t_c5eed45d007fe2 135
+core/host/src/schedule_connection.rs
+  s_055327472ac8f3::t_c006a2cb98366c 1645
+  s_055327472ac8f3::t_1a92f2b0a663f9 1646-1649
+clients/gui/scripts/quit-progress-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 212,351,408
+  s_055327472ac8f3::t_253f66aa847611 1,29,266
+  s_055327472ac8f3::t_4970c0174a72d8 135,137,532
+  s_055327472ac8f3::t_467c0991121716 384
+  s_055327472ac8f3::t_6f97b13da58ce0 136,381
+clients/gui/packages/browser-automation/UPSTREAM.json
+  s_055327472ac8f3::t_253f66aa847611 10,44,46
+clients/gui/packages/browser-automation/README.md
+  s_055327472ac8f3::t_c006a2cb98366c 7,9,11,13
+clients/gui/scripts/preview-pure.test.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 5-6,8,10-14,16-19,25-32,34-46,48-50,52
+  s_055327472ac8f3::t_7926d514f64280 7
+  s_055327472ac8f3::t_e2a06f2076d05b 9
+  s_055327472ac8f3::t_526748c7ef310a 15
+  s_055327472ac8f3::t_0c094b7fc631d2 20-21
+  s_055327472ac8f3::t_f9773a8572386a 47
+  s_055327472ac8f3::t_997cd0e50527e9 51
+clients/gui/renderer/src/host-browser/HostSelection.tsx
+  s_055327472ac8f3::t_58ac0f689ee5ef 1-7,9,41,165-167,170-188,193-195,197-198,256
+  s_055327472ac8f3::t_c006a2cb98366c 10-18,21-29,31-35,37-40,42-58,60-86,88-94,96-101,103-108,110-115,117-128,130-142,144-150,152-155,157-161,163-164,199-232,234-242,244-249,251-253,255,257-261,263
+  s_055327472ac8f3::t_b38f46f4962b3f 19-20
+  s_055327472ac8f3::t_81e4881402a9bf 8,30,36,59,87,95,102,109,116,129,143,151,156,162,168-169,189-192,196,233,243,250,254,262
+clients/gui/renderer/src/host-browser-preview.ts
+  s_055327472ac8f3::t_b38f46f4962b3f 53-54
+  s_055327472ac8f3::t_c006a2cb98366c 9
+clients/gui/renderer/src/settings/BrowserSettings.tsx
+  s_055327472ac8f3::t_c006a2cb98366c 3,9,12,17,90
+clients/gui/packages/browser-automation/acceptance/SCENARIOS.md
+  s_055327472ac8f3::t_c006a2cb98366c 1,3-6
+clients/gui/specs/E4-main-responsibility-split.md
+  s_055327472ac8f3::t_871f9ad4f680c7 3,5-7
+clients/gui/renderer/src/state/useWorkspacePreview.ts
+  s_055327472ac8f3::t_c006a2cb98366c 71-75,77
+docs/design/architecture.en.md
+  s_055327472ac8f3::t_c006a2cb98366c 5,16,145,175,177,179,217,261,289-337
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_055327472ac8f3::t_c006a2cb98366c 1,6,13,19,29,42,47-49,51,129-132,136,263-265,267-272,275,281
+  s_055327472ac8f3::t_b38f46f4962b3f 40,43-46,134-135,266,273-274
+  s_055327472ac8f3::t_5ce9d0f464015a 41,50,133
+clients/gui/renderer/src/host-browser/desktop.ts
+  s_055327472ac8f3::t_c006a2cb98366c 80,93-94,102-104,106-122,124,126-128
+  s_055327472ac8f3::t_0b194d99119956 125
+  s_055327472ac8f3::t_eddcbe59dabed6 105,123
+clients/gui/scripts/permission-presets-smoke.mjs
+  s_055327472ac8f3::t_467c0991121716 174-181,350,392
+  s_055327472ac8f3::t_c006a2cb98366c 81,451-453,493,508,540
+  s_055327472ac8f3::t_4970c0174a72d8 528,530
+  s_055327472ac8f3::t_6fd76717632c26 454,457,529,541
+clients/gui/scripts/preview-residency.test.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 4-6,8-19,21-30,32-47,50,52-65,67-68,70-78,80-81,84-94,97-103,105-107
+  s_055327472ac8f3::t_d19fd844e0d1b8 7
+  s_055327472ac8f3::t_4cab65d19be41c 20
+  s_055327472ac8f3::t_f99974f202b84f 31
+  s_055327472ac8f3::t_ef869e9763df44 48-49
+  s_055327472ac8f3::t_f8c1e5ec9a4b60 51
+  s_055327472ac8f3::t_29b80264356f36 66
+  s_055327472ac8f3::t_107d929cf2b945 79
+  s_055327472ac8f3::t_fb32ca0c710f13 104
+clients/gui/packages/browser-automation/acceptance/run.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 2
+  s_055327472ac8f3::t_9628196844bddc 3-5
+clients/gui/scripts/browser-feasibility.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 1-2
+clients/gui/renderer/src/app-shell/useBrowserWorkspace.ts
+  s_055327472ac8f3::t_c006a2cb98366c 28,90-95
+clients/gui/scripts/browser-frame-origin-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 1-2
+clients/gui/scripts/browser-navigation.test.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 5,7-10,12,15,17,21-24,26-34,37-38,40-45,47-58
+  s_055327472ac8f3::t_d3396f785228a4 11
+  s_055327472ac8f3::t_90bbacfda5ed72 13
+  s_055327472ac8f3::t_3b186abbddff4e 16
+  s_055327472ac8f3::t_8999da833a6da8 18
+  s_055327472ac8f3::t_63440910e7cb15 35
+  s_055327472ac8f3::t_767f810c1bdc21 46
+clients/gui/scripts/browser-candidate-electron.test.mjs
+  s_055327472ac8f3::t_58ac0f689ee5ef 140
+  s_055327472ac8f3::t_c006a2cb98366c 97,125-129,131-139,141-143
+  s_055327472ac8f3::t_8ae4d1b793a7c0 130
+clients/gui/scripts/browser-loading-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 1-2
+docs/design/architecture.md
+  s_055327472ac8f3::t_c006a2cb98366c 5,15,144,174,176,180,264,288-336
+docs/development/guardrails.md
+  s_055327472ac8f3::t_c006a2cb98366c 29-83
+clients/gui/app/src/core/preload.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 229
+clients/gui/renderer/src/i18n/messages/automation.ts
+  s_055327472ac8f3::t_c006a2cb98366c 3-4,8-9,18-19,22-23
+clients/gui/scripts/test-manifest.json
+  s_055327472ac8f3::t_7070b6d57f1608 631,655,884
+  s_055327472ac8f3::t_c006a2cb98366c 635-636,659,667,762,968,982,989
+clients/gui/scripts/gui-performance.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 6,420,433,453-454,456-459,461-462,464-465,467-468,491-494,563-570,765
+  s_055327472ac8f3::t_b290782653ad96 455,460,463,466
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_055327472ac8f3::t_c006a2cb98366c 3-10
+  s_055327472ac8f3::t_58ac0f689ee5ef 2
+clients/gui/scripts/automation-core-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 53-58,60-62,214-219,221,289,316
+  s_055327472ac8f3::t_871f9ad4f680c7 11,18,101
+  s_055327472ac8f3::t_d54b3cf9d6aee8 59,220,222,283
+clients/gui/scripts/browser-human-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 1-2
+clients/gui/packages/browser-automation/src/index.ts
+  s_055327472ac8f3::t_253f66aa847611 3
+  s_055327472ac8f3::t_c006a2cb98366c 72-75
+docs/design/browser.md
+  s_055327472ac8f3::t_c006a2cb98366c 5-66
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_055327472ac8f3::t_c006a2cb98366c 149-154,156-159
+  s_055327472ac8f3::t_fb32b8341dc8e8 155
+clients/gui/README.en.md
+  s_055327472ac8f3::t_871f9ad4f680c7 350
+  s_055327472ac8f3::t_4970c0174a72d8 132
+core/host/src/workbench_frontend.rs
+  s_055327472ac8f3::t_1a92f2b0a663f9 52
+  s_055327472ac8f3::t_c006a2cb98366c 19,26,48,50,164,322,748-749,925-927
+docs/design/browser.en.md
+  s_055327472ac8f3::t_c006a2cb98366c 5-66
+docs/development/guardrails.en.md
+  s_055327472ac8f3::t_c006a2cb98366c 29-83
+clients/gui/packages/browser-automation/src/features/styleEdit.ts
+  s_055327472ac8f3::t_871f9ad4f680c7 1-54
+clients/gui/scripts/html-document-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 3-27,29-45,47-63,65-73,75-90,92-95
+clients/gui/packages/browser-automation/src/wait.ts
+  s_055327472ac8f3::t_253f66aa847611 1-31
+clients/gui/scripts/browser-evidence-smoke.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 1
+clients/gui/packages/browser-automation/scripts/build.mjs
+  s_055327472ac8f3::t_c006a2cb98366c 10
+clients/gui/scripts/html-document.test.cjs
+  s_055327472ac8f3::t_c006a2cb98366c 9-10,13,15,36,43-54,56-57
+  s_055327472ac8f3::t_295426f2d584d1 55
+docs/api/host.md
+  s_055327472ac8f3::t_c006a2cb98366c 7,9,145,175,177,466-514
+clients/gui/renderer/src/host-services.ts
+  s_055327472ac8f3::t_c006a2cb98366c 1823,1828,1835-1836,1838-1841,1844
+  s_055327472ac8f3::t_0b194d99119956 1842-1843
+  s_055327472ac8f3::t_0201b812297ee8 1837
+docs/api/browser.en.md
+  s_055327472ac8f3::t_c006a2cb98366c 7,9,20,22,24,26,30,32,34,36,38,53,63-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ca95568cb93185aed8bcb9b99fd2f5b089405814",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b194d99119956": 9,
+    "t_1a92f2b0a663f9": 7,
+    "t_253f66aa847611": 9,
+    "t_37ef637242b5dc": 9,
+    "t_3bb3900152e4e7": 10,
+    "t_4420a1bbf90e89": 10,
+    "t_467c0991121716": 10,
+    "t_47f2501ba0f3f6": 11,
+    "t_4970c0174a72d8": 9,
+    "t_57346f0beb59af": 11,
+    "t_58ac0f689ee5ef": 9,
+    "t_7070b6d57f1608": 8,
+    "t_7e68e3aef38135": 10,
+    "t_871f9ad4f680c7": 8,
+    "t_9ed68451eac084": 8,
+    "t_a4e27f81b6b757": 9,
+    "t_a9302c6e497222": 9,
+    "t_b38f46f4962b3f": 9,
+    "t_c006a2cb98366c": 7,
+    "t_cb2252d6323b3c": 9,
+    "t_ed5fd8b5502188": 11,
+    "t_ef254c86e30d0f": 9,
+    "t_f1f70e2cdb98cc": 10
+  }
+}
