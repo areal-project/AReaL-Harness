@@ -437,7 +437,7 @@ export class ModeBSidecar {
       !this.inspector &&
       this.snapshot().owner === owner &&
       this.snapshot().identity.controlEpoch === identity.controlEpoch;
-    return this.track(() => guardedCapture(this.page, type, valid, clip));
+    return this.track(() => guardedCapture(this.page, type, valid, clip, false, this.input));
   }
 
   async submitSearch(frameId: string, backendNodeId: number, valid: () => void) {

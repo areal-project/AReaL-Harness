@@ -1,4 +1,4 @@
-import type { Page } from "playwright-core";
+import type { Page, CDPSession } from "playwright-core";
 
 // 在隔离世界执行，页面脚本不能替换观察器、篡改检测结果或清除变更标记。
 function startGuard() {
@@ -69,6 +69,7 @@ export async function guardedCapture(
   valid: () => boolean,
   clip?: { x: number; y: number; width: number; height: number },
   fullPage = false,
+  viewportSession?: CDPSession,
 ) {
   if (!valid()) return;
   const active = pending.get(page) ?? new Set<() => void>();
@@ -83,7 +84,15 @@ export async function guardedCapture(
   timer.unref();
   active.add(cancel);
   try {
-    const capture = inspect(page, type, () => !signal.aborted && valid(), signal, clip, fullPage)
+    const capture = inspect(
+      page,
+      type,
+      () => !signal.aborted && valid(),
+      signal,
+      clip,
+      fullPage,
+      viewportSession,
+    )
       .catch(() => undefined)
       .then((bytes) => {
         if (!signal.aborted && valid()) return bytes;
@@ -102,6 +111,7 @@ async function inspect(
   signal: AbortSignal,
   clip?: { x: number; y: number; width: number; height: number },
   fullPage = false,
+  viewportSession?: CDPSession,
 ) {
   if (!valid()) return;
   const frames = page.frames().map((frame) => ({ frame, url: frame.url() }));
@@ -195,7 +205,8 @@ async function inspect(
       const { cssVisualViewport: v } = await session.send("Page.getLayoutMetrics");
       const rect = clip ?? { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight };
       if (!(scale >= 0.25 && scale <= 2) || !unchanged()) return;
-      const result = await session.send("Page.captureScreenshot", {
+      // 有设备模拟时必须在设置 DPR 的原会话中截图，另一个会话退出会重置设备参数。
+      const result = await (viewportSession ?? session).send("Page.captureScreenshot", {
         format: type,
         ...(type === "jpeg" ? { quality: 70 } : {}),
         captureBeyondViewport: false,
