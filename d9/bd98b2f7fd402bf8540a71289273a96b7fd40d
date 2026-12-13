@@ -1,0 +1,47 @@
+core/host/src/browser_service/provider.rs
+  s_055327472ac8f3::t_0fa972954dfe20 223-232,242
+  s_055327472ac8f3::t_42e71dfff916a4 222
+clients/gui/packages/browser-automation/acceptance/annotation.test.cjs
+  s_055327472ac8f3::t_2c981752326550 56
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_055327472ac8f3::t_7cf0f4ed688788 73,205,208,443-454,456-472,474-522
+  s_055327472ac8f3::t_2c981752326550 425
+scripts/shared-host-schedule-smoke.mjs
+  s_055327472ac8f3::t_a1cbd27867b6ab 506
+  s_055327472ac8f3::t_7cf0f4ed688788 93-95,512,647-655,955,957-958,1004
+  s_055327472ac8f3::t_de4b1fbd9d2e39 1102
+  s_055327472ac8f3::t_17f3f158b52238 1103-1106
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_055327472ac8f3::t_2c981752326550 513-514,525,528-532
+clients/gui/scripts/browser-host-journey.mjs
+  s_055327472ac8f3::t_b3d1a7a2a2e2f8 51-60
+core/host/src/browser_service/control.rs
+  s_055327472ac8f3::t_7cf0f4ed688788 427-428
+  s_055327472ac8f3::t_0fa972954dfe20 478-493,496-501,510-522
+clients/gui/packages/browser-automation/src/features/transfer.ts
+  s_055327472ac8f3::t_b3d1a7a2a2e2f8 83,200,758-762,764,769-782,789-794
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d9bd98b2f7fd402bf8540a71289273a96b7fd40d",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0fa972954dfe20": 4,
+    "t_2c981752326550": 4,
+    "t_7cf0f4ed688788": 4,
+    "t_a1cbd27867b6ab": 4,
+    "t_b3d1a7a2a2e2f8": 4,
+    "t_de4b1fbd9d2e39": 4
+  }
+}
