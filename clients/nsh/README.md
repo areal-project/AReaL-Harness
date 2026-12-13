@@ -33,17 +33,17 @@ node scripts/dev-with-isolated-host.mjs
 
 ## 本机 Host 模式
 
-默认 `scripts/nsh.sh dev .` 使用离线演示。连接运行中的 Host 时，由调用方设置 `AREAL_NSH_TICKET_FILE`，值为当前用户拥有的私有普通文件路径（权限 `0600`）。文件内容为 Host 为自身 HTTP loopback Origin 签发的完整票据 JSON，包含 `hostId`、`generation`、`origin`、`websocketUrl` 和 `ticket`。票据单次有效，Host 的有效期为 30 秒。签发方需在连接前写入新票据，重连前原子替换该文件。验证脚本演示了使用临时 P-256 密钥、`observe,submit` 授权和 `/host/auth/ticket` 签发票据的完整过程。
+默认 `scripts/nsh.sh dev .` 只连接本用户已经运行的 Host。由 Electron 或用户启动 Host，NSH 不负责启动、停止或前端租约。首次连接时，核对窗口里的请求 ID，在 120 秒内执行 `areal host web approve REQUEST_ID --scope observe,submit`。只读设备可省略 `--scope`。撤权用 `areal host web devices` 和 `areal host web revoke DEVICE_ID`。若 Host 不可用，启动后点 Reconnect 或等待自动重连。
 
-```sh
-AREAL_NSH_TICKET_FILE="$ticket_file" scripts/nsh.sh dev .
-```
+原生层校验私有目录、同 UID 控制 socket 和代际，通过 `web.endpoint` 获取 loopback 地址。正式运行需要 Secure Enclave 和具备数据保护钥匙串访问权限的签名应用。密钥标签为 `org.areal.harness.nsh.host.p256`，Application Support 与 Caches 随独立应用 ID `org.areal.harness.nsh` 隔离。对 Host、nonce、origin 签名后换取一次性短票，挑战和票据各有效 30 秒。每次建立连接都重新签发。票据只在 hello 中发送。
 
-NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并核对 Host 身份、代际和协商能力。侧栏消费 `shell.subscribe` 和 `shell.updated`。打开已有会话调用 `session.open`，`session.updated` 由 Rust `SessionClientCore` 校验身份和序号后应用。发送使用 `session.send`，带原订阅代际、配置修订号和独立的命令 UUID。丢失响应时在原会话点 **Check Receipt**，客户端按原项目和 UUID 调用 `command.read`，未决回执继续显示 UNKNOWN。
+离线样本入口为 `scripts/nsh.sh dev verification/Demo.tsx`。只有独立验证 runner 编译 `isolated-verification`，它使用进程临时 P-256 密钥，并允许夹具显式设置 `AREAL_NSH_TICKET_FILE` 读取同用户的 0600 文件。正式扩展拒绝票据文件。
+
+NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并核对 Host 身份、代际和协商能力。侧栏消费 `shell.subscribe` 和 `shell.updated`。打开已有会话调用 `session.open`，`session.updated` 由 Rust `SessionClientCore` 校验身份和序号后应用。发送使用 `session.send`，带原订阅代际、配置修订号和独立的命令 UUID。断线后先重新订阅并打开原会话，也可点 **Check Receipt**。客户端按原项目和 UUID 调用 `command.read`，未决回执继续显示 UNKNOWN。
 
 ## 真实 Host 端到端验证
 
-从本目录运行以下命令。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.9.0、Rust 1.100.0 和 Node 22+。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
+从本目录运行以下命令。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.9.0、Rust 1.100.0 和 Node 24。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
 
 ```sh
 scripts/nsh.sh build . -o .nsh/live-app
@@ -53,13 +53,14 @@ node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
   verification/target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
 ```
 
-脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 Rust 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。
+脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 Rust 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。另用独立的 observe+approve 设备读取审批、答复并重复核查，检查一次工具写入、双向越权拒绝、撤权与中断。最后由默认入口配对，验证过期票据拒绝和 Host 换代后的重新发现。夹具退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。
 
 ## 0.9.0 兼容性样本
 
 - 图标在隔离副本用 `nsh add github:huacnlee/nsh-icon` 得到 0.2.4（`d901a89aabfacfaa2391a3170579519ed855afe8`）。仓库根包只提供绘制组件。改用 `nsh add nsh-icon@0.2.4` 和 `nsh add nsh-icon-lucide@0.2.4`，锁定同一 crates.io 来源的两个校验和。Lucide → icon → nsh-core 0.9.0，权限不变。包含 Search 的样本经 CLI 构建和手动注册加载，实际发送按钮使用 Send。
-- 在另一副本执行 `nsh add github:longbridge/nsh-longbridge`，清单新增 GitHub 依赖，锁文件解析到 0.1.0（`a1b62cce38f403fa4b6f5305f3e892d0e0472b12`）。其依赖要求 NSH 0.9、Rust 1.97，作为依赖时不应用上游工作区的 Git patch。样本 Button → nsh-base 0.9.0 和 nsh-core 0.9.0，`cargo tree -i nsh-core` 只有一份。CLI 构建和手动注册 `nsh_longbridge::__nsh_native_module()` 后 Headless 均加载成功。未验证主题完整性、实窗或签名包，保留 nsh/base。
-- `verification/tests/markdown.rs` 用独立测试模块将增量 Document 直接传给 JS，回传 Rust 后逐步比较完整解析，覆盖中文、未闭合标记和替换。`tests/EditorProbe.tsx` 用 RichEditorPlugin.captureKeys 捕获 Enter，测试先键入字符取得编辑焦点。生产输入继续使用 Input 和 ComposerController 的组合输入保护。扩展单测仅编译检查 OpenDialog 的多路径、取消和错误类型，不弹窗、不增加 picker 权限。
+- 清单、NSH 锁文件和验证工作区固定 `longbridge/nsh-longbridge` 到 0.1.0（`a1b62cce38f403fa4b6f5305f3e892d0e0472b12`）。其依赖要求 NSH 0.9、Rust 1.97，作为依赖时不应用上游工作区的 Git patch。样本 Button → nsh-base 0.9.0 和 nsh-core 0.9.0，`cargo tree -i nsh-core` 只有一份。CLI 构建和手动注册 `nsh_longbridge::__nsh_native_module()` 后 Headless 均加载成功。未验证主题完整性、实窗或签名包，保留 nsh/base。
+- `verification/tests/markdown.rs` 用独立测试模块将增量 Document 直接传给 JS，回传 Rust 后逐步比较完整解析，覆盖中文、未闭合标记和替换。`tests/EditorProbe.tsx` 用 RichEditorPlugin.captureKeys 捕获 Enter，测试先键入字符取得编辑焦点。生产输入继续使用 Input 和 ComposerController 的组合输入保护。`SessionBridge.pickFiles()` 使用系统多选对话框，返回路径数组，取消返回 null，错误拒绝 Promise。清单只打开 picker，不开放通用文件读写。
+- `AppShellProps.slots` 的 sidebar、diff、surfaces 接收 ShellSlotProps，chat 复用 ChatFeatureProps。A2 消费 SessionBridge 的 sidebarPage、sidebarMove、sidebarSearch 和 sidebarExempt。A3 使用 MarkdownDocument.update、replaceFindRows、findInThread、isCurrentHit 及 pickFiles。命令先用 settleCommand 判断是否需继续核查，最终以 admitCommand 和 sendReceipt 结算。selectReceipt 确定原 owner 和候补来源。跨代显示经 sanitizedDisplay 清除交互字段。
 
 ## 验证入口
 
@@ -79,7 +80,7 @@ export AREAL_TEST_BIN_DIR="$PWD/target/debug"
 unset AREAL_NSH_TICKET_FILE
 bash verification/verify.sh target
 # 在独立终端启动本项目的开发服务器，记录其 PID
-scripts/nsh.sh dev --server-only --host 127.0.0.1 --port "$PORT" .
+scripts/nsh.sh dev --server-only --host 127.0.0.1 --port "$PORT" verification/Demo.tsx
 # 另一终端使用 target 步骤生成的本机调试宿主（默认 target 目录）
 DEBUG_HOST=$(find target/debug -maxdepth 1 -type f -name 'nsh-app-*-macos-host')
 "$DEBUG_HOST" --dev-server "ws://127.0.0.1:$PORT/ws" &

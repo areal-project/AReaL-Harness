@@ -12,3 +12,16 @@ areal-client-core = { path = "../../../client-core" }
 nsh-core = "=0.9.0"
 serde_json = "1"
 libc = "0.2"
+nsh-base = "=0.9.0"
+serde = { version = "1", features = ["derive"] }
+base64 = "0.22"
+sha2 = "0.10"
+p256 = "0.13"
+security-framework-sys = "2.17"
+core-foundation = "0.10"
+security-framework = { version = "3.7", features = ["OSX_10_15"] }
+ureq = { version = "3", default-features = false, features = ["json"] }
+futures-channel = "0.3"
+
+[features]
+isolated-verification = []

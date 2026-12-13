@@ -15,6 +15,8 @@ async function verify() {
     projected = false,
     dropped = false,
     shellUpdated = false;
+  let injected = false;
+  let leaked = false;
   let cut: (() => void) | undefined;
   const maybeCut = () => {
     if (projected && dropped && shellUpdated) cut?.();
@@ -28,6 +30,7 @@ async function verify() {
           cut = undefined;
           void ws.close();
         };
+      const queue: string[] = [];
       let sendId: string | undefined;
       return {
         close: () => ws.close(),
@@ -45,6 +48,7 @@ async function verify() {
         },
         async read() {
           for (;;) {
+            if (queue.length) return queue.shift()!;
             const data = await ws.read();
             if (typeof data !== "string") return data;
             const frame = JSON.parse(data);
@@ -60,12 +64,28 @@ async function verify() {
               continue;
             }
             if (frame.method === "session.updated") {
+              if (!injected) {
+                injected = true;
+                for (const field of [
+                  "projectId",
+                  "connectionId",
+                  "subscriptionId",
+                  "serviceGeneration",
+                ])
+                  queue.push(
+                    JSON.stringify({
+                      ...frame,
+                      params: { ...frame.params, [field]: "foreign" },
+                    }),
+                  );
+                queue.push(data);
+              }
               append ||= frame.params.patch.turns.some(
                 (turn: { items: { textAppend?: string }[] }) =>
                   turn.items.some((item) => typeof item.textAppend === "string"),
               );
             }
-            return data;
+            return queue.shift() ?? data;
           }
         },
       };
@@ -77,19 +97,20 @@ async function verify() {
   });
   try {
     await adapter.subscribeShell(({ snapshot, delta, ...identity }) => {
-      if (snapshot)
-        bridge.installShellSnapshot(JSON.stringify(identity), JSON.stringify(snapshot));
+      if (snapshot) bridge.installShellSnapshot(JSON.stringify(identity), JSON.stringify(snapshot));
       if (delta) {
         if (bridge.applyShellDelta(JSON.stringify(identity), JSON.stringify(delta)))
           shellUpdated = true;
         maybeCut();
       }
       for (const { projectId, summaries } of JSON.parse(bridge.shellProjectsJson)) {
-        if (summaries?.items?.length)
-          select({ projectId, threadId: summaries.items[0].id });
+        if (summaries?.items?.length) select({ projectId, threadId: summaries.items[0].id });
       }
     });
     const { projectId, threadId } = await target;
+    adapter.onSessionEvent((event) => {
+      leaked ||= Object.values(JSON.parse(event).identity).includes("foreign");
+    });
     const workflow = new ExistingThreadWorkflow(adapter, projectId, threadId, bridge);
     const snapshot = await workflow.open((next) => {
       if (
@@ -112,6 +133,8 @@ async function verify() {
       () => {},
     );
     if (
+      leaked ||
+      !injected ||
       !dropped ||
       !projected ||
       !shellUpdated ||

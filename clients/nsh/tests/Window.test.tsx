@@ -2,9 +2,9 @@ import { expect, open, test } from "nsh/test";
 
 test("official agent locates the offline window and its controls", async () => {
   // 无头模式默认是手机，attach 则只允许无选项打开现有窗口。
-  const app = await open("../App.tsx", { platform: "macos" }).catch((error: unknown) => {
+  const app = await open("../verification/Demo.tsx", { platform: "macos" }).catch((error: unknown) => {
     if (!String(error).includes("`platform` is unsupported with --attach")) throw error;
-    return open("../App.tsx");
+    return open("../verification/Demo.tsx");
   });
   await app.waitFor("Stage 0 Host history loaded");
   expect(app.windowIds()).toContain("main");

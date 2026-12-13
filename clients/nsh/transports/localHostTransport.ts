@@ -1,3 +1,4 @@
+import { SessionBridge } from "areal-nsh-native";
 import { connect } from "websocket";
 import type {
   OpenSessionResult,
@@ -12,6 +13,7 @@ export type LocalTicket = {
   hostId: string;
   generation: string;
   ticket: string;
+  principal: string;
 };
 type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "close">;
 type OpenSocket = (...args: Parameters<typeof connect>) => Promise<Socket>;
@@ -20,34 +22,9 @@ type OpenResult = OpenSessionResult["identity"] & {
   snapshot: OpenSessionResult["snapshot"];
   access?: OpenSessionResult["access"];
 };
-type CommandResult = {
-  commandId: string;
-  method?: string;
-  target?: { threadId?: string };
-  admissionState: string;
-  submissionUnknown: boolean;
-  turnId?: string;
-  error?: { code: string; message?: string };
-};
-
-function receipt(value: CommandResult, commandId: string, threadId: string): ReceiptCheckResult {
-  if (
-    value.commandId !== commandId ||
-    value.method !== "session.send" ||
-    value.target?.threadId !== threadId
-  )
-    return { outcome: "stillUnknown" };
-  if (value.admissionState === "accepted") return { outcome: "accepted", turnId: value.turnId };
-  if (value.admissionState === "rejected" && !value.submissionUnknown) {
-    const code = value.error?.code ?? "REJECTED";
-    return { outcome: "rejected", code, message: value.error?.message ?? code, noMutation: true };
-  }
-  return { outcome: "stillUnknown" };
-}
-
 /** 每个连接独立持有等待队列；重连只重新协商和订阅，不重放请求。 */
 export function createOrdinaryHostWsAdapter(
-  bootstrap: () => LocalTicket,
+  bootstrap: () => LocalTicket | Promise<LocalTicket>,
   openSocket: OpenSocket = connect,
 ): ShellHostAdapter {
   const listeners = new Set<(event: string) => void>();
@@ -56,17 +33,35 @@ export function createOrdinaryHostWsAdapter(
   let current: ReturnType<typeof start> | undefined;
   let socket: Socket | undefined;
   let closed = false;
-  let hostId: string | undefined;
+  const bridge = new SessionBridge();
+  let owner: string | undefined;
+  let authority: ReturnType<NonNullable<ShellHostAdapter["authority"]>>;
+  let live: OpenSessionResult["identity"] | undefined;
+  let shell: ShellFrame | undefined;
+  function receipt(
+    value: unknown,
+    id: string,
+    project: string,
+    thread: string,
+  ): ReceiptCheckResult {
+    if (!authority) return { outcome: "stillUnknown" };
+    return JSON.parse(
+      bridge.sendReceipt(authority.hostId, project, thread, id, JSON.stringify(value)),
+    );
+  }
 
   async function start() {
-    const ticket = bootstrap();
+    const ticket = await bootstrap();
+    if (closed) throw Error("Host connection closed");
+    const key = JSON.stringify([ticket.hostId, ticket.principal]);
     if (
       !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(ticket.origin) ||
       ticket.websocketUrl !== `ws${ticket.origin.slice(4)}/host/socket` ||
       !ticket.hostId ||
       !ticket.generation ||
       !/^[a-f0-9]{64}$/.test(ticket.ticket) ||
-      (hostId && ticket.hostId !== hostId)
+      !ticket.principal ||
+      (owner && key !== owner)
     )
       throw Error("Invalid local Host ticket");
     const ws = await openSocket(ticket.websocketUrl, { headers: { Origin: ticket.origin } });
@@ -75,6 +70,7 @@ export function createOrdinaryHostWsAdapter(
       throw Error("Host connection closed");
     }
     socket = ws;
+    let established = false;
     let sequence = 0;
     const pending = new Map<
       string,
@@ -110,6 +106,7 @@ export function createOrdinaryHostWsAdapter(
       try {
         for (;;) {
           const raw = await ws.read();
+          if (closed || socket !== ws) break;
           if (typeof raw !== "string") break;
           const frame = JSON.parse(raw);
           if (frame.version !== 1) break;
@@ -126,9 +123,25 @@ export function createOrdinaryHostWsAdapter(
             else waiter?.resolve(frame.result);
           } else if (frame.params?.event === frame.method) {
             const event = frame.params;
+            if (
+              !shell ||
+              event.connectionId !== shell.connectionId ||
+              event.gatewayGeneration !== shell.gatewayGeneration
+            )
+              continue;
+            if (frame.method.startsWith("shell.") && event.subscriptionId !== shell.subscriptionId)
+              continue;
             if (frame.method === "shell.updated") shellListener?.(event);
             if (frame.method === "shell.invalidated") break;
             if (frame.method === "session.updated" || frame.method === "session.invalidated") {
+              if (
+                !live ||
+                event.subscriptionId !== live.subscriptionId ||
+                event.projectId !== live.projectId ||
+                event.threadId !== live.threadId ||
+                event.serviceGeneration !== live.serviceGeneration
+              )
+                continue;
               const { event: name, patch, view, error, ...identity } = event;
               const json = JSON.stringify({ event: name, patch, view, error, identity });
               for (const listener of listeners) listener(json);
@@ -140,7 +153,8 @@ export function createOrdinaryHostWsAdapter(
         if (socket === ws) {
           current = undefined;
           socket = undefined;
-          for (const notify of disconnectListeners) notify();
+          live = shell = authority = undefined;
+          if (established) for (const notify of disconnectListeners) notify();
         }
         await ws.close().catch(() => {});
       }
@@ -154,6 +168,10 @@ export function createOrdinaryHostWsAdapter(
         "conversationTextAppendV1",
       ];
       const hello = await rpc<{
+        version: number;
+        transport: string;
+        scopes: string[];
+        grantRevision?: number;
         hostId: string;
         generation: string;
         gatewayGeneration: string;
@@ -167,23 +185,58 @@ export function createOrdinaryHostWsAdapter(
         protocolVersions: [1],
         capabilities,
       });
+      ticket.ticket = "";
       if (
+        hello.version !== 1 ||
+        hello.transport !== "loopback" ||
+        !Array.isArray(hello.scopes) ||
+        !hello.scopes.includes("observe") ||
+        !Array.isArray(hello.methods) ||
+        !Array.isArray(hello.negotiatedCapabilities) ||
+        (hello.writeMethods !== undefined && !Array.isArray(hello.writeMethods)) ||
+        (hello.grantRevision !== undefined && hello.grantRevision !== 0) ||
         hello.hostId !== ticket.hostId ||
         hello.generation !== ticket.generation ||
         hello.gatewayGeneration !== ticket.generation ||
         !hello.connectionId ||
-        !["session.open", "shell.subscribe"].every(method => hello.methods.includes(method)) ||
+        !["session.open", "shell.subscribe"].every((method) => hello.methods.includes(method)) ||
         !["gui-read-v1", "sessionOpenAutoV1", "conversationTextAppendV1"].every((cap) =>
           hello.negotiatedCapabilities?.includes(cap),
         )
       )
         throw Error("Host grant or capabilities unavailable");
-      hostId = hello.hostId;
-      shellListener?.(await rpc<ShellFrame>("shell.subscribe", {}));
-      const writable =
+      const first = await rpc<ShellFrame>("shell.subscribe", {});
+      if (
+        closed ||
+        socket !== ws ||
+        first.connectionId !== hello.connectionId ||
+        first.gatewayGeneration !== hello.generation ||
+        !first.subscriptionId ||
+        !first.snapshot
+      )
+        throw Error("Foreign shell snapshot");
+      const permitted = (method: string) =>
         hello.negotiatedCapabilities.includes("gui-write-v1") &&
-        ["session.send", "command.read"].every((method) => hello.writeMethods?.includes(method));
-      return { rpc, generation: hello.generation, connectionId: hello.connectionId, writable };
+        hello.writeMethods?.includes(method) === true;
+      const writable =
+        hello.scopes.includes("submit") && permitted("session.send") && permitted("command.read");
+      owner = key;
+      shell = first;
+      authority = {
+        hostId: hello.hostId,
+        principal: ticket.principal,
+        capabilities: {
+          canSend: writable,
+          canCheckReceipt: permitted("command.read"),
+          canLoadHistory: hello.methods.includes("session.history"),
+          canInterrupt: hello.scopes.includes("submit") && permitted("turn.stop"),
+          canApprove: hello.scopes.includes("approve") && permitted("interaction.respond"),
+          canManage: hello.scopes.includes("manage") && permitted("manage.command"),
+        },
+      };
+      established = true;
+      shellListener?.(first);
+      return { rpc, generation: hello.generation, connectionId: hello.connectionId, writable, ws };
     } catch (error) {
       await ws.close().catch(() => {});
       throw error;
@@ -201,23 +254,38 @@ export function createOrdinaryHostWsAdapter(
     return current;
   }
   return {
+    authority: () => authority,
     async subscribeShell(listener) {
       shellListener = listener;
       await ready();
     },
     async openThread(projectId, threadId) {
-      const { rpc, writable, generation, connectionId } = await ready();
+      const { rpc, writable, generation, connectionId, ws } = await ready();
+      live = undefined;
       const { snapshot, access, ...identity } = await rpc<OpenResult>(
         "session.open",
         { threadId, view: "conversation", mode: "auto" },
         { context: { projectId } },
       );
-      if (identity.connectionId !== connectionId || identity.gatewayGeneration !== generation ||
-          identity.projectId !== projectId || identity.threadId !== threadId) throw Error("Foreign session snapshot");
+      if (
+        closed ||
+        ws !== socket ||
+        !identity.serviceGeneration ||
+        !identity.subscriptionId ||
+        (snapshot.thread as { id?: string })?.id !== threadId ||
+        identity.connectionId !== connectionId ||
+        identity.gatewayGeneration !== generation ||
+        identity.projectId !== projectId ||
+        identity.threadId !== threadId
+      )
+        throw Error("Foreign session snapshot");
+      live = access && access.kind !== "live" ? undefined : identity;
       return { snapshot, writable, access: access ?? { kind: "live" }, identity };
     },
     async sendTurn({
       requestId,
+      connectionId,
+      subscriptionId,
       projectId,
       threadId,
       text,
@@ -225,12 +293,20 @@ export function createOrdinaryHostWsAdapter(
       serviceGeneration,
       gatewayGeneration,
     }) {
-      const { rpc, generation, writable } = await ready();
+      const active = current && (await current);
       if (
-        !writable ||
+        closed ||
+        !active?.writable ||
+        active.ws !== socket ||
+        !live ||
+        live.connectionId !== connectionId ||
+        live.subscriptionId !== subscriptionId ||
+        live.projectId !== projectId ||
+        live.threadId !== threadId ||
+        live.serviceGeneration !== serviceGeneration ||
         !Number.isSafeInteger(expectedConfigRevision) ||
         !serviceGeneration ||
-        generation !== gatewayGeneration
+        active.generation !== gatewayGeneration
       )
         return {
           outcome: "rejected",
@@ -241,12 +317,13 @@ export function createOrdinaryHostWsAdapter(
       const context = { projectId, gatewayGeneration, serviceGeneration, grantRevision: 0 };
       try {
         return receipt(
-          await rpc<CommandResult>(
+          await active.rpc<unknown>(
             "session.send",
             { threadId, text, expectedConfigRevision },
             { commandId: requestId, context },
           ),
           requestId,
+          projectId,
           threadId,
         );
       } catch (error) {
@@ -256,20 +333,28 @@ export function createOrdinaryHostWsAdapter(
             outcome: "rejected",
             code: failure.code,
             message: failure.code,
-            noMutation: true,
+            noMutation: false,
           };
         throw error;
       }
     },
     async checkCommandReceipt(requestId, projectId, threadId) {
-      const { rpc } = await ready();
+      const active = await ready();
+      if (
+        !authority?.capabilities.canCheckReceipt ||
+        !live ||
+        live.projectId !== projectId ||
+        live.threadId !== threadId
+      )
+        return { outcome: "stillUnknown" };
       return receipt(
-        await rpc<CommandResult>(
+        await active.rpc<unknown>(
           "command.read",
           { commandId: requestId },
           { context: { projectId } },
         ),
         requestId,
+        projectId,
         threadId,
       );
     },
@@ -286,7 +371,29 @@ export function createOrdinaryHostWsAdapter(
       };
     },
     close() {
+      if (closed) return;
+      if (socket && shell) {
+        const release = (method: string, subscriptionId: string, context?: Fields) =>
+          void socket
+            ?.write(
+              JSON.stringify({
+                version: 1,
+                id: method,
+                method,
+                params: { subscriptionId },
+                context,
+              }),
+            )
+            .catch(() => {});
+        if (live)
+          release("subscription.close", live.subscriptionId, {
+            projectId: live.projectId,
+            serviceGeneration: live.serviceGeneration,
+          });
+        release("shell.unsubscribe", shell.subscriptionId);
+      }
       closed = true;
+      live = shell = authority = shellListener = undefined;
       listeners.clear();
       disconnectListeners.clear();
       void socket?.close().catch(() => {});

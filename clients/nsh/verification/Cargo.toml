@@ -7,11 +7,12 @@ publish = false
 [workspace]
 
 [dependencies]
-areal-nsh-native = { path = "../ext/areal-nsh-native" }
+areal-nsh-native = { path = "../ext/areal-nsh-native", features = ["isolated-verification"] }
 nsh-base = "=0.9.0"
 nsh-engine = { version = "=0.9.0", features = ["websocket"] }
 nsh-testing = "=0.9.0"
 nsh-icon = "=0.2.4"
+nsh-longbridge = { git = "https://github.com/longbridge/nsh-longbridge", rev = "a1b62cce38f403fa4b6f5305f3e892d0e0472b12" }
 nsh-icon-lucide = "=0.2.4"
 
 [dev-dependencies]
