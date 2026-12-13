@@ -1,6 +1,9 @@
 use super::*;
 
 impl Page {
+    pub fn emit(&self, event: Value) {
+        let _ = self.updates.send(event);
+    }
     pub fn snapshot(&self) -> Value {
         self.state.borrow().clone()
     }
@@ -113,6 +116,119 @@ impl Page {
             },
         );
     }
+    pub fn validate_tab(&self, params: &Value) -> Result<()> {
+        let tabs = self.tabs.borrow();
+        if params["op"] == "createTab" {
+            ensure!(tabs.len() < 16, "LIMIT_EXCEEDED");
+        }
+        if let Some(id) = params.get("pageId") {
+            ensure!(tabs.iter().any(|p| p["pageId"] == *id), "STALE_GENERATION");
+        }
+        Ok(())
+    }
+    fn commit_tabs(&self, params: &Value, result: &Value, fence: &Value) -> Result<Value> {
+        let mut tabs = self.tabs.borrow().clone();
+        let mut selected = fence["page"].clone();
+        let mut extra = json!({"method":"browser.page.command","op":params["op"]});
+        match params["op"].as_str() {
+            Some("createTab") => {
+                let id = validate_uuid(&result["next"]["page"]["pageId"])?;
+                ensure!(!tabs.iter().any(|p| p["pageId"] == id), "PROVIDER_LOST");
+                selected["pageId"] = json!(id);
+                tabs.push(selected.clone());
+            }
+            Some("selectPage") => selected["pageId"] = params["pageId"].clone(),
+            Some("closeTab") => {
+                let index = tabs
+                    .iter()
+                    .position(|p| p["pageId"] == params["pageId"])
+                    .context("STALE_GENERATION")?;
+                if tabs.remove(index) == selected && !tabs.is_empty() {
+                    selected = tabs[index.min(tabs.len() - 1)].clone();
+                }
+            }
+            Some("setViewport") => extra["viewport"] = result["viewport"].clone(),
+            _ => {}
+        }
+        ensure!(
+            result["ids"] == json!(tabs.iter().map(|p| &p["pageId"]).collect::<Vec<_>>()),
+            "PROVIDER_LOST"
+        );
+        if matches!(
+            params["op"].as_str(),
+            Some("selectPage" | "createTab" | "closeTab")
+        ) {
+            extra["pages"] = json!(tabs);
+        }
+        self.plan.take();
+        self.selection.take();
+        self.capture.take();
+        if tabs.is_empty() {
+            ensure!(result["cleanupConfirmed"] == true, "PROVIDER_LOST");
+            self.change("closed", "closed", "closed");
+        } else {
+            let next = &result["next"];
+            let switched = selected != fence["page"];
+            ensure!(
+                next["page"] == selected
+                    && next["controlEpoch"] == fence["controlEpoch"].as_u64().unwrap() + 1
+                    && next["pageGeneration"]
+                        == fence["pageGeneration"].as_u64().unwrap() + u64::from(switched)
+                    && next["documentGeneration"].as_u64().is_some_and(|n| n > 0
+                        && (switched || n >= fence["documentGeneration"].as_u64().unwrap())),
+                "PROVIDER_LOST"
+            );
+            let v: areal_protocol::host::BrowserViewport =
+                serde_json::from_value(result["viewport"].clone())?;
+            ensure!(
+                (1..=1920).contains(&v.width)
+                    && (1..=1080).contains(&v.height)
+                    && (0.5..=4.).contains(&v.scale),
+                "PROVIDER_LOST"
+            );
+            self.viewport.replace(result["viewport"].clone());
+            self.state.borrow_mut()["fence"] = next.clone();
+            self.change("navigation", "human", "ready");
+        }
+        self.tabs.replace(tabs);
+        Ok(extra)
+    }
+    // 页面脚本也可触发提交。只有原帧仍有效，才能撤销旧文档并同步新代次。
+    pub(super) async fn refresh(&self, host: &Host, fence: &Value, result: &Value) -> Result<()> {
+        self.validate(fence)?;
+        let generation = result["documentGeneration"]
+            .as_u64()
+            .context("PROVIDER_LOST")?;
+        ensure!(
+            generation > fence["documentGeneration"].as_u64().unwrap(),
+            "STALE_GENERATION"
+        );
+        let mut next = fence.clone();
+        next["documentGeneration"] = json!(generation);
+        next["controlEpoch"] = json!(fence["controlEpoch"].as_u64().unwrap() + 1);
+        let state = self.snapshot();
+        let owner = id(&state["owner"])?;
+        self.change("navigation", owner, "draining");
+        self.plan.take();
+        self.capture.take();
+        self.selection.take();
+        let sync = host
+            .browsers()
+            .deployment()?
+            .request_checked("sync", &next, &json!({}), || {
+                self.current(host, true)?;
+                ensure!(self.state.borrow()["fence"] == *fence, "STALE_GENERATION");
+                Ok(())
+            })
+            .await;
+        if !sync.is_ok_and(|r| r["confirmed"] == true) {
+            self.fail();
+            anyhow::bail!("PROVIDER_LOST")
+        }
+        self.state.borrow_mut()["fence"] = next;
+        self.change("navigation", owner, "ready");
+        Ok(())
+    }
     pub fn busy(&self) -> bool {
         self.executing.get()
     }
@@ -125,6 +241,7 @@ impl Page {
         method: &str,
         params: &Value,
         command: &str,
+        intent: Intent,
         required: &Permissions,
     ) -> Result<Value> {
         if self.executing.get() {
@@ -133,7 +250,12 @@ impl Page {
         let pixels = required.contains(&Permission::Capture);
         let grant = self.authorized(host, required)?;
 
-        if params["userIntent"] == true || method == "browser.session.open" {
+        intent.verify(host, self, method, params, command)?;
+        if host.browsers().deployment()?.candidate
+            && (params["userIntent"] == true
+                || method == "browser.session.open"
+                || method.ends_with(".command"))
+        {
             ensure!(
                 grant["intent"]["method"] == method
                     && grant["intent"]["commandId"] == command
@@ -149,11 +271,19 @@ impl Page {
             .deployment()?
             .request_checked(method, &fence, &input, || {
                 self.authorized(host, required)?;
+                intent.verify(host, self, method, params, command)?;
                 ensure!(self.state.borrow()["fence"] == fence, "STALE_GENERATION");
                 Ok(())
             })
             .await?;
         self.authorized(host, required)?;
+        if method == "browser.page.command"
+            && result["rejected"] == true
+            && self.state.borrow()["fence"] == fence
+        {
+            self.change("blocked", "human", "ready");
+            return Ok(json!({"error":{"code":result["reason"]}}));
+        }
         if pixels && result["blocked"] == true && self.state.borrow()["fence"] == fence {
             self.change("blocked", "human", "ready");
             anyhow::bail!("CAPTURE_BLOCKED");
@@ -164,6 +294,7 @@ impl Page {
         );
         let mut extra = json!({});
         match method {
+            "browser.page.command" => extra = self.commit_tabs(params, &result, &fence)?,
             "browser.session.open" => self.change("opened", "agent", "ready"),
             "browser.control.take" => {
                 ensure!(result["drained"] == true, "PROVIDER_LOST");
@@ -173,6 +304,22 @@ impl Page {
             "browser.close" => {
                 ensure!(result["cleanupConfirmed"] == true, "PROVIDER_LOST");
                 self.change("closed", "closed", "closed");
+            }
+            "browser.annotation.command"
+            | "browser.transfer.command"
+            | "browser.profile.command" => {
+                let handler = match method {
+                    "browser.annotation.command" => &annotation::FEATURE,
+                    "browser.transfer.command" => &transfer::FEATURE,
+                    _ => &profile::FEATURE,
+                };
+                ensure!(handler.enabled, "CAPABILITY_UNAVAILABLE");
+                extra = (handler.handle)(host, Some(self), params, &result)?;
+                self.authorized(host, required)?;
+                self.change("control", "human", "ready");
+                if let Some(event) = (handler.event)(&extra) {
+                    self.emit(event);
+                }
             }
             _ => {
                 extra = self.media(host, method, params, &result).await?;

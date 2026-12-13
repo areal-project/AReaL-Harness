@@ -16,9 +16,10 @@ type Deployment = {
   library: string;
   scratch: string;
   workspace: string;
+  workspaces?: ReadonlyMap<string, string>;
   generation: string;
   principal: string;
-  origin: string;
+  controlPorts: () => number[];
   projectId: string;
 };
 type Request = {
@@ -26,7 +27,14 @@ type Request = {
   id: string;
   method: string;
   params: { viewport?: { width: number; height: number; scale: number } };
-  fence: { page: { providerGeneration: string; pageId: string; target: { projectId: string } } };
+  fence: {
+    page: {
+      sessionId: string;
+      providerGeneration: string;
+      pageId: string;
+      target: { projectId: string };
+    };
+  };
 };
 type Result = Record<string, unknown>;
 function launch(config: Deployment) {
@@ -52,6 +60,7 @@ function launch(config: Deployment) {
   const finished = new Promise<boolean>((resolve) => {
     child.once("error", () => resolve(false));
     child.once("close", (code) => {
+      ready = false;
       for (const reply of pending.values()) reply({ error: "lost" });
       resolve(code === 0 && clean);
     });
@@ -65,12 +74,19 @@ function launch(config: Deployment) {
         return;
       }
       if (line === "CLEAN") {
+        ready = false;
         clean = true;
         child.stdin.end();
         return;
       }
       try {
-        const { id, result } = JSON.parse(line);
+        const { id, result, policy } = JSON.parse(line);
+        if (policy) {
+          const ports = config.controlPorts();
+          if (!ports.length) throw Error();
+          child.stdin.write(JSON.stringify({ policy, ports }) + "\n");
+          return;
+        }
         pending.get(id)?.(result);
         pending.delete(id);
       } catch {
@@ -84,7 +100,7 @@ function launch(config: Deployment) {
       if (!(await started) || !ready || !child.stdin.writable || pending.size >= 8) throw Error();
       return new Promise((resolve) => {
         pending.set(request.id, resolve);
-        child.stdin.write(JSON.stringify({ ...request, origin: config.origin }) + "\n");
+        child.stdin.write(JSON.stringify(request) + "\n");
       });
     },
     stop() {
@@ -100,60 +116,48 @@ export async function serveModeB(path: string, config: Deployment) {
   const directory = await stat(dirname(path));
   if (directory.uid !== process.getuid?.() || (directory.mode & 0o077) !== 0)
     throw Error("Private provider directory required");
-  const url = new URL(config.origin);
-  if (
-    url.origin !== config.origin ||
-    url.hostname !== "127.0.0.1" ||
-    url.protocol !== "http:" ||
-    !url.port
-  )
-    throw Error();
-  const pages = new Map<
+  const sessions = new Map<
     string,
-    {
-      worker: ReturnType<typeof launch>;
-      page: Request["fence"]["page"];
-      width: number;
-      height: number;
-    }
+    { worker: ReturnType<typeof launch>; target: Request["fence"]["page"]["target"] }
   >();
   async function execute(request: Request) {
-    const { fence, method, params } = request;
-    const { page } = fence;
+    const {
+      fence: { page },
+      method,
+    } = request;
+    const key = page.sessionId;
     if (
+      !key ||
       request.generation !== config.generation ||
       page.providerGeneration !== config.generation ||
-      page.target.projectId !== config.projectId
+      (page.target.projectId !== config.projectId && !config.workspaces?.has(page.target.projectId))
     )
       throw Error();
     if (method === "browser.session.open") {
-      const viewport = params.viewport;
-      if (
-        !viewport ||
-        viewport.scale !== 1 ||
-        viewport.width > 1920 ||
-        viewport.height > 1080 ||
-        pages.size >= 2 ||
-        pages.has(page.pageId)
-      )
-        throw Error();
-      const worker = launch(config);
-      pages.set(page.pageId, { worker, page, width: viewport.width, height: viewport.height });
+      if (sessions.has(key) || sessions.size >= 8) throw Error();
+      const workspace = config.workspaces?.get(page.target.projectId) ?? config.workspace;
+      const worker = launch({ ...config, workspace });
+      sessions.set(key, { worker, target: page.target });
     }
-    const entry = pages.get(page.pageId);
-    if (!entry || !isDeepStrictEqual(entry.page, page)) throw Error();
-    const { worker, width, height } = entry;
+    const session = sessions.get(key);
+    if (!session || !isDeepStrictEqual(session.target, page.target)) throw Error();
+    const { worker } = session;
     if (method === "browser.close") {
       const cleanupConfirmed = await worker.stop();
-      if (cleanupConfirmed) pages.delete(page.pageId);
+      sessions.delete(key);
       return { confirmed: cleanupConfirmed, cleanupConfirmed };
     }
-    const result = await worker.send(request);
-    return method === "frame" ? { ...result, width, height } : result;
+    const result = await worker.send(request).catch(() => ({ crashed: true }) as Result);
+    if (result.closed || (method === "browser.session.open" && !result.confirmed)) {
+      const cleanupConfirmed = await worker.stop();
+      sessions.delete(key);
+      return { ...result, cleanupConfirmed };
+    }
+    return result;
   }
   const server = createServer((socket) => {
     socket.on("error", () => {});
-    socket.setTimeout(12000, () => socket.destroy());
+    socket.setTimeout(32000, () => socket.destroy());
     let data = "";
     socket.setEncoding("utf8").on("data", function receive(chunk) {
       data += chunk;
@@ -176,7 +180,7 @@ export async function serveModeB(path: string, config: Deployment) {
   await chmod(path, 0o600);
   return async () => {
     server.close();
-    return (await Promise.all([...pages.values()].map(({ worker }) => worker.stop()))).every(
+    return (await Promise.all([...sessions.values()].map(({ worker }) => worker.stop()))).every(
       Boolean,
     );
   };

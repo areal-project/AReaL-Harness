@@ -1,3 +1,12 @@
+import { annotation } from "./browser/annotation.js";
+import { transfer } from "./browser/transfer.js";
+import { profile } from "./browser/profile.js";
+const features = [annotation, transfer, profile];
+export const browserOffers = [
+  "browserServiceV1",
+  "browserPageV1",
+  ...features.map((f) => f.capability),
+];
 import { commandDecision } from "./command.js";
 import type {
   BrowserAck,
@@ -23,7 +32,7 @@ type Write = Exclude<Method, BrowserQuery | "browser.check" | "browser.session.s
 export type BrowserCandidate = {
   target: BrowserTarget;
   // 验证部署在独立授权端绑定精确请求。Host 仍须逐次检查主体、授权和代际。
-  intent(method: Write, params: Params<Write>, commandId: string): Promise<void>;
+  intent?(method: Write, params: Params<Write>, commandId: string): Promise<void>;
 };
 function profileTarget(value: unknown): value is BrowserProfileTarget {
   const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -60,6 +69,13 @@ export function viewportPoint(
     v = (y - box.top - (box.height - height) / 2) / height;
   if (u >= 0 && v >= 0 && u < 1 && v < 1)
     return { x: Math.floor(u * viewport.width), y: Math.floor(v * viewport.height) };
+}
+function sameSession(a: BrowserFence["page"], b: BrowserFence["page"]) {
+  return (
+    a.sessionId === b.sessionId &&
+    a.providerGeneration === b.providerGeneration &&
+    equal(a.target, b.target)
+  );
 }
 function equal(a: unknown, b: unknown): boolean {
   return (
@@ -135,6 +151,10 @@ export class HostBrowser {
   private revision = 0;
   private decoding = false;
   private state?: BrowserState;
+  pages: BrowserFence["page"][] = [];
+  supports(method: Method) {
+    return this.negotiated?.has(method) ?? false;
+  }
   onState?: (state?: BrowserState) => void;
   onFrame?: (image?: ImageBitmap) => void;
   constructor(readonly config: BrowserCandidate) {}
@@ -149,6 +169,7 @@ export class HostBrowser {
   private invalidate() {
     this.revision++;
     this.subscription = undefined;
+    this.pages = [];
     this.state = undefined;
     this.onFrame?.();
     this.onState?.();
@@ -156,7 +177,7 @@ export class HostBrowser {
   private publish(state: BrowserState) {
     if (
       this.state &&
-      equal(state.fence.page, this.state.fence.page) &&
+      sameSession(state.fence.page, this.state.fence.page) &&
       state.revision < this.state.revision
     )
       return;
@@ -175,10 +196,13 @@ export class HostBrowser {
     if (
       event.event === "browser.invalidated" ||
       event.sequence !== sub.sequence + 1 ||
-      !equal(event.state.fence.page, sub.state.fence.page)
+      !sameSession(event.state.fence.page, sub.state.fence.page)
     ) {
       const fence = sub.state.fence;
-      if (event.event === "browser.invalidated" || !equal(event.state.fence.page, fence.page)) {
+      if (
+        event.event === "browser.invalidated" ||
+        !sameSession(event.state.fence.page, fence.page)
+      ) {
         this.invalidate();
         return;
       }
@@ -192,6 +216,7 @@ export class HostBrowser {
         });
       return;
     }
+    for (const f of features) if (this.supports((f.prefix + "command") as Method)) f.event(event);
     sub.sequence = event.sequence;
     this.publish(event.state);
   }
@@ -241,6 +266,10 @@ export class HostBrowser {
     expectedTarget?: BrowserProfileTarget,
   ): Promise<Result<M>> {
     const connection = this.connection;
+    if (this.negotiated && !this.negotiated.has(method)) {
+      const feature = features.find((f) => method.startsWith(f.prefix));
+      if (feature) throw Error("CAPABILITY_UNAVAILABLE");
+    }
     if (!connection || (this.negotiated && !this.negotiated.has(method)))
       throw Error("Browser unavailable");
     const { projectId, serviceGeneration } = this.config.target;
@@ -290,7 +319,7 @@ export class HostBrowser {
       method === "browser.session.open" ||
       method.endsWith(".command")
     ) {
-      await this.config.intent(method as Write, params as Params<Write>, commandId);
+      await this.config.intent?.(method as Write, params as Params<Write>, commandId);
       if (connection !== this.connection) throw Error("Browser disconnected");
     }
     let result: unknown;
@@ -323,9 +352,20 @@ export class HostBrowser {
     }
     if (!record(result)) throw Error("Invalid browser receipt");
     const decision = commandDecision(result, "admit");
-    if (decision.kind !== "continue")
-      throw Object.assign(Error("Browser command failed"), decision);
+    if (decision.kind !== "continue") {
+      // 拒绝回执没有 state，重新订阅读取已结算的状态，避免下一条操作读到 draining。
+      if (
+        method === "browser.page.command" &&
+        "fence" in params &&
+        result.admissionState === "rejected" &&
+        this.subscription &&
+        connection === this.connection
+      )
+        await this.show(params.fence, Boolean(this.subscription.stream), true);
+      throw Object.assign(Error("Browser command failed"), decision, { error: result.error });
+    }
     if (
+      method.endsWith(".command") &&
       "op" in params &&
       (result.method !== method || result.op !== params.op || !hasDefiniteSubmission(result))
     )
@@ -345,17 +385,46 @@ export class HostBrowser {
       return result as Result<M>;
     }
     const ack = result as BrowserAck;
+    const tabChange =
+      method === "browser.page.command" &&
+      "op" in params &&
+      ["createTab", "closeTab", "selectPage"].includes(params.op);
+    if (tabChange && "fence" in params) {
+      const selected = ack.state?.fence.page;
+      if (
+        !selected ||
+        !sameSession(params.fence.page, selected) ||
+        !Array.isArray(result.pages) ||
+        result.pages.some((p) => !sameSession(params.fence.page, p)) ||
+        (result.pages.length
+          ? !result.pages.some((p) => equal(p, selected))
+          : params.op !== "closeTab" || !ack.state?.cleanupConfirmed) ||
+        (params.op === "selectPage" && selected.pageId !== params.pageId)
+      )
+        throw Error("Invalid tab receipt");
+    }
     if (
       this.connection !== connection ||
       ack.commandId !== commandId ||
       !ack.state ||
       !equal(ack.state.fence.page.target, this.config.target) ||
-      ("fence" in params && !equal(params.fence.page, ack.state.fence.page)) ||
+      ("fence" in params && !tabChange && !equal(params.fence.page, ack.state.fence.page)) ||
       (method === "browser.control.take" && ack.state.owner !== "human") ||
       (method === "browser.control.release" && ack.state.owner !== "agent") ||
-      (method === "browser.close" ? !ack.state.cleanupConfirmed : ack.state.phase !== "ready")
+      (method === "browser.close" || (tabChange && ack.state.cleanupConfirmed)
+        ? !ack.state.cleanupConfirmed
+        : ack.state.phase !== "ready")
     )
       throw Error("Browser command unconfirmed");
+    if (
+      this.state &&
+      sameSession(this.state.fence.page, ack.state.fence.page) &&
+      ack.state.revision < this.state.revision
+    )
+      throw Error("Stale browser receipt");
+    if (method === "browser.session.open") this.pages = [ack.state.fence.page];
+    if (tabChange) this.pages = result.pages as BrowserFence["page"][];
+    if (ack.state.cleanupConfirmed) this.pages = [];
     this.publish(ack.state);
     if (this.connection !== connection) throw Error("Browser disconnected");
     return result as Result<M>;
@@ -371,8 +440,8 @@ export class HostBrowser {
       crypto.randomUUID(),
     );
   }
-  async show(fence: BrowserFence, frames = true) {
-    if (this.subscription && (!frames || this.subscription.stream)) return;
+  async show(fence: BrowserFence, frames = true, refresh = false) {
+    if (!refresh && this.subscription && (!frames || this.subscription.stream)) return;
     const previous = this.subscription;
     const revision = ++this.revision;
     const connection = this.connection;

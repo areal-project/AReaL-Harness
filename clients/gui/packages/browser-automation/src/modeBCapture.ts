@@ -108,7 +108,12 @@ export async function guardedCapture(
     if (result.type !== "function" || !result.objectId) return;
     guard = result.objectId;
     if ((await opaque()) || !unchanged()) return;
-    bytes = await page.screenshot({ type, clip, ...(type === "jpeg" ? { quality: 70 } : {}) });
+    bytes = await page.screenshot({
+      type,
+      scale: "css",
+      clip,
+      ...(type === "jpeg" ? { quality: 70 } : {}),
+    });
     if (await opaque()) return;
     const after = await finish(guard);
     guard = undefined;

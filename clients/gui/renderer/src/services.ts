@@ -304,6 +304,7 @@ export interface PlatformServices {
   onTheme(listener: (theme: { platform?: string; dark: boolean; id: string }) => void): () => void;
   preview(params: Exclude<PreviewRequest, { operation: "show" }>): Promise<Data>;
   preview(params: PreviewRequest): Promise<Data | null>;
+  browserData?(params: Data): Promise<Data>;
   browserFrames?(listener: (image?: ImageBitmap) => void): () => void;
   onPreviewEvent?(listener: (event: Data) => void): () => void;
 }
@@ -385,7 +386,12 @@ async function executeCall<N extends CommandName, P extends CommandParams<N>>(
   params: P,
 ): Promise<CommandResponse<N, P>> {
   const contract: typeof import("./desktop-services.js") = await import("./desktop-services.js");
-  const shell = contract.shellOperation(name, params);
+  if (services.browserFrames && name === "browserData") {
+    if (!services.browserData)
+      throw Object.assign(Error("Browser profile unavailable"), { code: "CAPABILITY_UNAVAILABLE" });
+    return (await services.browserData(params)) as CommandResponse<N, P>;
+  }
+  const shell = contract.shellOperation(name, params, Boolean(services.browserFrames));
   if (shell) {
     if (!services.shell)
       throw Object.assign(new Error("此功能需要桌面应用"), { code: "CAPABILITY_UNAVAILABLE" });

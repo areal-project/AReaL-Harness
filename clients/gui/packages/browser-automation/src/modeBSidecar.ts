@@ -39,10 +39,11 @@ export class ModeBSidecar {
 
   private constructor(
     private readonly browser: Browser,
-    private readonly page: Page,
+    readonly page: Page,
     readonly browserPid: number,
-    private readonly input: CDPSession,
+    readonly input: CDPSession,
     private readonly headed: boolean,
+    private readonly shared = false,
   ) {
     page.on("framenavigated", (frame) =>
       this.invalidate(frame === page.mainFrame() ? "navigation" : "subframe"),
@@ -50,7 +51,7 @@ export class ModeBSidecar {
     page.on("framedetached", () => this.invalidate("subframe"));
     page.once("close", () => this.invalidate("close"));
     page.once("crash", () => this.invalidate("crash"));
-    browser.once("disconnected", () => this.invalidate("disconnect"));
+    if (!shared) browser.once("disconnected", () => this.invalidate("disconnect"));
   }
 
   private invalidate(reason: Invalidation) {
@@ -66,7 +67,8 @@ export class ModeBSidecar {
     }
     const receipt = this.control.invalidate(reason);
     this.closing = Promise.resolve().then(async () => {
-      await this.browser.close();
+      if (this.shared) await this.page.close();
+      else await this.browser.close();
       return receipt;
     });
     void this.closing.catch((error: unknown) => logger.debug("Sidecar close failed", error));
@@ -117,6 +119,18 @@ export class ModeBSidecar {
       channel: "chromium",
     });
     return this.attach(browser, headless, options.url);
+  }
+
+  static async tab(
+    context: import("playwright-core").BrowserContext,
+    policy: import("./modeBPolicy.js").NetworkPolicy,
+  ) {
+    const page = await context.newPage();
+    policy.manage(page);
+    const input = await context.newCDPSession(page);
+    const side = new ModeBSidecar(context.browser()!, page, 0, input, false, true);
+    await side.blockHuman();
+    return side;
   }
 
   static async attach(

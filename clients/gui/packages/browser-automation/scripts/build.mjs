@@ -3,7 +3,17 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 await build({
   absWorkingDir: root,
-  entryPoints: ["src/index.ts", "src/host-tool.ts", "src/modeBWorker.ts", "src/modeBBroker.ts"],
+  entryPoints: [
+    "src/index.ts",
+    "src/host-tool.ts",
+    "src/modeBWorker.ts",
+    "src/modeBBroker.ts",
+    "src/modeBPages.ts",
+    "src/modeBPolicy.ts",
+    "src/features/annotation.ts",
+    "src/features/profile.ts",
+    "src/features/transfer.ts",
+  ],
   outdir: "dist",
   outExtension: { ".js": ".cjs" },
   platform: "node",

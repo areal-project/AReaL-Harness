@@ -1,3 +1,5 @@
+import type { Data } from "./services.js";
+import { profile } from "./host-browser/profile.js";
 import { candidatePreview } from "./host-browser-preview.js";
 import {
   createStreamingFrameCoalescer,
@@ -1792,7 +1794,12 @@ export function createHostReadServices(
       },
       preview: unavailable,
     }),
-    ...(options.browser ? candidatePreview(options.browser) : {}),
+    ...(options.browser
+      ? {
+          ...candidatePreview(options.browser),
+          browserData: async (params: Data) => profile.data(options.browser!, params),
+        }
+      : {}),
     chooseProject: (pick) =>
       chooseHostProject(client, desktop?.pickProjectDirectory ?? pick, librarySourceId),
     ...(nativeFileOpen && {

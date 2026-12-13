@@ -379,3 +379,106 @@ scenario(
     assert.equal(await s.pixels("png"), undefined);
   },
 );
+
+for (const name of ["annotation", "transfer", "profile"]) {
+  const verify = require("./" + name + ".test.cjs");
+  test(name + " rejects disabled operations without side effects", async () => {
+    await verify();
+  });
+}
+
+test("control port rotation, aliases and protocol boundaries apply to redirected CDP requests", async () => {
+  const { NetworkPolicy, permits } = require("../dist/modeBPolicy.cjs");
+  for (const host of [
+    "localhost",
+    "127.0.0.1",
+    "[::1]",
+    "alias.invalid",
+    "198.18.1.1",
+    "10.0.0.2",
+  ]) {
+    assert(!permits("http://" + host + ":1234/", [1234]));
+    assert(permits("http://" + host + ":1234/", [2345]));
+  }
+  assert(!permits("https://example.org/", [443]));
+  assert(!permits("ws://example.org/", [80], true));
+  assert(!permits("ws://example.org/", [443]));
+  assert(permits("wss://example.org/", [80], true));
+  assert(!permits("http://user:pass@example.org/", [443]));
+  assert(!permits("file:///tmp/", [80]));
+  assert(!permits("https://example.org/", []));
+  let ports = [80];
+  const policy = new NetworkPolicy(async () => ports);
+  const requestId = "redirect";
+  policy.observe({
+    sessionId: "session",
+    method: "Fetch.requestPaused",
+    params: { requestId, request: { url: "https://example.org/" } },
+  });
+  ports = [443];
+  assert.equal(
+    (
+      await policy.send({
+        sessionId: "session",
+        method: "Fetch.continueRequest",
+        params: { requestId },
+      })
+    ).method,
+    "Fetch.failRequest",
+  );
+});
+
+test("real multi-page session stops in-flight resources without closing a tab", async (t) => {
+  const { chromium } = require("playwright-core");
+  const { Pages } = require("../dist/modeBPages.cjs");
+  const { NetworkPolicy } = require("../dist/modeBPolicy.cjs");
+  const browser = await chromium.launch({
+    headless: true,
+    channel: "chromium",
+    chromiumSandbox: true,
+    executablePath: process.env.CHROMIUM_EXECUTABLE_PATH,
+  });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const policy = new NetworkPolicy(async () => [443]);
+  await policy.install(context);
+  const pages = new Pages(context, policy);
+  const start = Promise.withResolvers(),
+    end = Promise.withResolvers();
+  const server = createServer((req, res) => {
+    if (req.url === "/slow") {
+      start.resolve();
+      res.once("close", () => end.resolve());
+      return;
+    }
+    res.setHeader("Content-Type", "text/html");
+    res.end('<img src="/slow">');
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const first = await pages.add("first", { width: 500, height: 400, scale: 1 });
+  await pages.command("first", {
+    op: "navigate",
+    url: "http://127.0.0.1:" + server.address().port + "/",
+  });
+  await start.promise;
+  assert(first.loading);
+  await pages.command("first", { op: "stop" });
+  await end.promise;
+  assert(!first.loading && !first.side.page.isClosed());
+  const second = await pages.command("first", { op: "createTab" });
+  const third = await pages.command(second, { op: "createTab" });
+  assert.equal(context.pages().length, 3);
+  assert.equal(await pages.command(second, { op: "closeTab", pageId: second }), third);
+  assert.equal(await pages.command(third, { op: "closeTab", pageId: third }), "first");
+  await assert.rejects(pages.command("first", { op: "selectPage", pageId: third }));
+  await assert.rejects(
+    pages.command("first", { op: "setViewport", width: 0, height: 500, scale: 1 }),
+  );
+  assert.equal(await pages.command("first", { op: "closeTab", pageId: "first" }), undefined);
+  assert.equal(context.pages().length, 0);
+});

@@ -145,7 +145,9 @@ export function initializeDesktopServices(
 export function shellOperation(
   name: string,
   request: Record<string, unknown>,
+  candidate = false,
 ): keyof ShellRequests | undefined {
+  if (candidate && name === "browserData") return undefined;
   if (name === "serviceLifecycle") return "hostLifecycle";
   if (name === "hostInstallation") return name;
   if (name === "bugReport" || name === "browserData" || name === "exportDiagnostics") return name;
