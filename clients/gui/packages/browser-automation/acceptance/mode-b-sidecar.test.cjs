@@ -498,7 +498,11 @@ if (process.env.MODE_B_HEADED === "1") {
       await page.setContent('<input id="name" value="draft">');
       await s.userTakeover();
       await page.locator("#name").focus();
-      await page.keyboard.press("End");
+      await page.locator("#name").evaluate((field) => {
+        field.setSelectionRange(field.value.length, field.value.length);
+        if (document.activeElement !== field || field.selectionStart !== field.value.length)
+          throw Error("Form focus unavailable");
+      });
       if (process.platform === "darwin") {
         const front = execFileSync(
           "/usr/bin/osascript",
@@ -520,6 +524,8 @@ assert cg.CGPreflightPostEventAccess()
 cg.CGEventCreateKeyboardEvent.restype=c.c_void_p
 for down in [True,False]:
     event=cg.CGEventCreateKeyboardEvent(None,7,down)
+    cg.CGEventSetFlags(c.c_void_p(event),c.c_uint64(0))
+    cg.CGEventKeyboardSetUnicodeString(c.c_void_p(event),1,c.byref(c.c_uint16(ord("x"))))
     cg.CGEventPostToPid(int(sys.argv[1]),c.c_void_p(event))
 `,
           String(s.browserPid),
