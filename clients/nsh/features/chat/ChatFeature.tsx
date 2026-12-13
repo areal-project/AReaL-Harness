@@ -101,18 +101,25 @@ export function ChatFeature(props: ChatFeatureProps) {
     });
   };
 
-  if (props.store) {
-    void Promise.resolve(props.store.loadDraft(props.projectId, props.threadId)).then((saved) => {
-      if (!saved) return;
+  let disposed = false;
+  const restore = async () => {
+    const saved = await props.store?.loadDraft(props.projectId, props.threadId);
+    if (!disposed && saved && workflow.currentDraftRevision() === 1) {
       workflow.setDraftRevision(saved.revision);
       composerState.set(composer.setDraft(saved.text));
-    });
-  }
-
-  void workflow
-    .open(syncSnapshot)
+    }
+    if (disposed) return;
+    const state = await workflow.open(syncSnapshot);
+    if (!disposed && state.pendingUnknownCount && props.capabilities.canCheckReceipt)
+      await workflow.reconcileUnknown(() => {
+        composerState.set(composer.setDraft(""));
+        persistDraft("");
+      }, syncSnapshot);
+  };
+  void restore()
     .catch(() => error.set("Could not open conversation"));
   cleanup(() => {
+    disposed = true;
     stopStream();
     workflow.dispose();
   });

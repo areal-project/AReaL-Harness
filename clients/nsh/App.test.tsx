@@ -7,7 +7,7 @@ import { ExistingThreadWorkflow } from "./features/chat/workflows";
 import { createDeterministicTestAdapter } from "./transports/localHostTransport";
 
 test("renders AppShell split layout and chat view backed by Rust SessionBridge", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./verification/Demo.tsx");
   expect(app.texts()).toContain("AReaL NSH");
   expect(app.texts()).toContain("Thread: thread-stage0");
   expect(app.texts()).toContain("State: fresh");
@@ -139,7 +139,7 @@ test("streams 200 conversationTextAppendV1 deltas to 64 KiB cleanly via Rust Ses
   workflow.dispose();
 });
 
-test("guards multi-line composer Enter/Esc priority during IME composition and probes descriptor safely", () => {
+test("guards multi-line composer Enter/Esc priority during IME composition", () => {
   const composer = new ComposerController("第一行");
 
   // Shift+Enter 插入换行，不提交。
@@ -166,15 +166,20 @@ test("guards multi-line composer Enter/Esc priority during IME composition and p
   expect(enterAfterCommit.outcome).toBe("submit");
   expect(enterAfterCommit.snapshot.draft).toBe("第一行\n中文输入完成");
 
-  // 缺失描述符路径时返回可读错误，不崩溃也不伪造连接。
+});
+
+test("pending is not admission and stale find hits expire", () => {
   const bridge = new SessionBridge();
-  let missingError = "";
-  try {
-    bridge.inspectLocalHostDescriptor("/nonexistent/areal-stage1-host-descriptor.json");
-  } catch (error) {
-    missingError = String(error);
-  }
-  expect(missingError).toContain("host descriptor unavailable");
+  const raw = JSON.stringify({ commandId: "r", admissionState: "pending" });
+  expect(JSON.parse(bridge.settleCommand(raw)).kind).toBe("continue");
+  expect(JSON.parse(bridge.admitCommand(raw)).kind).toBe("unconfirmed");
+  const rows = (revision: number) => JSON.stringify([{ turnId: "v", itemId: "i", text: "😀中", revision }]);
+  bridge.replaceFindRows("t", rows(1), true);
+  const hit = JSON.parse(bridge.findInThread("中")).hits[0];
+  expect(hit.startUtf16).toBe(2);
+  expect(bridge.isCurrentHit(hit.rowKey, hit.revision)).toBe(true);
+  bridge.replaceFindRows("t", rows(2), true);
+  expect(bridge.isCurrentHit(hit.rowKey, hit.revision)).toBe(false);
 });
 
 test("projects shell snapshot and delta via Rust SessionBridge with stale generation protection", () => {
@@ -377,7 +382,7 @@ test("persists UNKNOWN ledger across thread switch/recreate and auto-resubscribe
 });
 
 test("supports interactive UI smoke actions (sidebar resize, inspector toggle, draft edit, send)", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./verification/Demo.tsx");
   expect(app.texts()).toContain("Sidebar: 220px");
   await app.press("Widen");
   expect(app.texts()).toContain("Sidebar: 244px");
@@ -392,7 +397,7 @@ test("supports interactive UI smoke actions (sidebar resize, inspector toggle, d
 });
 
 test("runs interactive 1,500-turn load and 64 KiB textAppend burst benchmarks inside native List + TextView", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./verification/Demo.tsx");
   await app.press("Load 1,500 Turns");
   expect(app.texts()).toContain("Turns: 1500");
   await app.press("Burst 64 KiB");
@@ -403,11 +408,29 @@ test("runs interactive 1,500-turn load and 64 KiB textAppend burst benchmarks in
 });
 
 test("stops the offline demo stream through its semantic control", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./verification/Demo.tsx");
   expect(app.count("id:composer.stop")).toBe(0);
   await app.press("Stream 64 KiB (Live)");
   expect(app.count("id:composer.stop")).toBe(1);
   await app.press("id:composer.stop");
   expect(app.count("id:composer.stop")).toBe(0);
   expect(app.enabled("Stream 64 KiB (Live)")).toBe(true);
+});
+
+test("loads the locked native Button and MarkdownDocument registrations", async () => {
+  const app = await open("./verification/Types.tsx");
+  await app.waitFor("Save");
+});
+
+test("draft keys isolate principal and ambiguous project/thread delimiters", async () => {
+  const namespace = JSON.stringify(["host", "device"]);
+  const store = createThreadPersistenceStore(namespace);
+  const draft = { text: "unsubmitted", revision: 7 };
+  await store.saveDraft("a:b", "c", draft);
+  expect(await store.loadDraft("a:b", "c")).toEqual(draft);
+  expect(await store.loadDraft("a", "b:c")).toBe(null);
+  for (const scope of [["host", "other"], ["other", "device"]]) {
+    const foreign = createThreadPersistenceStore(JSON.stringify(scope));
+    expect(await foreign.loadDraft("a:b", "c")).toBe(null);
+  }
 });

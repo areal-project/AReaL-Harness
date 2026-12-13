@@ -1,3 +1,4 @@
+import { Application } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import {
   Scroll,
@@ -19,12 +20,24 @@ import type { ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/
 import { ActionButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
 import { surfacePalette, tokens } from "../ui-kit/tokens";
 
+export type ShellSlotProps = {
+  adapter: ShellHostAdapter;
+  projects: ShellProjectRow[];
+  active: { projectId: string; threadId: string } | null;
+  select(target: { projectId: string; threadId: string }): void;
+};
 export type AppShellProps = {
+  slots?: Partial<
+    Record<
+      "sidebar" | "diff" | "surfaces",
+      (props: ShellSlotProps) => ReturnType<typeof ChatFeature>
+    >
+  > & { chat?: typeof ChatFeature };
   adapter: ShellHostAdapter;
   demo: boolean;
 };
 
-type ShellProjectRow = {
+export type ShellProjectRow = {
   projectId: string;
   name?: string;
   summaries?: { items?: Array<{ id: string; name?: string }> };
@@ -52,15 +65,24 @@ function formatMemoryMiB(bytes: number | null | undefined): string {
 }
 
 /** 跨 Thread 切换和进程重启的未决账本/草稿存储：内存即时命中 + NSH Storage 落盘。 */
-export function createThreadPersistenceStore(namespace: string): ThreadPersistenceStore {
+export function createThreadPersistenceStore(namespace: string): ThreadPersistenceStore & {
+  flush(): Promise<void>;
+} {
+  let pending = Promise.resolve();
+  const save = (key: string, value: string) => {
+    // Storage 异步完成，按编辑顺序提交，退出时等待已入队的保存。
+    pending = pending.then(() => Storage.setItem(key, value)).catch(() => {});
+    return pending;
+  };
   const memoryLedgers = new Map<string, string>();
   const memoryDrafts = new Map<string, { text: string; revision: number }>();
   const ledgerKey = (projectId: string, threadId: string) =>
-    `areal:nsh:${namespace}:ledger:${projectId}:${threadId}`;
+    JSON.stringify(["areal:nsh", namespace, "ledger", projectId, threadId]);
   const draftKey = (projectId: string, threadId: string) =>
-    `areal:nsh:${namespace}:draft:${projectId}:${threadId}`;
+    JSON.stringify(["areal:nsh", namespace, "draft", projectId, threadId]);
 
   return {
+    flush: () => pending,
     async loadLedger(projectId, threadId) {
       const key = ledgerKey(projectId, threadId);
       if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
@@ -75,11 +97,7 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
     async saveLedger(projectId, threadId, ledgerJson) {
       const key = ledgerKey(projectId, threadId);
       memoryLedgers.set(key, ledgerJson);
-      try {
-        await Storage.setItem(key, ledgerJson);
-      } catch {
-        // 无持久化后端（如精简 headless 环境）时保留内存态。
-      }
+      await save(key, ledgerJson);
     },
     async loadDraft(projectId, threadId) {
       const key = draftKey(projectId, threadId);
@@ -101,11 +119,7 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
     async saveDraft(projectId, threadId, draft) {
       const key = draftKey(projectId, threadId);
       memoryDrafts.set(key, draft);
-      try {
-        await Storage.setItem(key, JSON.stringify(draft));
-      } catch {
-        // 忽略存储写入异常。
-      }
+      await save(key, JSON.stringify(draft));
     },
   };
 }
@@ -116,7 +130,8 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
  */
 export function AppShell(props: AppShellProps) {
   const shellBridge = new SessionBridge();
-  const threadStore = createThreadPersistenceStore(props.demo ? "demo" : "live");
+  let threadStore: ReturnType<typeof createThreadPersistenceStore>;
+  const Chat = props.slots?.chat ?? ChatFeature;
   const sidebarWidth = signal(220);
   const inspectorOpen = signal(false);
   const fpsOverlay = signal(false);
@@ -134,26 +149,73 @@ export function AppShell(props: AppShellProps) {
     // headless 测试环境无图形性能监视器。
   }
 
-  void props.adapter
-    .subscribeShell(({ snapshot, delta, ...identity }) => {
-      if (disposed) return;
-      if (snapshot)
-        shellBridge.installShellSnapshot(JSON.stringify(identity), JSON.stringify(snapshot));
-      else if (delta)
-        shellBridge.applyShellDelta(JSON.stringify(identity), JSON.stringify(delta));
-      const rows = parseShellProjects(shellBridge.shellProjectsJson);
-      projects.set(rows);
-      status.set("No conversations available");
-      if (!active()) {
-        const first = rows.find((row) => row.summaries?.items?.length);
-        const thread = first?.summaries?.items?.[0];
-        if (first && thread) active.set({ projectId: first.projectId, threadId: thread.id });
-      }
-    })
-    .catch(() => status.set("Could not connect to local Host"));
+  const slotProps = (): ShellSlotProps => ({
+    adapter: props.adapter,
+    projects: projects(),
+    active: active(),
+    select: (target) => active.set(target),
+  });
+  let previous: ReturnType<typeof active>;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const reconnect = () => {
+    clearTimeout(retry);
+    if (disposed) return;
+    void props.adapter
+      .subscribeShell(({ snapshot, delta, ...identity }) => {
+        if (disposed) return;
+        if (snapshot) {
+          const owner = props.adapter.authority?.();
+          if (!props.demo && !owner) throw Error("Missing Host identity");
+          threadStore ??= createThreadPersistenceStore(
+            owner ? JSON.stringify([owner.hostId, owner.principal]) : "demo",
+          );
+          shellBridge.installShellSnapshot(JSON.stringify(identity), JSON.stringify(snapshot));
+        } else if (delta)
+          shellBridge.applyShellDelta(JSON.stringify(identity), JSON.stringify(delta));
+        const rows = parseShellProjects(shellBridge.shellProjectsJson);
+        projects.set(rows);
+        status.set("No conversations available");
+        if (!active()) {
+          if (
+            previous &&
+            rows.some(
+              (row) =>
+                row.projectId === previous?.projectId &&
+                row.summaries?.items?.some((item) => item.id === previous?.threadId),
+            )
+          ) {
+            active.set(previous);
+            return;
+          }
+          const first = rows.find((row) => row.summaries?.items?.length);
+          const thread = first?.summaries?.items?.[0];
+          if (first && thread) active.set({ projectId: first.projectId, threadId: thread.id });
+        }
+      })
+      .catch((error) => {
+        if (disposed) return;
+        status.set(String(error));
+        retry = setTimeout(reconnect, 5000);
+      });
+  };
+  const stop = props.adapter.onDisconnect?.(() => {
+    previous = active();
+    projects.set([]);
+    active.set(null);
+    status.set("Start AReaL Host or reconnect");
+    retry = setTimeout(reconnect, 750);
+  });
+  reconnect();
 
+  const unsubscribeQuit = Application.on("quit", async () => {
+    props.adapter.close();
+    await threadStore?.flush();
+  });
   cleanup(() => {
+    unsubscribeQuit();
     disposed = true;
+    clearTimeout(retry);
+    stop?.();
     props.adapter.close();
   });
 
@@ -215,7 +277,7 @@ export function AppShell(props: AppShellProps) {
           AReaL NSH
         </Text>
         <StatusPill
-          label={props.demo ? "Benchmark Demo" : "Live Isolated Host"}
+          label={props.demo ? "Benchmark Demo" : "Local Host"}
           tone={props.demo ? "accent" : "success"}
         />
         <StatusPill label={`Sidebar: ${sidebarWidth()}px`} />
@@ -248,6 +310,7 @@ export function AppShell(props: AppShellProps) {
         </Text>
         <View style={{ gap: tokens.spacing.xs }}>
           {() =>
+            props.slots?.sidebar?.(slotProps()) ??
             projects().map((project) => (
               <View
                 role="group"
@@ -257,8 +320,7 @@ export function AppShell(props: AppShellProps) {
               >
                 {(project.summaries?.items ?? []).map((summary) => {
                   const isSelected =
-                    active()?.projectId === project.projectId &&
-                    active()?.threadId === summary.id;
+                    active()?.projectId === project.projectId && active()?.threadId === summary.id;
                   return (
                     <ActionButton
                       testID={`sidebar.thread/${encodeURIComponent(project.projectId)}/${encodeURIComponent(summary.id)}`}
@@ -284,25 +346,29 @@ export function AppShell(props: AppShellProps) {
         {() => {
           const target = active();
           return target ? (
-            <ChatFeature
+            <Chat
               adapter={props.adapter}
               projectId={target.projectId}
               threadId={target.threadId}
               demo={props.demo}
               store={threadStore}
               onBenchmarkMetrics={(next) => metrics.set(next)}
-              capabilities={{
-                canSend: true,
-                canLoadHistory: false,
-                canCheckReceipt: true,
-              }}
+              capabilities={
+                props.adapter.authority?.()?.capabilities ?? {
+                  canSend: true,
+                  canLoadHistory: false,
+                  canCheckReceipt: true,
+                }
+              }
             />
           ) : (
             <View style={{ flex: 1, padding: tokens.spacing.lg }}>
               <Text style={{ color: surfacePalette(colorScheme()).muted }}>{status()}</Text>
+              <ActionButton label="Reconnect" onPress={reconnect} />
             </View>
           );
         }}
+        {() => props.slots?.surfaces?.(slotProps()) ?? null}
       </ResizablePanel>
 
       <ResizablePanel
@@ -317,6 +383,7 @@ export function AppShell(props: AppShellProps) {
           backgroundColor: surfacePalette(colorScheme()).sidebarBg,
         }}
       >
+        {() => props.slots?.diff?.(slotProps()) ?? null}
         <Scroll style={{ flex: 1 }}>
           <View style={{ gap: tokens.spacing.sm }}>
             <Text
@@ -345,7 +412,11 @@ export function AppShell(props: AppShellProps) {
               const dropLabel = stats ? `${(stats.dropped * 100).toFixed(1)}%` : "—";
               return (
                 <View style={{ gap: tokens.spacing.xs }}>
-                  <MetricRow label="Frame Rate" value={fpsLabel} hint={`Dropped frames: ${dropLabel}`} />
+                  <MetricRow
+                    label="Frame Rate"
+                    value={fpsLabel}
+                    hint={`Dropped frames: ${dropLabel}`}
+                  />
                   <MetricRow
                     label="NSH Physical Memory"
                     value={formatMemoryMiB(stats?.memory)}

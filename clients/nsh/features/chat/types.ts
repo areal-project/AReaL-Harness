@@ -4,6 +4,9 @@
  * - `ChatHostAdapter` 由 `app-shell` 注入具体传输实现，Feature 自身零传输依赖。
  */
 export type SessionCapabilities = {
+  canApprove?: boolean;
+  canInterrupt?: boolean;
+  canManage?: boolean;
   canSend: boolean;
   sendDisabledReason?: string;
   canLoadHistory: boolean;
@@ -46,6 +49,8 @@ export type OpenSessionResult = {
 };
 
 export type SendTurnRequest = {
+  connectionId: string;
+  subscriptionId: string;
   requestId: string;
   projectId: string;
   threadId: string;
@@ -82,6 +87,7 @@ export type ShellFrame = {
 };
 
 export type ShellHostAdapter = ChatHostAdapter & {
+  authority?(): { hostId: string; principal: string; capabilities: SessionCapabilities } | undefined;
   subscribeShell(listener: (frame: ShellFrame) => void): Promise<void>;
   close(): void;
 };

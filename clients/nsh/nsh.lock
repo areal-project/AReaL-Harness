@@ -28,6 +28,14 @@
       "dependencies": [
         "nsh-icon"
       ]
+    },
+    {
+      "name": "nsh-longbridge",
+      "version": "0.1.0",
+      "source": "git+https://github.com/longbridge/nsh-longbridge?rev=a1b62cce38f403fa4b6f5305f3e892d0e0472b12",
+      "commit": "a1b62cce38f403fa4b6f5305f3e892d0e0472b12",
+      "dir": "github.com/longbridge/nsh-longbridge/a1b62cce38f4",
+      "module": "nsh-longbridge"
     }
   ]
 }

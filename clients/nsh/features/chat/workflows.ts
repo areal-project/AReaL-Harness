@@ -109,7 +109,7 @@ export class ExistingThreadWorkflow {
   }
 
   readSnapshot(): ReadingSnapshot {
-    const { threadId, turns } = parseSnapshotTurns(this.bridge.snapshotJson);
+    const { threadId, turns } = parseSnapshotTurns(this.bridge.freshness === "stale" ? this.bridge.sanitizedDisplay() : this.bridge.snapshotJson);
     const freshnessRaw = this.bridge.freshness;
     const freshness = freshnessRaw === "fresh" || freshnessRaw === "stale" ? freshnessRaw : "idle";
     return {
@@ -184,6 +184,9 @@ export class ExistingThreadWorkflow {
       this.opened.writable === false
     )
       return;
+    const original = this.opened;
+    const expectedConfigRevision = JSON.parse(this.bridge.snapshotJson)?.thread?.desktop?.configuration
+      ?.revision;
     const revisionAtSend = this.draftRevision;
     const acceptedInLedger = this.bridge.beginSubmission(
       requestId,
@@ -195,17 +198,20 @@ export class ExistingThreadWorkflow {
       return;
     }
     await this.persistLedger();
+    if (this.disposed) return;
     try {
       const result = await this.adapter.sendTurn({
         requestId,
         projectId: this.projectId,
         threadId: this.threadId,
         text,
-        serviceGeneration: this.opened.identity.serviceGeneration,
-        gatewayGeneration: this.opened.identity.gatewayGeneration,
-        expectedConfigRevision: JSON.parse(this.bridge.snapshotJson)?.thread?.desktop?.configuration
-          ?.revision,
+        connectionId: original.identity.connectionId,
+        subscriptionId: original.identity.subscriptionId,
+        serviceGeneration: original.identity.serviceGeneration,
+        gatewayGeneration: original.identity.gatewayGeneration,
+        expectedConfigRevision,
       });
+      if (this.disposed) return;
       const effectsJson = this.bridge.settleSubmissionReceipt(
         requestId,
         JSON.stringify(result),
@@ -214,6 +220,7 @@ export class ExistingThreadWorkflow {
       await this.persistLedger();
       this.applyClearDraftEffects(effectsJson, onClearDraft);
     } catch (error) {
+      if (this.disposed) return;
       const reason = error instanceof Error ? error.message : "transport_lost";
       this.bridge.onTransportLost(reason);
       await this.persistLedger();
@@ -227,11 +234,14 @@ export class ExistingThreadWorkflow {
     onChange: (snapshot: ReadingSnapshot) => void,
   ): Promise<void> {
     await this.hydrateLedger();
+    if (this.bridge.freshness !== "fresh" && !this.disposed) await this.open(onChange);
+    if (this.disposed) return;
     const effects = JSON.parse(this.bridge.onConnected()) as ClientEffect[];
     for (const item of effects) {
       if (item.kind === "recovery" && item.effect.kind === "checkCommandReceipt") {
         const { requestId, projectId, threadId } = item.effect;
         const receipt = await this.adapter.checkCommandReceipt(requestId, projectId, threadId);
+        if (this.disposed) return;
         const settleJson = this.bridge.settleSubmissionReceipt(
           requestId,
           JSON.stringify(receipt),
@@ -242,10 +252,10 @@ export class ExistingThreadWorkflow {
       }
     }
     onChange(this.readSnapshot());
-    if (this.bridge.freshness !== "fresh" && !this.disposed) await this.open(onChange);
   }
 
   private applyClearDraftEffects(effectsJson: string, onClearDraft: () => void): void {
+    if (this.disposed) return;
     const effects = JSON.parse(effectsJson) as ClientEffect[];
     for (const item of effects) {
       if (item.kind === "recovery" && item.effect.kind === "clearDraftIfRevisionMatches") {

@@ -1,4 +1,4 @@
-use nsh_base::text_view::{Document, MarkdownStream, Parser};
+use nsh_base::text_view::{Document, Parser};
 use nsh_core::prelude::*;
 use nsh_engine::{Bundle, EngineConfig};
 use nsh_testing::Headless;
@@ -12,20 +12,12 @@ fn native(registry: &mut Registry) {
 }
 
 #[class]
-pub struct Stream {
-    parser: MarkdownStream,
-}
+pub struct Stream;
 
 #[class]
 impl Stream {
     pub fn new() -> Self {
-        Self {
-            parser: MarkdownStream::new(Parser::new()),
-        }
-    }
-
-    pub fn update(&mut self, source: String) -> Document {
-        self.parser.update(source)
+        Self
     }
 
     pub fn verify(&self, source: String, document: Document) {
@@ -39,15 +31,20 @@ fn streamed_document_crosses_native_module() {
     let mut config = EngineConfig::new(Bundle::source(
         r#"
         import { Stream } from "markdown-probe";
-        const stream = new Stream();
+        import { MarkdownDocument } from "areal-nsh-native";
+        const stream = new MarkdownDocument();
+        const verifier = new Stream();
         for (const text of ["中文", "中文\n\n**bold", "中文\n\n**bold**", "edited"]) {
             const doc = stream.update(text);
-            stream.verify(text, doc);
+            verifier.verify(text, doc);
         }
     "#
         .to_owned(),
     ));
-    config.ui_sets = vec![__nsh_native_module()];
+    config.ui_sets = vec![
+        __nsh_native_module(),
+        areal_nsh_native::__nsh_native_module(),
+    ];
     Headless::start(config).unwrap();
     assert_eq!(ROUND_TRIPS.load(Ordering::Relaxed), 4);
 }

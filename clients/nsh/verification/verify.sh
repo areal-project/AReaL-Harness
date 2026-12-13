@@ -8,6 +8,7 @@ case "${1:-all}" in
   all)
     bash verification/verify.sh cold-start
     bash scripts/smoke.sh --require-nsh
+    ../gui/packages/ui/node_modules/.bin/tsc --project tsconfig.json --noEmit
     for workspace in .nsh/rust-describe .nsh/rust; do
       scripts/nsh.sh verify-graph "$workspace/Cargo.toml"
     done
@@ -24,7 +25,19 @@ case "${1:-all}" in
       cargo tree --locked -d --manifest-path "$manifest"
       cargo metadata --locked --format-version 1 --manifest-path "$manifest" |
         python3 -c 'import json, sys
-cores = [(p["version"],p["source"]) for p in json.load(sys.stdin)["packages"] if p["name"]=="nsh-core"]
+packages = json.load(sys.stdin)["packages"]
+cores = [(p["version"],p["source"]) for p in packages if p["name"]=="nsh-core"]
+bases = [(p["version"],p["source"]) for p in packages if p["name"]=="nsh-base"]
+if bases != cores:
+    sys.exit("inconsistent nsh-base graph")
+if any(p["name"]=="nsh-host-verification" for p in packages):
+    dep=json.load(open("nsh.json"))["dependencies"]["nsh-longbridge"]
+    locked=next(p for p in json.load(open("nsh.lock"))["packages"] if p["name"]=="nsh-longbridge")
+    source="git+https://github.com/"+dep["github"]+"?rev="+dep["rev"]
+    if (locked["commit"]!=dep["rev"] or locked["source"]!=source or
+        [(p["version"],p["source"]) for p in packages if p["name"]=="nsh-longbridge"] !=
+        [("0.1.0",source+"#"+dep["rev"])]):
+        sys.exit("inconsistent Longbridge graph")
 print(cores)
 if cores != [("0.9.0","registry+https://github.com/rust-lang/crates.io-index")]:
     sys.exit("unexpected nsh-core graph")'
