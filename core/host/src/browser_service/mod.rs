@@ -3,10 +3,13 @@ mod annotation;
 mod capture;
 mod profile;
 mod transfer;
+type FeatureFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Value>> + 'a>>;
+type Handler = for<'a> fn(&'a Host, &'a Page, &'a Value, &'a Value) -> FeatureFuture<'a>;
+
 pub(super) struct Feature {
     pub enabled: bool,
     pub validate: fn(&Value) -> Result<()>,
-    pub handle: fn(&Host, Option<&Page>, &Value, &Value) -> Result<Value>,
+    pub handle: Handler,
     pub event: fn(&Value) -> Option<Value>,
 }
 pub(super) fn feature(group: &str) -> Option<&'static Feature> {
@@ -46,7 +49,7 @@ pub(super) struct ClientEntry {
 pub(super) struct Profile {
     pub id: String,
     pub generation: std::cell::Cell<u64>,
-    pub exclusive: tokio::sync::Mutex<()>,
+    pub exclusive: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(
@@ -180,7 +183,7 @@ impl BrowserService {
                 Rc::new(Profile {
                     id: uuid(),
                     generation: std::cell::Cell::new(1),
-                    exclusive: tokio::sync::Mutex::new(()),
+                    exclusive: Default::default(),
                 })
             })
             .clone()

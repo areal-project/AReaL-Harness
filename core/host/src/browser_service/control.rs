@@ -1,18 +1,14 @@
 use super::*;
 
-impl Page {
-    pub fn emit(&self, event: Value) {
-        let _ = self.updates.send(event);
-    }
-    pub fn snapshot(&self) -> Value {
-        self.state.borrow().clone()
-    }
-    pub fn current(&self, host: &Host, pixels: bool) -> Result<Value> {
-        self.authorized(host, &permissions("browser.session.subscribe", "", pixels))
-    }
-    pub fn authorized(&self, host: &Host, required: &Permissions) -> Result<Value> {
-        let state = self.state.borrow();
-        let local = self.authority.device.is_none() && self.authority.remote.is_none();
+impl Authority {
+    pub fn check(
+        &self,
+        host: &Host,
+        principal: &str,
+        target: &Value,
+        required: &Permissions,
+    ) -> Result<()> {
+        let local = self.device.is_none() && self.remote.is_none();
         ensure!(
             !required.contains(&Permission::LocalHuman) || local,
             "FORBIDDEN"
@@ -24,8 +20,7 @@ impl Page {
                 "manage" => required.contains(&Permission::Manage),
                 _ => true,
             });
-        let target = &state["fence"]["page"]["target"];
-        if let Some(device) = &self.authority.device {
+        if let Some(device) = &self.device {
             ensure!(
                 host.loopback.current(Some(device))
                     && capabilities
@@ -34,10 +29,9 @@ impl Page {
                 "FORBIDDEN"
             );
         }
-        if let Some((generation, revision, kind, transport)) = &self.authority.remote {
+        if let Some((generation, revision, kind, transport)) = &self.remote {
             let config = host.remote.snapshot(&host.migration)?;
-            let active =
-                gateway_owner::grant(&config["config"], &self.principal).context("FORBIDDEN")?;
+            let active = gateway_owner::grant(&config["config"], principal).context("FORBIDDEN")?;
             ensure!(
                 host.gateway.current(generation)
                     && gateway_owner::transport_key(&config["config"], *kind) == *transport
@@ -51,6 +45,50 @@ impl Page {
                 "FORBIDDEN"
             );
         }
+        Ok(())
+    }
+}
+impl Page {
+    pub async fn feature_query(
+        &self,
+        host: &Host,
+        handler: &Feature,
+        method: &str,
+        params: &Value,
+        required: &Permissions,
+    ) -> Result<Value> {
+        let fence = &params["fence"];
+        let check = || {
+            self.authorized(host, required)?;
+            self.validate(fence)
+        };
+        let mut input = params.clone();
+        input["captureGranted"] = json!(self.current(host, true).is_ok());
+        let result = host
+            .browsers()
+            .deployment()?
+            .request_checked(method, fence, &input, check)
+            .await?;
+        check()?;
+        let value = (handler.handle)(host, self, params, &result).await?;
+        check()?;
+        Ok(value)
+    }
+
+    pub fn emit(&self, event: Value) {
+        let _ = self.updates.send(event);
+    }
+    pub fn snapshot(&self) -> Value {
+        self.state.borrow().clone()
+    }
+    pub fn current(&self, host: &Host, pixels: bool) -> Result<Value> {
+        self.authorized(host, &permissions("browser.session.subscribe", "", pixels))
+    }
+    pub fn authorized(&self, host: &Host, required: &Permissions) -> Result<Value> {
+        let state = self.state.borrow();
+        let target = &state["fence"]["page"]["target"];
+        self.authority
+            .check(host, &self.principal, target, required)?;
         let grant = host.browsers().deployment()?.permit(
             host,
             &self.principal,
@@ -266,6 +304,25 @@ impl Page {
         let fence = self.snapshot()["fence"].clone();
         let mut input = params.clone();
         input["commandId"] = json!(command);
+        if method == "browser.transfer.command" && params["op"] == "openDocument" {
+            let reference = validate_uuid(&params["documentRef"])?;
+            let path = self
+                .resolve_document(host, reference, id(&params["scope"])?)
+                .await?
+                .canonicalize()?;
+            let slots = host.slots.borrow();
+            let workspace = slots
+                .get(&self.project)
+                .context("FORBIDDEN")?
+                .registration
+                .workspace
+                .canonicalize()?;
+            ensure!(path.starts_with(&workspace) && path.is_file(), "FORBIDDEN");
+            input["trustedDocument"] = json!({"documentRef":reference,"path":path,"workspacePath":workspace,"projectId":fence["page"]["target"]["projectId"],"threadId":fence["page"]["target"]["threadId"]});
+        }
+        if method.ends_with(".command") && method != "browser.page.command" {
+            input["captureGranted"] = json!(self.current(host, true).is_ok());
+        }
         let result = host
             .browsers()
             .deployment()?
@@ -277,14 +334,18 @@ impl Page {
             })
             .await?;
         self.authorized(host, required)?;
-        if method == "browser.page.command"
+        if (method == "browser.page.command"
+            || (method.ends_with(".command") && result["confirmed"] == true))
             && result["rejected"] == true
             && self.state.borrow()["fence"] == fence
         {
             self.change("blocked", "human", "ready");
             return Ok(json!({"error":{"code":result["reason"]}}));
         }
-        if pixels && result["blocked"] == true && self.state.borrow()["fence"] == fence {
+        if (pixels || method == "browser.select")
+            && result["blocked"] == true
+            && self.state.borrow()["fence"] == fence
+        {
             self.change("blocked", "human", "ready");
             anyhow::bail!("CAPTURE_BLOCKED");
         }
@@ -314,7 +375,8 @@ impl Page {
                     _ => &profile::FEATURE,
                 };
                 ensure!(handler.enabled, "CAPABILITY_UNAVAILABLE");
-                extra = (handler.handle)(host, Some(self), params, &result)?;
+                extra = (handler.handle)(host, self, params, &result).await?;
+                ensure!(self.state.borrow()["fence"] == fence, "STALE_GENERATION");
                 self.authorized(host, required)?;
                 self.change("control", "human", "ready");
                 if let Some(event) = (handler.event)(&extra) {

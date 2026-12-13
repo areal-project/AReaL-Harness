@@ -210,6 +210,164 @@ fn target_identity(
 }
 
 impl Session {
+    fn browser_authority(&self) -> crate::server::browser_service::Authority {
+        crate::server::browser_service::Authority {
+            device: self.browser_device.clone(),
+            remote: (!self.local).then(|| {
+                (
+                    self.generation.clone(),
+                    self.grant["revision"].clone(),
+                    self.kind,
+                    self.transport.clone(),
+                )
+            }),
+        }
+    }
+    fn admit_browser(&self, alias: &str, project: &str, record: &Value) -> Result<()> {
+        self.authorize_browser_record(alias, record)?;
+        let (revision, snapshot) = self.host.journal.native_snapshot(project)?;
+        self.host
+            .journal
+            .native_admit(project, revision, snapshot, record.clone(), false)
+    }
+    fn finish_browser(host: &Host, scope: &str, record: &Value, mut value: Value) -> Result<Value> {
+        let mut outcome = record.clone();
+        if value["admissionState"] == "accepted" {
+            outcome["admissionState"] = json!("accepted");
+        } else if value["admissionState"] == "rejected" {
+            outcome["admissionState"] = json!("rejected");
+        } else {
+            value["error"] = json!({"code":"PROVIDER_LOST"});
+        }
+        outcome["browserResult"] = value.clone();
+        host.journal.native_finish(scope, record, Some(outcome))?;
+        Ok(value)
+    }
+
+    async fn profile_request(
+        &self,
+        request: &Value,
+        project: &str,
+        required: Permissions,
+        digest: &str,
+    ) -> Result<Value> {
+        let params = &request["params"];
+        let alias = id(&params["projectId"])?;
+        let service = self.host.browsers();
+        let profile = service.profile(project);
+        let deployment = service.deployment()?;
+        let target = json!({"projectId":alias,"serviceGeneration":params["serviceGeneration"],"workspaceId":project,"providerGeneration":deployment.generation,"profileId":profile.id});
+        let authorize = || {
+            self.host.admission()?;
+            self.browser_access(alias, &required)?;
+            ensure!(
+                self.project(alias)?
+                    == (
+                        project.to_owned(),
+                        id(&params["serviceGeneration"])?.to_owned()
+                    ),
+                "STALE_GENERATION"
+            );
+            // 首次查询尚无 profileId，候选授权只绑定项目和服务代次。写入必须绑定完整目标。
+            let scope = json!({"projectId":alias,"serviceGeneration":params["serviceGeneration"]});
+            let bound = if deployment.candidate && params["op"] == "status" {
+                &scope
+            } else {
+                &target
+            };
+            deployment.permit(&self.host, &self.peer, project, bound, &required)
+        };
+        let grant = authorize()?;
+        if params["op"] == "status" {
+            let value = service
+                .profile_request(&self.host, request, &target, || authorize().map(drop))
+                .await?;
+            authorize()?;
+            return Ok(value);
+        }
+        let command = validate_uuid(&request["commandId"])?;
+        let exclusive = profile
+            .exclusive
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| fail("CONTROL_BUSY"))?;
+        let previous = profile.generation.get();
+        ensure!(
+            params["profileId"] == profile.id
+                && params["expectedProfileGeneration"] == previous
+                && previous < 9007199254740991,
+            "STALE_GENERATION"
+        );
+        let intent = json!({"method":request["method"],"params":params,"commandId":command});
+        ensure!(
+            !deployment.candidate || grant["intent"] == intent,
+            "FORBIDDEN"
+        );
+        let record = self.browser_record(request, project, &target, &Value::Null, digest)?;
+        self.admit_browser(alias, project, &record)?;
+        let host = self.host.clone();
+        let authority = self.browser_authority();
+        let principal = self.peer.clone();
+        let connection = self.connection.clone();
+        let scope = project.to_owned();
+        let input = request.clone();
+        let identity = target;
+        // 准入后由独立任务持锁到原回执落盘，断线不能重放清理或导入。
+        let result = tokio::task::spawn_local(async move {
+            let _lock = exclusive;
+            let service = host.browsers();
+            let key = id(&input["commandId"])?;
+            let check = || {
+                authority.check(&host, &principal, &identity, &required)?;
+                let deployment = service.deployment()?;
+                let grant = deployment.permit(&host, &principal, &scope, &identity, &required)?;
+                ensure!(profile.generation.get() == previous, "STALE_GENERATION");
+                ensure!(
+                    if deployment.candidate {
+                        grant["intent"] == intent
+                    } else {
+                        service
+                            .client(&connection)
+                            .is_some_and(|c| c.methods.contains(&"browser.profile.command"))
+                    },
+                    "FORBIDDEN"
+                );
+                Ok(())
+            };
+            let mut ack = Self::command_ack(key, "unknown");
+            if let Ok(extra) = service
+                .profile_request(&host, &input, &identity, check)
+                .await
+                && check().is_ok()
+                && let Some(fields) = extra.as_object()
+            {
+                let mut value = Self::command_ack(
+                    key,
+                    if extra.get("error").is_some() {
+                        "rejected"
+                    } else {
+                        "accepted"
+                    },
+                );
+                value.as_object_mut().unwrap().extend(fields.clone());
+                let mut outcome = record.clone();
+                outcome["browserResult"] = value.clone();
+                if record_policy(&outcome, &scope).is_ok() {
+                    if value["admissionState"] == "accepted" {
+                        profile.generation.set(previous + 1);
+                    }
+                    ack = value;
+                }
+            }
+            Self::finish_browser(&host, &scope, &record, ack)
+        })
+        .await??;
+        self.authorize_browser_record(
+            alias,
+            &self.command_record(alias, command)?.context("FORBIDDEN")?,
+        )?;
+        Ok(result)
+    }
     fn browser_record(
         &self,
         request: &Value,
@@ -518,24 +676,9 @@ impl Session {
                 params["projectId"] == alias && params["serviceGeneration"] == generation,
                 "FORBIDDEN"
             );
-            let profile = service.profile(&project);
-            let deployment = service.deployment()?;
-            let target = json!({"projectId":alias,"serviceGeneration":generation,"workspaceId":project,"providerGeneration":deployment.generation,"profileId":profile.id});
-            deployment.permit(&self.host, &self.peer, &project, &target, &required)?;
-            let lock = profile.exclusive.try_lock();
-            let current = profile.generation.get();
-            if op == "status" {
-                return Ok(
-                    json!({"op":"status","target":target,"profileGeneration":current,"busy":lock.is_err()}),
-                );
-            }
-            let _exclusive = lock.map_err(|_| fail("CONTROL_BUSY"))?;
-            ensure!(
-                params["profileId"] == profile.id && params["expectedProfileGeneration"] == current,
-                "STALE_GENERATION"
-            );
-            let handler = extension_handler.context("CAPABILITY_UNAVAILABLE")?;
-            return (handler.handle)(&self.host, None, request, &target);
+            return self
+                .profile_request(request, &project, required, &digest)
+                .await;
         }
         let page_ref = if method == "browser.session.subscribe" {
             &params["page"]
@@ -623,17 +766,7 @@ impl Session {
                 return Ok(result);
             }
             intent()?;
-            let authority = crate::server::browser_service::Authority {
-                device: self.browser_device.clone(),
-                remote: (!self.local).then(|| {
-                    (
-                        self.generation.clone(),
-                        self.grant["revision"].clone(),
-                        self.kind,
-                        self.transport.clone(),
-                    )
-                }),
-            };
+            let authority = self.browser_authority();
             service.reserve(&self.peer, &project, lease, authority, params)?
         } else {
             let page = service.lookup(page_ref, &self.peer, &project)?;
@@ -651,7 +784,11 @@ impl Session {
                 page.validate_tab(params)?;
             }
             if !write && let Some(handler) = extension_handler {
-                let value = (handler.handle)(&self.host, Some(&page), request, target)?;
+                let value = page
+                    .feature_query(&self.host, handler, method, params, &required)
+                    .await?;
+                authorize()?;
+                page.validate(fence)?;
                 if let Some(event) = (handler.event)(&value) {
                     page.emit(event);
                 }
@@ -694,13 +831,7 @@ impl Session {
             &page.snapshot()["fence"],
             &digest,
         )?;
-        let admission = (|| -> Result<()> {
-            self.authorize_browser_record(alias, &record)?;
-            let (revision, snapshot) = self.host.journal.native_snapshot(&project)?;
-            self.host
-                .journal
-                .native_admit(&project, revision, snapshot, record.clone(), false)
-        })();
+        let admission = self.admit_browser(alias, &project, &record);
         if let Err(error) = admission {
             if open {
                 service.remove(&page)
@@ -728,7 +859,7 @@ impl Session {
                 .perform(&host, &operation, &input, &key, intent, &policy)
                 .await;
             let result = page.authorized(&host, &policy).and(result);
-            let mut value = match result {
+            let value = match result {
                 Ok(extra) => {
                     let mut a = Self::command_ack(
                         &key,
@@ -757,17 +888,7 @@ impl Session {
                     Self::command_ack(&key, "unknown")
                 }
             };
-            let mut outcome = record.clone();
-            if value["admissionState"] == "accepted" {
-                outcome["admissionState"] = json!("accepted");
-            } else if value["admissionState"] == "rejected" {
-                outcome["admissionState"] = json!("rejected");
-            } else {
-                value["error"] = json!({"code":"PROVIDER_LOST"});
-            }
-            outcome["browserResult"] = value.clone();
-            host.journal.native_finish(&scope, &record, Some(outcome))?;
-            Ok::<_, anyhow::Error>(value)
+            Self::finish_browser(&host, &scope, &record, value)
         });
         if pending {
             return Ok(Self::command_ack(command, "pending"));
@@ -821,11 +942,14 @@ mod tests {
         assert!(validate("browser.session.open", &p).is_err());
     }
     #[test]
-    fn browser_extensions_are_off_and_read_only_clients_do_not_gain_writes() {
+    fn browser_only_advertises_enabled_groups_and_read_only_clients_do_not_gain_writes() {
         assert_eq!(BROWSER_METHODS.len(), 14);
         assert_eq!(
             gateway_owner::LocalSession::browser_methods(|_| true, true, true).len(),
-            9
+            BROWSER_METHODS
+                .iter()
+                .filter(|m| extension(m).is_none_or(enabled))
+                .count()
         );
         assert_eq!(
             gateway_owner::LocalSession::browser_methods(|s| s == "browserServiceV1", true, false),
@@ -921,6 +1045,55 @@ mod tests {
         let command = uuid();
         let method = "browser.profile.command";
         let request = json!({"id":"1","commandId":command,"context":context,"method":method,"params":{"op":"clearCache","projectId":"project","serviceGeneration":"service","profileId":profile.id,"expectedProfileGeneration":1}});
+        // 越过协商层直接验证未启用执行器的准入路径。缺 manage 时没有日志，已准入而无证据时保留 UNKNOWN。
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut("project").unwrap();
+            let registration = &slot.registration;
+            slot.state = "ready".into();
+            slot.service = Some(serde_json::from_value(json!({
+                "protocolVersion":1,"serviceId":"fixture","generation":"service",
+                "workspace":registration.workspace,"dataDir":registration.data_dir,
+                "configFingerprint":"fixture","owner":host.owner(),"endpoint":"ws://127.0.0.1:1/",
+                "webUrl":"","authFile":"/tmp/auth","logFile":"/tmp/log","hostPid":1,"corePid":2,"state":"ready"
+            })).unwrap());
+        }
+        let mut pending = request.clone();
+        let key = uuid();
+        pending["commandId"] = json!(key);
+        let manage = permissions(method, "clearCache", false);
+        grant(&target, false, false);
+        assert!(
+            session
+                .profile_request(&pending, "project", manage.clone(), "digest")
+                .await
+                .is_err()
+        );
+        assert!(session.command_record("project", &key).unwrap().is_none());
+        storage::write(
+            &dir.join("browser-grant.json"),
+            &json!({
+                "principal":LOCAL_PEER,"hostGeneration":generation,"providerGeneration":provider,
+                "target":target,"view":true,"browse":true,"manage":true,
+                "intent":{"commandId":key,"method":method,"params":pending["params"]}
+            }),
+        )
+        .unwrap();
+        let client = host.browsers().connect(&session.connection, false, vec![]);
+        let unresolved = session
+            .profile_request(&pending, "project", manage, "digest")
+            .await
+            .unwrap();
+        assert_eq!(unresolved["admissionState"], "unknown");
+        assert_eq!(profile.generation.get(), 1);
+        assert_eq!(
+            session
+                .command_read("project", &json!({"commandId":key}))
+                .await
+                .unwrap()["browserResult"],
+            unresolved
+        );
+        drop(client);
         let accepted = |command: &str, fields: Value| {
             let mut result = Session::command_ack(command, "accepted");
             result
