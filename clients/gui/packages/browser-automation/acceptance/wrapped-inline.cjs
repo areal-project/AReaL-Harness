@@ -1,4 +1,13 @@
 "use strict";
+if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
+  require("./page-actions.cjs")
+    .inline()
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+  return;
+}
 const assert = require("node:assert/strict");
 const { mkdtempSync } = require("node:fs");
 const { tmpdir } = require("node:os");

@@ -1,3 +1,12 @@
+if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
+  require("./page-actions.cjs")
+    .recovery()
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+  return;
+}
 const { createHash, randomUUID } = require("node:crypto");
 const { execFileSync, spawn } = require("node:child_process");
 const { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } = require("node:fs");

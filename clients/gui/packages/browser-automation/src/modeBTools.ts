@@ -145,8 +145,26 @@ export class BrowserTools {
       return { facts, backendNodeId, frameId: frame.id, loader: frame.loaderId };
     };
     const form = await search();
+    const click = async () => {
+      if (args.operation !== "act" || args.parameters.action.kind !== "click") return;
+      const observed = this.snapshot;
+      requireCurrent(
+        observed &&
+          args.parameters.snapshotId === observed.id &&
+          isDeepStrictEqual(observed.fence, fence),
+      );
+      const node = observed.refs.get(args.parameters.action.ref);
+      requireCurrent(node);
+      const point = await side.refPoint(node);
+      check();
+      return point;
+    };
+    const targetPoint = await click();
     const summary = {
       ...state(),
+      ...(targetPoint
+        ? { targetDigest: createHash("sha256").update(JSON.stringify(targetPoint)).digest("hex") }
+        : {}),
       ...(form
         ? {
             form: {
@@ -275,14 +293,8 @@ export class BrowserTools {
               action.kind === "click" &&
                 ["http:", "https:"].includes(new URL(side.page.url()).protocol),
             );
-            const backendNodeId = observed.refs.get(action.ref);
-            requireCurrent(backendNodeId);
-            const { model } = await side.input.send("DOM.getBoxModel", { backendNodeId });
-            const x = Math.round((model.border[0] + model.border[4]) / 2),
-              y = Math.round((model.border[1] + model.border[5]) / 2);
-            const hit = await side.buttonAt(x, y).catch(() => undefined);
-            if (hit?.backendNodeId !== backendNodeId)
-              return failure("target_changed", "Click target changed");
+            requireCurrent(targetPoint);
+            const { x, y } = targetPoint;
             check();
             const plan = side.prepareAction({ kind: "click", x, y });
             if (!plan.ok) return failure(plan.code, "Click preparation failed");

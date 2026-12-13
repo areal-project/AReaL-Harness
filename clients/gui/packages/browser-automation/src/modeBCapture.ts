@@ -96,6 +96,8 @@ export async function guardedCapture(
   try {
     const { frameTree } = await session.send("Page.getFrameTree");
     // 每个子文档都要有自己的隔离上下文。跨进程或不可读的文档不能参与合成。
+    let loading = false;
+    let scale = 1;
     const pending = [frameTree];
     while (pending.length) {
       const tree = pending.pop()!;
@@ -104,6 +106,17 @@ export async function guardedCapture(
         frameId: tree.frame.id,
         worldName: "areal-mode-b-capture",
       });
+      if (tree === frameTree) {
+        const ready = await session.send("Runtime.evaluate", {
+          expression: "[document.readyState,devicePixelRatio]",
+          contextId: executionContextId,
+          returnByValue: true,
+        });
+        const [state, dpr] = ready.result.value as [string, number];
+        if (!["interactive", "complete"].includes(state)) return;
+        scale = 1 / dpr;
+        loading = state === "interactive";
+      }
       const { result } = await session.send("Runtime.evaluate", {
         expression: `(${startGuard.toString()})()`,
         contextId: executionContextId,
@@ -113,13 +126,26 @@ export async function guardedCapture(
     }
     if (guards.length !== frames.length) return;
     if ((await opaque()) || !unchanged()) return;
-    bytes = await page.screenshot({
-      type,
-      scale: "css",
-      timeout: 2000,
-      clip,
-      ...(type === "jpeg" ? { quality: 70 } : {}),
-    });
+    // 已提交但仍有资源未完成时，Playwright 等待字体可能永远不收敛。沿用同一隔离检查和时限。
+    if (loading) {
+      const { cssVisualViewport: v } = await session.send("Page.getLayoutMetrics");
+      const rect = clip ?? { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight };
+      if (!(scale >= 0.25 && scale <= 2) || !unchanged()) return;
+      const result = await session.send("Page.captureScreenshot", {
+        format: type,
+        ...(type === "jpeg" ? { quality: 70 } : {}),
+        captureBeyondViewport: false,
+        clip: { ...rect, x: rect.x + v.pageX, y: rect.y + v.pageY, scale },
+      });
+      bytes = Buffer.from(result.data, "base64");
+    } else
+      bytes = await page.screenshot({
+        type,
+        scale: "css",
+        timeout: 2000,
+        clip,
+        ...(type === "jpeg" ? { quality: 70 } : {}),
+      });
     if (await opaque()) return;
     while (guards.length) {
       const after = await finish(guards.pop()!);

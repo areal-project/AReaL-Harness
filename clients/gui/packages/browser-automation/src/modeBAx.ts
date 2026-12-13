@@ -6,7 +6,7 @@ type Node = {
   role?: { value?: unknown };
   ignored?: boolean;
 };
-export function buttonOrder(nodes: Node[], main: string) {
+export function buttonOrder(nodes: Node[], main: string, links = false) {
   const byId = new Map(nodes.map((n) => [n.nodeId, n]));
   const root = nodes.find((n) => n.role?.value === "RootWebArea" && n.frameId === main);
   const seen = new Set<string>();
@@ -23,7 +23,7 @@ export function buttonOrder(nodes: Node[], main: string) {
       )
     )
       continue;
-    if (role === "button" && !node.ignored && node.backendDOMNodeId)
+    if ((role === "button" || (links && role === "link")) && !node.ignored && node.backendDOMNodeId)
       buttons.push(node.backendDOMNodeId);
     for (const id of [...(node.childIds ?? [])].reverse()) {
       const child = byId.get(id);

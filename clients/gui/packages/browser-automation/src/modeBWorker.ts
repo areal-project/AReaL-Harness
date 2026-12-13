@@ -215,9 +215,11 @@ async function run() {
     if (method === "browser.session.open" && !current) {
       const tab = await pages.add(id, p.viewport);
       side = tab.side;
-      if (headed) await windowHooks(side).hide();
+
       if (p.initialUrl && p.initialUrl !== "about:blank")
         await pages.command(id, { op: "navigate", url: p.initialUrl });
+      // 调整视口和首次导航都可能激活窗口。仅在确认隐藏后发布可执行的会话。
+      await side.confirmHidden();
       await side.input.send("Page.resetNavigationHistory");
       tab.generation = 1;
       epoch = side.snapshot().identity.controlEpoch;

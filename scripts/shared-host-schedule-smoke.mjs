@@ -601,7 +601,15 @@ async function browserCandidate({
     async function request(method, params, context, commandId) {
       const id = randomUUID();
       ws.send(JSON.stringify({ version: 1, id, method, params, context, commandId }));
-      return until(() => replies.get(id), method, 15000);
+      // 首次启动和重新建页都包括监督进程的 30 秒启动预算。先等 Host 的权威回执。
+      return until(
+        () => {
+          assert.equal(ws.readyState, WS.OPEN, method + " disconnected");
+          return replies.get(id);
+        },
+        method,
+        method === "browser.session.open" ? 35000 : 15000,
+      );
     }
     const hello = await request("hello", {
       protocolVersions: [1],

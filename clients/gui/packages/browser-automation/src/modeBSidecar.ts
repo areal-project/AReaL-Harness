@@ -204,6 +204,10 @@ export class ModeBSidecar {
     throw new Error("headedUnavailable");
   }
 
+  async confirmHidden() {
+    if (this.headed) await this.windowState("minimized");
+  }
+
   private async blockHuman() {
     if (!this.headed) return;
     await this.input.send("Input.setIgnoreInputEvents", { ignore: true });
@@ -506,13 +510,41 @@ export class ModeBSidecar {
     }
   }
 
-  async buttonAt(x: number, y: number) {
+  async refPoint(backendNodeId: number) {
+    const { quads } = await this.input.send("DOM.getContentQuads", { backendNodeId });
+    const { node } = await this.input.send("DOM.describeNode", { backendNodeId });
+    const attrs = node.attributes ?? [];
+    const href = attrs.findIndex((key, i) => i % 2 === 0 && key === "href");
+    let destination: string | undefined;
+    if (node.nodeName === "A") {
+      if (href < 0) throw Error("target_unavailable");
+      const url = new URL(attrs[href + 1], this.page.url());
+      if (
+        !isAllowedBrowserUrl(url.href) ||
+        url.username ||
+        url.password ||
+        !["http:", "https:"].includes(url.protocol)
+      )
+        throw Error("target_unavailable");
+      destination = url.href;
+    }
+    for (const quad of quads.slice(0, 64)) {
+      // 换行链接的包围盒中心可能落在行间。只使用实际可见且仍命中原节点的片段。
+      const x = Math.round((quad[0] + quad[2] + quad[4] + quad[6]) / 4);
+      const y = Math.round((quad[1] + quad[3] + quad[5] + quad[7]) / 4);
+      const hit = await this.buttonAt(x, y, true).catch(() => undefined);
+      if (hit?.backendNodeId === backendNodeId) return { x, y, hit, destination };
+    }
+    throw Error("target_unavailable");
+  }
+
+  async buttonAt(x: number, y: number, links = false) {
     const before = this.snapshot();
     const { frameTree } = await this.input.send("Page.getFrameTree");
     const { nodes } = await this.input.send("Accessibility.getFullAXTree");
     const point = await this.documentPoint(x, y);
     const hit = await this.hit(point.x, point.y);
-    const buttons = buttonOrder(nodes, frameTree.frame.id);
+    const buttons = buttonOrder(nodes, frameTree.frame.id, links);
     if (
       before.owner !== "agent" ||
       !buttons.includes(hit.backendNodeId) ||
