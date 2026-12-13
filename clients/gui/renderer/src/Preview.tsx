@@ -43,7 +43,10 @@ const regionDrafts = new Map<string, RegionDraft>();
 const styleTrialDrafts = new Map<string, StyleTrialDraft>();
 export function Preview(props: Parameters<typeof NativePreview>[0]) {
   return props.services.browserFrames ? (
-    <HostBrowserPanel key={props.pageId} {...props} />
+    <HostBrowserPanel
+      key={JSON.stringify([props.projectId, props.threadId, props.pageId])}
+      {...props}
+    />
   ) : (
     <NativePreview {...props} />
   );

@@ -21,8 +21,8 @@ impl Page {
         if params["mode"] == "region" {
             bounds(
                 &params["rect"],
-                self.viewport["width"].as_u64().unwrap(),
-                self.viewport["height"].as_u64().unwrap(),
+                self.viewport.borrow()["width"].as_u64().unwrap(),
+                self.viewport.borrow()["height"].as_u64().unwrap(),
             )?;
         }
         if params["op"] == "pick" {
@@ -55,8 +55,8 @@ impl Page {
         params: &Value,
         result: &Value,
     ) -> Result<Value> {
-        let w = self.viewport["width"].as_u64().unwrap();
-        let h = self.viewport["height"].as_u64().unwrap();
+        let w = self.viewport.borrow()["width"].as_u64().unwrap();
+        let h = self.viewport.borrow()["height"].as_u64().unwrap();
         if method == "browser.capture" {
             let bytes = STANDARD.decode(id_bytes(result)?)?;
             ensure!(
@@ -185,7 +185,12 @@ impl Streams {
             self.pending.spawn_local(async move{
                 page.current(&host,true)?;
                 let fence=state["fence"].clone();
-                let reply=host.browsers().deployment()?.request("frame",&fence,&stream).await?;
+                let reply=host.browsers().deployment()?.request_checked("frame",&fence,&stream,||{page.current(&host,true)?;page.validate(&fence)}).await?;
+                if reply["changed"]==true{
+                    page.refresh(&host,&fence,&reply).await?;
+                    anyhow::bail!("STALE_GENERATION")
+                }
+                if reply["crashed"]==true{page.fail();anyhow::bail!("PROVIDER_LOST")}
                 let jpeg=STANDARD.decode(id_bytes(&reply)?)?;
                 let header=json!({"v":1,"streamId":stream["streamId"],"subscriptionId":subscription,"fence":fence,"seq":seq,"ptsMs":chrono::Utc::now().timestamp_millis(),"width":reply["width"],"height":reply["height"],"codec":"jpeg","payloadBytes":jpeg.len()});
                 Ok(Frame{bytes:encode(header,&jpeg)?,page,fence,subscription})

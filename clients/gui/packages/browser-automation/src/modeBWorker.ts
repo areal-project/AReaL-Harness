@@ -6,7 +6,7 @@ import type { Browser } from "playwright-core";
 import { ModeBSidecar } from "./modeBSidecar.js";
 
 // 固定 Playwright 的进程内管道接口。这里不建立 TCP 监听，也不向上游转发调试消息。
-async function attach() {
+async function attach(policy: NetworkPolicy) {
   const { chromium } = require(process.argv[2]) as {
     chromium: { _connectOverCDPTransport(transport: unknown): Promise<Browser> };
   };
@@ -16,7 +16,10 @@ async function attach() {
     onmessage: undefined as undefined | ((value: unknown) => void),
     onclose: undefined as undefined | (() => void),
     send(value: unknown) {
-      pipe.write(JSON.stringify(value) + "\0");
+      void policy
+        .send(value as Parameters<NetworkPolicy["send"]>[0])
+        .then((v) => pipe.write(JSON.stringify(v) + "\0"))
+        .catch(() => pipe.destroy());
     },
     close() {
       pipe.destroy();
@@ -29,7 +32,11 @@ async function attach() {
       if (rest.length > 16777216) return pipe.destroy();
       const messages = rest.split("\0");
       rest = messages.pop()!;
-      for (const message of messages) transport.onmessage?.(JSON.parse(message));
+      for (const message of messages) {
+        const data = JSON.parse(message);
+        policy.observe(data);
+        transport.onmessage?.(data);
+      }
     })
     .on("close", () => transport.onclose?.());
   return chromium._connectOverCDPTransport(transport);
@@ -39,9 +46,14 @@ type Point = { x: number; y: number };
 type Input = {
   id: string;
   method: string;
-  origin: string;
-  fence: { page: { pageId: string }; controlEpoch: number };
-  params: {
+
+  fence: {
+    page: { pageId: string };
+    pageGeneration: number;
+    documentGeneration: number;
+    controlEpoch: number;
+  };
+  params: PageInput & {
     initialUrl?: string;
     viewport: { width: number; height: number; scale: number };
     mode?: string;
@@ -54,8 +66,30 @@ type Input = {
     browserApproval: { plan: { preparedActionId: string } };
   };
 };
+import { Pages, type PageInput } from "./modeBPages.js";
+import { NetworkPolicy } from "./modeBPolicy.js";
+import { annotation } from "./features/annotation.js";
+import { transfer } from "./features/transfer.js";
+import { profile } from "./features/profile.js";
 async function run() {
-  const browser = await attach();
+  const pending = new Map<string, (ports: number[]) => void>();
+  const network = new NetworkPolicy(
+    () =>
+      new Promise((resolve) => {
+        const policy = randomUUID();
+        const timer = setTimeout(() => process.exit(1), 3000);
+        pending.set(policy, (ports) => {
+          clearTimeout(timer);
+          resolve(ports);
+        });
+        console.log(JSON.stringify({ policy }));
+      }),
+  );
+  const browser = await attach(network);
+  const context = await browser.newContext({ acceptDownloads: false, serviceWorkers: "block" });
+  await network.install(context);
+  const pages = new Pages(context, network);
+  const grants = new Map<string, unknown>();
   browser.once("disconnected", () => process.exit(1));
   let side: ModeBSidecar | undefined,
     current: Input["fence"] | undefined,
@@ -66,22 +100,92 @@ async function run() {
   let selection:
     | { id: string; point: Point; hit: Awaited<ReturnType<ModeBSidecar["hit"]>> }
     | undefined;
-  async function dispatch({ method, params: p, fence, origin: allowed }: Input) {
-    if (method === "browser.session.open" && !side) {
-      if (
-        p.viewport.scale !== 1 ||
-        (p.initialUrl && p.initialUrl !== "about:blank" && new URL(p.initialUrl).origin !== allowed)
-      )
-        throw Error();
-      const { width, height } = p.viewport;
-      origin = allowed;
-      side = await ModeBSidecar.attach(browser, true, p.initialUrl, { width, height }, origin);
+  async function dispatch({ method, params: p, fence }: Input) {
+    const id = fence.page.pageId;
+    if (method === "browser.session.open" && !current) {
+      const tab = await pages.add(id, p.viewport);
+      side = tab.side;
+      if (p.initialUrl && p.initialUrl !== "about:blank")
+        await pages.command(id, { op: "navigate", url: p.initialUrl });
+      await side.input.send("Page.resetNavigationHistory");
+      tab.generation = 1;
       epoch = side.snapshot().identity.controlEpoch;
       current = fence;
       return { confirmed: true };
     }
-    if (!side || !current || side.snapshot().identity.controlEpoch !== epoch) throw Error();
+    if (!side || !current) throw Error();
     const page = side;
+    if (method === "browser.page.command" && same(current, fence)) {
+      let next: string | undefined;
+      try {
+        next = await pages.command(id, p);
+      } catch (e) {
+        return {
+          rejected: true,
+          reason:
+            (e as Error).message.match(
+              /^(net::ERR_[A-Z_]+|NAVIGATION_FAILED|FORBIDDEN|INVALID_PARAMS|LIMIT_EXCEEDED|STALE_GENERATION)$/,
+            )?.[0] ?? "PROVIDER_LOST",
+        };
+      }
+      capture = selection = approvedHit = undefined;
+      grants.clear();
+      const ids = [...pages.tabs.keys()];
+      if (!next) return { confirmed: true, closed: true, ids };
+      const tab = pages.tabs.get(next)!;
+      if (id !== next) await page.returnControlToAgent().catch(() => {});
+      side = tab.side;
+      await side.userTakeover();
+      epoch = side.snapshot().identity.controlEpoch;
+      current = {
+        ...fence,
+        page: { ...fence.page, pageId: next },
+        documentGeneration: tab.generation,
+        pageGeneration: fence.pageGeneration + Number(next !== id),
+        controlEpoch: fence.controlEpoch + 1,
+      };
+      return { confirmed: true, next: current, ids, viewport: tab.viewport };
+    }
+    if (
+      method === "sync" &&
+      same(
+        {
+          ...current,
+          documentGeneration: pages.tabs.get(id)?.generation,
+          controlEpoch: current.controlEpoch + 1,
+        },
+        fence,
+      )
+    ) {
+      current = fence;
+      epoch = page.snapshot().identity.controlEpoch;
+      return { confirmed: true };
+    }
+    if (page.page.isClosed() || page.snapshot().owner === "closed") return { crashed: true };
+    if (pages.tabs.get(id)?.generation !== current.documentGeneration) {
+      if (method === "frame" && same(current, fence)) {
+        capture = selection = approvedHit = undefined;
+        grants.clear();
+        return { changed: true, documentGeneration: pages.tabs.get(id)?.generation };
+      }
+      throw Error();
+    }
+    if (page.snapshot().identity.controlEpoch !== epoch) {
+      epoch = page.snapshot().identity.controlEpoch;
+      capture = selection = approvedHit = undefined;
+    }
+    origin = new URL(page.page.url()).origin;
+    const feature = [annotation, transfer, profile].find((x) => method.startsWith(x.prefix));
+    if (feature && same(current, fence))
+      return feature.handle({
+        method,
+        params: p,
+        pages,
+        network,
+        grants,
+        window: page.input,
+        pageId: id,
+      });
     const valid = () => page.snapshot().identity.controlEpoch === epoch;
     if (method === "browser.control.take" || method === "browser.control.release") {
       if (!same({ ...current, controlEpoch: current.controlEpoch + 1 }, fence)) throw Error();
@@ -114,7 +218,12 @@ async function run() {
       }
       const bytes = buffer.toString("base64");
       buffer.fill(0);
-      if (frame) return { bytes };
+      if (frame)
+        return {
+          bytes,
+          width: pages.tabs.get(id)!.viewport.width,
+          height: pages.tabs.get(id)!.viewport.height,
+        };
       selection = undefined;
       capture = p.mode === "viewport" ? randomUUID() : undefined;
       return { confirmed: true, bytes, captureId: capture ?? randomUUID() };
@@ -171,10 +280,18 @@ async function run() {
     throw Error();
   }
   console.log("READY");
+  let queue = Promise.resolve();
   for await (const line of createInterface({ input: process.stdin })) {
-    const input: Input = JSON.parse(line);
-    const result = await dispatch(input).catch(() => ({ error: "blocked" }));
-    console.log(JSON.stringify({ id: input.id, result }));
+    const input: Input & { policy?: string; ports: number[] } = JSON.parse(line);
+    if (input.policy) {
+      pending.get(input.policy)?.(input.ports);
+      pending.delete(input.policy);
+      continue;
+    }
+    queue = queue.then(async () => {
+      const result = await dispatch(input).catch(() => ({ error: "blocked" }));
+      console.log(JSON.stringify({ id: input.id, result }));
+    });
   }
   await browser.close();
 }

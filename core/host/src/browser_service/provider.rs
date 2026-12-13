@@ -9,8 +9,14 @@ use tokio::{io::BufReader, net::UnixStream};
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(in crate::server) struct Deployment {
+    #[serde(default)]
     pub project_id: String,
+    #[serde(default)]
+    pub projects: BTreeMap<String, PathBuf>,
+    #[serde(skip)]
+    pub candidate: bool,
     pub generation: Uuid,
+    #[serde(default)]
     pub principal: String,
     #[serde(skip)]
     root: PathBuf,
@@ -43,8 +49,32 @@ fn identity(path: &Path) -> Result<(u64, u64)> {
 impl Deployment {
     pub(super) fn load(host: &Host) -> Result<Self> {
         let root = host.home.join("host");
-        let mut result: Self =
-            serde_json::from_value(private(&root.join("browser-candidate.json"))?)?;
+        let production = root.join("browser-deployment.json");
+        let candidate = !production.try_exists()?;
+        ensure!(!candidate || cfg!(debug_assertions), "FORBIDDEN");
+        let mut result: Self = serde_json::from_value(private(&if candidate {
+            root.join("browser-candidate.json")
+        } else {
+            production
+        })?)?;
+        result.candidate = candidate;
+        if candidate {
+            ensure!(
+                !result.principal.is_empty()
+                    && !result.project_id.is_empty()
+                    && result.projects.is_empty(),
+                "FORBIDDEN"
+            );
+        } else {
+            ensure!(
+                !result.projects.is_empty()
+                    && result
+                        .projects
+                        .values()
+                        .all(|p| p.is_absolute() && p.canonicalize().as_ref().ok() == Some(p)),
+                "FORBIDDEN"
+            );
+        }
         result.socket = identity(&root.join("browser-provider.sock"))?;
         result.root = root;
         Ok(result)
@@ -99,6 +129,31 @@ impl Deployment {
         target: &Value,
         required: &Permissions,
     ) -> Result<Value> {
+        if !self.candidate {
+            let workspace = self.projects.get(project).context("FORBIDDEN")?;
+            let slots = host.slots.borrow();
+            let slot = slots.get(project).context("FORBIDDEN")?;
+            ensure!(
+                slot.registration.workspace == *workspace
+                    && slot
+                        .service
+                        .as_ref()
+                        .is_some_and(|s| s.identity.generation == target["serviceGeneration"]),
+                "STALE_GENERATION"
+            );
+            let policy = private(&self.root.join("browser-permissions.json"))
+                .map_err(|_| anyhow::anyhow!("FORBIDDEN"))?;
+            let grant = &policy["projects"][project][principal];
+            ensure!(
+                policy["providerGeneration"] == self.generation.to_string()
+                    && grant["view"] == true
+                    && (!required.contains(&Permission::Browse) || grant["browse"] == true)
+                    && (!required.contains(&Permission::Capture) || grant["capture"] == true)
+                    && (!required.contains(&Permission::Manage) || grant["manage"] == true),
+                "FORBIDDEN"
+            );
+            return Ok(grant.clone());
+        }
         ensure!(
             principal == self.principal && project == self.project_id,
             "FORBIDDEN"
@@ -118,10 +173,6 @@ impl Deployment {
         );
         Ok(grant)
     }
-    pub async fn request(&self, method: &str, fence: &Value, params: &Value) -> Result<Value> {
-        self.request_checked(method, fence, params, || Ok(())).await
-    }
-
     pub async fn request_checked(
         &self,
         method: &str,
@@ -155,10 +206,17 @@ impl Deployment {
             );
             Ok::<_, anyhow::Error>(reply["result"].clone())
         };
-        tokio::time::timeout(Duration::from_secs(10), exchange)
-            .await
-            .map_err(|_| anyhow::anyhow!("PROVIDER_LOST"))?
-            .map_err(|_| anyhow::anyhow!("PROVIDER_LOST"))
+        tokio::time::timeout(
+            Duration::from_secs(if method == "browser.session.open" {
+                30
+            } else {
+                10
+            }),
+            exchange,
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("PROVIDER_LOST"))?
+        .map_err(|_| anyhow::anyhow!("PROVIDER_LOST"))
     }
 }
 
@@ -170,6 +228,8 @@ mod tests {
     fn candidate(dir: &Path) -> BrowserService {
         let service = BrowserService::default();
         let deployment = Deployment {
+            projects: Default::default(),
+            candidate: true,
             project_id: "project".into(),
             generation: Uuid::new_v4(),
             principal: "owner".into(),

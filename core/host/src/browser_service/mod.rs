@@ -1,5 +1,23 @@
 //! Host 本代唯一的页面与控制权所有者。连接只持有订阅，不持有页面。
+mod annotation;
 mod capture;
+mod profile;
+mod transfer;
+pub(super) struct Feature {
+    pub enabled: bool,
+    pub validate: fn(&Value) -> Result<()>,
+    pub handle: fn(&Host, Option<&Page>, &Value, &Value) -> Result<Value>,
+    pub event: fn(&Value) -> Option<Value>,
+}
+pub(super) fn feature(group: &str) -> Option<&'static Feature> {
+    match group {
+        "browserAnnotationV1" => Some(&annotation::FEATURE),
+        "browserTransferV1" => Some(&transfer::FEATURE),
+        "browserProfileV1" => Some(&profile::FEATURE),
+        _ => None,
+    }
+}
+
 mod control;
 mod provider;
 mod session;
@@ -94,7 +112,8 @@ pub(super) struct Page {
     principal: String,
     project: String,
     lease: String,
-    viewport: Value,
+    viewport: RefCell<Value>,
+    tabs: RefCell<Vec<Value>>,
     state: RefCell<Value>,
     selection: RefCell<Option<Value>>,
     capture: RefCell<Option<Value>>,
@@ -127,7 +146,6 @@ pub(super) fn validate_uuid(s: &Value) -> Result<&str> {
 impl BrowserService {
     pub fn init(&self, host: &Rc<Host>) {
         if let Ok(deployment) = Deployment::load(host) {
-            let project = deployment.project_id.clone();
             let _ = self.deployment.set(deployment);
             let host = Rc::downgrade(host);
             tokio::task::spawn_local(async move {
@@ -139,7 +157,7 @@ impl BrowserService {
                         && deployment.alive().await.is_err()
                     {
                         // 只撤销本代工具附件。运行中的任务仍由原调度连接持有。
-                        if let Some(lease) = service.leases.borrow_mut().remove(&project) {
+                        for (project, lease) in std::mem::take(&mut *service.leases.borrow_mut()) {
                             let _ = host
                                 .schedules
                                 .connections
@@ -168,17 +186,23 @@ impl BrowserService {
             .clone()
     }
     pub fn owns(&self, project: &str) -> bool {
-        self.deployment
-            .get()
-            .is_some_and(|d| d.project_id == project)
+        self.deployment.get().is_some_and(|d| {
+            if d.candidate {
+                d.project_id == project
+            } else {
+                d.projects.contains_key(project)
+            }
+        })
     }
     pub fn deployment(&self) -> Result<&Deployment> {
         self.deployment.get().context("FORBIDDEN")
     }
     pub fn lookup(&self, page: &Value, principal: &str, project: &str) -> Result<Rc<Page>> {
+        validate_uuid(&page["pageId"])?;
         let pages = self.pages.borrow();
         let current = pages
-            .get(validate_uuid(&page["pageId"])?)
+            .values()
+            .find(|p| p.state.borrow()["fence"]["page"]["sessionId"] == page["sessionId"])
             .filter(|p| p.principal == principal && p.project == project)
             .context("FORBIDDEN")?;
         ensure!(
@@ -213,7 +237,8 @@ impl BrowserService {
             principal: principal.into(),
             project: project.into(),
             lease,
-            viewport: params["viewport"].clone(),
+            viewport: RefCell::new(params["viewport"].clone()),
+            tabs: RefCell::new(vec![page]),
             state: RefCell::new(
                 json!({"fence":fence,"revision":0,"owner":"transferring","phase":"draining","cleanupConfirmed":false}),
             ),
@@ -267,5 +292,75 @@ impl BrowserService {
     }
     pub fn remove(&self, page: &Rc<Page>) {
         self.pages.borrow_mut().retain(|_, v| !Rc::ptr_eq(v, page));
+    }
+}
+
+// 意图只在 Host 内存内随已准入任务移动，不能通过传输或回执再提交。
+pub(super) struct Intent {
+    connection: String,
+    expires: std::time::Instant,
+    binding: String,
+}
+impl Intent {
+    fn digest(
+        page: &Page,
+        method: &str,
+        params: &Value,
+        command: &str,
+        connection: &str,
+    ) -> String {
+        areal_local_service::storage::digest(
+            json!([
+                connection,
+                page.principal,
+                page.project,
+                page.lease,
+                page.snapshot()["fence"],
+                method,
+                params["op"],
+                params,
+                command
+            ])
+            .to_string()
+            .as_bytes(),
+        )
+    }
+    pub fn mint(
+        page: &Page,
+        method: &str,
+        params: &Value,
+        command: &str,
+        connection: &str,
+    ) -> Self {
+        Self {
+            connection: connection.into(),
+            expires: std::time::Instant::now()
+                + Duration::from_secs(if method == "browser.session.open" {
+                    35
+                } else {
+                    15
+                }),
+            binding: Self::digest(page, method, params, command, connection),
+        }
+    }
+    fn verify(
+        &self,
+        host: &Host,
+        page: &Page,
+        method: &str,
+        params: &Value,
+        command: &str,
+    ) -> Result<()> {
+        ensure!(
+            std::time::Instant::now() < self.expires
+                && (host.browsers().deployment()?.candidate
+                    || host
+                        .browsers()
+                        .client(&self.connection)
+                        .is_some_and(|c| c.methods.contains(&method)))
+                && self.binding == Self::digest(page, method, params, command, &self.connection),
+            "FORBIDDEN"
+        );
+        Ok(())
     }
 }

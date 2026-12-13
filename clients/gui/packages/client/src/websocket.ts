@@ -1,3 +1,4 @@
+import { browserOffers as offeredGroups } from "./browser.js";
 import type { HostStatus, LoopbackHelloParams } from "./protocol.js";
 import { readHostBootstrap, record, type HostBootstrap } from "./bootstrap.js";
 import type { JsonObject } from "./read-state.js";
@@ -80,15 +81,7 @@ export async function connectWebSocket(
   if (!current()) throw new Error("Connection cancelled");
   const socket = createSocket(bootstrap.websocketUrl);
   const browser = options.origin === "areal-ui://app" ? options.browser : undefined;
-  const browserOffers = browser
-    ? [
-        "browserServiceV1",
-        "browserPageV1",
-        "browserAnnotationV1",
-        "browserTransferV1",
-        "browserProfileV1",
-      ]
-    : [];
+  const browserOffers = browser ? offeredGroups : [];
   const browserReads = new Set<string>();
   const browserWrites = new Set<string>();
   if (browser) socket.binaryType = "arraybuffer";

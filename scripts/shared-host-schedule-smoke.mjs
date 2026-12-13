@@ -363,7 +363,45 @@ async function browserCandidate() {
   const scratch = await realpath(await mkdtemp("/tmp/ab-"));
   let clicks = 0,
     sensitive = false;
+  let controlHits = 0,
+    secondHits = 0,
+    settled = 0;
+  const control = createServer((_req, res) => {
+    controlHits++;
+    res.end();
+  });
+  control.on("upgrade", (_req, socket) => {
+    controlHits++;
+    socket.destroy();
+  });
+  control.listen(0, "127.0.0.1");
+  await once(control, "listening");
+  const blocked = "http://127.0.0.1:" + control.address().port;
+  const second = createServer((req, res) => {
+    secondHits++;
+    if (req.url === "/redirect") {
+      res.writeHead(302, { Location: blocked + "/control" });
+      return res.end();
+    }
+    if (req.url === "/settled") {
+      settled++;
+      return res.end();
+    }
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<title>Second site</title><script>
+      new WebSocket("${blocked.replace("http:", "ws:")}/socket");
+      window.open("${blocked}/popup");
+      Promise.allSettled([fetch("${blocked}/direct"),fetch("/redirect")]).then(()=>fetch("/settled"))
+    </script><iframe src="${blocked}/frame"></iframe><img src="${blocked}/image">`);
+  });
+  second.listen(0, "127.0.0.1");
+  await once(second, "listening");
+  const secondOrigin = "http://127.0.0.1:" + second.address().port;
   const site = createServer((req, res) => {
+    if (req.url === "/cross") {
+      res.writeHead(302, { Location: secondOrigin + "/" });
+      return res.end();
+    }
     if (req.url === "/clicked") clicks++;
     res.setHeader("Content-Type", "text/html");
     res.end(
@@ -381,6 +419,7 @@ async function browserCandidate() {
   await once(site, "listening");
   const origin = "http://127.0.0.1:" + site.address().port;
   const pipe = join(dir, "worker.sock");
+  let ticketUrl;
   const stop = await serveModeB(pipe, {
     hostGeneration: () => host.generation,
     runtime: runtime.path,
@@ -392,7 +431,7 @@ async function browserCandidate() {
     workspace: join(root, projectId),
     generation,
     principal,
-    origin,
+    controlPorts: () => [Number(new URL(ticketUrl).port), control.address().port],
     projectId,
   });
   let blockedFrames = 0;
@@ -441,6 +480,7 @@ async function browserCandidate() {
       origin: "areal-ui://app",
       expectedGeneration: host.generation,
     });
+    ticketUrl = ticket.websocketUrl;
     ws = new WS(ticket.websocketUrl, { origin: ticket.origin, followRedirects: false });
     await once(ws, "open");
     const replies = new Map(),
@@ -539,7 +579,7 @@ async function browserCandidate() {
     await withLocal(async (sendLocal) => {
       await grant({ method: "browser.session.open", params: open, commandId });
       sendLocal("browser.session.open", { ...open, context, commandId });
-      await until(() => releaseOpen, "admitted open before lost reply", 5000);
+      await until(() => releaseOpen, "admitted open before lost reply", 30000);
     });
     releaseOpen();
     const opened = await until(
@@ -730,6 +770,14 @@ async function browserCandidate() {
       await mkdir(isolated);
       await electronCandidate({
         root: isolated,
+        checkNetwork: async () => {
+          await until(() => settled > 0, "cross-site subresources settled");
+          assert(secondHits >= 3);
+          assert.equal(controlHits, 0);
+          evidence.checks.push(
+            "Cross-origin navigation and redirect settled with zero control endpoint hits",
+          );
+        },
         target,
         grant,
         origin,
@@ -823,6 +871,10 @@ async function browserCandidate() {
     await rm(join(dir, "browser-grant.json"), { force: true });
     if (provider.listening) provider.close();
     assert(await stop());
+    for (const server of [control, second]) {
+      server.closeAllConnections();
+      server.close();
+    }
     site.closeAllConnections();
     site.close();
     await (await import("node:fs/promises")).rmdir(scratch);

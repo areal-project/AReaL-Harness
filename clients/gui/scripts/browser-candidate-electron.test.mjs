@@ -8,7 +8,15 @@ const app = createRequire(join(gui, "app/package.json"));
 const { build } = createRequire(join(gui, "packages/client/package.json"))("esbuild");
 const { _electron } = app("playwright-core");
 
-export async function electronCandidate({ root, bootstrap, grant, target, origin, calls }) {
+export async function electronCandidate({
+  root,
+  bootstrap,
+  grant,
+  target,
+  origin,
+  calls,
+  checkNetwork,
+}) {
   const script = join(root, "candidate.cjs");
   const bundle = join(root, "candidate.js");
   await build({
@@ -21,23 +29,28 @@ export async function electronCandidate({ root, bootstrap, grant, target, origin
  import {HostBrowser} from "@areal/client";
  import {ApplicationIntlProvider} from "./src/i18n/IntlProvider";
  import {createHostReadServices} from "./src/host-services";
- import {HostBrowserPanel} from "./src/HostBrowserPanel";
+ import {Preview} from "./src/Preview";
  const browser=new HostBrowser({target:window.target,intent:window.approve});
  const services=createHostReadServices(undefined,{browser,origin:"areal-ui://app",bootstrap:window.bootstrap});
  const owner={projectId:window.target.projectId,threadId:window.target.threadId};
  const root=createRoot(document.getElementById("root"));
- window.ready=()=>browser.ready;
+ window.browser=browser;window.ready=()=>browser.ready;
  window.preview=params=>services.preview({...owner,...params});
- window.mount=pageId=>root.render(pageId?<ApplicationIntlProvider><HostBrowserPanel {...owner} pageId={pageId} services={services}/></ApplicationIntlProvider>:null);
+ window.mount=pageId=>root.render(pageId?<ApplicationIntlProvider><Preview state={{}} requestPage={window.preview} {...owner} pageId={pageId} services={services}/></ApplicationIntlProvider>:null);
  `,
     },
     bundle: true,
     jsx: "automatic",
+    format: "esm",
     platform: "browser",
     target: "chrome143",
     outfile: bundle,
-    loader: { ".css": "empty", ".woff2": "empty" },
-    define: { "process.env.NODE_ENV": '"production"', "import.meta.env.DEV": "false" },
+    loader: { ".png": "dataurl", ".svg": "dataurl", ".css": "empty", ".woff2": "empty" },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      "import.meta.env.DEV": "false",
+      "import.meta.env.BASE_URL": "'/'",
+    },
   });
   const css = (await readFile(join(gui, "renderer/dist/index.html"), "utf8")).match(
     /href="[^"]*assets\/([^"]+\.css)"/,
@@ -80,6 +93,7 @@ export async function electronCandidate({ root, bootstrap, grant, target, origin
       assert(
         [
           "browser.session.open",
+          "browser.page.command",
           "browser.control.take",
           "browser.control.release",
           "browser.close",
@@ -89,7 +103,7 @@ export async function electronCandidate({ root, bootstrap, grant, target, origin
       await grant({ method, params, commandId });
     });
     await page.evaluate((t) => (window.target = t), target);
-    await page.addScriptTag({ path: bundle });
+    await page.addScriptTag({ path: bundle, type: "module" });
     await page.waitForFunction(() => window.ready?.());
     const preview = (params) => page.evaluate((p) => window.preview(p), params);
     const opened = await preview({ operation: "openLink", url: origin + "/" });
@@ -103,6 +117,10 @@ export async function electronCandidate({ root, bootstrap, grant, target, origin
     const button = page.getByRole("button").first();
     await button.click();
     await page.waitForFunction(() => /交还|Return control/.test(document.body.innerText));
+    const reloaded = await preview({ operation: "reload", pageId });
+    assert.equal(reloaded.documentGeneration, 2);
+    await assert.rejects(preview({ operation: "devtools", pageId }));
+    await page.waitForFunction(() => document.querySelector("canvas")?.width === 800);
     const { captureId, mediaRef } = await preview({ operation: "captureRegion", pageId });
     assert.match(mediaRef, /^areal:\/\/blob\//);
     const pick = await preview({ operation: "selectElement", pageId, captureId, x: 20, y: 20 });
@@ -117,6 +135,45 @@ export async function electronCandidate({ root, bootstrap, grant, target, origin
       operation: "captureElement",
     });
     assert.deepEqual([element.width, element.height], [100, 80]);
+    const resized = await preview({
+      operation: "setViewport",
+      pageId,
+      viewport: { mode: "device", width: 720, height: 480 },
+      scale: 1.5,
+    });
+    assert.deepEqual(resized.viewport, { width: 720, height: 480, scale: 1.5 });
+    await page.waitForFunction(() => document.querySelector("canvas")?.width === 720);
+    await assert.rejects(preview({ operation: "back", pageId }));
+    await preview({ operation: "navigate", pageId, url: origin + "/b" });
+    await preview({ operation: "back", pageId });
+    await preview({ operation: "forward", pageId });
+    await preview({ operation: "back", pageId });
+    await preview({ operation: "navigate", pageId, url: origin + "/branch" });
+    await assert.rejects(preview({ operation: "forward", pageId }));
+    await preview({ operation: "stop", pageId });
+    await preview({ operation: "navigate", pageId, url: origin + "/cross" });
+    await checkNetwork();
+    await preview({ operation: "back", pageId });
+    const tab = await preview({ operation: "newPage" });
+    const secondId = tab.browser.pageId;
+    assert.notEqual(secondId, pageId);
+    assert.deepEqual(
+      tab.workspace.pages.map((p) => p.pageId),
+      [pageId, secondId],
+    );
+    await assert.rejects(preview({ operation: "selectPage", pageId: crypto.randomUUID() }));
+    assert.equal((await preview({ operation: "selectPage", pageId })).browser.pageId, pageId);
+    assert.equal(
+      (await preview({ operation: "release", pageId: secondId, userIntent: true })).workspace.pages
+        .length,
+      1,
+    );
+    await preview({
+      operation: "setViewport",
+      pageId,
+      viewport: { mode: "device", width: 800, height: 600 },
+    });
+    await page.waitForFunction(() => document.querySelector("canvas")?.width === 800);
     await button.click();
     await page.waitForFunction(() => /接管|Take control/.test(document.body.innerText));
     await page.waitForFunction(() => document.querySelector("canvas").width === 800);

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@areal/ui";
+import { browserFeatures } from "./host-browser-preview.js";
+import { browserLabel } from "./browserPreview.js";
+import type { Data, PreviewRequest } from "./services.js";
+import { Button, Input } from "@areal/ui";
 import { viewportPoint } from "@areal/client";
 import type { PlatformServices } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -16,6 +19,8 @@ export function HostBrowserPanel({
   pageId: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [snapshot, setSnapshot] = useState<Data>();
+  const selected = snapshot?.workspace?.selectedPageId ?? pageId;
   const [human, setHuman] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -24,6 +29,21 @@ export function HostBrowserPanel({
   useEffect(() => {
     const owner = { projectId, threadId, pageId };
     let alive = true;
+    const update = (value: Data | null) => {
+      if (alive) {
+        setSnapshot(value ?? undefined);
+        setHuman(value?.browser?.control === "human");
+        if (value?.phase === "failed") setFailed(true);
+      }
+    };
+    const unsubscribe = services.onPreviewEvent?.(() => {
+      void services
+        .preview({ projectId, threadId, operation: "state" })
+        .then(update)
+        .catch(() => {
+          if (alive) setFailed(true);
+        });
+    });
     const off = services.browserFrames?.((image) => {
       const target = canvas.current;
       if (!target) return;
@@ -35,22 +55,37 @@ export function HostBrowserPanel({
     void services
       .preview({ ...owner, operation: "show" })
       .then((value) => {
-        if (alive) setHuman(value?.browser?.control === "human");
+        update(value);
       })
       .catch(() => {
         if (alive) setFailed(true);
       });
     return () => {
       alive = false;
+      unsubscribe?.();
       off?.();
       void services.preview({ ...owner, operation: "hide" }).catch(() => {});
     };
   }, [services, projectId, threadId, pageId]);
+  const owner = { projectId, threadId, pageId: selected };
+  async function run(request: PreviewRequest) {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const value = await services.preview(request);
+      setSnapshot(value ?? undefined);
+      setHuman(value?.browser?.control === "human");
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function act(point?: { x: number; y: number }) {
     if (busy) return;
     setBusy(true);
     setFailed(false);
-    const owner = { projectId, threadId, pageId };
     try {
       if (!point) {
         const value = await services.preview({
@@ -84,13 +119,112 @@ export function HostBrowserPanel({
   }
   return (
     <section className="preview-panel">
-      <div className="preview-viewport-toolbar">
+      <div
+        className="preview-viewport-toolbar"
+        style={{ overflowX: "auto", justifyContent: "flex-start" }}
+      >
         <Button size="sm" disabled={busy || !ready} onClick={() => void act()}>
           {t(human ? "browser.candidate.claim" : "browser.candidate.take")}
         </Button>
         {failed && <span role="alert">{t("browser.candidate.failed")}</span>}
         {!ready && !failed && <span role="status">{t("browser.candidate.wait")}</span>}
+
+        {snapshot?.workspace?.pages.map((tab: Data, index: number) => (
+          <Button
+            size="sm"
+            variant="ghost"
+            key={tab.pageId}
+            title={tab.title}
+            disabled={busy || !human}
+            aria-pressed={selected === tab.pageId}
+            onClick={() => void run({ ...owner, operation: "selectPage", pageId: tab.pageId })}
+          >
+            <span style={{ maxWidth: "24ch", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {index + 1} · {tab.url === "about:blank" ? "＋" : new URL(tab.url).hostname}
+            </span>
+          </Button>
+        ))}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy || !human}
+          aria-label={t("browser.open")}
+          onClick={() => void run({ ...owner, operation: "newPage" })}
+        >
+          ＋
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy || !human}
+          aria-label={t("browser.details.close")}
+          onClick={() => void run({ ...owner, operation: "release", userIntent: true })}
+        >
+          ×
+        </Button>
       </div>
+      <form
+        className="panel-toolbar browser-toolbar"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run({
+            ...owner,
+            operation: "navigate",
+            url: String(new FormData(event.currentTarget).get("url")),
+          });
+        }}
+      >
+        {(["back", "forward", "reload", "stop"] as const).map((operation, i) => (
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            key={operation}
+            aria-label={browserLabel({ id: "browser." + operation })}
+            disabled={
+              busy ||
+              !human ||
+              (i === 0 && !snapshot?.browser?.canGoBack) ||
+              (i === 1 && !snapshot?.browser?.canGoForward)
+            }
+            onClick={() => void run({ ...owner, operation })}
+          >
+            {["←", "→", "↻", "■"][i]}
+          </Button>
+        ))}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <Input
+            key={selected + snapshot?.url}
+            name="url"
+            defaultValue={snapshot?.url}
+            disabled={busy || !human}
+            aria-label={browserLabel({ id: "browser.addressPlaceholder" })}
+          />
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          type="button"
+          disabled={busy || !human}
+          aria-label={browserLabel({ id: "browser.responsive.enter" })}
+          onClick={() => {
+            const rect = canvas.current?.getBoundingClientRect();
+            if (rect)
+              void run({
+                ...owner,
+                operation: "setViewport",
+                viewport: {
+                  mode: "device",
+                  width: Math.min(1920, Math.round(rect.width)),
+                  height: Math.min(1080, Math.round(rect.height)),
+                },
+              });
+          }}
+        >
+          ↔
+        </Button>
+      </form>
+      {browserFeatures.map((f) => f.enabled && f.panel({ ...owner, services }))}
       <canvas
         ref={canvas}
         aria-label={t("browser.details.label")}
@@ -101,7 +235,7 @@ export function HostBrowserPanel({
           const point = viewportPoint(
             target.getBoundingClientRect(),
             target,
-            { width: 800, height: 600 },
+            target,
             event.clientX,
             event.clientY,
           );

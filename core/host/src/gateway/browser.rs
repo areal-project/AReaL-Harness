@@ -1,6 +1,6 @@
 use super::*;
 use crate::server::browser_service::{
-    Permission, Permissions, id, is_read, permissions, uuid, validate_uuid,
+    Permission, Permissions, feature, id, is_read, permissions, uuid, validate_uuid,
 };
 use areal_protocol::host as protocol;
 
@@ -11,7 +11,9 @@ const EXTENSIONS: [(&str, &str); 4] = [
     ("browser.profile.", "browserProfileV1"),
 ];
 // 每组只有在执行器与授权检查都就绪后才允许开启。
-const ENABLED_GROUPS: &[&str] = &[];
+fn enabled(group: &str) -> bool {
+    group == "browserPageV1" || feature(group).is_some_and(|f| f.enabled)
+}
 fn extension(method: &str) -> Option<&'static str> {
     EXTENSIONS
         .iter()
@@ -43,8 +45,7 @@ impl gateway_owner::LocalSession {
             .filter(|m| {
                 read && (write || is_read(m))
                     && offered("browserServiceV1")
-                    && extension(m)
-                        .is_none_or(|group| offered(group) && ENABLED_GROUPS.contains(&group))
+                    && extension(m).is_none_or(|group| offered(group) && enabled(group))
             })
             .collect()
     }
@@ -83,7 +84,10 @@ fn record_policy(row: &Value, project: &str) -> Result<Permissions> {
     );
     validate_uuid(&identity["providerGeneration"])?;
     if !extended {
-        ensure!(op == method, "FORBIDDEN");
+        ensure!(
+            op == method || (method == "browser.select" && matches!(op, "pick" | "cancel")),
+            "FORBIDDEN"
+        );
     }
     let result = &row["browserResult"];
     if !result.is_null() {
@@ -155,7 +159,23 @@ fn record_policy(row: &Value, project: &str) -> Result<Permissions> {
             "FORBIDDEN"
         );
         if let Some(state) = result.get("state") {
-            ensure!(state["fence"]["page"] == *page, "FORBIDDEN");
+            let selected = &state["fence"]["page"];
+            if matches!(op, "selectPage" | "closeTab" | "createTab") {
+                let tabs = result["pages"].as_array().context("FORBIDDEN")?;
+                ensure!(
+                    tabs.iter().chain([selected]).all(|p| p["target"] == *target
+                        && p["sessionId"] == page["sessionId"]
+                        && p["providerGeneration"] == page["providerGeneration"])
+                        && (tabs.contains(selected)
+                            || (tabs.is_empty()
+                                && op == "closeTab"
+                                && state["cleanupConfirmed"] == true))
+                        && (op != "selectPage" || selected["pageId"] == identity["pageId"]),
+                    "FORBIDDEN"
+                );
+            } else {
+                ensure!(selected == page, "FORBIDDEN");
+            }
         }
     }
     Ok(required)
@@ -274,8 +294,8 @@ fn validate(method: &str, params: &Value) -> Result<()> {
         "browser.session.open" => {
             let p = parse::<protocol::BrowserSessionOpenParams>(params)?;
             ensure!(
-                (1..=4096).contains(&p.viewport.width)
-                    && (1..=4096).contains(&p.viewport.height)
+                (1..=1920).contains(&p.viewport.width)
+                    && (1..=1080).contains(&p.viewport.height)
                     && (0.5..=4.).contains(&p.viewport.scale),
                 "LIMIT_EXCEEDED"
             );
@@ -369,6 +389,11 @@ fn validate(method: &str, params: &Value) -> Result<()> {
             }
         }
         if params["op"] == "setViewport" {
+            ensure!(
+                params["width"].as_u64().is_some_and(|n| n <= 1920)
+                    && params["height"].as_u64().is_some_and(|n| n <= 1080),
+                "LIMIT_EXCEEDED"
+            );
             ensure!(
                 ["width", "height"]
                     .iter()
@@ -483,6 +508,11 @@ impl Session {
             return Ok(result);
         }
         ensure!(client.methods.contains(&method), "CAPABILITY_UNAVAILABLE");
+        let extension_handler = extension(method).and_then(feature);
+        if let Some(handler) = extension_handler {
+            ensure!(handler.enabled, "CAPABILITY_UNAVAILABLE");
+            (handler.validate)(params)?;
+        }
         if matches!(op, "status" | "clearCache" | "clearAll" | "importChrome") {
             ensure!(
                 params["projectId"] == alias && params["serviceGeneration"] == generation,
@@ -504,10 +534,8 @@ impl Session {
                 params["profileId"] == profile.id && params["expectedProfileGeneration"] == current,
                 "STALE_GENERATION"
             );
-            anyhow::bail!("CAPABILITY_UNAVAILABLE");
-        }
-        if extension(method).is_some() {
-            anyhow::bail!("CAPABILITY_UNAVAILABLE");
+            let handler = extension_handler.context("CAPABILITY_UNAVAILABLE")?;
+            return (handler.handle)(&self.host, None, request, &target);
         }
         let page_ref = if method == "browser.session.subscribe" {
             &params["page"]
@@ -554,7 +582,9 @@ impl Session {
         }
         let intent = || -> Result<()> {
             let grant = authorize()?;
-            if open || params["userIntent"] == true {
+            if service.deployment()?.candidate
+                && (open || method.ends_with(".command") || params["userIntent"] == true)
+            {
                 ensure!(
                     grant["intent"]["commandId"] == command
                         && grant["intent"]["method"] == method
@@ -617,6 +647,16 @@ impl Session {
             let fence = &params["fence"];
             page.validate(fence)?;
             let state = page.snapshot();
+            if method == "browser.page.command" {
+                page.validate_tab(params)?;
+            }
+            if !write && let Some(handler) = extension_handler {
+                let value = (handler.handle)(&self.host, Some(&page), request, target)?;
+                if let Some(event) = (handler.event)(&value) {
+                    page.emit(event);
+                }
+                return Ok(value);
+            }
             let rect = page.geometry(params)?;
             if method == "browser.check" {
                 if let Some(rect) = rect {
@@ -668,6 +708,13 @@ impl Session {
             return Err(error);
         }
         page.begin(method);
+        let intent = crate::server::browser_service::Intent::mint(
+            &page,
+            method,
+            params,
+            command,
+            &self.connection,
+        );
         let pending = page.busy();
         let host = self.host.clone();
         let operation = method.to_owned();
@@ -677,11 +724,20 @@ impl Session {
         // 断开客户端不能取消已经持久准入的操作。未证实的请求不再派发。
         let task = tokio::task::spawn_local(async move {
             let policy = record_policy(&record, &scope)?;
-            let result = page.perform(&host, &operation, &input, &key, &policy).await;
+            let result = page
+                .perform(&host, &operation, &input, &key, intent, &policy)
+                .await;
             let result = page.authorized(&host, &policy).and(result);
             let mut value = match result {
                 Ok(extra) => {
-                    let mut a = Self::command_ack(&key, "accepted");
+                    let mut a = Self::command_ack(
+                        &key,
+                        if extra.get("error").is_some() {
+                            "rejected"
+                        } else {
+                            "accepted"
+                        },
+                    );
                     a.as_object_mut()
                         .unwrap()
                         .extend(extra.as_object().unwrap().clone());
@@ -718,6 +774,11 @@ impl Session {
         }
         let result = task.await??;
         authorize()?;
+        if let Some(row) = self.command_record(alias, command)? {
+            self.authorize_browser_record(alias, &row)?;
+        } else {
+            anyhow::bail!("FORBIDDEN");
+        }
         Ok(result)
     }
 }
@@ -764,7 +825,7 @@ mod tests {
         assert_eq!(BROWSER_METHODS.len(), 14);
         assert_eq!(
             gateway_owner::LocalSession::browser_methods(|_| true, true, true).len(),
-            8
+            9
         );
         assert_eq!(
             gateway_owner::LocalSession::browser_methods(|s| s == "browserServiceV1", true, false),
@@ -898,6 +959,109 @@ mod tests {
                 json!({"method":"browser.annotation.command","op":"captureStyleTrialAfter","mediaRef":media,"captureId":uuid(),"width":1,"height":1,"mime":"image/png","state":{"fence":fence,"revision":1,"phase":"ready","owner":"human","cleanupConfirmed":false}}),
             ),
         );
+        // 用真实 Unix 收发与同一份准入记录注入撤权。未启用的操作仅由测试端返回受限结果。
+        _listener.set_nonblocking(true).unwrap();
+        let listener = tokio::net::UnixListener::from_std(_listener).unwrap();
+        let mut reader = Session::local(host.clone(), uuid()).unwrap();
+        let _reader = host.browsers().connect(&reader.connection, false, vec![]);
+        for permission in ["browse", "capture", "manage"] {
+            for stage in ["before", "await", "dropped"] {
+                let (mut input, bound) = if permission == "manage" {
+                    (request.clone(), &target)
+                } else {
+                    (annotation.clone(), &page_target)
+                };
+                let key = uuid();
+                input["commandId"] = json!(key);
+                let mut restricted = if permission == "manage" {
+                    result.clone()
+                } else {
+                    session
+                        .command_record("project", &capture)
+                        .unwrap()
+                        .unwrap()["browserResult"]
+                        .clone()
+                };
+                restricted["commandId"] = json!(key);
+                let set = |revoked: bool| {
+                    let mut grants = json!({"principal":LOCAL_PEER,"hostGeneration":generation,"providerGeneration":provider,"target":bound,"view":true,"browse":true,"manage":true,"capture":true});
+                    grants[permission] = json!(!revoked);
+                    storage::write(&dir.join("browser-grant.json"), &grants).unwrap();
+                };
+                set(false);
+                let method = id(&input["method"]).unwrap();
+                let required = permissions(method, id(&input["params"]["op"]).unwrap(), false);
+                let deployment = host.browsers().deployment().unwrap();
+                let authorize = || {
+                    deployment
+                        .receipt_grant(&host, LOCAL_PEER, "project", bound, &required)
+                        .map(|_| ())
+                };
+                authorize().unwrap();
+                let effects = std::cell::Cell::new(0);
+                if stage == "before" {
+                    set(true);
+                }
+                let provider_call = deployment.request_checked(
+                    method,
+                    &input["params"]["fence"],
+                    &input["params"],
+                    authorize,
+                );
+                let peer = async {
+                    loop {
+                        let (mut socket, _) = listener.accept().await.unwrap();
+                        let Some(mut message) =
+                            crate::wire::read(&mut tokio::io::BufReader::new(&mut socket))
+                                .await
+                                .unwrap()
+                        else {
+                            if stage == "before" {
+                                return;
+                            }
+                            continue;
+                        };
+                        assert_eq!(message["params"], input["params"]);
+                        effects.set(effects.get() + 1);
+                        if stage == "await" {
+                            set(true);
+                        }
+                        message["result"] = restricted.clone();
+                        crate::wire::write(&mut socket, &message).await.unwrap();
+                        return;
+                    }
+                };
+                let (reply, ()) = tokio::join!(provider_call, peer);
+                assert_eq!(reply.is_ok(), stage == "dropped");
+                if stage == "dropped" {
+                    assert_eq!(reply.unwrap(), restricted);
+                    set(true);
+                }
+                save(
+                    &input,
+                    bound,
+                    if stage == "dropped" {
+                        restricted
+                    } else {
+                        Session::command_ack(&key, "unknown")
+                    },
+                );
+                assert!(
+                    reader.request(&input).await.is_err(),
+                    "{permission} {stage}"
+                );
+                assert!(
+                    reader
+                        .command_read("project", &json!({"commandId":key}))
+                        .await
+                        .is_err(),
+                    "{permission} {stage}"
+                );
+                assert_eq!(effects.get(), usize::from(stage != "before"));
+            }
+        }
+        drop(_reader);
+        drop(reader);
         grant(&target, true, false);
         let _client =
             host.browsers()
