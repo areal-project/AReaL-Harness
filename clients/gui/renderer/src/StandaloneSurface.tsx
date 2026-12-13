@@ -9,24 +9,25 @@ import { ErrorBoundary } from "./resilience/ErrorBoundary.js";
 import { call, type Action, type Data, type PlatformServices, type Snapshot } from "./services.js";
 import type { StandaloneSurfaceRoute } from "./standaloneSurfaceRoute.js";
 
-const LazyModelTrajectoryPane = React.lazy(async () => {
-  const { ModelTrajectoryPane } = await import("./ModelTrajectoryPane.js");
-  return { default: ModelTrajectoryPane };
-});
+const LazyModelTrajectoryPane = React.lazy(async () => ({
+  default: (await import("./ModelTrajectoryPane.js")).ModelTrajectoryPane,
+}));
 
 // 独立页持有自己的会话选择。普通 open 只在读取快照期间观察，随后即释放。
 export function retainTrajectory(
-  reads: Pick<NonNullable<PlatformServices["reads"]>, "selectSession">,
+  reads: Pick<NonNullable<PlatformServices["reads"]>, "selectSession"> | undefined,
   target: { projectId: string; threadId: string },
   failed: () => void,
+  action: Action,
 ) {
   let active = true;
-  void reads.selectSession({ ...target, mode: "auto" }).catch(() => {
+  const opening = reads ? reads.selectSession({ ...target, mode: "auto" }) : action("open", target);
+  void opening.catch(() => {
     if (active) failed();
   });
   return () => {
     active = false;
-    void reads.selectSession(null).catch(() => {});
+    void reads?.selectSession(null).catch(() => {});
   };
 }
 
@@ -47,15 +48,17 @@ function StandaloneTrajectorySurface({
   const [openFailed, setOpenFailed] = useState(false);
 
   useEffect(() => {
-    let active = true;
+    // 推送可能比首次读取先到，避免旧快照覆盖已经打开的会话。
+    let initial = true;
     void services.snapshot().then((next) => {
-      if (active) setSnapshot(next);
+      if (initial) setSnapshot(next);
     });
     const unsubscribe = services.onState((next) => {
-      if (active) setSnapshot(next);
+      initial = false;
+      setSnapshot(next);
     });
     return () => {
-      active = false;
+      initial = false;
       unsubscribe();
     };
   }, [services]);
@@ -68,23 +71,14 @@ function StandaloneTrajectorySurface({
   // 冷启动时等待项目列表到达后再触发 open，避免因 shell 尚未就绪导致永久停留在加载态。
   useEffect(() => {
     if (!projectId || !threadId || !projectReady) return;
-    let active = true;
     setOpenFailed(false);
-    if (services.reads)
-      return retainTrajectory(services.reads, { projectId, threadId }, () => setOpenFailed(true));
-    void action("open", { projectId, threadId }).catch(() => {
-      if (active) setOpenFailed(true);
-    });
-    return () => {
-      active = false;
-    };
+    return retainTrajectory(
+      services.reads,
+      { projectId, threadId },
+      () => setOpenFailed(true),
+      action,
+    );
   }, [action, services.reads, projectId, threadId, projectReady, openAttempt]);
-
-  const thread = (project?.state?.threads?.[threadId] ?? undefined) as Data | undefined;
-  const title =
-    (typeof thread?.title === "string" && thread.title) ||
-    (typeof thread?.name === "string" && thread.name) ||
-    threadId;
 
   if (!projectId || !threadId) {
     return (
@@ -97,6 +91,7 @@ function StandaloneTrajectorySurface({
     );
   }
 
+  const thread = project?.state?.threads?.[threadId] as Data | undefined;
   if (!thread) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 p-6">
@@ -117,13 +112,14 @@ function StandaloneTrajectorySurface({
     );
   }
 
+  const sessionKey = `${projectId}:${threadId}`;
+  const title =
+    [thread.title, thread.name].find(
+      (value): value is string => typeof value === "string" && value.length > 0,
+    ) ?? threadId;
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background">
-      <ErrorBoundary
-        level="panel"
-        scope="standalone.trajectory"
-        resetKey={`${projectId}:${threadId}`}
-      >
+      <ErrorBoundary level="panel" scope="standalone.trajectory" resetKey={sessionKey}>
         <React.Suspense
           fallback={
             <p role="status" className="p-4 text-ui-base text-foreground-subtle">
@@ -132,7 +128,7 @@ function StandaloneTrajectorySurface({
           }
         >
           <LazyModelTrajectoryPane
-            key={`${projectId}:${threadId}`}
+            key={sessionKey}
             thread={thread}
             title={title}
             projectId={projectId}

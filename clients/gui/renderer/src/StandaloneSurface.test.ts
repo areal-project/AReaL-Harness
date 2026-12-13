@@ -189,7 +189,9 @@ test("trajectory retains its session until unmount and ignores a late open failu
   });
   const failed = vi.fn();
   const target = { projectId: "project", threadId: "thread" };
-  const release = retainTrajectory({ selectSession }, target, failed);
+  const action = vi.fn();
+  const release = retainTrajectory({ selectSession }, target, failed, action);
+  expect(action).not.toHaveBeenCalled();
   expect(selectSession.mock.calls).toEqual([[{ ...target, mode: "auto" }]]);
   release();
   expect(selectSession).toHaveBeenLastCalledWith(null);
