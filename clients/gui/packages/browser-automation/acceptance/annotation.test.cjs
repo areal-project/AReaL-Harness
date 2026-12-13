@@ -3,10 +3,10 @@ const { randomUUID } = require("node:crypto");
 const { ModeBSidecar } = require("../dist/index.cjs");
 const { annotation } = require("../dist/features/annotation.cjs");
 
-module.exports = async function () {
+module.exports = async function ({ headed = false } = {}) {
   assert(annotation.enabled);
   const side = await ModeBSidecar.launch({
-    headless: true,
+    headless: !headed,
     executablePath: process.env.CHROMIUM_EXECUTABLE_PATH,
   });
   const { page } = side;
@@ -190,20 +190,28 @@ module.exports = async function () {
           await side.input.send("Emulation.setDeviceMetricsOverride", {
             width,
             height: 720,
-            deviceScaleFactor: dpr * zoom,
+            deviceScaleFactor: dpr,
             mobile: false,
           });
           await page.setContent(
-            '<body style="margin:0;height:1800px"><iframe style="position:absolute;left:7px;top:410px;border:0" srcdoc="<button style=width:100px;height:90px>Frame</button>"></iframe>',
+            `<body style="margin:0;height:1800px"><iframe style="position:absolute;left:7px;top:${410 / zoom}px;zoom:${zoom};border:0" srcdoc="<button style=width:100px;height:90px>Frame</button>"></iframe>`,
           );
           await page.evaluate(() => scrollTo(0, 400));
-          assert(Math.abs((await page.evaluate(() => devicePixelRatio)) - dpr * zoom) < 0.001);
+          assert(Math.abs((await page.evaluate(() => devicePixelRatio)) - dpr) < 0.001);
+          const expected = await page.frameLocator("iframe").locator("button").boundingBox();
+          assert(expected);
           const args = await pick();
-          const { x, y } = selection.hit.rect;
-          maxError = Math.max(maxError, Math.abs(x - 15), Math.abs(y - 18));
+          const { x, y, width: w, height: h } = selection.hit.rect;
+          maxError = Math.max(
+            maxError,
+            Math.abs(x - expected.x),
+            Math.abs(y - expected.y),
+            Math.abs(w - expected.width),
+            Math.abs(h - expected.height),
+          );
           assert.equal((await call("beginStyleTrial", args)).revision, 1);
           assert.equal((await edit("text", "Scaled")).revision, 2);
-          if (dpr * zoom === 1) assert((await call("captureStyleTrialAfter")).bytes);
+          assert((await call("captureStyleTrialAfter")).bytes);
           assert.equal(await page.frames()[1].textContent("button"), "Scaled");
           await page.evaluate(() => scrollBy(0, 3));
           assert((await state()).stale);
@@ -216,7 +224,13 @@ module.exports = async function () {
         }
     assert.equal(cases, 16);
     assert(maxError <= 2);
-    console.log("Chromium nested frame matrix", cases, "max CSS px", maxError);
+    console.log(
+      headed ? "headed" : "headless",
+      "Chromium nested frame matrix",
+      cases,
+      "max CSS px",
+      maxError,
+    );
     assert.equal(seen.size, 8);
     console.log("annotation contracts passed", seen.size, "operations");
   } finally {

@@ -2,7 +2,9 @@ import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { randomUUID, createHash } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
-import type { Browser, Frame, Download, Dialog } from "playwright-core";
+import { transferState } from "./modeBTransferState.js";
+import type { Browser } from "playwright-core";
+import { BrowserTools } from "./modeBTools.js";
 import { ModeBSidecar } from "./modeBSidecar.js";
 
 // 固定 Playwright 的进程内管道接口。这里不建立 TCP 监听，也不向上游转发调试消息。
@@ -48,12 +50,16 @@ type Input = {
   method: string;
 
   fence: {
-    page: { pageId: string; target: { projectId: string; threadId: string } };
+    page: {
+      pageId: string;
+      target: { projectId: string; threadId: string; serviceGeneration: string };
+    };
     pageGeneration: number;
     documentGeneration: number;
     controlEpoch: number;
   };
   params: PageInput & {
+    approvedDocument?: { scope: { canonicalFile: string; kind: string }; entryDigest: string };
     captureGranted?: boolean;
     trustedDocument?: TrustedDocument;
     initialUrl?: string;
@@ -71,7 +77,7 @@ type Input = {
 import { Pages, type PageInput, type Viewport } from "./modeBPages.js";
 import { NetworkPolicy } from "./modeBPolicy.js";
 import { annotation } from "./features/annotation.js";
-import { transfer } from "./features/transfer.js";
+import { transfer, openDocument, revokeDocument } from "./features/transfer.js";
 import { profile } from "./features/profile.js";
 type Bounds = Point & { width: number; height: number };
 type Hit = Awaited<ReturnType<ModeBSidecar["hit"]>>;
@@ -152,141 +158,6 @@ function windowHooks(side: WindowSide) {
   };
 }
 
-type Activity = { visible: boolean; focused: boolean };
-async function transferState(side: ModeBSidecar, selected: () => boolean) {
-  const { page, input } = side;
-  const listeners = new Set<() => void>();
-  const frames = new Map<string, { frame: Frame; revision: number }>();
-  const origins = new Map<Frame, string>();
-  let documentGrant: { origin: string; committed: boolean } | undefined;
-  const downloads = new Map<string, Download>();
-  let activity: Activity = { visible: false, focused: false };
-  const invalidate = () => {
-    for (const listener of listeners) listener();
-  };
-  const reset = (keepDocument = false) => {
-    origins.clear();
-    if (!keepDocument) documentGrant = undefined;
-    invalidate();
-  };
-  const register = (frame: Frame) => frames.set(randomUUID(), { frame, revision: 1 });
-  page.frames().forEach(register);
-  page.on("frameattached", register);
-  page.on("framedetached", (frame) => {
-    for (const [key, entry] of frames) if (entry.frame === frame) frames.delete(key);
-    origins.delete(frame);
-    invalidate();
-  });
-  // 下载触发的请求可能永不提交，不在 request 事件上撤销原文档。
-  page.on("framenavigated", (frame) => {
-    for (const entry of frames.values()) if (entry.frame === frame) entry.revision++;
-    if (frame === page.mainFrame()) {
-      activity = { visible: false, focused: false };
-      // 只允许预先绑定的临时来源提交一次。后续重载、同页跳转和换主均撤销。
-      if (
-        documentGrant &&
-        !documentGrant.committed &&
-        new URL(frame.url()).origin === documentGrant.origin
-      ) {
-        documentGrant.committed = true;
-        reset(true);
-      } else reset();
-    } else invalidate();
-  });
-  page.once("close", () => reset());
-
-  // 只接收隔离世界产生的焦点事件。关闭 Playwright 的焦点模拟。
-  const worldName = "areal-activity";
-  const binding = "activity_" + randomUUID().replaceAll("-", "");
-  await input.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-  await input.send("Runtime.addBinding", { name: binding, executionContextName: worldName });
-  let contextId: number | undefined;
-  input.on("Runtime.bindingCalled", (event) => {
-    if (event.name !== binding || contextId !== event.executionContextId) return;
-    activity = { visible: event.payload !== "hidden", focused: event.payload === "focused" };
-    if (!activity.focused) invalidate();
-  });
-  const refresh = async () => {
-    const { frameTree } = await input.send("Page.getFrameTree");
-    const world = await input.send("Page.createIsolatedWorld", {
-      frameId: frameTree.frame.id,
-      worldName,
-    });
-    contextId = world.executionContextId;
-    await input.send("Runtime.evaluate", {
-      contextId,
-      expression: `(() => {
-        const update = () => ${binding}(document.hidden ? "hidden" : document.hasFocus() ? "focused" : "visible");
-        for (const event of ["focus","blur","visibilitychange"]) addEventListener(event, update, true);
-        update();
-      })()`,
-    });
-  };
-  await input.send("Runtime.enable");
-  page.on("framenavigated", (frame) => {
-    if (frame === page.mainFrame()) {
-      contextId = undefined;
-      void refresh().catch(() => {});
-    }
-  });
-  await refresh();
-  await page.route("**/*", async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const frame = req.frame();
-    // 后注册的页面路由负责核验并响应。未命中的本地文档不得回落到网络。
-    if (url.hostname.endsWith(".invalid")) return route.abort("blockedbyclient");
-    const origin = origins.get(frame);
-    if (origin && origin !== url.origin) return route.abort("blockedbyclient");
-    return route.fallback();
-  });
-  return {
-    reset,
-    state: () => ({ selected: selected(), ...activity }),
-    onInvalidate(listener: () => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    frames: () => Array.from(frames, ([frameId, entry]) => ({ frameId, ...entry })),
-    frame(frameId: string, revision: number) {
-      const entry = frames.get(frameId);
-      if (!entry || entry.revision !== revision || entry.frame.isDetached())
-        throw Error("STALE_GENERATION");
-      return entry.frame;
-    },
-    setOrigin(frameId: string, revision: number, origin?: string) {
-      const frame = this.frame(frameId, revision);
-      if (origin) origins.set(frame, origin);
-      else origins.delete(frame);
-    },
-    bindDocument(origin: string) {
-      const url = new URL(origin);
-      if (url.protocol !== "https:" || !url.hostname.endsWith(".invalid") || url.origin !== origin)
-        throw Error("FORBIDDEN");
-      const grant = { origin, committed: false };
-      documentGrant = grant;
-      return () => selected() && documentGrant === grant && !page.isClosed();
-    },
-    downloads,
-    onDownload(listener: (id: string, download: Download) => void) {
-      const start = (download: Download) => {
-        const id = randomUUID();
-        downloads.set(id, download);
-        listener(id, download);
-        void download
-          .failure()
-          .finally(() => downloads.delete(id))
-          .catch(() => {});
-      };
-      page.on("download", start);
-      return () => page.off("download", start);
-    },
-    onDialog(listener: (dialog: Dialog) => void) {
-      page.on("dialog", listener);
-      return () => page.off("dialog", listener);
-    },
-  };
-}
 type Transfers = Awaited<ReturnType<typeof transferState>>;
 export type FeatureHooks = {
   captureGranted: boolean;
@@ -325,6 +196,7 @@ async function run() {
   const transfers = new WeakMap<ModeBSidecar, Transfers>();
   await network.install(context);
   const pages = new Pages(context, network);
+  const tools = new WeakMap<ModeBSidecar, BrowserTools>();
   const grants = new Map<string, unknown>();
   browser.once("disconnected", () => process.exit(1));
   let side: ModeBSidecar | undefined,
@@ -337,6 +209,7 @@ async function run() {
   function invalidate(page: ModeBSidecar, keepDocument = false) {
     capture = selection = approvedHit = undefined;
     grants.clear();
+    tools.get(page)?.clear();
     transfers.get(page)?.reset(keepDocument);
   }
   async function dispatch({ method, params: p, fence }: Input) {
@@ -358,6 +231,7 @@ async function run() {
     if (method === "browser.page.command" && same(current, fence)) {
       let next: string | undefined;
       try {
+        if (p.op === "navigate") revokeDocument(page.page);
         next = await pages.command(id, p);
       } catch (e) {
         return {
@@ -442,10 +316,7 @@ async function run() {
       if (!feature.enabled)
         return { confirmed: true, rejected: true, reason: "CAPABILITY_UNAVAILABLE" };
       if (feature === transfer && !transfers.has(page))
-        transfers.set(
-          page,
-          await transferState(page, () => side === page && page.snapshot().owner === "human"),
-        );
+        transfers.set(page, await transferState(page, () => side === page));
       const hooks = transfers.get(page);
       const { trustedDocument, captureGranted, ...params } = p;
       return feature.handle({
@@ -574,6 +445,88 @@ async function run() {
       return valid() && same(hit, selection.hit) ? { rect: hit.rect } : {};
     }
     const { operation, parameters } = p.arguments;
+    if (operation !== "act" || parameters.action !== "click") {
+      if (!tools.has(page)) tools.set(page, new BrowserTools(page));
+      return tools.get(page)!.dispatch(method, p, fence, valid, async (url, create, submitted) => {
+        if (create) {
+          const next = randomUUID();
+          const tab = await pages.add(next, pages.tabs.get(id)!.viewport);
+          try {
+            await pages.command(next, { op: "navigate", url });
+            if (!valid()) throw Error("STALE_GENERATION");
+          } catch (error) {
+            pages.tabs.delete(next);
+            await tab.side.page.close();
+            throw error;
+          }
+          invalidate(page);
+          side = tab.side;
+          epoch = side.snapshot().identity.controlEpoch;
+          current = {
+            ...fence,
+            page: { ...fence.page, pageId: next },
+            documentGeneration: tab.generation,
+            pageGeneration: fence.pageGeneration + 1,
+            controlEpoch: fence.controlEpoch + 1,
+          };
+          return {
+            pageId: next,
+            tabs: { ids: [...pages.tabs.keys()], next: current, viewport: tab.viewport },
+          };
+        }
+        if (submitted) {
+          if (!same(current, fence) || side !== page || page.snapshot().owner !== "agent")
+            throw Error("STALE_GENERATION");
+        } else if (url) {
+          revokeDocument(page.page);
+          await pages.command(id, { op: "navigate", url });
+        } else {
+          const documentRef = p.browserApproval.plan.preparedActionId;
+          const hooks = transfers.get(page);
+          const path = p.approvedDocument?.scope.canonicalFile;
+          if (!hooks || !path || p.approvedDocument?.scope.kind !== "exactHtml")
+            throw Error("FORBIDDEN");
+          await openDocument(
+            {
+              method,
+              params: p,
+              pages,
+              network,
+              grants,
+              window: page.input,
+              pageId: id,
+              side: controls,
+              captureGranted: false,
+              capture: async () => undefined,
+              selection: async () => undefined,
+              resetCapture: () => false,
+              png: async () => undefined,
+              transferHooks: {
+                ...hooks,
+                resolveDocument: (ref, origin) =>
+                  ref === documentRef && origin && valid()
+                    ? {
+                        ...fence.page.target,
+                        documentRef,
+                        path,
+                        workspacePath: "/",
+                        valid: hooks.bindDocument(origin),
+                      }
+                    : undefined,
+              },
+            },
+            { fence, documentRef, scope: "exactHtml" },
+            "agent",
+          );
+        }
+        if (pages.tabs.get(id)?.generation !== fence.documentGeneration + 1)
+          throw Error("STALE_GENERATION");
+        invalidate(page, !url);
+        epoch = page.snapshot().identity.controlEpoch;
+        current = { ...fence, documentGeneration: fence.documentGeneration + 1 };
+        return undefined;
+      });
+    }
     const { x, y, pageId, action } = parameters;
     if (
       operation !== "act" ||

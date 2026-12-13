@@ -960,6 +960,12 @@ mod tests {
                 &Permissions::from([Permission::LocalHuman, Permission::Manage])
             )
         );
+        for op in ["allowNextDownload", "fileHandoff"] {
+            assert!(
+                permissions("browser.transfer.command", op, false)
+                    .contains(&Permission::LocalHuman)
+            );
+        }
         assert!(
             !permissions("browser.profile.query", "status", false).contains(&Permission::Submit)
         );

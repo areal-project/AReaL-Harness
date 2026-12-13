@@ -21,6 +21,7 @@ pub(super) fn feature(group: &str) -> Option<&'static Feature> {
     }
 }
 
+mod bundled;
 mod control;
 mod provider;
 mod session;
@@ -89,7 +90,10 @@ pub(super) fn permissions(method: &str, op: &str, frames: bool) -> Permissions {
     if matches!(op, "clearCache" | "clearAll" | "importChrome" | "devtools") {
         required.insert(Manage);
     }
-    if matches!(op, "external" | "devtools" | "fileHandoff" | "importChrome") {
+    if matches!(
+        op,
+        "external" | "devtools" | "allowNextDownload" | "fileHandoff" | "importChrome"
+    ) {
         required.insert(LocalHuman);
     }
     required
@@ -172,6 +176,12 @@ impl BrowserService {
             });
         }
     }
+    pub fn stop_provider(&self) -> Result<()> {
+        if let Some(provider) = self.deployment.get().and_then(|d| d.bundled.as_ref()) {
+            provider.stop()?;
+        }
+        Ok(())
+    }
     pub fn enabled(&self) -> bool {
         self.deployment().and_then(Deployment::current).is_ok()
     }
@@ -193,7 +203,7 @@ impl BrowserService {
             if d.candidate {
                 d.project_id == project
             } else {
-                d.projects.contains_key(project)
+                d.bundled.is_some() || d.projects.contains_key(project)
             }
         })
     }

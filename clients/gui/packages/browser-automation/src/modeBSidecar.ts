@@ -469,8 +469,41 @@ export class ModeBSidecar {
               get: (target, key) => (key === "screenshot" ? screenshot : Reflect.get(target, key)),
             })
           : this.page;
-      return guardedCapture(page, type, valid, clip, true);
+      return guardedCapture(page, type, valid, clip);
     });
+  }
+
+  async submitSearch(frameId: string, backendNodeId: number, valid: () => void) {
+    const { input, page } = this;
+    let nativeGet = false;
+    const requested = (event: { frameId: string; reason: string }) => {
+      if (event.frameId === frameId) nativeGet = event.reason === "formSubmissionGet";
+    };
+    await input.send("Page.enable");
+    input.on("Page.frameRequestedNavigation", requested);
+    try {
+      await input.send("DOM.focus", { backendNodeId });
+      valid();
+      if (this.snapshot().owner !== "agent") throw Error("FORBIDDEN");
+      const [response] = await Promise.all([
+        page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 6000 }),
+        this.dispatchInput(async () => {
+          valid();
+          await page.keyboard.press("Enter");
+        }),
+      ]);
+      if (
+        !nativeGet ||
+        !response ||
+        response.request().method() !== "GET" ||
+        response.request().redirectedFrom() ||
+        this.snapshot().owner !== "agent"
+      )
+        throw Error("FORBIDDEN");
+      return response;
+    } finally {
+      input.off("Page.frameRequestedNavigation", requested);
+    }
   }
 
   async buttonAt(x: number, y: number) {
@@ -489,7 +522,12 @@ export class ModeBSidecar {
   }
 
   async hit(x: number, y: number) {
-    const { backendNodeId } = await this.input.send("DOM.getNodeForLocation", { x, y });
+    // Chromium 命中测试使用文档坐标，输入和 BoxModel 使用视口 CSS 坐标。
+    const { cssVisualViewport: viewport } = await this.input.send("Page.getLayoutMetrics");
+    const { backendNodeId } = await this.input.send("DOM.getNodeForLocation", {
+      x: Math.round(x + viewport.pageX),
+      y: Math.round(y + viewport.pageY),
+    });
     const { model } = await this.input.send("DOM.getBoxModel", { backendNodeId });
     const xs = model.border.filter((_, i) => i % 2 === 0),
       ys = model.border.filter((_, i) => i % 2);

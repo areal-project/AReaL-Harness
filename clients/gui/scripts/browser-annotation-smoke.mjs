@@ -127,7 +127,7 @@ async function verifyHostAnnotations() {
   });
 }
 
-if (process.argv.includes("--host-candidate")) {
+if (process.env.AREAL_BROWSER_CANDIDATE === "1" || process.argv.includes("--host-candidate")) {
   await verifyHostAnnotations();
   process.exit(0);
 }

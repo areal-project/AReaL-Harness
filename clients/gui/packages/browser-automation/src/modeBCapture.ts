@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 
 // 在隔离世界执行，页面脚本不能替换观察器、篡改检测结果或清除变更标记。
-function startGuard(privateFields: boolean) {
+function startGuard() {
   let changed = false;
   const observer = new MutationObserver(() => {
     changed = true;
@@ -21,17 +21,9 @@ function startGuard(privateFields: boolean) {
     } else if (!roots.has(root)) return false;
     for (const element of root.querySelectorAll("*")) {
       if (
-        privateFields &&
         element.matches("input,textarea,select,[contenteditable],[role=textbox],[role=searchbox]")
       )
         return false;
-      if (element.matches("input,textarea,select")) {
-        const hints = ["type", "name", "id", "placeholder", "aria-label", "autocomplete"]
-          .map((key) => element.getAttribute(key))
-          .join(" ");
-        if (sensitive.test(hints) || /cc-|card.?number|otp|cvc|payment|key/i.test(hints))
-          return false;
-      }
       if (
         !element.matches("script,style,template,noscript") &&
         [...element.childNodes].some(
@@ -69,8 +61,8 @@ export async function guardedCapture(
   type: "jpeg" | "png",
   valid: () => boolean,
   clip?: { x: number; y: number; width: number; height: number },
-  privateFields = false,
 ) {
+  if (!valid()) return;
   const frames = page.frames().map((frame) => ({ frame, url: frame.url() }));
   const unchanged = () =>
     valid() &&
@@ -78,7 +70,13 @@ export async function guardedCapture(
     frames.every(({ frame, url }) => !frame.isDetached() && frame.url() === url);
   const session = await page.context().newCDPSession(page);
   let bytes: Buffer | undefined;
-  let guard: string | undefined;
+  const guards: string[] = [];
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    void session.detach().catch(() => {});
+  }, 2500);
+  timer.unref();
   // 封闭的 shadow root 无法安装观察器。拒绝整帧，避免把未检查的内容当成安全。
   const opaque = async () => {
     const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
@@ -97,33 +95,46 @@ export async function guardedCapture(
     });
   try {
     const { frameTree } = await session.send("Page.getFrameTree");
-    const { executionContextId } = await session.send("Page.createIsolatedWorld", {
-      frameId: frameTree.frame.id,
-      worldName: "areal-mode-b-capture",
-    });
-    const { result } = await session.send("Runtime.evaluate", {
-      expression: `(${startGuard.toString()})(${privateFields})`,
-      contextId: executionContextId,
-    });
-    if (result.type !== "function" || !result.objectId) return;
-    guard = result.objectId;
+    // 每个子文档都要有自己的隔离上下文。跨进程或不可读的文档不能参与合成。
+    const pending = [frameTree];
+    while (pending.length) {
+      const tree = pending.pop()!;
+      pending.push(...(tree.childFrames ?? []));
+      const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+        frameId: tree.frame.id,
+        worldName: "areal-mode-b-capture",
+      });
+      const { result } = await session.send("Runtime.evaluate", {
+        expression: `(${startGuard.toString()})()`,
+        contextId: executionContextId,
+      });
+      if (result.type !== "function" || !result.objectId) return;
+      guards.push(result.objectId);
+    }
+    if (guards.length !== frames.length) return;
     if ((await opaque()) || !unchanged()) return;
     bytes = await page.screenshot({
       type,
       scale: "css",
+      timeout: 2000,
       clip,
       ...(type === "jpeg" ? { quality: 70 } : {}),
     });
     if (await opaque()) return;
-    const after = await finish(guard);
-    guard = undefined;
-    if (after.result.value !== true || !unchanged()) return;
+    while (guards.length) {
+      const after = await finish(guards.pop()!);
+      if (after.result.value !== true) return;
+    }
+    if (expired || !unchanged()) return;
     const output = bytes;
     bytes = undefined;
     return output;
+  } catch {
+    return;
   } finally {
+    clearTimeout(timer);
     bytes?.fill(0);
-    if (guard) await finish(guard).catch(() => {});
+    await Promise.allSettled(guards.map(finish));
     await session.detach().catch(() => {});
   }
 }

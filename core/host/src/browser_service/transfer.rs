@@ -74,9 +74,56 @@ impl Page {
             document_ref,
             scope,
         )?;
-        bind_source(host, self, document_ref, scope, &file).await?;
+        bind_source(host, self, document_ref, scope, &file, None).await?;
         Ok(file)
     }
+}
+
+// 工具的单文件授权由原 Core 计划提供，不能借用交互端的目录许可。
+// 固定入口字节后才交给受限进程，拒绝审批期间的文件替换。
+pub(super) async fn tool_document(
+    host: &Host,
+    page: &Page,
+    args: &Value,
+    plan: Option<&Value>,
+) -> Result<Value> {
+    let workspace = host
+        .slots
+        .borrow()
+        .get(&page.project)
+        .context("FORBIDDEN")?
+        .registration
+        .workspace
+        .canonicalize()?;
+    let path = std::path::Path::new(id(&args["parameters"]["path"])?);
+    let file = workspace.join(path).canonicalize()?;
+    ensure!(
+        file.starts_with(&workspace)
+            && file
+                .extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "htm" | "html")),
+        "FORBIDDEN"
+    );
+    let entry = file.clone();
+    let bytes = tokio::task::spawn_blocking(move || {
+        read_resource(
+            &entry,
+            false,
+            entry
+                .file_name()
+                .and_then(|x| x.to_str())
+                .context("FORBIDDEN")?,
+        )
+    })
+    .await??;
+    let document = json!({"scope":{"kind":"exactHtml","canonicalFile":file},"entryDigest":areal_local_service::storage::digest(&bytes)});
+    if let Some(plan) = plan {
+        ensure!(plan["document"] == document, "STALE_GENERATION");
+        let reference = validate_uuid(&plan["preparedActionId"])?;
+        bind_source(host, page, reference, "exactHtml", &file, Some(bytes)).await?;
+    }
+    Ok(document)
 }
 
 // 引用只能索引原主体的私有授权。路径不来自请求，也不进入回执。
@@ -115,6 +162,7 @@ async fn bind_source(
     reference: &str,
     scope: &str,
     file: &std::path::Path,
+    approved: Option<Vec<u8>>,
 ) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     use tokio::io::AsyncReadExt;
@@ -136,14 +184,21 @@ async fn bind_source(
     let path = directory.path().join("source");
     let listener = tokio::net::UnixListener::bind(&path)?;
     let secret = uuid();
-    let request =
+    let mut request =
         json!({"fence":fence,"socket":path,"secret":secret,"documentRef":reference,"scope":scope});
+    if approved.is_some() {
+        request["agent"] = json!(true);
+    }
     let verify = || -> Result<()> {
         ensure!(page.snapshot()["fence"] == fence, "STALE_GENERATION");
         let grant = page.authorized(
             host,
             &permissions("browser.transfer.command", "openDocument", false),
         )?;
+        if approved.is_some() {
+            ensure!(page.snapshot()["owner"] == "agent", "FORBIDDEN");
+            return Ok(());
+        }
         ensure!(
             document_path(&grant, &fence["page"]["target"], reference, scope)? == file,
             "FORBIDDEN"
@@ -172,6 +227,25 @@ async fn bind_source(
     let directory_access = scope == "workspaceDirectory";
     let weak = Rc::downgrade(&original);
     tokio::task::spawn_local(async move {
+        if let Some(bytes) = approved {
+            use tokio::io::AsyncWriteExt;
+            let mut stream = stream;
+            let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
+                return;
+            };
+            let mut request = vec![0u8; name.len()];
+            if stream.read_u32().await.ok() == Some(name.len() as u32)
+                && stream.read_exact(&mut request).await.is_ok()
+                && request == name.as_bytes()
+                && weak.upgrade().is_some_and(|p| {
+                    p.snapshot()["owner"] == "agent" && p.snapshot()["fence"] == fence
+                })
+                && stream.write_u32(bytes.len() as u32).await.is_ok()
+            {
+                let _ = stream.write_all(&bytes).await;
+            }
+            return;
+        }
         let _ = serve_source(stream, file, directory_access, || {
             weak.upgrade().is_some_and(|page| {
                 let state = page.snapshot();

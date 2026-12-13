@@ -102,106 +102,107 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
   const { trusted, trustedSender } = windowController;
   const previewSubscriptions = new Map<string, () => void>();
 
-  handleDesktopIpc("areal-core:preview", async (event, request) => {
-    const ownerWindow = trustedSender(event);
-    const ownerFrame = ownerWindow.webContents.mainFrame;
-    validatePreview(request);
-    const preview = getPreview();
-    if (quitCoordinator.isQuitting()) {
-      if (preview?.suppressedPresentation && request.operation === "show") return null;
-      throw new Error(nativeText("boundary.quitting"));
-    }
-    if (!preview) throw new Error(nativeText("browser.previewUnavailable"));
-    const activePreview = preview;
-    if (
-      request.operation === "newPage" ||
-      request.operation === "openLink" ||
-      request.operation === "subscribe"
-    ) {
-      await serviceBackend.ensureBrowserThread(request.projectId, request.threadId);
-      // await 返回后再次校验发起 frame 与退出态，防止旧 frame 迟到结果撤销新 frame 订阅。
-      const currentWindow = trustedSender(event);
-      if (
-        currentWindow !== ownerWindow ||
-        currentWindow.isDestroyed() ||
-        currentWindow.webContents.isDestroyed() ||
-        currentWindow.webContents.mainFrame !== ownerFrame
-      )
-        throw new Error(nativeText("boundary.untrustedSender"));
-      if (quitCoordinator.isQuitting()) throw new Error(nativeText("boundary.quitting"));
-    }
-    if (request?.operation === "subscribe") {
-      const key = JSON.stringify([request.projectId, request.threadId]);
-      previewSubscriptions.get(key)?.();
-      const subscription = activePreview.subscribe(
-        request.projectId,
-        request.threadId,
-        (update) => {
-          if (
-            !ownerWindow.isDestroyed() &&
-            !ownerWindow.webContents.isDestroyed() &&
-            ownerWindow.webContents.mainFrame === ownerFrame
-          )
-            sendDesktopEvent(ownerWindow.webContents, "areal-core:preview-event", update);
-        },
-      );
-      previewSubscriptions.set(key, subscription.unsubscribe);
-      return subscription.snapshot;
-    }
-    if (request?.operation === "unsubscribe") {
-      const key = JSON.stringify([request.projectId, request.threadId]);
-      previewSubscriptions.get(key)?.();
-      previewSubscriptions.delete(key);
-      return null;
-    }
-    if (
-      windowController.isBrowserWindowClosed() &&
-      ["show", "newPage", "navigate", "reload"].includes(request?.operation)
-    )
-      throw new Error(nativeText("browser.windowClosed"));
-    if (request?.operation === "claim") {
-      const identity = await activePreview.claim(
-        request.projectId,
-        request.threadId,
-        request.pageId,
-      );
-      const currentClaimPage = () => {
-        const page = activePreview.page(request.projectId, request.threadId, request.pageId);
-        return page &&
-          activePreview.pageStillOwned(page) &&
-          page.view &&
-          !page.view.webContents.isDestroyed() &&
-          page.control === "agent" &&
-          page.coreInstanceId === identity.coreInstanceId &&
-          activePreview.browserHostId === identity.browserHostId &&
-          activePreview.hostGeneration === identity.hostGeneration &&
-          page.pageGeneration === identity.pageGeneration &&
-          page.controlEpoch === identity.controlEpoch
-          ? page
-          : null;
-      };
-      try {
-        await serviceBackend.browserClaim(identity);
-        trusted(event);
-        if (!currentClaimPage()) throw new Error(nativeText("browser.claimExpired"));
-      } catch (error) {
-        if (currentClaimPage())
-          activePreview.takeover(request.projectId, request.threadId, request.pageId);
-        throw error;
+  if (process.env.AREAL_BROWSER_CANDIDATE !== "1")
+    handleDesktopIpc("areal-core:preview", async (event, request) => {
+      const ownerWindow = trustedSender(event);
+      const ownerFrame = ownerWindow.webContents.mainFrame;
+      validatePreview(request);
+      const preview = getPreview();
+      if (quitCoordinator.isQuitting()) {
+        if (preview?.suppressedPresentation && request.operation === "show") return null;
+        throw new Error(nativeText("boundary.quitting"));
       }
-      return activePreview.state(
-        activePreview.page(request.projectId, request.threadId, request.pageId),
-      );
-    }
-    if (request?.operation === "takeover") {
-      return activePreview.takeover(request.projectId, request.threadId, request.pageId);
-    }
-    try {
-      return await activePreview.command(request);
-    } catch (error) {
-      return { previewFailure: desktopError(error) };
-    }
-  });
+      if (!preview) throw new Error(nativeText("browser.previewUnavailable"));
+      const activePreview = preview;
+      if (
+        request.operation === "newPage" ||
+        request.operation === "openLink" ||
+        request.operation === "subscribe"
+      ) {
+        await serviceBackend.ensureBrowserThread(request.projectId, request.threadId);
+        // await 返回后再次校验发起 frame 与退出态，防止旧 frame 迟到结果撤销新 frame 订阅。
+        const currentWindow = trustedSender(event);
+        if (
+          currentWindow !== ownerWindow ||
+          currentWindow.isDestroyed() ||
+          currentWindow.webContents.isDestroyed() ||
+          currentWindow.webContents.mainFrame !== ownerFrame
+        )
+          throw new Error(nativeText("boundary.untrustedSender"));
+        if (quitCoordinator.isQuitting()) throw new Error(nativeText("boundary.quitting"));
+      }
+      if (request?.operation === "subscribe") {
+        const key = JSON.stringify([request.projectId, request.threadId]);
+        previewSubscriptions.get(key)?.();
+        const subscription = activePreview.subscribe(
+          request.projectId,
+          request.threadId,
+          (update) => {
+            if (
+              !ownerWindow.isDestroyed() &&
+              !ownerWindow.webContents.isDestroyed() &&
+              ownerWindow.webContents.mainFrame === ownerFrame
+            )
+              sendDesktopEvent(ownerWindow.webContents, "areal-core:preview-event", update);
+          },
+        );
+        previewSubscriptions.set(key, subscription.unsubscribe);
+        return subscription.snapshot;
+      }
+      if (request?.operation === "unsubscribe") {
+        const key = JSON.stringify([request.projectId, request.threadId]);
+        previewSubscriptions.get(key)?.();
+        previewSubscriptions.delete(key);
+        return null;
+      }
+      if (
+        windowController.isBrowserWindowClosed() &&
+        ["show", "newPage", "navigate", "reload"].includes(request?.operation)
+      )
+        throw new Error(nativeText("browser.windowClosed"));
+      if (request?.operation === "claim") {
+        const identity = await activePreview.claim(
+          request.projectId,
+          request.threadId,
+          request.pageId,
+        );
+        const currentClaimPage = () => {
+          const page = activePreview.page(request.projectId, request.threadId, request.pageId);
+          return page &&
+            activePreview.pageStillOwned(page) &&
+            page.view &&
+            !page.view.webContents.isDestroyed() &&
+            page.control === "agent" &&
+            page.coreInstanceId === identity.coreInstanceId &&
+            activePreview.browserHostId === identity.browserHostId &&
+            activePreview.hostGeneration === identity.hostGeneration &&
+            page.pageGeneration === identity.pageGeneration &&
+            page.controlEpoch === identity.controlEpoch
+            ? page
+            : null;
+        };
+        try {
+          await serviceBackend.browserClaim(identity);
+          trusted(event);
+          if (!currentClaimPage()) throw new Error(nativeText("browser.claimExpired"));
+        } catch (error) {
+          if (currentClaimPage())
+            activePreview.takeover(request.projectId, request.threadId, request.pageId);
+          throw error;
+        }
+        return activePreview.state(
+          activePreview.page(request.projectId, request.threadId, request.pageId),
+        );
+      }
+      if (request?.operation === "takeover") {
+        return activePreview.takeover(request.projectId, request.threadId, request.pageId);
+      }
+      try {
+        return await activePreview.command(request);
+      } catch (error) {
+        return { previewFailure: desktopError(error) };
+      }
+    });
 
   handleDesktopIpc("areal-core:notification-target", (event) => {
     trusted(event);
@@ -373,22 +374,24 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
       return { path: result.filePath };
     }),
   );
-  handleDesktopIpc(
-    "areal-core:browser-data",
-    shellHandler("browserData", async (params) => {
-      const preview = getPreview();
-      if (!preview) throw new Error(nativeText("browser.previewUnavailable"));
-      return preview.browserData(params.operation, {
-        importChrome: (options) =>
-          (
-            require("@areal/browser-data") as typeof import("@areal/browser-data")
-          ).importChromeBrowserData({
-            ...options,
-            logger: console,
-          }),
-      });
-    }),
-  );
+  if (process.env.AREAL_BROWSER_CANDIDATE !== "1")
+    handleDesktopIpc(
+      "areal-core:browser-data",
+      shellHandler("browserData", async (params) => {
+        if (params.operation === "importChrome") throw Error("CAPABILITY_UNAVAILABLE");
+        const preview = getPreview();
+        if (!preview) throw new Error(nativeText("browser.previewUnavailable"));
+        return preview.browserData(params.operation, {
+          importChrome: (options) =>
+            (
+              require("@areal/browser-data") as typeof import("@areal/browser-data")
+            ).importChromeBrowserData({
+              ...options,
+              logger: console,
+            }),
+        });
+      }),
+    );
   handleDesktopIpc(
     "areal-core:export-diagnostics",
     shellHandler("exportDiagnostics", exportDiagnostics),

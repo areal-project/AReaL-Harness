@@ -36,13 +36,15 @@ const {
 const { MenuBar } = require("./menu-bar.cjs");
 const { fileWorkspace } = require("./file-open.cjs");
 const { normalizeNativeImage, exportDiagnostics: saveDiagnostics } = require("./bug-reports.cjs");
-const { CorePreview, developmentApproval } = require("./preview.cjs");
+const hostBrowser = process.env.AREAL_BROWSER_CANDIDATE === "1";
 const diagnostics = require("@areal/workbench/node/diagnostics");
 const { startSnapShots } = require("./snapshots/host.cjs");
 const cfg = require("./service-config.cjs");
 const { readLibraryStartupSettings } = require("@areal/workbench/node/library-startup");
 const { createDesktopNetworkPolicyCoordinator } = require("@areal/workbench/node/desktop-network");
-const { sharedBrowserProfile } = require("./shared-browser-profile.cjs");
+const sharedBrowserProfile = hostBrowser
+  ? undefined
+  : require("./shared-browser-profile.cjs").sharedBrowserProfile;
 const { SharedCoreBackend } = require("./service-client.cjs");
 const { nativeText } = require("@areal/workbench/node/native-i18n");
 const { confirmHostQuit, confirmHostStop, hostActivityLabel } = require("./host-quit.cjs");
@@ -154,7 +156,7 @@ function startDesktop() {
   let snapShots;
   /** @type {InstanceType<typeof SharedCoreBackend>|undefined} */
   let backend;
-  /** @type {InstanceType<typeof CorePreview>|undefined} */
+  /** @type {InstanceType<typeof import("./preview.cjs").CorePreview>|undefined} */
   let preview;
   /** @type {Awaited<ReturnType<typeof setupUpdater>>|undefined} */
   let updates;
@@ -296,13 +298,17 @@ function startDesktop() {
   const networkPolicyCoordinator = createDesktopNetworkPolicyCoordinator(
     () => [
       { session: session.defaultSession },
-      {
-        session: sharedBrowserProfile.session,
-        options: {
-          onExternalBlockChange: (blocked) =>
-            sharedBrowserProfile.setExternalNetworkBlocked(blocked),
-        },
-      },
+      ...(sharedBrowserProfile
+        ? [
+            {
+              session: sharedBrowserProfile.session,
+              options: {
+                onExternalBlockChange: (/** @type {boolean} */ blocked) =>
+                  sharedBrowserProfile.setExternalNetworkBlocked(blocked),
+              },
+            },
+          ]
+        : []),
     ],
     (status) => {
       if (status.blocked && status.code) {
@@ -547,45 +553,46 @@ function startDesktop() {
             }
           };
 
-          /** @type {typeof import("./native-browser-tools")} */
-          const { NativeBrowserTools } = require("./generated/native-browser-tools.cjs");
-          const nativeBrowserTools = new NativeBrowserTools({
-            preview: () => {
-              const window = windowController.getWindow();
-              if (quitCoordinator.isQuitting() || !preview || !window || window.isDestroyed())
-                throw new Error("Browser host unavailable");
-              return preview;
-            },
-            current: (frame) => {
-              const window = windowController.getWindow();
-              return (
-                !quitCoordinator.isQuitting() &&
-                !!window &&
-                !window.isDestroyed() &&
-                serviceBackend.nativeBrowserCurrent(frame)
-              );
-            },
-            call: (method, params) => serviceBackend.nativeBrowserCall(method, params),
-            reveal: (projectId, threadId, pageId) => {
-              const window = windowController.getWindow();
-              if (window && !window.isDestroyed())
-                sendDesktopEvent(window.webContents, "areal-core:preview-event", {
-                  kind: "reveal",
-                  projectId,
-                  threadId,
-                  pageId,
-                });
-            },
-          });
-          serviceBackend.onNativeBrowserRequest = (frame, signal) =>
-            nativeBrowserTools.callback(frame, signal);
-          serviceBackend.onNativeBrowserRevoked = (projectId, threadId) =>
-            preview?.revokeThread(projectId, threadId);
-          serviceBackend.onBrowserDisconnected = () => {
-            preview?.revokeAll();
-          };
-
-          /** @param {Parameters<InstanceType<typeof CorePreview>["openDocument"]>[0]} request */
+          if (!hostBrowser) {
+            /** @type {typeof import("./native-browser-tools")} */
+            const { NativeBrowserTools } = require("./generated/native-browser-tools.cjs");
+            const nativeBrowserTools = new NativeBrowserTools({
+              preview: () => {
+                const window = windowController.getWindow();
+                if (quitCoordinator.isQuitting() || !preview || !window || window.isDestroyed())
+                  throw new Error("Browser host unavailable");
+                return preview;
+              },
+              current: (frame) => {
+                const window = windowController.getWindow();
+                return (
+                  !quitCoordinator.isQuitting() &&
+                  !!window &&
+                  !window.isDestroyed() &&
+                  serviceBackend.nativeBrowserCurrent(frame)
+                );
+              },
+              call: (method, params) => serviceBackend.nativeBrowserCall(method, params),
+              reveal: (projectId, threadId, pageId) => {
+                const window = windowController.getWindow();
+                if (window && !window.isDestroyed())
+                  sendDesktopEvent(window.webContents, "areal-core:preview-event", {
+                    kind: "reveal",
+                    projectId,
+                    threadId,
+                    pageId,
+                  });
+              },
+            });
+            serviceBackend.onNativeBrowserRequest = (frame, signal) =>
+              nativeBrowserTools.callback(frame, signal);
+            serviceBackend.onNativeBrowserRevoked = (projectId, threadId) =>
+              preview?.revokeThread(projectId, threadId);
+            serviceBackend.onBrowserDisconnected = () => {
+              preview?.revokeAll();
+            };
+          }
+          /** @param {Parameters<InstanceType<typeof import("./preview.cjs").CorePreview>["openDocument"]>[0]} request */
           const openHtml = async (request) => {
             const window = windowController.getWindow();
             if (!preview || !window || window.isDestroyed())
@@ -763,6 +770,8 @@ function startDesktop() {
           })();
 
           windowLoaded = windowController.createWindow((createdWindow) => {
+            if (hostBrowser) return;
+            const { CorePreview, developmentApproval } = require("./preview.cjs");
             preview = new CorePreview(
               createdWindow,
               WebContentsView,

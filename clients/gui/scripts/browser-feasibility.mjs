@@ -1,3 +1,8 @@
+if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
+  const { browserHostJourney } = await import("./browser-host-journey.mjs");
+  await browserHostJourney();
+  process.exit(0);
+}
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";

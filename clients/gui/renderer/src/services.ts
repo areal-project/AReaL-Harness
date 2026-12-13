@@ -267,6 +267,7 @@ export interface PlatformServices {
   bots?: import("./host-bots.js").BotServices;
   /** 默认桌面的受阻历史视图；null 关闭视图，不能恢复执行或重放原请求。 */
   recoverPersistedHistory?(target: { projectId: string; threadId: string } | null): Promise<void>;
+  hostBrowser?: boolean;
   getHostTicket?(): Promise<unknown>;
   snapShots?: SnapShotServices;
   /** The themed initial window has painted; desktop may reveal before backend or history restoration. */

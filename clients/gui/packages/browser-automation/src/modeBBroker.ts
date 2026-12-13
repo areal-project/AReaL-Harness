@@ -8,6 +8,7 @@ import { once } from "node:events";
 
 type Pin = { path: string; sha256: string };
 type Deployment = {
+  authorize?: (request: Request) => void;
   runtime: string;
   headed?: boolean;
   ephemeral?: boolean;
@@ -27,6 +28,8 @@ type Deployment = {
   projectId: string;
 };
 type Request = {
+  authority?: string;
+  workspace?: string;
   generation: string;
   id: string;
   method: string;
@@ -310,6 +313,7 @@ export async function serveModeB(path: string, config: Deployment) {
       socket.off("data", receive);
       try {
         const request: Request = JSON.parse(data);
+        config.authorize?.(request);
         const { id, generation, fence } = request;
         void execute(request)
           .then((result) => socket.end(JSON.stringify({ id, generation, fence, result }) + "\n"))

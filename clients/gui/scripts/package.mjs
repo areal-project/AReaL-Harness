@@ -10,7 +10,7 @@ import {
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { join, resolve, relative } from "node:path";
-import { cp, lstat, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { cp, chmod, realpath, lstat, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -23,6 +23,72 @@ import { checkIcon } from "./macos-icon.mjs";
 const gui = fileURLToPath(new URL("..", import.meta.url));
 const root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
+async function stageBrowser(resources) {
+  const automation = join(gui, "packages/browser-automation");
+  const library = await realpath(join(automation, "node_modules/playwright-core"));
+  const { registry } = require(join(library, "lib/server/registry/index.js"));
+  const chrome = await realpath(registry.findExecutable("chromium").executablePath());
+  const app = resolve(chrome, "../../..");
+  assert(app.endsWith(".app"));
+  const destination = join(resources, "areal-browser");
+  const runtime = "areal-browser-worker";
+  const profile = coreProfile === "debug" ? "dev" : coreProfile;
+  const deploy = execFileSync(
+    "cargo",
+    [
+      "build",
+      "--locked",
+      "--profile",
+      profile,
+      "-p",
+      "areal-runtime-exec-native",
+      "--bin",
+      runtime,
+      "--message-format=json",
+    ],
+    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  const artifact = deploy
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .find((item) => item.target?.name === runtime && item.executable);
+  assert(artifact);
+  await mkdir(join(destination, "dist"), { recursive: true });
+  await cp(artifact.executable, join(destination, runtime));
+  await cp(await realpath(process.execPath), join(destination, "node"));
+  await cp(join(automation, "package.json"), join(destination, "package.json"));
+  await cp(library, join(destination, "playwright-core"), {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
+  for (const file of ["modeBWorker.cjs", "modeBProvider.cjs"]) {
+    await cp(join(automation, "dist", file), join(destination, "dist", file));
+  }
+  // 保留 Chromium 内嵌的框架链接和原签名，避免展开多个相同的版本目录。
+  execFileSync("/usr/bin/ditto", [app, join(destination, "Browser.app")]);
+  const files = {
+    runtime,
+    node: "node",
+    chromium: join("Browser.app", relative(app, chrome)),
+    worker: "dist/modeBWorker.cjs",
+    provider: "dist/modeBProvider.cjs",
+  };
+  const manifest = {};
+  for (const [key, path] of Object.entries(files)) {
+    const target = join(destination, path);
+    await chmod(target, 0o755);
+    manifest[key] = {
+      path,
+      sha256: createHash("sha256")
+        .update(await readFile(target))
+        .digest("hex"),
+    };
+  }
+  await writeFile(join(destination, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  return manifest;
+}
+
 const timings = createTimings();
 const started = performance.now();
 const { values: options } = parseArgs({
@@ -334,9 +400,11 @@ try {
       const app = join(output, "package/mac-arm64/AReaL Harness GUI.app");
       // 与实际封装的字节绑定，签名前写入；安装路径和后续原生签名不参与内容身份。
       const resources = join(app, "Contents/Resources");
+      const browserManifest = await timings.measure("stage-browser", () => stageBrowser(resources));
       const asar = await readFile(join(resources, "app.asar"));
       const desktopIdentity = createHash("sha256")
         .update(asar)
+        .update(JSON.stringify(browserManifest))
         .update(await treeHash([join(resources, "areal-gui")]))
         .digest("hex");
       const packagedSource = checkoutSource();

@@ -912,6 +912,16 @@ async fn run_local_mode_inner(
     host.gateway.workbench.stop().await;
     host.close_subscriptions().await;
     host.power.close().await;
+    // 启动失败的浏览器也必须等到原进程退出。已回收但没有 CLEAN 的代次不阻断 Host 自身的收尾。
+    if host.browsers().stop_provider().is_err() {
+        crate::fault_events::record_and_log(
+            "browserProviderLost",
+            "host.shutdown",
+            "browser",
+            "provider",
+            true,
+        );
+    }
     // 系统凭据调用可能仍在等待用户；不能先释放 Host 锁而允许第二写者启动。
     host.migration.vault.close().await;
     if orphaned {

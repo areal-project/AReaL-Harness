@@ -1,5 +1,6 @@
 import type { Data } from "./services.js";
 import { profile } from "./host-browser/profile.js";
+import { desktopBrowser } from "./host-browser/desktop.js";
 import { candidatePreview } from "./host-browser-preview.js";
 import {
   createStreamingFrameCoalescer,
@@ -114,7 +115,33 @@ export function createHostReadServices(
     preferredSourceId?: string;
   },
 ): PlatformServices {
-  const client = new HostClient({ ...options, writes: true });
+  const desktopProvider =
+    desktop?.hostBrowser && !options.browser
+      ? desktopBrowser((projectId, threadId) => {
+          const shell = client.readsSnapshot().shell;
+          if (shell.state !== "fresh") return;
+          const project = snapshot.projects.find((p) => p.id === projectId) as
+            | ReadProject
+            | undefined;
+          const id = project
+            ? executionProjectId(project, threadId)
+            : projectId === undefined
+              ? session?.projectId
+              : undefined;
+          const generation = shell.value.snapshot.projects.find(
+            (p) => p.projectId === id,
+          )?.serviceGeneration;
+          if (!id || !generation) return;
+          const thread = threadId ?? (session?.projectId === id ? session.threadId : undefined);
+          if (!thread) return;
+          return { projectId: id, serviceGeneration: generation, threadId: thread };
+        })
+      : undefined;
+  const client: HostClient = new HostClient({
+    ...options,
+    writes: true,
+    browserChannel: desktopProvider?.channel,
+  });
   const hostBots = createHostBots(client);
   let desktopSnapshot: Snapshot | undefined;
   let verifiedDesktopHost: Snapshot["verifiedDesktopHost"];
@@ -1794,6 +1821,7 @@ export function createHostReadServices(
       },
       preview: unavailable,
     }),
+    ...desktopProvider?.services,
     ...(options.browser
       ? {
           ...candidatePreview(options.browser),

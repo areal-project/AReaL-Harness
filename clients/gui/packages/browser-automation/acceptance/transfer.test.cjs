@@ -10,17 +10,22 @@ const { Pages } = require("../dist/modeBPages.cjs");
 const { NetworkPolicy } = require("../dist/modeBPolicy.cjs");
 const { transfer, downloadStatus, frameAllowed } = require("../dist/features/transfer.cjs");
 
-async function fixture(run) {
+async function fixture(run, headed = false) {
+  const root = await mkdtemp(join(tmpdir(), "transfer-"));
   const browser = await chromium.launch({
-    headless: true,
+    ...(headed ? { downloadsPath: root } : {}),
+    headless: !headed,
     channel: "chromium",
     chromiumSandbox: true,
     executablePath: process.env.CHROMIUM_EXECUTABLE_PATH,
   });
-  const root = await mkdtemp(join(tmpdir(), "transfer-"));
   let redirect = false,
     requests = 0;
   const server = createServer((req, res) => {
+    if (req.url === "/attachment") {
+      res.setHeader("Content-Disposition", "attachment");
+      return res.end("fixture");
+    }
     res.setHeader("Content-Type", "text/html");
     if (req.url === "/frame") {
       requests++;
@@ -57,7 +62,16 @@ async function fixture(run) {
         return () => listeners.delete(fn);
       },
     };
+    if (headed) {
+      await page.bringToFront();
+      const { transferState } = require("../dist/modeBTransferState.cjs");
+      Object.assign(
+        hooks,
+        await transferState(tab.side, () => tab.side.snapshot().owner === "human"),
+      );
+    }
     const ctx = {
+      side: { headed },
       method: "browser.transfer.command",
       pages,
       pageId,
@@ -177,6 +191,9 @@ async function downloads({ ctx, call, page, fence, tab, hooks, root, url, blur }
   await denied();
   assert.equal(await full.done, "completed");
   assert.equal((await stat(path)).size, max);
+  const bytes = await readFile(path);
+  for (let i = 0; i < 64; i++)
+    assert.ok(bytes.subarray(i * block.length, (i + 1) * block.length).equals(block));
   assert.deepEqual(await readdir(root), ["result"]);
   await rm(path);
   source = {
@@ -345,6 +362,7 @@ async function frames({ call, hooks, page, origin, requests, redirect }) {
 }
 module.exports = async () => {
   assert(transfer.enabled);
+  await nativeAdapter();
   await fixture(downloads);
   await fixture(frames);
   await fixture(documents);
@@ -352,3 +370,156 @@ module.exports = async () => {
 };
 module.exports.documents = () => fixture(documents);
 module.exports.frames = () => fixture(frames);
+
+module.exports.headed = async () =>
+  fixture(async ({ call, page, hooks, url, root }) => {
+    const wait = async (condition) => {
+      const end = Date.now() + 4000;
+      while (!condition()) {
+        assert(Date.now() < end, "foreground focus did not settle");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+    const allow = async () => (await call("allowNextDownload", { url })).intentId;
+    await wait(() => hooks.state().focused);
+    const intentId = await allow();
+    const tab = await page.context().newPage();
+    await tab.bringToFront();
+    await wait(() => !hooks.state().focused);
+    await call("allowNextDownload", { url }, true);
+    await page.bringToFront();
+    await wait(() => hooks.state().focused);
+    await call("fileHandoff", { intentId }, true);
+    await tab.close();
+    const next = await allow();
+    const emitted = page.waitForEvent("download");
+    // 无用户激活的站点下载不得弹窗或落盘。
+    await page.goto(url + "attachment").catch(() => {});
+    await emitted;
+    const active = downloadStatus(page);
+    assert(active);
+    assert.equal(await active.done, "UNKNOWN");
+    await call("fileHandoff", { intentId: next }, true);
+    assert.deepEqual(await readdir(root), []);
+
+    console.log("headed transfer: real focus, tab loss, untrusted download refused");
+  }, true);
+// 与浏览器相同的隔离世界函数，替换的仅是系统选取器和受测试目录约束的文件句柄。
+async function nativeAdapter() {
+  const { nativeSave } = require("../dist/features/nativeSave.cjs");
+  const { runInNewContext } = require("node:vm");
+  const { open, rename } = require("node:fs/promises");
+  const root = await mkdtemp(join(tmpdir(), "picker-"));
+  try {
+    const output = join(root, "selected");
+    const temp = join(root, "uncommitted");
+    const block = Buffer.alloc(1024 * 1024, 23);
+    for (const mode of ["cancel", "unavailable", "focus", "switch", "oversize", "save"]) {
+      let selected = 0,
+        deleted = 0,
+        cancelled = 0,
+        focused = true,
+        handler;
+      const controller = new AbortController();
+      const picker = async (...args) => {
+        selected++;
+        assert.deepEqual(args, []);
+        if (mode === "cancel") throw new DOMException("cancel", "AbortError");
+        return {
+          async createWritable() {
+            const file = await open(temp, "wx", 0o600);
+            return {
+              async write(data) {
+                await file.writeFile(data);
+              },
+              async abort() {
+                await file.close();
+                await rm(temp);
+              },
+              async close() {
+                await file.close();
+                await rename(temp, output);
+              },
+            };
+          },
+        };
+      };
+      const input = {
+        async send(method, p) {
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+          if (method === "Page.createIsolatedWorld") {
+            assert.equal(p.frameId, "main");
+            return { executionContextId: 41 };
+          }
+          if (method === "Runtime.evaluate") {
+            assert.equal(p.contextId, 41);
+            assert(!p.userGesture);
+            handler = await runInNewContext(p.expression, {
+              window: { showSaveFilePicker: mode === "unavailable" ? undefined : picker },
+              DOMException,
+              document: { hidden: false, hasFocus: () => focused },
+              isSecureContext: true,
+              navigator: { userActivation: { isActive: true } },
+              atob,
+              Uint8Array,
+            });
+            return {
+              result: handler ? { objectId: "writer", type: "function" } : { subtype: "null" },
+            };
+          }
+          assert.equal(p.objectId, "writer");
+          if (method === "Runtime.releaseObject") {
+            handler = undefined;
+            return;
+          }
+          assert.equal(method, "Runtime.callFunctionOn");
+          await handler(...p.arguments.map((a) => a.value));
+          return {};
+        },
+      };
+      const download = {
+        async cancel() {
+          cancelled++;
+        },
+        async delete() {
+          deleted++;
+        },
+        async failure() {
+          return null;
+        },
+        async *createReadStream() {
+          for (let i = 0; i < 64; i++) {
+            yield block;
+            if (mode === "focus") focused = false;
+            if (mode === "switch") controller.abort();
+          }
+          if (mode === "oversize") yield Buffer.of(1);
+        },
+      };
+      const save = nativeSave(input, download, controller.signal, () => {
+        if (!focused || controller.signal.aborted) throw Error("FORBIDDEN");
+      });
+      if (mode === "save") {
+        assert.equal(await save, "completed");
+        const data = await readFile(output);
+        assert.equal(data.length, 64 * block.length);
+        for (let i = 0; i < 64; i++)
+          assert(data.subarray(i * block.length, (i + 1) * block.length).equals(block));
+        assert.equal(cancelled, 0);
+        await rm(output);
+      } else {
+        if (mode === "cancel") assert.equal(await save, "cancelled");
+        else await assert.rejects(save, mode === "oversize" ? /LIMIT_EXCEEDED/ : /FORBIDDEN/);
+        assert(cancelled > 0);
+      }
+      assert.equal(deleted, 1);
+      assert.equal(selected, mode === "unavailable" ? 0 : 1);
+      assert.deepEqual(await readdir(root), []);
+    }
+    console.log(
+      "nativeSave adapter: cancel, unavailable, focus, tab switch, 64 MiB + 1, exact 64 MiB, zero residue",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}

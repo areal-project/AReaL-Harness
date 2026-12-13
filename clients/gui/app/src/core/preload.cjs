@@ -236,7 +236,15 @@ const desktopBridge = {
     return () => ipcRenderer.removeListener("areal-core:theme-changed", handler);
   },
 };
-contextBridge.exposeInMainWorld("arealDesktop", desktopBridge);
+if (process.env.AREAL_BROWSER_CANDIDATE === "1") {
+  const {
+    preview: _preview,
+    onPreviewEvent: _onPreviewEvent,
+    browserData: _browserData,
+    ...shell
+  } = desktopBridge;
+  contextBridge.exposeInMainWorld("arealDesktop", { ...shell, hostBrowser: true });
+} else contextBridge.exposeInMainWorld("arealDesktop", desktopBridge);
 
 /** @param {unknown} value @returns {value is NotificationTarget & {id:number}} */
 function isNotificationTarget(value) {

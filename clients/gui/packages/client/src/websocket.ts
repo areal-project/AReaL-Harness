@@ -80,7 +80,8 @@ export async function connectWebSocket(
       : undefined;
   if (!current()) throw new Error("Connection cancelled");
   const socket = createSocket(bootstrap.websocketUrl);
-  const browser = options.origin === "areal-ui://app" ? options.browser : undefined;
+  const browser =
+    options.origin === "areal-ui://app" ? (options.browserChannel ?? options.browser) : undefined;
   const browserOffers = browser ? offeredGroups : [];
   const browserReads = new Set<string>();
   const browserWrites = new Set<string>();

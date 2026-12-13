@@ -16,7 +16,8 @@ import {
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
-import type { Frame, Page, Route } from "playwright-core";
+import { nativeSave } from "./nativeSave.js";
+import type { Download, Frame, Page, Route } from "playwright-core";
 import type { FeatureContext } from "./context.js";
 import { permits } from "../modeBPolicy.js";
 
@@ -64,13 +65,13 @@ function focused(hooks: Hooks) {
   const state = hooks.state();
   return state.selected && state.visible && state.focused;
 }
-function selected(ctx: Context) {
+function selected(ctx: Context, owner: "human" | "agent" = "human") {
   const tab = ctx.pages.tabs.get(ctx.pageId);
   check(
     tab &&
       tab.side.input === ctx.window &&
       !tab.side.page.isClosed() &&
-      tab.side.snapshot().owner === "human",
+      tab.side.snapshot().owner === owner,
   );
   return tab;
 }
@@ -84,6 +85,7 @@ type Permit = {
   epoch: number;
   expires: number;
   clear: () => void;
+  consume: (download: Download) => void;
 };
 const watched = new WeakSet<Page>();
 const permitsByPage = new WeakMap<Page, Permit>();
@@ -101,16 +103,16 @@ function allow(ctx: Context, p: Params) {
   const snap = side.snapshot();
   if (hooks?.onDownload && !watched.has(page)) {
     watched.add(page);
-    // 原生保存适配器尚未接入时，拒绝 Chromium 暂存的文件，不能回退到默认保存位置。
+    // 事件只消费当前页仍有效的许可，过期或重复下载立即取消。
     const unsubscribe = hooks.onDownload((_id, download) => {
-      if (!hooks.choosePath || !hooks.source || !permitsByPage.has(page)) {
-        permitsByPage.get(page)?.clear();
-        void download
-          .cancel()
-          .catch(() => {})
-          .then(() => download.delete())
-          .catch(() => {});
-      }
+      const permit = permitsByPage.get(page);
+      if (permit && ctx.side?.headed) return permit.consume(download);
+      permit?.clear();
+      void download
+        .cancel()
+        .catch(() => {})
+        .then(() => download.delete())
+        .catch(() => {});
     });
     page.once("close", unsubscribe);
   }
@@ -131,6 +133,13 @@ function allow(ctx: Context, p: Params) {
     epoch: snap.identity.controlEpoch,
     expires: performance.now() + 30000,
     clear,
+    consume(download) {
+      clear();
+      void handoff(ctx, p, record, download).catch(async () => {
+        await download.cancel().catch(() => {});
+        await download.delete().catch(() => {});
+      });
+    },
   };
   function clear() {
     if (permitsByPage.get(page) !== record) return;
@@ -151,13 +160,14 @@ function allow(ctx: Context, p: Params) {
   return { intentId: record.id };
 }
 
-async function handoff(ctx: Context, p: Params, record: Permit) {
+async function handoff(ctx: Context, p: Params, record: Permit, download?: Download) {
   const tab = selected(ctx);
   const { side } = tab;
   const page = side.page;
   const hooks = ctx.transferHooks;
-  check(hooks?.source);
-  const source = hooks.source();
+  check(hooks);
+  const source = hooks.source?.();
+  check(download || source);
   const valid = () => {
     const snap = side.snapshot();
     return (
@@ -172,15 +182,15 @@ async function handoff(ctx: Context, p: Params, record: Permit) {
   };
   const delta = p.fence.documentGeneration - record.fence.documentGeneration;
   if (
-    !hooks.choosePath ||
+    (!download && !hooks.choosePath) ||
     !valid() ||
     performance.now() >= record.expires ||
     !same({ ...record.fence, documentGeneration: p.fence.documentGeneration }, p.fence) ||
-    !(delta === 0 || (delta === 1 && source.navigationWithoutCommit === true)) ||
-    (source.length !== undefined &&
+    !(delta === 0 || (delta === 1 && source?.navigationWithoutCommit === true)) ||
+    (source?.length !== undefined &&
       (!Number.isSafeInteger(source.length) || source.length < 0 || source.length > maximum))
   ) {
-    await source.cancel();
+    await source?.cancel();
     throw Error("FORBIDDEN");
   }
   const choosePath = hooks.choosePath;
@@ -216,6 +226,8 @@ async function handoff(ctx: Context, p: Params, record: Permit) {
     let dir: string | undefined, fd: number | undefined;
     try {
       verify();
+      if (download) return await untilCancelled(nativeSave(side.input, download, signal, verify));
+      check(choosePath && source);
       const path = await untilCancelled(choosePath(signal));
       verify();
       if (!path) {
@@ -245,7 +257,7 @@ async function handoff(ctx: Context, p: Params, record: Permit) {
       linkSync(temp, path);
       return "completed";
     } catch {
-      await source.cancel();
+      await source?.cancel();
       return signal.reason === "cancelled" ? "cancelled" : "UNKNOWN";
     } finally {
       clearTimeout(timer);
@@ -342,8 +354,8 @@ const bindings = new WeakMap<Page, { binding: Binding; source: DocumentSource }>
 
 // 仅 Host 能在私有提供方通道发起绑定。单连接串行传输，避免多资源响应串线。
 async function bindDocument(ctx: Context) {
-  const page = selected(ctx).side.page;
-  const binding = ctx.params as Binding;
+  const binding = ctx.params as Binding & { agent?: boolean };
+  const page = selected(ctx, binding.agent ? "agent" : "human").side.page;
   const socket = connect(binding.socket);
   socket.on("error", () => socket.destroy());
   await once(socket, "connect");
@@ -499,13 +511,21 @@ export async function prepareDocument(
 }
 
 const documents = new WeakMap<Page, () => void>();
-async function openDocument(ctx: Context, p: Params) {
-  const tab = selected(ctx);
+export function revokeDocument(page: Page) {
+  documents.get(page)?.();
+}
+export async function openDocument(
+  ctx: Context,
+  p: Pick<Params, "documentRef" | "scope" | "fence">,
+  owner: "human" | "agent" = "human",
+) {
+  const tab = selected(ctx, owner);
   const page = tab.side.page;
   const origin = ephemeralOrigin();
   const file = ctx.transferHooks?.resolveDocument?.(p.documentRef, origin);
   check(file);
   const pending = bindings.get(page);
+  if (owner === "agent") check(pending && p.scope === "exactHtml");
   if (pending) {
     check(
       pending.binding.documentRef === p.documentRef &&
@@ -525,7 +545,9 @@ async function openDocument(ctx: Context, p: Params) {
     throw error;
   });
   try {
-    check(file.valid() && selected(ctx) === tab && tab.generation === p.fence.documentGeneration);
+    check(
+      file.valid() && selected(ctx, owner) === tab && tab.generation === p.fence.documentGeneration,
+    );
   } catch (error) {
     doc.revoke();
     throw error;
@@ -568,7 +590,7 @@ async function openDocument(ctx: Context, p: Params) {
   page.on("framenavigated", changed);
   try {
     await page.route("**/*", route);
-    check(file.valid() && selected(ctx) === tab);
+    check(file.valid() && selected(ctx, owner) === tab);
     const response = await page.goto(doc.entry, { waitUntil: "load", timeout: 6000 });
     loading = false;
     check(response?.ok() && documents.get(page) === revoke && file.valid());

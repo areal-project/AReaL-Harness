@@ -164,7 +164,13 @@ impl Page {
         }
         Ok(())
     }
-    fn commit_tabs(&self, params: &Value, result: &Value, fence: &Value) -> Result<Value> {
+    fn commit_tabs(
+        &self,
+        params: &Value,
+        result: &Value,
+        fence: &Value,
+        owner: &str,
+    ) -> Result<Value> {
         let mut tabs = self.tabs.borrow().clone();
         let mut selected = fence["page"].clone();
         let mut extra = json!({"method":"browser.page.command","op":params["op"]});
@@ -226,7 +232,7 @@ impl Page {
             );
             self.viewport.replace(result["viewport"].clone());
             self.state.borrow_mut()["fence"] = next.clone();
-            self.change("navigation", "human", "ready");
+            self.change("navigation", owner, "ready");
         }
         self.tabs.replace(tabs);
         Ok(extra)
@@ -355,7 +361,7 @@ impl Page {
         );
         let mut extra = json!({});
         match method {
-            "browser.page.command" => extra = self.commit_tabs(params, &result, &fence)?,
+            "browser.page.command" => extra = self.commit_tabs(params, &result, &fence, "human")?,
             "browser.session.open" => self.change("opened", "agent", "ready"),
             "browser.control.take" => {
                 ensure!(result["drained"] == true, "PROVIDER_LOST");
@@ -442,8 +448,8 @@ impl BrowserService {
                 json!([original, plan, fence, lease]).to_string().as_bytes(),
             )
         };
-        if !prepare && args["operation"] != "describe" {
-            let approved = approval.context("FORBIDDEN")?;
+        if !prepare && (args["operation"] != "describe" || approval.is_some()) {
+            let approved = approval.as_ref().context("FORBIDDEN")?;
             ensure!(
                 page.plan.take() == Some(digest(&approved["plan"])),
                 "STALE_EPOCH"
@@ -458,9 +464,20 @@ impl BrowserService {
             }
         }
         let _drain = Drain(&page);
+        let mut input = params.clone();
+        if args["operation"] == "openDocument" {
+            input["approvedDocument"] =
+                transfer::tool_document(host, &page, args, approval.as_ref().map(|a| &a["plan"]))
+                    .await?;
+            page.validate(fence)?;
+        }
+        if args["operation"] == "newPage" {
+            page.validate_tab(&json!({"op":"createTab"}))?;
+        }
         let mut result = self
             .deployment()?
-            .request_checked(method, fence, params, || {
+            .request_checked(method, fence, &input, || {
+                page.validate(fence)?;
                 page.authorized(host, &required).map(|_| ())
             })
             .await?;
@@ -475,6 +492,24 @@ impl BrowserService {
             return Ok(result);
         }
         page.validate(fence)?;
+        if !prepare && args["operation"] == "capture" && result.get("bytes").is_some() {
+            let media = page.media(host, "item/tool/call", params, &result).await?;
+            page.authorized(host, &required)?;
+            page.validate(fence)?;
+            let text = json!({"pageId":fence["page"]["pageId"],"observationId":media["captureId"],"width":media["width"],"height":media["height"]});
+            result = json!({"success":true,"contentItems":[
+                {"type":"inputText","text":text.to_string()},
+                {"type":"arealMedia","modality":"image","media":{"uri":media["mediaRef"],"mimeType":"image/png","sizeBytes":media["sizeBytes"]}}
+            ]});
+        }
+        if !prepare && args["operation"] == "newPage" && result["success"] == true {
+            let tabs = result
+                .as_object_mut()
+                .context("PROVIDER_LOST")?
+                .remove("tabs")
+                .context("PROVIDER_LOST")?;
+            page.commit_tabs(&json!({"op":"createTab"}), &tabs, fence, "agent")?;
+        }
         if prepare {
             *page.plan.borrow_mut() = Some(digest(&result));
         } else if changed {

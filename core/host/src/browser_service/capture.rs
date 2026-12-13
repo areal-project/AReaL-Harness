@@ -57,7 +57,7 @@ impl Page {
     ) -> Result<Value> {
         let w = self.viewport.borrow()["width"].as_u64().unwrap();
         let h = self.viewport.borrow()["height"].as_u64().unwrap();
-        if method == "browser.capture" {
+        if matches!(method, "browser.capture" | "item/tool/call") {
             let bytes = STANDARD.decode(id_bytes(result)?)?;
             ensure!(
                 bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
@@ -75,13 +75,32 @@ impl Page {
                 .context("STALE_GENERATION")?;
             let state = self.snapshot();
             let thread = id(&state["fence"]["page"]["target"]["threadId"])?;
-            let blob =
-                crate::server::conversation_media::upload(&service, thread, "image/png", bytes)
-                    .await?;
+            let size = bytes.len();
+            let owner = if method == "item/tool/call" {
+                Some(areal_protocol::blob::ToolBlobOwner::ByItem {
+                    turn_id: id(&params["turnId"])?.to_owned(),
+                    item_id: id(&params["itemId"])?.to_owned(),
+                    generation: id(&params["hostGeneration"])?.to_owned(),
+                })
+            } else {
+                None
+            };
+            let blob = crate::server::conversation_media::upload_owned(
+                &service,
+                thread,
+                "image/png",
+                bytes,
+                owner,
+            )
+            .await?;
             ensure!(blob["mimeType"] == "image/png", "CAPTURE_BLOCKED");
-            let value = json!({"captureId":validate_uuid(&result["captureId"])?,"mediaRef":blob["uri"],"mime":"image/png","width":width,"height":height});
-            self.capture.replace(Some(value.clone()));
-            self.selection.take();
+            let mut value = json!({"captureId":validate_uuid(&result["captureId"])?,"mediaRef":blob["uri"],"mime":"image/png","width":width,"height":height});
+            if method == "item/tool/call" {
+                value["sizeBytes"] = json!(size);
+            } else {
+                self.capture.replace(Some(value.clone()));
+                self.selection.take();
+            }
             return Ok(value);
         }
         if params["op"] == "cancel" {

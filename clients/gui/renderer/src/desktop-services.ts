@@ -299,6 +299,7 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
       }
     : undefined;
   return {
+    hostBrowser: "hostBrowser" in bridge && bridge.hostBrowser === true,
     getHostTicket: bridge.getHostTicket,
     snapShots,
     snapshot,

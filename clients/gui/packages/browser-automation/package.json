@@ -33,6 +33,7 @@
     "check": "tsc --noEmit",
     "acceptance": "node acceptance/run.mjs",
     "acceptance:profile": "node acceptance/shared-profile-run.mjs",
+    "acceptance:headed": "node -e \"require('./acceptance/annotation.test.cjs')({headed:true}).then(require('./acceptance/transfer.test.cjs').headed)\"",
     "acceptance:mode-b": "node acceptance/mode-b-sidecar.test.cjs"
   },
   "dependencies": {
