@@ -1,0 +1,26 @@
+clients/gui/packages/browser-automation/acceptance/annotation.test.cjs
+  h_6273be3493c652 2-3,5,7-27,29-224
+clients/gui/packages/browser-automation/src/features/annotation.ts
+  h_6273be3493c652 1-3,5-279,282-380
+clients/gui/packages/client/src/browser/annotation.ts
+  h_6273be3493c652 1-31,35-76
+clients/gui/renderer/src/host-browser/annotation.test.ts
+  h_6273be3493c652 2-7,9-29,32-33,39-50,52-84,87,89-166,168-209
+clients/gui/renderer/src/host-browser/annotation.ts
+  h_6273be3493c652 2-6,9-21,23-25,27-104
+clients/gui/scripts/browser-annotation-smoke.mjs
+  h_6273be3493c652 9,26-134
+core/host/src/browser_service/annotation.rs
+  h_6273be3493c652 2,4-6,9-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "06f0a83fa4129fb1cd954da0b67aa138f55854e3",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
