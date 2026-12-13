@@ -308,7 +308,11 @@ async function frames({ call, hooks, page, origin, requests, redirect }) {
   );
   const [, frame, sibling] = page.frames();
   const frameId = randomUUID();
-  hooks.frames = () => [{ frameId, frame, revision: 3 }];
+  let revision = 3;
+  page.on("framenavigated", (changed) => {
+    if (changed === frame) revision++;
+  });
+  hooks.frames = () => [{ frameId, frame, revision }];
   const p = { frameId, origin: other, revision: 3 };
   await call("authorizeFrameOrigin", { ...p, origin }, true);
   await call("authorizeFrameOrigin", { ...p, revision: 2 }, true);
@@ -318,10 +322,17 @@ async function frames({ call, hooks, page, origin, requests, redirect }) {
   const before = requests();
   await call("reloadFrameOrigin", p);
   assert.equal(requests(), before + 1);
+  assert.equal(revision, 4);
+  assert(frameAllowed(frame));
+  await call("reloadFrameOrigin", { ...p, origin }, true);
   await call("revokeFrameOrigin", { ...p, revision: 2 }, true);
   await call("revokeFrameOrigin", p);
   assert(!frameAllowed(frame));
   assert(frame.isDetached());
+  assert(!page.isClosed());
+  await assert.rejects(frame.evaluate(() => document.title));
+  await assert.rejects(frame.goto(other + "/frame"));
+  assert.equal(requests(), before + 1);
   assert(!sibling.isDetached());
   await call("reloadFrameOrigin", p, true);
   hooks.frames = () => [{ frameId, frame: sibling, revision: 4 }];
@@ -330,6 +341,7 @@ async function frames({ call, hooks, page, origin, requests, redirect }) {
   redirect();
   await call("reloadFrameOrigin", next, true);
   assert(!frameAllowed(sibling));
+  assert.equal(requests(), before + 2);
 }
 module.exports = async () => {
   assert(transfer.enabled);

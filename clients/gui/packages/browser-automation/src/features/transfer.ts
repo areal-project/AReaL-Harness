@@ -14,7 +14,7 @@ import {
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
-import type { Download, Frame, Page, Route } from "playwright-core";
+import type { Frame, Page, Route } from "playwright-core";
 import type { FeatureContext } from "./context.js";
 import { permits } from "../modeBPolicy.js";
 
@@ -50,16 +50,11 @@ type DocumentFile = {
   threadId: string;
   valid(): boolean;
 };
-type Hooks = {
-  state(): { selected: boolean; visible: boolean; focused: boolean };
-  onInvalidate(fn: () => void): () => void;
+type Hooks = NonNullable<FeatureContext["transferHooks"]> & {
   source?(): Source;
   choosePath?(signal: AbortSignal): Promise<string | undefined>;
-  frames(): { frameId: string; frame: Frame; revision: number }[];
-  onDownload?(listener: (id: string, download: Download) => void): () => void;
-  resolveDocument?(id: string, origin?: string): DocumentFile | undefined;
 };
-type Context = Omit<FeatureContext, "transferHooks"> & { transferHooks?: Hooks };
+type Context = FeatureContext & { transferHooks?: Hooks };
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error("FORBIDDEN");
 }
@@ -186,6 +181,7 @@ async function handoff(ctx: Context, p: Params, record: Permit) {
     await source.cancel();
     throw Error("FORBIDDEN");
   }
+  const choosePath = hooks.choosePath;
   const controller = new AbortController();
   const { signal } = controller;
   const id = randomUUID();
@@ -218,7 +214,7 @@ async function handoff(ctx: Context, p: Params, record: Permit) {
     let dir: string | undefined, fd: number | undefined;
     try {
       verify();
-      const path = await untilCancelled(hooks!.choosePath!(signal));
+      const path = await untilCancelled(choosePath(signal));
       verify();
       if (!path) {
         stop("cancelled");
@@ -592,8 +588,8 @@ async function frameCommand(ctx: Context, p: Params) {
     };
     page.on("framedetached", cleanup);
     frames.set(frame, grant);
-
     check(grant.valid());
+    ctx.transferHooks?.setOrigin?.(p.frameId, revision, p.origin);
     return {};
   }
   check(
@@ -605,7 +601,6 @@ async function frameCommand(ctx: Context, p: Params) {
   );
   if (p.op === "revokeFrameOrigin") {
     current.active = false;
-
     // 移除原 frame，使已建立的连接、脚本和像素一起失效。
     try {
       const element = await frame.frameElement();
