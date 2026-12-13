@@ -1,0 +1,29 @@
+clients/gui/scripts/pdf-file-open.test.cjs
+  s_055327472ac8f3::t_ddf7935a60ac10 58
+  s_055327472ac8f3::t_b0ac0e847f0b16 83-84,86,89-90,92-97,100-109
+clients/gui/package.json
+  s_055327472ac8f3::t_9383ac806fee96 121
+clients/gui/scripts/test-manifest.json
+  s_055327472ac8f3::t_9383ac806fee96 762-763
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "70ee0deb9fdc3f60f1dc285fb23fe43a13a626b8",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9383ac806fee96": 11,
+    "t_b0ac0e847f0b16": 11,
+    "t_ddf7935a60ac10": 11
+  }
+}
