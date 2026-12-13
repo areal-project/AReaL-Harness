@@ -790,6 +790,9 @@ pub struct ContextCheckpoint {
     /// 有界的原始工具回执提示，不授予权限或恢复过期句柄。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<String>,
+    /// 检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dehydrated_tool_media: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]

@@ -1681,6 +1681,7 @@ async fn compacted_history_preserves_steer_inside_an_automatic_goal_turn() {
         app_reference_seen: None,
         retained_inputs: None,
         evidence: Vec::new(),
+        dehydrated_tool_media: Vec::new(),
         through_item_id: "boundary".into(),
         summary: "Old music task is pending".into(),
         usage: Default::default(),

@@ -6344,6 +6344,13 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
                   "items": {
@@ -12706,6 +12713,13 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -35171,6 +35185,13 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "dehydratedToolMedia": {
+                    "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "evidence": {
                     "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
                     "items": {
@@ -39180,6 +39201,13 @@
                       "format": "uint64",
                       "minimum": 0,
                       "type": "integer"
+                    },
+                    "dehydratedToolMedia": {
+                      "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "evidence": {
                       "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -46015,6 +46043,13 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
                   "items": {
@@ -46554,6 +46589,13 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -49091,6 +49133,13 @@
                     "format": "uint64",
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "dehydratedToolMedia": {
+                    "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "evidence": {
                     "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -66570,6 +66619,13 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
                   "items": {
@@ -82813,6 +82869,13 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
                   "items": {
@@ -88927,6 +88990,13 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -100554,6 +100624,13 @@
                       "format": "uint64",
                       "minimum": 0,
                       "type": "integer"
+                    },
+                    "dehydratedToolMedia": {
+                      "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "evidence": {
                       "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -114813,6 +114890,13 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
                   "items": {
@@ -119453,6 +119537,13 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
                   "items": {
@@ -119978,6 +120069,13 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -125074,6 +125172,13 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -143635,6 +143740,13 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "dehydratedToolMedia": {
+                    "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "evidence": {
                     "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
                     "items": {
@@ -147632,6 +147744,13 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -151722,6 +151841,13 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -156769,6 +156895,13 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "dehydratedToolMedia": {
+                  "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "evidence": {
                   "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
@@ -163213,6 +163346,13 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "dehydratedToolMedia": {
+            "description": "检查点提交时在保留后缀中已脱水的历史工具图像 Item ID；普通轮次保持不变以稳定前缀缓存。",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "evidence": {
             "description": "有界的原始工具回执提示，不授予权限或恢复过期句柄。",
