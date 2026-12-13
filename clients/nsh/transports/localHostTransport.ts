@@ -1,4 +1,5 @@
 import { SessionBridge } from "areal-nsh-native";
+import { sessionActions } from "../features/chat/actions";
 import { connect } from "websocket";
 import type {
   OpenSessionResult,
@@ -37,6 +38,9 @@ export function createOrdinaryHostWsAdapter(
   let owner: string | undefined;
   let authority: ReturnType<NonNullable<ShellHostAdapter["authority"]>>;
   let live: OpenSessionResult["identity"] | undefined;
+  let selected: typeof live;
+  let origin: string | null = null;
+  let selection = 0;
   let shell: ShellFrame | undefined;
   function receipt(
     value: unknown,
@@ -153,7 +157,9 @@ export function createOrdinaryHostWsAdapter(
         if (socket === ws) {
           current = undefined;
           socket = undefined;
-          live = shell = authority = undefined;
+          selected = live = shell = authority = undefined;
+          origin = null;
+          selection++;
           if (established) for (const notify of disconnectListeners) notify();
         }
         await ws.close().catch(() => {});
@@ -221,6 +227,7 @@ export function createOrdinaryHostWsAdapter(
       const writable =
         hello.scopes.includes("submit") && permitted("session.send") && permitted("command.read");
       owner = key;
+      origin = ticket.origin;
       shell = first;
       authority = {
         hostId: hello.hostId,
@@ -236,7 +243,16 @@ export function createOrdinaryHostWsAdapter(
       };
       established = true;
       shellListener?.(first);
-      return { rpc, generation: hello.generation, connectionId: hello.connectionId, writable, ws };
+      return {
+        rpc,
+        permitted,
+        methods: hello.methods,
+        scopes: hello.scopes,
+        generation: hello.generation,
+        connectionId: hello.connectionId,
+        writable,
+        ws,
+      };
     } catch (error) {
       await ws.close().catch(() => {});
       throw error;
@@ -253,15 +269,129 @@ export function createOrdinaryHostWsAdapter(
     }
     return current;
   }
+  // 所有补充操作只使用已协商的连接；等待期间切换目标即作废。
+  async function scoped<T>(
+    write: boolean,
+    method: string,
+    fields: Fields = {},
+    target = selected,
+  ): Promise<T> {
+    const active = current && (await current);
+    if (!active || closed || socket !== active.ws || selected !== target || !authority)
+      throw Error("Host unavailable");
+    const { projectId = target?.projectId, serviceGeneration, commandId, ...params } = fields;
+    const history = method === "session.history";
+    const mutation = write || method === "attachment.upload";
+    const chat = [
+      "turn.stop",
+      "interaction.respond",
+      "session.control",
+      "attention.read",
+      "attachment.upload",
+    ].includes(method);
+    const allowed = write
+      ? [
+          "session.create",
+          "library.command",
+          "manage.command",
+          "turn.stop",
+          "interaction.respond",
+          "session.control",
+        ]
+      : [
+          "desktop.command",
+          "session.history",
+          "attention.read",
+          "attachment.upload",
+          "project.models",
+          "review.read",
+          "manage.read",
+          "command.read",
+          "worktree.read",
+        ];
+    if (
+      !allowed.includes(method) ||
+      !projectId ||
+      !(history ? active.methods.includes(method) : active.permitted(method)) ||
+      ((chat || history) &&
+        (!target || projectId !== target.projectId || params.threadId !== target.threadId)) ||
+      (chat && (!live || live !== target)) ||
+      (serviceGeneration &&
+        target?.projectId === projectId &&
+        serviceGeneration !== target.serviceGeneration)
+    )
+      throw Error("Operation unavailable");
+    const workspace = method === "desktop.command";
+    const library = method === "library.command" || method === "manage.command";
+    if (workspace) {
+      const request = params.request as Fields;
+      if (
+        !target ||
+        target.projectId !== projectId ||
+        params.threadId !== target.threadId ||
+        request?.threadId !== target.threadId ||
+        !request.projectId ||
+        params.command !== "workspace" ||
+        !["review", "turnReview"].includes(String(request.operation))
+      )
+        throw Error("Review target changed");
+      delete params.threadId;
+    }
+    if (library) params.projectId = projectId;
+    const scope = method === "interaction.respond" ? "approve" : library ? "manage" : "submit";
+    if (mutation && !active.scopes.includes(scope)) throw Error("Permission required");
+    const generation =
+      serviceGeneration ?? (target?.projectId === projectId ? target.serviceGeneration : undefined);
+    const context = {
+      projectId,
+      ...(!["project.models", "command.read", "session.create"].includes(method) && {
+        serviceGeneration: generation,
+      }),
+      ...(mutation && { gatewayGeneration: active.generation, grantRevision: 0 }),
+    };
+    const id = write ? (commandId ?? crypto.randomUUID()) : undefined;
+    const result = await active.rpc<T>(method, params, {
+      context: workspace || library ? undefined : context,
+      commandId: id,
+    });
+    if (closed || socket !== active.ws || target !== selected) throw Error("Session changed");
+    if (write && (result as Fields)?.commandId !== id) throw Error("UNKNOWN");
+    return result;
+  }
   return {
+    httpOrigin: () => origin,
+    request: (method, params) => scoped(false, method, params),
+    command: (method, params) => scoped(true, method, params),
+    actions: (identity) =>
+      sessionActions(
+        identity,
+        (method, params) => scoped(false, method, params, identity),
+        (method, params) => scoped(true, method, params, identity),
+      ),
     authority: () => authority,
     async subscribeShell(listener) {
       shellListener = listener;
       await ready();
     },
     async openThread(projectId, threadId) {
+      const token = ++selection;
       const { rpc, writable, generation, connectionId, ws } = await ready();
-      live = undefined;
+      if (token !== selection) throw Error("Session changed");
+      const previous = selected;
+      selected = live = undefined;
+      if (previous) {
+        await rpc(
+          "subscription.close",
+          { subscriptionId: previous.subscriptionId },
+          {
+            context: {
+              projectId: previous.projectId,
+              serviceGeneration: previous.serviceGeneration,
+            },
+          },
+        );
+        if (token !== selection || ws !== socket) throw Error("Session changed");
+      }
       const { snapshot, access, ...identity } = await rpc<OpenResult>(
         "session.open",
         { threadId, view: "conversation", mode: "auto" },
@@ -270,6 +400,7 @@ export function createOrdinaryHostWsAdapter(
       if (
         closed ||
         ws !== socket ||
+        token !== selection ||
         !identity.serviceGeneration ||
         !identity.subscriptionId ||
         (snapshot.thread as { id?: string })?.id !== threadId ||
@@ -279,6 +410,7 @@ export function createOrdinaryHostWsAdapter(
         identity.threadId !== threadId
       )
         throw Error("Foreign session snapshot");
+      selected = identity;
       live = access && access.kind !== "live" ? undefined : identity;
       return { snapshot, writable, access: access ?? { kind: "live" }, identity };
     },
@@ -289,6 +421,8 @@ export function createOrdinaryHostWsAdapter(
       projectId,
       threadId,
       text,
+      attachments,
+      expectedTurnId,
       expectedConfigRevision,
       serviceGeneration,
       gatewayGeneration,
@@ -319,7 +453,13 @@ export function createOrdinaryHostWsAdapter(
         return receipt(
           await active.rpc<unknown>(
             "session.send",
-            { threadId, text, expectedConfigRevision },
+            {
+              threadId,
+              text,
+              expectedConfigRevision,
+              attachments,
+              ...(expectedTurnId && { enqueue: true, expectedTurnId }),
+            },
             { commandId: requestId, context },
           ),
           requestId,
@@ -393,6 +533,8 @@ export function createOrdinaryHostWsAdapter(
         release("shell.unsubscribe", shell.subscriptionId);
       }
       closed = true;
+      origin = null;
+      selected = undefined;
       live = shell = authority = shellListener = undefined;
       listeners.clear();
       disconnectListeners.clear();

@@ -1,6 +1,12 @@
+import { SessionBridge } from "areal-nsh-native";
+import { SessionControls } from "./SessionControls";
+import { Transcript } from "./Transcript";
+import { RichComposer } from "./RichComposer";
+import type { Anchor } from "./rows";
+import type { Attachment, Upload } from "./types";
 import { Send } from "nsh-icon-lucide";
-import { List, Text, View, cleanup, colorScheme, signal } from "nsh";
-import { Input, TextView } from "nsh/base";
+import { effect, type InputRef, Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Input } from "nsh/base";
 import { ActionButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
 import { surfacePalette, tokens } from "../../ui-kit/tokens";
 import {
@@ -23,32 +29,17 @@ export type ChatFeatureProps = {
   threadId: string;
   capabilities: SessionCapabilities;
   demo?: boolean;
+  richEditorProbe?: boolean;
+  findOpen?: boolean;
+  onFindClose?: () => void;
+  findStepSignal?: { seq: number; direction: "next" | "prev" };
+  focusComposerSignal?: number;
+  onAnchorChange?: (anchor: Anchor) => void;
+  restoreAnchor?: (Anchor & { threadId: string }) | null;
   initialDraft?: string;
   store?: ThreadPersistenceStore;
   onBenchmarkMetrics?: (metrics: BenchmarkMetrics) => void;
 };
-
-type FlatTranscriptRow = {
-  key: string;
-  turnId: string;
-  type: string;
-  text: string;
-};
-
-function flattenTurns(snapshot: ReadingSnapshot): FlatTranscriptRow[] {
-  const rows: FlatTranscriptRow[] = [];
-  for (const turn of snapshot.turns) {
-    for (const item of turn.items) {
-      rows.push({
-        key: `chat.turn/${encodeURIComponent(turn.id)}/${encodeURIComponent(item.id)}`,
-        turnId: turn.id,
-        type: item.type,
-        text: item.text,
-      });
-    }
-  }
-  return rows;
-}
 
 /**
  * `features/chat` 核心视图：只消费 `timeline + readingState + editor + availableActions`。
@@ -62,10 +53,19 @@ export function ChatFeature(props: ChatFeatureProps) {
     undefined,
     props.store,
   );
-  const composer = new ComposerController(props.initialDraft ?? "Hello from NSH Stage 1");
+  const composer = new ComposerController(
+    props.initialDraft ?? (props.demo ? "Hello from NSH Stage 1" : ""),
+  );
   const snapshot = signal<ReadingSnapshot>(workflow.readSnapshot());
   const composerState = signal(composer.snapshot());
   const error = signal("");
+  let input: InputRef | undefined;
+  effect(() => {
+    if (props.focusComposerSignal) input?.focus();
+  });
+  const attachments = signal<Attachment[]>([]);
+  const picking = signal(false),
+    configuring = signal(false);
   const sending = signal(false);
   const benchmark = signal<BenchmarkMetrics>({
     turnCount: 0,
@@ -95,10 +95,13 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const persistDraft = (text: string) => {
-    void props.store?.saveDraft(props.projectId, props.threadId, {
-      text,
-      revision: workflow.currentDraftRevision(),
-    });
+    void Promise.resolve(
+      props.store?.saveDraft(props.projectId, props.threadId, {
+        text,
+        revision: workflow.currentDraftRevision(),
+        attachments: attachments(),
+      }),
+    ).catch(() => error.set("Could not save draft"));
   };
 
   let disposed = false;
@@ -106,6 +109,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     const saved = await props.store?.loadDraft(props.projectId, props.threadId);
     if (!disposed && saved && workflow.currentDraftRevision() === 1) {
       workflow.setDraftRevision(saved.revision);
+      attachments.set(saved.attachments ?? []);
       composerState.set(composer.setDraft(saved.text));
     }
     if (disposed) return;
@@ -113,11 +117,11 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (!disposed && state.pendingUnknownCount && props.capabilities.canCheckReceipt)
       await workflow.reconcileUnknown(() => {
         composerState.set(composer.setDraft(""));
+        attachments.set([]);
         persistDraft("");
       }, syncSnapshot);
   };
-  void restore()
-    .catch(() => error.set("Could not open conversation"));
+  void restore().catch(() => error.set("Could not open conversation"));
   cleanup(() => {
     disposed = true;
     stopStream();
@@ -284,6 +288,8 @@ export function ChatFeature(props: ChatFeatureProps) {
       !props.capabilities.canSend ||
       !snapshot().canSend ||
       sending() ||
+      picking() ||
+      configuring() ||
       snapshot().pendingUnknownCount
     )
       return;
@@ -299,6 +305,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         text,
         () => {
           composerState.set(composer.setDraft(""));
+          attachments.set([]);
           persistDraft("");
           if (props.demo) {
             demoReplySeq += 1;
@@ -313,7 +320,11 @@ export function ChatFeature(props: ChatFeatureProps) {
                     items: [
                       {
                         id: `${turnId}-u`,
-                        value: { id: `${turnId}-u`, type: "userMessage", text },
+                        value: {
+                          id: `${turnId}-u`,
+                          type: "userMessage",
+                          text,
+                        },
                       },
                       {
                         id: `${turnId}-a`,
@@ -332,16 +343,49 @@ export function ChatFeature(props: ChatFeatureProps) {
           }
         },
         syncSnapshot,
+        attachments(),
       )
+      .catch((e) => error.set(String(e)))
       .finally(() => sending.set(false));
   };
 
   const handleDraftChange = (nextValue: string) => {
+    if (nextValue === composer.snapshot().draft) return;
     workflow.noteDraftEdited();
     composerState.set(composer.setDraft(nextValue));
     persistDraft(nextValue);
   };
 
+  function saveFiles(next: Attachment[]) {
+    attachments.set(next);
+    workflow.noteDraftEdited();
+    persistDraft(composer.snapshot().draft);
+  }
+  async function pick() {
+    if (picking() || sending() || composer.snapshot().isComposing) return;
+    const actions = workflow.actions();
+    picking.set(true);
+    error.set("");
+    try {
+      const raw = await SessionBridge.pickUploads();
+      if (!raw || disposed) return;
+      const files: Upload[] = JSON.parse(raw);
+      if (files.length + attachments().length > 16) throw Error("Select up to 16 files");
+      if (!actions) {
+        error.set("Offline selection: " + files.map((f) => f.name).join(", ") + " · not uploaded");
+        return;
+      }
+      for (const file of files) {
+        if (disposed) return;
+        const attachment = await actions.upload(file);
+        if (!disposed) saveFiles([...attachments(), attachment]);
+      }
+    } catch (e) {
+      if (!disposed) error.set(String(e));
+    } finally {
+      picking.set(false);
+    }
+  }
   const handleEditDraft = () => {
     handleDraftChange(`${composer.snapshot().draft} (edited)`);
   };
@@ -356,13 +400,11 @@ export function ChatFeature(props: ChatFeatureProps) {
   const handleReconcile = () => {
     if (!props.capabilities.canCheckReceipt) return;
     void workflow
-      .reconcileUnknown(
-        () => {
-          composerState.set(composer.setDraft(""));
-          persistDraft("");
-        },
-        syncSnapshot,
-      )
+      .reconcileUnknown(() => {
+        composerState.set(composer.setDraft(""));
+        attachments.set([]);
+        persistDraft("");
+      }, syncSnapshot)
       .catch(() => error.set("Could not check receipt"));
   };
 
@@ -388,7 +430,12 @@ export function ChatFeature(props: ChatFeatureProps) {
       >
         {() =>
           error() ? (
-            <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).warningText }}>
+            <Text
+              style={{
+                fontSize: tokens.typography.meta,
+                color: surfacePalette(colorScheme()).warningText,
+              }}
+            >
               {error()}
             </Text>
           ) : null
@@ -462,74 +509,20 @@ export function ChatFeature(props: ChatFeatureProps) {
         ) : null}
       </View>
 
-      {/* 原生虚拟化回收消息列表 + 原生 Markdown TextView */}
-      <List
-        testID="chat.list"
-        role="list"
-        each={flattenTurns(snapshot())}
-        keyExtractor={(row) => row.key}
-        initialScrollAtEnd
-        style={{
-          flex: 1,
-          paddingLeft: tokens.spacing.lg,
-          paddingRight: tokens.spacing.lg,
-          paddingTop: tokens.spacing.md,
-          paddingBottom: tokens.spacing.md,
-        }}
-      >
-        {(row) => (
-          <View
-            testID={row().key}
-            role="group"
-            accessibilityLabel={row().type === "userMessage" ? "Your message" : "Assistant message"}
-            style={{
-              marginBottom: tokens.spacing.sm,
-              padding: tokens.spacing.md,
-              borderRadius: tokens.radius.md,
-              borderWidth: 1,
-              borderColor:
-                row().type === "userMessage"
-                  ? surfacePalette(colorScheme()).userBorder
-                  : surfacePalette(colorScheme()).border,
-              backgroundColor:
-                row().type === "userMessage"
-                  ? surfacePalette(colorScheme()).userBubble
-                  : surfacePalette(colorScheme()).surfaceElevated,
-              gap: tokens.spacing.xs,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: tokens.typography.micro,
-                color:
-                  row().type === "userMessage"
-                    ? surfacePalette(colorScheme()).accent
-                    : surfacePalette(colorScheme()).muted,
-              }}
-            >
-              {row().type === "userMessage" ? `You · ${row().turnId}` : `Assistant · ${row().turnId}`}
-            </Text>
-            {() =>
-              row().type === "userMessage" ? (
-                <Text
-                  style={{
-                    fontSize: tokens.typography.body,
-                    color: surfacePalette(colorScheme()).text,
-                  }}
-                >
-                  {row().text}
-                </Text>
-              ) : (
-                <TextView
-                  markdown={row().text}
-                  selectable
-                  options={{ streaming: benchmark().streaming }}
-                />
-              )
-            }
-          </View>
-        )}
-      </List>
+      <Transcript
+        chat={props}
+        workflow={workflow}
+        snapshot={snapshot}
+        publish={syncSnapshot}
+        fail={(message) => error.set(message)}
+      />
+      <SessionControls
+        snapshot={snapshot}
+        workflow={workflow}
+        caps={props.capabilities}
+        fail={(message) => error.set(message)}
+        pending={(value) => configuring.set(value)}
+      />
 
       {/* 底部输入卡片（支持系统中文 IME 组合态守卫） */}
       <View
@@ -547,7 +540,9 @@ export function ChatFeature(props: ChatFeatureProps) {
             color: surfacePalette(colorScheme()).muted,
           }}
         >
-          {`Draft (${composerState().lineCount}L): ${composerState().draft}`}
+          {props.demo
+            ? `Draft (${composerState().lineCount}L): ${composerState().draft}`
+            : "Enter to send · Shift+Enter for a new line"}
         </Text>
         <View
           style={{
@@ -560,29 +555,71 @@ export function ChatFeature(props: ChatFeatureProps) {
             padding: tokens.spacing.xs,
           }}
         >
-          <Input
-            testID="composer.input"
-            role="textbox"
-            accessibilityLabel="Message"
-            multiline
-            submitBehavior="submit"
-            placeholder="输入消息（支持 macOS 中文拼音输入法，Enter 发送，Shift+Enter 换行）…"
-            value={composerState().draft}
-            onChange={(event) => handleDraftChange(event.value)}
-            onCompositionChange={(event) => {
-              if (event.composing) {
-                composerState.set(composer.compositionUpdate(event.text));
-              } else {
-                composerState.set(composer.compositionEnd(""));
+          {props.richEditorProbe ? (
+            <RichComposer
+              value={() => composerState().draft}
+              change={handleDraftChange}
+              composing={(active) =>
+                composerState.set(
+                  active ? composer.compositionStart() : composer.compositionEnd(""),
+                )
               }
-            }}
-            onSubmit={handleSend}
-            style={{
-              minHeight: 60,
-              padding: tokens.spacing.sm,
-              color: surfacePalette(colorScheme()).text,
-            }}
-          />
+              focus={props.focusComposerSignal}
+              submit={handleSend}
+              pick={() => void pick()}
+            />
+          ) : (
+            <Input
+              ref={(node) => {
+                input = node;
+              }}
+              testID="composer.input"
+              role="textbox"
+              accessibilityLabel="Message"
+              multiline
+              submitBehavior="submit"
+              placeholder="输入消息（支持 macOS 中文拼音输入法，Enter 发送，Shift+Enter 换行）…"
+              value={composerState().draft}
+              onChange={(event) => handleDraftChange(event.value)}
+              onCompositionChange={(event) => {
+                if (event.composing) {
+                  composerState.set(composer.compositionUpdate(event.text));
+                } else {
+                  composerState.set(composer.compositionEnd(""));
+                }
+              }}
+              onSubmit={handleSend}
+              style={{
+                minHeight: 60,
+                padding: tokens.spacing.sm,
+                color: surfacePalette(colorScheme()).text,
+              }}
+            />
+          )}
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+          {() =>
+            !props.richEditorProbe
+              ? composerState().tokens.map((token) => (
+                  <ActionButton
+                    label={token.label}
+                    disabled={composerState().isComposing}
+                    onPress={() => {
+                      input?.focus();
+                      input?.setSelection(token.start, token.end);
+                    }}
+                  />
+                ))
+              : null
+          }
+          {() =>
+            attachments().map((file, i) => (
+              <ActionButton
+                label={"@" + file.name + " ×"}
+                onPress={() => saveFiles(attachments().filter((_, index) => index !== i))}
+              />
+            ))
+          }
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.sm }}>
           <ActionButton
@@ -595,23 +632,38 @@ export function ChatFeature(props: ChatFeatureProps) {
               composerState().isComposing ||
               !snapshot().canSend ||
               sending() ||
+              picking() ||
+              configuring() ||
               snapshot().pendingUnknownCount > 0
             }
             onPress={handleSend}
           />
-          {() => props.demo && benchmark().streaming ? (
-            <ActionButton
-              testID="composer.stop"
-              label="Stop Demo"
-              onPress={() => {
-                stopStream();
-                syncSnapshot(workflow.readSnapshot());
-                publishBenchmark({ ...benchmark(), streaming: false });
-              }}
-            />
-          ) : null}
-          <ActionButton label="Newline" onPress={handleInsertNewline} />
-          <ActionButton label="Edit Draft" onPress={handleEditDraft} />
+          {() =>
+            props.demo && benchmark().streaming ? (
+              <ActionButton
+                testID="composer.stop"
+                label="Stop Demo"
+                onPress={() => {
+                  stopStream();
+                  syncSnapshot(workflow.readSnapshot());
+                  publishBenchmark({ ...benchmark(), streaming: false });
+                }}
+              />
+            ) : null
+          }
+          <ActionButton
+            label="Attach"
+            testID="composer.attach"
+            disabled={
+              picking() ||
+              sending() ||
+              composerState().isComposing ||
+              (!props.demo && !snapshot().canSend)
+            }
+            onPress={() => void pick()}
+          />
+          {props.demo ? <ActionButton label="Newline" onPress={handleInsertNewline} /> : null}
+          {props.demo ? <ActionButton label="Edit Draft" onPress={handleEditDraft} /> : null}
           <ActionButton
             label="Check Receipt"
             disabled={!props.capabilities.canCheckReceipt}

@@ -34,6 +34,11 @@ fn streamed_document_crosses_native_module() {
         import { MarkdownDocument } from "areal-nsh-native";
         const stream = new MarkdownDocument();
         const verifier = new Stream();
+        let prefix = "";
+        for (const suffix of ["中文🙂", "\n\n```ts\n", "let a = 3", "\n```", "\n\n中文"]) {
+            prefix += suffix;
+            verifier.verify(prefix, stream.append(suffix));
+        }
         for (const text of ["中文", "中文\n\n**bold", "中文\n\n**bold**", "edited"]) {
             const doc = stream.update(text);
             verifier.verify(text, doc);
@@ -46,5 +51,5 @@ fn streamed_document_crosses_native_module() {
         areal_nsh_native::__nsh_native_module(),
     ];
     Headless::start(config).unwrap();
-    assert_eq!(ROUND_TRIPS.load(Ordering::Relaxed), 4);
+    assert_eq!(ROUND_TRIPS.load(Ordering::Relaxed), 9);
 }
