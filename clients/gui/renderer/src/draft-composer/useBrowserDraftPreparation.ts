@@ -29,11 +29,17 @@ export function useBrowserDraftPreparation(
     unknown,
     corruptPendingCreate,
     setUnknown,
+    onFailure,
   }: {
     key: string;
     unknown: string | null;
     corruptPendingCreate: boolean;
     setUnknown(requestId: string): void;
+    onFailure(
+      requestId: string,
+      accepted: boolean,
+      failure: RecoveryFailure,
+    ): { issue: "rejected" } | undefined;
   },
 ) {
   const {
@@ -99,14 +105,7 @@ export function useBrowserDraftPreparation(
         clear();
         return result.threadId as string;
       } catch (cause) {
-        // 只有已明确拒绝的创建可在浏览器面板重试，未知结果仍由创建记录恢复。
-        if (accepted || (cause as RecoveryFailure).submissionUnknown) {
-          writeSubmissionIdentity(`${key}:pending-create`, requestId);
-          if (mounted.current) setUnknown(requestId);
-          return;
-        }
-        safeRemoveItem(`${key}:pending-create-request`);
-        if (mounted.current) return { issue: "rejected" };
+        return onFailure(requestId, accepted, cause as RecoveryFailure);
       } finally {
         markSending(key, false);
       }

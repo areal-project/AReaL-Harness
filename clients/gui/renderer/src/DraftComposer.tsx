@@ -208,6 +208,15 @@ export function DraftComposer(props: DraftComposerProps) {
     unknown,
     corruptPendingCreate,
     setUnknown,
+    onFailure(requestId, accepted, failure) {
+      if (accepted || failure.submissionUnknown) {
+        writeSubmissionIdentity(`${key}:pending-create`, requestId);
+        if (mounted.current) setUnknown(requestId);
+      } else {
+        safeRemoveItem(`${key}:pending-create-request`);
+        if (mounted.current) return { issue: "rejected" };
+      }
+    },
   });
   useEffect(() => {
     if (!unknown || stoppedCreation.current.has(unknown)) return;
