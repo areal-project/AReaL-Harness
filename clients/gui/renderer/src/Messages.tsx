@@ -1362,7 +1362,11 @@ export function Messages({
           )}
           <div
             role="presentation"
-            className={embedded ? "messages-embedded-content" : "messages"}
+            className={
+              embedded
+                ? "messages-embedded-content"
+                : "messages focus-visible:-outline-offset-(--focus-width)"
+            }
             ref={container}
             tabIndex={embedded ? undefined : 0}
             {...inputHandlers}

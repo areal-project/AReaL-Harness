@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
@@ -27,6 +28,23 @@ function renderRow(locale: "zh-CN" | "en", title: string, pinned = false) {
     ),
   );
 }
+
+it("ellipsizes session titles without masking the text or shortening the accessible name", () => {
+  const shell = readFileSync(
+    new URL("../../packages/ui/src/workbench/workbench-shell/workbench-shell.css", import.meta.url),
+    "utf8",
+  );
+  const titleStyle = shell.match(/\.navigation-task-title\s*\{[^}]*\}/)?.[0];
+  expect(titleStyle).toBeDefined();
+  expect(titleStyle).not.toMatch(/mask-image|text-overflow:\s*clip/);
+  for (const title of ["Short", "Long session ".repeat(20)]) {
+    const html = renderRow("en", title);
+    const label = html.match(/<p[^>]*navigation-task-title[^>]*>.*?<\/p>/)?.[0];
+    expect(label).toContain("text-ellipsis");
+    expect(label).not.toContain("mask-image");
+    expect(label).toContain(title);
+  }
+});
 
 describe("TaskListItem localized and bounded action aria-labels", () => {
   it("formats and bounds action button aria-labels in both zh-CN and en", () => {
