@@ -310,6 +310,7 @@ export interface PlatformServices {
     threadId: string;
     operation: "clearCache" | "clearAll" | "status";
   }): Promise<Data>;
+  browserRuntime?: import("@areal/client").RuntimeRequest;
   browserFrames?(listener: (image?: ImageBitmap) => void): () => void;
   onPreviewEvent?(listener: (event: Data) => void): () => void;
 }

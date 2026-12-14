@@ -1244,6 +1244,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     );
     let hello: Hello = serde_json::from_value(request.params)?;
     ensure!(hello.auth_token == host.token, "unauthorized");
+    let runtime = hello.capabilities.iter().any(|v| v == "browserRuntimeV1");
     let browser_enabled =
         host.browsers().enabled() && hello.capabilities.iter().any(|v| v == "browserServiceV1");
     let methods = gateway_owner::LocalSession::browser_methods(
@@ -1256,6 +1257,9 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
+    if runtime && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
+        caps.push(json!("browserRuntimeV1"));
+    }
     if browser_enabled && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.push(json!("browserServiceV1"));
         caps.extend(
@@ -1327,6 +1331,17 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
             value=wire::read_buffered_limit(&mut reader,&mut frame_bytes,frame_limit)=> {
                 let Some(value)=value? else {return Ok(());};
                 let request:wire::Request=serde_json::from_value(value)?;
+                if request.method=="browser.runtime.status" || request.method=="browser.runtime.install" || request.method=="browser.runtime.import" || request.method=="browser.runtime.cancel" || request.method=="browser.runtime.prune" {
+                    let result = if runtime && request.version == VERSION && !request.id.is_empty() {
+                        host.runtime_rpc(&request.method,request.params,None).await
+                    } else { Err(error("forbidden","Runtime capability required")) };
+                    let response=match result {
+                        Ok(result)=>json!({"version":VERSION,"id":request.id,"result":result}),
+                        Err(e)=>json!({"version":VERSION,"id":request.id,"error":local_command_error(&e)}),
+                    };
+                    write_local_frame(&mut writer,&response,frame_limit).await?;
+                    continue;
+                }
                 if browser_enabled && request.version==VERSION && (request.method.starts_with("browser.")||request.method=="command.read"||request.method=="subscription.close"){
                     let mut local=gateway_owner::LocalSession::new(host.clone(),connection.id.clone())?;
                     let reply=Box::pin(local.unix_browser(request)).await;

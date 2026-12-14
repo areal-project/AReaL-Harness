@@ -24,6 +24,33 @@ impl std::fmt::Display for RpcFailure {
 }
 impl std::error::Error for RpcFailure {}
 
+#[derive(Debug)]
+struct MissingBrowser;
+impl std::fmt::Display for MissingBrowser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Browser runtime missing. Run areal browser runtime install locally.")
+    }
+}
+impl std::error::Error for MissingBrowser {}
+fn callback_error(error: &anyhow::Error) -> Value {
+    if error.is::<MissingBrowser>() {
+        json!({"code":-32001,"message":MissingBrowser.to_string(),"data":{"code":"dependency_missing","dependency":"browser","action":"prefetch","command":"areal browser runtime install"}})
+    } else {
+        json!({"code":-32001,"message":"Host scheduled preparation or desktop tool unavailable"})
+    }
+}
+#[test]
+fn schedule_browser_prefetch_does_not_expose_other_errors() {
+    let missing = callback_error(&MissingBrowser.into());
+    assert_eq!(missing["data"]["command"], "areal browser runtime install");
+    assert_eq!(missing["data"]["code"], "dependency_missing");
+    assert!(
+        !callback_error(&anyhow::anyhow!("secret"))
+            .to_string()
+            .contains("secret")
+    );
+}
+
 #[derive(Clone)]
 pub(super) struct CoreEvent {
     pub sequence: u64,
@@ -1499,7 +1526,7 @@ async fn connect_authorized(
                                     let result = callback(&host, &connection, &method, &value["params"], &value["id"]).await.and_then(|result| { if method == "areal/host/status" { ensure!(connection.shared_current(&host), unavailable()); } else { connection.require_current(&host)?; } Ok(result) });
                                     let response = match result {
                                         Ok(result) => json!({"id":value["id"],"result":result}),
-                                        Err(_) => json!({"id":value["id"],"error":{"code":-32001,"message":"Host scheduled preparation or desktop tool unavailable"}}),
+                                        Err(e) => json!({"id":value["id"],"error":callback_error(&e)}),
                                     };
                                     if connection.outgoing.try_send(response).is_err() { connection.close_reason("callback_outgoing_capacity"); }
                                 });
@@ -1637,6 +1664,9 @@ async fn callback(
     }
     connection.require_current(host)?;
     if matches!(method, "item/tool/call" | "areal/browser/prepare") {
+        if params["tool"] == "browser_v1" && host.browsers().runtime_status().dependency.is_some() {
+            return Err(MissingBrowser.into());
+        }
         let lease = connection
             .workbench_lease
             .borrow()

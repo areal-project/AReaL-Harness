@@ -25,7 +25,7 @@ pub(in crate::server) struct Deployment {
     #[serde(skip)]
     socket: (u64, u64),
 }
-fn private(path: &Path) -> Result<Value> {
+pub(super) fn private(path: &Path) -> Result<Value> {
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

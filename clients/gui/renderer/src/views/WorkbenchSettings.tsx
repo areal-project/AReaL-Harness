@@ -146,6 +146,11 @@ export function WorkbenchSettings({
         />
       ) : settingsTab === "browser" ? (
         <BrowserSettings
+          runtime={
+            services.browserRuntime && project?.id && thread?.id
+              ? { request: services.browserRuntime, projectId: project.id, threadId: thread.id }
+              : undefined
+          }
           profile={
             services.browserProfile && project?.id && thread?.id
               ? (operation) =>

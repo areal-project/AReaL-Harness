@@ -12,6 +12,7 @@ import { GitPane } from "../GitPane.js";
 import { GoalEditor } from "../Goal.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { PlanPane } from "../PlanPane.js";
+import { RuntimePanel } from "../host-browser/RuntimePanel.js";
 import { Preview } from "../Preview.js";
 import { Button } from "../components/ui/button.js";
 import { ProcessesPane } from "../ProcessesPane.js";
@@ -218,6 +219,24 @@ export function WorkspacePanelContent({
     return (
       <div className="utility-content">
         <panels.Providers {...props} />
+      </div>
+    );
+  if (
+    panel === "preview" &&
+    services.browserRuntime &&
+    threadId &&
+    services.capabilities?.native !== false
+  )
+    return (
+      <div className="utility-content">
+        <RuntimePanel
+          key={JSON.stringify([project.id, threadId])}
+          request={services.browserRuntime}
+          projectId={project.id}
+          threadId={threadId}
+          open={openBrowser}
+          cancel={hidePanel}
+        />
       </div>
     );
   if (panel === "preview")

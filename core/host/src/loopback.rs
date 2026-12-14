@@ -40,6 +40,11 @@ use tokio_tungstenite::{
 use tokio_util::task::AbortOnDropHandle;
 
 const METHODS: &[&str] = &[
+    "browser.runtime.status",
+    "browser.runtime.install",
+    "browser.runtime.import",
+    "browser.runtime.cancel",
+    "browser.runtime.prune",
     "host.status",
     "diagnostics.healthSummary",
     "shell.subscribe",
@@ -630,8 +635,10 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         ),
     })
     .transpose()?;
+    let runtime = negotiated && hello.capabilities.iter().any(|v| v == "browserRuntimeV1");
+    // 预先协商页面通道，执行仍由实时提供方和项目授权检查。旧客户端保留原有就绪条件。
     let browser_enabled = negotiated
-        && host.browsers().enabled()
+        && (host.browsers().enabled() || runtime)
         && hello.capabilities.iter().any(|v| v == "browserServiceV1");
     let permits = |cap| {
         device_id
@@ -662,6 +669,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         methods: if negotiated {
             METHODS
                 .iter()
+                .filter(|method| !method.starts_with("browser.runtime."))
                 .filter(|method| **method != "session.openPersisted" || persisted_history)
                 .map(|method| (*method).into())
                 .collect()
@@ -712,6 +720,16 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         write_limits: None,
     };
     let mut result = serde_json::to_value(result)?;
+    if runtime {
+        result["negotiatedCapabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("browserRuntimeV1"));
+        result["methods"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("browser.runtime.status"));
+    }
     if browser_enabled {
         result["negotiatedCapabilities"]
             .as_array_mut()
@@ -735,6 +753,10 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         result["writeMethods"] = json!(
             WRITE_METHODS
                 .iter()
+                .chain(METHODS.iter().filter(|m| runtime
+                    && permits("manage")
+                    && m.starts_with("browser.runtime.")
+                    && **m != "browser.runtime.status"))
                 .chain(
                     BROWSER_WRITES
                         .iter()
@@ -857,6 +879,17 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                     Message::Text(bytes) => {
                         ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
                         let raw: Value = serde_json::from_str(&bytes)?;
+                        if let Some(method)=raw["method"].as_str().filter(|m|m.starts_with("browser.runtime.")) {
+                            let result = if runtime && METHODS.contains(&method) {
+                                host.runtime_rpc(method,raw.clone(),Some((device_id.as_deref(),writable))).await
+                            } else { Err(anyhow::anyhow!("FORBIDDEN")) };
+                            let reply=match result {
+                                Ok(result)=>json!({"version":VERSION,"id":raw["id"],"result":result}),
+                                Err(e)=>json!({"version":VERSION,"id":raw["id"],"error":loopback_error_with_host(Some(&host),&raw,&e)}),
+                            };
+                            send(&mut socket,&reply).await?;
+                            continue;
+                        }
                         if matches!(raw["method"].as_str(),Some("browser.session.subscribe"|"browser.check")){
                             let mut local=match &device_id{
                                 Some(device)=>super::gateway_owner::LocalSession::browser_with_key(host.clone(),connection_id.clone(),device.clone(),token_key)?,

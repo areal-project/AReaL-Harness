@@ -2417,3 +2417,99 @@ fn read_error_preserves_deterministic_core_history_and_response_codes() {
         "RESPONSE_TOO_LARGE"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn browser_runtime_unix_desktop_and_paired_device_share_one_provider() {
+    tokio::task::LocalSet::new()
+        .run_until(runtime_clients())
+        .await;
+}
+async fn runtime_clients() {
+    let fixture = Fixture::start().await;
+    let host = &fixture.host;
+    let cli = fixture.client().await;
+    let (_media, params) = host.browsers().isolated_runtime_media();
+    let status = "browser.runtime.status";
+    let before = cli.browser_runtime(status, json!({})).await.unwrap();
+    assert_eq!(before["phase"], "missing");
+    let key = browser_key();
+    approve_browser(&fixture, &key).await;
+    let tickets = [
+        cli.web_ticket(ELECTRON_ORIGIN).await.unwrap(),
+        browser_ticket(&fixture, &key).await,
+    ];
+    let mut sockets = vec![];
+    for ticket in tickets {
+        let mut socket = connect(&ticket, &ticket.origin).await;
+        let mut request = hello(&ticket);
+        request["params"]["capabilities"] = json!([
+            "gui-read-v1",
+            "gui-write-v1",
+            "browserRuntimeV1",
+            "browserServiceV1"
+        ]);
+        write(&mut socket, request).await;
+        let negotiation = read(&mut socket).await;
+        assert!(
+            negotiation["result"]["methods"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(status))
+        );
+        sockets.push(socket);
+    }
+    let progress = cli
+        .browser_runtime("browser.runtime.import", params)
+        .await
+        .unwrap();
+    assert_eq!(progress["phase"], "installing");
+    let installed = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let next = cli.browser_runtime(status, json!({})).await.unwrap();
+            if next.get("operationId").is_none() {
+                break next;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(installed["phase"], "ready", "{installed}");
+    assert_eq!(installed["digest"], before["digest"]);
+    let generation = host.browsers().deployment().unwrap().generation;
+    let workspace = host.home.join("workspace");
+    storage::private_dir(&workspace).unwrap();
+    let registration = crate::ProjectRegistration {
+        project_id: "project".into(),
+        workspace: workspace.clone(),
+        data_dir: host.home.join("data"),
+        source: crate::ProjectSource::Cli,
+        default_binding: false,
+    };
+    let mut slot = super::super::Slot::imported(registration);
+    slot.state = "ready".into();
+    slot.service=Some(serde_json::from_value(json!({
+        "protocolVersion":1,"serviceId":"fixture","generation":"service","workspace":workspace,
+        "dataDir":host.home.join("data"),"configFingerprint":"fixture","owner":host.owner(),
+        "endpoint":"fixture","webUrl":"","authFile":host.home.join("auth"),"logFile":host.home.join("log"),
+        "hostPid":1,"corePid":2,"state":"ready"
+    })).unwrap());
+    host.slots.borrow_mut().insert("project".into(), slot);
+    let context = json!({"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"service","grantRevision":0});
+    for (index, socket) in sockets.iter_mut().enumerate() {
+        write(
+            socket,
+            json!({"version":1,"id":"runtime","method":status,"params":{},"context":context}),
+        )
+        .await;
+        let result = read(socket).await;
+        assert_eq!(result["result"]["digest"], installed["digest"], "{result}");
+        assert_eq!(result["result"]["canManage"], index == 0);
+    }
+    for method in ["browser.runtime.install", "browser.runtime.prune"] {
+        write(&mut sockets[1],json!({"version":1,"id":method,"method":method,"context":context,"commandId":uuid::Uuid::new_v4().to_string(),"params":{"userIntent":true}})).await;
+        assert_eq!(read(&mut sockets[1]).await["error"]["code"], "FORBIDDEN");
+    }
+    assert_eq!(host.browsers().deployment().unwrap().generation, generation);
+    host.browsers().stop_provider().unwrap();
+}

@@ -82,7 +82,10 @@ export async function connectWebSocket(
   const socket = createSocket(bootstrap.websocketUrl);
   const browser =
     options.origin === "areal-ui://app" ? (options.browserChannel ?? options.browser) : undefined;
-  const browserOffers = browser ? offeredGroups : [];
+  const browserOffers = [
+    ...(browser ? offeredGroups : []),
+    ...(options.browserRuntime ? ["browserRuntimeV1"] : []),
+  ];
   const browserReads = new Set<string>();
   const browserWrites = new Set<string>();
   if (browser) socket.binaryType = "arraybuffer";
@@ -252,6 +255,7 @@ export async function connectWebSocket(
       reject(clientError("DISCONNECTED", "Host disconnected"));
       if (connected && current()) {
         browser?.connect();
+        options.browserRuntime?.connect();
         onClose();
       }
     };
@@ -308,6 +312,13 @@ export async function connectWebSocket(
               for (const m of value.methods) if (typeof m === "string") browserReads.add(m);
             if (writable && Array.isArray(value.writeMethods))
               for (const m of value.writeMethods) if (typeof m === "string") browserWrites.add(m);
+          }
+          if (
+            value.negotiatedCapabilities.includes("browserRuntimeV1") &&
+            Array.isArray(value.methods) &&
+            value.methods.includes("browser.runtime.status")
+          ) {
+            browserReads.add("browser.runtime.status");
           }
           connectionIdentity = {
             hostId,
@@ -435,6 +446,13 @@ export async function connectWebSocket(
     const status = readStatus(result);
     connected = true;
     if (!connectionIdentity) throw new Error("Missing Host connection identity");
+    if (current() && browserReads.has("browser.runtime.status")) {
+      options.browserRuntime?.connect({
+        request,
+        close,
+        ...(browser && browserWrites.has("browser.runtime.install") ? { write } : {}),
+      });
+    }
     if (current() && browserNegotiated)
       browser?.connect(
         { request, close, ...(connectionIdentity.writeMethods ? { write } : {}) },

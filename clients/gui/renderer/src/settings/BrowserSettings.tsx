@@ -1,3 +1,4 @@
+import { RuntimePanel, type RuntimePanelProps } from "../host-browser/RuntimePanel.js";
 import { readLibraryRequest } from "../services.js";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { BrowserDataSettings, type ProfileAction } from "./BrowserDataSettings.js";
@@ -9,11 +10,13 @@ import type { Action, Data } from "../services.js";
 /** Only settings wired to the current browser are editable. */
 export function BrowserSettings({
   settings = {},
+  runtime,
   profile,
   action,
   connected = false,
 }: {
   settings?: Data;
+  runtime?: RuntimePanelProps;
   profile?: ProfileAction;
   action?: Action;
   connected?: boolean;
@@ -49,6 +52,9 @@ export function BrowserSettings({
   );
   return (
     <div className="settings-sections">
+      {runtime && (
+        <RuntimePanel key={JSON.stringify([runtime.projectId, runtime.threadId])} {...runtime} />
+      )}
       {error && (
         <p role="alert" className="text-destructive">
           {error}

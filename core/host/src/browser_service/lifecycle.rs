@@ -75,6 +75,7 @@ pub(super) type Status = watch::Sender<Snapshot>;
 type Completion = watch::Receiver<Option<Result<(), Reason>>>;
 pub(super) struct Lifecycle {
     pub status: Status,
+    operation: RefCell<Option<(String, CancellationToken)>>,
     flight: RefCell<Option<(Completion, CancellationToken)>>,
     #[cfg(test)]
     pub trust: RefCell<Option<Trust>>,
@@ -84,6 +85,7 @@ impl Default for Lifecycle {
         Self {
             status: watch::channel(Snapshot::default()).0,
             flight: Default::default(),
+            operation: Default::default(),
             #[cfg(test)]
             trust: Default::default(),
         }
@@ -99,7 +101,7 @@ impl BrowserService {
     }
     pub fn runtime_status(&self) -> Snapshot {
         let mut status = self.lifecycle.status.borrow().clone();
-        if status.phase == Phase::Missing && status.reason.is_none() {
+        if status.phase == Phase::Missing {
             status.dependency = Some(Dependency {
                 code: "BROWSER_DEPENDENCY_MISSING",
                 action: "prefetch",
@@ -166,8 +168,87 @@ impl BrowserService {
         Ok(())
     }
 
-    // Wave 3 在本机管理授权后调用。共享结果只针对本代固定摘要，调用方断开不重放安装。
-    #[allow(dead_code)]
+    pub fn runtime_projection(&self, host: &Host, manage: bool, warning: bool) -> Result<Value> {
+        let state = self.runtime_status();
+        let mut value = json!(&state);
+        value.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        value["canManage"] = json!(false);
+        value["schedulePreflight"] = json!(warning && state.phase == Phase::Missing);
+        value["installedVersions"] = json!([]);
+        if let Some(store) = self.store(host)? {
+            value["canManage"] = json!(manage);
+            // 介质验证前仅提供容量估计，签名描述符中的精确上限优先。
+            if state.bytes == 0 {
+                value["bytes"] = json!(193 * 1024 * 1024);
+                value["expandedBytes"] = json!(466 * 1024 * 1024);
+            }
+            if state.phase != Phase::Ready || state.digest.is_some() {
+                value["digest"] = json!(store.pin());
+            }
+            if !matches!(
+                state.phase,
+                Phase::Installing | Phase::Starting | Phase::Verified
+            ) {
+                value["installedVersions"] = json!(store.versions()?);
+            }
+        }
+        if let Some((id, _)) = &*self.lifecycle.operation.borrow() {
+            value["operationId"] = json!(id);
+        }
+        if value.get("dependency").is_some() {
+            value["dependency"]["command"] = json!("areal browser runtime install");
+        }
+        Ok(value)
+    }
+    pub fn cancel_runtime(&self, id: &str) -> Result<()> {
+        let operation = self.lifecycle.operation.borrow();
+        let (_, token) = operation
+            .as_ref()
+            .filter(|(op, _)| op == id)
+            .context("RESYNC_REQUIRED")?;
+        token.cancel();
+        Ok(())
+    }
+    pub fn prune_runtime(&self, host: &Host) -> Result<()> {
+        self.store(host)?.context("blocked")?.clear_old()
+    }
+    pub fn start_runtime(
+        &self,
+        host: &Rc<Host>,
+        id: String,
+        params: Value,
+        digest: String,
+    ) -> Result<()> {
+        ensure!(
+            self.store(host)?.is_some()
+                && self.lifecycle.operation.borrow().is_none()
+                && self.runtime_status().phase == Phase::Missing,
+            "blocked"
+        );
+        let cancel = CancellationToken::new();
+        self.lifecycle
+            .operation
+            .replace(Some((id.clone(), cancel.clone())));
+        self.lifecycle.status.send_replace(Snapshot {
+            phase: Phase::Installing,
+            ..Default::default()
+        });
+        let host = host.clone();
+        tokio::task::spawn_local(async move {
+            let service = host.browsers();
+            let outcome = match Install::from_input(params, cancel).await {
+                Ok(request) => service.install_runtime(&host, request).await,
+                Err(e) => Err(Reason::from_error(&e)),
+            };
+            if let Err(reason) = outcome {
+                service.failed(reason);
+            }
+            service.lifecycle.operation.take();
+            let _ = host.finish_runtime(&id, &digest, outcome.is_ok());
+        });
+        Ok(())
+    }
+
     pub async fn install_runtime(&self, host: &Rc<Host>, request: Install) -> Result<(), Reason> {
         host.admission().map_err(|_| Reason::Blocked)?;
         if self.runtime_status().phase == Phase::Draining {
@@ -265,6 +346,9 @@ impl BrowserService {
         self.lifecycle
             .status
             .send_modify(|s| s.phase = Phase::Draining);
+        if let Some((_, cancel)) = &*self.lifecycle.operation.borrow() {
+            cancel.cancel();
+        }
         if let Some((_, cancel)) = &*self.lifecycle.flight.borrow() {
             cancel.cancel();
         }

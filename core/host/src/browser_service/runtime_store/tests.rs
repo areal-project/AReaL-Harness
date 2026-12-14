@@ -486,3 +486,173 @@ async fn https_mirror_uses_verified_tls_and_retries_before_commit() {
     server.join().unwrap();
     f.store().verify(&f.store().current()).unwrap();
 }
+
+#[tokio::test]
+async fn browser_runtime_control_requires_intent_and_never_replays_import() {
+    tokio::task::LocalSet::new().run_until(async{
+        let f=Fixture::new();
+        let host=f.host();
+        let generation=&host.identity.generation;
+        let path=f.root.join(DESCRIPTOR);
+        fs::write(&path,f.request().descriptor).unwrap();
+        let id=super::super::uuid();
+        let mut params=json!({"archive":f.archive,"descriptor":path,"commandId":id,"expectedGeneration":generation});
+        let import=|params:&Value|host.runtime_control("browser.runtime.import",params.clone(),None);
+        assert!(import(&params).is_err());
+        assert!(!f.store().root.exists());
+        params["userIntent"]=json!(true);
+        let mut stale=params.clone();
+        stale["expectedGeneration"]=json!("old");
+        assert!(import(&stale).is_err());
+        let mut changes=host.browsers().lifecycle.status.subscribe();
+        let accepted=import(&params).unwrap();
+        assert_eq!(accepted["operationId"],id);
+        assert_eq!(import(&params).unwrap()["operationId"],id);
+        params["descriptor"]=json!("/different");
+        assert!(import(&params).is_err());
+        tokio::time::timeout(Duration::from_secs(15),changes.wait_for(|v|matches!(v.phase,Phase::Ready|Phase::Missing))).await.unwrap().unwrap();
+        let status=host.runtime_control("browser.runtime.status",json!({"expectedGeneration":generation}),None).unwrap();
+        assert_eq!(status["phase"],"ready","{status}");
+        assert_eq!(status["installedVersions"][0]["digest"],status["digest"]);
+        serde_json::from_value::<areal_protocol::host::BrowserRuntimeStatus>(status).unwrap();
+        assert_eq!(host.receipt(&id).unwrap().unwrap().receipt["state"],"completed");
+        host.browsers().stop_provider().unwrap();
+    }).await;
+}
+
+#[tokio::test]
+#[ignore = "需要独立的本机测试签名介质和测试公钥"]
+async fn offline_runtime_real_browser_from_isolated_test_media() {
+    tokio::task::LocalSet::new().run_until(real_browser()).await;
+}
+
+async fn real_browser() {
+    let dir = PathBuf::from(std::env::var_os("AREAL_TEST_RUNTIME_MEDIA").unwrap());
+    let path = dir.join(DESCRIPTOR);
+    let raw = fs::read(&path).unwrap();
+    let mut trust = Trust {
+        pin: digest(&raw),
+        key: fs::read(dir.join("public.der")).unwrap(),
+        fixture: false,
+        revoked: vec![],
+    };
+    assert!(trust.verify(&raw, true).is_err());
+    trust.fixture = true;
+    trust.verify(&raw, true).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let host = Rc::new(crate::server::schedules::tests::fixture(root.path()));
+    let binding = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let config =
+        json!({"hostId":host.identity.host_id,"port":binding.local_addr().unwrap().port()});
+    fs::write(host.home.join("host/web-bind.json"), config.to_string()).unwrap();
+    let store = Store::new(&host.home, trust.clone());
+    let service = host.browsers();
+    *service.lifecycle.trust.borrow_mut() = Some(trust);
+    service.init(&host);
+    assert_eq!(service.runtime_status().phase, Phase::Missing);
+    let mut changes = service.lifecycle.status.subscribe();
+    let id = super::super::uuid();
+    let params = json!({"archive":dir.join("test.zip"),"descriptor":path,"commandId":id,"expectedGeneration":host.identity.generation,"userIntent":true});
+    let accepted = host
+        .runtime_control("browser.runtime.import", params, None)
+        .unwrap();
+    assert_eq!(accepted["operationId"], id);
+    tokio::time::timeout(
+        Duration::from_secs(120),
+        changes.wait_for(|v| matches!(v.phase, Phase::Ready | Phase::Missing)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let status = host
+        .runtime_control(
+            "browser.runtime.status",
+            json!({"expectedGeneration":host.identity.generation}),
+            None,
+        )
+        .unwrap();
+    eprintln!("runtime {status}");
+    assert_eq!(status["phase"], "ready");
+    assert_eq!(status["digest"], store.pin());
+    let deployment = service.deployment().unwrap();
+    assert!(!deployment.candidate);
+    let generation = deployment.generation;
+    service.init(&host);
+    assert_eq!(generation, service.deployment().unwrap().generation);
+    let workspace = root.path().join("workspace").canonicalize().unwrap();
+    deployment
+        .bundled
+        .as_ref()
+        .unwrap()
+        .bind("project", &workspace)
+        .unwrap();
+    let fence = json!({"page":{"target":{"projectId":"project","threadId":"thread","serviceGeneration":"service"},"pageId":super::super::uuid(),"providerGeneration":generation,"sessionId":super::super::uuid()},"pageGeneration":1,"documentGeneration":1,"controlEpoch":1});
+    let open = deployment
+        .request_checked(
+            "browser.session.open",
+            &fence,
+            &json!({"viewport":{"width":800,"height":600,"scale":1},"initialUrl":"about:blank"}),
+            || deployment.current(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(open["confirmed"], true, "{open}");
+    // 通过系统分配的回环端口确认真实 Chromium 导航到了本次夹具页面。
+    let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/runtime-check", site.local_addr().unwrap());
+    let hit = tokio::spawn(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (socket, _) = site.accept().await.unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut request = String::new();
+        reader.read_line(&mut request).await.unwrap();
+        reader
+            .get_mut()
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready")
+            .await
+            .unwrap();
+        request
+    });
+    let navigation = deployment
+        .request_checked(
+            "browser.page.command",
+            &fence,
+            &json!({"op":"navigate","url":url}),
+            || deployment.current(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(navigation["confirmed"], true, "{navigation}");
+    let request = tokio::time::timeout(Duration::from_secs(10), hit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(request.starts_with("GET /runtime-check HTTP/"));
+    eprintln!("Chromium {request}");
+    let fence = navigation["next"].clone();
+    let close = deployment
+        .request_checked("browser.close", &fence, &json!({}), || deployment.current())
+        .await
+        .unwrap();
+    assert_eq!(close["cleanupConfirmed"], true);
+    service.stop_provider().unwrap();
+    assert!(store.lease_file(store.pin()).unwrap().try_lock().is_ok());
+    assert!(!fs::read_dir(store.root).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".running-")
+    }));
+}
+
+impl super::super::BrowserService {
+    pub(in crate::server) fn isolated_runtime_media(&self) -> (tempfile::TempDir, Value) {
+        let fixture = Fixture::new();
+        *self.lifecycle.trust.borrow_mut() = Some(fixture.store().trust);
+        let descriptor = fixture.root.join(DESCRIPTOR);
+        fs::write(&descriptor, fixture.request().descriptor).unwrap();
+        let params = json!({"userIntent":true,"commandId":super::super::uuid(),"archive":fixture.archive,"descriptor":descriptor});
+        (fixture._temp, params)
+    }
+}

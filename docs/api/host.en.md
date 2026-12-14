@@ -512,3 +512,9 @@ The 42 original rows retain their names and order. There are 41 active rows and 
 | 40 | `openDocument / CSP` | `browser.transfer.command` | Reject traversal and render scoped HTML · document |
 | 41 | `browserData / profiles` | `browser.profile.query / profile.command` | Active profile controls verified. Owner formally retired importChrome · page |
 | 42 | `file handoff` | `browser.transfer.command` | One-shot native save permission. Panel confirmation remains an owner check · page |
+
+## Browser runtime management
+
+Local Unix administration and loopback WebSocket clients negotiate `browserRuntimeV1` separately. Reading `browser.runtime.status` never launches a browser or downloads media. Writes to `browser.runtime.install`, `browser.runtime.import`, `browser.runtime.cancel` and `browser.runtime.prune` require explicit `userIntent: true` and a unique `commandId`. Unix calls carry `expectedGeneration`. Loopback calls bind the project, service generation, gateway generation and grant revision and require write access. The authenticated connection determines the principal. The remote gateway exposes no runtime management writes.
+
+Paired local devices additionally need observe, submit and manage scopes. The private Host file `host/browser-permissions.json` must match the current `hostGeneration`. The entry at `projects[projectId]["browser-" + deviceId]` must match the workspace and service generation and grant both `manage` and `runtimeManage`. Installation grants no browsing, capture or takeover rights. Inspect the original operation after disconnection and never resubmit it automatically.

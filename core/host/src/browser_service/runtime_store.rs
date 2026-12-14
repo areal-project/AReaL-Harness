@@ -304,6 +304,41 @@ impl Store {
     }
     // 持有全局锁时只尝试独占租约，不等待仍在使用的版本。
     fn prune(&self, current_size: u64) -> Result<u64> {
+        self.collect(current_size, false)
+    }
+    pub(super) fn clear_old(&self) -> Result<()> {
+        if self.prepare(false)? {
+            let _gate = self.gate()?;
+            self.collect(0, true)?;
+        }
+        Ok(())
+    }
+    pub(super) fn pin(&self) -> &str {
+        &self.trust.pin
+    }
+    pub(super) fn versions(&self) -> Result<Vec<Value>> {
+        let mut versions = Vec::new();
+        if self.prepare(false)? {
+            for entry in fs::read_dir(&self.root)? {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !descriptor::hex(&name) || private(&entry.path()).is_err() {
+                    continue;
+                }
+                let Ok(raw) = tree::read(&entry.path().join(DESCRIPTOR), MAX_DESCRIPTOR) else {
+                    continue;
+                };
+                if digest(&raw) == name
+                    && let Ok(d) = self.trust.verify(&raw, false)
+                {
+                    versions.push(serde_json::json!({"digest":name,"version":d.components.browser_version,"expandedBytes":d.archive.expanded_max_bytes}));
+                }
+            }
+        }
+        versions.sort_by_key(|v| v["digest"].to_string());
+        Ok(versions)
+    }
+    fn collect(&self, current_size: u64, explicit: bool) -> Result<u64> {
         let mut old = Vec::new();
         let mut used = current_size;
         for entry in fs::read_dir(&self.root)? {
@@ -349,7 +384,8 @@ impl Store {
         old.sort_by_key(|item| std::cmp::Reverse(item.0));
         let mut retained = false;
         for (last, path, size, revoked, _lock) in old {
-            if !revoked
+            if !explicit
+                && !revoked
                 && !retained
                 && last.elapsed().is_ok_and(|age| age <= RETENTION)
                 && used.saturating_add(size) <= BUDGET
