@@ -1,0 +1,59 @@
+.agents/skills/verify-areal-harness/SKILL.md
+  s_48bf1efaf2f593::t_a39d1bef60f24e 22,27-28,186-187,197
+docs/development/guardrails.en.md
+  s_48bf1efaf2f593::t_a39d1bef60f24e 20
+clients/gui/scripts/conversation-continue-smoke.mjs
+  s_48bf1efaf2f593::t_c3dbbf8e3bcd3e 119-122,124-126,149,181-186
+  s_48bf1efaf2f593::t_08721fe4ddf847 154-157,169-171,175-177
+  s_48bf1efaf2f593::t_ca48d83b42227c 108-110,117-118,123,127-148,150-153,158-168,172-174,187-191,926,950,988-989
+  s_48bf1efaf2f593::t_ad7c83d907a932 111-116,178-180,928,948,987
+clients/gui/scripts/support/reading-frame-probe.test.mjs
+  s_48bf1efaf2f593::t_dc4a563bde2630 78-104
+scripts/tests/test_pre_review.py
+  s_48bf1efaf2f593::t_dc4a563bde2630 160-165,167-174
+  s_48bf1efaf2f593::t_ca48d83b42227c 166
+clients/gui/scripts/journey-manifest.json
+  s_48bf1efaf2f593::t_fe173f62bdbae7 120-150
+REVIEW.md
+  s_48bf1efaf2f593::t_a39d1bef60f24e 8-9
+scripts/pre-review.py
+  s_48bf1efaf2f593::t_fe173f62bdbae7 207-214
+scripts/ci-scope.py
+  s_48bf1efaf2f593::t_fe173f62bdbae7 424-427,811
+AGENTS.md
+  s_48bf1efaf2f593::t_a39d1bef60f24e 3,5,7,13-15,21,30,43
+.agents/skills/testing/SKILL.md
+  s_48bf1efaf2f593::t_a39d1bef60f24e 27,40
+clients/gui/packages/ui/skills/areal-ui-critique/SKILL.md
+  s_48bf1efaf2f593::t_a39d1bef60f24e 25,91
+scripts/tests/test_architecture_journeys.py
+  s_48bf1efaf2f593::t_dc4a563bde2630 69-84,86-98
+  s_48bf1efaf2f593::t_ca48d83b42227c 85
+docs/development/guardrails.md
+  s_48bf1efaf2f593::t_a39d1bef60f24e 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d6d17069b0a4ad1be3c7e05bf1338ff9fa42717c",
+  "prompts": {},
+  "sessions": {
+    "s_48bf1efaf2f593": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273b6-98fb-7820-ad25-1563cb4c6b40",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08721fe4ddf847": 4,
+    "t_a39d1bef60f24e": 4,
+    "t_ad7c83d907a932": 4,
+    "t_c3dbbf8e3bcd3e": 4,
+    "t_ca48d83b42227c": 4,
+    "t_dc4a563bde2630": 4,
+    "t_fe173f62bdbae7": 4
+  }
+}
