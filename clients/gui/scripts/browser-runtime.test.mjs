@@ -19,7 +19,7 @@ import {
   verifyRuntimeTree,
   signDescriptor,
   verifyDescriptor,
-} from "./browser-runtime.mjs";
+} from "./browser-runtime.mts";
 import { createSigningFilter } from "./macos-signing-paths.mjs";
 import { dmgPayload } from "./macos-dmg.mjs";
 import { prepareBrowserAssets } from "./release-assets.mjs";

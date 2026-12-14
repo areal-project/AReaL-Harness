@@ -24,7 +24,34 @@ import {
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import Ajv from "ajv";
+import { Ajv } from "ajv";
+import type { KeyObject } from "node:crypto";
+
+type Pin = { path: string; sha256: string };
+type Entry = { path: string; mode: number } & (
+  | { type: "file"; sha256: string }
+  | { type: "symlink"; target: string }
+);
+type Payload = {
+  schemaVersion: 1;
+  platform: "darwin";
+  arch: "arm64";
+  minOs: string;
+  runtimeAbi: 1;
+  securityEpoch: number;
+  components: { browserVersion: string; nodeVersion: string; playwrightVersion: string };
+  archive: { format: "dmg" | "zip"; sha256: string; maxBytes: number; expandedMaxBytes: number };
+  pins: Record<string, Pin & { expectedCodeRequirements: string }>;
+  inventory: Entry[];
+};
+type Descriptor = Payload & {
+  signature: {
+    keyId: string;
+    algorithm: "ed25519";
+    payloadSha256: string;
+    signatureBase64: string;
+  };
+};
 
 const gui = resolve(import.meta.dirname, "..");
 const root = resolve(gui, "../..");
@@ -32,31 +59,30 @@ const require = createRequire(import.meta.url);
 const schema = JSON.parse(
   readFileSync(join(root, "schemas/areal-browser-runtime-v1.json"), "utf8"),
 );
-const validate = new Ajv().compile(schema);
+const validate = new Ajv().compile<Descriptor>(schema);
 export const runtimeName = "AReaL Browser Runtime.app";
 export const runtimeRoot = "Contents/Resources/areal-browser";
 export const descriptorName = "areal-browser-runtime-v1.json";
 export const runtimeArchive = "AReaL-Browser-Runtime-macos-arm64.dmg";
 const fixtureDigest = "0".repeat(64);
 const paths = Object.fromEntries(
-  Object.entries(schema.properties.pins.properties).map(([key, pin]) => [
-    key,
-    pin.properties.path.const,
-  ]),
+  Object.entries<{ properties: { path: { const: string } } }>(
+    schema.properties.pins.properties,
+  ).map(([key, pin]) => [key, pin.properties.path.const]),
 );
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const json = async (path) => JSON.parse(await readFile(path, "utf8"));
-const compare = (a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path));
+const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const json = async (path: string) => JSON.parse(await readFile(path, "utf8"));
+const compare = (a: Entry, b: Entry) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path));
 
-async function hashFile(path) {
+async function hashFile(path: string) {
   const digest = createHash("sha256");
   for await (const chunk of createReadStream(path)) digest.update(chunk);
   return digest.digest("hex");
 }
 
-export async function browserPins(directory) {
+export async function browserPins(directory: string) {
   const base = await realpath(directory);
-  const pins = {};
+  const pins: Record<string, Pin> = {};
   for (const [key, path] of Object.entries(paths)) {
     const target = join(base, path);
     const info = await lstat(target);
@@ -73,7 +99,7 @@ export async function browserPins(directory) {
   return pins;
 }
 
-export async function verifyBrowserPins(directory) {
+export async function verifyBrowserPins(directory: string) {
   const pins = await browserPins(directory);
   const manifest = join(directory, "manifest.json");
   assert.ok((await lstat(manifest)).isFile(), "Unsafe browser manifest");
@@ -81,13 +107,13 @@ export async function verifyBrowserPins(directory) {
   return pins;
 }
 
-export async function writeBrowserPins(directory) {
+export async function writeBrowserPins(directory: string) {
   const pins = await browserPins(directory);
   await writeFile(join(directory, "manifest.json"), JSON.stringify(pins, null, 2) + "\n");
   return pins;
 }
 
-export async function stageBrowser(resources, coreProfile) {
+export async function stageBrowser(resources: string, coreProfile: string) {
   const automation = join(gui, "packages/browser-automation");
   const library = await realpath(join(automation, "node_modules/playwright-core"));
   const { registry } = require(join(library, "lib/server/registry/index.js"));
@@ -144,7 +170,7 @@ export async function stageBrowser(resources, coreProfile) {
     { encoding: "utf8" },
   ).trim();
   const chromium = (await json(join(library, "browsers.json"))).browsers.find(
-    (item) => item.name === "chromium",
+    (item: { name: string }) => item.name === "chromium",
   );
   assert.equal(browserVersion, chromium.browserVersion);
   const playwrightVersion = (await json(join(library, "package.json"))).version;
@@ -157,7 +183,7 @@ export async function stageBrowser(resources, coreProfile) {
 }
 
 // 链接本身的权限在不同文件系统上可能是 0777；不跟随链接递归，核对原目标和实际落点。
-function localTarget(path, target) {
+function localTarget(path: string, target: string) {
   assert.ok(
     !isAbsolute(target) &&
       !target.includes("\\") &&
@@ -166,17 +192,17 @@ function localTarget(path, target) {
     "Unsafe symlink: " + path,
   );
 }
-function uniquePath(seen, path) {
+function uniquePath(seen: Set<string>, path: string) {
   const key = path.normalize("NFC").toLowerCase();
   assert.ok(!seen.has(key), "Duplicate runtime path: " + path);
   seen.add(key);
 }
-export async function runtimeInventory(directory) {
+export async function runtimeInventory(directory: string) {
   const base = await realpath(directory);
-  const inventory = [],
-    seen = new Set();
+  const inventory: Entry[] = [],
+    seen = new Set<string>();
   let bytes = 0;
-  async function visit(path) {
+  async function visit(path: string) {
     const file = join(base, path);
     const stat = await lstat(file);
     const mode = stat.mode & 0o7777;
@@ -202,7 +228,7 @@ export async function runtimeInventory(directory) {
   return { inventory: inventory.sort(compare), bytes };
 }
 
-export async function verifyRuntimeTree(app, descriptor) {
+export async function verifyRuntimeTree(app: string, descriptor: Descriptor) {
   const { inventory, bytes } = await runtimeInventory(app);
   assert.ok(bytes <= descriptor.archive.expandedMaxBytes, "Runtime expanded size exceeded");
   assert.deepEqual(inventory, descriptor.inventory, "Runtime inventory mismatch");
@@ -212,7 +238,7 @@ export async function verifyRuntimeTree(app, descriptor) {
 }
 
 // v1 只有 ASCII 键和安全整数。保持 Unicode 内容原样，数组顺序由协议确定。
-export function canonicalBytes(value) {
+export function canonicalBytes(value: unknown) {
   return Buffer.from(
     JSON.stringify(value, (_, item) =>
       item && typeof item === "object" && !Array.isArray(item)
@@ -225,11 +251,11 @@ export function canonicalBytes(value) {
     ),
   );
 }
-function keyId(key) {
+function keyId(key: KeyObject) {
   assert.equal(key.asymmetricKeyType, "ed25519");
   return sha(key.export({ type: "spki", format: "der" }));
 }
-export function signDescriptor(payload, privateKey) {
+export function signDescriptor(payload: Payload, privateKey: KeyObject): Descriptor {
   const bytes = canonicalBytes(payload);
   return {
     ...payload,
@@ -242,7 +268,11 @@ export function signDescriptor(payload, privateKey) {
   };
 }
 
-export function verifyDescriptor(descriptor, publicKey, { fixture = false } = {}) {
+export function verifyDescriptor(
+  descriptor: unknown,
+  publicKey: KeyObject,
+  { fixture = false } = {},
+) {
   assert.ok(validate(descriptor), "Invalid browser descriptor: " + JSON.stringify(validate.errors));
   const { signature, ...payload } = descriptor;
   const bytes = canonicalBytes(payload);
@@ -255,7 +285,7 @@ export function verifyDescriptor(descriptor, publicKey, { fixture = false } = {}
   );
   assert.equal(payload.archive.sha256 === fixtureDigest, fixture, "Invalid runtime archive digest");
   const files = new Map(),
-    seen = new Set();
+    seen = new Set<string>();
   let previous;
   for (const entry of payload.inventory) {
     assert.ok(!entry.path.endsWith("/"), "Invalid runtime path");
@@ -299,9 +329,9 @@ export function releasePublicKey() {
   return createPublicKey(readFileSync(process.env.AREAL_BROWSER_PUBLIC_KEY_FILE));
 }
 
-export async function readRuntimeContract(directory, fixture = false) {
+export async function readRuntimeContract(directory: string, fixture = false) {
   const descriptorBytes = await readFile(join(directory, descriptorName));
-  const descriptor = JSON.parse(descriptorBytes);
+  const descriptor = JSON.parse(descriptorBytes.toString("utf8"));
   assert.ok(descriptorBytes.equals(canonicalBytes(descriptor)), "Noncanonical runtime descriptor");
   const key = fixture
     ? createPublicKey(await readFile(join(directory, "fixture-public.pem")))
@@ -326,37 +356,41 @@ export async function readRuntimeContract(directory, fixture = false) {
   return contract;
 }
 
-export async function exportRuntimeDescriptor(directory, teamId) {
+export async function exportRuntimeDescriptor(directory: string, teamId?: string) {
   const app = join(directory, runtimeName);
   const base = join(app, runtimeRoot);
   const fixture = !teamId;
-  const pins = await verifyBrowserPins(base);
-  const identifiers = {
+  const original = await verifyBrowserPins(base);
+  const pins: Payload["pins"] = {};
+  const identifiers: Record<string, string> = {
     runtime: "org.areal.harness.browser.worker",
     node: "org.areal.harness.browser.node",
     chromium: "com.google.chrome.for.testing",
   };
-  for (const [name, pin] of Object.entries(pins)) {
+  for (const [name, pin] of Object.entries(original)) {
     const id = identifiers[name];
-    pin.expectedCodeRequirements = fixture
+    const expectedCodeRequirements = fixture
       ? "ad-hoc"
       : !id
         ? "sealed-resource"
         : `identifier "${id}" and anchor apple generic and certificate leaf[subject.OU] = "${teamId}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
+    pins[name] = { ...pin, expectedCodeRequirements };
     if (id && !fixture)
       execFileSync("/usr/bin/codesign", [
         "--verify",
         "--strict",
         "-R",
-        pin.expectedCodeRequirements,
+        expectedCodeRequirements,
         join(base, pin.path),
       ]);
   }
   const { inventory, bytes } = await runtimeInventory(app);
   const archive = join(directory, runtimeArchive);
+  const file = process.env.AREAL_BROWSER_PRIVATE_KEY_FILE;
+  assert.ok(fixture || file, "Missing Ed25519 signing key");
   const privateKey = fixture
     ? generateKeyPairSync("ed25519").privateKey
-    : createPrivateKey(await readFile(process.env.AREAL_BROWSER_PRIVATE_KEY_FILE));
+    : createPrivateKey(await readFile(file!));
   const publicKey = fixture ? createPublicKey(privateKey) : releasePublicKey();
   const descriptor = signDescriptor(
     {
@@ -389,7 +423,7 @@ export async function exportRuntimeDescriptor(directory, teamId) {
   return readRuntimeContract(directory, fixture);
 }
 
-export async function stageRuntimeApp(directory, profile) {
+export async function stageRuntimeApp(directory: string, profile: string) {
   assert.ok(process.platform === "darwin" && process.arch === "arm64");
   await mkdir(directory);
   const app = join(directory, runtimeName);
@@ -430,7 +464,17 @@ export async function stageRuntimeApp(directory, profile) {
   return app;
 }
 
-export async function signBrowserTools({ directory, identity, run, timestamp = true }) {
+export async function signBrowserTools({
+  directory,
+  identity,
+  run,
+  timestamp = true,
+}: {
+  directory: string;
+  identity: string;
+  run: (command: string, args: string[]) => unknown;
+  timestamp?: boolean;
+}) {
   const initial = await verifyBrowserPins(directory);
   await runtimeInventory(directory);
   const targets = await signNativeBrowser({ directory, identity, run, timestamp }, initial);
@@ -443,7 +487,7 @@ export async function signBrowserTools({ directory, identity, run, timestamp = t
   return targets;
 }
 
-export async function localRuntime(directory, profile) {
+export async function localRuntime(directory: string, profile: string) {
   const app = await stageRuntimeApp(directory, profile);
   await signBrowserTools({
     directory: join(app, runtimeRoot),

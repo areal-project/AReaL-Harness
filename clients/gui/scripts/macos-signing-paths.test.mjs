@@ -392,7 +392,7 @@ cp.spawnSync = (bin, args, options) => {
 };
 Module.syncBuiltinESMExports();
 Module.registerHooks({ load(url, context, next) {
-  if (process.env.RUNTIME_MODE && url.endsWith('/browser-runtime.mjs')) return {format:'module',shortCircuit:true,source:\`
+  if (process.env.RUNTIME_MODE && url.endsWith('/browser-runtime.mts')) return {format:'module',shortCircuit:true,source:\`
     import {writeFileSync} from "node:fs";
     export const runtimeName="AReaL Browser Runtime.app",runtimeRoot="Contents/Resources/areal-browser",runtimeArchive="runtime.dmg",descriptorName="runtime.json";
     export const signBrowserTools=async()=>[],runtimeInventory=async()=>[],verifyBrowserPins=async()=>{};

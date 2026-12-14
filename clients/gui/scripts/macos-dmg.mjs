@@ -24,7 +24,7 @@ import {
   runtimeName,
   runtimeRoot,
   verifyBrowserPins,
-} from "./browser-runtime.mjs";
+} from "./browser-runtime.mts";
 const frameworkRelative = "Contents/Frameworks/Electron Framework.framework";
 
 function run(bin, args) {

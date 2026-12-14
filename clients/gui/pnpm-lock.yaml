@@ -83,6 +83,9 @@ importers:
       '@areal/client':
         specifier: workspace:*
         version: link:../packages/client
+      '@areal/runtime-client':
+        specifier: workspace:*
+        version: link:../packages/runtime-client
       '@areal/workbench':
         specifier: workspace:*
         version: link:../packages/workbench

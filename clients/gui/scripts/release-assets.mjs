@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { existsSync } from "node:fs";
-import { runtimeArchive, descriptorName, readRuntimeContract } from "./browser-runtime.mjs";
+import { runtimeArchive, descriptorName, readRuntimeContract } from "./browser-runtime.mts";
 import { checkDmgSize } from "./dmg-size.mjs";
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { stringify } = require("yaml");

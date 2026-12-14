@@ -6,7 +6,7 @@ import {
   runtimeArchive,
   verifyDescriptor,
   releasePublicKey,
-} from "./browser-runtime.mjs";
+} from "./browser-runtime.mts";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";

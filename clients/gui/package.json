@@ -31,7 +31,7 @@
     "icon:generate": "node scripts/macos-icon.mjs",
     "package": "node scripts/package.mjs",
     "dist": "node scripts/package.mjs --build",
-    "dist:browser-runtime": "node scripts/browser-runtime.mjs",
+    "dist:browser-runtime": "node scripts/browser-runtime.mts",
     "dist:local": "node scripts/package.mjs --build --formats app --core-profile release-local",
     "prepare:recording": "node scripts/prepare-recording.mjs",
     "verify": "vp run verify-suite",

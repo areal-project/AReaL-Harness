@@ -11,7 +11,7 @@ import {
   descriptorName,
   verifyBrowserPins,
   exportRuntimeDescriptor,
-} from "./browser-runtime.mjs";
+} from "./browser-runtime.mts";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";

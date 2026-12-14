@@ -21,7 +21,7 @@ import {
   stageBrowser,
   readRuntimeContract,
   localRuntime,
-} from "./browser-runtime.mjs";
+} from "./browser-runtime.mts";
 import { stageCoreApp, verifyMainArchive } from "./stage-app.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
 import { parseArgs } from "node:util";
