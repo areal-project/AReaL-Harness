@@ -406,7 +406,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["history", "navigation", "conversation"],
     "requires": ["browser", "gui-build", "git"],
-    "testFiles": ["scripts/support/composer-transitions.mjs"],
+    "testFiles": ["scripts/support/composer-transitions.mjs", "scripts/support/ui-geometry.mjs"],
     "notes": "Real React App in Chrome with isolated PlatformServices; checks directory reuse, snapshot invalidation, sidebar geometry and Composer transitions frame by frame."
   },
   {
@@ -475,6 +475,7 @@
   },
   {
     "script": "test:conversation-continue",
+    "testFiles": ["scripts/support/ui-geometry.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["conversation"],
@@ -793,6 +794,15 @@
     "platforms": ["darwin", "linux"],
     "areas": ["desktop"],
     "requires": ["git"]
+  },
+  {
+    "script": "test:plugin-detail-geometry",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["plugins", "ui"],
+    "requires": ["browser", "gui-build"],
+    "testFiles": ["scripts/support/ui-geometry.mjs"],
+    "notes": "Plugin detail actions, declaration focus and keyboard rings in a narrow viewport."
   },
   {
     "script": "test:plugins",
@@ -1234,7 +1244,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["design-system", "ui"],
     "requires": ["browser", "gui-build"],
-    "testFiles": ["scripts/support/layout-shift-probe.mjs"],
+    "testFiles": ["scripts/support/layout-shift-probe.mjs", "scripts/support/ui-geometry.mjs"],
     "notes": "Quantitative multi-view UI audit (Light/Dark, zh-CN/en, 1280/420@18px/390, overflow/full-load & steady CLS/reduced-motion, optional throttling & video) and contact sheet generator."
   },
   {

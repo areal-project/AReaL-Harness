@@ -1,3 +1,4 @@
+import { measureFocusRing, assertFocusRing } from "./support/ui-geometry.mjs";
 import {
   assertApplicationStopped,
   cleanupSyntheticHostKeychain,
@@ -106,59 +107,6 @@ let webSession,
   cleanupResult;
 const snapshot = () => withSmokeDeadline("web workbench snapshot", () => readDesktopSnapshot(page));
 
-async function measureFocusRing(shell) {
-  // 普通模式用无模糊外阴影，强制色用 outline。等过渡完成后再读实际扩展距离。
-  await Promise.all(
-    shell
-      .getAnimations()
-      .filter((animation) => animation.transitionProperty === "box-shadow")
-      .map((animation) => animation.finished),
-  );
-  const style = getComputedStyle(shell);
-  const offset = parseFloat(style.outlineOffset);
-  // Chromium 在 outline-style: none 时仍可能返回非零的 outline-width。
-  const width = ["none", "hidden"].includes(style.outlineStyle)
-    ? 0
-    : parseFloat(style.outlineWidth);
-  const shadow = style.boxShadow.match(/ 0px 0px 0px ([\d.]+)px$/);
-  const spread = Number(shadow?.[1] ?? 0);
-  if (!width && !spread) throw new Error(`Missing outer focus ring: ${style.boxShadow}`);
-  const reach = spread ? Math.max(spread, width ? width + offset : 0) : width + offset;
-  const box = shell.getBoundingClientRect();
-  const ring = {
-    left: box.left - reach,
-    top: box.top - reach,
-    right: box.right + reach,
-    bottom: box.bottom + reach,
-  };
-  const clip = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
-  for (let node = shell.parentElement; node; node = node.parentElement) {
-    const { overflowX, overflowY } = getComputedStyle(node);
-    const rect = node.getBoundingClientRect();
-    if (overflowX !== "visible") {
-      const left = rect.left + node.clientLeft;
-      clip.left = Math.max(clip.left, left);
-      clip.right = Math.min(clip.right, left + node.clientWidth);
-    }
-    if (overflowY !== "visible") {
-      const top = rect.top + node.clientTop;
-      clip.top = Math.max(clip.top, top);
-      clip.bottom = Math.min(clip.bottom, top + node.clientHeight);
-    }
-  }
-  return { ring, clip, width, offset, spread, reach };
-}
-
-function assertFocusRing({ ring, clip }) {
-  assert.ok(
-    ring.left >= clip.left &&
-      ring.top >= clip.top &&
-      ring.right <= clip.right &&
-      ring.bottom <= clip.bottom,
-    `Outer focus ring clipped: ${JSON.stringify({ ring, clip })}`,
-  );
-}
-
 async function checkFocusRingFixture(browser) {
   const fixture = await browser.newPage();
   try {
@@ -184,6 +132,12 @@ async function checkFocusRingFixture(browser) {
     const shadow = await shell.evaluate(measureFocusRing);
     assert.equal(shadow.reach, 1);
     assertFocusRing(shadow);
+    await shell.evaluate((node) => {
+      node.style.boxShadow = "0 0 0 6px transparent, 0 0 0 2px blue, 0 1px 4px black";
+    });
+    const layered = await shell.evaluate(measureFocusRing);
+    assert.equal(layered.reach, 2);
+    assert.throws(() => assertFocusRing(layered), /Outer focus ring clipped/);
   } finally {
     await fixture.close();
   }

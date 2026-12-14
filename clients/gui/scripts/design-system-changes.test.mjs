@@ -182,3 +182,50 @@ test("域样式例外必须精确对应当前文件且包含退出条件", async
   await save(styles.map((item, index) => (index ? item : { ...item, exitCondition: "" })));
   await assert.rejects(verifyStyleExceptions({ root }), /exit condition/);
 });
+
+test("同一组件的存量 Button 可移行，复制、改写或挪到另一组件须明示 variant", async (t) => {
+  const f = await fixture(t);
+  const render = (name, children) =>
+    `import {Button as Action} from "../components/ui/button.js";
+     const ${name} = () => <>${children}</>;`;
+  const old = "<Action>试用</Action>";
+  await f.put("Panel.tsx", render("Panel", old));
+  f.git("add", ".");
+  f.git("commit", "--quiet", "-m", "existing action");
+  const base = f.git("rev-parse", "HEAD");
+  for (const [source, count] of [
+    [render("Panel", "\n\n" + old), 0],
+    [render("Panel", old + old), 1],
+    [render("Panel", "<Action>安装</Action>"), 1],
+    [render("Other", old), 1],
+    [render("Panel", '<Action variant="default">安装</Action>'), 0],
+  ]) {
+    await f.put("Panel.tsx", source);
+    assert.equal((await f.audit({ base })).violations.length, count, source);
+  }
+});
+
+test("插件四个隐式主动作均报错，排除局部遮蔽、非生产文件和未知透传", async (t) => {
+  const f = await fixture(t);
+  const source = `import { Button } from "@areal/ui";
+    function Local({ Button }) { return <Button /> }
+    export const Detail = () => <>
+      <Button>试用</Button><Button>查看逐项声明与前提</Button>
+      <Button>运行设置</Button><Button>打开设置对话</Button>
+      <Button unstyled /><Button {...props} /><Button variant="default" />
+    </>;`;
+  for (const file of [
+    "Detail.tsx",
+    "Detail.test.tsx",
+    "design-system/X.tsx",
+    "vendor/X.tsx",
+    "generated/X.tsx",
+  ])
+    await f.put(file, source);
+  const { violations } = await f.audit();
+  assert.equal(violations.length, 4);
+  for (const { file, finding } of violations) {
+    assert.ok(file.endsWith("/Detail.tsx"));
+    assert.match(finding, /Button.*variant/);
+  }
+});

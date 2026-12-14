@@ -142,11 +142,67 @@
       "paths": [
         "clients/gui/renderer/src/UserPromptEdit.tsx",
         "clients/gui/renderer/src/UserPromptEdit.css",
-        "clients/gui/scripts/conversation-continue-smoke.mjs"
+        "clients/gui/scripts/conversation-continue-smoke.mjs",
+        "clients/gui/scripts/support/ui-geometry.mjs"
       ],
       "authorities": ["renderer"],
       "terminalFacts": ["editorFocused", "focusRingUnclipped", "cancelReachedByTab"],
       "checks": ["smoke:test:conversation-continue"]
+    },
+    {
+      "id": "shell-transitions",
+      "title": "展开导航按压与输入栏交接稳定，消息区键盘焦点完整",
+      "surfaces": ["web", "desktop"],
+      "paths": [
+        "clients/gui/renderer/src/Messages.tsx",
+        "clients/gui/renderer/src/Composer.tsx",
+        "clients/gui/renderer/src/DraftComposer.tsx",
+        "clients/gui/renderer/src/composer/*",
+        "clients/gui/renderer/src/draft-composer/*",
+        "clients/gui/renderer/src/useComposerQueueEdit.ts",
+        "clients/gui/renderer/src/ComposerPermissionMenu.tsx",
+        "clients/gui/renderer/src/permissions.ts",
+        "clients/gui/renderer/src/views/ConversationWorkspace.tsx",
+        "clients/gui/renderer/src/state/useSessionNavigation.ts",
+        "clients/gui/renderer/src/NewTaskButtonGroup.tsx",
+        "clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx",
+        "clients/gui/renderer/src/views/WorkbenchChrome.tsx",
+        "clients/gui/renderer/src/bots/*BotsWorkspace.tsx",
+        "clients/gui/packages/ui/src/workbench/workbench-shell/*.css",
+        "clients/gui/packages/ui/src/workbench/bots-workspace/*.css",
+        "clients/gui/packages/ui/src/conversation/composer-*/*",
+        "clients/gui/renderer/test-fixtures/navigation-cache.tsx",
+        "clients/gui/renderer/test-fixtures/composer-transitions.ts",
+        "clients/gui/scripts/navigation-cache-ui-smoke.mjs",
+        "clients/gui/scripts/support/composer-transitions.mjs",
+        "clients/gui/packages/ui/src/components/button/button.tsx",
+        "clients/gui/packages/ui/src/generated/foundation.css",
+        "clients/gui/scripts/support/ui-geometry.mjs"
+      ],
+      "authorities": ["renderer"],
+      "terminalFacts": [
+        "sidebarRowsStable",
+        "botTitleStable",
+        "composerTransitionsStable",
+        "transcriptFocusUnclipped"
+      ],
+      "checks": ["smoke:test:navigation-cache"]
+    },
+    {
+      "id": "plugin-detail-geometry",
+      "title": "插件详情主动作明确，声明与窄屏键盘焦点可见",
+      "surfaces": ["web", "desktop"],
+      "paths": [
+        "clients/gui/renderer/src/settings/Plugin*",
+        "clients/gui/renderer/src/settings/plugin-center/*",
+        "clients/gui/scripts/plugin-detail-ui-smoke.mjs",
+        "clients/gui/packages/ui/src/components/button/button.tsx",
+        "clients/gui/packages/ui/src/generated/foundation.css",
+        "clients/gui/scripts/support/ui-geometry.mjs"
+      ],
+      "authorities": ["renderer"],
+      "terminalFacts": ["taskActionsCoherent", "declarationFocused", "tabRingsUnclipped"],
+      "checks": ["smoke:test:plugin-detail-geometry"]
     },
     {
       "id": "ui-visual-audit",
@@ -159,6 +215,10 @@
         "clients/gui/renderer/src/*.css",
         "clients/gui/renderer/src/**/*.css",
         "clients/gui/scripts/ui-audit-probe.mjs",
+        "clients/gui/scripts/support/ui-geometry.mjs",
+        "clients/gui/renderer/src/ApprovalRequest.tsx",
+        "clients/gui/renderer/src/AskUserQuestion.tsx",
+        "clients/gui/renderer/src/design-system/ContentSystemPreview.tsx",
         "clients/gui/scripts/journey-manifest.json"
       ],
       "authorities": ["renderer"],
@@ -168,6 +228,7 @@
         "reducedMotionRespected",
         "ghostButtonsGrounded",
         "promptOptionsUnbiased",
+        "taskActionsCoherent",
         "contactSheetCaptured"
       ],
       "checks": ["smoke:test:ui-audit"],

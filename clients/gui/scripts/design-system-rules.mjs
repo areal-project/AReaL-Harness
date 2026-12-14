@@ -168,3 +168,66 @@ function layoutFindings(css) {
 }
 
 export { cssFindings, tsxFindings, radiusFindings, layoutFindings };
+
+// 只绑定当前文件，避免解析整个工作区，也让参数和局部声明正确遮蔽导入。
+export function implicitButtonFindings(source) {
+  if (!source.includes("Button")) return [];
+  const tree = ts.createSourceFile("view.tsx", source, ts.ScriptTarget.Latest, true);
+  const imports = new Set();
+  for (const statement of tree.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
+    const path = statement.moduleSpecifier.text;
+    if (path !== "@areal/ui" && !/^(?:\.\.?\/)+components\/ui\/button(?:\.js)?$/.test(path))
+      continue;
+    for (const specifier of statement.importClause?.namedBindings?.elements ?? [])
+      if (!specifier.isTypeOnly && (specifier.propertyName ?? specifier.name).text === "Button")
+        imports.add(specifier);
+  }
+  if (!imports.size) return [];
+  const options = { noLib: true, noResolve: true, types: [], jsx: ts.JsxEmit.Preserve };
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = (name) => (name === tree.fileName ? tree : undefined);
+  const checker = ts.createProgram([tree.fileName], options, host).getTypeChecker();
+  const printer = ts.createPrinter({ removeComments: true });
+  const out = [];
+  const visit = (node, owner) => {
+    if (
+      node.name &&
+      (ts.isFunctionLike(node) || ts.isClassDeclaration(node) || ts.isVariableDeclaration(node))
+    )
+      owner = owner ? `${owner}.${node.name.getText(tree)}` : node.name.getText(tree);
+    if (
+      (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
+      ts.isIdentifier(node.tagName) &&
+      checker.getSymbolAtLocation(node.tagName)?.declarations?.some((d) => imports.has(d))
+    ) {
+      const explicit = (attr) => {
+        if (ts.isJsxSpreadAttribute(attr)) {
+          const value = attr.expression;
+          return !ts.isObjectLiteralExpression(value) || value.properties.some(explicit);
+        }
+        if (ts.isSpreadAssignment(attr)) return true;
+        const value =
+          ts.isJsxAttribute(attr) && attr.initializer && ts.isJsxExpression(attr.initializer)
+            ? attr.initializer.expression
+            : attr.initializer;
+        return (
+          attr.name?.text === "variant" ||
+          (attr.name?.text === "unstyled" && (!value || value.kind === ts.SyntaxKind.TrueKeyword))
+        );
+      };
+      if (!node.attributes.properties.some(explicit)) {
+        const element = ts.isJsxOpeningElement(node) ? node.parent : node;
+        const jsx = printer.printNode(ts.EmitHint.Unspecified, element, tree);
+        const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
+        out.push({
+          key: JSON.stringify([owner, jsx]),
+          message: `Button requires an explicit variant (${owner || "module"}, line ${line})`,
+        });
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, owner));
+  };
+  visit(tree, "");
+  return out;
+}

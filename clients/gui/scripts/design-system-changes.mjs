@@ -7,6 +7,7 @@ import {
   cssFindings,
   tsxFindings,
   nativeControlFindings,
+  implicitButtonFindings,
   layoutFindings,
 } from "./design-system-rules.mjs";
 
@@ -22,9 +23,11 @@ function findings(file, source) {
   // 基础控件所有者可实现原生元素，颜色/字号仍受同一增量约束。
   if (!file.endsWith(".css") && !file.startsWith(`${prefix}components/ui/`))
     result.push(...nativeControlFindings(source));
+  if (!/\.css$|\.(?:test|spec)\.[jt]sx$|\/(?:__tests__|generated|vendor)\//.test(file))
+    result.push(...implicitButtonFindings(source));
   return result;
 }
-const fingerprint = (finding) => finding.replace(/\s+/g, "");
+const fingerprint = (finding) => finding.key ?? finding.replace(/\s+/g, "");
 
 export async function auditDesignChanges({
   repoRoot,
@@ -96,7 +99,7 @@ export async function auditDesignChanges({
       if (count) {
         remaining.set(key, count - 1);
         existingFindings++;
-      } else violations.push({ file, finding });
+      } else violations.push({ file, finding: finding.message ?? finding });
     }
   }
   return { base: revision, files: [...candidates.keys()].sort(), existingFindings, violations };

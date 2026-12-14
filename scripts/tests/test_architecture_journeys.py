@@ -96,6 +96,41 @@ class ArchitectureAndJourneys(unittest.TestCase):
                 if "inline-edit-focus" not in ids:
                     self.assertNotIn("smoke:test:conversation-continue", items)
 
+    def test_geometry_checks_run_once_on_their_own_browser_paths(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        nav = "smoke:test:navigation-cache"
+        plugin = "smoke:test:plugin-detail-geometry"
+        audit = "smoke:test:ui-audit"
+        src = "clients/gui/renderer/src/"
+        scripts = "clients/gui/scripts/"
+        for paths, expected in (
+            ([src + "composer/ComposerToolbar.tsx", src + "Messages.tsx"], [nav]),
+            ([src + "settings/plugin-center/PluginDetailPage.tsx"], [plugin]),
+            (["clients/gui/packages/ui/src/components/button/button.tsx"], [nav, plugin]),
+            ([src + "ApprovalRequest.tsx", src + "AskUserQuestion.tsx"], [audit]),
+            (
+                [scripts + "support/ui-geometry.mjs", scripts + "navigation-cache-ui-smoke.mjs"],
+                [nav, plugin, audit, "smoke:test:conversation-continue"],
+            ),
+            ([src + "messages/readingChromeStore.ts"], []),
+        ):
+            with self.subTest(paths=paths):
+                plan = scope.build_plan(paths, {"baseRevision": "base"}, manifest)
+                items = [item["id"] for item in plan["items"]]
+                browser = [
+                    check
+                    for shard in scope.browser_matrix(plan)["include"]
+                    for check in shard["items"].split(",")
+                ]
+                for check in [nav, plugin, audit]:
+                    self.assertEqual(items.count(check), expected.count(check))
+                    self.assertEqual(browser.count(check), expected.count(check))
+                if audit in expected:
+                    facts = plan["journeyEvidence"]["ui-visual-audit"]["terminalFacts"]
+                    self.assertIn("taskActionsCoherent", facts)
+                if "smoke:test:conversation-continue" in expected:
+                    self.assertEqual(items.count("smoke:test:conversation-continue"), 1)
+
     def test_forbidden_renderer_import_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -123,7 +158,7 @@ class ArchitectureAndJourneys(unittest.TestCase):
     def test_changed_paths_map_to_registered_narrow_paths(self):
         self.assertEqual(
             journeys.affected(["clients/gui/renderer/src/DraftComposer.tsx"]),
-            ["conversation-submit"],
+            ["conversation-submit", "shell-transitions"],
         )
         self.assertEqual(
             journeys.affected(
@@ -706,7 +741,10 @@ class ArchitectureAndJourneys(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 plan = scope.build_plan([path], {"baseRevision": "base"}, manifest)
-                self.assertEqual(plan["affectedJourneys"], ["connection-recovery"])
+                expected = ["connection-recovery"]
+                if path.endswith("/useSessionNavigation.ts"):
+                    expected.append("shell-transitions")
+                self.assertEqual(plan["affectedJourneys"], expected)
                 contract = plan["journeyEvidence"]["connection-recovery"]
                 self.assertEqual(contract["check"], "smoke:test:connection-recovery")
                 self.assertEqual(

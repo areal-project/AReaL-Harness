@@ -4,6 +4,7 @@
 // 并生成带编号的 Contact Sheet 供视觉审查。
 // 先运行 pnpm --dir clients/gui design:build，再运行：
 //   pnpm --dir clients/gui audit:ui [-- --out <证据目录> --throttle slow4g --record-video]
+import { measureTaskActions } from "./support/ui-geometry.mjs";
 import { analyzeComparison, analyzeVideo, writeVideoManifest } from "./support/audit-video.mts";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -493,6 +494,13 @@ try {
     const { page, errors, close } = await openRoute(browser, item.route, item);
     if (errors.length) report.consoleErrors.push({ id: item.id, errors });
     const metrics = await measureLayout(page, item.id);
+    if (item.route === "?content-system") {
+      metrics.taskActions = {};
+      for (const label of ["审批预览", "提问预览"]) {
+        const root = page.locator(`section[aria-label="${label}"]`);
+        metrics.taskActions[label] = await root.evaluate(measureTaskActions);
+      }
+    }
     const path = join(outDir, `${item.id}.png`);
     await page.screenshot({ path });
     const video = await close();
@@ -581,6 +589,8 @@ try {
   const reducedMotionRespected = reducedMotionAnims === 0;
   const ghostButtonsGrounded = stretchedGhostTotal === 0;
   const promptOptionsUnbiased = promptPrimaryBiasTotal === 0;
+  const taskActions = report.layoutAudit.flatMap((r) => Object.values(r.taskActions ?? {}));
+  const taskActionsCoherent = taskActions.length > 0 && taskActions.every((area) => area.coherent);
   const contactSheetCaptured = report.sheets.length > 0 && report.consoleErrors.length === 0;
   const allPassed =
     overflowFree &&
@@ -588,6 +598,7 @@ try {
     reducedMotionRespected &&
     ghostButtonsGrounded &&
     promptOptionsUnbiased &&
+    taskActionsCoherent &&
     contactSheetCaptured;
   const businessReport = {
     schemaVersion: 1,
@@ -623,6 +634,11 @@ try {
         evidence: ["ui-audit-report.json"],
       },
       {
+        id: "taskActionsCoherent",
+        status: taskActionsCoherent ? "passed" : "failed",
+        evidence: ["ui-audit-report.json"],
+      },
+      {
         id: "contactSheetCaptured",
         status: contactSheetCaptured ? "passed" : "failed",
         evidence: ["contact-sheet-overview.png", "ui-audit-report.json"],
@@ -640,13 +656,16 @@ try {
               ? "ghostButtonsGrounded"
               : !promptOptionsUnbiased
                 ? "promptOptionsUnbiased"
-                : "contactSheetCaptured",
+                : !taskActionsCoherent
+                  ? "taskActionsCoherent"
+                  : "contactSheetCaptured",
     reached: [
       ...(overflowFree ? ["overflowFree"] : []),
       ...(layoutStable ? ["layoutStable"] : []),
       ...(reducedMotionRespected ? ["reducedMotionRespected"] : []),
       ...(ghostButtonsGrounded ? ["ghostButtonsGrounded"] : []),
       ...(promptOptionsUnbiased ? ["promptOptionsUnbiased"] : []),
+      ...(taskActionsCoherent ? ["taskActionsCoherent"] : []),
       ...(contactSheetCaptured ? ["contactSheetCaptured"] : []),
     ],
     unreached: [
@@ -655,6 +674,7 @@ try {
       ...(!reducedMotionRespected ? ["reducedMotionRespected"] : []),
       ...(!ghostButtonsGrounded ? ["ghostButtonsGrounded"] : []),
       ...(!promptOptionsUnbiased ? ["promptOptionsUnbiased"] : []),
+      ...(!taskActionsCoherent ? ["taskActionsCoherent"] : []),
       ...(!contactSheetCaptured ? ["contactSheetCaptured"] : []),
     ],
     cleanup: { status: "passed", evidence: ["ui-audit-report.json"] },
@@ -676,6 +696,7 @@ try {
       interactiveShiftTotal,
       stretchedGhostTotal,
       promptPrimaryBiasTotal,
+      taskActions,
       reducedMotionAnims,
       sheets: report.sheets,
       videos: report.videos,
