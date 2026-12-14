@@ -731,7 +731,8 @@ try {
 
   // 旅程 W5：待主会话与辅助会话的活动结算，再检查取消和确认归档。
   await page
-    .locator('[role="img"][aria-label="运行中"]')
+    .locator('.navigation-task-row:is([data-state="working"], [data-state="needsYou"])')
+    .first()
     .waitFor({ state: "detached", timeout: 60_000 });
   const archiveId = await page
     .locator(".navigation-task-row[data-thread-id]")

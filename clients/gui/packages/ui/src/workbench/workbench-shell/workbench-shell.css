@@ -715,6 +715,11 @@
   color: var(--color-foreground-subtle);
 }
 
+/* 整行居中缩放会让左侧文件夹图标和项目名在按下时向右跳。 */
+.project-row > button[aria-controls]:active {
+  scale: none;
+}
+
 .project-row-rollup {
   display: inline-flex;
   align-items: center;
