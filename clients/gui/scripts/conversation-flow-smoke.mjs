@@ -235,7 +235,7 @@ try {
       ["otherFailure", "重试已停止"],
     ]) {
       await reading.getByLabel("活动状态", { exact: true }).selectOption(state);
-      await reading.getByText(expected, { exact: false }).waitFor();
+      await reading.locator(".messages").getByText(expected, { exact: false }).waitFor();
       if (state !== "exhausted")
         assert.equal(await reading.locator('[data-retry-state="exhausted"]').count(), 0);
       if (["recovered", "exhausted", "otherFailure"].includes(state)) {
