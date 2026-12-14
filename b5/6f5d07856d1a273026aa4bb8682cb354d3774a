@@ -1,0 +1,26 @@
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_85c8dfa1d153f9::t_6967613aac3174 92,152
+  s_85c8dfa1d153f9::t_2b21bacf35e2a5 111,134,153-154
+clients/gui/renderer/src/conversationStop.ts
+  s_85c8dfa1d153f9::t_2b21bacf35e2a5 37,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b56f5d07856d1a273026aa4bb8682cb354d3774a",
+  "prompts": {},
+  "sessions": {
+    "s_85c8dfa1d153f9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27374-1640-70b2-bf71-1b8dfed7f984",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2b21bacf35e2a5": 2,
+    "t_6967613aac3174": 2
+  }
+}
