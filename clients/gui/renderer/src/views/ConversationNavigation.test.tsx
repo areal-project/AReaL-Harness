@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { IntlProvider } from "react-intl";
+import { PlatformReadProvider } from "../PlatformReadContext.js";
 import { catalogs } from "../i18n/messages.js";
 import { conversationCatalog } from "../state/conversationCatalog.js";
 import { createNavigationWorkspace } from "../state/navigationWorkspace.js";
@@ -86,6 +87,8 @@ function renderSidebar({
   searchOpen = false,
   locale = "zh-CN",
   initialProjectVisibleCounts,
+  libraryReadOnly = false,
+  conversationCreateReadOnly = false,
 }: {
   projects: Data[];
   allProjects?: Data[];
@@ -97,6 +100,8 @@ function renderSidebar({
   searchOpen?: boolean;
   locale?: "zh-CN" | "en";
   initialProjectVisibleCounts?: Record<string, number>;
+  libraryReadOnly?: boolean;
+  conversationCreateReadOnly?: boolean;
 }) {
   const snapshot = {
     projects: allProjects ?? projects,
@@ -105,46 +110,52 @@ function renderSidebar({
   const navigation = createNavigationWorkspace();
   if (archived) navigation.toggleArchive();
   if (searchOpen) navigation.openSearch();
+  const sidebar = createElement(
+    IntlProvider,
+    { locale, defaultLocale: locale, messages: catalogs[locale] },
+    createElement(ConversationNavigation, {
+      snapshot,
+      services: { fileOpen: async () => ({}) },
+      setError: vi.fn(),
+      projects,
+      hiddenProjects,
+      summaries,
+      projectId: projects[0]?.id,
+      threadId: summaries[0]?.summary.id ?? "",
+      taskCenterOpen: false,
+      pluginsOpen: false,
+      sidebar: true,
+      visible: true,
+      appearance: {
+        sidebarWidth: 260,
+        setSidebarWidth: vi.fn(),
+        collapsedProjects,
+        setCollapsedProjects: vi.fn(),
+        toggleSidebarGroup: vi.fn(),
+      },
+      workspaceNavigation: null,
+      applicationRail: null,
+      navigation,
+      action: vi.fn(async () => ({})) as unknown as SidebarNavigationProps["action"],
+      requestNavigation: vi.fn(async (fn) => {
+        await fn();
+        return true;
+      }) as never,
+      choose: vi.fn(async () => {}),
+      newTask: vi.fn(),
+      open: vi.fn(async () => {}),
+      onOpenProjectTasks: vi.fn(),
+      closePanels: vi.fn(),
+      initialProjectVisibleCounts,
+    }),
+  );
   return renderToStaticMarkup(
-    createElement(
-      IntlProvider,
-      { locale, defaultLocale: locale, messages: catalogs[locale] },
-      createElement(ConversationNavigation, {
-        snapshot,
-        services: { fileOpen: async () => ({}) },
-        setError: vi.fn(),
-        projects,
-        hiddenProjects,
-        summaries,
-        projectId: projects[0]?.id,
-        threadId: summaries[0]?.summary.id ?? "",
-        taskCenterOpen: false,
-        pluginsOpen: false,
-        sidebar: true,
-        visible: true,
-        appearance: {
-          sidebarWidth: 260,
-          setSidebarWidth: vi.fn(),
-          collapsedProjects,
-          setCollapsedProjects: vi.fn(),
-          toggleSidebarGroup: vi.fn(),
-        },
-        workspaceNavigation: null,
-        applicationRail: null,
-        navigation,
-        action: vi.fn(async () => ({})) as unknown as SidebarNavigationProps["action"],
-        requestNavigation: vi.fn(async (fn) => {
-          await fn();
-          return true;
-        }) as never,
-        choose: vi.fn(async () => {}),
-        newTask: vi.fn(),
-        open: vi.fn(async () => {}),
-        onOpenProjectTasks: vi.fn(),
-        closePanels: vi.fn(),
-        initialProjectVisibleCounts,
-      }),
-    ),
+    <PlatformReadProvider
+      libraryReadOnly={libraryReadOnly}
+      conversationCreateReadOnly={conversationCreateReadOnly}
+    >
+      {sidebar}
+    </PlatformReadProvider>,
   );
 }
 
@@ -326,7 +337,7 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
     expect(allLoaded).toContain('data-testid="sidebar-exit-archive"');
   });
 
-  it("keeps archived row actions in the menu, empty-project state when only projectless exists, and 0-thread project inline hint", () => {
+  it("keeps archived row actions in the menu, empty-project state when only projectless exists", () => {
     const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
     const archivedRow = makeSummary(p1, "t-arch", "Archived task", false, { archived: true });
     const archivedHtml = renderSidebar({
@@ -337,15 +348,6 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
     });
     expect(archivedHtml).toContain('aria-label="任务操作 Archived task"');
 
-    const emptyProjectHtml = renderSidebar({
-      projects: [p1],
-      summaries: [],
-      library: {},
-    });
-    expect(emptyProjectHtml).toContain('data-testid="project-empty-p1"');
-    expect(emptyProjectHtml).toContain("暂无对话");
-    expect(emptyProjectHtml).toContain("新建对话");
-
     const onlyProjectless = makeProject("p-less", "Chats", "/workspace/chats", {
       projectless: true,
     });
@@ -355,6 +357,23 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
       library: {},
     });
     expect(noProjectsHtml).toContain('data-testid="sidebar-empty-projects"');
+  });
+
+  it("keeps one project-scoped create button for empty projects according to creation permissions", () => {
+    const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
+    const project = { projects: [p1], summaries: [], library: {} };
+    const label = 'aria-label="在项目 alpha 中新建对话"';
+    for (const collapsed of [false, true]) {
+      for (const libraryReadOnly of [false, true]) {
+        const options = { ...project, libraryReadOnly, collapsedProjects: { p1: collapsed } };
+        const html = renderSidebar(options);
+        expect(html.split(label)).toHaveLength(2);
+        expect(html).not.toContain("暂无对话");
+        expect(renderSidebar({ ...options, conversationCreateReadOnly: true })).not.toContain(
+          label,
+        );
+      }
+    }
   });
 
   it("renders custom renamed project title in SidebarSearch and omits success toast when restoreHiddenProject fails (N3)", async () => {

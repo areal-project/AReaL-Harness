@@ -154,7 +154,9 @@ export function WorkbenchRail({
         {
           id: "plugins",
           label: t("settings.plugins.title"),
-          icon: <RailPluginsIcon size={expanded ? 16 : undefined} filled={pluginsOpen} />,
+          icon: (
+            <RailPluginsIcon className={expanded ? "scale-115" : undefined} filled={pluginsOpen} />
+          ),
           onSelect: () =>
             requestNavigation(() => {
               rememberPluginTask();
@@ -169,7 +171,7 @@ export function WorkbenchRail({
           label: t("bots.title"),
           status: botsStatus,
           statusLabel: railStatusLabel(botsStatus),
-          icon: <RailBotsIcon size={expanded ? 16 : undefined} filled={botsOpen} />,
+          icon: <RailBotsIcon className={expanded ? "scale-115" : undefined} filled={botsOpen} />,
           onSelect: () =>
             requestNavigation(() => {
               surfaces.leavePlugins();

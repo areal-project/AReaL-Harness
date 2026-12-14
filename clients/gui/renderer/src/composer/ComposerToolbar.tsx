@@ -1,4 +1,5 @@
 import { ComposerActionButton } from "@areal/ui/compositions";
+import { Pause } from "lucide-react";
 import { setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { permissionOptions, planModeOptions } from "../permissions.js";
@@ -102,8 +103,13 @@ export function composerSubmitControl(
 ) {
   const { executionBlocked, submitTestId = "chat-send-button" } = context;
   const { queueEditor, ordinary, running, desktopUnsupported, t, draft } = session;
+  const interruptIcon = ordinary ? (
+    <Pause className="size-4" fill="currentColor" />
+  ) : (
+    <StopIcon className="size-4" />
+  );
   return queueEditor.edit ? (
-    <Button
+    <ComposerActionButton
       type="button"
       size="icon"
       aria-label="保存排队消息"
@@ -120,7 +126,7 @@ export function composerSubmitControl(
       onClick={() => void session.saveQueueEdit()}
     >
       <SendMessageIcon className="size-5" />
-    </Button>
+    </ComposerActionButton>
   ) : running && session.emptyDraft ? (
     <ControlHintTooltip title={ordinary ? "暂停执行" : "停止"} shortcut="Esc">
       <ComposerActionButton
@@ -136,7 +142,7 @@ export function composerSubmitControl(
           draft.api.current?.focus();
         }}
       >
-        <StopIcon className="size-4" />
+        {interruptIcon}
       </ComposerActionButton>
     </ControlHintTooltip>
   ) : running ? (
@@ -155,7 +161,7 @@ export function composerSubmitControl(
             draft.api.current?.focus();
           }}
         >
-          <StopIcon className="size-4" />
+          {interruptIcon}
         </ComposerActionButton>
       </ControlHintTooltip>
       <ControlHintTooltip

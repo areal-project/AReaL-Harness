@@ -705,17 +705,6 @@
   background: var(--color-navigation-selected);
 }
 
-.sidebar-project-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-inline);
-  min-height: var(--navigation-row-height);
-  padding: 0 var(--spacing-inline) 0 calc(var(--spacing-inline) * 4);
-  font-size: var(--text-ui-caption);
-  color: var(--color-foreground-subtle);
-}
-
 .sidebar-archived-notice {
   display: flex;
   flex-direction: column;

@@ -76,7 +76,7 @@ const SidebarProjectActions = memo(function SidebarProjectActions({
   canMoveDown,
   moveUpBefore,
   moveDownBefore,
-  conversationCreateReadOnly,
+  emptyProject,
 }: {
   ownerId: string;
   projectDisplayName: string;
@@ -89,12 +89,39 @@ const SidebarProjectActions = memo(function SidebarProjectActions({
   canMoveDown: boolean;
   moveUpBefore: string | null;
   moveDownBefore: string | null;
-  conversationCreateReadOnly: boolean;
+  emptyProject: boolean;
 }) {
   const { t } = useI18n();
   const actions = useSidebarActions();
-  return (
-    <HoverActions className="absolute right-[calc(var(--spacing-inline)/2)] top-1/2 -translate-y-1/2 z-10 gap-2">
+  const libraryReadOnly = useLibraryReadOnly();
+  const conversationCreateReadOnly = useConversationCreateReadOnly();
+  const createButton = !conversationCreateReadOnly && (
+    <Button
+      variant="ghost-subtle"
+      size="icon-xs"
+      type="button"
+      className={emptyProject ? "mr-1 shrink-0" : "shrink-0"}
+      aria-label={t("common.navigation.newProjectChat", {
+        project: projectDisplayName,
+      })}
+      title={t("common.navigation.newProjectChat", {
+        project: projectDisplayName,
+      })}
+      onClick={() => actions.newProjectChat(ownerId)}
+    >
+      <ProjectNewChatIcon className="size-3.5" />
+    </Button>
+  );
+  if (libraryReadOnly) return emptyProject ? createButton : null;
+
+  const hoverActions = (
+    <HoverActions
+      className={
+        emptyProject && !conversationCreateReadOnly
+          ? "mr-2 shrink-0"
+          : "absolute right-[calc(var(--spacing-inline)/2)] top-1/2 -translate-y-1/2 z-10 gap-2"
+      }
+    >
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -167,24 +194,14 @@ const SidebarProjectActions = memo(function SidebarProjectActions({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {!conversationCreateReadOnly && (
-        <Button
-          variant="ghost-subtle"
-          size="icon-xs"
-          type="button"
-          className="shrink-0"
-          aria-label={t("common.navigation.newProjectChat", {
-            project: projectDisplayName,
-          })}
-          title={t("common.navigation.newProjectChat", {
-            project: projectDisplayName,
-          })}
-          onClick={() => actions.newProjectChat(ownerId)}
-        >
-          <ProjectNewChatIcon className="size-3.5" />
-        </Button>
-      )}
+      {!emptyProject && createButton}
     </HoverActions>
+  );
+  return (
+    <>
+      {hoverActions}
+      {emptyProject && createButton}
+    </>
   );
 });
 
@@ -221,7 +238,6 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
   threadOverPosition,
   minuteTick,
 }: SidebarProjectGroupProps) {
-  const conversationCreateReadOnly = useConversationCreateReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
   const reducedMotion = useReducedMotion();
   const { intl, t, locale } = useI18n();
@@ -359,22 +375,20 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
             )}
           </span>
         )}
-        {!libraryReadOnly && (
-          <SidebarProjectActions
-            ownerId={ownerId}
-            projectDisplayName={projectDisplayName}
-            isPinned={isPinned}
-            currentValidSectionId={currentValidSectionId}
-            sections={sections}
-            canFileOpen={canFileOpen}
-            pinnedSortIsManual={pinnedSortIsManual}
-            canMoveUp={canMoveUp}
-            canMoveDown={canMoveDown}
-            moveUpBefore={moveUpBefore}
-            moveDownBefore={moveDownBefore}
-            conversationCreateReadOnly={conversationCreateReadOnly}
-          />
-        )}
+        <SidebarProjectActions
+          ownerId={ownerId}
+          projectDisplayName={projectDisplayName}
+          isPinned={isPinned}
+          currentValidSectionId={currentValidSectionId}
+          sections={sections}
+          canFileOpen={canFileOpen}
+          pinnedSortIsManual={pinnedSortIsManual}
+          canMoveUp={canMoveUp}
+          canMoveDown={canMoveDown}
+          moveUpBefore={moveUpBefore}
+          moveDownBefore={moveDownBefore}
+          emptyProject={!archived && rows.length === 0}
+        />
       </SidebarDragSurface>
       {needsUpgrade && (
         <FeedbackNotice
@@ -386,7 +400,7 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
       <div id={`project-threads-${ownerId}`} hidden={collapsed}>
         {!collapsed && (
           <>
-            {rows.length > 0 ? (
+            {rows.length > 0 && (
               <ul>
                 {renderTaskRows(rows, {
                   libraryThreads,
@@ -401,22 +415,6 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
                   limit: visibleCount,
                 })}
               </ul>
-            ) : (
-              !archived && (
-                <div className="sidebar-project-empty" data-testid={`project-empty-${ownerId}`}>
-                  <span>{t("common.navigation.noProjectConversations")}</span>
-                  {!conversationCreateReadOnly && (
-                    <Button
-                      variant="ghost-subtle"
-                      size="xs"
-                      type="button"
-                      onClick={() => actions.newProjectChat(ownerId)}
-                    >
-                      {t("common.navigation.newConversationAction")}
-                    </Button>
-                  )}
-                </div>
-              )
             )}
             {hiddenCount > 0 && (
               <Button

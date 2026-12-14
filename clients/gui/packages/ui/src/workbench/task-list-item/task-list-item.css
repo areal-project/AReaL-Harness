@@ -1,6 +1,6 @@
 .navigation-task-row[data-state="idle"]:not([aria-current="page"]):not(:hover)
   .navigation-task-title {
-  color: var(--color-foreground-subtle);
+  color: color-mix(in srgb, var(--color-foreground) 36%, var(--color-foreground-subtle));
 }
 
 .task-status-slot {

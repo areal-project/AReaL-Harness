@@ -232,7 +232,7 @@ export function SpecNavigation({
         {
           id: "plugins",
           label: t("settings.plugins.title"),
-          icon: <RailPluginsIcon size={expanded ? 16 : undefined} />,
+          icon: <RailPluginsIcon className={expanded ? "scale-115" : undefined} />,
           onSelect: () => {
             setSettingsTab(undefined);
             setSurface("plugins");

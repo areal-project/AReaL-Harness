@@ -413,8 +413,6 @@ export const commonMessages = {
     "zh-CN": "部分项目尚未加载，打开对应项目以查看已归档会话",
     en: "Some projects are not loaded yet. Open a project to view its archived conversations.",
   },
-  "common.navigation.noProjectConversations": { "zh-CN": "暂无对话", en: "No conversations yet" },
-  "common.navigation.newConversationAction": { "zh-CN": "新建对话", en: "New conversation" },
   "common.navigation.archiveRunningBlocked": {
     "zh-CN": "任务进行中，完成后可归档",
     en: "Wait for the task to finish before archiving",
