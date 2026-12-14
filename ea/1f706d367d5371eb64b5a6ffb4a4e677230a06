@@ -5,7 +5,7 @@ core/engine/src/watchdog.rs
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.7",
+  "git_ai_version": "1.7.8",
   "base_commit_sha": "ea1f706d367d5371eb64b5a6ffb4a4e677230a06",
   "prompts": {},
   "humans": {
