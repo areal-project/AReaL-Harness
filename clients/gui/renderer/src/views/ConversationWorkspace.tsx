@@ -12,14 +12,14 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { DelayedVisible } from "@areal/ui";
+import { DelayedVisible, Skeleton } from "@areal/ui";
 import { ThreadFindBar, ThreadSummaryItem, ThreadSummaryPanel } from "@areal/ui/compositions";
 import { Check, Cloud } from "lucide-react";
 import { matchesWorkspaceShortcut, useWorkspaceShortcuts } from "../settings/workspaceShortcuts.js";
 import { projectUserState } from "../state/userStates.js";
 import { useCloudConfigStatus } from "../state/useCloudConfigStatus.js";
 import { flushComposerDrafts } from "../composerDraftStorage.js";
-import { ComposerSurface } from "../prompt-editor/ComposerSurface.js";
+import { ComposerSurface, ComposerToolbar } from "../prompt-editor/ComposerSurface.js";
 import { Button } from "../components/ui/button.js";
 import {
   DropdownMenu,
@@ -233,10 +233,21 @@ function ConversationContent() {
                   </Button>
                 )}
               </div>
-              <div className="composer-dock" aria-hidden="true">
+              <div className="composer-dock" aria-busy={loadState.kind !== "failed"}>
                 <ComposerSurface
                   editor={<div className="conversation-loading-editor" />}
-                  toolbar={<div className="composer-toolbar" />}
+                  toolbar={
+                    <ComposerToolbar
+                      data-testid="composer-placeholder"
+                      leading={<Skeleton shape="pill" className="w-20" />}
+                      trailing={
+                        <>
+                          <Skeleton shape="pill" className="w-32" />
+                          <Skeleton shape="pill" className="min-h-control w-control" />
+                        </>
+                      }
+                    />
+                  }
                 />
               </div>
             </div>

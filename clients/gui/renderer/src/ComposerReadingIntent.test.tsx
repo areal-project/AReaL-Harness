@@ -92,6 +92,7 @@ function fixture(
   const queues: Record<string, { paused: boolean; pauseReason: string }> = {};
   const render = () => {
     observed.approve = undefined;
+    observed.reconcile = undefined;
     const composer = createElement(Composer, {
       project: {
         id: projectId,
@@ -462,6 +463,45 @@ describe("Composer pending attachment visibility", () => {
 });
 
 describe("Composer receipt before history projection", () => {
+  it("keeps a projected outgoing message out of the queue controls and recovers a lost receipt", async () => {
+    const f = fixture(false, false, false, true);
+    let lose!: (error: Error) => void;
+    f.action.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          lose = reject;
+        }),
+    );
+    localStorage.setItem(f.key, "outgoing");
+    f.render();
+    observed.submit!("outgoing");
+    await vi.waitFor(() => expect(f.action).toHaveBeenCalledOnce());
+    const requestId = localStorage.getItem(`${f.key}:pending`);
+    expect(requestId).toBeTruthy();
+    f.thread.turns.push({
+      id: "running",
+      status: "inProgress",
+      configuration: { revision: 1, options: planModeOptions(false) },
+      items: [{ id: "sent", type: "userMessage", text: "outgoing" }],
+    });
+    f.render();
+    const markup = renderToStaticMarkup(
+      createElement("div", null, observed.composer?.submitControl),
+    );
+    expect.soft(markup).toContain('aria-label="暂停执行"');
+    expect.soft(markup).not.toContain("chat-send-button");
+    expect.soft(observed.reconcile).toBeUndefined();
+    localStorage.setItem(`${f.key}:pending`, "another-request");
+    f.render();
+    expect(observed.reconcile).toBeDefined();
+    localStorage.setItem(`${f.key}:pending`, requestId!);
+    lose(Object.assign(new Error("lost"), { submissionUnknown: true, requestId }));
+    await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
+    f.render();
+    expect(observed.reconcile).toBeDefined();
+    expect(localStorage.getItem(`${f.key}:pending`)).toEqual(requestId);
+  });
+
   it("waits for the accepted turn projection before choosing the follow-up destination", async () => {
     const f = fixture(false, false, false, true);
     f.action.mockReset().mockResolvedValue({ threadId: "thread" });
@@ -472,6 +512,7 @@ describe("Composer receipt before history projection", () => {
     f.render();
     expect(observed.composer?.disabled).toBe(false);
     expect(observed.composer?.submitDisabled).toBe(true);
+    expect(observed.composer?.modelDisabled).toBe(true);
     await observed.submit!("follow-up message");
     await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
     expect(f.action).toHaveBeenCalledOnce();

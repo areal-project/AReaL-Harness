@@ -1,3 +1,4 @@
+import { trackLocalSend } from "./composer/sending.js";
 import { snapShotContext, snapShotAttachmentMeta } from "./snapshots/source.js";
 import { consumeSnapShotFiles } from "./snapshots/drafts.js";
 import { forgetComposerUploads } from "./ComposerUploadState.js";
@@ -40,6 +41,7 @@ import {
 export function persistComposerSend(draftKey: string, requestId: string) {
   if (!writeSubmissionIdentity(`${draftKey}:pending`, requestId).ok)
     throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
+  trackLocalSend(draftKey, requestId);
 }
 
 // Both the first message and later turns use the same attachment and admission path.

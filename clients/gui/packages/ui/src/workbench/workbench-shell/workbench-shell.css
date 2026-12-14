@@ -710,7 +710,8 @@
   color: var(--color-foreground-subtle);
 }
 
-/* 整行居中缩放会让左侧文件夹图标和项目名在按下时向右跳。 */
+/* 展开的整行居中缩放会让左侧图标和文字在按下时向右跳。 */
+:is(.sidebar-tools, .sidebar-links, .sidebar-footer) > button[data-kubai-trigger]:active,
 .project-row > button[aria-controls]:active {
   scale: none;
 }

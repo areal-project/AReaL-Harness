@@ -62,7 +62,7 @@ vi.mock("../Composer.js", () => ({
     createElement("button", { disabled: executionBlocked }, "Send follow-up"),
 }));
 
-it.each(["draft", "saved history"] as const)("renders a disconnected project's %s", (view) => {
+it.each(["draft", "saved history", "loading"] as const)("renders offline %s", (view) => {
   const thread = view === "saved history" ? { id: "t1", persistedHistory: true } : undefined;
   const html = renderToStaticMarkup(
     createElement(
@@ -77,7 +77,7 @@ it.each(["draft", "saved history"] as const)("renders a disconnected project's %
             state: { connected: false, threads: {} },
           },
           thread,
-          threadId: thread?.id ?? "",
+          threadId: view === "loading" ? "t1" : (thread?.id ?? ""),
           readOnly: !!thread,
           projects: [{ id: "p1", root: "/tmp/demo" }],
           library: { projects: {}, threads: {}, projectOrder: [], settings: {} },
@@ -146,7 +146,11 @@ it.each(["draft", "saved history"] as const)("renders a disconnected project's %
       }),
     ),
   );
-  if (thread) {
+  if (view === "loading") {
+    expect(html).not.toContain('class="composer-dock" aria-hidden="true"');
+    expect(html).toContain('data-testid="composer-placeholder"');
+    expect(html).not.toContain("完全访问");
+  } else if (thread) {
     expect(html).toContain("Saved conversation");
     expect(html).toContain("<button>Send follow-up</button>");
     expect(html).not.toContain("当前显示已保存的历史");

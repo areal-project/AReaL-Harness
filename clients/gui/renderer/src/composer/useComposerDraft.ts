@@ -9,7 +9,7 @@ import {
 } from "../conversationSelectionReference.js";
 import { composerDraftStorage, flushComposerDrafts } from "../composerDraftStorage.js";
 import { errorText, rawText } from "../errors/errorCopy.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   composerInput,
   isComposerFile,
@@ -80,7 +80,8 @@ export function useComposerDraft(
     attachmentDrafts.set(key, files);
     window.dispatchEvent(new CustomEvent("areal-attachments-change", { detail: key }));
   }, [key, files]);
-  useEffect(() => {
+  // 附件拒绝与释放提交锁可能同时发生，必须先写入本次错误，再由下方的布局副作用恢复草稿。
+  useLayoutEffect(() => {
     if (admissionError) attachmentErrors.set(key, admissionError);
     else attachmentErrors.delete(key);
   }, [key, admissionError]);
@@ -189,7 +190,9 @@ export function useComposerDraftRestoration(
     messageSendingRef,
     sendingMessageRef,
   } = draft;
-  useEffect(() => {
+  // 首发的回执由草稿页消费，目标会话的本地输入可能仍是转存的原文。
+  // 释放提交锁时在绘制前同步已结算的草稿，避免把它显示成下一条排队消息。
+  useLayoutEffect(() => {
     setGoalMode(composerDraftStorage.getItem(`${key}:goal`) === "true");
     if (!sendingMessage) {
       const draft = composerDraftStorage.getItem(key) ?? "";

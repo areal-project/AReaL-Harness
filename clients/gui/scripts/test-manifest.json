@@ -404,9 +404,10 @@
     "script": "test:navigation-cache",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
-    "areas": ["history", "navigation"],
+    "areas": ["history", "navigation", "conversation"],
     "requires": ["browser", "gui-build", "git"],
-    "notes": "Real React App in Chrome with isolated PlatformServices; counts directory derivations and checks snapshot invalidation."
+    "testFiles": ["scripts/support/composer-transitions.mjs"],
+    "notes": "Real React App in Chrome with isolated PlatformServices; checks directory reuse, snapshot invalidation, sidebar geometry and Composer transitions frame by frame."
   },
   {
     "script": "test:message-derivation",

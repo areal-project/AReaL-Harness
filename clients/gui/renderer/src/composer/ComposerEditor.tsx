@@ -1,3 +1,4 @@
+import { Skeleton } from "@areal/ui";
 import type { useComposerWorkspaceFiles } from "../lib/workspaceFileComposer.js";
 import { ContextMeter } from "../ContextMeter.js";
 import { ConversationComposer } from "../ConversationComposer.js";
@@ -58,13 +59,17 @@ export function renderComposerEditor({
         )
       }
       modelConfig={config}
+      modelControl={
+        config ? undefined : (
+          <Skeleton data-testid="composer-placeholder" shape="pill" className="w-32" />
+        )
+      }
       modelDisabled={
         session.readOnly ||
         editorDisabled ||
         executionBlocked ||
         session.compacting ||
-        !!queueEditor.edit ||
-        !!running ||
+        session.selectorsLocked ||
         !config
       }
       modelPending={session.configuring}

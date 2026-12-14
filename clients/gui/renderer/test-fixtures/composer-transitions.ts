@@ -1,0 +1,300 @@
+import type { Data, PlatformReadServices, PlatformServices, Snapshot } from "../src/services";
+
+const longModel = "long-model-with-a-specific-user-selection";
+const shortModel = "short-model";
+const usage: Record<string, number> = { A: 11, B: 42, C: 57, D: 75, H: 84, N: 23 };
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function context(threadId: string) {
+  const tokens = usage[threadId] * 100;
+  return {
+    threadId,
+    budget: null,
+    checkpoint: null,
+    data: [],
+    instructionSnapshot: null,
+    nextOffset: null,
+    offset: 0,
+    systemInstructionsIncluded: true,
+    view: "historyProjectionForNextRequest",
+    contextUsage: {
+      basis: {
+        provider: "test",
+        turnId: null,
+        defaultModelRevision: null,
+        configurationRevision: 1,
+        model: threadId === "B" ? shortModel : longModel,
+      },
+      kind: "ready",
+      scope: { kind: "recordedHistory" },
+      budget: {
+        windowSource: "model",
+        windowTokens: 10000,
+        outputReserveTokens: 1000,
+        inputLimitTokens: 9000,
+      },
+      estimate: {
+        tokens,
+        parts: [{ name: "fixture", kind: "conversation", estimatedTokens: tokens }],
+      },
+    },
+    sessionUsage: {
+      scope: "ownTurns",
+      usage: null,
+      generation: {
+        outputTokens: 0,
+        durationMs: 0,
+        measuredRequests: 0,
+        unmeasuredRequests: 0,
+        usageRequests: 0,
+        missingUsageRequests: 0,
+      },
+      knownTurns: 1,
+      unknownTurns: 0,
+      partialTurns: 0,
+    },
+  };
+}
+
+export function composerTransitions(base: PlatformServices): PlatformServices {
+  localStorage.setItem("areal-gui:project", "p0");
+  const key = "areal-gui:draft:p0:new";
+  localStorage.setItem(key + ":model", "test/" + shortModel);
+  localStorage.setItem(key + ":efforts", JSON.stringify({ ["test/" + longModel]: "high" }));
+  localStorage.setItem(key + ":permission", "ask");
+  const projects = [["A", "B", "N"], ["C", "D"], ["H"]].map((ids, index) => ({
+    id: "p" + index,
+    root: "/fixture/p" + index,
+    state: {
+      connected: index !== 2,
+      hostState: index === 2 ? "stopped" : "ready",
+      threads: {},
+      queues: {},
+      interactions: {},
+    },
+    core: {
+      connectionGeneration: 1,
+      instanceId: "instance",
+      features: {
+        permissionPresets: true,
+        permissionFullAccess: true,
+        conversation: true,
+        ordinaryTurnSubmit: true,
+      },
+    },
+    summariesLoaded: true,
+    summaries: ids.map((id) => ({ id, name: "Session " + id, createdAt: 1, updatedAt: 1 })),
+    pending: [],
+    configurations: {},
+    outcomes: {},
+    profiles: [],
+    models: [longModel, shortModel].map((modelId) => ({
+      providerId: "test",
+      modelId,
+      isDefault: modelId === longModel,
+      available: true,
+      reasoningEffortOptions: ["low", "high"],
+    })),
+    lastAcceptedModel: { model: { providerId: "test" }, modelId: shortModel },
+  }));
+  let snapshot: Snapshot = {
+    revision: 1,
+    projects,
+    connection: { state: "ready" },
+    library: { projects: {}, threads: {}, projectOrder: projects.map((p) => p.id), settings: {} },
+  };
+  const listeners = new Set<(value: Snapshot) => void>();
+  const cache = new Set(["B", "N"]);
+  const turns: Data[] = [];
+  const gates = new Map<string, () => void>();
+  const hold = (name: string) => new Promise<void>((resolve) => gates.set(name, resolve));
+  const events: string[] = [];
+  let lateMeter = false;
+  let sequence = 0;
+  let active = "";
+  let connected = false;
+  function publish(id: string, phase = "live") {
+    events.push(id + "-" + phase);
+    active = id;
+    const config =
+      phase === "missing"
+        ? undefined
+        : {
+            revision: 1,
+            model: { providerId: "test", modelId: id === "B" ? shortModel : longModel },
+            parameters: id === "A" ? { reasoningEffort: "high" } : {},
+            options: {
+              permissionPreset: id === "B" ? "fullAccess" : id === "A" ? "ask" : "autoReview",
+            },
+            permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+          };
+    const thread = {
+      id,
+      turns:
+        id === "A"
+          ? structuredClone(turns)
+          : [
+              {
+                id: "history",
+                status: "completed",
+                items: [{ id: "m", type: "agentMessage", phase: "final_answer", text: "History" }],
+              },
+            ],
+      desktop: { configuration: config },
+      persistedHistory: phase === "persisted",
+    };
+    snapshot = {
+      ...snapshot,
+      revision: (snapshot.revision ?? 0) + 1,
+      projects: projects.map((project) => {
+        const selected = project.summaries.some((row) => row.id === id);
+        return {
+          ...project,
+          configurations: selected && config ? { [id]: config } : {},
+          state: {
+            ...project.state,
+            ...(project.id === "p2" && connected ? { connected: true, hostState: "ready" } : {}),
+            threads: selected ? { [id]: thread } : {},
+          },
+        };
+      }),
+    };
+    for (const listener of listeners) listener(snapshot);
+  }
+  Object.assign(window, {
+    composerProbe: {
+      events,
+      holdNextMeter() {
+        lateMeter = true;
+      },
+      longModel,
+      shortModel,
+      usage,
+      waiting: (name: string) => gates.has(name),
+      release(name: string) {
+        gates.get(name)!();
+        gates.delete(name);
+      },
+      project() {
+        turns.push({
+          id: "run" + sequence,
+          status: "inProgress",
+          items: [
+            {
+              id: "u" + sequence,
+              type: "userMessage",
+              text: "hi",
+              content: [{ type: "text", text: "hi" }],
+            },
+          ],
+        });
+        publish("A");
+      },
+      complete() {
+        turns.at(-1)!.status = "completed";
+        publish("A");
+      },
+    },
+  });
+  const status: ReturnType<PlatformReadServices["status"]> = {
+    connection: "ready",
+    identity: {
+      hostId: "host",
+      hostGeneration: "gen",
+      connectionId: "connection",
+      gatewayGeneration: "gateway",
+      persistedHistory: true,
+      sessionOpenAuto: true,
+    },
+    freshness: "fresh",
+  };
+  const unused = async () => {
+    throw new Error("Unexpected fixture read");
+  };
+  const reads: PlatformReadServices = {
+    history: unused,
+    media: unused,
+    ensureAnchor: unused,
+    loadOlder: unused,
+    loadItem: unused,
+    status: () => status,
+    subscribe: () => () => {},
+    canPrewarm: () => true,
+    hasCachedSession: ({ threadId }) => cache.has(threadId),
+    refreshProjects: async () => {},
+    acquire: async () => {},
+    release: async () => {},
+    retain: async () => {},
+    async selectSession(target) {
+      if (!target) return;
+      const { threadId: id, persisted } = target;
+      if (active === id && cache.has(id)) return;
+      if (id === "A" && !cache.has(id)) await hold("open");
+      if (id === "N") {
+        publish(id, "missing");
+        await hold("config");
+      }
+      if (id === "C" || id === "D" || persisted) await delay(id === "C" ? 50 : 148);
+      publish(id, persisted ? "persisted" : "live");
+      if (!persisted) cache.add(id);
+    },
+  };
+  return {
+    ...base,
+    reads,
+    capabilities: {
+      native: true,
+      mutations: true,
+      conversationSubmit: true,
+      conversationCreate: true,
+    },
+    snapshot: async () => snapshot,
+    onState(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    writes: {
+      async route(name, params) {
+        if (name !== "connect" || params.projectId !== "p2") return;
+        await hold("wake");
+        connected = true;
+        publish("H", "persisted");
+        return { routed: true };
+      },
+    },
+    async command(name, params) {
+      if (name === "media" && "operation" in params && params.operation === "upload") {
+        await hold("upload");
+        return { ok: false, error: { code: "ATTACHMENT_UNSUPPORTED", message: "binary file" } };
+      }
+      if (name === "create" && "requestId" in params)
+        return { ok: true, value: { requestId: params.requestId, threadId: "A" } };
+      if (name === "send") {
+        sequence++;
+        const queued = "enqueue" in params && params.enqueue;
+        await hold(queued ? "queue" : "receipt");
+        return {
+          ok: true,
+          value: queued
+            ? { threadId: "A", queued: true }
+            : { threadId: "A", turnId: "run" + sequence },
+        };
+      }
+      if (
+        name === "manage" &&
+        "operation" in params &&
+        params.operation === "context" &&
+        "threadId" in params
+      ) {
+        const id = String(params.threadId);
+        if (id === "B" && lateMeter) {
+          lateMeter = false;
+          await hold("lateMeter");
+        } else await delay(80);
+        events.push("meter-" + id);
+        return { ok: true, value: context(id) };
+      }
+      return base.command(name, params);
+    },
+  };
+}

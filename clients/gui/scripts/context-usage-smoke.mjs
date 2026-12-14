@@ -668,7 +668,12 @@ try {
     if (stage === "streaming") {
       await status.filter({ hasText: "正在生成回复…" }).waitFor();
     } else {
-      await status.and(page.locator('[data-content="fallback"]')).waitFor();
+      await status
+        .and(page.locator('[data-content="fallback"]'))
+        .filter({
+          hasText: stage === "waiting" ? "等待模型响应…" : "等待模型继续…",
+        })
+        .waitFor();
     }
     const current = (await thread(activityThread.threadId)).turns.at(-1);
     const completedRead = current.items.some(
