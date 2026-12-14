@@ -22,32 +22,33 @@ export function releaseSettledStops(projectId: string, thread: Data) {
   for (const key of stops.keys()) if (key.startsWith(prefix) && !active.has(key)) stops.delete(key);
   if (before !== stops.size) publishStops();
 }
-function hasPendingStop(project: Data, threadId: string, turnId: string): boolean {
+export function turnStoppingSnapshot(project: Data, threadId: string, turn?: Data): boolean {
+  // 队列的 stopped 会保留到下一轮。只有指向当前轮的请求才能禁用停止按钮。
+  if (turn?.status !== "inProgress") return false;
   return (
-    stops.has(ownerKey(project.id, threadId) + turnId) ||
+    stops.has(ownerKey(project.id, threadId) + turn.id) ||
     !!project.pending?.some(
       (entry: Data) =>
         entry.params?.threadId === threadId &&
-        entry.params?.turnId === turnId &&
+        entry.params?.turnId === turn.id &&
         /interrupt|stop/i.test(entry.method ?? entry.operation?.method ?? ""),
     )
   );
 }
 export function useTurnStopping(project: Data, threadId: string, turn?: Data) {
-  // 队列的 stopped 会保留到下一轮。只有指向当前轮的请求才能禁用停止按钮。
   return useSyncExternalStore(
     subscribeStops,
-    () => turn?.status === "inProgress" && hasPendingStop(project, threadId, turn.id),
+    () => turnStoppingSnapshot(project, threadId, turn),
     () => false,
   );
 }
 export function stopConversationTurn(action: Action, project: Data, thread: Data): Promise<void> {
   const turn = thread.turns?.find((item: Data) => item.status === "inProgress");
   if (!turn) return Promise.resolve();
-  const key = `${ownerKey(project.id, thread.id)}${turn.id}`;
+  const key = ownerKey(project.id, thread.id) + turn.id;
   const existing = stops.get(key);
   if (existing) return existing.promise;
-  if (hasPendingStop(project, thread.id, turn.id)) return Promise.resolve();
+  if (turnStoppingSnapshot(project, thread.id, turn)) return Promise.resolve();
   const requestId = crypto.randomUUID();
   const promise = action("stop", {
     projectId: project.id,

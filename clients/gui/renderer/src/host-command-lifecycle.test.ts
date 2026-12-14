@@ -1,6 +1,23 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import type { HostClient } from "@areal/client";
 import { createHostCommandLifecycle, settleHostCommand } from "./host-command-lifecycle.js";
+
+import {
+  stopConversationTurn,
+  releaseSettledStops,
+  turnStoppingSnapshot,
+} from "./conversationStop.js";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { useConversationEscape } from "./useConversationEscape.js";
+import { composerSubmitControl } from "./composer/ComposerToolbar.js";
+import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
+import { call, type Action, type Data } from "./services.js";
+
+vi.mock("react", async (load) => ({
+  ...(await load<typeof import("react")>()),
+  useEffect: (effect: () => void) => effect(),
+}));
 
 const project = { id: "view", configurations: {} };
 const operation = {
@@ -103,6 +120,22 @@ describe("Host command lifecycle", () => {
     },
   );
 
+  it.each([{ accepted: false }, { status: "completed" }, { status: "failed" }])(
+    "retains native evidence %j when a later lookup is empty",
+    async (evidence) => {
+      const { commands, workbench, publish } = fixture();
+      const receipt = { operation, ...evidence };
+      const expected = { outcomes: { original: receipt } };
+      workbench.mockResolvedValueOnce(expected);
+      await expect(commands.reconcile(project, "original", "execution")).resolves.toEqual(expected);
+      await expect(commands.reconcile(project, "original", "execution")).resolves.toEqual(expected);
+      expect(commands.outcomes.get(JSON.stringify(["host", "execution"]))).toEqual(
+        expected.outcomes,
+      );
+      expect(publish).toHaveBeenCalledOnce();
+    },
+  );
+
   it("publishes a side close alongside the reconciled receipt in the same execution project", async () => {
     const { commands, commandStatus, publish } = fixture();
     commandStatus.mockResolvedValueOnce({ commandId: "original", admissionState: "accepted" });
@@ -120,3 +153,142 @@ describe("Host command lifecycle", () => {
     expect(publish).toHaveBeenCalledTimes(2);
   });
 });
+
+// 固定轨迹经过工具栏、Esc 监听与实际 Host 路由。只替换传输，不从停止回复推断轮次终态。
+it.each(["button", "Escape"])(
+  "dispatches a fresh turn.stop for B via %s after A loses its reply",
+  async (source) => {
+    const threadId = "shared";
+    const turnId = (n: number) => `turn-${n}`;
+    const project: Data = { id: "P", pending: [], state: { queues: {} } };
+    const thread = { id: threadId, turns: [{ id: turnId(0), status: "inProgress" }] };
+    const writes: { method: string; params: unknown; commandId?: string }[] = [];
+    const identity = { connectionId: "c", gatewayGeneration: "g" };
+    const services = createHostReadServices(undefined, {
+      origin: "areal-ui://app",
+      bootstrap: async () => {
+        throw Error("Unexpected bootstrap");
+      },
+      transport: async () => ({
+        identity: { ...identity, hostId: "H", hostGeneration: "h", writeMethods: ["turn.stop"] },
+        transport: {
+          close() {},
+          async request(method) {
+            if (method !== "shell.subscribe") return { closed: true };
+            return {
+              ...identity,
+              subscriptionId: "shell",
+              sequence: 0,
+              snapshot: {
+                projects: [
+                  {
+                    projectId: "P",
+                    workspace: "/P",
+                    projectless: false,
+                    state: "ready",
+                    serviceGeneration: "core",
+                    summaries: {
+                      state: "fresh",
+                      items: [{ id: threadId, desktop: { archived: false } }],
+                    },
+                    attention: { state: "unknown" },
+                  },
+                ],
+                navigation: [],
+              },
+            };
+          },
+          async write(method, params, _context, commandId) {
+            writes.push({ method, params, commandId });
+            if (writes.length === 1) throw Error("response lost");
+            return { admissionState: "accepted" };
+          },
+        },
+      }),
+    });
+    onTestFinished(() => {
+      disposeHostReadServices(services);
+      releaseSettledStops(project.id, { id: threadId, turns: [] });
+      vi.unstubAllGlobals();
+    });
+    await vi.waitFor(async () => expect((await services.snapshot()).projects).toHaveLength(1));
+    const ids: string[] = [];
+    const action: Action = (name, params) => {
+      if (name === "stop") ids.push((params as { requestId: string }).requestId);
+      return call(services, name, params);
+    };
+    function button(executionBlocked = false) {
+      const running = thread.turns.at(-1);
+      const stopping = turnStoppingSnapshot(project, threadId, running);
+      const control = composerSubmitControl(
+        { executionBlocked } as Parameters<typeof composerSubmitControl>[0],
+        {
+          running,
+          stopping,
+          queueEditor: {},
+          emptyDraft: true,
+          ordinary: true,
+          draft: { api: {} },
+          t: (id: string) => id,
+          stop: () => void stopConversationTurn(action, project, thread).catch(() => {}),
+        } as unknown as Parameters<typeof composerSubmitControl>[1],
+        async () => {},
+        async () => {},
+      );
+      return control!.props.children.props;
+    }
+    function escape() {
+      const pane = { getClientRects: () => [1], querySelector: () => null };
+      const page = new EventTarget();
+      vi.stubGlobal("window", page);
+      vi.stubGlobal("document", { querySelectorAll: () => [] });
+      vi.stubGlobal("Element", class {});
+      function EscapeTarget() {
+        useConversationEscape({
+          pane: { current: pane as unknown as HTMLElement },
+          project,
+          thread,
+          action,
+          enabled: true,
+        });
+        return null;
+      }
+      renderToStaticMarkup(createElement(EscapeTarget));
+      const event = Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "Escape",
+        composedPath: () => [pane],
+      });
+      page.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+
+    button().onClick();
+    expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+    escape();
+    await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+      submissionUnknown: true,
+    });
+    expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+    thread.turns[0].status = "interrupted";
+    project.state.queues[threadId] = { paused: true, pauseReason: "stopped" };
+    project.pending = [{ method: "turn/interrupt", params: { threadId, turnId: turnId(0) } }];
+    thread.turns.push({ id: turnId(1), status: "inProgress" });
+    releaseSettledStops(project.id, thread);
+    expect(button(true)).toMatchObject({ disabled: true, "aria-busy": undefined });
+    expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
+    if (source === "button") button().onClick();
+    else escape();
+    expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+    await stopConversationTurn(action, project, thread);
+    expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+    expect(ids).toEqual([expect.any(String), expect.any(String)]);
+    expect(writes).toEqual(
+      [0, 1].map((n) => ({
+        method: "turn.stop",
+        params: { threadId, expectedTurnId: turnId(n) },
+        commandId: ids[n],
+      })),
+    );
+    expect(writes[0].commandId).not.toBe(writes[1].commandId);
+  },
+);

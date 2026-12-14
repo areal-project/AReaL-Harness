@@ -96,6 +96,14 @@ export function hostCommandOutcome(result: unknown, requestId: string): JsonObje
   );
 }
 
+function confirmed(outcome: JsonObject) {
+  return (
+    typeof outcome.accepted === "boolean" ||
+    outcome.status === "completed" ||
+    outcome.status === "failed"
+  );
+}
+
 export function createHostCommandLifecycle(
   client: HostClient,
   target: Parameters<typeof closedSidePublisher>[2],
@@ -127,21 +135,25 @@ export function createHostCommandLifecycle(
   ) {
     const connection = client.snapshot();
     if (connection.connection !== "ready") throw new Error("Host unavailable");
-    const gatewayOwner = commandOwners.get(pendingOwnerKey(connection.identity.hostId, requestId));
+    const { hostId } = connection.identity;
+    const checkConnection = () => {
+      if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
+    };
+    const gatewayOwner = commandOwners.get(pendingOwnerKey(hostId, requestId));
     const owner = chooseReceiptOwner(gatewayOwner, fallbackOwner);
     const result = await client.commandStatus(owner, requestId);
-    if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
+    checkConnection();
     let outcome = hostCommandOutcome(result, requestId);
-    const draftThreads = Object.entries(project.configurations)
-      .filter(([, configuration]) => taskDraftTimeZone(configuration))
-      .map(([id]) => id);
+    const request = { projectId: project.id, requestId };
+    const draftThreads = Object.entries(project.configurations).flatMap(([id, configuration]) =>
+      taskDraftTimeZone(configuration) ? [id] : [],
+    );
     if (shouldReadDraft(outcome.admissionState, draftThreads, client.writable("tasks.read"))) {
       const draft = await client.workbench("tasks.read", {
         operation: "receipt",
-        projectId: project.id,
-        requestId,
+        ...request,
       });
-      if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
+      checkConnection();
       if (draftReceiptMatches(draft, requestId, draftThreads)) {
         outcome = hostCommandOutcome(
           {
@@ -160,15 +172,21 @@ export function createHostCommandLifecycle(
       // 配置等原生提交由 Host 工作台日志保存，按同一编号核对原回执。
       const native = await client.workbench("desktop.command", {
         command: "reconcile",
-        request: { projectId: project.id, requestId },
+        request,
       });
-      if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
+      checkConnection();
       const original = nativeReceiptMatches(native, requestId);
       if (original) outcome = JSON.parse(JSON.stringify(original));
     }
-    const key = JSON.stringify([connection.identity.hostId, owner]);
-    commandOutcomes.set(key, { ...commandOutcomes.get(key), [requestId]: outcome });
-    publish();
+    const key = JSON.stringify([hostId, owner]);
+    // 同一连接上的并发核对也会乱序。最后一次读取未确认时，调用方和订阅者都保留已有回执。
+    const records = commandOutcomes.get(key);
+    const previous = records?.[requestId];
+    if (previous && confirmed(previous) && !confirmed(outcome)) outcome = previous;
+    else {
+      commandOutcomes.set(key, { ...records, [requestId]: outcome });
+      publish();
+    }
     return { outcomes: { [requestId]: outcome } };
   }
 
