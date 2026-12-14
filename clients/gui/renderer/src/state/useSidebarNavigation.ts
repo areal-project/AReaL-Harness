@@ -149,7 +149,7 @@ const compareActivity = (a: CatalogRow, b: CatalogRow) =>
   a.summary.id.localeCompare(b.summary.id);
 
 const rowPriorityRank = (row: CatalogRow) =>
-  row.attention ? 4 : row.failed ? 3 : row.unread ? 2 : row.running ? 1 : 0;
+  row.attention ? 4 : row.failed && row.unread ? 3 : row.unread ? 2 : row.running ? 1 : 0;
 
 function sameSidebarRow(a: CatalogRow, b: CatalogRow): boolean {
   if (a === b) return true;

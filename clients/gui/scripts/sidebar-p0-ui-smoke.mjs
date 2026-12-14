@@ -67,6 +67,87 @@ try {
   });
   await page.waitForSelector('[data-testid="task-item-t-7"]');
 
+  const sidebar = page.getByTestId("areal-sidebar");
+  assert.equal(
+    await sidebar.locator(".sidebar-workspace-header strong").innerText(),
+    "AReaL Harness",
+  );
+  assert.equal(
+    await sidebar.locator(".sidebar-workspace-header strong button, .application-rail").count(),
+    0,
+  );
+  assert.equal(await sidebar.locator(".sidebar-footer").innerText(), "设置");
+  const row = page.getByTestId("task-item-t-2");
+  const geometry = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll("#project-threads-p-active .navigation-task-row")].map(
+        (item) => {
+          const { y, height } = item.getBoundingClientRect();
+          const { x, width } = item.querySelector(".task-row-title").getBoundingClientRect();
+          return { x, y, width, height };
+        },
+      ),
+    );
+  const layout = await geometry();
+  assert.equal(new Set(layout.map((item) => item.height)).size, 1);
+  if (process.env.AREAL_SIDEBAR_P0_SCREENSHOT_DIR) {
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((mode) => {
+        const root = document.documentElement;
+        root.classList.toggle("dark", mode === "dark");
+        root.classList.toggle("theme-areal-light", mode === "light");
+        root.classList.toggle("theme-areal-dark", mode === "dark");
+        root.style.colorScheme = mode;
+      }, theme);
+      await sidebar.screenshot({
+        animations: "disabled",
+        path: join(process.env.AREAL_SIDEBAR_P0_SCREENSHOT_DIR, `navigation-${theme}.png`),
+      });
+    }
+  }
+  await row.locator('[data-status="failed"]').hover();
+  const failureHint = page.getByRole("tooltip").filter({ hasText: "回复未完成" });
+  await failureHint.waitFor({ timeout: 3000 });
+  assert.match(await failureHint.innerText(), /复核发布说明/);
+  if (process.env.AREAL_SIDEBAR_P0_SCREENSHOT_DIR) {
+    await sidebar.screenshot({
+      animations: "disabled",
+      path: join(process.env.AREAL_SIDEBAR_P0_SCREENSHOT_DIR, "navigation-hover.png"),
+    });
+  }
+  assert.deepEqual(await geometry(), layout);
+  await page.mouse.move(600, 200);
+  for (const [activity, state] of [
+    ["idle", "unread"],
+    ["working", "working"],
+    ["needsYou", "needsYou"],
+    ["failed", "failed"],
+  ]) {
+    await page.evaluate((value) => window.sidebarP0Fixture.setActivity(value), activity);
+    await page.locator(`[data-thread-id="t-2"][data-state="${state}"]`).waitFor({ timeout: 3000 });
+    assert.deepEqual(await geometry(), layout);
+  }
+
+  await row.hover();
+  await row.getByRole("button", { name: /^任务操作 / }).click();
+  for (const name of ["重命名", "置顶", "标为已读", "归档"]) {
+    await page.getByRole("menuitem", { name, exact: true }).waitFor({ timeout: 3000 });
+  }
+  await page.getByRole("menuitem", { name: "归档", exact: true }).click();
+  const confirm = page.getByRole("dialog").filter({ hasText: "归档此会话？" });
+  await confirm.getByRole("button", { name: "取消", exact: true }).click({ timeout: 3000 });
+  await confirm.waitFor({ state: "hidden", timeout: 3000 });
+  assert.equal(await row.count(), 1);
+  await page.mouse.move(600, 200);
+  await page.getByTestId("task-item-t-0").hover();
+  await page
+    .getByTestId("task-item-t-0")
+    .getByRole("button", { name: /^任务操作 / })
+    .click();
+  assert.equal(await page.getByRole("menuitem", { name: "归档", exact: true }).isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(600, 200);
+
   // 1. 验证折叠项目保留 aria-controls 目标且挂载 0 个子线程 DOM 节点。
   const collapsedCheck = await page.evaluate(() => {
     const toggle = document.querySelector(
@@ -208,6 +289,8 @@ try {
       undefined,
       { timeout: 2000 },
     );
+    assert.equal(await sidebar.locator(".application-rail").count(), 1);
+    assert.equal(await sidebar.locator(".sidebar-links, .sidebar-footer").count(), 0);
     // 展开回原状并验证再次聚焦
     await page.keyboard.press("Meta+b");
     await page.waitForFunction(
@@ -215,6 +298,8 @@ try {
       undefined,
       { timeout: 2000 },
     );
+    assert.equal(await sidebar.locator(".sidebar-links").count(), 1);
+    assert.equal(await sidebar.locator(".application-rail").count(), 0);
   }
 
   assert.deepEqual(pageErrors, []);

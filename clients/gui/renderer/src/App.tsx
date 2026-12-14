@@ -55,6 +55,7 @@ import { TaskWorkspace } from "./views/TaskWorkspace.js";
 import {
   ConversationHeader,
   WorkbenchRail,
+  WorkbenchRailFooter,
   WorkspaceNavigation,
   WorkspaceTaskActions,
 } from "./views/WorkbenchChrome.js";
@@ -544,6 +545,7 @@ function AppContent({ services }: { services: PlatformServices }) {
   );
   const applicationRail = (
     <WorkbenchRail
+      expanded={sidebar && !taskCenterOpen && !pluginsOpen && !botsOpen}
       session={session}
       surfaces={surfaces}
       tasks={tasks}
@@ -699,6 +701,14 @@ function AppContent({ services }: { services: PlatformServices }) {
                 appearance={sidebarAppearance}
                 workspaceNavigation={workspaceNavigation}
                 applicationRail={applicationRail}
+                applicationFooter={
+                  <WorkbenchRailFooter
+                    expanded
+                    services={services}
+                    surfaces={surfaces}
+                    showPanel={showPanel}
+                  />
+                }
                 navigation={navigation}
                 action={action}
                 requestNavigation={requestNavigation}

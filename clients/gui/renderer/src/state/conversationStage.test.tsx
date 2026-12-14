@@ -365,7 +365,8 @@ describe("PR-S2 Round 3 B2: applyConversationPatch -> projectReadingWindow -> co
       stageKind: "failed",
       stageErrorCode: "TIMEOUT",
     });
-    expect(failedHtmlEn).toContain('data-tone="error"');
+    expect(failedHtmlEn).toContain('data-state="idle"');
+    expect(failedHtmlEn).not.toContain('data-status="failed"');
     expect(failedHtmlEn).toContain(catalogs.en["errors.TIMEOUT"]);
 
     const idleStage = projectConversationStage(

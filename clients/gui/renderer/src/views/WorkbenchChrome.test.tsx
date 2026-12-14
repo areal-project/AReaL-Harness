@@ -125,6 +125,9 @@ describe("WorkbenchRail minimal ambient status dot (PR-S2)", () => {
   it("aggregates non-archived home status with priority attention > failed > working > unread > none without numeric badges", () => {
     expect(renderRail([])).not.toContain('data-testid="rail-status-dot-home"');
 
+    expect(renderRail([{ failed: true, unread: false }])).not.toContain(
+      'data-testid="rail-status-dot-home"',
+    );
     // Archived attention is ignored.
     expect(
       renderRail([{ archived: true, attention: true, failed: true, running: true }]),
@@ -140,7 +143,7 @@ describe("WorkbenchRail minimal ambient status dot (PR-S2)", () => {
     expect(
       renderRail([
         { archived: false, running: true },
-        { archived: false, failed: true },
+        { archived: false, failed: true, unread: true },
       ]),
     ).toContain('data-status="failed"');
     expect(

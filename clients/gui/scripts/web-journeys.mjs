@@ -733,20 +733,27 @@ try {
   await page
     .locator('[role="img"][aria-label="运行中"]')
     .waitFor({ state: "detached", timeout: 60_000 });
-  const archiveButton = page.locator('button[aria-label^="归档 "]').first();
-  const archiveTitle = (await archiveButton.getAttribute("aria-label")).slice(3);
+  const archiveId = await page
+    .locator(".navigation-task-row[data-thread-id]")
+    .first()
+    .getAttribute("data-testid");
+  assert.ok(archiveId);
+  const archiveRow = page.getByTestId(archiveId);
+  const requestArchive = async () => {
+    await archiveRow.hover();
+    await archiveRow.getByRole("button", { name: /^任务操作 / }).click();
+    await page.getByRole("menuitem", { name: "归档", exact: true }).click();
+  };
   const confirmDialog = page.getByRole("dialog").filter({ hasText: "归档此会话？" });
-  await archiveButton.click({ force: true });
+  await requestArchive();
   await confirmDialog.waitFor();
   await shot("archive-confirm");
   await confirmDialog.getByRole("button", { name: "取消" }).click();
   await confirmDialog.waitFor({ state: "hidden" });
-  assert.equal(await archiveButton.count(), 1, "取消后会话仍在");
-  await archiveButton.click({ force: true });
+  assert.equal(await archiveRow.count(), 1, "取消后会话仍在");
+  await requestArchive();
   await confirmDialog.getByRole("button", { name: "归档", exact: true }).click();
-  await page
-    .locator(`button[aria-label="归档 ${archiveTitle}"]`)
-    .waitFor({ state: "detached", timeout: 60_000 });
+  await archiveRow.waitFor({ state: "detached", timeout: 60_000 });
   record(await inspectPage(page, "W5 归档先确认"));
 
   // 旅程 W4：设置页能打开模型设置。

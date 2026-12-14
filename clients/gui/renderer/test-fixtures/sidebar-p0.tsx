@@ -8,7 +8,11 @@ import { conversationCatalog } from "../src/state/conversationCatalog.js";
 import { createNavigationWorkspace } from "../src/state/navigationWorkspace.js";
 import { useWorkbenchShortcuts } from "../src/state/useWorkbenchShortcuts.js";
 import { ConversationNavigation } from "../src/views/ConversationNavigation.js";
-import { WorkspaceNavigation } from "../src/views/WorkbenchChrome.js";
+import {
+  WorkbenchRail,
+  WorkbenchRailFooter,
+  WorkspaceNavigation,
+} from "../src/views/WorkbenchChrome.js";
 import "../src/styles.css";
 import "../src/workbench.css";
 
@@ -19,6 +23,7 @@ declare global {
       innerMemo: Record<string, number>;
     };
     sidebarP0Fixture: {
+      setActivity: (activity: string) => void;
       pushStreamDelta: (step: number) => Promise<number>;
       setLocale: (locale: "zh-CN" | "en") => Promise<void>;
       getLibraryCommands: () => unknown[];
@@ -29,16 +34,27 @@ declare global {
   }
 }
 
+const fixtureNow = Date.now();
 const initialActiveSummaries = Array.from({ length: 8 }, (_, index) => ({
   id: `t-${index}`,
-  preview: `Active conversation ${index}`,
-  createdAt: 1000 + index,
-  updatedAt: 2000 - index,
+  preview: [
+    "完善项目导航与会话搜索",
+    "检查构建日志",
+    "复核发布说明",
+    "更新界面文案",
+    "修复窗口缩放问题",
+    "整理工作区",
+    "添加快捷键",
+    "同步项目配置",
+  ][index],
+  activity: index === 1 ? "needsYou" : index === 2 ? "failed" : "idle",
+  createdAt: fixtureNow - 86_400_000 + index,
+  updatedAt: fixtureNow - index * 5 * 60_000,
 }));
 
 const collapsedSummaries = Array.from({ length: 3 }, (_, index) => ({
   id: `c-${index}`,
-  preview: `Collapsed conversation ${index}`,
+  preview: ["讨论本周发布计划", "评审任务列表", "整理需求反馈"][index],
   createdAt: 500 + index,
   updatedAt: 900 - index,
 }));
@@ -67,7 +83,7 @@ function makeActiveOwner(deltaText: string): Data {
                 {
                   id: "u1",
                   type: "userMessage",
-                  content: [{ type: "text", text: "Active conversation 0" }],
+                  content: [{ type: "text", text: "完善项目导航与会话搜索" }],
                 },
                 { id: "a1", type: "agentMessage", text: deltaText },
               ],
@@ -95,10 +111,12 @@ const collapsedOwner: Data = {
 const stableLibrary: NonNullable<Snapshot["library"]> = {
   projects: {
     "p-active": { title: "Alpha Workspace" },
-    "p-collapsed": { title: "Collapsed Target" },
+    "p-collapsed": { title: "areal-desktop" },
   },
   threads: {
     "p-collapsed:c-0": { pinned: true },
+    "p-active:t-2": { unread: true },
+    "p-active:t-3": { unread: true },
   },
   projectOrder: ["p-active", "p-collapsed"],
   sections: [],
@@ -184,7 +202,10 @@ function SidebarP0Harness() {
     shortcutCalls.current.newTask += 1;
   }, []);
 
-  const services = useMemo(() => ({ fileOpen: async () => ({}) }), []);
+  const services = useMemo(
+    () => ({ capabilities: { mutations: true, native: false }, fileOpen: async () => ({}) }),
+    [],
+  );
   const requestNavigation = useCallback(async (fn: () => void | Promise<void>) => {
     await fn();
     return true;
@@ -224,6 +245,13 @@ function SidebarP0Harness() {
 
   useEffect(() => {
     window.sidebarP0Fixture = {
+      setActivity: (activity) =>
+        setActiveOwner((owner) => ({
+          ...owner,
+          summaries: owner.summaries.map((row: Data) =>
+            row.id === "t-2" ? { ...row, activity } : row,
+          ),
+        })),
       async pushStreamDelta(step: number) {
         const start = performance.now();
         setActiveOwner(makeActiveOwner(`delta-${step}`.repeat(10)));
@@ -256,6 +284,12 @@ function SidebarP0Harness() {
     [sidebar, noop],
   );
 
+  const surfaces = {
+    settingsOpen: false,
+    pluginsOpen: false,
+    botsOpen: false,
+    trajectoryAttention: false,
+  };
   return (
     <IntlProvider locale={locale} defaultLocale={locale} messages={catalogs[locale]}>
       <TooltipProvider>
@@ -274,7 +308,34 @@ function SidebarP0Harness() {
             visible
             appearance={appearance}
             workspaceNavigation={workspaceNavigation}
-            applicationRail={null}
+            applicationRail={
+              <WorkbenchRail
+                expanded={sidebar}
+                session={
+                  {
+                    summaries,
+                    threadId: "t-0",
+                    project: activeOwner,
+                    recordWorkspaceLocation: noop,
+                  } as never
+                }
+                surfaces={surfaces as never}
+                tasks={{ openCatalog: noop, close: noop } as never}
+                taskSurface={null}
+                services={services}
+                requestNavigation={requestNavigation as never}
+                setSidebar={setSidebar}
+                showPanel={noop}
+              />
+            }
+            applicationFooter={
+              <WorkbenchRailFooter
+                expanded
+                surfaces={surfaces}
+                services={services}
+                showPanel={noop}
+              />
+            }
             navigation={navigation}
             action={action}
             requestNavigation={requestNavigation as never}

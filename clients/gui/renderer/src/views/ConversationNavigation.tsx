@@ -1,4 +1,8 @@
-import { useConversationCreateReadOnly } from "../PlatformReadContext.js";
+import {
+  useLibraryReadOnly,
+  useReadOnly,
+  useConversationCreateReadOnly,
+} from "../PlatformReadContext.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { Input } from "../components/ui/input.js";
 import { DndContext, DragOverlay } from "@dnd-kit/core";
@@ -16,14 +20,17 @@ import {
 import { SidebarScope, useSidebarContext } from "./SidebarScope.js";
 import { useArchiveConfirm } from "../ArchiveConfirm.js";
 import { searchSidebarRows } from "./sidebarRows.js";
+import { SidebarOrganizeMenu } from "./SidebarOrganizeMenu.js";
 import { SidebarScrollTree } from "./SidebarScrollTree.js";
 
 export { computeVisualMoveTargets, selectDisplayedRows } from "./sidebarRows.js";
 export { SidebarTaskRow, type SidebarTaskRowProps } from "./SidebarTaskRows.js";
 
 export const ConversationNavigation = memo(function ConversationNavigation(
-  props: SidebarNavigationProps,
+  props: SidebarNavigationProps & { applicationFooter?: ReactNode },
 ) {
+  const libraryReadOnly = useLibraryReadOnly();
+  const readOnly = useReadOnly();
   const archive = useArchiveConfirm();
   const model = useSidebarNavigation(props, archive.confirm);
   const visibleRowsRef = useRef(model.visibleRows);
@@ -43,7 +50,6 @@ export const ConversationNavigation = memo(function ConversationNavigation(
     () => ({
       library: model.library,
       hasNonProjectlessProject,
-      hiddenProjects: model.hiddenProjects,
       hasAnyUnknownCatalog: model.hasAnyUnknownCatalog,
       projectId: model.projectId,
       threadId: model.threadId,
@@ -61,8 +67,6 @@ export const ConversationNavigation = memo(function ConversationNavigation(
       sortProjects,
       sortPinned,
       sortedGroups: model.sortedGroups,
-      organize: model.organize,
-      restoreHiddenProject: model.restoreHiddenProject,
       dragActiveType,
       dragBusy,
       overKey,
@@ -71,16 +75,12 @@ export const ConversationNavigation = memo(function ConversationNavigation(
       existingSectionIds: model.existingSectionIds,
       unsectionedProjects: model.unsectionedProjects,
       sectionProjectsMap: model.sectionProjectsMap,
-      openCreateSection: model.openCreateSection,
       hasVisibleRows,
       pinnedProjects: model.pinnedProjects,
-      getVisibleOrder,
-      onUpgradeHistory: props.onUpgradeHistory,
     }),
     [
       model.library,
       hasNonProjectlessProject,
-      model.hiddenProjects,
       model.hasAnyUnknownCatalog,
       model.projectId,
       model.threadId,
@@ -98,8 +98,6 @@ export const ConversationNavigation = memo(function ConversationNavigation(
       sortProjects,
       sortPinned,
       model.sortedGroups,
-      model.organize,
-      model.restoreHiddenProject,
       dragActiveType,
       dragBusy,
       overKey,
@@ -108,11 +106,8 @@ export const ConversationNavigation = memo(function ConversationNavigation(
       model.existingSectionIds,
       model.unsectionedProjects,
       model.sectionProjectsMap,
-      model.openCreateSection,
       hasVisibleRows,
       model.pinnedProjects,
-      getVisibleOrder,
-      props.onUpgradeHistory,
     ],
   );
   return (
@@ -127,6 +122,27 @@ export const ConversationNavigation = memo(function ConversationNavigation(
           setSidebarWidth={model.setSidebarWidth}
           workspaceNavigation={model.workspaceNavigation}
           applicationRail={model.applicationRail}
+          applicationFooter={props.applicationFooter}
+          organizeMenu={
+            <SidebarOrganizeMenu
+              libraryReadOnly={libraryReadOnly}
+              readOnly={readOnly}
+              archived={model.archived}
+              hiddenProjects={model.hiddenProjects}
+              libraryProjects={model.library.projects}
+              sortChats={sortChats}
+              sortProjects={sortProjects}
+              sortPinned={sortPinned}
+              requestNavigation={model.requestNavigation}
+              choose={model.choose}
+              openCreateSection={model.openCreateSection}
+              organize={model.organize}
+              restoreHiddenProject={model.restoreHiddenProject}
+              toggleArchive={model.toggleArchive}
+              onUpgradeHistory={props.onUpgradeHistory}
+              getVisibleOrder={getVisibleOrder}
+            />
+          }
           dndContext={model.sidebarDrag.context}
           setSearchOpen={model.setSearchOpen}
           newTask={model.newTask}
@@ -166,22 +182,29 @@ const SidebarDragPreviewOverlay = memo(function SidebarDragPreviewOverlay({
 });
 
 const SidebarHeaderAndTools = memo(function SidebarHeaderAndTools({
+  organizeMenu,
+  applicationRail,
   conversationCreateReadOnly,
   onSearch,
   onCreateTask,
 }: {
+  organizeMenu: ReactNode;
+  applicationRail: ReactNode;
   conversationCreateReadOnly: boolean;
   onSearch: () => void;
   onCreateTask: () => void;
 }) {
   return (
     <>
-      <SidebarWorkspaceHeader title="AReaL Harness" onSearch={onSearch} />
-      {!conversationCreateReadOnly && (
-        <div className="sidebar-tools">
-          <NewTaskButtonGroup onCreateTask={onCreateTask} />
-        </div>
-      )}
+      <SidebarWorkspaceHeader
+        title="AReaL Harness"
+        organizeMenu={organizeMenu}
+        onSearch={onSearch}
+      />
+      <div className="sidebar-tools">
+        {!conversationCreateReadOnly && <NewTaskButtonGroup onCreateTask={onCreateTask} />}
+        {applicationRail}
+      </div>
     </>
   );
 });
@@ -194,6 +217,8 @@ const SidebarContent = memo(function SidebarContent({
   setSidebarWidth,
   workspaceNavigation,
   applicationRail,
+  applicationFooter,
+  organizeMenu,
   dndContext,
   setSearchOpen,
   newTask,
@@ -208,6 +233,8 @@ const SidebarContent = memo(function SidebarContent({
   setSidebarWidth: (width: number) => void;
   workspaceNavigation: ReactNode;
   applicationRail: ReactNode;
+  applicationFooter: ReactNode;
+  organizeMenu: ReactNode;
   dndContext: ReturnType<typeof useSidebarNavigation>["sidebarDrag"]["context"];
   setSearchOpen: (open: boolean) => void;
   newTask: (projectId?: string) => void;
@@ -215,6 +242,7 @@ const SidebarContent = memo(function SidebarContent({
   dragTitle: string;
   treeProps: Parameters<typeof SidebarScrollTree>[0];
 }) {
+  const railOnly = taskCenterOpen || pluginsOpen || !sidebar;
   const conversationCreateReadOnly = useConversationCreateReadOnly();
   const handleSearch = useCallback(() => setSearchOpen(true), [setSearchOpen]);
   const handleCreateTask = useCallback(() => void newTask(), [newTask]);
@@ -224,22 +252,28 @@ const SidebarContent = memo(function SidebarContent({
       id="areal-sidebar"
       data-testid="areal-sidebar"
       data-collapsed={pluginsOpen || !sidebar}
-      railOnly={taskCenterOpen || pluginsOpen || !sidebar}
+      railOnly={railOnly}
       width={sidebarWidth}
       onWidthChange={setSidebarWidth}
       chrome={workspaceNavigation}
-      rail={applicationRail}
-      footer={null}
+      rail={railOnly ? applicationRail : null}
+      footer={railOnly ? null : applicationFooter}
     >
-      <SidebarHeaderAndTools
-        conversationCreateReadOnly={conversationCreateReadOnly}
-        onSearch={handleSearch}
-        onCreateTask={handleCreateTask}
-      />
-      <SidebarDndShell dndContext={dndContext}>
-        <SidebarScrollTree {...treeProps} />
-        <SidebarDragPreviewOverlay dragSource={dragSource} dragTitle={dragTitle} />
-      </SidebarDndShell>
+      {!railOnly && (
+        <>
+          <SidebarHeaderAndTools
+            applicationRail={applicationRail}
+            organizeMenu={organizeMenu}
+            conversationCreateReadOnly={conversationCreateReadOnly}
+            onSearch={handleSearch}
+            onCreateTask={handleCreateTask}
+          />
+          <SidebarDndShell dndContext={dndContext}>
+            <SidebarScrollTree {...treeProps} />
+            <SidebarDragPreviewOverlay dragSource={dragSource} dragTitle={dragTitle} />
+          </SidebarDndShell>
+        </>
+      )}
     </NavigationSidebar>
   );
 });

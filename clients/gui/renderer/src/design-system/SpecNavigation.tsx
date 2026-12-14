@@ -10,13 +10,12 @@ import { PluginCenter } from "../settings/PluginCenter.js";
 import { WorkSurface, WorkbenchShell, WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
 import { ProjectFolderIcon, SidePanelIcon } from "../homeChromeIcons.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Home, ScheduledIcon, Settings } from "../interfaceIcons.js";
+import { RailHomeIcon, RailTasksIcon, RailPluginsIcon } from "../navigationIcons.js";
 import type { Action, Data } from "../services.js";
-import { SettingsPluginIcon } from "../settings/settingsNavIcons.js";
 import { conversationCatalog } from "../state/conversationCatalog.js";
 import { createNavigationWorkspace } from "../state/navigationWorkspace.js";
 import { ConversationNavigation } from "../views/ConversationNavigation.js";
-import { WorkspaceNavigation } from "../views/WorkbenchChrome.js";
+import { WorkbenchRailFooter, WorkspaceNavigation } from "../views/WorkbenchChrome.js";
 import { Button } from "../components/ui/button.js";
 import { SpecSettingsPage } from "./SpecSettingsPage.js";
 import { SettingsNavigation } from "../settings/SettingsWorkspace.js";
@@ -198,14 +197,24 @@ export function SpecNavigation({
       traverseWorkspaceHistory={() => {}}
     />
   );
+  const expanded = sidebar && !settingsTab && !surface;
+  const applicationFooter = (
+    <WorkbenchRailFooter
+      expanded={expanded}
+      services={{}}
+      surfaces={{ settingsOpen: !!settingsTab, trajectoryAttention: false }}
+      showPanel={() => setSettingsTab("general")}
+    />
+  );
   const applicationRail = (
     <ApplicationRail
+      expanded={expanded}
       activeId={settingsTab ? "settings" : (surface ?? "home")}
       items={[
         {
           id: "home",
           label: t("common.navigation.home"),
-          icon: <Home active={!settingsTab && !surface} />,
+          icon: <RailHomeIcon filled={!settingsTab && !surface} />,
           onSelect: () => {
             setSettingsTab(undefined);
             setSurface(undefined);
@@ -214,7 +223,7 @@ export function SpecNavigation({
         {
           id: "tasks",
           label: t("operations.schedules.title"),
-          icon: <ScheduledIcon />,
+          icon: <RailTasksIcon size={expanded ? 16 : undefined} />,
           onSelect: () => {
             setSettingsTab(undefined);
             setSurface("tasks");
@@ -223,26 +232,14 @@ export function SpecNavigation({
         {
           id: "plugins",
           label: t("settings.plugins.title"),
-          icon: <SettingsPluginIcon />,
+          icon: <RailPluginsIcon size={expanded ? 16 : undefined} />,
           onSelect: () => {
             setSettingsTab(undefined);
             setSurface("plugins");
           },
         },
-      ]}
-      footer={
-        <Button
-          variant="ghost"
-          size="icon"
-          className="application-rail-button relative"
-          aria-label={t("settings.title")}
-          title={t("settings.title")}
-          aria-current={settingsTab ? "page" : undefined}
-          onClick={() => setSettingsTab("general")}
-        >
-          <Settings />
-        </Button>
-      }
+      ].filter((item) => !expanded || item.id !== "home")}
+      footer={expanded ? null : applicationFooter}
     />
   );
   return (
@@ -288,6 +285,7 @@ export function SpecNavigation({
           }}
           workspaceNavigation={workspaceNavigation}
           applicationRail={applicationRail}
+          applicationFooter={applicationFooter}
           navigation={navigation}
           action={navigationAction}
           requestNavigation={((run: () => void) => run()) as never}

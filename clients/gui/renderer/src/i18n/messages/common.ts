@@ -338,9 +338,6 @@ export const commonMessages = {
   "common.navigation.pinned": { "zh-CN": "置顶", en: "Pinned" },
   "common.navigation.pinTask": { "zh-CN": "置顶", en: "Pin" },
   "common.navigation.unpinTask": { "zh-CN": "取消置顶", en: "Unpin" },
-  "common.navigation.pinTaskAction": { "zh-CN": "置顶 {title}", en: "Pin {title}" },
-  "common.navigation.unpinTaskAction": { "zh-CN": "取消置顶 {title}", en: "Unpin {title}" },
-  "common.navigation.archiveTaskAction": { "zh-CN": "归档 {title}", en: "Archive {title}" },
   "common.navigation.taskActionsFor": {
     "zh-CN": "任务操作 {title}",
     en: "Task actions for {title}",
@@ -408,10 +405,6 @@ export const commonMessages = {
   },
   "common.navigation.backToActive": { "zh-CN": "返回活跃会话", en: "Back to active" },
   "common.navigation.unarchive": { "zh-CN": "取消归档", en: "Unarchive" },
-  "common.navigation.unarchiveTaskAction": {
-    "zh-CN": "取消归档 {title}",
-    en: "Unarchive {title}",
-  },
   "common.navigation.archivedEmpty": {
     "zh-CN": "没有已归档会话",
     en: "No archived conversations",
@@ -438,9 +431,12 @@ export const commonMessages = {
   "common.navigation.stage.tool.tool": { "zh-CN": "正在调用工具", en: "Running tool" },
   "common.navigation.rollup.needsYou": { "zh-CN": "{count} 项待处理", en: "{count} needs you" },
   "common.navigation.rollup.working": { "zh-CN": "{count} 项运行中", en: "{count} running" },
-  "common.navigation.rollup.failed": { "zh-CN": "{count} 项出错", en: "{count} failed" },
+  "common.navigation.rollup.failed": {
+    "zh-CN": "{count} 项回复未完成",
+    en: "{count, plural, one {# incomplete reply} other {# incomplete replies}}",
+  },
   "common.navigation.railStatus.attention": { "zh-CN": "有会话等待处理", en: "Attention needed" },
-  "common.navigation.railStatus.failed": { "zh-CN": "有会话执行出错", en: "Something went wrong" },
+  "common.navigation.railStatus.failed": { "zh-CN": "有回复未完成", en: "Incomplete reply" },
   "common.navigation.railStatus.working": { "zh-CN": "有任务正在运行", en: "Tasks running" },
   "common.navigation.railStatus.unread": { "zh-CN": "有未读会话", en: "Unread conversations" },
   "common.navigation.newSection": { "zh-CN": "新建分组", en: "New section" },

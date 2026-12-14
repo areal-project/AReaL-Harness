@@ -5,6 +5,7 @@ import {
   sidebarKey,
 } from "@areal/client";
 import type { Snapshot } from "../services.js";
+import { conversationTitleSource } from "../state/conversationCatalog.js";
 import type { CatalogRow } from "../state/useSidebarNavigation.js";
 
 export const EMPTY_ROWS: readonly CatalogRow[] = [];
@@ -44,7 +45,7 @@ export function searchSidebarRows(
     createdAt: entry.row.summary.createdAt ?? 0,
     idTieRank: ranks.get(entry)!,
     normalizedSearch:
-      `${entry.displayTitle} ${entry.projectTitle} ${entry.row.owner.root}`.toLowerCase(),
+      `${entry.displayTitle} ${entry.projectTitle} ${entry.row.owner.root} ${conversationTitleSource(entry.row.owner, entry.row.summary)}`.toLowerCase(),
   }));
   return search(rows, archived, query.trim().toLowerCase()).map((i) => entries[i]);
 }

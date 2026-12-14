@@ -18,32 +18,39 @@ export type ApplicationEntry = {
 
 /** Presentation only: each host supplies real navigation actions and guards. */
 export function ApplicationRail({
+  expanded = false,
   items,
   activeId,
   footer,
 }: {
+  expanded?: boolean;
   items: readonly ApplicationEntry[];
   activeId: string;
   footer?: ReactNode;
 }) {
   const { t } = useI18n();
   return (
-    <nav className="application-rail" aria-label={t("common.navigation.appNav")}>
+    <nav
+      className={expanded ? "sidebar-links" : "application-rail"}
+      aria-label={t("common.navigation.appNav")}
+    >
       {items.map((item) => (
         <Button
           key={item.id}
-          variant="ghost-subtle"
-          size="rail"
+          variant={expanded ? "ghost" : "ghost-subtle"}
+          align={expanded ? "start" : undefined}
+          size={expanded ? undefined : "rail"}
           data-kubai-trigger
           active={activeId === item.id}
-          className="relative"
+          className={expanded ? "relative w-full gap-2" : "relative"}
           aria-label={item.label}
-          title={item.label}
+          title={expanded ? undefined : item.label}
           aria-current={activeId === item.id ? "page" : undefined}
           disabled={item.disabled}
           onClick={item.onSelect}
         >
           {item.icon}
+          {expanded && <span className="truncate">{item.label}</span>}
           {item.status && item.status !== "none" && (
             <span
               data-testid={`rail-status-dot-${item.id}`}
@@ -62,15 +69,18 @@ export function ApplicationRail({
 
 export function SidebarWorkspaceHeader({
   title,
+  organizeMenu,
   onSearch,
 }: {
   title: string;
+  organizeMenu?: ReactNode;
   onSearch: () => void;
 }) {
   const { t } = useI18n();
   return (
     <div className="sidebar-workspace-header">
       <strong>{title}</strong>
+      {organizeMenu}
       <Button
         variant="ghost"
         size="icon"

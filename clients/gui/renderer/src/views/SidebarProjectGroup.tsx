@@ -1,4 +1,5 @@
 import { useLibraryReadOnly, useConversationCreateReadOnly } from "../PlatformReadContext.js";
+import { CircleAlert } from "lucide-react";
 import { observeVisibleAnimation } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { memo, useCallback, useMemo } from "react";
@@ -236,7 +237,7 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
       if (row.archived || row.pinned) continue;
       if (row.attention) needsYouCount += 1;
       else if (row.running) workingCount += 1;
-      else if (row.failed) failedCount += 1;
+      else if (row.failed && row.unread) failedCount += 1;
     }
     if (needsYouCount === 0 && workingCount === 0 && failedCount === 0) return null;
     return { needsYouCount, workingCount, failedCount };
@@ -316,13 +317,8 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
             {rollup.needsYouCount > 0 && (
               <span className="project-row-rollup-item">
                 <span
-                  ref={observeVisibleAnimation}
                   data-status="needsYou"
-                  className={
-                    reducedMotion
-                      ? "project-row-rollup-dot"
-                      : "project-row-rollup-dot areal-visible-pulse"
-                  }
+                  className="project-row-rollup-dot"
                   aria-hidden="true"
                 />
                 <span>{rollup.needsYouCount}</span>
@@ -353,7 +349,11 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
             )}
             {rollup.failedCount > 0 && (
               <span className="project-row-rollup-item">
-                <span data-status="failed" className="project-row-rollup-dot" aria-hidden="true" />
+                <CircleAlert
+                  data-status="failed"
+                  className="task-status-failed"
+                  aria-hidden="true"
+                />
                 <span>{rollup.failedCount}</span>
               </span>
             )}
