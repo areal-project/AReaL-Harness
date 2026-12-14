@@ -116,3 +116,116 @@ async fn actual_local_reader_rejects_truncated_invalid_utf8_and_unbounded_frames
             .is_err()
     );
 }
+
+#[test]
+fn browser_extensions_are_closed_on_all_three_transports() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../schemas/areal-host-protocol-v1.json")).unwrap();
+    let mut count = 0;
+    for (method, entry) in schema["x-current"]["remote"]["methods"]
+        .as_object()
+        .unwrap()
+    {
+        if !method.starts_with("browser.")
+            || !(method.ends_with(".query") || method.ends_with(".command"))
+        {
+            continue;
+        }
+        let read = method.ends_with(".query");
+        assert_eq!(entry["x-lane"], if read { "query" } else { "mutation" });
+        for transport in ["local", "remote", "loopback"] {
+            let entry = &schema["x-current"][transport]["methods"][method];
+            let def = &schema["$defs"][entry["request"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("#/$defs/")];
+            let request = def["examples"][0].clone();
+            let accepts = |value: Value| match transport {
+                "local" => serde_json::from_value::<generated::LocalRequest>(value).is_ok(),
+                "remote" => serde_json::from_value::<generated::RemoteRequest>(value).is_ok(),
+                _ => serde_json::from_value::<generated::LoopbackRequest>(value).is_ok(),
+            };
+            assert!(accepts(request.clone()), "{transport} {method}");
+            if transport == "loopback" {
+                assert_eq!(
+                    serde_json::from_value::<generated::LoopbackReadRequest>(request.clone())
+                        .is_ok(),
+                    read
+                );
+            }
+            for (field, value) in [
+                ("op", json!("unknown")),
+                ("op", json!(2)),
+                ("required_permissions", json!([])),
+                ("script", json!("x")),
+            ] {
+                let mut bad = request.clone();
+                bad["params"][field] = value;
+                assert!(!accepts(bad), "{transport} {method} {field}");
+            }
+            for field in [
+                "projectId",
+                "serviceGeneration",
+                "gatewayGeneration",
+                "grantRevision",
+                "commandId",
+            ] {
+                let mut bad = request.clone();
+                let envelope = if transport == "local" {
+                    &mut bad["params"]
+                } else {
+                    &mut bad
+                };
+                if field == "commandId" {
+                    if read {
+                        envelope[field] = json!("01234567-89ab-cdef-0123-456789abcdef");
+                    } else {
+                        envelope.as_object_mut().unwrap().remove(field);
+                    }
+                } else {
+                    envelope["context"].as_object_mut().unwrap().remove(field);
+                }
+                assert!(!accepts(bad), "{transport} {method} {field}");
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, 18);
+}
+
+#[test]
+fn browser_human_discovery_has_closed_parameters_and_results() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../schemas/areal-host-protocol-v1.json")).unwrap();
+    let original = &schema["$defs"]["BrowserTransferCommandResult"]["examples"][0];
+    for op in ["discoverFrames", "registerDocument"] {
+        let mut params = json!({"op":op,"fence":original["state"]["fence"],"userIntent":true});
+        let mut result = original.clone();
+        result.as_object_mut().unwrap().remove("intentId");
+        result["op"] = json!(op);
+        if op == "discoverFrames" {
+            result["frames"] = json!([{"frameId":original["commandId"],"origin":"https://example.org","revision":1,"documentGeneration":1}]);
+        } else {
+            params["relativePath"] = json!("report.html");
+            params["scope"] = json!("exactHtml");
+            result["documentRef"] = original["commandId"].clone();
+        }
+        let accepts =
+            |v| serde_json::from_value::<generated::BrowserTransferCommandParams>(v).is_ok();
+        let receipt =
+            |v| serde_json::from_value::<generated::BrowserTransferCommandResult>(v).is_ok();
+        assert!(accepts(params.clone()));
+        assert!(receipt(result.clone()));
+        params.as_object_mut().unwrap().remove("userIntent");
+        assert!(!accepts(params.clone()));
+        params["userIntent"] = json!(true);
+        params["path"] = json!("file:///private");
+        assert!(!accepts(params));
+        if op == "discoverFrames" {
+            result["frames"][0]["text"] = json!("private");
+        } else {
+            result["path"] = json!("private");
+        }
+        assert!(!receipt(result));
+    }
+}

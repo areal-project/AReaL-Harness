@@ -19,11 +19,7 @@ import {
   coldStartPageIds,
 } from "./browser-task-benchmark-catalog.mjs";
 
-import {
-  EXTERNAL_TASK_IDS,
-  externalNativeSnapshotScript,
-  externalFixtureSteps,
-} from "./browser-task-external-sources.mjs";
+import { EXTERNAL_TASK_IDS, externalFixtureSteps } from "./browser-task-external-sources.mjs";
 
 const atomicJSON = async (path, value) => {
   const temporary = `${path}.${process.pid}.tmp`;
@@ -65,52 +61,24 @@ export const taskCreateRequest = (projectId, taskId) => ({
   profile: { id: "fixture", revision: "v1" },
 });
 
-export async function readNativeTaskSnapshots(app, taskURL, script, expectedNativePageId = null) {
-  return app.evaluate(
-    async ({ webContents }, { taskURL, script, expectedNativePageId }) => {
-      const snapshots = [],
-        diagnostics = [];
-      for (const contents of webContents.getAllWebContents()) {
-        let nativePageId = null;
-        let matchedTaskURL = false;
-        try {
-          nativePageId = contents.id;
-          if (contents.isDestroyed()) throw Error("WebContents was destroyed before native read");
-          if (contents.getURL().split("#")[0] !== taskURL) continue;
-          matchedTaskURL = true;
-          const frame = contents.mainFrame;
-          const sampled = await contents.executeJavaScript(
-            `(() => ({snapshot: (${script}), timeOrigin: performance.timeOrigin}))()`,
-          );
-          const current = contents.mainFrame;
-          const documentId =
-            Number.isFinite(sampled.timeOrigin) &&
-            contents.getURL().split("#")[0] === taskURL &&
-            current.processId === frame.processId &&
-            current.routingId === frame.routingId
-              ? `${frame.processId}:${frame.routingId}:${sampled.timeOrigin}`
-              : null;
-          snapshots.push({ ...sampled.snapshot, nativePageId, documentId });
-        } catch (error) {
-          diagnostics.push({
-            nativePageId,
-            matchedTaskURL,
-            expectedNativePageId,
-            error: error.message,
-          });
-          if (matchedTaskURL || (nativePageId !== null && nativePageId === expectedNativePageId))
-            snapshots.push({ unavailable: error.message, nativePageId, documentId: null });
-        }
-      }
-      return snapshots.map((snapshot) => ({ ...snapshot, nativeReadDiagnostics: diagnostics }));
-    },
-    { taskURL, script, expectedNativePageId },
-  );
+export async function readNativeTaskSnapshots(app, taskURL, taskId, expectedNativePageId = null) {
+  if (!app.readBenchmark) throw Error("Authorized task observation unavailable");
+  const rows = await app.readBenchmark({ taskURL, taskId, expectedNativePageId });
+  if (!Array.isArray(rows)) throw Error("Invalid observation");
+  for (const row of rows) {
+    if (
+      row.url?.split("#")[0] !== taskURL ||
+      !row.documentId ||
+      !row.nativePageId ||
+      (expectedNativePageId != null && row.nativePageId !== expectedNativePageId)
+    )
+      throw Error("Stale or unowned benchmark page");
+  }
+  return rows;
 }
 
 export async function takeOverTodoVerification(page, { projectId, threadId, taskURL }) {
-  const preview = (request) =>
-    page.evaluate((request) => window.arealDesktop.preview(request), request);
+  const preview = (request) => page.browserCommand(request);
   const scope = { projectId, threadId };
   const state = await preview({ ...scope, operation: "state" });
   const matches = (state.workspace?.pages ?? []).filter(
@@ -121,7 +89,7 @@ export async function takeOverTodoVerification(page, { projectId, threadId, task
   const before = await preview({ ...scope, pageId, operation: "state" });
   assert.equal(before.browser?.pageId, pageId);
   assert.equal(before.url?.split("#")[0], taskURL);
-  const takeover = await preview({ ...scope, pageId, operation: "takeover" });
+  const takeover = await preview({ ...scope, pageId, operation: "takeover", userIntent: true });
   const deadline = performance.now() + 3000;
   let after;
   do {
@@ -151,81 +119,28 @@ export async function takeOverTodoVerification(page, { projectId, threadId, task
 }
 
 export async function clickTodoVerificationFilter(app, taskURL, snapshot, filter) {
-  assert.ok(["All", "Active"].includes(filter));
-  return app.evaluate(
-    async ({ app, webContents }, { taskURL, snapshot, filter }) => {
-      const contents = webContents.fromId(snapshot.nativePageId);
-      if (!contents || contents.isDestroyed() || contents.getURL().split("#")[0] !== taskURL)
-        throw Error("Verification no longer owns the exact TodoMVC native page");
-      const identity = async () => {
-        const frame = contents.mainFrame;
-        const timeOrigin = await contents.executeJavaScript("performance.timeOrigin");
-        return `${frame.processId}:${frame.routingId}:${timeOrigin}`;
-      };
-      if ((await identity()) !== snapshot.documentId)
-        throw Error("TodoMVC document changed before verification");
-      const { createRequire } = process.getBuiltinModule("node:module");
-      const localRequire = createRequire(`${app.getAppPath()}/package.json`);
-      const { executeBrowserCommandOnView, validateBrowserCommand } = localRequire(
-        "@areal/browser-automation",
-      );
-      const command = validateBrowserCommand({
-        method: "playwright",
-        action: {
-          name: "locator",
-          selector: `.filters a[href="${filter === "All" ? "#/" : "#/active"}"]`,
-          operation: "click",
-        },
-      });
-      const attached = contents.debugger.isAttached();
-      if (!attached) contents.debugger.attach("1.3");
-      try {
-        const result = await executeBrowserCommandOnView(
-          {
-            webContents: contents,
-            cdp: {
-              send: (method, params, sessionId) => {
-                if (contents.getURL().split("#")[0] !== taskURL)
-                  throw Error("TodoMVC verification origin changed");
-                return contents.debugger.sendCommand(method, params ?? {}, sessionId);
-              },
-            },
-          },
-          command,
-        );
-        if (!result.ok) throw Error(result.error?.message ?? "TodoMVC filter verification failed");
-        if ((await identity()) !== snapshot.documentId)
-          throw Error("TodoMVC document changed during verification");
-        return { ...result, adapterPath: localRequire.resolve("@areal/browser-automation") };
-      } finally {
-        if (!attached && contents.debugger.isAttached()) contents.debugger.detach();
-      }
-    },
-    { taskURL, snapshot, filter },
-  );
+  assert.ok(["Active", "All"].includes(filter));
+  assert.ok(snapshot.documentId && snapshot.nativePageId);
+  if (!app.browserCommand) throw Error("Authorized filter action unavailable");
+  return app.browserCommand({
+    taskURL,
+    filter,
+    documentId: snapshot.documentId,
+    pageId: snapshot.nativePageId,
+  });
 }
 
 export async function captureGeneratedNativePage(app, urls, path) {
   try {
-    const captured = await app.evaluate(async ({ webContents }, urls) => {
-      const matches = [];
-      for (const contents of webContents.getAllWebContents()) {
-        try {
-          if (!contents.isDestroyed() && urls.includes(contents.getURL())) matches.push(contents);
-        } catch {}
-      }
-      if (matches.length !== 1)
-        throw Error(
-          "Native capture requires exactly one live page matching the scoped document receipt",
-        );
-      const target = matches[0],
-        nativePageId = target.id,
-        url = target.getURL();
-      const image = await target.capturePage();
-      if (target.isDestroyed() || target.getURL() !== url || image.isEmpty())
-        throw Error("Native document changed or returned an empty image during capture");
-      return { nativePageId, url, ...image.getSize(), pngBase64: image.toPNG().toString("base64") };
-    }, urls);
+    const matches = (await app.documentReceipts()).filter((row) => urls.includes(row.url));
+    if (matches.length !== 1) throw Error("Missing unique authorized document");
+    const record = matches[0];
+    assert.ok(record.nativePageId && record.documentId);
+    const captured = await app.guardedCapture(record);
+    assert.equal(captured.nativePageId, record.nativePageId);
+    assert.equal(captured.url, record.url);
+    assert.equal(captured.documentId, record.documentId);
+    assert.ok(captured.pngBase64 && captured.width > 0 && captured.height > 0);
     const { pngBase64, ...identity } = captured;
     const bytes = Buffer.from(pngBase64, "base64");
     await writeFile(path, bytes);
@@ -278,7 +193,7 @@ export async function prepareTaskBenchmark(path, workspace) {
     const snapshots = await readNativeTaskSnapshots(
       nativeApp,
       fixture.url,
-      externalNativeSnapshotScript(fixture.id),
+      fixture.id,
       initialSnapshot?.nativePageId ?? null,
     );
     nativeSnapshot = snapshots.length === 1 ? snapshots[0] : null;
@@ -719,31 +634,9 @@ export async function prepareTaskBenchmark(path, workspace) {
         }
         nativeSnapshot = { ...finalBeforeVerify, runnerEvidence: evidence };
       }
-      const nativePages = await app.evaluate(async ({ webContents }, allowedOrigin) => {
-        const result = [];
-        for (const contents of webContents.getAllWebContents()) {
-          let url;
-          try {
-            if (contents.isDestroyed()) continue;
-            url = contents.getURL();
-            if (
-              !(
-                (typeof allowedOrigin === "string" && url.startsWith(allowedOrigin)) ||
-                /^http:\/\/[a-f0-9]+\.localhost:\d+\//.test(url)
-              )
-            )
-              continue;
-            result.push(
-              await contents.executeJavaScript(
-                '({url:location.href,title:document.title,text:document.body.innerText,headings:Array.from(document.querySelectorAll("h1,h2,h3,h4,h5,h6"),node=>node.innerText.trim())})',
-              ),
-            );
-          } catch (error) {
-            if (url) result.push({ url, unavailable: true, error: error.message });
-          }
-        }
-        return result;
-      }, fixture.origin);
+      const nativePages = app.readBenchmark
+        ? await app.readBenchmark({ origin: fixture.origin })
+        : [];
       let diskArtifact;
       let nativeCapture;
       if (fixture.id === GENERATED_TASK.id) {

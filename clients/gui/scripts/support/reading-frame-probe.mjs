@@ -11,6 +11,7 @@ export async function startReadingFrameProbe(page, options = {}) {
   const config = {
     readerSelector: options.readerSelector ?? ".messages",
     anchor: options.anchor ?? null,
+    archiveSelector: options.archiveSelector ?? null,
     olderItemId: options.olderItemId ?? "answer-0",
     liveItemId: options.liveItemId ?? "live-answer",
     captureBaselineText: options.captureBaselineText !== false,
@@ -106,8 +107,43 @@ export async function startReadingFrameProbe(page, options = {}) {
       active: true,
     };
 
-    const recordWrite = (kind, before, after, extra = {}) => {
-      probe.writes.push({
+    // 归档前插和补偿可能在同一布局效果中完成，不能等 MutationObserver 或下一帧。
+    const measureArchive = () => {
+      const archive = reader.querySelector(cfg.archiveSelector);
+      const anchor = resolveTargetNode(cfg.anchor);
+      if (
+        !archive ||
+        !anchor ||
+        !(archive.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ) {
+        throw new Error("Missing archive or stable anchor after archive");
+      }
+      // 折叠过程组的内部状态也会变化。只计入回读条目及其后续挂载的子节点。
+      const older = archive.querySelector(`[data-side-item-id="${escapeAttr(cfg.olderItemId)}"]`);
+      const top = measureTop(anchor);
+      const scrollTop = desc.get.call(reader);
+      return {
+        frame: probe.frame,
+        top,
+        scrollTop,
+        docTop: top + scrollTop,
+        nodes: older ? 1 + older.getElementsByTagName("*").length : 0,
+      };
+    };
+    const onWheel = () => {
+      probe.firstWheelFrame = probe.frame;
+      probe.firstWheelTimestamp = performance.now();
+      probe.wheelTrace = [measureArchive()];
+    };
+    if (cfg.archiveSelector)
+      reader.addEventListener("wheel", onWheel, { capture: true, once: true, passive: true });
+
+    const recordWrite = (kind, apply, extra = {}) => {
+      const pre = probe.wheelTrace && measureArchive();
+      const before = desc.get.call(reader);
+      const result = apply();
+      const after = desc.get.call(reader);
+      const write = {
         kind,
         frame: probe.frame,
         before,
@@ -115,47 +151,30 @@ export async function startReadingFrameProbe(page, options = {}) {
         delta: after - before,
         equalWrite: after === before,
         ...extra,
-      });
+      };
+      probe.writes.push(write);
+      if (pre) probe.wheelTrace.push({ pre, write, ...measureArchive() });
+      return result;
     };
 
     Object.defineProperty(reader, "scrollTop", {
       configurable: true,
       get: () => desc.get.call(reader),
       set: (value) => {
-        const before = desc.get.call(reader);
-        desc.set.call(reader, value);
-        const after = desc.get.call(reader);
-        recordWrite("scrollTop", before, after, { requested: value });
+        recordWrite("scrollTop", () => desc.set.call(reader, value), { requested: value });
       },
     });
 
-    reader.scrollTo = (...args) => {
-      const before = desc.get.call(reader);
-      const result = origScrollTo(...args);
-      const after = desc.get.call(reader);
-      recordWrite("scrollTo", before, after);
-      return result;
-    };
-
-    reader.scrollBy = (...args) => {
-      const before = desc.get.call(reader);
-      const result = origScrollBy(...args);
-      const after = desc.get.call(reader);
-      recordWrite("scrollBy", before, after);
-      return result;
-    };
+    reader.scrollTo = (...args) => recordWrite("scrollTo", () => origScrollTo(...args));
+    reader.scrollBy = (...args) => recordWrite("scrollBy", () => origScrollBy(...args));
 
     Element.prototype.scrollIntoView = function (...args) {
       const inside = this === reader || reader.contains(this);
       if (!inside) return origScrollIntoView.apply(this, args);
-      const before = desc.get.call(reader);
-      const result = origScrollIntoView.apply(this, args);
-      const after = desc.get.call(reader);
-      recordWrite("scrollIntoView", before, after, {
+      return recordWrite("scrollIntoView", () => origScrollIntoView.apply(this, args), {
         targetTag: this.tagName?.toLowerCase() ?? null,
         targetItemId: this.closest?.("[data-side-item-id]")?.dataset?.sideItemId ?? null,
       });
-      return result;
     };
 
     let lastNode = initialNode;
@@ -307,6 +326,7 @@ export async function startReadingFrameProbe(page, options = {}) {
         JSON.parse(sessionStorage.getItem("areal-gui:reading-views:v1") ?? "null")?.views?.[0]
           ?.position?.kind ?? null;
 
+      if (probe.wheelTrace) probe.wheelTrace.push(measureArchive());
       probe.frames.push({
         frame: probe.frame,
         anchorTop,
@@ -329,6 +349,8 @@ export async function startReadingFrameProbe(page, options = {}) {
     requestAnimationFrame(sample);
 
     window.__stopArealReadingFrameProbe = () => {
+      reader.removeEventListener("wheel", onWheel, true);
+      if (probe.wheelTrace) probe.wheelTrace.push(measureArchive());
       probe.active = false;
       delete reader.scrollTop;
       reader.scrollTo = origScrollTo;
@@ -341,6 +363,37 @@ export async function startReadingFrameProbe(page, options = {}) {
 
 export async function stopReadingFrameProbe(page) {
   return page.evaluate(() => window.__stopArealReadingFrameProbe());
+}
+
+// 只累计两次程序写入之间实际发生的向上滚动，滚到顶时 wheel.deltaY 可能未完全生效。
+export function assertUpwardWheelContract(probe) {
+  assert.ok(probe.wheelTrace?.length, "missing wheel onset");
+  const [start, ...samples] = probe.wheelTrace;
+  let last = start;
+  let upward = 0;
+  let commits = 0;
+  for (const sample of samples) {
+    const { pre = sample, write } = sample;
+    upward += Math.max(0, last.scrollTop - pre.scrollTop);
+    // 同一提交的位移只能用于紧随其后的一次补偿，尾部增高不会移动锚点。
+    const displacement = pre.docTop - last.docTop;
+    const prepended = pre.nodes > last.nodes && displacement > 0;
+    if (write?.delta > 2) {
+      assert.ok(
+        prepended && write.delta <= displacement + 2,
+        `reverse pull-back: ${JSON.stringify({ last, sample, displacement })}`,
+      );
+      commits += 1;
+    }
+    const residual = sample.top - start.top - upward;
+    assert.ok(
+      Math.abs(residual) <= 2,
+      `anchor drift: ${JSON.stringify({ residual, upward, last, sample })}`,
+    );
+    last = sample;
+  }
+  assert.ok(upward > 0, "expected actual upward wheel movement");
+  return commits;
 }
 
 /**

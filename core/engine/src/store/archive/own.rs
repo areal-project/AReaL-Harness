@@ -368,6 +368,7 @@ pub(crate) fn checkpoint_header(
         retained_inputs: None,
         app_reference_seen: None,
         evidence: Vec::new(),
+        dehydrated_tool_media: Vec::new(),
     })
 }
 

@@ -1,0 +1,216 @@
+import { annotation } from "./host-browser/annotation.js";
+import { transfer } from "./host-browser/transfer.js";
+import { profile } from "./host-browser/profile.js";
+export const browserFeatures = [annotation, transfer, profile];
+import type { HostBrowser } from "@areal/client";
+import type { BrowserState } from "@areal/client/protocol";
+import type { Data, PlatformServices, PreviewRequest } from "./services.js";
+
+// 每个浏览器会话只绑定一个执行目标，不接受跨工作区请求。
+export function candidatePreview(
+  browser: HostBrowser,
+): Pick<PlatformServices, "preview" | "onPreviewEvent" | "browserFrames"> {
+  const { projectId, threadId } = browser.config.target;
+  let current: BrowserState | undefined,
+    opening = false;
+  const listeners = new Set<(event: Data) => void>();
+  browser.onState = (state) => {
+    if (!state || state.cleanupConfirmed) addresses.clear();
+    current = state?.cleanupConfirmed ? undefined : state;
+    for (const listener of listeners) listener({ projectId, threadId });
+  };
+  const addresses = new Map<string, { items: string[]; index: number }>();
+  function history(id: string) {
+    let entry = addresses.get(id);
+    if (!entry) {
+      entry = { items: ["about:blank"], index: 0 };
+      addresses.set(id, entry);
+    }
+    return entry;
+  }
+  function snapshot(): Data {
+    if (!current) return { browser: null };
+    const { pageId, sessionId } = current.fence.page;
+    const pages = browser.pages.map(({ pageId: id }) => {
+      const { items, index } = history(id);
+      const url = items[index];
+      return {
+        pageId: id,
+        url,
+        title: url,
+        resource: "page",
+        control: id === pageId ? current?.owner : "agent",
+        canGoBack: index > 0,
+        canGoForward: index < items.length - 1,
+      };
+    });
+    const page = pages.find((p) => p.pageId === pageId);
+    return {
+      url: page?.url,
+      browser: page,
+      phase: current.phase,
+      documentGeneration: current.fence.documentGeneration,
+      controlEpoch: current.fence.controlEpoch,
+      pageGeneration: current.fence.pageGeneration,
+      workspace: {
+        workspaceId: sessionId,
+        sequence: current.revision,
+        selectedPageId: pageId,
+        pages,
+      },
+    };
+  }
+  const preview = async (request: PreviewRequest): Promise<Data> => {
+    if (request.projectId !== projectId || request.threadId !== threadId)
+      throw Error("Wrong browser owner");
+    const { operation } = request;
+    if (operation === "openLink" || operation === "newPage") {
+      if (opening) throw Error("Page already opening");
+      opening = true;
+      try {
+        const url = operation === "openLink" ? request.url : "about:blank";
+        if (current) {
+          if (current.owner !== "human") throw Error("Browser takeover required");
+          const result = await browser.command("browser.page.command", {
+            op: "createTab",
+            fence: current.fence,
+          });
+          if (!("state" in result)) throw Error("Missing tab");
+          if (operation === "openLink")
+            await browser.command("browser.page.command", {
+              op: "navigate",
+              url,
+              fence: result.state.fence,
+            });
+          history(result.state.fence.page.pageId).items = [url];
+        } else {
+          const result = await browser.open(url);
+          if (result.state) history(result.state.fence.page.pageId).items = [url];
+        }
+        return { ...snapshot(), destination: "internal" };
+      } finally {
+        opening = false;
+      }
+    }
+    const fence = current?.fence;
+    if (
+      operation !== "selectPage" &&
+      operation !== "release" &&
+      operation !== "state" &&
+      operation !== "hide" &&
+      request.pageId &&
+      request.pageId !== fence?.page.pageId
+    )
+      throw Error("Stale browser page");
+    if (operation === "state") return snapshot();
+    if (operation === "subscribe" && fence) {
+      await browser.show(fence, false);
+      return snapshot();
+    }
+    if (operation === "unsubscribe" || operation === "hide") {
+      await browser.hide();
+      return {};
+    }
+    if (!fence || !current) throw Error("Browser page unavailable");
+    const feature = browserFeatures.find((f) => f.handles(request));
+    if (feature) return feature.run(browser, fence, request);
+    switch (request.operation) {
+      case "show":
+        await browser.show(fence);
+        break;
+      case "selectPage":
+      case "navigate":
+      case "reload":
+      case "back":
+      case "forward":
+      case "stop":
+      case "setViewport": {
+        if (current.owner !== "human") throw Error("Browser takeover required");
+        const op = request.operation;
+        const h = history(fence.page.pageId);
+        const result = await browser.command(
+          "browser.page.command",
+          op === "selectPage"
+            ? { op, fence, pageId: request.pageId }
+            : op === "navigate"
+              ? { op, fence, url: request.url }
+              : op === "setViewport"
+                ? {
+                    op,
+                    fence,
+                    width:
+                      request.viewport.mode === "device"
+                        ? request.viewport.width
+                        : (request.bounds?.width ?? innerWidth),
+                    height:
+                      request.viewport.mode === "device"
+                        ? request.viewport.height
+                        : (request.bounds?.height ?? innerHeight),
+                    scale: Number(request.scale ?? 1),
+                  }
+                : { op, fence },
+        );
+        if (op === "navigate") {
+          h.items.splice(++h.index, Infinity, request.url);
+        }
+        if (op === "back") h.index = Math.max(0, h.index - 1);
+        if (op === "forward") h.index = Math.min(h.items.length - 1, h.index + 1);
+        for (const listener of listeners) listener({ projectId, threadId });
+        return { ...snapshot(), ...("viewport" in result ? { viewport: result.viewport } : {}) };
+      }
+      case "takeover":
+      case "claim":
+      case "release":
+        if (!request.userIntent) throw Error("Missing user intent");
+        if (
+          request.operation === "release" &&
+          browser.supports("browser.page.command") &&
+          current.owner === "human"
+        ) {
+          const pageId = request.pageId ?? fence.page.pageId;
+          await browser.command("browser.page.command", { op: "closeTab", pageId, fence });
+          addresses.delete(pageId);
+        } else {
+          if (request.pageId && request.pageId !== fence.page.pageId)
+            throw Error("Stale browser page");
+          await browser[request.operation](fence);
+        }
+        break;
+      case "captureRegion":
+        return browser.capture({ fence, mode: "viewport" });
+      case "captureElement":
+        if (typeof request.elementId !== "string") throw Error("Missing selection");
+        return browser.capture({ fence, mode: "element", selectionId: request.elementId });
+      case "selectElement": {
+        const result = await browser.select({
+          fence,
+          op: "pick",
+          captureId: request.captureId,
+          point: { x: request.x, y: request.y },
+        });
+        return { ...result, elementId: result.selectionId };
+      }
+      case "checkElement":
+        return browser.check({ fence, selectionId: request.elementId });
+      case "cancelElementSelection":
+        if (typeof request.elementId !== "string") throw Error("Missing selection");
+        return browser.select({ fence, op: "cancel", selectionId: request.elementId });
+      default:
+        throw Error("Unsupported browser operation");
+    }
+    return snapshot();
+  };
+  return {
+    preview,
+    onPreviewEvent(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    browserFrames(listener) {
+      browser.onFrame = listener;
+      return () => {
+        if (browser.onFrame === listener) browser.onFrame = undefined;
+      };
+    },
+  };
+}

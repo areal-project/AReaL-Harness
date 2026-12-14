@@ -387,23 +387,48 @@ export async function chooseHostProject(
       original();
       // 仅从原目录的新鲜登记确认丢失的回执；明确拒绝不以已有目录冒充成功。
       if (!outcomeUnknown(error)) throw error;
-      await client.refreshShell();
+      let accepted: Awaited<ReturnType<HostClient["refreshShell"]>> = null;
+      try {
+        accepted = await client.refreshShell();
+      } catch {
+        // 读回核对失败时保留原请求的不确定结果，避免覆盖原异常或重放写入。
+        throw error;
+      }
       original();
       const shell = client.readsSnapshot().shell;
-      if (shell.state === "fresh" && sourceId) {
-        const { projects, navigation } = shell.value.snapshot;
-        const matches = projects.filter((row) => row.workspace === root);
-        const bindings = navigation?.find((row) => row.sourceId === sourceId)?.bindings ?? [];
-        const ids = new Set([
-          ...matches.flatMap((row) =>
-            row.alias?.sourceId === sourceId ? [row.alias.projectId] : [],
-          ),
-          ...bindings
-            .filter((binding) => matches.some((row) => row.projectId === binding.projectId))
-            .map((binding) => binding.alias),
-        ]);
-        const [id] = ids;
-        if (ids.size === 1 && /^[a-f0-9]{24}$/.test(id)) return id;
+      // 必须证明本次恢复重读的新基线确实已在原连接上被客户端接受（未被并发刷新取代），
+      // 且原来源导航处于 available、目标别名非 hidden=true；
+      // core/host/src/shell.rs:374-387 在来源未知/损坏时仍可能带 bindings 与空 projects。
+      if (
+        accepted &&
+        accepted.connectionId === owner.identity.connectionId &&
+        accepted.gatewayGeneration === owner.identity.gatewayGeneration &&
+        shell.state === "fresh" &&
+        shell.value.subscriptionId === accepted.subscriptionId &&
+        sourceId
+      ) {
+        const { projects, navigation } = accepted.snapshot;
+        const sourceNav = navigation?.find((row) => row.sourceId === sourceId);
+        if (sourceNav?.state === "available") {
+          const matches = projects.filter((row) => row.workspace === root);
+          const bindings = sourceNav.bindings ?? [];
+          const ids = new Set([
+            ...matches.flatMap((row) =>
+              row.alias?.sourceId === sourceId ? [row.alias.projectId] : [],
+            ),
+            ...bindings
+              .filter((binding) => matches.some((row) => row.projectId === binding.projectId))
+              .map((binding) => binding.alias),
+          ]);
+          const [id] = ids;
+          if (
+            ids.size === 1 &&
+            /^[a-f0-9]{24}$/.test(id) &&
+            sourceNav.projects?.[id]?.hidden !== true
+          ) {
+            return id;
+          }
+        }
       }
       throw error;
     }

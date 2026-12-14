@@ -1,0 +1,181 @@
+import type { HostClient, HostCommandResult, JsonObject } from "@areal/client";
+import type { RecoveryOperation } from "./recoveryPresentation.js";
+
+import {
+  commandDecision,
+  commandOutcome,
+  closedSideOutcome,
+  pendingOwnerKey,
+  chooseReceiptOwner,
+  shouldReadDraft,
+  shouldReadNative,
+  draftReceiptMatches as matchesDraft,
+  nativeReceiptMatches,
+  taskDraftTimeZone,
+} from "@areal/client";
+export { taskDraftTimeZone };
+
+export function closedSidePublisher(
+  client: HostClient,
+  outcomes: Map<string, Record<string, JsonObject>>,
+  target: (entry: { projectId: string; threadId: string }) => { hostProjectId: string } | undefined,
+  publish: () => void,
+) {
+  return (closed: { projectId: string; threadId: string; requestId: string }[]) => {
+    const connection = client.snapshot();
+    if (connection.connection !== "ready") return;
+    for (const entry of closed) {
+      const project = target(entry);
+      if (!project) continue;
+      const key = JSON.stringify([connection.identity.hostId, project.hostProjectId]);
+      outcomes.set(key, {
+        ...outcomes.get(key),
+        [entry.requestId]: closedSideOutcome(entry.threadId),
+      });
+    }
+    publish();
+  };
+}
+
+// 恢复通知和工作台回执的字段归桌面适配器，纯核只判定协议状态。
+export function desktopDecision(result: HostCommandResult, mode: "settle" | "admit") {
+  const decision = commandDecision(result, mode);
+  if (decision.kind === "continue") return decision;
+  const status = { submissionUnknown: decision.kind === "unknown" };
+  return decision.kind === "unknown"
+    ? ({ ...decision, ...status, kind: "unconfirmed" } as const)
+    : { ...decision, ...status };
+}
+export function draftReceiptMatches(
+  draft: unknown,
+  requestId: string,
+  threads: readonly string[],
+): draft is { receipt: { threadId: string; turnId: string } } {
+  const confirmed = (draft as JsonObject | null)?.submissionUnknown === false;
+  return matchesDraft(draft, confirmed, requestId, threads);
+}
+
+function checkAdmission(
+  result: HostCommandResult,
+  mode: "settle" | "admit",
+  operation?: RecoveryOperation,
+) {
+  const decision = desktopDecision(result, mode);
+  if (decision.kind === "continue") return;
+  const { kind, requestId, ...details } = decision;
+  const rejected = kind === "rejected";
+  const message = rejected
+    ? (decision.message ?? "Host 拒绝了该操作")
+    : "操作结果尚未确认。正在核对原请求，不会自动重发。";
+  throw Object.assign(new Error(message), {
+    commandId: requestId,
+    requestId,
+    ...details,
+    outcome: rejected ? { kind } : operation ? { kind, operation } : undefined,
+  });
+}
+export function settleHostCommand(result: HostCommandResult, operation?: RecoveryOperation) {
+  checkAdmission(result, "settle", operation);
+}
+export function admitHostCommand(
+  result: HostCommandResult,
+  operation?: RecoveryOperation,
+): JsonObject {
+  checkAdmission(result, "admit", operation);
+  return result;
+}
+export function hostCommandOutcome(result: unknown, requestId: string): JsonObject {
+  const decision = commandOutcome(result, requestId);
+  if ("outcome" in decision) return decision.outcome;
+  throw new Error(
+    {
+      invalidResult: "Invalid Host command result",
+      identityChanged: "Host command identity changed",
+      invalidState: "Invalid Host admission state",
+    }[decision.errorCode],
+  );
+}
+
+export function createHostCommandLifecycle(
+  client: HostClient,
+  target: Parameters<typeof closedSidePublisher>[2],
+  publish: () => void,
+) {
+  const commandOutcomes = new Map<string, Record<string, JsonObject>>();
+  const commandOwners = new Map<string, string>();
+
+  function admitTracked(
+    hostId: string,
+    hostProjectId: string,
+    result: HostCommandResult,
+    operation: RecoveryOperation,
+  ) {
+    // 未决命令可能在切换工作树或重连后才核对，保留提交时的 Host 和执行项目。
+    if (
+      operation.requestId &&
+      (result.admissionState === "unknown" || result.admissionState === "pending")
+    ) {
+      commandOwners.set(pendingOwnerKey(hostId, operation.requestId), hostProjectId);
+    }
+    return admitHostCommand(result, operation);
+  }
+
+  async function reconcile(
+    project: { id: string; configurations: Record<string, unknown> },
+    requestId: string,
+    fallbackOwner: string,
+  ) {
+    const connection = client.snapshot();
+    if (connection.connection !== "ready") throw new Error("Host unavailable");
+    const gatewayOwner = commandOwners.get(pendingOwnerKey(connection.identity.hostId, requestId));
+    const owner = chooseReceiptOwner(gatewayOwner, fallbackOwner);
+    const result = await client.commandStatus(owner, requestId);
+    if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
+    let outcome = hostCommandOutcome(result, requestId);
+    const draftThreads = Object.entries(project.configurations)
+      .filter(([, configuration]) => taskDraftTimeZone(configuration))
+      .map(([id]) => id);
+    if (shouldReadDraft(outcome.admissionState, draftThreads, client.writable("tasks.read"))) {
+      const draft = await client.workbench("tasks.read", {
+        operation: "receipt",
+        projectId: project.id,
+        requestId,
+      });
+      if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
+      if (draftReceiptMatches(draft, requestId, draftThreads)) {
+        outcome = hostCommandOutcome(
+          {
+            ...draft.receipt,
+            method: "session.send",
+            commandId: requestId,
+            admissionState: "accepted",
+          },
+          requestId,
+        );
+      }
+    }
+    if (
+      shouldReadNative(outcome.admissionState, gatewayOwner, client.writable("desktop.command"))
+    ) {
+      // 配置等原生提交由 Host 工作台日志保存，按同一编号核对原回执。
+      const native = await client.workbench("desktop.command", {
+        command: "reconcile",
+        request: { projectId: project.id, requestId },
+      });
+      if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
+      const original = nativeReceiptMatches(native, requestId);
+      if (original) outcome = JSON.parse(JSON.stringify(original));
+    }
+    const key = JSON.stringify([connection.identity.hostId, owner]);
+    commandOutcomes.set(key, { ...commandOutcomes.get(key), [requestId]: outcome });
+    publish();
+    return { outcomes: { [requestId]: outcome } };
+  }
+
+  return {
+    admitTracked,
+    reconcile,
+    closedSide: closedSidePublisher(client, commandOutcomes, target, publish),
+    outcomes: commandOutcomes as ReadonlyMap<string, Record<string, JsonObject>>,
+  };
+}

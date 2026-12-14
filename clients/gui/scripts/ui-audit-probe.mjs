@@ -4,6 +4,7 @@
 // 并生成带编号的 Contact Sheet 供视觉审查。
 // 先运行 pnpm --dir clients/gui design:build，再运行：
 //   pnpm --dir clients/gui audit:ui [-- --out <证据目录> --throttle slow4g --record-video]
+import { analyzeComparison, analyzeVideo, writeVideoManifest } from "./support/audit-video.mts";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -46,14 +47,17 @@ if (compareIndex > 0) {
     join(resolve(beforeDir), "videos"),
     join(resolve(afterDir), "videos"),
     compareOut,
+    flagValue("--run-id") ?? undefined,
   );
+  await analyzeComparison(compareOut, flagValue);
   console.log(JSON.stringify({ compared: videos.length, outDir: compareOut, videos }));
   process.exit(0);
 }
 
 const outArg = flagValue("--out");
 const throttlePreset = flagValue("--throttle") ?? "none";
-const recordVideo = process.argv.includes("--record-video");
+const recordVideo =
+  process.argv.includes("--record-video") || process.argv.includes("--analyze-video");
 const journeyReportPath = process.env.AREAL_JOURNEY_REPORT
   ? resolve(process.env.AREAL_JOURNEY_REPORT)
   : null;
@@ -534,7 +538,17 @@ try {
       anims,
       events,
     });
-    await close();
+    const video = await close();
+    if (video) report.videos.push(video);
+  }
+
+  if (recordVideo) {
+    const manifest = writeVideoManifest(
+      videoDir,
+      { recordings: report.videos.map((file) => join(outDir, file)) },
+      flagValue("--run-id") ?? undefined,
+    );
+    await analyzeVideo(manifest, outDir, flagValue);
   }
 
   const sheetPath = await buildContactSheet(context, {

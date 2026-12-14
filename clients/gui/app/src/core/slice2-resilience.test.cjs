@@ -8,10 +8,7 @@ const path = require("node:path");
 const {
   applyDesktopSessionNetworkPolicySafe,
   createDesktopNetworkPolicyCoordinator,
-  isLocalSafeUrl,
 } = require("@areal/workbench/node/desktop-network");
-const { WorkspaceNetworkPolicy } = require("./browser-network.cjs");
-const { SharedBrowserProfile } = require("./shared-browser-profile.cjs");
 const { isProvablyUnrelatedPsLine } = require("../update/package-users.cjs");
 const { createUpdater } = require("../update/controller.cjs");
 const { BugReports } = require("./bug-reports.cjs");
@@ -77,26 +74,6 @@ test("applyDesktopSessionNetworkPolicySafe blocks external requests when CA file
   });
   assert.equal(recovered.ok, true);
   assert.equal(handler, null, "external block must be cleared once policy succeeds");
-});
-
-test("WorkspaceNetworkPolicy composes externalNetworkBlocked with permits()", () => {
-  const policy = new WorkspaceNetworkPolicy(
-    () => [],
-    () => false,
-    () => true,
-    () => null,
-  );
-  assert.equal(policy.permits({ url: "https://example.com/", resourceType: "mainFrame" }), true);
-  policy.setExternalNetworkBlocked(true);
-  assert.equal(policy.permits({ url: "https://example.com/", resourceType: "mainFrame" }), false);
-  assert.equal(
-    policy.permits({ url: "http://127.0.0.1:3000/doc", resourceType: "mainFrame" }),
-    true,
-  );
-  policy.setExternalNetworkBlocked(false);
-  assert.equal(policy.permits({ url: "https://example.com/", resourceType: "mainFrame" }), true);
-  assert.equal(isLocalSafeUrl("http://localhost:8080/health"), true);
-  assert.equal(isLocalSafeUrl("https://evil.example.com/"), false);
 });
 
 test("network policy coordinator serializes updates so a stale CA policy cannot reopen external traffic after a newer failure", async () => {
@@ -231,22 +208,6 @@ test("package-users re-queries unparseable ps lines for stat and canonical path 
     false,
   );
   assert.equal(await isProvablyUnrelatedPsLine("??? unparseable line ???", bundle), false);
-});
-
-test("SharedBrowserProfile token-scoped host registration prevents slow old close from unregistering reopened host", () => {
-  const profile = new SharedBrowserProfile();
-  const host = {
-    controlEndpoints: () => ["http://127.0.0.1:43123"],
-    quiesce: async () => {},
-  };
-  const oldUnregister = profile.registerHost(host);
-  const newUnregister = profile.registerHost(host);
-  // 模拟旧关窗延迟结束调用旧令牌注销：新注册的 host 及其 controlEndpoints 必须保持有效。
-  assert.equal(oldUnregister(), true);
-  assert.equal(profile.hosts.has(host), true);
-  assert.equal(profile.endpointProviders.has(host.controlEndpoints), true);
-  assert.equal(newUnregister(), true);
-  assert.equal(profile.hosts.has(host), false);
 });
 
 test("updater invokes dedicated recoverAfterInstallFailure instead of recoverInstall when prepareNativeInstall fails", async () => {
@@ -602,7 +563,6 @@ test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle
   const { EventEmitter } = require("node:events");
   /** @type {Array<{channel:string,payload:any}>} */
   const events = [];
-  let previewSuppressed = true;
   let announced = 0;
   const mainFrame = { url: "areal-ui://app/" };
   const webContents = Object.assign(new EventEmitter(), {
@@ -663,14 +623,6 @@ test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle
         shutdown: async () => {},
         reportLifecycleError() {},
       }),
-    getPreview: () =>
-      /** @type {any} */ ({
-        /** @param {boolean} v */
-        setPresentationSuppressed(v) {
-          previewSuppressed = v;
-        },
-        dispose: async () => {},
-      }),
     releasePackageForInstall: async () => {},
   });
   await coordinator.requestQuit("install");
@@ -678,7 +630,6 @@ test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle
   assert.equal(coordinator.recoverFromInstallFailure(), true);
   assert.equal(coordinator.isExitReady(), false);
   assert.equal(coordinator.isQuitting(), false);
-  assert.equal(previewSuppressed, false);
   assert.ok(announced >= 1);
   assert.ok(
     events.some((e) => e.channel === "areal-core:quit-progress" && e.payload?.state === "idle"),

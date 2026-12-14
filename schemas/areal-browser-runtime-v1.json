@@ -1,0 +1,316 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AReaL browser runtime v1",
+  "description": "Inventory paths relative to the helper app, sorted by UTF-8 bytes. Pins relative to Contents/Resources/areal-browser. Sign UTF-8 JSON without signature, recursively sorted ASCII keys, no whitespace, integer numbers, literal Unicode. keyId is SHA-256 of DER SPKI. An all-zero archive digest is reserved for local ad-hoc app-only fixtures.",
+  "definitions": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\\\x00-\\x1f]+$"
+    },
+    "mode": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1023
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "platform",
+    "arch",
+    "minOs",
+    "runtimeAbi",
+    "securityEpoch",
+    "components",
+    "archive",
+    "pins",
+    "inventory",
+    "signature"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "platform": {
+      "const": "darwin"
+    },
+    "arch": {
+      "const": "arm64"
+    },
+    "minOs": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "runtimeAbi": {
+      "const": 1
+    },
+    "securityEpoch": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "browserVersion",
+        "nodeVersion",
+        "playwrightVersion"
+      ],
+      "properties": {
+        "browserVersion": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+\\.\\d+$"
+        },
+        "nodeVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "playwrightVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        }
+      }
+    },
+    "archive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "sha256",
+        "maxBytes",
+        "expandedMaxBytes"
+      ],
+      "properties": {
+        "format": {
+          "enum": [
+            "dmg",
+            "zip"
+          ]
+        },
+        "sha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "expandedMaxBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "pins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime",
+        "node",
+        "chromium",
+        "worker",
+        "provider"
+      ],
+      "properties": {
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256",
+            "expectedCodeRequirements"
+          ],
+          "properties": {
+            "path": {
+              "const": "areal-browser-worker"
+            },
+            "sha256": {
+              "$ref": "#/definitions/sha256"
+            },
+            "expectedCodeRequirements": {
+              "type": "string",
+              "pattern": "^(ad-hoc|identifier \"[A-Za-z0-9.-]+\" and anchor apple generic and certificate leaf\\[subject\\.OU\\] = \"[A-Z0-9]{10}\" and certificate leaf\\[field\\.1\\.2\\.840\\.113635\\.100\\.6\\.1\\.13\\] exists)$"
+            }
+          }
+        },
+        "node": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256",
+            "expectedCodeRequirements"
+          ],
+          "properties": {
+            "path": {
+              "const": "node"
+            },
+            "sha256": {
+              "$ref": "#/definitions/sha256"
+            },
+            "expectedCodeRequirements": {
+              "type": "string",
+              "pattern": "^(ad-hoc|identifier \"[A-Za-z0-9.-]+\" and anchor apple generic and certificate leaf\\[subject\\.OU\\] = \"[A-Z0-9]{10}\" and certificate leaf\\[field\\.1\\.2\\.840\\.113635\\.100\\.6\\.1\\.13\\] exists)$"
+            }
+          }
+        },
+        "chromium": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256",
+            "expectedCodeRequirements"
+          ],
+          "properties": {
+            "path": {
+              "const": "Browser.app/Contents/MacOS/Google Chrome for Testing"
+            },
+            "sha256": {
+              "$ref": "#/definitions/sha256"
+            },
+            "expectedCodeRequirements": {
+              "type": "string",
+              "pattern": "^(ad-hoc|identifier \"[A-Za-z0-9.-]+\" and anchor apple generic and certificate leaf\\[subject\\.OU\\] = \"[A-Z0-9]{10}\" and certificate leaf\\[field\\.1\\.2\\.840\\.113635\\.100\\.6\\.1\\.13\\] exists)$"
+            }
+          }
+        },
+        "worker": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256",
+            "expectedCodeRequirements"
+          ],
+          "properties": {
+            "path": {
+              "const": "dist/modeBWorker.cjs"
+            },
+            "sha256": {
+              "$ref": "#/definitions/sha256"
+            },
+            "expectedCodeRequirements": {
+              "enum": [
+                "ad-hoc",
+                "sealed-resource"
+              ]
+            }
+          }
+        },
+        "provider": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256",
+            "expectedCodeRequirements"
+          ],
+          "properties": {
+            "path": {
+              "const": "dist/modeBProvider.cjs"
+            },
+            "sha256": {
+              "$ref": "#/definitions/sha256"
+            },
+            "expectedCodeRequirements": {
+              "enum": [
+                "ad-hoc",
+                "sealed-resource"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "inventory": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "type",
+              "mode",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "$ref": "#/definitions/path"
+              },
+              "type": {
+                "const": "file"
+              },
+              "mode": {
+                "$ref": "#/definitions/mode"
+              },
+              "sha256": {
+                "$ref": "#/definitions/sha256"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "type",
+              "mode",
+              "target"
+            ],
+            "properties": {
+              "path": {
+                "$ref": "#/definitions/path"
+              },
+              "type": {
+                "const": "symlink"
+              },
+              "mode": {
+                "$ref": "#/definitions/mode"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[^/\\\\\\x00-\\x1f][^\\\\\\x00-\\x1f]*$"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "keyId",
+        "algorithm",
+        "payloadSha256",
+        "signatureBase64"
+      ],
+      "properties": {
+        "keyId": {
+          "$ref": "#/definitions/sha256"
+        },
+        "algorithm": {
+          "const": "ed25519"
+        },
+        "payloadSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "signatureBase64": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9+/]{86}==$"
+        }
+      }
+    }
+  }
+}

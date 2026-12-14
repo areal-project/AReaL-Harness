@@ -16,98 +16,51 @@ pub(super) struct Frontend {
     options: Value,
     events: mpsc::Sender<Value>,
     leases: BTreeMap<String, String>,
-    browser_gates: BTreeMap<String, Rc<tokio::sync::Mutex<()>>>,
+    terminal_gates: BTreeMap<String, Rc<tokio::sync::Mutex<()>>>,
     callbacks: BTreeMap<String, oneshot::Sender<Result<Value>>>,
 }
 impl Connections {
     pub(crate) async fn frontend_browser_lease(
         &self,
         host: &Rc<Host>,
-        source: &str,
+        _source: &str,
         project: &str,
     ) -> Result<Option<String>> {
-        let owner = {
-            let mut frontends = self.frontends.borrow_mut();
-            frontends
-                .iter_mut()
-                .find(|(_, frontend)| frontend.source == source)
-                .map(|(id, frontend)| {
-                    (
-                        id.clone(),
-                        frontend
-                            .browser_gates
-                            .entry(project.into())
-                            .or_insert_with(|| Rc::new(tokio::sync::Mutex::new(())))
-                            .clone(),
-                    )
-                })
-        };
-        let Some((attachment, gate)) = owner else {
-            return Ok(None);
-        };
-        let _attach = gate.lock().await;
-        let existing =
+        if self.browsers.owns(project) {
+            let _gate = self.browsers.attach.lock().await;
+            self.browsers.deployment()?.alive().await?;
+            if let Some(lease) = self.browsers.leases.borrow().get(project)
+                && self.workbench_identity(host, project, lease).is_ok()
             {
-                let frontends = self.frontends.borrow();
-                let frontend = frontends
-                    .get(&attachment)
-                    .context("CAPABILITY_UNAVAILABLE")?;
-                frontend
-                    .leases
-                    .iter()
-                    .find(|(lease, id)| {
-                        id.as_str() == project
-                            && self.terminals.borrow().get(*lease).is_some_and(|session| {
-                                session.desktop.get() && !session.closed.get()
-                            })
-                    })
-                    .map(|(lease, _)| lease.clone())
-            };
-        if let Some(lease) = existing {
-            self.workbench_identity(host, project, &lease)?;
-            return Ok(Some(lease));
-        }
-        let value = self.workbench_desktop_attach(host, project).await?;
-        let lease = value["lease"]
-            .as_str()
-            .context("INVALID_RESPONSE")?
-            .to_owned();
-        if let Some(frontend) = self.frontends.borrow_mut().get_mut(&attachment) {
-            frontend.leases.insert(lease.clone(), project.into());
-            return Ok(Some(lease));
-        }
-        self.workbench_detach(host, project, &lease)?;
-        anyhow::bail!("CAPABILITY_UNAVAILABLE")
-    }
-
-    // 共享连接就绪和Main重连都发布同一专用租约，不能让两次异步attach抢占工具宿主。
-    pub(crate) fn frontend_project_ready(&self, host: &Rc<Host>, project: &str) {
-        let Some(source) = host.gateway.workbench.active_source() else {
-            return;
-        };
-        if !self
-            .frontends
-            .borrow()
-            .values()
-            .any(|frontend| frontend.source == source)
-            || super::super::workbench_route::backend_project_alias(host, &source, project).is_err()
-        {
-            return;
-        }
-        let host = host.clone();
-        let project = project.to_owned();
-        self.frontend_watch_notices(&host, &project);
-        tokio::task::spawn_local(async move {
-            if host
-                .schedules
-                .connections
-                .frontend_publish_browser(&host, &source, &project)
-                .await
-                .is_err()
-            {
-                eprintln!("Host native browser scheduled tools unavailable");
+                return Ok(Some(lease.clone()));
             }
-        });
+            let attached = self.workbench_desktop_attach(host, project).await?;
+            let lease = attached["lease"]
+                .as_str()
+                .context("INVALID_RESPONSE")?
+                .to_string();
+            self.browsers
+                .leases
+                .borrow_mut()
+                .insert(project.into(), lease.clone());
+            return Ok(Some(lease));
+        }
+        Ok(None)
+    }
+    // 仅 Host 连接可以发布浏览器工具，桌面连接只订阅通知。
+    pub(crate) fn frontend_project_ready(&self, host: &Rc<Host>, project: &str) {
+        self.frontend_watch_notices(host, project);
+        if self.browsers.owns(project) {
+            let host = host.clone();
+            let project = project.to_owned();
+            tokio::task::spawn_local(async move {
+                let _ = host
+                    .schedules
+                    .connections
+                    .frontend_publish_browser(&host, "", &project)
+                    .await;
+            });
+        }
     }
 
     pub(crate) fn frontend_watch_notices(&self, host: &Rc<Host>, project: &str) {
@@ -208,7 +161,7 @@ impl Connections {
             frontends
                 .get_mut(attachment)
                 .context("FORBIDDEN")?
-                .browser_gates
+                .terminal_gates
                 .entry(format!("terminal:{project}"))
                 .or_insert_with(|| Rc::new(tokio::sync::Mutex::new(())))
                 .clone()
@@ -323,10 +276,16 @@ impl Connections {
     }
 
     pub(crate) fn frontend_owns(&self, lease: &str) -> bool {
-        self.frontends
+        self.browsers
+            .leases
             .borrow()
             .values()
-            .any(|frontend| frontend.leases.contains_key(lease))
+            .any(|value| value == lease)
+            || self
+                .frontends
+                .borrow()
+                .values()
+                .any(|frontend| frontend.leases.contains_key(lease))
     }
     pub(crate) fn frontend_subscribe(
         &self,
@@ -360,7 +319,7 @@ impl Connections {
                 options,
                 events,
                 leases: BTreeMap::new(),
-                browser_gates: BTreeMap::new(),
+                terminal_gates: BTreeMap::new(),
                 callbacks: BTreeMap::new(),
             },
         );
@@ -579,7 +538,6 @@ impl Connections {
                 let _: areal_protocol::host::LocalDesktopTerminalCommandParams =
                     serde_json::from_value(input.clone()).context("INVALID_PARAMS")?;
             }
-            "browser.scope" => exact(input, &["projectId", "threadId"])?,
             "resources.prepareCreator" => {
                 let _: areal_protocol::host::LocalDesktopCreatorParams =
                     serde_json::from_value(input.clone()).context("INVALID_PARAMS")?;
@@ -720,44 +678,6 @@ impl Connections {
         if call == "worktree.project.add" {
             return super::super::worktree_catalog::add_project(host, &source, input.clone()).await;
         }
-        if call == "browser.scope" {
-            let thread = input["threadId"]
-                .as_str()
-                .filter(|id| !id.is_empty() && id.len() <= 512 && !id.contains('\0'))
-                .context("INVALID_PARAMS")?;
-            let target = super::super::session_commands::resolve_project_scope(
-                host, &source, input, false, true,
-            )
-            .await?;
-            let lease = self
-                .frontend_browser_lease(host, &source, &target.canonical_id)
-                .await?
-                .context("CAPABILITY_UNAVAILABLE")?;
-            let identity = self.workbench_identity(host, &target.canonical_id, &lease)?;
-            let session = self.workbench_session(host, &target.canonical_id, &lease)?;
-            let value = session
-                .request(
-                    "thread/read",
-                    json!({"threadId":thread,"includeTurns":false}),
-                )
-                .await?;
-            ensure!(
-                value["thread"]["id"] == thread && value["thread"]["desktop"]["archived"] != true,
-                "RESOURCE_UNAVAILABLE"
-            );
-            let library = super::super::library_store::read_source(host, &source)?;
-            ensure!(
-                library["projects"][&target.logical]["hidden"] != true,
-                "FORBIDDEN"
-            );
-            ensure!(
-                self.workbench_identity(host, &target.canonical_id, &lease)? == identity,
-                "RESYNC_REQUIRED"
-            );
-            return Ok(json!({"sourceId":source,"projectId":target.canonical_id,
-                "guiProjectId":target.logical,"workspacePath":target.workspace,"threadId":thread,"lease":lease,
-                "coreInstanceId":identity.0,"coreGeneration":identity.1,"connectionId":identity.2}));
-        }
         if call == "workbench.utility" {
             let options = self
                 .frontends
@@ -826,22 +746,7 @@ impl Connections {
         }
         if call == "core.attach" {
             let value = if input["scope"].is_null() {
-                let lease = self
-                    .frontend_browser_lease(host, &source, project)
-                    .await?
-                    .context("CAPABILITY_UNAVAILABLE")?;
-                let (instance, generation, connection) =
-                    self.workbench_identity(host, project, &lease)?;
-                let session = self.workbench_session(host, project, &lease)?;
-                let caps = session
-                    .request("areal/capabilities", json!({"apiVersion":"areal.core.v1"}))
-                    .await?;
-                ensure!(
-                    self.workbench_identity(host, project, &lease)?
-                        == (instance.clone(), generation.clone(), connection.clone()),
-                    "RESYNC_REQUIRED"
-                );
-                json!({"lease":lease,"coreInstanceId":instance,"coreGeneration":generation,"connectionId":connection,"capabilities":caps})
+                self.workbench_desktop_attach(host, project).await?
             } else {
                 self.workbench_attach(host, project, input["scope"].as_str())
                     .await?
@@ -990,26 +895,17 @@ mod tests {
                 storage::write(&service.auth_file,&json!({"principals":[{"id":"desktop-owner","token":"fixture-token"}]})).unwrap();
                 {let mut slots=host.slots.borrow_mut();let slot=slots.get_mut("project").unwrap();slot.state="ready".into();slot.service=Some(service.clone());let (writer,lifetime)=areal_local_service::OwnerLifetime::pair().unwrap();slot.writer=Some(writer);slot.lifetime=Some(Rc::new(lifetime));}
                 let host=Rc::new(host);
-                let (published, published_ready)=oneshot::channel();
-                let published=Rc::new(RefCell::new(Some(published)));
                 let core=tokio::task::spawn_local(async move {
                     let mut connections=tokio::task::JoinSet::new();
                     for index in 0..2 {
                         let (stream,_)=listener.accept().await.unwrap();
-                        let published=published.clone();
                         connections.spawn_local(async move {
                             let mut socket=tokio_tungstenite::accept_async(stream).await.unwrap();let mut original=Value::Null;
                             while let Some(Ok(Message::Text(text)))=socket.next().await {
                                 let frame:Value=serde_json::from_str(&text).unwrap();if frame["method"]=="initialized"{continue;}
                                 if frame["method"]=="initialize" {socket.send(Message::Text(json!({"id":frame["id"],"result":{}}).to_string().into())).await.unwrap();}
-                                else if frame["method"]=="thread/read" {socket.send(Message::Text(json!({"id":frame["id"],"result":{"thread":{"id":frame["params"]["threadId"],"desktop":{"archived":frame["params"]["threadId"]=="archived"}}}}).to_string().into())).await.unwrap();}
                                 else if index==0 {socket.send(Message::Text(json!({"id":frame["id"],"result":{"alive":true}}).to_string().into())).await.unwrap();}
                                 else if frame["method"]=="areal/capabilities" {socket.send(Message::Text(json!({"id":frame["id"],"result":{"features":{"browserToolAttachment":true},"browserToolBundles":[{"bundleId":"areal.browser.v1"}]}}).to_string().into())).await.unwrap();}
-                                else if frame["method"]=="areal/task/tools/ready" {assert_eq!(frame["params"]["bundles"],json!(["areal.browser.v1"]));socket.send(Message::Text(json!({"id":frame["id"],"result":{}}).to_string().into())).await.unwrap();if let Some(done)=published.borrow_mut().take(){done.send(()).unwrap();}}
-                                else if frame["method"]=="areal/thread/start" {
-                                    assert_eq!(frame["params"]["dynamicTools"][0]["name"],"browser_v1");
-                                    socket.send(Message::Text(json!({"id":frame["id"],"result":{"thread":{"id":"browser-created"},"requestId":frame["params"]["requestId"]}}).to_string().into())).await.unwrap();
-                                }
                                 else if frame["method"]=="areal/server/status" {original=frame["id"].clone();socket.send(Message::Text(json!({"id":17,"method":"item/tool/call","params":{"tool":"js"}}).to_string().into())).await.unwrap();}
                                 else {assert_eq!(frame["id"],17);assert_eq!(frame["result"],json!({"handled":true}));socket.send(Message::Text(json!({"id":original,"result":{"alive":true}}).to_string().into())).await.unwrap();}
                             }
@@ -1026,31 +922,17 @@ mod tests {
                 // 过渡：到 0.2.0 删；夹具沿用来源导入的旧目录身份。
                 send(&mut event_writer,"subscribe","desktop.core.subscribe",json!({"sourceId":source_id,"options":{"binary":host.bin.join("areal"),"home":source.core_home,"guiProfile":source.profile,"hostHome":host.home,"harnessHome":source.legacy_service_home}})).await;
                 let subscribed=crate::wire::read(&mut events).await.unwrap().unwrap();assert!(subscribed.get("error").is_none(),"{subscribed}");let attachment=subscribed["result"]["attachmentId"].as_str().unwrap().to_owned();host.schedules.connections.frontend_project_ready(&host,"project");
-                let (one,two)=tokio::join!(host.schedules.connections.frontend_browser_lease(&host,&source_id,"project"),host.schedules.connections.frontend_browser_lease(&host,&source_id,"project"));
-                let lease=one.unwrap().unwrap();assert_eq!(two.unwrap(),Some(lease.clone()));
-                published_ready.await.unwrap();
+                let attached=host.schedules.connections.frontend_call(&host,&json!({"attachmentId":attachment,"call":"core.attach","params":{"sourceId":source_id,"projectId":"project"}})).await.unwrap();
+                assert!(host.schedules.connections.frontend_browser_lease(&host,&source_id,"project").await.unwrap().is_none());
+                let lease=attached["lease"].as_str().unwrap().to_owned();
                 let session=host.schedules.connections.terminals.borrow()[&lease].clone();
                 assert_eq!(host.schedules.connections.terminals.borrow().len(),1);
-                let attached=host.schedules.connections.frontend_call(&host,&json!({"attachmentId":attachment,"call":"core.attach","params":{"sourceId":source_id,"projectId":"project"}})).await.unwrap();
-                assert_eq!(attached["lease"],lease,"native attach and schedule publication must share the live tool host");
                 let (mut calls,mut call_writer)=host_socket(host.clone()).await;let (mut replies,mut reply_writer)=host_socket(host.clone()).await;
                 send(&mut call_writer,"call","desktop.core.call",json!({"attachmentId":attachment,"call":"core.request","params":{"sourceId":source_id,"projectId":"project","lease":lease,"method":"areal/server/status","params":{}}})).await;
                 let event=crate::wire::read(&mut events).await.unwrap().unwrap();assert_eq!(event["method"],"desktop.core.event");assert_eq!(event["params"]["event"]["coreRequestId"],17);assert_eq!(event["params"]["event"]["coreInstanceId"],"fixture-core");assert_eq!(event["params"]["event"]["coreGeneration"],"generation");assert_eq!(event["params"]["event"]["connectionId"],session.connection_id);assert_eq!(event["params"]["event"]["sourceId"],source_id);assert_eq!(event["params"]["event"]["guiProjectId"],execution_alias);assert_eq!(event["params"]["event"]["workspacePath"],json!(session.service.identity.workspace));
                 send(&mut reply_writer,"reply","desktop.core.callback",json!({"attachmentId":attachment,"requestId":event["params"]["event"]["requestId"],"result":{"handled":true}})).await;
                 assert_eq!(crate::wire::read(&mut replies).await.unwrap().unwrap()["result"]["received"],true);
                 assert_eq!(crate::wire::read(&mut calls).await.unwrap().unwrap()["result"]["result"]["alive"],true);
-                let launch_dir=host.home.join("host/launch").join(storage::digest(b"project"));storage::private_dir(&launch_dir).unwrap();
-                storage::write(&launch_dir.join("inputs.json"),&crate::LaunchInputs{workspace:shared.service.identity.workspace.clone(),cwd:shared.service.identity.workspace.clone(),config_home:root.path().to_owned(),homedir:None,config_path:None,deployment_path:None,schedule_preparation:None,environment:Default::default(),credential_names:Vec::new(),options:Default::default()}).unwrap();
-                let creation=uuid::Uuid::new_v4().to_string();
-                super::super::super::worktree_catalog::prepare_thread_target(&host,"host","project",json!({"requestId":creation})).await.unwrap();
-                let created=super::super::super::worktree_catalog::bind_thread_target_with_lease(&host,"host","project",&creation,json!({"requestId":creation,"dynamicTools":[areal_protocol::desktop::browser_v1_tool()]}),Some(&lease)).await.unwrap();
-                assert_eq!(created["threadId"],"browser-created","creation must use the original Main callback connection");
-                storage::private_dir(&source.core_home.join("thread-owners")).unwrap();
-                storage::write(&source.core_home.join("thread-owners").join(format!("{execution_alias}.json")),&json!(["browser-created","archived"])).unwrap();
-                let scoped=host.schedules.connections.frontend_call(&host,&json!({"attachmentId":attachment,"call":"browser.scope","params":{"projectId":execution_alias,"threadId":"browser-created"}})).await.unwrap();
-                assert_eq!(scoped["projectId"],"project");assert_eq!(scoped["guiProjectId"],execution_alias);assert_eq!(scoped["workspacePath"],json!(session.service.identity.workspace));assert_eq!(scoped["threadId"],"browser-created");assert_eq!(scoped["lease"],lease);
-                assert!(host.schedules.connections.frontend_call(&host,&json!({"attachmentId":attachment,"call":"browser.scope","params":{"projectId":execution_alias,"threadId":"archived"}})).await.is_err());
-
                 assert!(!shared.closed.get());
                 let mut closed_events=session.events.subscribe();
                 event_writer.shutdown().await.unwrap();drop(events);drop(event_writer);

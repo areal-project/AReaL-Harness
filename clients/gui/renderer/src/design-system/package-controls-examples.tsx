@@ -862,7 +862,10 @@ export function PopupAnchorExamples() {
     <section aria-label="弹出层锚点预览" id="popup-anchor-examples">
       <h3>行内弹出层锚点</h3>
       <ConversationNavigation
-        snapshot={{ projects: [project] }}
+        snapshot={{
+          projects: [project],
+          library: { sections: [{ id: "popup-section", title: "示例分组" }] },
+        }}
         services={{}}
         projects={[project]}
         summaries={[]}

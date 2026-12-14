@@ -25,7 +25,6 @@ add("shell", "安装命令行工具到系统路径", "installCommandLineTools");
 add("shell", "退出流程与进度", "onQuitProgress onQuitRequested");
 add("shell", "原生窗口关闭确认与重新显示", "onWindowClosing onWindowOpened");
 add("shell", "桌面自动更新", "updateState downloadUpdate recoverUpdateResources onUpdate");
-add("shell", "内嵌预览窗口", "preview onPreviewEvent");
 add(
   "shell",
   "系统目录选择框",
@@ -40,7 +39,6 @@ add("shell", "读取和订阅窗口、菜单栏与资源恢复状态", "nativeSt
 add("shell", "重试应用桌面代理与 CA 证书网络策略", "retryNetworkPolicy");
 add("shell", "将渲染进程结构化脱敏故障写入本机诊断环", "reportRendererDiagnostic");
 add("shell", "保存本机问题报告与截图", "bugReport");
-add("shell", "管理内嵌浏览器的本机数据", "browserData");
 add("shell", "系统保存诊断文件", "exportDiagnostics");
 add("shell", "显式读取本机供应商密钥", "revealProviderKey");
 add("shell", "选择插件包并消费本机选择票据", "pluginArchive");

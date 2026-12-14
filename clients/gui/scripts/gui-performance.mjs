@@ -3,7 +3,7 @@ import { readHostSnapshot, readProjectService } from "./support/host-observation
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile, readdir, cp, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -29,7 +29,6 @@ import {
   deltaIntervalMs,
   domRows,
   frameCount,
-  fixtureSentinel,
   streamText,
   installRendererInputProbe,
   installFirstUseProbe,
@@ -181,7 +180,6 @@ async function run(variant, mode, round) {
     AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
     AREAL_CORE_CONFIG: join(scratch, "config.toml"),
     AREAL_CORE_DESKTOP_CONFIG: join(scratch, "desktop.json"),
-    AREAL_BROWSER_READ_TEST_TRACE: join(directory, "browser-trace.jsonl"),
   });
   env.NO_PROXY = env.no_proxy = [env.NO_PROXY, env.no_proxy, "127.0.0.1,localhost,::1"]
     .filter(Boolean)
@@ -203,7 +201,6 @@ async function run(variant, mode, round) {
       ],
     }),
   );
-  await writeFile(env.AREAL_BROWSER_READ_TEST_TRACE, "");
   const snapshot = await snapshotApplication(
     variant.gui,
     join(scratch, "source"),
@@ -328,9 +325,7 @@ async function run(variant, mode, round) {
     const create = () =>
       command("create", {
         projectId,
-        browserEnabled: !profiling,
         profile: { id: "fixture", revision: "v1" },
-        options: { preapprovedTools: ["browser_v1"] },
       });
     if (!profiling) {
       const heavy = await create();
@@ -422,49 +417,7 @@ async function run(variant, mode, round) {
       );
     }
     const streamThread = await create();
-    const browserThread = profiling ? null : await create();
-    if (browserThread) {
-      await selectConversation(page, browserThread.threadId);
-      await page.keyboard.press("Meta+t");
-      await page.locator(".preview-panel").waitFor();
-      await page.evaluate((request) => window.arealDesktop.preview(request), {
-        operation: "navigate",
-        projectId,
-        threadId: browserThread.threadId,
-        url: servers.siteUrl,
-      });
-      result.nativePage = await until(
-        () =>
-          application.evaluate(async ({ webContents }, url) => {
-            const contents = webContents
-              .getAllWebContents()
-              .find((item) => item.getURL() === url && !item.isLoadingMainFrame());
-            if (!contents) return null;
-            return {
-              id: contents.id,
-              osPid: contents.getOSProcessId(),
-              facts: await contents.executeJavaScript(
-                `({ nodes: document.querySelectorAll('*').length, frames: Array.from(document.querySelectorAll('iframe')).map(frame => ({ ready: frame.contentDocument?.readyState, nodes: frame.contentDocument?.querySelectorAll('*').length })), title: document.title })`,
-              ),
-            };
-          }, servers.siteUrl),
-        "large native document loaded",
-      );
-      assert.equal(result.nativePage.facts.frames.length, frameCount);
-      assert.ok(result.nativePage.facts.nodes >= domRows * 4);
-      assert.ok(
-        result.nativePage.facts.frames.every(
-          (frame) => frame.ready === "complete" && frame.nodes >= 1200,
-        ),
-      );
-      const claim = await page.evaluate((request) => window.arealDesktop.preview(request), {
-        operation: "claim",
-        projectId,
-        threadId: browserThread.threadId,
-      });
-      servers.state.pageId = claim.browser.pageId;
-      assert.ok(servers.state.pageId);
-    } else await selectConversation(page, streamThread.threadId);
+    await selectConversation(page, streamThread.threadId);
     const descriptor = await readProjectService(binary, env, project);
     const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
     const principal = auth.principals.find((item) => item.permissions?.includes("observe"));
@@ -477,8 +430,7 @@ async function run(variant, mode, round) {
         }),
     });
     observer.onNotification((method, params) => {
-      if (params.threadId !== streamThread.threadId && params.threadId !== browserThread?.threadId)
-        return;
+      if (params.threadId !== streamThread.threadId) return;
       if (method === "item/agentMessage/delta" && params.threadId === streamThread.threadId)
         result.coreDeltas.push({ ...params, receivedAt: Date.now() });
       if (["turn/started", "turn/completed"].includes(method))
@@ -486,8 +438,6 @@ async function run(variant, mode, round) {
     });
     await observer.connect();
     await observer.request("areal/thread/observe", { threadId: streamThread.threadId });
-    if (browserThread)
-      await observer.request("areal/thread/observe", { threadId: browserThread.threadId });
     await sleep(1000);
     result.warmupMs = 1000;
     if (diagnostic) {
@@ -500,6 +450,22 @@ async function run(variant, mode, round) {
     if (!profiling) await page.evaluate(installRendererInputProbe);
     result.rendererStart = await page.evaluate(() => performance.now());
     result.windowStart = await mainEvent(application, "areal-performance-start", true);
+    const browserRun = profiling
+      ? undefined
+      : new Promise((resolveRun) => {
+          execFile(
+            process.execPath,
+            [
+              fileURLToPath(
+                new URL("../../../scripts/shared-host-schedule-smoke.mjs", import.meta.url),
+              ),
+              "--tool-audit",
+              "--ask-preset",
+            ],
+            { env: process.env },
+            (error, stdout, stderr) => resolveRun({ error, stdout, stderr }),
+          );
+        });
     const generatorCpu = process.cpuUsage();
     await command("send", {
       projectId,
@@ -507,12 +473,6 @@ async function run(variant, mode, round) {
       text: "PERFORMANCE_STREAM",
     });
     await until(() => result.coreDeltas.length > 0, "first actual Core delta");
-    if (browserThread)
-      await command("send", {
-        projectId,
-        threadId: browserThread.threadId,
-        text: "PERFORMANCE_BROWSER",
-      });
     if (!profiling) {
       const input = page.getByTestId("chat-input");
       await input.fill("");
@@ -528,20 +488,10 @@ async function run(variant, mode, round) {
         ),
       "stream completed",
     );
-    if (browserThread)
-      await until(
-        () =>
-          result.coreEvents.some(
-            (event) =>
-              event.method === "turn/completed" && event.params.threadId === browserThread.threadId,
-          ),
-        "browser reads completed",
-      );
-    else
-      await page
-        .getByTestId("chat-view")
-        .getByText(/delta_199/)
-        .waitFor();
+    await page
+      .getByTestId("chat-view")
+      .getByText(/delta_199/)
+      .waitFor();
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     );
@@ -610,47 +560,15 @@ async function run(variant, mode, round) {
     );
     if (profiling)
       result.profilerSummary = distribution(result.profiler.map((commit) => commit.actualDuration));
-    if (browserThread) {
-      const browser = (
-        await observer.request("thread/read", {
-          threadId: browserThread.threadId,
-          includeTurns: true,
-        })
-      ).thread;
-      const tools = browser.turns.at(-1).items.filter((item) => item.type === "dynamicToolCall");
-      assert.equal(tools.length, 3);
-      assert.ok(
-        tools.every((item) => item.success === true),
-        "All actual Core browser tools succeed",
-      );
-      assert.ok(
-        JSON.stringify(tools[0]).includes(fixtureSentinel),
-        "AX observation contains the fixture text",
-      );
-      assert.ok(
-        JSON.stringify(tools[1]).includes("Fixed document text 3999"),
-        "Text read reaches the final DOM row",
-      );
-      assert.ok(JSON.stringify(tools[2]).includes("image"), "Core capture returns image evidence");
-      assert.equal(servers.state.toolReceipts.length, 3);
-      assert.ok(
-        servers.state.toolReceipts.every(
-          (receipt) => receipt.at >= streamed[0].startedAt && receipt.at <= streamed[0].finishedAt,
-        ),
-        "Browser reads all complete while the stream is active",
-      );
-      result.browser = {
-        threadId: browserThread.threadId,
-        turn: browser.turns.at(-1),
-        receipts: servers.state.toolReceipts,
-      };
+    if (browserRun) {
+      const { error, stdout, stderr } = await browserRun;
+      if (error) throw Error(stderr || error.message);
+      const { root: artifact, state } = JSON.parse(stdout.trim().split("\n").at(-1));
+      assert.equal(state, "passed");
+      const audit = JSON.parse(await readFile(join(artifact, "result.json"), "utf8"));
+      assert.equal(audit.browserTools.length, 11);
+      result.browser = { artifact, receipts: audit.browserTools };
       await page.screenshot({ path: join(directory, "workload.png") });
-      const png = await application.evaluate(
-        async ({ webContents }, id) =>
-          (await webContents.fromId(id).capturePage()).toPNG().toString("base64"),
-        result.nativePage.id,
-      );
-      await writeFile(join(directory, "native-document.png"), Buffer.from(png, "base64"));
     }
     if (mode === "normal" && round === 0) {
       await until(
@@ -844,7 +762,7 @@ try {
           logicalCores: cpus().length,
         },
         scope:
-          "Real source Electron Main/Renderer, real Core Turns and browser_v1, deterministic local model and site. Normal production and React profiling builds are separate. Keyboard keydown-to-next-animation-frame excludes OS input transit. CPU profiles are separate diagnostic runs and excluded from reported timing. Fresh process/cache profile each round; OS cache retained. No packaged app or real provider claim.",
+          "Real source Electron Main/Renderer, real Core Turns and concurrent isolated Host browser_v1 audit, deterministic local model and site. Normal production and React profiling builds are separate. Keyboard keydown-to-next-animation-frame excludes OS input transit. CPU profiles are separate diagnostic runs and excluded from reported timing. Fresh process/cache profile each round; OS cache retained. No packaged app or real provider claim.",
         verdict:
           "Observations only. Compare medians/ranges across at least five alternating runs and identify the limiting code from diagnostic CPU profiles before claiming a speedup.",
       },

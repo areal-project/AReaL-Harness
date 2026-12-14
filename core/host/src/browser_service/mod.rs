@@ -1,0 +1,366 @@
+//! Host 本代唯一的页面与控制权所有者。连接只持有订阅，不持有页面。
+mod annotation;
+mod capture;
+mod profile;
+mod transfer;
+type FeatureFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Value>> + 'a>>;
+type Handler = for<'a> fn(&'a Host, &'a Page, &'a Value, &'a Value) -> FeatureFuture<'a>;
+
+pub(super) struct Feature {
+    pub enabled: bool,
+    pub validate: fn(&Value) -> Result<()>,
+    pub handle: Handler,
+    pub event: fn(&Value) -> Option<Value>,
+}
+pub(super) fn feature(group: &str) -> Option<&'static Feature> {
+    match group {
+        "browserAnnotationV1" => Some(&annotation::FEATURE),
+        "browserTransferV1" => Some(&transfer::FEATURE),
+        "browserProfileV1" => Some(&profile::FEATURE),
+        _ => None,
+    }
+}
+
+mod bundled;
+mod control;
+mod lifecycle;
+mod provider;
+pub(super) mod runtime_store;
+mod session;
+
+use super::Host;
+use anyhow::{Context, Result, ensure};
+pub(super) use capture::Streams;
+pub(super) use provider::Deployment;
+use serde_json::{Value, json};
+pub(super) use session::Subscriptions;
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    time::Duration,
+};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub(super) struct ClientEntry {
+    pub frames: bool,
+    pub subscriptions: Rc<RefCell<Subscriptions>>,
+    pub methods: Vec<&'static str>,
+}
+
+pub(super) struct Profile {
+    pub id: String,
+    pub generation: std::cell::Cell<u64>,
+    pub exclusive: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Permission {
+    Observe,
+    View,
+    Submit,
+    Browse,
+    Capture,
+    Manage,
+    LocalHuman,
+}
+pub(super) type Permissions = std::collections::BTreeSet<Permission>;
+
+pub(super) fn is_read(method: &str) -> bool {
+    matches!(
+        method,
+        "browser.check"
+            | "browser.session.subscribe"
+            | "browser.annotation.query"
+            | "browser.profile.query"
+    )
+}
+
+pub(super) fn permissions(method: &str, op: &str, frames: bool) -> Permissions {
+    use Permission::*;
+    let mut required = Permissions::from([Observe, View]);
+    if !is_read(method) {
+        required.extend([Submit, Browse]);
+    }
+    if frames || method == "browser.capture" || op == "captureStyleTrialAfter" {
+        required.insert(Capture);
+    }
+    if matches!(op, "clearCache" | "clearAll" | "importChrome" | "devtools") {
+        required.insert(Manage);
+    }
+    if matches!(
+        op,
+        "external"
+            | "devtools"
+            | "allowNextDownload"
+            | "fileHandoff"
+            | "importChrome"
+            | "discoverFrames"
+            | "registerDocument"
+    ) {
+        required.insert(LocalHuman);
+    }
+    required
+}
+
+#[derive(Default)]
+pub(super) struct BrowserService {
+    clients: RefCell<BTreeMap<String, ClientEntry>>,
+    deployment: OnceCell<Deployment>,
+    lifecycle: lifecycle::Lifecycle,
+    profiles: RefCell<BTreeMap<String, Rc<Profile>>>,
+    pages: RefCell<BTreeMap<String, Rc<Page>>>,
+    pub leases: RefCell<BTreeMap<String, String>>,
+    pub attach: tokio::sync::Mutex<()>,
+}
+
+pub(super) struct Authority {
+    pub device: Option<String>,
+    pub remote: Option<(String, Value, gateway_owner::TransportKind, String)>,
+}
+use super::gateway_owner;
+pub(super) struct Page {
+    authority: Authority,
+    principal: String,
+    project: String,
+    lease: String,
+    viewport: RefCell<Value>,
+    tabs: RefCell<Vec<Value>>,
+    state: RefCell<Value>,
+    selection: RefCell<Option<Value>>,
+    document: RefCell<Option<transfer::Document>>,
+    capture: RefCell<Option<Value>>,
+    plan: RefCell<Option<String>>,
+    executing: std::cell::Cell<bool>,
+    drained: tokio::sync::Notify,
+    updates: tokio::sync::broadcast::Sender<Value>,
+}
+impl Host {
+    pub(super) fn browsers(&self) -> &BrowserService {
+        &self.schedules.connections.browsers
+    }
+}
+pub(super) fn uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+pub(super) fn id(s: &Value) -> Result<&str> {
+    s.as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .context("INVALID_PARAMS")
+}
+pub(super) fn validate_uuid(s: &Value) -> Result<&str> {
+    let s = id(s)?;
+    ensure!(
+        Uuid::parse_str(s).is_ok_and(|u| u.to_string() == s),
+        "INVALID_PARAMS"
+    );
+    Ok(s)
+}
+impl BrowserService {
+    pub fn enabled(&self) -> bool {
+        self.deployment().and_then(Deployment::current).is_ok()
+    }
+    pub fn profile(&self, project: &str) -> Rc<Profile> {
+        self.profiles
+            .borrow_mut()
+            .entry(project.into())
+            .or_insert_with(|| {
+                Rc::new(Profile {
+                    id: uuid(),
+                    generation: std::cell::Cell::new(1),
+                    exclusive: Default::default(),
+                })
+            })
+            .clone()
+    }
+    pub fn owns(&self, project: &str) -> bool {
+        self.enabled()
+            && self.deployment.get().is_some_and(|d| {
+                if d.candidate {
+                    d.project_id == project
+                } else {
+                    d.bundled.is_some() || d.projects.contains_key(project)
+                }
+            })
+    }
+    pub fn deployment(&self) -> Result<&Deployment> {
+        ensure!(
+            self.runtime_status().phase != lifecycle::Phase::Draining,
+            "PROVIDER_LOST"
+        );
+        self.deployment
+            .get()
+            .context("BROWSER_DEPENDENCY_MISSING: prefetch the browser runtime locally")
+    }
+    pub fn lookup(&self, page: &Value, principal: &str, project: &str) -> Result<Rc<Page>> {
+        validate_uuid(&page["pageId"])?;
+        let pages = self.pages.borrow();
+        let current = pages
+            .values()
+            .find(|p| p.state.borrow()["fence"]["page"]["sessionId"] == page["sessionId"])
+            .filter(|p| p.principal == principal && p.project == project)
+            .context("FORBIDDEN")?;
+        ensure!(
+            current.state.borrow()["fence"]["page"] == *page,
+            "STALE_GENERATION"
+        );
+        Ok(current.clone())
+    }
+    pub fn reserve(
+        &self,
+        principal: &str,
+        project: &str,
+        lease: String,
+        authority: Authority,
+        params: &Value,
+    ) -> Result<Rc<Page>> {
+        let deployment = self.deployment()?;
+        let page_id = uuid();
+        let page = json!({"target":params["target"],"sessionId":uuid(),"pageId":page_id,"providerGeneration":deployment.generation});
+        let fence = json!({"page":page,"pageGeneration":1,"documentGeneration":1,"controlEpoch":1});
+        let mut pages = self.pages.borrow_mut();
+        pages.retain(|_, p| p.state.borrow()["cleanupConfirmed"] != true);
+        ensure!(pages.len() < 32, "LIMIT_EXCEEDED");
+        ensure!(
+            !pages.values().any(|p| p.project == project
+                && p.state.borrow()["fence"]["page"]["target"]["threadId"]
+                    == params["target"]["threadId"]),
+            "CONTROL_BUSY"
+        );
+        let page = Rc::new(Page {
+            authority,
+            principal: principal.into(),
+            project: project.into(),
+            lease,
+            viewport: RefCell::new(params["viewport"].clone()),
+            tabs: RefCell::new(vec![page]),
+            state: RefCell::new(
+                json!({"fence":fence,"revision":0,"owner":"transferring","phase":"draining","cleanupConfirmed":false}),
+            ),
+            capture: Default::default(),
+            selection: Default::default(),
+            document: Default::default(),
+            plan: Default::default(),
+            executing: Default::default(),
+            drained: Default::default(),
+            updates: tokio::sync::broadcast::channel(32).0,
+        });
+        pages.insert(page_id, page.clone());
+        Ok(page)
+    }
+}
+pub(super) struct Client<'a> {
+    service: &'a BrowserService,
+    connection: String,
+    pub frames: bool,
+    pub subscriptions: Rc<RefCell<Subscriptions>>,
+}
+impl Drop for Client<'_> {
+    fn drop(&mut self) {
+        self.service.clients.borrow_mut().remove(&self.connection);
+    }
+}
+impl BrowserService {
+    pub fn connect(
+        &self,
+        connection: &str,
+        frames: bool,
+        methods: Vec<&'static str>,
+    ) -> Client<'_> {
+        let subscriptions = Rc::new(RefCell::new(Subscriptions::default()));
+        self.clients.borrow_mut().insert(
+            connection.into(),
+            ClientEntry {
+                frames,
+                subscriptions: subscriptions.clone(),
+                methods,
+            },
+        );
+        Client {
+            service: self,
+            connection: connection.into(),
+            frames,
+            subscriptions,
+        }
+    }
+    pub fn client(&self, connection: &str) -> Option<ClientEntry> {
+        self.clients.borrow().get(connection).cloned()
+    }
+    pub fn remove(&self, page: &Rc<Page>) {
+        self.pages.borrow_mut().retain(|_, v| !Rc::ptr_eq(v, page));
+    }
+}
+
+// 意图只在 Host 内存内随已准入任务移动，不能通过传输或回执再提交。
+pub(super) struct Intent {
+    connection: String,
+    expires: std::time::Instant,
+    binding: String,
+}
+impl Intent {
+    fn digest(
+        page: &Page,
+        method: &str,
+        params: &Value,
+        command: &str,
+        connection: &str,
+    ) -> String {
+        areal_local_service::storage::digest(
+            json!([
+                connection,
+                page.principal,
+                page.project,
+                page.lease,
+                page.snapshot()["fence"],
+                method,
+                params["op"],
+                params,
+                command
+            ])
+            .to_string()
+            .as_bytes(),
+        )
+    }
+    pub fn mint(
+        page: &Page,
+        method: &str,
+        params: &Value,
+        command: &str,
+        connection: &str,
+    ) -> Self {
+        Self {
+            connection: connection.into(),
+            expires: std::time::Instant::now()
+                + Duration::from_secs(if method == "browser.session.open" {
+                    35
+                } else {
+                    15
+                }),
+            binding: Self::digest(page, method, params, command, connection),
+        }
+    }
+    fn verify(
+        &self,
+        host: &Host,
+        page: &Page,
+        method: &str,
+        params: &Value,
+        command: &str,
+    ) -> Result<()> {
+        ensure!(
+            std::time::Instant::now() < self.expires
+                && (host.browsers().deployment()?.candidate
+                    || host
+                        .browsers()
+                        .client(&self.connection)
+                        .is_some_and(|c| c.methods.contains(&method)))
+                && self.binding == Self::digest(page, method, params, command, &self.connection),
+            "FORBIDDEN"
+        );
+        Ok(())
+    }
+}

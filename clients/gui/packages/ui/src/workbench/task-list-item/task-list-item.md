@@ -45,4 +45,8 @@ exports: ["MemoTaskItem"]
 
 `WT-IDENTITY-01`（WT-R04～06）：会话名称仍为侧栏主内容；尾部以一个紧凑 GitFork 标明 Worktree。不得为每个会话常驻第二行 UUID 分支或完整路径。正在准备时可以显示准备态，已绑定后才标为“在 Worktree 工作”，取消且未绑定不能留下成功标识。**检查：**`clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.test.tsx`
 
-标识使用可读名称 / tooltip，说明“Worktree”、当前状态与完整分支；目录在工作区详情可读。它与未读点、运行状态分别占位，不相互覆盖。颜色只辅助状态，减弱动效后仍能区分正在准备与已绑定。
+标识使用可读名称 / tooltip，说明“Worktree”、当前状态与完整分支；目录在工作区详情可读。Worktree 与云端标识并排展示，与未读点、运行状态分别占位。颜色只辅助状态，减弱动效后仍能区分正在准备与已绑定。
+
+## 五态视觉、阶段副文与元信息
+
+行首状态槽按优先级依次展示待更新、等待处理（呼吸点）、运行中（步进弧线）、出错、未读、已归档与空闲置顶；运行中与待处理动效挂接 `observeVisibleAnimation` 并在减弱动效下停止。活跃或异常行支持单行语义阶段副文（`stageText`），右侧等宽时间戳（`metaText`）在悬停或操作打开时平滑淡出让位；进行中与待处理会话省略快捷归档并在菜单内通过 `TitleTooltip` 提示完成前暂不可归档。

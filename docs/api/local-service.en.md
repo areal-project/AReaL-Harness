@@ -2,6 +2,8 @@
 
 # Shared local services
 
+**Isolated browser deployment for verification only.** At startup Host reads private `host/browser-candidate.json` and pins projectId, principal, generation and the same-user supervisor socket `browser-provider.sock`. The deployment binds principal, Host generation, provider, target, view, browse, capture and command-specific intent in private `browser-grant.json`. Exercise this with `scripts/shared-host-schedule-smoke.mjs`. Default installations omit this configuration. After negotiating `browserServiceV1`, Unix places context and the write commandId inside params. Unix and Noise reject frames=true.
+
 Electron Main owns the lifetime of the Host it starts. Closing the last window keeps the same Host and Remote connection. Quitting stops that generation and disconnects Remote. Relaunch starts a new generation and restores the saved device grants.
 
 The service layer supports `{kind:"host",hostId,generation}` ownership and `OwnerLifetime`. A trusted owner exclusively holds the lifetime writer and passes identity and the reader through `AREAL_SERVICE_OWNER` and `AREAL_SERVICE_LIFETIME_FD`. The legacy GUI environment remains supported; mixing the two environment groups is rejected. Host owner is an extended descriptor type. Old strict clients must reject the unknown type rather than claim or stop the service. Run `python3 scripts/host-lifetime-smoke.py` to check owner matching, service survival after the management client exits, and full-chain cleanup after writer EOF.

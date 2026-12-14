@@ -9,18 +9,23 @@ describe("ModeBBrowserControlPlane four hard acceptance scenarios", () => {
     if (!prepared.ok) return;
 
     // 批准后用户在执行前点击“接管”切出真实 Chrome 窗口。
-    ctrl.userTakeover();
+    const take = ctrl.beginTransfer("human");
+    expect(ctrl.snapshot().owner).toBe("transferring");
+    expect(ctrl.prepareAction("click").ok).toBe(false);
+    ctrl.commitTransfer(take);
     expect(ctrl.snapshot().owner).toBe("human");
     expect(ctrl.snapshot().presentation).toBe("human_takeover");
 
     const blockedWhileHuman = ctrl.executePreparedPlan(prepared.plan.planId);
     expect(blockedWhileHuman.ok).toBe(false);
     if (!blockedWhileHuman.ok) {
-      expect(blockedWhileHuman.code).toBe("user_preempted");
+      expect(blockedWhileHuman.code).toBe("plan_not_found");
     }
 
     // 即使人工随后归还控制权，旧 controlEpoch 的回调也不得复活执行。
-    ctrl.returnControlToAgent();
+    const release = ctrl.beginTransfer("agent");
+    expect(ctrl.snapshot().owner).toBe("transferring");
+    ctrl.commitTransfer(release);
     const staleAfterReturn = ctrl.validateCallback(prepared.plan.identity);
     expect(staleAfterReturn.ok).toBe(false);
     if (!staleAfterReturn.ok) {
@@ -46,8 +51,13 @@ describe("ModeBBrowserControlPlane four hard acceptance scenarios", () => {
     const dragA = ctrl.beginDrag("ptr-a", { x: 10, y: 10 });
     expect(dragA.ok).toBe(true);
     if (!dragA.ok) return;
-    ctrl.userTakeover();
-    ctrl.returnControlToAgent();
+    const take = ctrl.beginTransfer("human");
+    expect(ctrl.snapshot().owner).toBe("transferring");
+    expect(ctrl.prepareAction("click").ok).toBe(false);
+    ctrl.commitTransfer(take);
+    const release = ctrl.beginTransfer("agent");
+    expect(ctrl.snapshot().owner).toBe("transferring");
+    ctrl.commitTransfer(release);
     const dragB = ctrl.beginDrag("ptr-b", { x: 20, y: 20 });
     expect(dragB.ok).toBe(true);
     if (!dragB.ok) return;
@@ -77,7 +87,7 @@ describe("ModeBBrowserControlPlane four hard acceptance scenarios", () => {
     const lateResult = ctrl.executePreparedPlan(prepared.plan.planId);
     expect(lateResult.ok).toBe(false);
     if (!lateResult.ok) {
-      expect(lateResult.code).toBe("page_generation_stale");
+      expect(lateResult.code).toBe("plan_not_found");
     }
   });
 

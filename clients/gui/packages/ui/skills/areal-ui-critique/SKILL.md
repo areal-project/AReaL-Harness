@@ -22,6 +22,10 @@ pnpm --dir clients/gui audit:layout-shift -- --network slow4g --record-video --l
 
 `test:design` 最后一行 JSON 的 `scratch` 是本次证据目录：截图、计算样式、`manifest.json`、`accessibility.json` 与 `contrast-matrix.json` 都在里面。`audit:ui` 补充采集多视图亮暗/宽窄/18px 的水平溢出、全过程（`loadCls` + `steadyCls` + 挪动元素归因）CLS、Web Animations API 动效时长与 `reduced-motion` 归零情况，并自动合成带编号的 `contact-sheet-overview.png` 供横向视觉比对（可加 `-- --throttle slow4g --record-video` 开启弱网与红框录屏）。`audit:layout-shift` 在隔离真实共享 Web Workbench 上按 Slow 4G + 禁缓存 + 移动端 4× CPU 节流覆盖桌面（1440×900）与手机（390×844）的冷启与核心交互流，输出 `report.md` / `report.json` 及红框录屏，修复后可用 `-- --compare <beforeDir> <afterDir>` 合成左右对比视频。改动涉及的场景没有截图或动态证据时，先补检查用例，再下视觉结论。
 
+两种巡检加 `--record-video` 生成 `videos/media-manifest.json`，对比生成 `compare-manifest.json`。加 `--analyze-video` 调用 R-FLOW-015（`--out-dir` 指定新的分析目录）。复核已有素材用 `pnpm --dir clients/gui audit:video -- --media-manifest <清单> --question-id R-FLOW-015 --task <问题> --out <新目录>`。外发须提供与 runId、questionId、全部 mediaId、类型和 SHA-256 绑定的 `--export-auth-file` 及可用后端凭据，否则按 R-FLOW-022 离线回退（`verified: false`）。候选推断不交给盲审。Hunter 的 `--record-video` 需 ffprobe/ffmpeg，时序结论须有同包相邻帧。
+
+快照单测仅验证自动触发、静音、主动试听与播放拒绝处理。录屏和重建音轨均不能证明实际出声或音画同步，保留 `notVerified: ["live-browser-audio-playback", "macos-coreaudio-output", "audio-visual-sync"]`。
+
 业务与 UI/UX 回归优先在 Web（`test:web-journeys` / `audit:ui`）取证；仅原生标题栏、毛玻璃材质、系统菜单/弹窗、Keychain、IME 组合态与 `WebContentsView` 等桌面外壳能力使用隔离 Electron 验证。
 
 ## 2. 亮暗分别看

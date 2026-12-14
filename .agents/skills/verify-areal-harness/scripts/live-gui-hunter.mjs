@@ -13,10 +13,10 @@
  *
  * 用法：
  *   .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/live-gui-hunter.mjs \
- *     [--name <runId>] [--evidence <dir>] [--session <existing-session.json>] [--strict]
+ *     [--name <runId>] [--evidence <dir>] [--session <existing-session.json>] [--strict] [--record-video]
  */
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -150,13 +150,18 @@ async function main() {
     args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
   });
 
+  const recordVideo = flags["record-video"] === true;
   const context = await browser.newContext({
+    ...(recordVideo ? { recordVideo: { dir: evidencePacksDir, size: { width: 1440, height: 900 } } } : {}),
     viewport: { width: 1440, height: 900 },
     locale: "zh-CN",
     colorScheme: "dark",
   });
   await context.addInitScript(recordToasts);
+  const origin = performance.now();
   const page = await context.newPage();
+  const recording = recordVideo ? page.video() : null;
+  const beforeTimes = new Map();
   page.setDefaultTimeout(20_000);
 
   page.on("pageerror", (err) => {
@@ -365,6 +370,7 @@ async function main() {
     beforeSeq += 1;
     const slug = slot.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32);
     const file = join(evidencePacksDir, `before-${String(beforeSeq).padStart(2, "0")}-${slug}.png`);
+    if (recordVideo) beforeTimes.set(file, performance.now());
     await page.screenshot({ path: file });
     return file;
   }
@@ -587,6 +593,7 @@ async function main() {
             performed: `进入视图 ${stepName}`,
           }
         : null);
+    const timing = {};
     if (effectivePack) {
       packIndex += 1;
       const packId = `EP-${String(packIndex).padStart(2, "0")}`;
@@ -708,7 +715,13 @@ async function main() {
       });
     }
 
+    if (recordVideo) {
+      timing.stepStartedOffsetSec = ((beforeTimes.get(effectivePack?.before) ?? t0) - origin) / 1000;
+      timing.stepEndedOffsetSec = (performance.now() - origin) / 1000;
+      if (effectivePack) Object.assign(report.evidencePacks.at(-1), timing);
+    }
     report.steps.push({
+      ...timing,
       step: stepName,
       durationMs: Math.round(performance.now() - t0),
       uxProblems: ux.problems?.length ?? 0,
@@ -1459,6 +1472,14 @@ async function main() {
     });
     await page.screenshot({ path: join(outDir, "crash-state.png") }).catch(() => {});
   } finally {
+    try {
+      if (recordVideo) await finalizeRecording(context, recording, report, evidencePacksDir);
+    } catch (error) {
+      if (recordVideo) {
+        report.notVerified.push("video-recording");
+        addFinding({ category: "recording", severity: "P1", oracle: "video", detail: error.message });
+      }
+    }
     await browser.close().catch(() => {});
     if (ownsSession && sessionPath) {
       try {
@@ -1501,6 +1522,7 @@ async function main() {
             modelLogSummary: report.modelLogSummary,
             deterministicFindingsCount: report.findings.length,
           },
+          media: report.media,
           packs: report.evidencePacks,
         },
         null,
@@ -1514,4 +1536,50 @@ async function main() {
   }
 }
 
-await main();
+// context.close 后再读取文件。只用解码器报告的实际 PTS，不能把步骤时钟当作视频帧时间。
+export async function finalizeRecording(context, recording, report, dir) {
+  await context.close();
+  const { runId, evidencePacks: packs } = report;
+  const path = await recording.path();
+  const sizeBytes = (await stat(path)).size;
+  if (!sizeBytes) throw new Error("Empty recording");
+  const media = { runId, mediaId: "hunter", kind: "video", role: "implementation", path, sizeBytes };
+  report.media = [media];
+  const options = { encoding: "utf8", timeout: 120000, maxBuffer: 16 * 1024 * 1024 };
+  const probe = JSON.parse(execFileSync("ffprobe", [
+    "-v", "error", "-select_streams", "v:0", "-show_entries",
+    "format=duration:frame=best_effort_timestamp_time", "-of", "json", path,
+  ], options));
+  const durationSeconds = Number(probe.format.duration);
+  if (!(durationSeconds > 0)) throw new Error("Missing recording duration");
+  media.durationSeconds = durationSeconds;
+  const times = probe.frames.map((frame) => Number(frame.best_effort_timestamp_time));
+  const selected = new Map();
+  for (const pack of packs) {
+    const index = times.findIndex((time) => time >= pack.stepStartedOffsetSec);
+    if (index < 0 || !(times[index + 1] > times[index] &&
+        times[index + 1] <= Math.min(pack.stepEndedOffsetSec, durationSeconds))) continue;
+    selected.set(pack, [index, index + 1]);
+  }
+  const indices = [...new Set([...selected.values()].flat())].sort((a, b) => a - b);
+  if (indices.length) {
+    const filter = indices.map((i) => `eq(n,${i})`).join("+");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-i", path, "-vf", `select='${filter}'`,
+      "-fps_mode", "passthrough", join(dir, "frame-%06d.png")], options);
+  }
+  const frames = await Promise.all(indices.map(async (index, i) => {
+    const file = join(dir, `frame-${String(i + 1).padStart(6, "0")}.png`);
+    if (!(await stat(file)).size) throw new Error("Empty keyframe");
+    return { file, timestamp: times[index], index };
+  }));
+  for (const [pack, pair] of selected) {
+    const keyframes = frames.filter(({ index }) => pair.includes(index));
+    pack.images.keyframes = keyframes;
+    pack.temporalEvidence = {
+      runId, packId: pack.packId, mediaId: media.mediaId, durationSeconds,
+      actualFrameTimestamps: keyframes.map((frame) => frame.timestamp),
+    };
+  }
+}
+
+if (import.meta.main) await main();

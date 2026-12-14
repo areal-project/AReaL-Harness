@@ -1162,6 +1162,7 @@ mod tests {
             retained_inputs: None,
             app_reference_seen: None,
             evidence: vec!["ev".into()],
+            dehydrated_tool_media: Vec::new(),
         });
         let meta = crate::store::archive::own::thread_metadata_without_turns(&with_cp, true);
         let cp = meta.context_checkpoint.unwrap();

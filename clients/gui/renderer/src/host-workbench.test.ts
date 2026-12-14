@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { HostClient } from "@areal/client";
+import { HostClient, type ShellRead } from "@areal/client";
 import { call } from "./services.js";
 import {
   chooseHostProject,
@@ -17,20 +17,79 @@ import { refreshModelCatalogs } from "./host-auxiliary-reads.js";
 describe("project registration ownership", () => {
   const root = "/selected/workspace";
   const projectId = "a".repeat(24);
+  const makeShellRead = (
+    overrides: {
+      subscriptionId?: string;
+      connectionId?: string;
+      gatewayGeneration?: string;
+      navState?: "available" | "unknown";
+      hidden?: boolean;
+      omitProjectMeta?: boolean;
+    } = {},
+  ): ShellRead =>
+    ({
+      subscriptionId: overrides.subscriptionId ?? "sub-1",
+      sequence: 0,
+      connectionId: overrides.connectionId ?? "same",
+      gatewayGeneration: overrides.gatewayGeneration ?? "gen-1",
+      snapshot: {
+        projects: [
+          {
+            projectId: "host-other",
+            workspace: root,
+            alias: { sourceId: "other", projectId: "b".repeat(24) },
+            state: "ready",
+            summaries: { state: "fresh", items: [] },
+            attention: { state: "fresh", count: 0 },
+          },
+          {
+            projectId: "host-original",
+            workspace: root,
+            alias: { sourceId: "original", projectId },
+            state: "ready",
+            summaries: { state: "fresh", items: [] },
+            attention: { state: "fresh", count: 0 },
+          },
+        ],
+        navigation: [
+          {
+            sourceId: "original",
+            state: overrides.navState ?? "available",
+            bindings: [{ projectId: "host-original", alias: projectId, owned: true }],
+            projects: overrides.omitProjectMeta
+              ? {}
+              : { [projectId]: overrides.hidden !== undefined ? { hidden: overrides.hidden } : {} },
+            threads: {},
+            projectOrder: [projectId],
+            sections: [],
+            sidebarThreadOrder: [],
+            sidebarRevision: 1,
+            preferences: {},
+            settings: {},
+          },
+        ],
+      },
+    }) as unknown as ShellRead;
+
   it("finds a lost reply by directory and original source without repeating the write", async () => {
     const lost = Object.assign(new Error("timeout"), { clientCode: "TIMEOUT" });
     const workbench = vi.fn().mockRejectedValue(lost);
-    const refreshShell = vi.fn();
-    const projects = [
-      { workspace: root, alias: { sourceId: "other", projectId: "b".repeat(24) } },
-      { workspace: root, alias: { sourceId: "original", projectId } },
-    ];
+    const accepted = makeShellRead({ subscriptionId: "sub-accepted", omitProjectMeta: true });
+    const refreshShell = vi.fn(async () => accepted);
     const client = {
-      snapshot: () => ({ connection: "ready", identity: { connectionId: "same" } }),
+      snapshot: () => ({
+        connection: "ready",
+        identity: {
+          connectionId: "same",
+          hostId: "h1",
+          hostGeneration: "g1",
+          gatewayGeneration: "gen-1",
+        },
+      }),
       writable: () => true,
       workbench,
       refreshShell,
-      readsSnapshot: () => ({ shell: { state: "fresh", value: { snapshot: { projects } } } }),
+      readsSnapshot: () => ({ shell: { state: "fresh", value: accepted } }),
     } as unknown as HostClient;
     expect(await chooseHostProject(client, (register) => register(root), "original")).toBe(
       projectId,
@@ -50,6 +109,202 @@ describe("project registration ownership", () => {
     );
     expect(refreshShell).toHaveBeenCalledTimes(2);
   });
+
+  it("refuses timeout recovery when accepted baseline marks alias hidden or source navigation unknown or readback fails", async () => {
+    const lost = Object.assign(new Error("timeout"), { clientCode: "TIMEOUT" });
+    const makeClient = (shell: ShellRead | null, failRefresh = false) => {
+      const workbench = vi.fn().mockRejectedValue(lost);
+      const refreshShell = vi.fn(async () => {
+        if (failRefresh) throw new Error("shell readback failed");
+        return shell;
+      });
+      const client = {
+        snapshot: () => ({
+          connection: "ready",
+          identity: {
+            connectionId: "same",
+            hostId: "h1",
+            hostGeneration: "g1",
+            gatewayGeneration: "gen-1",
+          },
+        }),
+        writable: () => true,
+        workbench,
+        refreshShell,
+        readsSnapshot: () => ({
+          shell: shell
+            ? { state: "fresh", value: shell }
+            : { state: "fresh", value: makeShellRead() },
+        }),
+      } as unknown as HostClient;
+      return { client, workbench, refreshShell };
+    };
+
+    // (a) hidden: true 必须保持原不确定异常且不重放写入。
+    const hiddenCase = makeClient(makeShellRead({ hidden: true }));
+    await expect(
+      chooseHostProject(hiddenCase.client, (register) => register(root), "original"),
+    ).rejects.toBe(lost);
+    expect(hiddenCase.workbench).toHaveBeenCalledTimes(1);
+
+    // (b) sourceNav.state === "unknown"（即便带 bindings 与空 projects）必须保持原不确定异常。
+    const unknownNavCase = makeClient(
+      makeShellRead({ navState: "unknown", omitProjectMeta: true }),
+    );
+    await expect(
+      chooseHostProject(unknownNavCase.client, (register) => register(root), "original"),
+    ).rejects.toBe(lost);
+    expect(unknownNavCase.workbench).toHaveBeenCalledTimes(1);
+
+    // (c) refreshShell 读回失败必须保留原不确定异常。
+    const failedReadback = makeClient(makeShellRead(), true);
+    await expect(
+      chooseHostProject(failedReadback.client, (register) => register(root), "original"),
+    ).rejects.toBe(lost);
+    expect(failedReadback.workbench).toHaveBeenCalledTimes(1);
+
+    // (d) 明确可见（hidden: false）且基线被接受时成功恢复别名。
+    const visibleCase = makeClient(makeShellRead({ hidden: false }));
+    expect(
+      await chooseHostProject(visibleCase.client, (register) => register(root), "original"),
+    ).toBe(projectId);
+    expect(visibleCase.workbench).toHaveBeenCalledTimes(1);
+  });
+
+  it("B1: superseded recovery refresh on real HostClient never certifies old visible baseline while second refresh is pending or hidden", async () => {
+    const lost = Object.assign(new Error("timeout"), { clientCode: "TIMEOUT" });
+    const deferred = <T>() => {
+      let resolve!: (value: T) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const shellReply = (subscriptionId: string, hidden: boolean) => ({
+      subscriptionId,
+      sequence: 0,
+      connectionId: "conn-b1",
+      gatewayGeneration: "gw-b1",
+      snapshot: {
+        projects: [
+          {
+            projectId: "host-original",
+            workspace: root,
+            projectless: false,
+            alias: { sourceId: "original", projectId },
+            state: "ready",
+            summaries: { state: "fresh", items: [] },
+            attention: { state: "fresh", count: 0 },
+          },
+        ],
+        navigation: [
+          {
+            sourceId: "original",
+            state: "available",
+            bindings: [{ projectId: "host-original", alias: projectId, projectless: false }],
+            projects: { [projectId]: { hidden } },
+            threads: {},
+            projectOrder: [projectId],
+            sections: [],
+            sidebarThreadOrder: [],
+            sidebarRevision: hidden ? 2 : 1,
+            preferences: {},
+            settings: {},
+          },
+        ],
+      },
+    });
+
+    const subscribeA = deferred<Record<string, unknown>>();
+    const subscribeB = deferred<Record<string, unknown>>();
+    let subscribeCalls = 0;
+    const writeCalls: Array<{ method: string; params: unknown }> = [];
+
+    const transport = {
+      request: vi.fn(async (method: string) => {
+        if (method === "shell.unsubscribe") return {};
+        if (method === "shell.subscribe") {
+          subscribeCalls += 1;
+          if (subscribeCalls === 1) return shellReply("sub-old-visible", false);
+          if (subscribeCalls === 2) return subscribeA.promise;
+          return subscribeB.promise;
+        }
+        return {};
+      }),
+      write: vi.fn(async (method: string, params: unknown) => {
+        writeCalls.push({ method, params });
+        throw lost;
+      }),
+      close: vi.fn(),
+    };
+
+    const client = new HostClient({
+      origin: "areal-ui://app",
+      writes: true,
+      bootstrap: async () => ({}),
+      transport: async () => ({
+        transport,
+        identity: {
+          hostId: "host-b1",
+          hostGeneration: "gen-b1",
+          connectionId: "conn-b1",
+          gatewayGeneration: "gw-b1",
+          writeMethods: ["worktree.project.add"],
+        },
+        status: {
+          hostId: "host-b1",
+          generation: "gen-b1",
+          state: "ready",
+          restartPending: false,
+          stopIntent: false,
+          capabilities: [],
+          projects: [],
+        },
+      }),
+    });
+    void client.retry();
+
+    // 等初始可见基线就绪（旧基线为 hidden: false）。
+    await vi.waitFor(() => {
+      expect(client.readsSnapshot().shell.state).toBe("fresh");
+    });
+
+    // 发起 add_project 超时，触发恢复刷新 A。
+    const choosePromise = chooseHostProject(client, (register) => register(root), "original");
+    await vi.waitFor(() => {
+      expect(subscribeCalls).toBe(2);
+    });
+
+    // 在刷新 A 返回之前，另一个调用方发起并发刷新 B（推进 #shellEpoch）。
+    const concurrentRefreshB = client.refreshShell();
+    await vi.waitFor(() => {
+      expect(subscribeCalls).toBe(3);
+    });
+
+    // 刷新 A 先返回，而 B 仍在 pending：刷新 A 被取代返回 null，旧可见基线绝不能被冒认为恢复成功！
+    subscribeA.resolve(shellReply("sub-a-hidden", true));
+    await expect(choosePromise).rejects.toBe(lost);
+    expect(writeCalls).toHaveLength(1);
+    expect(writeCalls[0]).toEqual({
+      method: "worktree.project.add",
+      params: { root, sourceId: "original" },
+    });
+
+    // 随后并发刷新 B 返回 hidden=true，客户端发布隐藏状态。
+    subscribeB.resolve(shellReply("sub-b-hidden", true));
+    const acceptedB = await concurrentRefreshB;
+    expect(acceptedB?.subscriptionId).toBe("sub-b-hidden");
+    expect(
+      acceptedB?.snapshot.navigation?.find((n: { sourceId: string }) => n.sourceId === "original")
+        ?.projects?.[projectId]?.hidden,
+    ).toBe(true);
+
+    client.close();
+  });
+
   it("rejects a changed connection during the picker or after admission", async () => {
     let connectionId = "first";
     const workbench = vi.fn(async () => {

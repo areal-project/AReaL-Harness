@@ -80,45 +80,24 @@ importers:
       '@areal/browser-automation':
         specifier: workspace:*
         version: link:../packages/browser-automation
-      '@areal/browser-data':
-        specifier: workspace:*
-        version: link:../packages/browser-data
-      '@areal/chatgpt-provider':
-        specifier: workspace:*
-        version: link:../packages/chatgpt-provider
       '@areal/client':
         specifier: workspace:*
         version: link:../packages/client
-      '@areal/provider-config':
-        specifier: workspace:*
-        version: link:../../../schemas/provider-config
-      '@areal/remote':
-        specifier: workspace:*
-        version: link:../packages/remote
       '@areal/runtime-client':
         specifier: workspace:*
         version: link:../packages/runtime-client
       '@areal/workbench':
         specifier: workspace:*
         version: link:../packages/workbench
-      '@areal/workspace-git':
-        specifier: workspace:*
-        version: link:../packages/workspace-git
       '@crowecawcaw/xa11y':
         specifier: 0.13.0
         version: 0.13.0
       electron-updater:
         specifier: 6.8.9
         version: 6.8.9(patch_hash=a9461757ba817cd32de6e6c8e3e2204cef79abca0e02c0cdd6a9073752489707)
-      qrcode:
-        specifier: 1.5.4
-        version: 1.5.4
       ws:
         specifier: 8.23.1
         version: 8.23.1
-      yaml:
-        specifier: 2.9.0
-        version: 2.9.0
     devDependencies:
       '@types/node':
         specifier: 24.10.1
@@ -138,6 +117,12 @@ importers:
       playwright-core:
         specifier: 1.57.0
         version: 1.57.0
+      qrcode:
+        specifier: 1.5.4
+        version: 1.5.4
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
 
   oxlint-plugin-areal:
     devDependencies:

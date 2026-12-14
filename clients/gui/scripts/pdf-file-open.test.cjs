@@ -55,7 +55,7 @@ test("PDF bytes follow the selected worktree and reject invalid, oversized, and 
   }
 });
 
-test("HTML documents use the built-in opener with a local thread owner", async () => {
+test("Main refuses HTML browser requests and confines the generic opener to the workspace", async () => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "areal-html-files-")));
   try {
     const root = join(home, "source");
@@ -71,8 +71,6 @@ test("HTML documents use the built-in opener with a local thread owner", async (
     await mkdir(join(directory, "directory.html"));
     const thread = { id: "t", worktree: { state: "ready", directory } };
     const opened = [];
-    let authorized = 0;
-    let handoffError = "";
     const dependencies = {
       backend: {
         snapshot: () => ({
@@ -82,55 +80,33 @@ test("HTML documents use the built-in opener with a local thread owner", async (
       },
       home,
       shell: {
-        openPath: () => assert.fail("HTML uses the built-in browser"),
-        showItemInFolder: () => assert.fail("HTML uses the built-in browser"),
+        openPath: (path) => opened.push(path),
+        showItemInFolder: (path) => opened.push(path),
       },
-      authorize: () => {
-        authorized += 1;
-      },
+      authorize: () => assert.fail("unauthorized file must not reach dispatch"),
       chooseSave: () => assert.fail("opening HTML never saves"),
-      openHtml: async (request) => {
-        opened.push(request.path);
-        assert.equal(request.workspacePath, directory);
-        assert.equal(request.valid(), true);
-        if (handoffError) throw new Error(handoffError);
-        return {
-          pageId: "page",
-          url: "http://document.localhost/entry.html",
-          dispatch: "confirmed",
-        };
-      },
     };
-    const request = { operation: "openHtml", projectId: "p", threadId: "t", path: outside };
-    assert.deepEqual(await fileOpen(dependencies, request), {});
-    assert.deepEqual(await fileOpen(dependencies, { ...request, path: "local.HTM" }), {});
-    assert.deepEqual(opened, [outside, join(directory, "local.HTM")]);
-    assert.equal(authorized, 4);
-    await assert.rejects(fileOpen(dependencies, { ...request, operation: "open" }), /当前工作区/);
-    for (const path of ["alias.html", "alias.txt", "directory.html", "missing.html"])
-      await assert.rejects(fileOpen(dependencies, { ...request, path }));
+    const request = { projectId: "p", threadId: "t" };
+    // 仅 Host 可注册 HTML 文档。桌面通用打开器也不能通过别名越出工作区。
     for (const path of [
+      outside,
+      "local.HTM",
+      "alias.html",
+      "alias.txt",
+      "directory.html",
+      "missing.html",
       "//server/page.html",
-      "\\\\server/page.html",
-      "/\\server/page.html",
-      "\\/server/page.html",
     ])
-      await assert.rejects(fileOpen(dependencies, { ...request, path }), /无效文件打开请求/);
-    await assert.rejects(fileOpen(dependencies, { ...request, threadId: undefined }));
-    await assert.rejects(fileOpen(dependencies, { ...request, threadId: "unknown" }));
-    thread.cloud = { workspace: "remote" };
-    await assert.rejects(fileOpen(dependencies, request), /云端|本地/);
-    delete thread.cloud;
-    thread.worktree.state = "binding";
-    await assert.rejects(fileOpen(dependencies, request), /绑定尚未确认/);
-    thread.worktree.state = "ready";
-    handoffError = "built-in browser failed";
-    await assert.rejects(fileOpen(dependencies, request), /built-in browser failed/);
-    dependencies.authorize = () => {
-      throw new Error("sender no longer authorized");
-    };
-    await assert.rejects(fileOpen(dependencies, request), /sender no longer authorized/);
-    assert.equal(opened.length, 3);
+      await assert.rejects(
+        fileOpen(dependencies, { ...request, operation: "openHtml", path }),
+        /无效文件打开请求/,
+      );
+    for (const path of [outside, "alias.html", "alias.txt"])
+      await assert.rejects(
+        fileOpen(dependencies, { ...request, operation: "open", path }),
+        /当前工作区/,
+      );
+    assert.deepEqual(opened, []);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

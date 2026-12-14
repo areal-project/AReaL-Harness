@@ -9,7 +9,7 @@
  *    生成稳定去重指纹（fingerprint），并可选合并只读 Triage Agent 的根因代码定位，输出 Markdown 诊断报告。
  */
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -81,14 +81,69 @@ export function extractJsonPayload(rawText) {
   }
 }
 
-function collectPackImages(pack) {
+export function collectPackImages(pack) {
   const set = new Set();
   if (pack?.images?.before) set.add(pack.images.before);
   if (pack?.images?.after) set.add(pack.images.after);
   for (const roi of pack?.images?.rois ?? []) {
     if (roi?.file) set.add(roi.file);
   }
+  for (const frame of pack?.images?.keyframes ?? []) {
+    if (frame?.file) set.add(frame.file);
+  }
   return set;
+}
+
+// 授权集来自本次采集的清单，裁判只能引用本包已登记的帧，不能自报路径或时间戳。
+function checkTemporalEvidence(manifest, pack, span, image) {
+  const binding = pack.temporalEvidence;
+  const media = manifest.media?.find((m) => m.mediaId === span?.mediaId);
+  if (!binding || !span || span.kind === "audio" || media?.kind === "audio") return { pending: true };
+  if (span.kind !== undefined && span.kind !== "video") return { pending: true };
+  if (!media || media.kind !== "video" || !manifest.runId || media.runId !== manifest.runId ||
+      binding.runId !== manifest.runId || binding.packId !== pack.packId ||
+      binding.mediaId !== media.mediaId || binding.durationSeconds !== media.durationSeconds ||
+      !Number.isFinite(media.durationSeconds) ||
+      ["runId", "packId", "mediaId", "durationSeconds"].some((key) => span[key] !== binding[key])) {
+    return { error: "temporal media or pack mismatch" };
+  }
+  const { startSeconds, endSeconds, actualFrameTimestamps } = span;
+  if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) ||
+      !(0 <= startSeconds && startSeconds >= pack.stepStartedOffsetSec &&
+        startSeconds < endSeconds && endSeconds <= pack.stepEndedOffsetSec &&
+        endSeconds <= media.durationSeconds)) return { error: "invalid temporal span" };
+  if (!Array.isArray(actualFrameTimestamps) || actualFrameTimestamps.length < 2 ||
+      !pack.images.keyframes?.length) return { pending: true };
+  const frames = actualFrameTimestamps.map((t) => pack.images.keyframes.find((f) => f.timestamp === t));
+  for (const [i, frame] of frames.entries()) {
+    if (!frame || !Number.isInteger(frame.index) || frame.index < 0 ||
+        !Number.isFinite(frame.timestamp) || !binding.actualFrameTimestamps?.includes(frame.timestamp) ||
+        frame.timestamp < startSeconds || frame.timestamp > endSeconds ||
+        !frame.file?.endsWith(".png") || (i && (frame.index !== frames[i-1].index + 1 ||
+          frame.timestamp <= frames[i-1].timestamp || frame.file === frames[i-1].file))) {
+      return { error: "invalid or out-of-span keyframe" };
+    }
+  }
+  if (!frames.some((frame) => frame.file === image)) return { error: "unbound keyframe" };
+  const { runId, packId, mediaId, durationSeconds } = binding;
+  return { evidence: { runId, packId, mediaId, durationSeconds, startSeconds, endSeconds, actualFrameTimestamps, frames } };
+}
+
+export async function loadEvidencePacks(path) {
+  const manifest = JSON.parse(await readFile(resolve(path), "utf8"));
+  for (const pack of manifest.packs ?? []) {
+    for (const frame of pack.images?.keyframes ?? []) {
+      const png = await readFile(frame.file);
+      if (!frame.file.endsWith(".png") || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {
+        throw new Error("Invalid keyframe PNG");
+      }
+    }
+  }
+  for (const media of manifest.media ?? []) {
+    const file = await stat(media.path);
+    if (!file.isFile() || !file.size || file.size !== media.sizeBytes) throw new Error("Missing or changed recording");
+  }
+  return manifest;
 }
 
 /** 生成零源码、无内部实现暗示的失忆 Defect Oracle 输入简报 */
@@ -170,6 +225,12 @@ export function buildOraclePrompt(manifest) {
     for (const roi of pack.images?.rois ?? []) {
       lines.push(`- **ROI 局部放大（${roi.label ?? roi.slot}）**：\`${roi.file}\``);
     }
+    if (pack.temporalEvidence) {
+      const { runId, packId, mediaId, durationSeconds, actualFrameTimestamps } = pack.temporalEvidence;
+      lines.push("- 时序观察须在 defects[] 的 temporalEvidence 中复制以下字段，并填入相邻帧起止秒数 startSeconds、endSeconds，evidenceImage 选其中一帧。");
+      lines.push(JSON.stringify({ runId, packId, mediaId, durationSeconds, actualFrameTimestamps }));
+      for (const frame of pack.images.keyframes ?? []) lines.push(`- ${frame.timestamp}s: \`${frame.file}\``);
+    }
     // 剔除空数组噪音，保持 Ground Truth 紧凑可读
     const compactTruth = {
       rootTheme: pack.groundTruth?.digest?.rootTheme,
@@ -214,6 +275,7 @@ export function validateOracleOutput(rawOutput, manifest, triageMap = null) {
 
   const defects = [];
   const rejected = [];
+  const pending = [];
   const seenFingerprints = new Set();
 
   for (let i = 0; i < rawDefects.length; i += 1) {
@@ -253,6 +315,16 @@ export function validateOracleOutput(rawOutput, manifest, triageMap = null) {
       }
     }
 
+    let temporalEvidence;
+    if (pack && ("temporalEvidence" in Object(item) || pack.images?.keyframes?.some((f) => f.file === evidenceImage))) {
+      const checked = checkTemporalEvidence(manifest, pack, item.temporalEvidence, evidenceImage);
+      if (checked.pending) {
+        pending.push({ index: i, raw: item, reason: "Missing adjacent visual evidence" });
+        continue;
+      }
+      if (checked.error) reasons.push(checked.error);
+      temporalEvidence = checked.evidence;
+    }
     if (reasons.length > 0) {
       rejected.push({ index: i, raw: item, reasons });
       continue;
@@ -293,6 +365,7 @@ export function validateOracleOutput(rawOutput, manifest, triageMap = null) {
       severity: item.severity,
       region,
       evidenceImage,
+      ...(temporalEvidence && { temporalEvidence }),
       visual_evidence: visual,
       truth_conflict: conflict,
       triage,
@@ -336,6 +409,7 @@ export function validateOracleOutput(rawOutput, manifest, triageMap = null) {
     },
     defects,
     rejected,
+    ...(pending.length && { pending }),
     uxAdvisories,
     cleanPacks,
   };
@@ -375,6 +449,11 @@ export function renderDiagnosisMarkdown(validated) {
       lines.push(`- **真相冲突**：${d.truth_conflict}`);
       lines.push(`- **证据截图**：[${d.evidenceImage.split("/").pop()}](file://${d.evidenceImage})`);
       lines.push(`- **去重指纹**：\`${d.fingerprint}\``);
+      if (d.temporalEvidence) {
+        const { runId, packId, mediaId, durationSeconds, startSeconds, endSeconds, frames } = d.temporalEvidence;
+        lines.push(`- **时序证据**：${runId} / ${packId} / ${mediaId} · ${startSeconds}–${endSeconds}s / ${durationSeconds}s`);
+        for (const frame of frames) lines.push(`  - [${frame.timestamp}s](file://${frame.file})`);
+      }
       if (d.triage) {
         lines.push(`- **只读 Triage 根因定位（推断）**：${d.triage.rootCauseHypothesis ?? ""}`);
         if (Array.isArray(d.triage.suspectedFiles) && d.triage.suspectedFiles.length > 0) {
@@ -397,6 +476,7 @@ export function renderDiagnosisMarkdown(validated) {
     }
   }
 
+  if (validated.pending?.length) lines.push(`待核验时序观察（缺少相邻画面）：${validated.pending.length} 条`, "");
   lines.push("## 二、被校验器自动拦截的噪音条目（Rejected Noise）", "");
   if (validated.rejected.length === 0) {
     lines.push("无被拦截条目（Oracle 输出全部符合强举证门槛）。", "");
@@ -428,7 +508,7 @@ async function runCli() {
 
   if (command === "prepare-prompt") {
     if (!flags.packs) throw new Error("Missing --packs <manifest.json>");
-    const manifest = JSON.parse(await readFile(resolve(flags.packs), "utf8"));
+    const manifest = await loadEvidencePacks(flags.packs);
     const prompt = buildOraclePrompt(manifest);
     if (flags.out) {
       await writeFile(resolve(flags.out), prompt);
@@ -443,7 +523,7 @@ async function runCli() {
     if (!flags.input || !flags.packs) {
       throw new Error("Missing --input <raw-verdict.json> and --packs <manifest.json>");
     }
-    const manifest = JSON.parse(await readFile(resolve(flags.packs), "utf8"));
+    const manifest = await loadEvidencePacks(flags.packs);
     const rawText = await readFile(resolve(flags.input), "utf8");
     const rawJson = extractJsonPayload(rawText);
 

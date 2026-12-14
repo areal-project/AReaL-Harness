@@ -6,10 +6,18 @@
   "dependencies": {
     "areal-nsh-native": {
       "path": "ext/areal-nsh-native"
+    },
+    "nsh-icon": "0.2.4",
+    "nsh-icon-lucide": "0.2.4",
+    "nsh-longbridge": {
+      "github": "longbridge/nsh-longbridge",
+      "rev": "a1b62cce38f403fa4b6f5305f3e892d0e0472b12"
     }
   },
   "capabilities": {
     "application": true,
+    "openUrl": { "schemes": ["http"] },
+    "picker": true,
     "windows": true,
     "network": {
       "hosts": [

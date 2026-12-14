@@ -1,5 +1,6 @@
 """发行归档、formula 和版本化安装的回归。"""
 
+import base64
 import hashlib
 import importlib.util
 import io
@@ -35,6 +36,39 @@ class ReleaseTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+
+    def test_package_requires_compiled_browser_pin_for_selected_descriptor(self):
+        key = bytes.fromhex("302a300506032b6570032100") + bytes(range(32))
+        public = self.root / "key.pem"
+        public.write_text(
+            "-----BEGIN PUBLIC KEY-----\n"
+            + base64.b64encode(key).decode()
+            + "\n-----END PUBLIC KEY-----\n"
+        )
+        descriptor = self.root / "areal-browser-runtime-v1.json"
+        data = {
+            "schemaVersion": 1,
+            "platform": "darwin",
+            "arch": "arm64",
+            "runtimeAbi": 1,
+            "securityEpoch": 1,
+            "archive": {"sha256": "a" * 64},
+            "signature": {"algorithm": "ed25519", "keyId": hashlib.sha256(key).hexdigest()},
+        }
+        descriptor.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")))
+        binary = self.root / "areal"
+        binary.write_bytes(b"unrelated")
+        with self.assertRaisesRegex(ValueError, "Rebuild Host"):
+            package.check_browser_runtime(binary, self.root, public)
+        binary.write_bytes(package.browser_runtime_pin(self.root, public).encode())
+        self.assertEqual(
+            package.check_browser_runtime(binary, self.root, public),
+            hashlib.sha256(descriptor.read_bytes()).hexdigest(),
+        )
+        data["archive"]["sha256"] = "0" * 64
+        descriptor.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")))
+        with self.assertRaisesRegex(ValueError, "Incompatible"):
+            package.check_browser_runtime(binary, self.root, public)
 
     def private_shell(self, repository):
         directory = repository / "target/debug/shells"

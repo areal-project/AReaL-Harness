@@ -244,13 +244,13 @@ async function provenance() {
     "packages/browser-automation/dist/host-tool.cjs",
     "app/src/core/service-client.cjs",
     "../../core/host/src/workbench_frontend.rs",
-    "app/src/core/preview-native/native-targets.cjs",
+    "packages/browser-automation/src/modeBPages.ts",
     "packages/browser-automation/src/upstream/browser/browserPlaywrightLocatorExecutor.ts",
     "packages/browser-automation/dist/index.cjs",
-    "app/src/core/preview-native/documents.cjs",
+    "packages/browser-automation/src/features/transfer.ts",
     "renderer/dist/index.html",
     "pnpm-lock.yaml",
-    "packages/browser-automation/dist/electron.cjs",
+    "packages/browser-automation/dist/modeBWorker.cjs",
   ];
   const assets = await readdir(join(gui, "renderer/dist/assets")).catch(() => []);
   paths.push(

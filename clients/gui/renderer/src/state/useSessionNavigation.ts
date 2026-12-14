@@ -176,6 +176,11 @@ export function useSessionNavigation(
     () => snapshot.library ?? { projects: {}, threads: {}, projectOrder: [], settings: {} },
     [snapshot.library],
   );
+  const hiddenProjects = useMemo(
+    () =>
+      snapshot.projects.filter((p) => !p.projectless && library.projects?.[p.id]?.hidden === true),
+    [snapshot.projects, library],
+  );
   const projects = useMemo(
     () =>
       snapshot.projects
@@ -914,6 +919,7 @@ export function useSessionNavigation(
     snapshot,
     library,
     projects,
+    hiddenProjects,
     summaries,
     project,
     thread,

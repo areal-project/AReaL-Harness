@@ -545,6 +545,7 @@ test("preload window close rejects detached listeners and ignores their late suc
   ipc.send = (channel, value) => replies.push({ channel, ...value });
   let bridge;
   runInNewContext(readFileSync(preloadPath, "utf8"), {
+    process: { env: {} },
     require: (name) => {
       assert.equal(name, "electron");
       return {
@@ -557,6 +558,9 @@ test("preload window close rejects detached listeners and ignores their late suc
       };
     },
   });
+  assert.equal(bridge.hostBrowser, true);
+  for (const key of ["preview", "onPreviewEvent", "browserData"])
+    assert.equal(key in bridge, false);
   let complete;
   const stop = bridge.onWindowClosing(
     () =>

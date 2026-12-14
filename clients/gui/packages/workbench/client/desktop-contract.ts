@@ -1,5 +1,3 @@
-import type { PreviewRequest } from "./desktop-contract/types/preview.js";
-export type * from "./desktop-contract/types/preview.js";
 import * as conversation from "@areal/workbench/desktop-contract/conversation";
 import * as desktopControl from "@areal/workbench/desktop-contract/desktop-control";
 import * as provider from "@areal/workbench/desktop-contract/provider";
@@ -27,7 +25,6 @@ import { validateResponse as validateDesktopControlResponse } from "@areal/workb
 export type DesktopInvokeArguments = {
   "areal-core:choose-project-directory": [];
   "areal-core:bug-report": [request: unknown];
-  "areal-core:browser-data": [request: unknown];
   "areal-core:export-diagnostics": [request: unknown];
   "areal-core:reveal-provider-key": [request: unknown];
   "areal-core:terminal-process": [
@@ -46,7 +43,6 @@ export type DesktopInvokeArguments = {
   "areal-core:notification-consumed": [id: unknown];
   "areal-core:notification-target": [];
   "areal-core:present-ready": [];
-  "areal-core:preview": [request: unknown];
   "areal-core:retry-network-policy": [];
   "areal-core:native-state": [];
   "areal-core:snap-shot-state": [];
@@ -73,7 +69,6 @@ export type DesktopSendArguments = {
 };
 export type DesktopEventArguments = {
   "areal-core:notification-open": [];
-  "areal-core:preview-event": [event: unknown];
   "areal-core:snap-shot-event": [event: unknown];
   "areal-core:native-state-changed": [state: unknown];
   "areal-core:quit-progress": [progress: unknown];
@@ -127,7 +122,6 @@ export type DesktopBridge = {
   fileOpen: BridgeInvoke<"areal-core:file-open">;
   openExternal?: BridgeInvoke<"areal-core:open-external">;
   theme: BridgeInvoke<"areal-core:theme">;
-  preview: BridgeInvoke<"areal-core:preview">;
   retryNetworkPolicy?: BridgeInvoke<"areal-core:retry-network-policy">;
   updateState: BridgeInvoke<"areal-core:update-state">;
   downloadUpdate: BridgeInvoke<"areal-core:update-download">;
@@ -136,7 +130,6 @@ export type DesktopBridge = {
   reportRendererDiagnostic?: (record: unknown) => void;
   nativeState: BridgeInvoke<"areal-core:native-state">;
   onNativeState: (listener: (value: unknown) => void) => () => void;
-  onPreviewEvent: (listener: (value: unknown) => void) => () => void;
   onTheme: (listener: (value: unknown) => void) => () => void;
   onUpdate: (listener: (value: unknown) => void) => () => void;
   onQuitProgress: (listener: (value: QuitProgress) => void) => () => void;
@@ -414,184 +407,6 @@ function validateCommand(
   }
 }
 
-const validatePreview: (request: unknown) => asserts request is PreviewRequest = (request) => {
-  if (!record(request) || typeof request.operation !== "string") invalid();
-  if (request.operation === "hide") {
-    if (
-      request.captureId !== undefined &&
-      (!identifier(request.captureId) ||
-        !identifier(request.projectId) ||
-        !identifier(request.threadId) ||
-        !identifier(request.pageId))
-    )
-      invalid();
-    return;
-  }
-  if (
-    ![
-      "setViewport",
-      "show",
-      "navigate",
-      "back",
-      "forward",
-      "reload",
-      "stop",
-      "state",
-      "external",
-      "devtools",
-      "openLink",
-      "release",
-      "claim",
-      "takeover",
-      "captureRegion",
-      "captureElement",
-      "selectElement",
-      "cancelElementSelection",
-      "checkElement",
-      "endRegion",
-      "beginStyleTrial",
-      "applyStyleTrial",
-      "undoStyleTrial",
-      "redoStyleTrial",
-      "styleTrialState",
-      "captureStyleTrialAfter",
-      "clearStyleTrial",
-      "newPage",
-      "selectPage",
-      "subscribe",
-      "unsubscribe",
-      "allowNextDownload",
-      "cancelFileHandoff",
-      "cancelDownload",
-      "authorizeFrameOrigin",
-      "reloadFrameOrigin",
-      "revokeFrameOrigin",
-    ].includes(String(request.operation)) ||
-    !identifier(request.projectId) ||
-    !identifier(request.threadId)
-  )
-    invalid();
-  if (
-    ["authorizeFrameOrigin", "reloadFrameOrigin", "revokeFrameOrigin"].includes(
-      String(request.operation),
-    ) &&
-    (!identifier(request.pageId) ||
-      request.userIntent !== true ||
-      Object.keys(request).some(
-        (key) => !["operation", "projectId", "threadId", "pageId", "userIntent"].includes(key),
-      ))
-  )
-    invalid();
-  if (request.operation === "setViewport") {
-    const value = request.viewport;
-    if (!identifier(request.pageId) || !record(value)) invalid();
-    if (value.mode === "auto") {
-      if (Object.keys(value).some((key) => key !== "mode")) invalid();
-    } else if (value.mode === "device") {
-      if (
-        Object.keys(value).some((key) => !["mode", "width", "height"].includes(key)) ||
-        ![value.width, value.height].every(
-          (size) =>
-            typeof size === "number" && Number.isSafeInteger(size) && size >= 240 && size <= 2560,
-        )
-      )
-        invalid();
-    } else invalid();
-  }
-  if (request.url !== undefined && typeof request.url !== "string") invalid();
-  if (request.pageId !== undefined && !identifier(request.pageId)) invalid();
-  if (request.captureId !== undefined && !identifier(request.captureId)) invalid();
-  if (request.downloadId !== undefined && !identifier(request.downloadId)) invalid();
-  if (
-    ["allowNextDownload", "cancelFileHandoff", "cancelDownload"].includes(
-      String(request.operation),
-    ) &&
-    Object.keys(request).some(
-      (key) =>
-        !["operation", "projectId", "threadId", "pageId", "downloadId", "userIntent"].includes(key),
-    )
-  )
-    invalid();
-  if (
-    ["allowNextDownload", "cancelFileHandoff", "cancelDownload"].includes(
-      String(request.operation),
-    ) &&
-    !identifier(request.pageId)
-  )
-    invalid();
-  if (request.operation === "cancelDownload" && !identifier(request.downloadId)) invalid();
-  if (
-    ["allowNextDownload", "cancelDownload"].includes(String(request.operation)) &&
-    request.userIntent !== true
-  )
-    invalid();
-  if (
-    request.operation === "endRegion" &&
-    (!identifier(request.pageId) || !identifier(request.captureId))
-  )
-    invalid();
-  if (
-    request.operation === "checkElement" &&
-    (!identifier(request.pageId) || !identifier(request.captureId))
-  )
-    invalid();
-  if (request.operation === "checkElement" && !identifier(request.elementId)) invalid();
-  if (
-    request.operation === "selectElement" &&
-    (!identifier(request.pageId) ||
-      !identifier(request.captureId) ||
-      ![request.x, request.y].every(
-        (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
-      ))
-  )
-    invalid();
-  if (
-    request.operation === "beginStyleTrial" &&
-    (!identifier(request.pageId) ||
-      !identifier(request.captureId) ||
-      !identifier(request.elementId))
-  )
-    invalid();
-  if (
-    [
-      "applyStyleTrial",
-      "undoStyleTrial",
-      "redoStyleTrial",
-      "styleTrialState",
-      "captureStyleTrialAfter",
-      "clearStyleTrial",
-    ].includes(String(request.operation)) &&
-    (!identifier(request.pageId) || !identifier(request.trialId))
-  )
-    invalid();
-  if (
-    request.operation === "applyStyleTrial" &&
-    (typeof request.property !== "string" ||
-      typeof request.value !== "string" ||
-      request.property.length > 40 ||
-      request.value.length > 500)
-  )
-    invalid();
-  if (request.userIntent !== undefined && typeof request.userIntent !== "boolean") invalid();
-  if (request.operation === "release" && request.userIntent !== true) invalid();
-  if (request.operation === "selectPage" && !identifier(request.pageId)) invalid();
-  if (
-    ["navigate", "openLink"].includes(String(request.operation)) &&
-    typeof request.url !== "string"
-  )
-    invalid();
-  if (request.visible !== undefined && typeof request.visible !== "boolean") invalid();
-  const bounds = request.bounds;
-  if (
-    bounds !== undefined &&
-    (!record(bounds) ||
-      !["x", "y", "width", "height"].every(
-        (key) => typeof bounds[key] === "number" && Number.isFinite(bounds[key]),
-      ))
-  )
-    invalid();
-};
-
 function validateCommandResponse<N extends ActionName, P extends CommandParams<N>>(
   name: N,
   params: P,
@@ -759,6 +574,5 @@ export {
   readCommandInvocation,
   validateCommandResponse,
   commandResponseError,
-  validatePreview,
   desktopError,
 };

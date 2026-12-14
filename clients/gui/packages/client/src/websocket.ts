@@ -1,3 +1,4 @@
+import { browserOffers as offeredGroups } from "./browser.js";
 import type { HostStatus, LoopbackHelloParams } from "./protocol.js";
 import { readHostBootstrap, record, type HostBootstrap } from "./bootstrap.js";
 import type { JsonObject } from "./read-state.js";
@@ -79,6 +80,12 @@ export async function connectWebSocket(
       : undefined;
   if (!current()) throw new Error("Connection cancelled");
   const socket = createSocket(bootstrap.websocketUrl);
+  const browser =
+    options.origin === "areal-ui://app" ? (options.browserChannel ?? options.browser) : undefined;
+  const browserOffers = browser ? offeredGroups : [];
+  const browserReads = new Set<string>();
+  const browserWrites = new Set<string>();
+  if (browser) socket.binaryType = "arraybuffer";
   let sequence = 0;
   const pending = new Map<string, Pending>();
   const timedOutOpens = new Map<string, ReadContext | undefined>();
@@ -95,6 +102,11 @@ export async function connectWebSocket(
     new Promise<unknown>((resolve, reject) => {
       if (!current() || socket.readyState !== WebSocket.OPEN)
         return reject(clientError("DISCONNECTED", "Connection unavailable"));
+      if (
+        method.startsWith("browser.") &&
+        (!browserReads.has(method) || !context?.serviceGeneration)
+      )
+        return reject(Error("Browser query unavailable"));
       const id = String(++sequence);
       // 与 Host 端到端预算对齐（Cloud 135s < 150s，本地 25s < 35s），
       // 且单次会话读取超时绝不拆毁整条 Host WebSocket；若迟到回复携带 subscriptionId 则主动关闭释放配额。
@@ -127,6 +139,9 @@ export async function connectWebSocket(
               ? {
                   context: {
                     projectId: context.projectId,
+                    ...(method.startsWith("browser.")
+                      ? { gatewayGeneration: generation, grantRevision: 0 }
+                      : {}),
                     ...(context.serviceGeneration
                       ? { serviceGeneration: context.serviceGeneration }
                       : {}),
@@ -159,6 +174,8 @@ export async function connectWebSocket(
         );
       }
       const id = String(++sequence);
+      if (method.startsWith("browser.") && (!browserWrites.has(method) || !commandId))
+        return reject(Error("Browser command unavailable"));
       // Cloud 沙箱首次启动或休眠唤醒耗时较长，project.activate 与 cloudSession 共用 150s 预算。
       const isCloudWrite =
         (method === "desktop.command" && params.command === "cloudSession") ||
@@ -210,7 +227,8 @@ export async function connectWebSocket(
     });
   signal.addEventListener("abort", close, { once: true });
   const transport = { request, write, close };
-  let connected = false;
+  let connected = false,
+    browserNegotiated = false;
   let connectionIdentity: ReadConnectionIdentity | undefined;
   await new Promise<void>((resolve, reject) => {
     const deadline = setTimeout(() => {
@@ -232,7 +250,10 @@ export async function connectWebSocket(
       }
       pending.clear();
       reject(clientError("DISCONNECTED", "Host disconnected"));
-      if (connected && current()) onClose();
+      if (connected && current()) {
+        browser?.connect();
+        onClose();
+      }
     };
     socket.onopen = () => {
       if (!current() || !bootstrap) {
@@ -247,6 +268,8 @@ export async function connectWebSocket(
           ? [
               "gui-read-v1",
               "gui-write-v1",
+              ...browserOffers,
+              ...(browser ? ["browserFramesV1"] : []),
               "persistedHistoryV1",
               "sessionOpenAutoV1",
               "activationErrorV1",
@@ -254,6 +277,7 @@ export async function connectWebSocket(
             ]
           : [
               "gui-read-v1",
+              ...browserOffers,
               "persistedHistoryV1",
               "sessionOpenAutoV1",
               "activationErrorV1",
@@ -278,6 +302,13 @@ export async function connectWebSocket(
             value.negotiatedCapabilities.includes("gui-write-v1") &&
             Array.isArray(value.writeMethods) &&
             record(value.writeLimits);
+          if (browser && value.negotiatedCapabilities.includes("browserServiceV1")) {
+            browserNegotiated = true;
+            if (Array.isArray(value.methods))
+              for (const m of value.methods) if (typeof m === "string") browserReads.add(m);
+            if (writable && Array.isArray(value.writeMethods))
+              for (const m of value.writeMethods) if (typeof m === "string") browserWrites.add(m);
+          }
           connectionIdentity = {
             hostId,
             hostGeneration: generation,
@@ -311,11 +342,26 @@ export async function connectWebSocket(
     socket.onmessage = (event) => {
       if (!current()) return;
       try {
+        if (browser && event.data instanceof ArrayBuffer) {
+          void browser.frame(event.data);
+          return;
+        }
         if (typeof event.data !== "string" || exceedsHostFrameLimit(event.data))
           throw new Error("Invalid Host frame");
         const message: unknown = JSON.parse(event.data);
         if (!record(message) || message.version !== 1) throw new Error("Invalid Host envelope");
         if (typeof message.method === "string") {
+          if (
+            browser &&
+            (message.method === "browser.updated" || message.method === "browser.invalidated")
+          ) {
+            browser.event(
+              message.params as
+                | import("./protocol.js").BrowserUpdated
+                | import("./protocol.js").BrowserInvalidated,
+            );
+            return;
+          }
           onEvent(message.params);
           return;
         }
@@ -389,6 +435,11 @@ export async function connectWebSocket(
     const status = readStatus(result);
     connected = true;
     if (!connectionIdentity) throw new Error("Missing Host connection identity");
+    if (current() && browserNegotiated)
+      browser?.connect(
+        { request, close, ...(connectionIdentity.writeMethods ? { write } : {}) },
+        new Set([...browserReads, ...browserWrites]),
+      );
     return { transport, status, identity: connectionIdentity };
   } catch (error) {
     close();

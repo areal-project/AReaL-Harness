@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { IntlProvider } from "react-intl";
 import { catalogs } from "../i18n/messages.js";
-import { ConversationHeader } from "./WorkbenchChrome.js";
+import { ConversationHeader, WorkbenchRail } from "./WorkbenchChrome.js";
 
 vi.mock("../PlatformReadContext.js", () => ({
   useReadOnly: () => false,
@@ -79,5 +79,75 @@ describe("ConversationHeader loading slot stability", () => {
       empty: false,
     });
     expect(activeHtml).toContain('data-testid="resources-popover"');
+  });
+});
+
+describe("WorkbenchRail minimal ambient status dot (PR-S2)", () => {
+  const renderRail = (summaries: Array<Record<string, unknown>>) =>
+    renderToStaticMarkup(
+      createElement(
+        IntlProvider,
+        { locale: "en", defaultLocale: "en", messages: catalogs.en },
+        createElement(WorkbenchRail, {
+          session: {
+            project: { id: "p1", core: { connectionGeneration: "gen-1" } },
+            threadId: "t1",
+            summaries,
+            recordWorkspaceLocation: vi.fn(),
+          } as unknown as Parameters<typeof WorkbenchRail>[0]["session"],
+          surfaces: {
+            settingsOpen: false,
+            pluginsOpen: false,
+            botsOpen: false,
+            trajectoryAttention: false,
+            rememberPluginTask: vi.fn(),
+            leavePlugins: vi.fn(),
+            leaveBots: vi.fn(),
+            leaveSettings: vi.fn(),
+            openMarketplace: vi.fn(),
+            openBots: vi.fn(),
+          } as unknown as Parameters<typeof WorkbenchRail>[0]["surfaces"],
+          tasks: {
+            close: vi.fn(),
+            openCatalog: vi.fn(),
+          } as unknown as Parameters<typeof WorkbenchRail>[0]["tasks"],
+          taskSurface: null,
+          services: {
+            capabilities: {},
+          } as unknown as Parameters<typeof WorkbenchRail>[0]["services"],
+          requestNavigation: vi.fn() as never,
+          setSidebar: vi.fn(),
+          showPanel: vi.fn(),
+        }),
+      ),
+    );
+
+  it("aggregates non-archived home status with priority attention > failed > working > unread > none without numeric badges", () => {
+    expect(renderRail([])).not.toContain('data-testid="rail-status-dot-home"');
+
+    // Archived attention is ignored.
+    expect(
+      renderRail([{ archived: true, attention: true, failed: true, running: true }]),
+    ).not.toContain('data-testid="rail-status-dot-home"');
+
+    expect(renderRail([{ archived: false, unread: true }])).toContain('data-status="unread"');
+    expect(
+      renderRail([
+        { archived: false, unread: true },
+        { archived: false, running: true },
+      ]),
+    ).toContain('data-status="working"');
+    expect(
+      renderRail([
+        { archived: false, running: true },
+        { archived: false, failed: true },
+      ]),
+    ).toContain('data-status="failed"');
+    expect(
+      renderRail([
+        { archived: false, failed: true },
+        { archived: false, attention: true },
+      ]),
+    ).toContain('data-status="attention"');
   });
 });

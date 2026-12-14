@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { finalizeRecording } from "./live-gui-hunter.mjs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
   buildOraclePrompt,
+  collectPackImages,
+  loadEvidencePacks,
   computeFingerprint,
   extractJsonPayload,
   renderDiagnosisMarkdown,
@@ -193,4 +199,92 @@ test("validateOracleOutput accepts evidence-backed defects and rejects vague or 
 test("extractJsonPayload handles fenced markdown blocks", () => {
   const parsed = extractJsonPayload('说明如下：\n```json\n{"defects":[],"uxAdvisories":[],"cleanPacks":["EP-01"]}\n```');
   assert.deepEqual(parsed.cleanPacks, ["EP-01"]);
+});
+
+function temporalCase() {
+  const manifest = structuredClone(sampleManifest);
+  const pack = manifest.packs[0];
+  const media = { runId: manifest.runId, mediaId: "hunter", kind: "video", durationSeconds: 5 };
+  manifest.media = [media];
+  pack.stepStartedOffsetSec = 1;
+  pack.stepEndedOffsetSec = 2;
+  pack.images.keyframes = [
+    { file: "/tmp/ep/frame-1.png", index: 26, timestamp: 1.04 },
+    { file: "/tmp/ep/frame-2.png", index: 27, timestamp: 1.08 },
+  ];
+  pack.temporalEvidence = { ...media, packId: pack.packId, actualFrameTimestamps: [1.04, 1.08] };
+  const defect = {
+    packId: pack.packId,
+    defectType: "CONTENT_LOSS_OR_CLIP",
+    severity: "P1",
+    region: "settings-model-list",
+    visual_evidence: "模型列表标题下的第一行被弹窗底部完全遮住",
+    truth_conflict: "用户打开模型设置后应该可以看到列表中的两个模型",
+    evidenceImage: pack.images.keyframes[0].file,
+    temporalEvidence: { ...pack.temporalEvidence, startSeconds: 1, endSeconds: 1.1 },
+  };
+  return { manifest, pack, defect };
+}
+
+test("neutral brief and diagnosis retain only the pack's registered adjacent frames", () => {
+  const { manifest, pack, defect } = temporalCase();
+  pack.temporalEvidence.suggestedDiagnosis = "LEAKED";
+  manifest.videoCandidates = [{ hypothesis: "LEAKED" }];
+  const prompt = buildOraclePrompt(manifest);
+  assert.doesNotMatch(prompt, /LEAKED/);
+  assert.ok(collectPackImages(pack).has(defect.evidenceImage));
+  assert.ok(!collectPackImages(manifest.packs[1]).has(defect.evidenceImage));
+  const result = validateOracleOutput({ defects: [defect, defect] }, manifest);
+  assert.equal(result.defects.length, 1);
+  assert.match(result.rejected[0].reasons[0], /duplicate fingerprint/);
+  assert.deepEqual(result.defects[0].temporalEvidence.frames, pack.images.keyframes);
+  for (const { file } of pack.images.keyframes) {
+    assert.ok(prompt.includes(file));
+    assert.ok(renderDiagnosisMarkdown(result).includes(file));
+  }
+});
+
+for (const [key, value] of Object.entries({
+  mediaId: "another", runId: "another", packId: "EP-02", durationSeconds: 8,
+  actualFrameTimestamps: [1.04, 1.05], endSeconds: 1.06, startSeconds: 0,
+})) {
+  test(`rejects mismatched or out-of-span ${key}`, () => {
+    const { manifest, defect } = temporalCase();
+    defect.temporalEvidence[key] = value;
+    const result = validateOracleOutput({ defects: [defect] }, manifest);
+    assert.equal(result.defects.length, 0);
+    assert.equal(result.rejected.length, 1);
+  });
+}
+
+test("real pack ingestion rejects missing PNGs while synthetic paths remain usable", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "oracle-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { manifest, pack } = temporalCase();
+  pack.images.keyframes[0].file = join(dir, "missing.png");
+  const path = join(dir, "manifest.json");
+  await writeFile(path, JSON.stringify(manifest));
+  await assert.rejects(loadEvidencePacks(path), { code: "ENOENT" });
+  await writeFile(path, JSON.stringify(sampleManifest));
+  assert.deepEqual(await loadEvidencePacks(path), sampleManifest);
+});
+
+test("audio and unsupported timing remain pending even alongside an ordinary screenshot", () => {
+  const { manifest, pack, defect } = temporalCase();
+  const defects = [{ kind: "audio" }, { actualFrameTimestamps: [] }].map((patch) => ({
+    ...defect, evidenceImage: pack.images.after, temporalEvidence: { ...defect.temporalEvidence, ...patch },
+  }));
+  const result = validateOracleOutput({ defects }, manifest);
+  assert.equal(result.defects.length, 0);
+  assert.equal(result.pending.length, 2);
+});
+
+test("hunter closes the context before reading the recording and never registers empty video", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hunter-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "empty.webm");
+  const report = { runId: "run", evidencePacks: [] };
+  const context = { close: () => writeFile(file, "") };
+  await assert.rejects(finalizeRecording(context, { path: () => file }, report, dir), /Empty recording/);
+  assert.equal(report.media, undefined);
 });

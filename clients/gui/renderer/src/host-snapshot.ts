@@ -1,44 +1,25 @@
-import type {
-  HostClient,
-  HostClientOptions,
-  SessionRead,
-  ShellRead,
-  ShellProject,
-  NavigationSummary,
-  WorktreeDisplay,
-  JsonObject,
+import {
+  threadStructuralRevision,
+  type HostClient,
+  type HostClientOptions,
+  type SessionRead,
+  type ShellRead,
+  type ShellProject,
+  type NavigationSummary,
+  type WorktreeDisplay,
+  type JsonObject,
 } from "@areal/client";
 import { mergeHistory, historyGaps } from "@areal/workbench/history-projection";
 import type { ReadingAnchor } from "./readingViews.js";
 import type { NativeServices, Snapshot } from "./services.js";
 import type { Observation, HistoryPage, HistoryEntry, PageRecord } from "./host-services.js";
 
-export function closedSidePublisher(
-  client: HostClient,
-  outcomes: Map<string, Record<string, JsonObject>>,
-  target: (entry: { projectId: string; threadId: string }) => { hostProjectId: string } | undefined,
-  publish: () => void,
-) {
-  return (closed: { projectId: string; threadId: string; requestId: string }[]) => {
-    const connection = client.snapshot();
-    if (connection.connection !== "ready") return;
-    for (const entry of closed) {
-      const project = target(entry);
-      if (!project) continue;
-      const key = JSON.stringify([connection.identity.hostId, project.hostProjectId]);
-      outcomes.set(key, {
-        ...outcomes.get(key),
-        [entry.requestId]: {
-          method: "areal/side/close",
-          threadId: entry.threadId,
-          accepted: true,
-          cleanupConfirmed: true,
-        },
-      });
-    }
-    publish();
-  };
-}
+export {
+  closedSidePublisher,
+  settleHostCommand,
+  admitHostCommand,
+  hostCommandOutcome,
+} from "./host-command-lifecycle.js";
 
 export type ReadingTarget = {
   revision: number;
@@ -65,104 +46,6 @@ export type ReadingWindow = {
   expires?: number;
   baselineFirstItemId?: string;
 };
-export function settleHostCommand(
-  result: import("@areal/client").HostCommandResult,
-  operation?: import("./recoveryPresentation.js").RecoveryOperation,
-) {
-  if (result.admissionState === "accepted" || result.admissionState === "pending") return;
-  const rejected = result.admissionState === "rejected";
-  const error = "error" in result ? result.error : undefined;
-  const code =
-    rejected &&
-    error &&
-    typeof error === "object" &&
-    !Array.isArray(error) &&
-    "code" in error &&
-    typeof error.code === "string"
-      ? error.code
-      : undefined;
-  const detail =
-    error && typeof error === "object" && !Array.isArray(error)
-      ? (error as Record<string, unknown>)
-      : undefined;
-  const message =
-    typeof detail?.message === "string" && detail.message ? detail.message : "Host 拒绝了该操作";
-  const outcome = rejected
-    ? { kind: "rejected" }
-    : operation
-      ? { kind: "unconfirmed", operation }
-      : undefined;
-  throw Object.assign(
-    new Error(rejected ? message : "操作结果尚未确认。正在核对原请求，不会自动重发。"),
-    {
-      commandId: result.commandId,
-      requestId: result.commandId,
-      submissionUnknown: !rejected,
-      ...(code ? { code } : {}),
-      ...(typeof detail?.reason === "string" ? { reason: detail.reason } : {}),
-      outcome,
-    },
-  );
-}
-export function admitHostCommand(
-  result: import("@areal/client").HostCommandResult,
-  operation?: import("./recoveryPresentation.js").RecoveryOperation,
-): JsonObject {
-  if (result.admissionState === "accepted") return result;
-  settleHostCommand(
-    result.admissionState === "pending" ? { ...result, admissionState: "unknown" } : result,
-    operation,
-  );
-  throw new Error("Invalid Host admission result");
-}
-export function hostCommandOutcome(result: unknown, requestId: string): JsonObject {
-  const object = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === "object" && !Array.isArray(value);
-  if (!object(result)) throw new Error("Invalid Host command result");
-  if (result.commandId !== requestId) throw new Error("Host command identity changed");
-  if (
-    typeof result.admissionState !== "string" ||
-    !["accepted", "rejected", "pending", "unknown", "notFound"].includes(result.admissionState)
-  )
-    throw new Error("Invalid Host admission state");
-  const accepted = result.admissionState === "accepted";
-  const rejected = result.admissionState === "rejected";
-  const rejectedDetail = rejected && object(result.error) ? result.error : undefined;
-  const rejectedMessage =
-    typeof rejectedDetail?.message === "string" && rejectedDetail.message
-      ? rejectedDetail.message
-      : undefined;
-  const threadId =
-    typeof result.threadId === "string"
-      ? result.threadId
-      : object(result.target) && typeof result.target.threadId === "string"
-        ? result.target.threadId
-        : undefined;
-  const method =
-    result.method === "session.send"
-      ? "turn/start"
-      : result.method === "session.control" &&
-          object(result.target) &&
-          result.target.operation === "steer"
-        ? "turn/steer"
-        : undefined;
-  return {
-    admissionState: result.admissionState,
-    ...(accepted || rejected ? { accepted, status: accepted ? "completed" : "failed" } : {}),
-    ...(rejectedMessage ? { message: rejectedMessage } : {}),
-    ...(threadId ? { threadId } : {}),
-    ...(typeof result.turnId === "string" ? { turnId: result.turnId } : {}),
-    ...(method && threadId
-      ? {
-          operation: {
-            method,
-            requestId,
-            target: { kind: "thread", threadId },
-          },
-        }
-      : {}),
-  };
-}
 /** 任务目录行里能定位到的对话：任务自己的对话和最近、当前运行的对话。 */
 function taskThreads(task: unknown) {
   if (!task || typeof task !== "object") return [];
@@ -226,6 +109,7 @@ export type ReadProject = Record<string, unknown> & {
   summaries: (NavigationSummary & ExecutionView)[];
   summariesLoaded: boolean;
   summariesFreshness: "fresh" | "cached" | "unknown";
+  hasUnknownMemberSummaries?: boolean;
 };
 
 /** Electron 外壳独有的应用状态；业务数据一律来自 Host 读模型。 */
@@ -434,6 +318,19 @@ export function projectReadingWindow(
   readingWindow: ReadingWindow,
   freshness: string | undefined,
 ) {
+  // 在阅读窗口分配新包装对象前捕获原始线程的客户端结构版本号与原始轮次引用，
+  // 防止纯文本流式增量在经过阅读窗口包装后丢失原 structuralRevision。
+  const threadMeta = thread as unknown as {
+    structuralRevision?: unknown;
+    rawTurns?: unknown;
+  };
+  const rawStructuralRevision =
+    typeof threadMeta.structuralRevision === "number"
+      ? threadMeta.structuralRevision
+      : threadStructuralRevision(thread as unknown as JsonObject);
+  const rawTurns = Array.isArray(threadMeta.rawTurns)
+    ? (threadMeta.rawTurns as Observation["thread"]["turns"])
+    : thread.turns;
   const staticCache = getReadingWindowStaticCache(readingWindow);
   const {
     entries,
@@ -524,6 +421,8 @@ export function projectReadingWindow(
   return {
     ...thread,
     turns,
+    structuralRevision: rawStructuralRevision,
+    rawTurns,
     displayHistory: {
       supported: readingWindow.observation.history !== undefined,
       viewGeneration: readingWindow.viewGeneration,
@@ -588,7 +487,7 @@ export function createHostSnapshotProjector(
     | {
         navigation: ReturnType<typeof Object> | undefined;
         shellSettings: Record<string, unknown> | undefined;
-        unloadedKey: string;
+        unloadedEntries: ReadonlyArray<readonly [id: string, summaries: ReadProject["summaries"]]>;
         value: NonNullable<Snapshot["library"]>;
       }
     | undefined;
@@ -727,7 +626,12 @@ export function createHostSnapshotProjector(
           );
         return cached.value;
       }
-      let thread = selectedSession ? native?.thread : undefined;
+      const rawThread = selectedSession ? native?.thread : undefined;
+      const rawStructuralRevision = rawThread
+        ? threadStructuralRevision(rawThread as unknown as JsonObject)
+        : undefined;
+      const rawTurns = rawThread?.turns;
+      let thread = rawThread;
       if (thread && selectedSession?.access?.kind === "persisted")
         thread = { ...thread, persistedHistory: true };
       const isCachedDisplay = selectedSession?.cachedDisplay === true;
@@ -843,9 +747,28 @@ export function createHostSnapshotProjector(
           error: null,
           threads: {
             ...Object.fromEntries(
-              auxiliaryThreads.map(([key, side]) => [key, { ...side, ...execution }]),
+              auxiliaryThreads.map(([key, side]) => [
+                key,
+                {
+                  ...side,
+                  ...execution,
+                  structuralRevision: threadStructuralRevision(side as unknown as JsonObject),
+                  rawTurns: side.turns,
+                },
+              ]),
             ),
-            ...(thread ? { [thread.id]: { ...thread, ...execution } } : {}),
+            ...(thread
+              ? {
+                  [thread.id]: {
+                    ...thread,
+                    ...execution,
+                    ...(rawStructuralRevision !== undefined
+                      ? { structuralRevision: rawStructuralRevision }
+                      : {}),
+                    ...(rawTurns !== undefined ? { rawTurns } : {}),
+                  },
+                }
+              : {}),
           },
           queues: {
             ...Object.fromEntries(
@@ -898,6 +821,7 @@ export function createHostSnapshotProjector(
         summaries,
         summariesLoaded: project.summaries.state === "fresh",
         summariesFreshness: project.summaries.state,
+        hasUnknownMemberSummaries: project.summaries.state === "unknown",
         pending: [],
         outcomes: outcomes ?? {},
         error: null,
@@ -965,6 +889,16 @@ export function createHostSnapshotProjector(
           owners.every((owner, index) => owner === cached.owners[index])
         )
           return cached.value;
+        const summaries =
+          cached &&
+          cached.owners.length === owners.length &&
+          owners.every((owner, index) => owner.summaries === cached.owners[index].summaries)
+            ? cached.value.summaries
+            : owners.flatMap((owner) => owner.summaries);
+        // 在聚合为 cached 之前记录是否存在未加载/unknown 子工作树，避免归档空态误判。
+        const hasUnknownMemberSummaries = owners.some(
+          (owner) => owner.summariesFreshness === "unknown",
+        );
         const value: ReadProject = {
           ...logical,
           configurations: Object.fromEntries(
@@ -973,7 +907,7 @@ export function createHostSnapshotProjector(
           outcomes: Object.assign({}, ...owners.map((owner) => owner.outcomes)),
           conversationReads: Object.assign({}, ...owners.map((owner) => owner.conversationReads)),
           observationErrors: Object.assign({}, ...owners.map((owner) => owner.observationErrors)),
-          summaries: owners.flatMap((owner) => owner.summaries),
+          summaries,
           summariesLoaded: owners.every((owner) => owner.summariesLoaded),
           // 多工作树项目聚合 freshness：任一所有者尚未 fresh 时按 cached/unknown 聚合，
           // 避免 summariesLoaded=false 与逻辑项目 summariesFreshness="fresh" 组合误触发全列表 statePending 闪烁。
@@ -985,6 +919,7 @@ export function createHostSnapshotProjector(
                 )
               ? "cached"
               : "unknown",
+          hasUnknownMemberSummaries,
           state: {
             ...logical.state,
             ...(owners.some((owner) => owner.state.tasks)
@@ -1011,10 +946,10 @@ export function createHostSnapshotProjector(
     const logicalIds = new Set(projects.map((project) => project.id));
     for (const key of logicalViews.keys()) if (!logicalIds.has(key)) logicalViews.delete(key);
     const { settings: shellSettings, connectionStage, ...shellState } = shellExtras ?? {};
-    let unloadedKey = "";
+    const unloadedEntries: Array<readonly [id: string, summaries: ReadProject["summaries"]]> = [];
     for (const project of projects) {
       if (!project.summariesLoaded) {
-        unloadedKey += `${project.id}:${project.summaries.length}\0`;
+        unloadedEntries.push([project.id, project.summaries]);
       }
     }
     let libraryValue: NonNullable<Snapshot["library"]>;
@@ -1022,8 +957,12 @@ export function createHostSnapshotProjector(
       cachedLibrary &&
       cachedLibrary.navigation === navigation &&
       cachedLibrary.shellSettings === shellSettings &&
-      cachedLibrary.unloadedKey === unloadedKey &&
-      unloadedKey === ""
+      cachedLibrary.unloadedEntries.length === unloadedEntries.length &&
+      unloadedEntries.every(
+        ([id, summaries], index) =>
+          cachedLibrary!.unloadedEntries[index][0] === id &&
+          Object.is(cachedLibrary!.unloadedEntries[index][1], summaries),
+      )
     ) {
       libraryValue = cachedLibrary.value;
     } else {
@@ -1066,7 +1005,7 @@ export function createHostSnapshotProjector(
       cachedLibrary = {
         navigation,
         shellSettings,
-        unloadedKey,
+        unloadedEntries,
         value: libraryValue,
       };
     }

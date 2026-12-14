@@ -93,9 +93,9 @@
     }
   },
   "scripts": {
-    "generate": "node scripts/foundations.mjs && node scripts/token-reference.mjs --write",
+    "generate": "node scripts/foundations.mjs && node scripts/token-reference.mjs --write && node scripts/nsh-tokens.mts",
     "build": "node scripts/foundations.mjs --check && node scripts/token-reference.mjs && tsc && node scripts/documents.mjs",
-    "check": "node scripts/foundations.mjs --check && node scripts/token-reference.mjs && node scripts/documents.mjs --check && node --test scripts/assets.test.mjs"
+    "check": "node scripts/foundations.mjs --check && node scripts/token-reference.mjs && node scripts/documents.mjs --check && node --test scripts/assets.test.mjs && node scripts/nsh-tokens.mts --check && node scripts/nsh-tokens.mts --test"
   },
   "dependencies": {
     "@base-ui/react": "1.8.0",

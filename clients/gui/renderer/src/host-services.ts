@@ -1,3 +1,7 @@
+import type { Data } from "./services.js";
+import { profile } from "./host-browser/profile.js";
+import { desktopBrowser } from "./host-browser/desktop.js";
+import { candidatePreview } from "./host-browser-preview.js";
 import {
   createStreamingFrameCoalescer,
   HIDDEN_THINKING_COALESCE_MS,
@@ -11,13 +15,15 @@ import {
   createHostSnapshotProjector,
   shellSnapshot,
   type ShellSnapshot,
-  hostCommandOutcome,
-  closedSidePublisher,
-  settleHostCommand as settled,
-  admitHostCommand as admitted,
   type ReadProject,
   type ReadingWindow,
 } from "./host-snapshot.js";
+import {
+  createHostCommandLifecycle,
+  taskDraftTimeZone,
+  settleHostCommand as settled,
+  admitHostCommand as admitted,
+} from "./host-command-lifecycle.js";
 export type { ReadingTarget, ReadingWindow } from "./host-snapshot.js";
 import {
   cacheHistoryPages,
@@ -35,7 +41,6 @@ import {
   SESSION_READ_CACHE_LIMIT,
   type HostClientOptions,
   type SessionRead,
-  type JsonObject,
 } from "@areal/client";
 import {
   readObservationResult,
@@ -90,14 +95,6 @@ export type HistoryPage = ReturnType<typeof readHistoryPage> & {
   rolled?: boolean;
 };
 
-function taskDraftTimeZone(configuration: unknown) {
-  if (!object(configuration) || !object(configuration.options)) return;
-  const instructions = configuration.options.appendInstructions;
-  if (typeof instructions !== "string") return;
-  const [kind, zone] = instructions.split("\n", 2);
-  if (kind === "AREAL_TASK_DRAFT_V1" && zone?.startsWith("Time zone: "))
-    return zone.slice("Time zone: ".length);
-}
 export type PageRecord = {
   id: string;
   cursor: string;
@@ -118,7 +115,33 @@ export function createHostReadServices(
     preferredSourceId?: string;
   },
 ): PlatformServices {
-  const client = new HostClient({ ...options, writes: true });
+  const desktopProvider =
+    desktop?.hostBrowser && !options.browser
+      ? desktopBrowser((projectId, threadId) => {
+          const shell = client.readsSnapshot().shell;
+          if (shell.state !== "fresh") return;
+          const project = snapshot.projects.find((p) => p.id === projectId) as
+            | ReadProject
+            | undefined;
+          const id = project
+            ? executionProjectId(project, threadId)
+            : projectId === undefined
+              ? session?.projectId
+              : undefined;
+          const generation = shell.value.snapshot.projects.find(
+            (p) => p.projectId === id,
+          )?.serviceGeneration;
+          if (!id || !generation) return;
+          const thread = threadId ?? (session?.projectId === id ? session.threadId : undefined);
+          if (!thread) return;
+          return { projectId: id, serviceGeneration: generation, threadId: thread };
+        })
+      : undefined;
+  const client: HostClient = new HostClient({
+    ...options,
+    writes: true,
+    browserChannel: desktopProvider?.channel,
+  });
   const hostBots = createHostBots(client);
   let desktopSnapshot: Snapshot | undefined;
   let verifiedDesktopHost: Snapshot["verifiedDesktopHost"];
@@ -189,8 +212,7 @@ export function createHostReadServices(
   const creationTargets = new Map<string, string>();
   const catalogs = new Map<string, { identity: string; value?: Record<string, unknown> }>();
   const inspections = new Map<string, { identity: string; value?: Record<string, unknown> }>();
-  const commandOutcomes = new Map<string, Record<string, JsonObject>>();
-  const commandOwners = new Map<string, string>();
+  const commands = createHostCommandLifecycle(client, hostTarget, publish);
   const taskState: TaskDirectoryState = { tasks: new Map(), reads: new Map() };
   const projectSnapshot = createHostSnapshotProjector(
     client,
@@ -391,7 +413,7 @@ export function createHostReadServices(
         readingWindow,
         session,
         historyVersion,
-        commandOutcomes,
+        commandOutcomes: commands.outcomes,
       },
     );
     snapshot = degradedSession
@@ -627,7 +649,7 @@ export function createHostReadServices(
       return client.hasCachedSession({ projectId: canonical, threadId: target.threadId });
     },
     subscribe: client.subscribe,
-    refreshProjects: () => client.refreshShell(),
+    refreshProjects: () => client.refreshShell().then(() => undefined),
     watch: (target) => watch(target, ids, threadTargets),
     async selectSession(target) {
       frame.flush();
@@ -1100,6 +1122,7 @@ export function createHostReadServices(
     auxRefreshTimer = undefined;
     windows.clear();
     hostBots.dispose();
+    options.browser?.connect();
     client.close();
   };
   if (typeof window !== "undefined")
@@ -1405,82 +1428,13 @@ export function createHostReadServices(
         params.executionProjectId === undefined &&
         client.writable("command.read")
       ) {
-        const connection = client.snapshot();
-        if (connection.connection !== "ready") throw new Error("Host unavailable");
-        const requestId = params.requestId;
-        const gatewayOwner = commandOwners.get(
-          JSON.stringify([connection.identity.hostId, requestId]),
-        );
-        const owner =
-          gatewayOwner ??
-          (session && threadTargets.get(`${project.id}:${session.threadId}`) === session.projectId
+        const fallbackOwner =
+          session && threadTargets.get(`${project.id}:${session.threadId}`) === session.projectId
             ? session.projectId
-            : project.hostProjectId);
-        const result = await client.commandStatus(owner, requestId);
-        if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
-        let outcome = hostCommandOutcome(result, requestId);
-        const draftThreads = Object.entries(project.configurations)
-          .filter(([, configuration]) => taskDraftTimeZone(configuration))
-          .map(([id]) => id);
-        if (
-          outcome.admissionState === "notFound" &&
-          draftThreads.length &&
-          client.writable("tasks.read")
-        ) {
-          const draft = await client.workbench("tasks.read", {
-            operation: "receipt",
-            projectId: project.id,
-            requestId,
-          });
-          if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
-          if (
-            object(draft) &&
-            draft.requestId === requestId &&
-            draft.submissionUnknown === false &&
-            object(draft.receipt) &&
-            typeof draft.receipt.threadId === "string" &&
-            draftThreads.includes(draft.receipt.threadId) &&
-            typeof draft.receipt.turnId === "string"
-          ) {
-            outcome = hostCommandOutcome(
-              {
-                ...draft.receipt,
-                method: "session.send",
-                commandId: requestId,
-                admissionState: "accepted",
-              },
-              requestId,
-            );
-          }
-        }
-        if (
-          outcome.admissionState === "notFound" &&
-          !gatewayOwner &&
-          client.writable("desktop.command")
-        ) {
-          // 配置等原生提交由 Host 工作台日志保存，按同一编号核对原回执。
-          const native = await client.workbench("desktop.command", {
-            command: "reconcile",
-            request: { projectId: project.id, requestId },
-          });
-          if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
-          const original =
-            object(native) && object(native.outcomes) ? native.outcomes[requestId] : undefined;
-          if (
-            object(original) &&
-            object(original.operation) &&
-            original.operation.requestId === requestId
-          )
-            outcome = jsonObject(original);
-        }
-        const key = JSON.stringify([connection.identity.hostId, owner]);
-        commandOutcomes.set(key, { ...commandOutcomes.get(key), [requestId]: outcome });
-        publish();
+            : project.hostProjectId;
         return {
           routed: true,
-          value: {
-            outcomes: { [requestId]: outcome },
-          },
+          value: await commands.reconcile(project, params.requestId, fallbackOwner),
         };
       }
       const persistedThreadId =
@@ -1708,17 +1662,16 @@ export function createHostReadServices(
                 },
             commandId,
           );
-          if (command.admissionState === "unknown" || command.admissionState === "pending") {
-            commandOwners.set(
-              JSON.stringify([owner.identity.hostId, commandId]),
-              target.hostProjectId,
-            );
-          }
-          const result = admitted(command, {
-            method: name === "send" ? "turn/start" : "turn/steer",
-            requestId: commandId,
-            target: { kind: "thread", threadId: target.threadId },
-          });
+          const result = commands.admitTracked(
+            owner.identity.hostId,
+            target.hostProjectId,
+            command,
+            {
+              method: name === "send" ? "turn/start" : "turn/steer",
+              requestId: commandId,
+              target: { kind: "thread", threadId: target.threadId },
+            },
+          );
           if (name === "steer") return { routed: true };
           return {
             routed: true,
@@ -1742,13 +1695,7 @@ export function createHostReadServices(
             },
             commandId,
           );
-          if (result.admissionState === "unknown" || result.admissionState === "pending") {
-            commandOwners.set(
-              JSON.stringify([owner.identity.hostId, commandId]),
-              target.hostProjectId,
-            );
-          }
-          admitted(result, {
+          commands.admitTracked(owner.identity.hostId, target.hostProjectId, result, {
             method: "turn/interrupt",
             requestId: commandId,
             target: { kind: "thread", threadId: target.threadId },
@@ -1846,7 +1793,7 @@ export function createHostReadServices(
     desktop,
     hostCommand,
     () => librarySourceId,
-    closedSidePublisher(client, commandOutcomes, hostTarget, publish),
+    commands.closedSide,
   ) as PlatformServices["command"];
   const nativeFileOpen = desktop?.fileOpen;
   let selectedThemeId = "system";
@@ -1872,12 +1819,29 @@ export function createHostReadServices(
         media.addEventListener?.("change", handleChange);
         return () => media.removeEventListener?.("change", handleChange);
       },
-      preview: unavailable,
     }),
+    preview: unavailable,
+    ...desktopProvider?.services,
+    ...(options.browser
+      ? {
+          ...candidatePreview(options.browser),
+          browserProfile: async (params: Data) => profile.data(options.browser!, params),
+        }
+      : {}),
     chooseProject: (pick) =>
       chooseHostProject(client, desktop?.pickProjectDirectory ?? pick, librarySourceId),
     ...(nativeFileOpen && {
       async fileOpen(request) {
+        if (request.operation === "openHtml") {
+          const { projectId, threadId, path } = request;
+          const project = snapshot.projects.find((p) => p.id === projectId);
+          const root = project?.root;
+          if (!desktopProvider || !root) throw Error("Browser owner unavailable");
+          const prefix = root.endsWith("/") ? root : root + "/";
+          const relativePath = path.startsWith(prefix) ? path.slice(prefix.length) : path;
+          await desktopProvider.openHtml(projectId, threadId, relativePath);
+          return {};
+        }
         if (request.operation !== "setDefault") return nativeFileOpen(request);
         const catalog = await nativeFileOpen({ operation: "targets" });
         if (!isFileOpenTargets(catalog)) throw new Error("所选打开应用不可用，请重新选择");

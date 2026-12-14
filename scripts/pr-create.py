@@ -77,6 +77,7 @@ def create(args):
             args.title,
             "--body-file",
             str(args.body_file.resolve()),
+            *(["--draft"] if args.draft else []),
         )
     except subprocess.CalledProcessError as error:
         raise RuntimeError(
@@ -97,23 +98,29 @@ def create(args):
                 "--repo",
                 args.repo,
                 "--json",
-                "state,headRefOid,headRefName,baseRefName,headRepository,headRepositoryOwner",
+                "state,headRefOid,headRefName,baseRefName,headRepository,headRepositoryOwner,isDraft",
             )
         )
         if (
             receipt.get("state") != "OPEN"
+            or receipt.get("isDraft") is not args.draft
             or receipt.get("headRefOid") != args.expected_head
             or receipt.get("headRefName") != args.branch
             or receipt.get("baseRefName") != args.base
             or (receipt.get("headRepository") or {}).get("name") != name
             or (receipt.get("headRepositoryOwner") or {}).get("login") != owner
         ):
-            raise ValueError("PR identity changed")
+            raise ValueError("PR identity or draft status changed")
     except (subprocess.CalledProcessError, ValueError, TypeError, AttributeError) as error:
         raise RuntimeError(
-            f"PR exists at {url}, but head verification failed; inspect this PR, do not recreate"
+            f"PR exists at {url}, but receipt verification failed; inspect this PR, do not recreate"
         ) from error
-    return {"url": url, "headRefOid": args.expected_head, "base": args.base}
+    return {
+        "url": url,
+        "headRefOid": args.expected_head,
+        "base": args.base,
+        "isDraft": receipt["isDraft"],
+    }
 
 
 def main():
@@ -122,6 +129,7 @@ def main():
     for flag in ("repo", "head-repo", "branch", "base", "expected-head", "title"):
         parser.add_argument(f"--{flag}", required=True)
     parser.add_argument("--body-file", type=Path, required=True)
+    parser.add_argument("--draft", action="store_true", help="创建草稿 PR 并核对草稿状态")
     args = parser.parse_args()
     try:
         print(json.dumps(create(args)))

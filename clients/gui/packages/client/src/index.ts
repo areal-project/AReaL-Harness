@@ -41,6 +41,7 @@ export {
   sessionReadKey,
   sessionDisplayKey,
   sanitizeSessionDisplay,
+  threadStructuralRevision,
   SESSION_READ_CACHE_MS,
   SESSION_DISPLAY_CACHE_MS,
   SESSION_READ_CACHE_LIMIT,
@@ -92,7 +93,7 @@ export interface ReadTransport {
   request(
     method: keyof LoopbackMethodMap,
     params: JsonObject,
-    context?: ReadContext,
+    context?: ReadContext | import("./protocol.js").BrowserContext,
   ): Promise<unknown>;
   close(): void;
 }
@@ -123,7 +124,15 @@ export interface HostReadCache {
     threadId: string;
   }): void | Promise<void>;
 }
+export {
+  HostBrowser,
+  viewportPoint,
+  decodeBrowserFrame,
+  type BrowserCandidate,
+} from "./browser.js";
 export interface HostClientOptions {
+  browser?: import("./browser.js").HostBrowser;
+  browserChannel?: Pick<import("./browser.js").HostBrowser, "connect" | "event" | "frame">;
   bootstrap(): Promise<unknown>;
   origin: string;
   /** 只有桌面外壳签发的票据能协商写入；浏览器传 false 或不传。 */
@@ -181,6 +190,9 @@ const UPLOAD_REJECTIONS = new Set([
   "TARGET_CHANGED",
   "RESOURCE_UNAVAILABLE",
 ]);
+export function hasDefiniteSubmission(value: unknown) {
+  return record(value) && value.submissionUnknown === false;
+}
 function uploadFailure(cause: unknown, submissionUnknown: boolean) {
   if (submissionUnknown)
     return Object.assign(new Error("SUBMISSION_UNKNOWN", { cause }), {
@@ -468,9 +480,9 @@ export class HostClient {
       () => this.retry(),
     );
   }
-  async #subscribeShell(refresh = false) {
+  async #subscribeShell(refresh = false): Promise<ShellRead | null> {
     const transport = this.#transport;
-    if (!transport) return;
+    if (!transport) return null;
     const epoch = ++this.#shellEpoch;
     const old = previous(this.#reads.shell);
     // 同一连接上的主动重读保留原目录直到新基线到达；标成过期会让界面把项目当成断开并卸下正在提交的输入框。
@@ -480,7 +492,7 @@ export class HostClient {
         .request("shell.unsubscribe", { subscriptionId: old.subscriptionId })
         .catch(() => {});
     const value = await transport.request("shell.subscribe", {});
-    if (epoch !== this.#shellEpoch || transport !== this.#transport) return;
+    if (epoch !== this.#shellEpoch || transport !== this.#transport) return null;
     if (
       !identity(value) ||
       value.sequence !== 0 ||
@@ -491,6 +503,7 @@ export class HostClient {
       throw new Error("Invalid shell baseline");
     const shell: ShellRead = { ...value, snapshot: readShell(value.snapshot) };
     this.#acceptShell(shell);
+    return shell;
   }
   #acceptShell(value: ShellRead) {
     const find = (shell: ShellRead | undefined, id: string | undefined) =>
@@ -816,8 +829,7 @@ export class HostClient {
               error.submissionUnknown === true)
           )
             throw uploadFailure(error, true);
-          if (record(error) && error.submissionUnknown === false)
-            throw uploadFailure(error, pendingFinal);
+          if (hasDefiniteSubmission(error)) throw uploadFailure(error, pendingFinal);
           if (code && UPLOAD_REJECTIONS.has(code)) throw uploadFailure(error, pendingFinal);
           // 代际或授权可能在 Core 落盘后才失效；不可把交付失败当作拒绝，也不向新授权重发。
           if (!chunkTransportError && !recoverOriginalReceipt) throw uploadFailure(error, final);
@@ -859,8 +871,8 @@ export class HostClient {
   commandStatus(projectId: string, commandId: string) {
     return this.query("command.read", projectId, { commandId });
   }
-  /** 创建回执之后重读目录，使新执行项目与会话立即进入同一投影。 */
-  refreshShell() {
+  /** 创建回执之后重读目录，使新执行项目与会话立即进入同一投影；被并发刷新取代或未连接时返回 null。 */
+  refreshShell(): Promise<ShellRead | null> {
     return this.#subscribeShell(true);
   }
   #supportsAutoOpen(
@@ -1566,3 +1578,6 @@ export class HostClient {
   }
 }
 export { createNoiseReadTransport, remoteCapabilities, remoteReadConnection } from "./noise.js";
+export * from "./command.js";
+export * from "./sidebar.js";
+export * from "./find.js";

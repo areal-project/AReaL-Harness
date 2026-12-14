@@ -3087,3 +3087,77 @@ async fn permission_root_under_unsearchable_directory_preserves_permission_denie
     }
     bounded(runtime.shutdown()).await.unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn browser_workspace_profile_excludes_stale_clears_and_isolates_data() {
+    use areal_runtime_supervisor::browser_policy::{BrowserOwner, WorkspaceProfile};
+    use std::{
+        fs,
+        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let scratch = root.join("private");
+    fs::create_dir(&scratch).unwrap();
+    fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).unwrap();
+    let owner = |workspace: &str| {
+        let workspace = root.join(workspace);
+        fs::create_dir_all(&workspace).unwrap();
+        BrowserOwner {
+            user: root.metadata().unwrap().uid().to_string(),
+            host: "host".into(),
+            auth_domain: "domain".into(),
+            workspace,
+        }
+    };
+    let acquire = |w| WorkspaceProfile::acquire(&scratch, &owner(w));
+    let status = || WorkspaceProfile::status(&scratch, &owner("one")).unwrap();
+    assert_eq!(status(), (1, false));
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
+    let mut a = acquire("one").unwrap();
+    assert_eq!(status(), (1, true));
+    for other in [
+        BrowserOwner {
+            host: "different".into(),
+            ..owner("one")
+        },
+        BrowserOwner {
+            auth_domain: "different".into(),
+            ..owner("one")
+        },
+    ] {
+        assert_ne!(
+            WorkspaceProfile::acquire(&scratch, &other).unwrap().data(),
+            a.data()
+        );
+    }
+    let b = acquire("two").unwrap();
+    assert!(acquire("one").is_err());
+    for p in [&a, &b] {
+        assert_eq!(p.data().metadata().unwrap().mode() & 0o777, 0o700);
+        fs::write(p.data().join("Cookies"), "login").unwrap();
+        fs::write(p.cache().join("cached"), "entry").unwrap();
+    }
+    assert_eq!(a.clear(1, false).unwrap(), 2);
+    assert!(a.data().join("Cookies").exists());
+    assert!(!a.cache().join("cached").exists());
+    drop(a);
+    assert_eq!(status(), (2, false));
+    let mut a = acquire("one").unwrap();
+    assert_eq!(a.generation(), 2);
+    assert!(a.clear(1, true).is_err());
+    let singleton = a.data().join("SingletonLock");
+    symlink("missing", &singleton).unwrap();
+    assert!(a.clear(2, true).is_err());
+    fs::remove_file(singleton).unwrap();
+    assert_eq!(a.clear(2, true).unwrap(), 3);
+    assert!(!a.data().join("Cookies").exists());
+    fs::remove_dir(a.data()).unwrap();
+    symlink(b.data(), a.data()).unwrap();
+    assert!(a.clear(3, true).is_err());
+    drop(a);
+    assert!(acquire("one").is_err());
+    assert_eq!(fs::read(b.data().join("Cookies")).unwrap(), b"login");
+    assert!(b.cache().join("cached").exists());
+}

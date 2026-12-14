@@ -19,6 +19,30 @@
     rotate: 360deg;
   }
 }
+/* 仅 needsYou 状态使用 8 步进克制呼吸，屏外/后台/减弱动效自动停止。 */
+.areal-visible-pulse {
+  animation: areal-visible-pulse var(--motion-cycle-slow) steps(8) var(--motion-loop);
+  animation-play-state: var(--visible-animation-state, paused);
+}
+@keyframes areal-visible-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+:root[data-reduced-motion="true"] .areal-visible-spin,
+:root[data-reduced-motion="true"] .areal-visible-pulse {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduced-motion="false"]) .areal-visible-spin,
+  :root:not([data-reduced-motion="false"]) .areal-visible-pulse {
+    animation: none;
+  }
+}
 :root[data-theme-switching] *,
 :root[data-theme-switching] *::before,
 :root[data-theme-switching] *::after {
@@ -35,6 +59,7 @@
 @import "./components/callout/callout.css";
 @import "./components/empty-state/empty-state.css";
 @import "./components/sheet/sheet.css";
+@import "./workbench/task-list-item/task-list-item.css";
 
 /* Tailwind 自带的 animate-spin 写死 1s linear infinite，改走动效变量与 12 步进节拍，减少 120Hz GPU 合成占用。 */
 @theme {

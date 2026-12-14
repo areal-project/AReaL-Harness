@@ -1,14 +1,19 @@
 import type { ReactNode } from "react";
 import { FileMenuChevronIcon } from "../interfaceIcons.js";
+import { useI18n } from "../i18n/IntlProvider.js";
 import { NavSearchIcon } from "../navigationIcons.js";
 import { Button } from "../components/ui/button.js";
 
-type ApplicationEntry = {
+export type ApplicationEntryStatus = "none" | "working" | "attention" | "failed" | "unread";
+
+export type ApplicationEntry = {
   id: string;
   label: string;
   icon: ReactNode;
   onSelect: () => void;
   disabled?: boolean;
+  status?: ApplicationEntryStatus;
+  statusLabel?: string;
 };
 
 /** Presentation only: each host supplies real navigation actions and guards. */
@@ -21,8 +26,9 @@ export function ApplicationRail({
   activeId: string;
   footer?: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
-    <nav className="application-rail" aria-label="应用导航">
+    <nav className="application-rail" aria-label={t("common.navigation.appNav")}>
       {items.map((item) => (
         <Button
           key={item.id}
@@ -30,6 +36,7 @@ export function ApplicationRail({
           size="rail"
           data-kubai-trigger
           active={activeId === item.id}
+          className="relative"
           aria-label={item.label}
           title={item.label}
           aria-current={activeId === item.id ? "page" : undefined}
@@ -37,6 +44,15 @@ export function ApplicationRail({
           onClick={item.onSelect}
         >
           {item.icon}
+          {item.status && item.status !== "none" && (
+            <span
+              data-testid={`rail-status-dot-${item.id}`}
+              data-status={item.status}
+              role="img"
+              aria-label={item.statusLabel ?? item.status}
+              className="application-rail-status-dot"
+            />
+          )}
         </Button>
       ))}
       {footer && <div className="application-rail-footer">{footer}</div>}
@@ -51,6 +67,7 @@ export function SidebarWorkspaceHeader({
   title: string;
   onSearch: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="sidebar-workspace-header">
       <strong>{title}</strong>
@@ -58,8 +75,8 @@ export function SidebarWorkspaceHeader({
         variant="ghost"
         size="icon"
         data-kubai-trigger
-        aria-label="搜索任务"
-        title="搜索任务"
+        aria-label={t("common.navigation.searchTasks")}
+        title={t("common.navigation.searchTasks")}
         onClick={onSearch}
       >
         <NavSearchIcon />

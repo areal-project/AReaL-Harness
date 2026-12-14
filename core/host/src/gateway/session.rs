@@ -1,3 +1,21 @@
+#[path = "browser.rs"]
+mod browser;
+const BROWSER_METHODS: &[&str] = &[
+    "browser.session.open",
+    "browser.session.subscribe",
+    "browser.control.take",
+    "browser.control.release",
+    "browser.capture",
+    "browser.select",
+    "browser.check",
+    "browser.close",
+    "browser.page.command",
+    "browser.annotation.command",
+    "browser.annotation.query",
+    "browser.transfer.command",
+    "browser.profile.command",
+    "browser.profile.query",
+];
 #[path = "activate.rs"]
 mod activate;
 #[path = "artifacts.rs"]
@@ -149,6 +167,16 @@ impl RequestBudget {
                     | "device.push.unregister"
                     | "library.command"
                     | "worktree.command"
+                    | "browser.session.open"
+                    | "browser.control.take"
+                    | "browser.control.release"
+                    | "browser.close"
+                    | "browser.select"
+                    | "browser.capture"
+                    | "browser.page.command"
+                    | "browser.annotation.command"
+                    | "browser.transfer.command"
+                    | "browser.profile.command"
             )
         ) {
             self.writes =
@@ -202,6 +230,12 @@ pub(crate) fn error_code(message: &str) -> &str {
     }
     match message {
         "INVALID_PARAMS"
+        | "STALE_GENERATION"
+        | "STALE_EPOCH"
+        | "CONTROL_BUSY"
+        | "CAPTURE_BLOCKED"
+        | "PROVIDER_LOST"
+        | "ID_CONFLICT"
         | "ATTACHMENT_UNSUPPORTED"
         | "PROVIDER_CREDENTIAL_REQUIRED"
         | "EXECUTION_CONFIGURATION_UNAVAILABLE"
@@ -540,6 +574,7 @@ impl Session {
                 .as_array()
                 .is_some_and(|caps| caps.iter().any(|cap| cap == name))
         };
+        let host_browser = host.clone();
         let mut session = Self {
             host,
             peer,
@@ -566,6 +601,20 @@ impl Session {
                 .context("RESYNC_REQUIRED")?
                 .into(),
         };
+        let browser =
+            (session.gui_read && offered("browserServiceV1") && session.host.browsers().enabled())
+                .then(|| {
+                    host_browser.browsers().connect(
+                        &session.connection,
+                        false,
+                        gateway_owner::LocalSession::browser_methods(
+                            offered,
+                            session.authorize(None, "observe").is_ok(),
+                            session.gui_write && session.authorize(None, "submit").is_ok(),
+                        ),
+                    )
+                });
+        let mut browser_tick = tokio::time::interval(Duration::from_millis(100));
         slot.connection = Some(session.connection.clone());
         session.host.gateway.active.borrow_mut().insert(
             session.connection.clone(),
@@ -601,6 +650,7 @@ impl Session {
             enum Incoming {
                 Request(Option<RequestMessage>),
                 Event(Result<observer::ViewerEvent>),
+                Browser,
                 Shell,
                 Opened(
                     Box<
@@ -612,12 +662,30 @@ impl Session {
                 ),
             }
             let incoming = tokio::select! {
+                _=browser_tick.tick(), if browser.is_some()=>Incoming::Browser,
                 request = requests.recv() => Incoming::Request(request),
                 event = session.next_event() => Incoming::Event(event),
                 _ = shell_tick.tick(), if session.shell.is_some() => Incoming::Shell,
                 opened = async { (&mut pending_open.as_mut().unwrap().2).await }, if pending_open.is_some() => Incoming::Opened(Box::new(opened)),
             };
             let bytes = match incoming {
+                Incoming::Browser => {
+                    session.authorize(None, "observe")?;
+                    let events = browser
+                        .as_ref()
+                        .unwrap()
+                        .subscriptions
+                        .borrow_mut()
+                        .poll(&session.host)?;
+                    for event in events {
+                        session.authorize(
+                            event["state"]["fence"]["page"]["target"]["projectId"].as_str(),
+                            "observe",
+                        )?;
+                        wire::write_json(&mut writer, &serde_json::to_vec(&event)?, limits).await?;
+                    }
+                    continue;
+                }
                 Incoming::Shell => {
                     if let Some(event) = session.shell_event().await? {
                         wire::write_json(&mut writer, &serde_json::to_vec(&event)?, limits).await?;
@@ -743,7 +811,8 @@ impl Session {
     }
 
     fn known_method(method: &str) -> bool {
-        METHODS.contains(&method)
+        BROWSER_METHODS.contains(&method)
+            || METHODS.contains(&method)
             || shared_reads::METHODS.contains(&method)
             || uploads::METHODS.contains(&method)
             || workbench_route::METHODS.contains(&method)
@@ -992,6 +1061,11 @@ impl Session {
             }
             if self.conversation_text_append {
                 negotiated.push("conversationTextAppendV1");
+            }
+            if let Some(client) = self.host.browsers().client(&self.connection) {
+                negotiated.push("browserServiceV1");
+                negotiated.extend(gateway_owner::LocalSession::browser_groups(&client.methods));
+                value["browserMethods"] = json!(client.methods);
             }
             value["negotiatedCapabilities"] = json!(negotiated);
             value["authorityHostId"] = json!(self.host.identity.host_id);
@@ -1508,6 +1582,18 @@ impl Session {
         let params = &request["params"];
         ensure!(params.is_object(), "INVALID_PARAMS");
         self.authorize(None, "observe")?;
+        if BROWSER_METHODS.contains(&method) {
+            return Box::pin(self.browser_request(method, request)).await;
+        }
+        if method == "subscription.close"
+            && let Some(client) = self.host.browsers().client(&self.connection)
+            && client.subscriptions.borrow_mut().close(
+                text(&request["context"], "projectId")?,
+                text(params, "subscriptionId")?,
+            )?
+        {
+            return Ok(json!({"closed":true}));
+        }
         if matches!(
             method,
             "library.command"
@@ -1981,11 +2067,24 @@ impl Session {
         Ok(None)
     }
 
+    fn command_ack(command: &str, status: &str) -> Value {
+        json!({
+            "commandId":command,
+            "admissionState":status,
+            "submissionUnknown":matches!(status, "unknown" | "notFound"),
+        })
+    }
     fn command_view(record: Option<&Value>, command: &str) -> Value {
         let Some(record) = record else {
-            return json!({"commandId":command,"admissionState":"notFound","submissionUnknown":true});
+            return Self::command_ack(command, "notFound");
         };
-        let mut result = json!({"commandId":command,"method":record["remote"]["method"],"target":record["remote"]["target"],"operationId":record["operationId"],"admissionState":record.get("admissionState").cloned().unwrap_or(json!("unknown")),"submissionUnknown":record.get("admissionState").is_none()});
+        let mut result = Self::command_ack(
+            command,
+            record["admissionState"].as_str().unwrap_or("unknown"),
+        );
+        result["method"] = record["remote"]["method"].clone();
+        result["target"] = record["remote"]["target"].clone();
+        result["operationId"] = record["operationId"].clone();
         if matches!(
             record["remote"]["method"].as_str(),
             Some(
@@ -1999,7 +2098,7 @@ impl Session {
         {
             result["nativeRequestId"] = record["operationId"].clone();
         }
-        for key in ["threadId", "turnId", "receipt"] {
+        for key in ["threadId", "turnId", "receipt", "browserResult"] {
             if let Some(value) = record.get(key) {
                 result[key] = value.clone();
             }
@@ -2066,6 +2165,18 @@ impl Session {
                 .and_then(|r| r["remote"]["capability"].as_str())
                 .unwrap_or("observe"),
         )?;
+        if let Some(row) = record.as_ref().filter(|r| {
+            r["remote"]["method"]
+                .as_str()
+                .is_some_and(|m| BROWSER_METHODS.contains(&m))
+        }) {
+            ensure!(
+                self.host.browsers().client(&self.connection).is_some(),
+                "FORBIDDEN"
+            );
+            self.authorize_browser_record(project, row)?;
+            return Ok(Self::command_view(Some(row), command));
+        }
         self.command_result(project, record.as_ref(), command).await
     }
     async fn command_result(

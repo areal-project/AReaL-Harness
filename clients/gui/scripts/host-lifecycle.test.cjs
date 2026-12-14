@@ -265,7 +265,7 @@ test("Host activity is passive and whole-Host stop is bound to one dispatch", as
     return f.receipt(request.params.requestId);
   });
   let closed = false;
-  f.backend.nativeBrowser = { close: () => (closed = true) };
+  f.backend.nativeHost = { close: () => (closed = true) };
   f.backend.status.connected = true;
   f.backend.connectionState = { state: "ready" };
   assert.deepEqual(await f.backend.readHostActivity(), activity);
@@ -451,7 +451,7 @@ test("completed original stop cannot clear successor Main terminal ownership", a
   const { NativeTerminalOwners } = require("../app/src/core/generated/native-host-transport.cjs");
   f.backend.terminalConnections = new NativeTerminalOwners({ options: () => ({}) });
   let closed = false;
-  f.backend.nativeBrowser = { close: () => (closed = true) };
+  f.backend.nativeHost = { close: () => (closed = true) };
   f.backend.status.connected = true;
   f.backend.connectionState = { state: "ready" };
   f.backend.guiTerminals.set("successor", { projectId: "new", threadId: "new", id: "successor" });
@@ -613,7 +613,7 @@ test("missing Core executable preserves the original explicit Host recovery inte
     strategy: "cancel",
   });
   let reconnects = 0;
-  f.backend.connectNativeBrowser = async () => {
+  f.backend.connectNativeHost = async () => {
     reconnects++;
   };
   await assert.rejects(f.backend.init(), /Host 后台启动配置不完整/);
@@ -737,7 +737,7 @@ test("native Main handles Host-created leases on independent callback socket", a
     guiProjectId: "logical",
     workspacePath: f.root,
     method: "item/tool/call",
-    params: { tool: "browser_v1" },
+    params: { tool: "js" },
   };
   f.setHandler(async (request, socket) => {
     if (request.method === "desktop.core.subscribe") {
@@ -862,142 +862,6 @@ test("native callback cancellation binds the original lease and request", async 
   assert.equal(transport.closed, false);
 });
 
-test("production Main installs native callback ownership before a late subscription baseline", async (t) => {
-  const f = await fixture(t);
-  const received = Promise.withResolvers(),
-    revoked = Promise.withResolvers();
-  let eventSocket;
-  const frame = {
-    event: "core.callback",
-    sourceId: "source",
-    requestId: "callback",
-    coreRequestId: 17,
-    projectId: "execution",
-    guiProjectId: "logical",
-    workspacePath: f.root,
-    lease: "original-lease",
-    coreInstanceId: "core",
-    coreGeneration: "generation",
-    connectionId: "connection",
-    method: "item/tool/call",
-    params: { threadId: "thread" },
-  };
-  const emit = (event) =>
-    eventSocket.write(
-      JSON.stringify({
-        version: 1,
-        method: "desktop.core.event",
-        params: { attachmentId: "attachment", event },
-      }) + "\n",
-    );
-  f.setHandler(async (request, socket) => {
-    if (request.method === "desktop.core.subscribe") {
-      eventSocket = socket;
-      // 先送事件，覆盖订阅回复与事件处于同一读取批次时的微任务顺序。
-      emit(frame);
-      return { attachmentId: "attachment" };
-    }
-    if (request.method === "desktop.core.call") {
-      assert.equal(request.params.call, "core.blob");
-      assert.equal(request.params.params.lease, frame.lease);
-      return { uri: "areal://media/original" };
-    }
-    assert.equal(request.method, "desktop.core.callback");
-    assert.deepEqual(request.params.result, { handled: true });
-    received.resolve();
-    return { received: true };
-  });
-  f.backend.onNativeBrowserRequest = async (callback) => {
-    assert.equal(f.backend.nativeBrowserCurrent(callback), true);
-    assert.equal(f.backend.ownsThread("logical", "thread"), true);
-    assert.equal(f.backend.browserCoreIdentity("logical", "thread"), "core");
-    assert.equal(
-      f.backend.nativeBrowserWorkspace({ projectId: "logical", threadId: "thread" }).root,
-      f.root,
-    );
-    const image = await f.backend.nativeBrowserCall("core.blob", {
-      projectId: "execution",
-      lease: callback.lease,
-    });
-    assert.equal(image.uri, "areal://media/original");
-    return { handled: true };
-  };
-  f.backend.onNativeBrowserRevoked = (projectId, threadId) =>
-    revoked.resolve({ projectId, threadId });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
-  await received.promise;
-  emit({ event: "core.event", lease: "other-lease", method: "host/connectionClosed" });
-  emit({
-    event: "core.event",
-    lease: frame.lease,
-    method: "areal/thread/archived",
-    params: { threadId: "thread" },
-  });
-  assert.deepEqual(await revoked.promise, { projectId: "logical", threadId: "thread" });
-  assert.equal(f.backend.ownsThread("logical", "thread"), false);
-});
-
-test("preview resolves the original native Thread scope before any browser callback", async (t) => {
-  const f = await fixture(t);
-  f.backend.status.browserCore = { logical: "retired-core" };
-  const claim = { projectId: "logical", threadId: "thread", coreInstanceId: "core" };
-  assert.equal(f.backend.browserCoreIdentity("logical", "thread"), null);
-  await assert.rejects(f.backend.browserClaim(claim), /后台尚未连接/);
-  const scope = {
-    sourceId: "source",
-    projectId: "execution",
-    guiProjectId: "logical",
-    threadId: "thread",
-    workspacePath: f.root,
-    lease: "native-lease",
-    coreInstanceId: "core",
-    coreGeneration: "core-generation",
-    connectionId: "core-connection",
-  };
-  let release;
-  const waiting = Promise.withResolvers();
-  f.setHandler(async (request) => {
-    if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(request.method, "desktop.core.call");
-    assert.equal(request.params.call, "browser.scope");
-    assert.deepEqual(request.params.params, { projectId: "logical", threadId: "thread" });
-    if (release) {
-      waiting.resolve();
-      await release;
-    }
-    return scope;
-  });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
-  f.backend.status.connected = true;
-  f.backend.command = async () => {
-    throw new Error("legacy Node path used");
-  };
-  await f.backend.ensureBrowserThread("logical", "thread");
-  assert.deepEqual(await f.backend.browserClaim(claim), { claimed: true });
-  await assert.rejects(
-    f.backend.browserClaim({ ...claim, coreInstanceId: "retired-core" }),
-    /Browser Core changed/,
-  );
-  assert.equal(f.backend.ownsThread("logical", "thread"), true);
-  assert.equal(f.backend.browserCoreIdentity("logical", "thread"), "core");
-  assert.equal(
-    f.backend.nativeBrowserWorkspace({ projectId: "logical", threadId: "thread" }).root,
-    f.root,
-  );
-  let finish;
-  release = new Promise((resolve) => {
-    finish = resolve;
-  });
-  const pending = f.backend.ensureBrowserThread("logical", "thread");
-  await waiting.promise;
-  f.backend.closeNativeBrowser();
-  finish();
-  await assert.rejects(pending, /changed|unavailable|disconnected/i);
-  assert.equal(f.backend.ownsThread("logical", "thread"), false);
-});
-
 test("initial workspace registers through the native Host without a Node projection", async (t) => {
   const f = await fixture(t);
   f.setHandler(async (request) => {
@@ -1007,8 +871,8 @@ test("initial workspace registers through the native Host without a Node project
     assert.deepEqual(request.params.params, { root: f.root });
     return { projectId: "a".repeat(24) };
   });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   f.backend.init = async () => {};
   assert.equal(await f.backend.addProject(f.root), "a".repeat(24));
@@ -1026,8 +890,8 @@ test("projectless preparations use the native source without a Node connection",
     });
     return { projectId: "a".repeat(24), cwd: f.root };
   });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   assert.deepEqual(await f.backend.command("projectless", request), {
     projectId: "a".repeat(24),
@@ -1055,8 +919,8 @@ test("a selected plugin archive imports on the persistent native source without 
     });
     return { id: "imported-plugin" };
   });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   f.backend.value.projects = [{ id: "project", root: f.root }];
   const archives = new PluginArchives({
@@ -1111,8 +975,8 @@ test("native command late replies cannot settle a replacement source or replay a
     await reply;
     return { id: "imported-plugin" };
   });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   const requestId = randomUUID();
   const pending = f.backend.command("manage", {
@@ -1130,7 +994,7 @@ test("native command late replies cannot settle a replacement source or replay a
       error.submissionUnknown === true,
   );
   await entered;
-  f.backend.nativeBrowserEpoch = {};
+  f.backend.nativeHostEpoch = {};
   release();
   await rejected;
   assert.equal(f.calls.filter((frame) => frame.method === "desktop.command").length, 1);
@@ -1139,9 +1003,9 @@ test("native command late replies cannot settle a replacement source or replay a
 test("a native Core rejection keeps its original ID and no-mutation outcome", async (t) => {
   const f = await fixture(t);
   const requestId = randomUUID();
-  f.backend.nativeBrowserSource = "source";
-  f.backend.nativeBrowserEpoch = {};
-  f.backend.nativeBrowser = {
+  f.backend.nativeHostSource = "source";
+  f.backend.nativeHostEpoch = {};
+  f.backend.nativeHost = {
     closed: false,
     async command() {
       throw Object.assign(new Error("Core rejected task request"), { code: "TASK_REJECTED" });
@@ -1179,8 +1043,8 @@ test("resource settings use the native source without a Node connection", async 
     });
     return response;
   });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   assert.deepEqual(await f.backend.command("resources", request), response);
 });
@@ -1212,8 +1076,8 @@ test("Skill Creator preparation uses native Host without a Node connection", asy
     });
     return response;
   });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   assert.deepEqual(await f.backend.command("prepareCreator", request), response);
 });
@@ -1236,8 +1100,8 @@ for (const [command, call, request, response] of [
       assert.deepEqual(frame.params.params, request);
       return response;
     });
-    await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-    t.after(() => f.backend.closeNativeBrowser());
+    await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+    t.after(() => f.backend.closeNativeHost());
     f.backend.status.connected = true;
     assert.deepEqual(await f.backend.command(command, request), response);
   });
@@ -1287,8 +1151,8 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
     }
     assert.fail(`unexpected native terminal operation ${params.operation}`);
   });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   await assert.rejects(f.backend.terminalProcess({ ...request, operation: "processSubmission" }), {
     code: "GUI_RESOURCE_RESPONSE_INVALID",
@@ -1297,8 +1161,8 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
   assert.equal(f.backend.guiTerminals.size, 0);
   assert.deepEqual(await f.backend.terminalProcess(request), started);
   assert.equal(f.backend.guiTerminals.has("native-terminal"), true);
-  const epoch = f.backend.nativeBrowserEpoch;
-  f.backend.nativeBrowserEpoch = {};
+  const epoch = f.backend.nativeHostEpoch;
+  f.backend.nativeHostEpoch = {};
   await assert.rejects(
     f.backend.terminalProcess({
       operation: "processWrite",
@@ -1309,7 +1173,7 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
     }),
     { code: "RESYNC_REQUIRED" },
   );
-  f.backend.nativeBrowserEpoch = epoch;
+  f.backend.nativeHostEpoch = epoch;
   await f.backend.settleGuiTerminals();
   assert.deepEqual(operations, [
     "processSubmission",
@@ -1476,8 +1340,8 @@ test("native shell uses the shared Host read contract and never starts a Node ba
 test("native shell metadata stays bound to the original GUI source and attachment", async (t) => {
   const f = await fixture(t);
   const epoch = {};
-  f.backend.nativeBrowserEpoch = epoch;
-  f.backend.nativeBrowserSource = "source";
+  f.backend.nativeHostEpoch = epoch;
+  f.backend.nativeHostSource = "source";
   const navigation = {
     sourceId: "source",
     state: "available",
@@ -1563,8 +1427,8 @@ test("Main resource and service status reads use native Host without a Node conn
     operations.push(q.params.params.operation);
     return q.params.params.operation === "status" ? status : rows;
   });
-  await f.backend.connectNativeBrowser({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeBrowser());
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   assert.deepEqual(await f.backend.resources({ operation: "inspect", includeTasks: true }), rows);
   assert.deepEqual(await f.backend.serviceStatus(), status);
@@ -1575,7 +1439,7 @@ test("native update readiness observes Host resources and treats missing observa
   const f = await fixture(t);
   assert.equal(await f.backend.hasUpdateWork(), true);
 
-  f.backend.nativeBrowserEpoch = {};
+  f.backend.nativeHostEpoch = {};
   f.backend.status.connected = true;
   let canStop = true;
   f.backend.serviceStatus = async () => ({ canStop });
@@ -1591,7 +1455,7 @@ test("native update readiness observes Host resources and treats missing observa
 test("native recovery stops through the original Host receipt without Node lifecycle", async (t) => {
   const f = await fixture(t);
   const { confirmHostStop } = require("../app/src/core/host-quit.cjs");
-  f.backend.nativeBrowserEpoch = {};
+  f.backend.nativeHostEpoch = {};
   f.backend.status.connected = true;
   f.setHandler(async (q) => {
     assert.equal(q.method, "host.stop");
@@ -1604,7 +1468,7 @@ test("native recovery stops through the original Host receipt without Node lifec
   assert.equal(result.operation.kind, "stopHost");
   assert.ok(f.backend.hostReferences.has(result.operation.requestId));
   assert.equal(f.backend.status.connected, false);
-  assert.equal(f.backend.nativeBrowserEpoch, undefined);
+  assert.equal(f.backend.nativeHostEpoch, undefined);
 });
 
 test("Main startup prepares the source and attaches native Host without Node startup or projection", async (t) => {
@@ -1637,7 +1501,7 @@ test("Main startup prepares the source and attaches native Host without Node sta
     harnessHome: f.hostHome,
   };
   f.backend.prerequisiteCheck = async () => {};
-  f.backend.connectNativeBrowser = async (source, options) => {
+  f.backend.connectNativeHost = async (source, options) => {
     assert.equal(source.sourceId, "source");
     assert.equal(options.prepared, true);
     steps.push("native");
@@ -1654,7 +1518,7 @@ test("Main startup prepares the source and attaches native Host without Node sta
   await f.backend.initializeHostBackend({ recover: true });
   assert.deepEqual(steps, ["owner", "source", "prepare", "native", "shell"]);
   let revoked = 0;
-  f.backend.closeNativeBrowser = () => {
+  f.backend.closeNativeHost = () => {
     revoked++;
   };
   f.backend.connectNativeShell = async () => {
@@ -1699,7 +1563,7 @@ test("native update readiness requires the original stopped Host PID to exit", a
 
 test("native application readiness leaves accepted business work with Host", async (t) => {
   const f = await fixture(t);
-  f.backend.nativeBrowserEpoch = {};
+  f.backend.nativeHostEpoch = {};
   f.backend.status.connected = true;
   f.backend.requireConnection = () =>
     assert.fail("native quit must not read the retired Node snapshot");
@@ -1708,15 +1572,15 @@ test("native application readiness leaves accepted business work with Host", asy
 
 test("native shutdown revokes its attachment without requesting Node activity", async (t) => {
   const f = await fixture(t);
-  f.backend.nativeBrowserEpoch = {};
+  f.backend.nativeHostEpoch = {};
   let closed = 0;
-  f.backend.nativeBrowser = { close: () => closed++ };
+  f.backend.nativeHost = { close: () => closed++ };
   f.backend.status.connected = true;
   f.backend.requireConnection = () =>
     assert.fail("native shutdown cannot require a Node projection");
   await f.backend.shutdown();
   assert.equal(closed, 1);
-  assert.equal(f.backend.nativeBrowserEpoch, undefined);
+  assert.equal(f.backend.nativeHostEpoch, undefined);
 });
 
 test("Host startup failure never falls back to a Main writer", async (t) => {
@@ -1898,7 +1762,6 @@ test("named shell handlers authorize the sender and import only the selected pro
   for (const channel of [
     "choose-project-directory",
     "bug-report",
-    "browser-data",
     "export-diagnostics",
     "reveal-provider-key",
     "plugin-archive",

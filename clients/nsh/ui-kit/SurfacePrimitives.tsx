@@ -1,4 +1,5 @@
 import { Text, View, colorScheme } from "nsh";
+import { Icon } from "nsh-icon";
 import { Button } from "nsh/base";
 import { surfacePalette, tokens } from "./tokens";
 
@@ -54,6 +55,9 @@ function buttonStyle(
   const isPrimary = variant === "primary";
   const isGhost = variant === "ghost";
   return {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: tokens.spacing.xs,
     paddingLeft: tokens.spacing.md,
     paddingRight: tokens.spacing.md,
     paddingTop: 6,
@@ -74,6 +78,8 @@ function buttonStyle(
 
 export function ActionButton(props: {
   label: string;
+  testID?: string;
+  icon?: string;
   onPress: () => void;
   disabled?: boolean;
   variant?: "secondary" | "primary" | "ghost";
@@ -81,6 +87,7 @@ export function ActionButton(props: {
 }) {
   return (
     <Button
+      testID={props.testID}
       disabled={props.disabled}
       onPress={props.onPress}
       style={buttonStyle(
@@ -90,6 +97,17 @@ export function ActionButton(props: {
         Boolean(props.disabled),
       )}
     >
+      {props.icon && (
+        <Icon
+          icon={props.icon}
+          size={14}
+          class={
+            (props.variant === "primary") !== (colorScheme() === "dark")
+              ? "text-white"
+              : "text-black"
+          }
+        />
+      )}
       <Text
         style={{
           fontSize: tokens.typography.meta,

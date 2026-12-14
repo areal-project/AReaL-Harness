@@ -352,8 +352,16 @@
     {
       "id": "task-list-item",
       "contract": "clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.md",
-      "styles": [],
-      "internalSelectors": [],
+      "styles": ["clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.css"],
+      "internalSelectors": [
+        ".task-status-slot",
+        ".navigation-task-stage",
+        ".task-row-badges",
+        ".task-row-meta",
+        ".task-status-dot",
+        ".task-status-arc",
+        ".task-status-pulse"
+      ],
       "enforces": []
     },
     {

@@ -1,3 +1,4 @@
+import { readCoreThread as observeThread } from "./support/core-observation.mjs";
 import { prepareTaskBenchmark } from "./browser-task-benchmark-driver.mjs";
 import {
   chooseFixtureProject,
@@ -7,24 +8,20 @@ import {
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { arch, cpus, loadavg, platform, release } from "node:os";
-import { selectCreatedConversation, captureSmokeFailure } from "./smoke-navigation.mjs";
+import { captureSmokeFailure } from "./smoke-navigation.mjs";
 import {
   readFixtureHost,
   settleFixtureHostAfterQuit,
   closeRecordedSmokeApplication,
 } from "./application-cleanup.mjs";
 import { checkBrowserStartup } from "./browser-startup.mjs";
-import { respondToSessionName } from "./model-fixture.mjs";
-
-const runStarted = performance.now();
 const options = { suite: "browser" };
 for (let index = 2; index < process.argv.length; index++) {
   const flag = process.argv[index];
@@ -53,6 +50,16 @@ if (options.ecosystem) {
   assert.notEqual(options.suite, "all", "--ecosystem requires one explicit --suite");
   assert.ok(process.env.AREAL_CORE_BIN, "--ecosystem requires an explicit AREAL_CORE_BIN");
 }
+
+if (!options.taskConfig) {
+  const { runAudits } = await import("./browser-command-audit.mjs");
+  const start = performance.now();
+  runAudits();
+  console.log(
+    JSON.stringify({ suite: options.suite, commands: 47, elapsedMs: performance.now() - start }),
+  );
+  process.exit(0);
+}
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 assert.ok(!options.appRoot || isAbsolute(options.appRoot), "--app-root must be absolute");
@@ -60,8 +67,6 @@ assert.ok(!options.appRoot || options.taskConfig, "--app-root requires a task co
 const productGUI = options.appRoot ? dirname(options.appRoot) : gui;
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
-const { CoreClient } = await import("../packages/runtime-client/core.js");
-const WebSocket = require("ws");
 const binary = process.env.AREAL_CORE_BIN || join(root, ".local/dev-bin/areal");
 assert.ok(isAbsolute(binary), "AREAL_CORE_BIN must be absolute");
 const scratch = await makeTempDir("areal-automation-core-");
@@ -72,21 +77,6 @@ const taskBenchmark = options.taskConfig
   ? await prepareTaskBenchmark(options.taskConfig, workspace)
   : null;
 if (taskBenchmark) assert.equal(options.suite, "browser");
-const ecosystem = options.ecosystem
-  ? {
-      pluginId: `${options.suite}-control@areal-adapters`,
-      skillName: `${options.suite}-control`,
-      tool: `${options.suite}_v1`,
-      selections: [],
-    }
-  : null;
-if (ecosystem) {
-  await cp(join(root, "examples/plugin-marketplace"), workspace, { recursive: true });
-  ecosystem.body = await readFile(
-    join(workspace, ecosystem.skillName, "skills", ecosystem.skillName, "SKILL.md"),
-    "utf8",
-  );
-}
 await mkdir(join(userHome, ".areal"), { recursive: true });
 execFileSync("git", ["init", "-b", "main"], { cwd: workspace, stdio: "ignore" });
 execFileSync(
@@ -108,119 +98,7 @@ const checks = [],
   errors = [],
   gaps = [],
   events = { histories: {}, media: [], modelCalls: [], cleanup: {} };
-const failureModes = [
-  "Core rejects or bypasses the command prepare/approval/native execute chain.",
-  "A successful locator tool result does not change the real native fixture DOM exactly once.",
-  "Core denial sends input or a later read/reconnect replays the denied mutation.",
-  "Screenshot bytes do not become readable durable Core image Blobs.",
-  "Hidden/full-page capture loses page state or returns only the visible viewport.",
-  "Dialog management or recording status reports success without the actual fixture/artifact effect.",
-];
-if (ecosystem)
-  failureModes.push(
-    "GUI source review installs the wrong package or restart loses the installed digest or selected Skill reference.",
-    "Try creates a thread or submits to the model before Send.",
-    "The model never receives the exact installed Skill body and Core reference before native tool execution.",
-    "Creator replaces the existing official builtin source or skips its real Runtime initialization and validation.",
-    "Stale, denied or UNKNOWN mutations execute again. Only denied mutation replay is covered by this combined runner.",
-  );
-// 固定工作量先登记，失败后尚未进入的场景仍须进入分母。
-const requiredBenchmarkIds = [
-  "describe",
-  "locator-schema",
-  "observe-before-navigation",
-  "navigate",
-  "observe-before-command-navigation",
-  "command-navigate",
-  "dom-snapshot",
-  "long-command",
-  "fill",
-  "check",
-  "click",
-  "denied-click",
-  "read-after-denial",
-  "screenshot",
-  "full-page",
-  "hide",
-  "background-capture",
-  "show",
-  "open-dialog",
-  "get-dialog",
-  "denied-handle-dialog",
-  "dialog-after-denial",
-  "handle-dialog",
-  "open-dialog-cancel",
-  "get-dialog-cancel",
-  "handle-dialog-cancel",
-  "recording-start",
-  "open-dialog-stop",
-  "get-dialog-stop",
-].map((id) => `browser-${id}`);
-const benchmark = options.benchmark
-  ? {
-      schemaVersion: 1,
-      benchmarkVersion: "browser-core-v1",
-      measurementKind: "deterministic-core-chain",
-      runStatus: "blocked",
-      workload: {
-        suite: "complete-browser-smoke",
-        requiredCaseIds: requiredBenchmarkIds,
-        pollMs: 100,
-        timeoutMs: 90000,
-        viewport: [1440, 960],
-      },
-      realModel: {
-        status: "not_run",
-        reason: "The loopback model emits a predetermined tool call per scenario.",
-      },
-      setupMs: null,
-      teardownMs: null,
-      elapsedMs: null,
-      cases: requiredBenchmarkIds.map((id) => ({
-        id,
-        required: true,
-        status: "planned",
-        caseMs: null,
-      })),
-      diagnosticCases: [],
-      environment: {
-        node: process.version,
-        os: `${platform()} ${release()}`,
-        arch: arch(),
-        cpuCount: cpus().length,
-        loadAverage: loadavg(),
-        argv: process.argv,
-      },
-      timing:
-        "Monotonic send-to-oracle time includes automatic approval and 100ms GUI polling. Recording polls and fixed dialog holds remain part of total run cost.",
-    }
-  : null;
-const siteFacts = { gets: [], effects: [] };
-const sentinel = "AUTOMATION_REAL_NATIVE_PAGE_23";
-const site = createServer(async (request, response) => {
-  if (request.method === "POST") {
-    let body = "";
-    for await (const chunk of request) body += chunk;
-    siteFacts.effects.push({ path: request.url, body });
-    response.end("ok");
-    return;
-  }
-  siteFacts.gets.push(request.url);
-  response.setHeader("Content-Type", "text/html; charset=utf-8");
-  response.end(`<!doctype html><title>AReaL automation fixture</title><style>body{font:18px system-ui;background:white;color:black}button,input{margin:12px}</style>
-    <h1>${sentinel}</h1><label>Fixture draft <input id="draft"></label>
-    <label>Fixture checked <input id="check" type="checkbox"></label>
-    <button id="submit">Submit fixture</button><p id="dialog-result"></p>
-    <div style="height:1600px;background:linear-gradient(white,#bcd)">Full-page fixture</div><p id="bottom">BOTTOM_CAPTURE_SENTINEL</p>
-    <script>window.fixture={clicks:0,inputs:0,changes:0,dialogResult:null};
-    document.querySelector('#draft').addEventListener('input',()=>fixture.inputs++);
-    document.querySelector('#check').addEventListener('change',()=>fixture.changes++);
-    document.querySelector('#submit').addEventListener('click',()=>{fixture.clicks++;fetch('/effect',{method:'POST',body:document.querySelector('#draft').value})});
-    window.openFixtureDialog=()=>setTimeout(()=>{fixture.dialogResult=confirm('Fixture confirm');document.querySelector('#dialog-result').textContent=String(fixture.dialogResult)},100);</script>`);
-});
-await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
-const siteUrl = `http://127.0.0.1:${site.address().port}/`;
-let app, page, projectId, threadId, pageId, nativeId, activeScenario;
+let app, page, projectId, threadId;
 const model = createServer(async (request, response) => {
   if (taskBenchmark)
     return taskBenchmark.fixtureModel(request, response).catch((error) => {
@@ -230,140 +108,8 @@ const model = createServer(async (request, response) => {
       if (!response.headersSent) response.writeHead(500);
       response.end();
     });
-  try {
-    let raw = "";
-    for await (const chunk of request) raw += chunk;
-    const body = JSON.parse(raw);
-    if (respondToSessionName(body, response)) return;
-    if (
-      body.messages?.some(
-        (message) =>
-          message.role === "system" &&
-          typeof message.content === "string" &&
-          message.content.startsWith("Predict the next user prompt from the conversation data."),
-      )
-    ) {
-      assert.ok(!body.tools?.length, "prompt predictions have no tools");
-      response.writeHead(200, { "Content-Type": "text/event-stream" });
-      response.end(
-        `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
-      );
-      return;
-    }
-    if (
-      body.messages?.some(
-        (message) =>
-          message.role === "system" &&
-          typeof message.content === "string" &&
-          message.content.startsWith("AReaL permission review."),
-      )
-    ) {
-      assert.ok(!body.tools?.length, "permission review has no tools");
-      const packet = JSON.parse(
-        body.messages.findLast((message) => message.role === "user").content,
-      );
-      assert.ok(packet.tool === "browser_v1");
-      assert.match(packet.digest, /^[a-f0-9]{64}$/);
-      (events.permissionReviews ??= []).push({ tool: packet.tool, digest: packet.digest });
-      response.writeHead(200, { "Content-Type": "text/event-stream" });
-      response.end(
-        `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: JSON.stringify({ decision: "ask", reason: "The fixture requires explicit user approval.", digest: packet.digest }) }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
-      );
-      return;
-    }
-    assert.ok(activeScenario, "every conversation model request belongs to a scenario");
-    const names = (body.tools ?? []).map((tool) => tool.function?.name);
-    const last = body.messages?.at(-1);
-    const imageUrls = [];
-    if (Array.isArray(last?.content)) {
-      for (const part of last.content) {
-        const url = part.image_url?.url;
-        if (typeof url === "string" && url.startsWith("data:image/"))
-          imageUrls.push(
-            createHash("sha256")
-              .update(Buffer.from(url.split(",")[1], "base64"))
-              .digest("hex"),
-          );
-      }
-    }
-    if (ecosystem?.currentSelected) {
-      const userText = (body.messages ?? [])
-        .filter((message) => message.role === "user")
-        .map((message) =>
-          typeof message.content === "string"
-            ? message.content
-            : (message.content ?? []).map((part) => part.text ?? "").join("\n"),
-        )
-        .join("\n");
-      assert.ok(
-        userText.includes(ecosystem.body),
-        "actual model request carries the installed AReaL Skill body",
-      );
-      assert.ok(
-        userText.includes(`id="${ecosystem.skill.id}" revision="${ecosystem.skill.revision}"`),
-        "actual model request carries the selected exact Core Skill reference",
-      );
-      events.ecosystem ??= ecosystem;
-      await writeFile(
-        join(scratch, `${activeScenario.id}-model-request.json`),
-        JSON.stringify(body, null, 2),
-      );
-    }
-    events.modelCalls.push({
-      scenario: activeScenario.id,
-      toolNames: names,
-      lastRole: last?.role,
-      imageSHA256: imageUrls,
-    });
-    response.writeHead(200, { "Content-Type": "text/event-stream" });
-    const send = (delta, finish_reason = null) =>
-      response.write(
-        `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`,
-      );
-    if (!activeScenario.sent && activeScenario.tool) {
-      assert.ok(
-        names.includes(activeScenario.tool),
-        `${activeScenario.tool} must be registered in the actual model request`,
-      );
-      activeScenario.sent = true;
-      send({
-        tool_calls: [
-          {
-            index: 0,
-            id: activeScenario.id,
-            type: "function",
-            function: {
-              name: activeScenario.tool,
-              arguments: JSON.stringify(activeScenario.arguments),
-            },
-          },
-        ],
-      });
-      send({}, "tool_calls");
-    } else {
-      if (activeScenario.tool)
-        assert.ok(
-          body.messages.some(
-            (message) => message.role === "tool" && message.tool_call_id === activeScenario.id,
-          ),
-          "this tool outcome returns to the deterministic model",
-        );
-      send({ content: `Reviewed ${activeScenario.id}` });
-      send({}, "stop");
-    }
-    response.end("data: [DONE]\n\n");
-  } catch (error) {
-    errors.push(`model fixture ${error.stack ?? error}`);
-    if (!response.headersSent) response.writeHead(500);
-    response.end();
-  }
 });
 await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-// This bounded multi-turn fixture keeps compaction outside the dialog/automation acceptance surface.
-await writeFile(
-  join(userHome, ".areal/config.toml"),
-  `schema_version=1\n[limits]\ncontext_window_tokens=1000000\ncontext_mode="manual"\n[model]\nprovider="fixture"\nname="fixture"\ncontext_window_tokens=1000000\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\n`,
-);
 if (taskBenchmark)
   await writeFile(
     join(userHome, ".areal/config.toml"),
@@ -391,6 +137,7 @@ const env = {
   AREAL_GUI_USER_DATA: join(scratch, "electron"),
   AREAL_CORE_HOME: join(scratch, "core"),
   AREAL_CORE_USER_HOME: userHome,
+  AREAL_CORE_CONFIG: join(userHome, ".areal/config.toml"),
   AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
   AREAL_CORE_DESKTOP_CONFIG: deployment,
   AREAL_CORE_BIN: binary,
@@ -403,540 +150,16 @@ const env = {
       }
     : {}),
 };
-for (const key of [
-  "AREAL_CORE_WORKSPACE",
-  "AREAL_CORE_CONFIG",
-  "AREAL_HARNESS_HOME",
-  "AREAL_HARNESS_CONFIG",
-])
+for (const key of ["AREAL_CORE_WORKSPACE", "AREAL_HARNESS_HOME", "AREAL_HARNESS_CONFIG"])
   delete env[key];
 const sha = (value) => createHash("sha256").update(value).digest("hex");
-async function benchmarkSourceSnapshot() {
-  const assets = await readdir(join(gui, "renderer/dist/assets"), { recursive: true }).catch(
-    () => [],
-  );
-  const paths = {
-    "scripts/automation-core-smoke.mjs": join(gui, "scripts/automation-core-smoke.mjs"),
-    "pnpm-lock.yaml": join(gui, "pnpm-lock.yaml"),
-    "renderer/dist/index.html": join(gui, "renderer/dist/index.html"),
-    ...Object.fromEntries(
-      assets
-        .filter((file) => /\.(js|css)$/.test(file))
-        .map((file) => [`renderer/dist/assets/${file}`, join(gui, "renderer/dist/assets", file)]),
-    ),
-    ...Object.fromEntries(
-      [
-        "app/src/main.cjs",
-        "packages/browser-automation/dist/host-tool.cjs",
-        "app/src/core/service-client.cjs",
-        "../../core/host/src/workbench_frontend.rs",
-        "app/src/core/preview-native/native-targets.cjs",
-        "packages/browser-automation/src/upstream/browser/browserPlaywrightLocatorExecutor.ts",
-        "app/src/core/preview.cjs",
-        "app/src/core/browser-navigation.cjs",
-        "app/src/core/preview-native/navigation.cjs",
-        "app/src/core/preview-native/commands.cjs",
-        "app/src/core/preview-native/native-command.cjs",
-        "packages/browser-automation/dist/electron.cjs",
-        "packages/browser-automation/dist/index.cjs",
-      ].map((file) => [file, join(gui, file)]),
-    ),
-    coreBinary: binary,
-    electronExecutable: process.env.AREAL_ELECTRON_EXECUTABLE || require("electron"),
-  };
-  const hashes = Object.fromEntries(
-    await Promise.all(
-      Object.entries(paths).map(async ([file, path]) => [
-        file,
-        await readFile(path).then(sha, (error) => `unavailable ${error.code}`),
-      ]),
-    ),
-  );
-  return {
-    sourceHead: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
-    diffSHA256: sha(execFileSync("git", ["diff", "HEAD"], { cwd: root })),
-    hashes,
-  };
-}
 const until = (read, label, timeout = 60000) => waitFor(read, label, { timeout });
 const { state, call: command } = desktopBridge(() => page);
-async function preview(operation, extra = {}) {
-  return page.evaluate((params) => window.arealDesktop.preview(params), {
-    operation,
-    projectId,
-    threadId,
-    ...extra,
-  });
-}
 async function readCoreThread(id = threadId) {
   const owner = (await state()).projects.find((item) => item.id === projectId);
-  const thread = owner.state?.threads?.[id];
-  const instanceId = thread?.executionCore?.instanceId ?? owner.core.instanceId;
-  const executionRoot = thread?.worktree?.directory ?? workspace;
-  const descriptor = JSON.parse(
-    execFileSync(binary, ["service", "status", "--instance", instanceId, "--json"], {
-      env,
-      encoding: "utf8",
-      timeout: 20000,
-    }),
-  );
-  assert.equal(descriptor.state, "ready");
-  assert.equal(descriptor.workspace, executionRoot);
-  const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-  const principal = auth.principals.find((item) => item.permissions.includes("observe"));
-  assert.ok(principal?.token, "isolated observer principal exists");
-  const client = new CoreClient({
-    createSocket: () =>
-      new WebSocket(descriptor.endpoint, {
-        headers: { Authorization: `Bearer ${principal.token}` },
-        followRedirects: false,
-      }),
-  });
-  try {
-    await client.connect();
-    return (await client.request("thread/read", { threadId: id, includeTurns: true })).thread;
-  } finally {
-    client.close();
-  }
+  assert.ok(owner, "original automation project is available");
+  return observeThread({ binary, env, gui, workspace, project: owner, threadId: id });
 }
-function findObject(value, predicate) {
-  if (typeof value === "string") {
-    try {
-      return findObject(JSON.parse(value), predicate);
-    } catch {
-      return null;
-    }
-  }
-  if (!value || typeof value !== "object") return null;
-  if (predicate(value)) return value;
-  for (const item of Object.values(value)) {
-    const result = findObject(item, predicate);
-    if (result) return result;
-  }
-  return null;
-}
-function resultObject(item, predicate) {
-  const result = findObject(item.contentItems, predicate);
-  assert.ok(result, `durable Core result for ${item.callId} contains expected structured output`);
-  return result;
-}
-function successful(item) {
-  assert.equal(item.success, true, JSON.stringify(item));
-}
-async function runScenario(scenario) {
-  if (!benchmark) return executeScenario(scenario);
-  const record = benchmark.cases.find((entry) => entry.id === scenario.id);
-  assert.ok(
-    record || /^browser-recording-status-\d+$/.test(scenario.id),
-    `Unregistered benchmark case ${scenario.id}`,
-  );
-  const measurement = record ?? {
-    id: scenario.id,
-    required: false,
-    status: "planned",
-    caseMs: null,
-  };
-  if (!record) benchmark.diagnosticCases.push(measurement);
-  assert.equal(measurement.status, "planned", "fixed benchmark cases cannot silently repeat");
-  const before = {
-    modelCalls: events.modelCalls.length,
-    gets: siteFacts.gets.length,
-    effects: siteFacts.effects.length,
-  };
-  measurement.expectedDenial = scenario.approval === "deny";
-  measurement.approvalCount = 0;
-  measurement.approvalMs = null;
-  try {
-    const result = await executeScenario(scenario, measurement);
-    measurement.status = "passed";
-    return result;
-  } catch (error) {
-    measurement.status = "failed";
-    measurement.error = { code: error.code ?? "ACCEPTANCE_FAILED", message: error.message };
-    if (!events.histories[scenario.id] && activeScenario?.sent) {
-      const history = await readCoreThread().catch(() => null);
-      const turn = history?.turns?.findLast((turn) =>
-        turn.items?.some((item) => item.callId === scenario.id),
-      );
-      if (turn) events.histories[scenario.id] = turn;
-    }
-    throw error;
-  } finally {
-    const ended = performance.now();
-    measurement.caseMs = measurement.started === undefined ? null : ended - measurement.started;
-    measurement.verificationMs =
-      measurement.terminalMs === undefined ? null : measurement.caseMs - measurement.terminalMs;
-    delete measurement.started;
-    const items = (events.histories[scenario.id]?.items ?? []).filter(
-      (item) => item.type === "dynamicToolCall" && item.callId === scenario.id,
-    );
-    measurement.modelRequests = events.modelCalls
-      .slice(before.modelCalls)
-      .filter((call) => call.scenario === scenario.id).length;
-    measurement.browserCalls = items.length;
-    measurement.toolFailureCount = events.histories[scenario.id]
-      ? items.filter((item) => item.success === false).length
-      : null;
-    measurement.unexpectedFailureCount = measurement.status === "failed" ? 1 : 0;
-    measurement.toolResultBytes = items.reduce(
-      (total, item) => total + Buffer.byteLength(JSON.stringify(item)),
-      0,
-    );
-    measurement.resultTextBytes = items.reduce(
-      (total, item) =>
-        total +
-        (item.contentItems ?? [])
-          .filter((part) => ["inputText", "text"].includes(part.type))
-          .reduce((bytes, part) => bytes + Buffer.byteLength(part.text ?? ""), 0),
-      0,
-    );
-    measurement.imageBytes = items.reduce(
-      (total, item) =>
-        total +
-        (item.contentItems ?? [])
-          .filter((part) => part.type === "arealMedia" && part.modality === "image")
-          .reduce((bytes, part) => bytes + (part.media?.sizeBytes ?? 0), 0),
-      0,
-    );
-    measurement.callIds = items.map((item) => item.callId);
-    measurement.siteRequests = siteFacts.gets.length - before.gets;
-    measurement.sideEffects = siteFacts.effects.length - before.effects;
-    measurement.observations = structuredClone({
-      gets: siteFacts.gets.slice(before.gets),
-      effects: siteFacts.effects.slice(before.effects),
-    });
-  }
-}
-async function executeScenario(scenario, measurement) {
-  activeScenario = { approval: "allow", ...scenario, sent: false };
-  console.error(`automation-core ${scenario.id}`);
-  const previous = (await readCoreThread()).turns?.at(-1)?.id;
-  if (measurement) {
-    measurement.started = performance.now();
-    benchmark.setupMs ??= measurement.started - runStarted;
-  }
-  await command("send", { projectId, threadId, text: `automation acceptance ${scenario.id}` });
-  let approvals = 0;
-  await until(
-    async () => {
-      const snapshot = await state();
-      const owner = snapshot.projects.find((item) => item.id === projectId);
-      const thread = owner?.state?.threads?.[threadId];
-      // GUI history is bounded: a new completed turn need not increase its projected count.
-      const latest = thread?.turns?.at(-1);
-      if (
-        latest &&
-        latest.id !== previous &&
-        ["completed", "failed", "interrupted"].includes(latest.status)
-      )
-        return true;
-      const panel = page.locator('[data-interaction="approval"]');
-      if (!approvals && (await panel.count()) && (await panel.isVisible())) {
-        assert.notEqual(
-          activeScenario.approval,
-          "none",
-          "prepare-time refusal must not request approval",
-        );
-        // 紧凑审批卡默认折叠完整请求，先展开再核对本次授权的具体操作。
-        const details = panel.locator("details.decision-card-details");
-        if (scenario.compact) {
-          assert.equal(
-            await details.getAttribute("open"),
-            null,
-            "long approval starts with a collapsed full request",
-          );
-          const bounds = await panel.evaluate((el) => ({
-            height: el.getBoundingClientRect().height,
-            width: el.clientWidth,
-            full: el.scrollWidth,
-          }));
-          assert.ok(
-            bounds.height <= 360 && bounds.full <= bounds.width + 1,
-            JSON.stringify(bounds),
-          );
-          await panel.screenshot({ path: join(scratch, `${scenario.id}-collapsed.png`) });
-        }
-        if ((await details.count()) && (await details.getAttribute("open")) === null)
-          await details.locator(":scope > summary").click();
-        const text = await panel.innerText();
-        if (scenario.tool)
-          assert.ok(
-            text.includes(scenario.tool) || text.includes(scenario.arguments.operation),
-            "approval identifies this tool operation",
-          );
-        await panel
-          .getByRole("button", {
-            name: activeScenario.approval === "deny" ? /^拒绝(?:\s|$)/ : /^允许一次(?:\s|$)/,
-          })
-          .click();
-        approvals++;
-        if (measurement) measurement.approvalCount = approvals;
-        assert.ok(approvals <= 1, `${scenario.id} must not prompt twice or replay`);
-      }
-      return false;
-    },
-    `terminal Core turn ${scenario.id}`,
-    90000,
-  );
-  if (measurement) measurement.terminalMs = performance.now() - measurement.started;
-  const history = await readCoreThread();
-  const turn = history.turns.at(-1);
-  events.histories[scenario.id] = turn;
-  assert.equal(turn.status, "completed", JSON.stringify(turn));
-  if (!scenario.tool) return { history, turn };
-  assert.equal(
-    approvals,
-    scenario.approval === "none" ? 0 : 1,
-    "approval count matches the admission outcome",
-  );
-  const items = turn.items.filter(
-    (item) =>
-      item.type === "dynamicToolCall" && item.callId === scenario.id && item.tool === scenario.tool,
-  );
-  assert.equal(
-    items.length,
-    1,
-    "the actual Core history contains exactly one matching tool outcome",
-  );
-  const item = items[0];
-  if (scenario.approval === "deny") {
-    assert.equal(item.success, false, JSON.stringify(item));
-    assert.match(JSON.stringify(item), /denied|reject|拒绝|permission/i);
-  } else if (scenario.assertResult) await scenario.assertResult(item);
-  else successful(item);
-  if (scenario.assertEffect) await scenario.assertEffect(item);
-  checks.push(scenario.id);
-  return item;
-}
-async function browserCase(id, commandInput, extra = {}) {
-  return runScenario({
-    id: `browser-${id}`,
-    tool: "browser_v1",
-    arguments: { operation: "command", parameters: { pageId, command: commandInput } },
-    ...extra,
-  });
-}
-async function nativeFacts() {
-  return app.evaluate(
-    ({ webContents }, id) =>
-      webContents
-        .fromId(id)
-        .executeJavaScript(
-          `({url:location.href,draft:document.querySelector('#draft').value,checked:document.querySelector('#check').checked,...window.fixture,viewport:{width:innerWidth,height:innerHeight},height:document.documentElement.scrollHeight})`,
-        ),
-    nativeId,
-  );
-}
-async function imageResult(item) {
-  successful(item);
-  const image = item.contentItems?.find(
-    (part) => part.type === "arealMedia" && part.modality === "image",
-  );
-  assert.ok(
-    image?.media?.uri?.startsWith("areal://blob/"),
-    "Core materializes the screenshot into its Blob store",
-  );
-  assert.equal(image.media.mimeType, "image/png");
-  const bytes = Buffer.from(
-    await page.evaluate(
-      async (params) => {
-        const media = await globalThis[Symbol.for("areal.host.read")].call("media", params);
-        return Array.from(new Uint8Array(media.bytes));
-      },
-      { projectId, threadId, operation: "read", uri: image.media.uri },
-    ),
-  );
-  assert.equal(bytes.subarray(1, 4).toString(), "PNG");
-  assert.equal(bytes.length, image.media.sizeBytes);
-  const info = {
-    callId: item.callId,
-    uri: image.media.uri,
-    width: bytes.readUInt32BE(16),
-    height: bytes.readUInt32BE(20),
-    sha256: sha(bytes),
-  };
-  assert.ok(info.width > 0 && info.height > 0);
-  assert.ok(
-    events.modelCalls.some(
-      (call) => call.scenario === item.callId && call.imageSHA256.includes(info.sha256),
-    ),
-    "the model receives these same Core screenshot bytes",
-  );
-  events.media.push(info);
-  await writeFile(join(scratch, `${item.callId}.png`), bytes);
-  return info;
-}
-async function newThread(selectSkill = true) {
-  if (ecosystem) ecosystem.currentSelected = selectSkill;
-  if (ecosystem && selectSkill) {
-    await prepareEcosystemDraft();
-    const id = `ecosystem-selection-${ecosystem.selections.length}`;
-    activeScenario = { id, sent: false };
-    await page.getByRole("button", { name: "发送", exact: true }).click();
-    threadId = await until(
-      async () => await page.getByTestId("areal-workbench").getAttribute("data-thread-id"),
-      "GUI Send creates selected Skill conversation",
-    );
-    await until(
-      async () => (await readCoreThread()).turns?.at(-1)?.status === "completed",
-      "selected Skill reaches model through GUI Send",
-    );
-    const inspection = await command("manage", { projectId, threadId, operation: "inspect" });
-    await command("configure", {
-      projectId,
-      threadId,
-      expectedRevision: inspection.configuration.revision,
-      selectedSkills: [{ id: ecosystem.skill.id, revision: ecosystem.skill.revision }],
-    });
-    ecosystem.selections.push({ threadId, skill: ecosystem.skill });
-    checks.push(id);
-    return threadId;
-  }
-  const created = await command("create", {
-    projectId,
-    browserEnabled: true,
-    options: { permissionPreset: "ask" },
-    profile: { id: "fixture", revision: "v1" },
-  });
-  threadId = created.threadId;
-  await selectCreatedConversation(page, projectId, threadId);
-  return threadId;
-}
-async function ecosystemDetail() {
-  await page
-    .getByRole("navigation", { name: "应用导航", exact: true })
-    .getByRole("button", { name: "插件", exact: true })
-    .click();
-  await page
-    .getByRole("tablist", { name: "市场范围", exact: true })
-    .getByRole("tab", { name: "个人", exact: true })
-    .click();
-  await page.getByRole("button", { name: `查看插件 ${ecosystem.pluginId}`, exact: true }).click();
-  const detail = page.getByTestId("plugin-detail-page");
-  await detail.waitFor();
-  return detail;
-}
-async function prepareEcosystemDraft() {
-  const before = (await state()).projects.find((project) => project.id === projectId);
-  const threadIds = Object.keys(before.state?.threads ?? {}).sort();
-  const requests = events.modelCalls.length;
-  const detail = await ecosystemDetail();
-  await detail.getByRole("button", { name: "管理", exact: true }).click();
-  await page
-    .getByTestId("plugin-detail-page")
-    .getByRole("button", { name: ecosystem.skillName, exact: true })
-    .click();
-  await page
-    .getByTestId("skill-detail-page")
-    .getByRole("button", { name: "试用", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: new RegExp(`^查看 Skills ${ecosystem.skillName}`) })
-    .waitFor();
-  assert.deepEqual(
-    Object.keys(
-      (await state()).projects.find((project) => project.id === projectId).state?.threads ?? {},
-    ).sort(),
-    threadIds,
-    "Try stages only a draft",
-  );
-  assert.equal(events.modelCalls.length, requests, "Try does not submit to the model");
-  const selected = await page.evaluate(
-    (id) => JSON.parse(localStorage.getItem(`areal-gui:draft:${id}:new:skills`) ?? "[]"),
-    projectId,
-  );
-  assert.equal(selected.length, 1);
-  assert.deepEqual({ id: selected[0].id, revision: selected[0].revision }, ecosystem.skill);
-}
-async function readiness(expectedAvailable) {
-  const value = await command("manage", {
-    projectId,
-    operation: "pluginReadiness",
-    id: ecosystem.pluginId,
-    expectedDigest: ecosystem.installedDigest,
-  });
-  assert.equal(value.pluginId, ecosystem.pluginId);
-  assert.equal(value.installedDigest, ecosystem.installedDigest);
-  assert.deepEqual(value.requiredTools, [ecosystem.tool]);
-  assert.equal(value.available, expectedAvailable);
-  assert.deepEqual(value.missingTools, expectedAvailable ? [] : [ecosystem.tool]);
-  ecosystem.readiness ??= [];
-  ecosystem.readiness.push(value);
-}
-async function installEcosystem() {
-  const detail = await ecosystemDetail();
-  await detail.getByRole("button", { name: "安装", exact: true }).click();
-  await detail
-    .getByRole("checkbox", { name: "我已确认以上来源、版本和摘要", exact: true })
-    .waitFor();
-  await detail.getByRole("button", { name: "资源范围", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "当前项目", exact: true }).click();
-  assert.equal(
-    await detail.getByRole("button", { name: "安装到当前项目", exact: true }).isEnabled(),
-    false,
-    "source review is required",
-  );
-  await detail.getByRole("checkbox", { name: "我已确认以上来源、版本和摘要", exact: true }).check();
-  await detail.getByRole("button", { name: "安装到当前项目", exact: true }).click();
-  const installed = await until(
-    async () =>
-      (await command("manage", { projectId, operation: "plugins" })).data.find(
-        (plugin) => plugin.id === ecosystem.pluginId && plugin.installed,
-      ),
-    "reviewed package installed by GUI",
-  );
-  assert.equal(installed.enabled, true);
-  assert.equal(installed.installedVersion, "1.0.0");
-  assert.equal(installed.installedSkills.length, 1);
-  ecosystem.installedDigest = installed.installedDigest;
-  ecosystem.skill = {
-    id: installed.installedSkills[0].id,
-    revision: installed.installedSkills[0].revision,
-  };
-  assert.ok(ecosystem.skill.id && ecosystem.skill.revision);
-  assert.equal(events.modelCalls.length, 0, "installation cannot invoke inference");
-  await prepareEcosystemDraft();
-  const saved = await page.evaluate(
-    (id) => localStorage.getItem(`areal-gui:draft:${id}:new:skills`),
-    projectId,
-  );
-  const host = await readFixtureHost(env);
-  const pid = app.process().pid;
-  await app.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1 });
-  });
-  await closeRecordedSmokeApplication(app);
-  app = undefined;
-  const evidence = join(scratch, `quit-${pid}`);
-  await mkdir(evidence);
-  await settleFixtureHostAfterQuit(binary, env, evidence, { host, pid });
-  await launch();
-  const restored = (await command("manage", { projectId, operation: "plugins" })).data.find(
-    (plugin) => plugin.id === ecosystem.pluginId,
-  );
-  assert.equal(
-    restored.installedDigest,
-    ecosystem.installedDigest,
-    "cold restart preserves reviewed package identity",
-  );
-  assert.equal(restored.installedSkills.length, 1);
-  assert.deepEqual(
-    { id: restored.installedSkills[0].id, revision: restored.installedSkills[0].revision },
-    ecosystem.skill,
-    "cold restart preserves exact Skill selection",
-  );
-  assert.equal(
-    await page.evaluate(
-      (id) => localStorage.getItem(`areal-gui:draft:${id}:new:skills`),
-      projectId,
-    ),
-    saved,
-    "cold restart preserves unsent Skill reference",
-  );
-  assert.equal(events.modelCalls.length, 0, "restart cannot execute Try");
-  checks.push("ecosystem-gui-install-try-restart");
-}
-
 async function launch() {
   app = await electron.launch({
     executablePath: process.env.AREAL_ELECTRON_EXECUTABLE || require("electron"),
@@ -988,156 +211,16 @@ async function launch() {
   await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });
   await until(async () => (await state()).connection?.state === "ready", "desktop service ready");
   events.startup = await checkBrowserStartup(app, { binary, userHome, scratch });
-  events.runtime = await app.evaluate(
-    ({ app, BrowserWindow, dialog, shell, webContents }, { workspace, taskLifecycle }) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
-      globalThis.__automationPermissionRequests = [];
-      globalThis.__automationDialogs = [];
-      globalThis.__automationDialogTrace = [];
-      const trace = (entry) =>
-        globalThis.__automationDialogTrace.push({
-          at: Date.now(),
-          monotonicMs: performance.now(),
-          ...entry,
-        });
-      const parentWindowId = (contents) => {
-        try {
-          return BrowserWindow.fromWebContents(contents)?.id ?? null;
-        } catch {
-          return null;
-        }
-      };
-      const traceContents = (contents) => {
-        const webContentsId = contents.id;
-        trace({
-          kind: "contents-created",
-          type: contents.getType(),
-          webContentsId,
-          parentWindowId: parentWindowId(contents),
-        });
-        contents.debugger.on("message", (_event, method, params, sessionId) => {
-          if (method !== "Page.javascriptDialogOpening" && method !== "Page.javascriptDialogClosed")
-            return;
-          const entry = {
-            webContentsId,
-            parentWindowId: parentWindowId(contents),
-            method,
-            params,
-            sessionId,
-          };
-          globalThis.__automationDialogs.push({ at: Date.now(), ...entry });
-          trace({ kind: "dialog-event", ...entry });
-        });
-        const sendCommand = contents.debugger.sendCommand.bind(contents.debugger);
-        contents.debugger.sendCommand = (method, ...args) => {
-          if (method === "Page.handleJavaScriptDialog")
-            trace({
-              kind: "dialog-command",
-              webContentsId,
-              parentWindowId: parentWindowId(contents),
-              method,
-              params: args[0],
-              sessionId: args[1],
-              stack: new Error().stack,
-            });
-          return sendCommand(method, ...args);
-        };
-        contents.on("before-input-event", (_event, input) => {
-          if (input.key === "Escape" || input.key === "Enter")
-            trace({
-              kind: "native-key",
-              webContentsId,
-              parentWindowId: parentWindowId(contents),
-              type: input.type,
-              key: input.key,
-              isAutoRepeat: input.isAutoRepeat,
-            });
-        });
-        contents.on("destroyed", () => trace({ kind: "contents-destroyed", webContentsId }));
-        if (taskLifecycle) {
-          contents.on("render-process-gone", (_event, details) =>
-            trace({ kind: "render-process-gone", webContentsId, details }),
-          );
-          contents.on("did-fail-load", (_event, errorCode, errorDescription, url, isMainFrame) =>
-            trace({
-              kind: "did-fail-load",
-              webContentsId,
-              errorCode,
-              errorDescription,
-              url,
-              isMainFrame,
-            }),
-          );
-        }
-      };
-      const traceWindow = (window, kind) => {
-        const windowId = window.id;
-        trace({ kind, windowId, webContentsId: window.webContents.id });
-        for (const method of ["close", "destroy"]) {
-          const original = window[method].bind(window);
-          window[method] = (...args) => {
-            trace({ kind: "window-call", windowId, method, stack: new Error().stack });
-            return original(...args);
-          };
-        }
-        window.on("close", () => trace({ kind: "window-close", windowId }));
-        window.on("closed", () => trace({ kind: "window-closed", windowId }));
-      };
-      app.on("web-contents-created", (_event, contents) => traceContents(contents));
-      app.on("browser-window-created", (_event, window) => traceWindow(window, "window-created"));
-      for (const contents of webContents.getAllWebContents()) traceContents(contents);
-      for (const window of BrowserWindow.getAllWindows()) traceWindow(window, "window-existing");
-      const showMessageBox = dialog.showMessageBox.bind(dialog);
-      dialog.showMessageBox = (...args) => {
-        const options = args.at(-1),
-          windowId = args.length > 1 ? (args[0]?.id ?? null) : null;
-        trace({
-          kind: "message-box-open",
-          windowId,
-          type: options?.type,
-          message: options?.message,
-          buttons: options?.buttons,
-          defaultId: options?.defaultId,
-          cancelId: options?.cancelId,
-          stack: new Error().stack,
-        });
-        const pending = showMessageBox(...args);
-        void pending.then(
-          (result) => trace({ kind: "message-box-result", windowId, result }),
-          (error) => trace({ kind: "message-box-error", windowId, message: error.message }),
-        );
-        return pending;
-      };
-      const openExternal = shell.openExternal.bind(shell);
-      shell.openExternal = async (url, ...rest) => {
-        if (String(url).startsWith("x-apple.systempreferences:")) {
-          globalThis.__automationPermissionRequests.push({ kind: "openSettings", url });
-          throw Error("Acceptance runner forbids opening OS permission settings");
-        }
-        return openExternal(url, ...rest);
-      };
-      const window = BrowserWindow.getAllWindows()[0];
-      window.setSize(1440, 960);
-      const preferences = window.webContents.getLastWebPreferences();
-      return {
-        pid: process.pid,
-        userData: app.getPath("userData"),
-        electron: process.versions.electron,
-        chromium: process.versions.chrome,
-        sandbox: preferences.sandbox,
-        contextIsolation: preferences.contextIsolation,
-        nodeIntegration: preferences.nodeIntegration,
-      };
-    },
-    {
-      workspace,
-      taskLifecycle: Boolean(taskBenchmark),
-    },
+
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, workspace);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      ["preview", "onPreviewEvent", "browserData"].filter((key) => key in window.arealDesktop),
+    ),
+    [],
   );
-  assert.equal(events.runtime.userData, env.AREAL_GUI_USER_DATA);
-  assert.equal(events.runtime.sandbox, true);
-  assert.equal(events.runtime.contextIsolation, true);
-  assert.equal(events.runtime.nodeIntegration, false);
   await chooseFixtureProject(page);
   const owner = await until(
     async () =>
@@ -1145,20 +228,10 @@ async function launch() {
     "isolated project ready",
   );
   projectId = owner.id;
-  if (ecosystem) {
-    ecosystem.fixtureProfile = { id: "fixture", revision: "v1" };
-    await page.evaluate(
-      ({ key, profile }) => {
-        if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(profile));
-      },
-      { key: `areal-gui:draft:${projectId}:new:profile`, profile: ecosystem.fixtureProfile },
-    );
-  }
 }
 let passed = false;
 console.log(`Automation Core evidence ${scratch}`);
 try {
-  if (benchmark) benchmark.provenanceBefore = await benchmarkSourceSnapshot();
   await launch();
   if (taskBenchmark) {
     events.taskBenchmark = await taskBenchmark.run({
@@ -1166,7 +239,6 @@ try {
       page,
       command,
       readCoreThread,
-      preview,
       projectId,
       setThread: (id) => {
         threadId = id;
@@ -1174,343 +246,6 @@ try {
       scratch,
     });
   }
-  if (ecosystem) {
-    await installEcosystem();
-  }
-  if (!taskBenchmark) {
-    if (ecosystem) await readiness(true);
-    await newThread();
-    await page.keyboard.press("Meta+t");
-    await page.locator(".preview-panel").waitFor();
-    await preview("navigate", { url: siteUrl });
-    nativeId = await until(
-      () =>
-        app.evaluate(
-          ({ webContents }, url) =>
-            webContents.getAllWebContents().find((item) => item.getURL() === url)?.id,
-          siteUrl,
-        ),
-      "real native fixture page",
-    );
-    const claimed = await preview("claim");
-    pageId = claimed.browser.pageId;
-    assert.ok(pageId);
-    await runScenario({
-      id: "browser-describe",
-      tool: "browser_v1",
-      arguments: { operation: "describe", parameters: {} },
-      assertResult(item) {
-        successful(item);
-        assert.match(JSON.stringify(item.contentItems), /command/);
-        assert.match(JSON.stringify(item.contentItems), /playwright/);
-      },
-    });
-    await runScenario({
-      id: "browser-locator-schema",
-      tool: "browser_v1",
-      approval: "none",
-      arguments: { operation: "describe", parameters: { topic: "command.playwright.locator" } },
-      assertResult(item) {
-        successful(item);
-        assert.match(JSON.stringify(item.contentItems), /commandSchema/);
-        assert.match(JSON.stringify(item.contentItems), /selectOption/);
-      },
-    });
-    await runScenario({
-      id: "browser-observe-before-navigation",
-      tool: "browser_v1",
-      approval: "none",
-      arguments: { operation: "observe", parameters: { pageId } },
-    });
-    await runScenario({
-      id: "browser-navigate",
-      tool: "browser_v1",
-      approval: "none",
-      arguments: { operation: "navigate", parameters: { pageId, url: `${siteUrl}target` } },
-      assertEffect: async () => {
-        await until(
-          async () => (await nativeFacts()).url === `${siteUrl}target`,
-          "actual native navigation",
-        );
-        assert.equal(siteFacts.gets.filter((path) => path === "/target").length, 1);
-      },
-    });
-    if (benchmark) {
-      await runScenario({
-        id: "browser-observe-before-command-navigation",
-        tool: "browser_v1",
-        approval: "none",
-        arguments: { operation: "observe", parameters: { pageId } },
-      });
-      await browserCase(
-        "command-navigate",
-        { method: "navigate", url: `${siteUrl}command-target` },
-        {
-          assertEffect: async () => {
-            await until(
-              async () => (await nativeFacts()).url === `${siteUrl}command-target`,
-              "actual command native navigation",
-            );
-            assert.equal(siteFacts.gets.filter((path) => path === "/command-target").length, 1);
-          },
-        },
-      );
-    }
-    await browserCase(
-      "dom-snapshot",
-      { method: "playwright", action: { name: "domSnapshot" } },
-      {
-        assertResult(item) {
-          successful(item);
-          assert.ok(JSON.stringify(item.contentItems).includes(sentinel));
-        },
-      },
-    );
-    await browserCase(
-      "long-command",
-      {
-        method: "evaluate",
-        expression:
-          "(() => {" +
-          "/* retained long browser approval parameter */".repeat(180) +
-          "window.fixture.longCommands=(window.fixture.longCommands||0)+1;return true;})()",
-      },
-      {
-        compact: true,
-        assertResult: successful,
-        assertEffect: async () => assert.equal((await nativeFacts()).longCommands, 1),
-      },
-    );
-    const locator = (selector, operation, rest = {}) => ({
-      method: "playwright",
-      action: { name: "locator", selector, operation, ...rest },
-    });
-    await browserCase("fill", locator("#draft", "fill", { value: "Core browser input A😀BC" }), {
-      assertEffect: async () => {
-        const facts = await nativeFacts();
-        assert.equal(facts.draft, "Core browser input A😀BC");
-        assert.equal(facts.inputs, 1);
-      },
-    });
-    await browserCase("check", locator("#check", "setChecked", { checked: true }), {
-      assertEffect: async () => {
-        const facts = await nativeFacts();
-        assert.equal(facts.checked, true);
-        assert.equal(facts.changes, 1);
-      },
-    });
-    await browserCase("click", locator("#submit", "click"), {
-      assertEffect: async () => {
-        await until(() => siteFacts.effects.length === 1, "real fixture server receipt");
-        assert.equal((await nativeFacts()).clicks, 1);
-        assert.equal(siteFacts.effects[0].body, "Core browser input A😀BC");
-      },
-    });
-    await browserCase("denied-click", locator("#submit", "click"), {
-      approval: "deny",
-      assertEffect: async () => {
-        assert.equal((await nativeFacts()).clicks, 1);
-        assert.equal(siteFacts.effects.length, 1);
-      },
-    });
-    await browserCase(
-      "read-after-denial",
-      { method: "playwright", action: { name: "domSnapshot" } },
-      {
-        assertEffect: async () => {
-          assert.equal((await nativeFacts()).clicks, 1);
-          assert.equal(siteFacts.effects.length, 1);
-        },
-      },
-    );
-    const viewportItem = await browserCase(
-      "screenshot",
-      { method: "screenshot" },
-      { assertResult: imageResult },
-    );
-    const viewportImage = events.media.find((item) => item.callId === viewportItem.callId);
-    await browserCase(
-      "full-page",
-      { method: "screenshot", fullPage: true },
-      {
-        assertResult: async (item) => {
-          const full = await imageResult(item);
-          assert.ok(
-            full.height > viewportImage.height,
-            "full-page capture includes content below the viewport",
-          );
-        },
-      },
-    );
-    await browserCase("hide", { method: "browserVisibilitySet", visible: false });
-    await browserCase(
-      "background-capture",
-      { method: "screenshot" },
-      {
-        assertResult: imageResult,
-        assertEffect: async () => assert.equal((await nativeFacts()).clicks, 1),
-      },
-    );
-    await browserCase("show", { method: "browserVisibilitySet", visible: true });
-    const assertConfirm = (item) => {
-      successful(item);
-      const result = resultObject(item, (value) => value.dialog?.message === "Fixture confirm");
-      assert.equal(result.dialog.type, "confirm");
-    };
-    for (const [suffix, accept] of [
-      ["", true],
-      ["-cancel", false],
-    ]) {
-      await browserCase(`open-dialog${suffix}`, {
-        method: "evaluate",
-        expression: "(() => { window.openFixtureDialog(); return true; })()",
-      });
-      // Exceed the independently reproduced native auto-accept interval. This is a held-dialog assertion, not a retry.
-      await new Promise((resolve) => setTimeout(resolve, 4000));
-      await browserCase(
-        `get-dialog${suffix}`,
-        { method: "getDialog" },
-        { assertResult: assertConfirm },
-      );
-      if (accept) {
-        await browserCase(
-          "denied-handle-dialog",
-          { method: "handleDialog", accept: true },
-          { approval: "deny" },
-        );
-        await browserCase(
-          "dialog-after-denial",
-          { method: "getDialog" },
-          { assertResult: assertConfirm },
-        );
-      }
-      await browserCase(
-        `handle-dialog${suffix}`,
-        { method: "handleDialog", accept },
-        {
-          assertEffect: () =>
-            until(
-              async () => (await nativeFacts()).dialogResult === accept,
-              "actual confirm response",
-            ),
-        },
-      );
-    }
-    const dialogTrace = await app.evaluate(() => globalThis.__automationDialogTrace);
-    assert.equal(
-      dialogTrace.filter(
-        (item) => item.kind === "message-box-open" && item.message === "Fixture confirm",
-      ).length,
-      0,
-      "Agent-owned dialogs never enter native human presentation",
-    );
-    assert.deepEqual(
-      dialogTrace
-        .filter(
-          (item) => item.kind === "dialog-event" && item.method === "Page.javascriptDialogClosed",
-        )
-        .map((item) => item.params.result),
-      [true, false],
-      "only the two approved CDP answers close the actual confirms",
-    );
-    const recording = await browserCase("recording-start", {
-      method: "recordingStart",
-      options: { actions: [{ type: "wait", durationMs: 1000 }], maxDurationMs: 5000 },
-    });
-    const recordingId = resultObject(recording, (value) => typeof value.recording?.id === "string")
-      .recording.id;
-    let job;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const item = await browserCase(`recording-status-${attempt}`, {
-        method: "recordingStatus",
-        recordingId,
-        outputPath: "automation/core-acceptance.webm",
-      });
-      job = resultObject(item, (value) => value.recording?.id === recordingId).recording;
-      if (job.status !== "running") break;
-    }
-    assert.equal(job.status, "completed", JSON.stringify(job));
-    assert.ok(job.artifact?.path, "recording status exposes the real output path");
-    const recordingPath = isAbsolute(job.artifact.path)
-      ? job.artifact.path
-      : resolve(workspace, job.artifact.path);
-    assert.ok(
-      recordingPath.startsWith(`${workspace}/`),
-      "recording is materialized inside the isolated workspace",
-    );
-    const bytes = await readFile(recordingPath);
-    assert.equal(
-      bytes.subarray(0, 4).toString("hex"),
-      "1a45dfa3",
-      "recording artifact is a WebM container",
-    );
-    events.recording = { job, path: recordingPath, bytes: bytes.length, sha256: sha(bytes) };
-    await browserCase("open-dialog-stop", {
-      method: "evaluate",
-      expression: "(() => { window.openFixtureDialog(); return true; })()",
-    });
-    await browserCase("get-dialog-stop", { method: "getDialog" }, { assertResult: assertConfirm });
-    await preview("stop", { pageId });
-    await until(
-      async () => (await preview("state", { pageId })).browser?.control === "human",
-      "pending dialog cancellation converges before human control",
-    );
-    assert.equal(
-      (await nativeFacts()).dialogResult,
-      false,
-      "Stop cancels the actual pending dialog without accepting it",
-    );
-    const stoppedDialogs = await app.evaluate(() =>
-      globalThis.__automationDialogTrace
-        .filter(
-          (item) => item.kind === "dialog-event" && item.method === "Page.javascriptDialogClosed",
-        )
-        .map((item) => item.params.result),
-    );
-    assert.deepEqual(
-      stoppedDialogs,
-      [true, false, false],
-      "Stop terminates its one dialog without duplicate completion",
-    );
-    checks.push("browser-pending-dialog-stop");
-    await page.reload();
-    await page.getByTestId("areal-workbench").waitFor();
-    await until(
-      async () => (await state()).connection?.state === "ready",
-      "renderer reconnection after denial",
-    );
-    assert.equal(
-      (await nativeFacts()).clicks,
-      1,
-      "reconnection does not replay denied or completed input",
-    );
-    assert.equal(siteFacts.effects.length, 1);
-    const durable = await readCoreThread();
-    for (const id of ["browser-denied-click", "browser-full-page", "browser-recording-start"])
-      assert.ok(
-        durable.turns.some((turn) => turn.items.some((item) => item.callId === id)),
-        `Core retains ${id} after renderer reload`,
-      );
-    checks.push("browser-durable-results-no-replay");
-    gaps.push(
-      "The runner covers representative browser commands. It does not establish every ZCode command, arbitrary public sites, real-provider behavior, or packaged application parity.",
-    );
-    gaps.push(
-      "The browser dialog cases cover held confirm accept/cancel and denied approval without native human presentation. Electron prompt support and physical human dialog handling are not established by this runner.",
-    );
-  }
-  if (ecosystem)
-    gaps.push(
-      "Selected-plugin browser paths do not cover stale-reference mutation rejection, UNKNOWN receipt loss, real providers, or packaged apps. Those scenarios require separate acceptance and cannot be inferred from this runner.",
-    );
-  events.permissionRequests = await app.evaluate(() => globalThis.__automationPermissionRequests);
-  assert.deepEqual(
-    events.permissionRequests,
-    [],
-    "passive settings/model access queries never call explicit authorization or open System Settings",
-  );
-  checks.push("browser-no-authorization-request");
-  assert.deepEqual(errors, []);
   passed = taskBenchmark
     ? !["blocked", "timeout", "unknown"].includes(events.taskBenchmark?.status)
     : true;
@@ -1519,19 +254,9 @@ try {
   if (page) await captureSmokeFailure(page, scratch, error);
   process.exitCode = 1;
 } finally {
-  const teardownStarted = performance.now();
   const host = await readFixtureHost(env);
   const pid = app?.process().pid;
   if (app) {
-    events.nativeDialogs = await app
-      .evaluate(() => globalThis.__automationDialogs)
-      .catch((error) => ({ unavailable: error.message }));
-    events.nativeDialogTrace = await app
-      .evaluate(() => globalThis.__automationDialogTrace)
-      .catch((error) => ({ unavailable: error.message }));
-    events.permissionRequests ??= await app
-      .evaluate(() => globalThis.__automationPermissionRequests)
-      .catch((error) => ({ unavailable: error.message }));
     try {
       await app.evaluate(({ dialog }) => {
         const original = dialog.showMessageBox;
@@ -1554,21 +279,15 @@ try {
   } catch (error) {
     errors.push(`Application cleanup ${error.message}`);
   }
-  site.closeAllConnections();
   model.closeAllConnections();
-  await Promise.all([
-    new Promise((resolve) => site.close(resolve)),
-    new Promise((resolve) => model.close(resolve)),
-  ]);
+  await new Promise((resolve) => model.close(resolve));
   passed = passed && errors.length === 0;
   if (!passed) process.exitCode ||= 1;
   const files = [
     "scripts/automation-core-smoke.mjs",
     "packages/browser-automation/dist/host-tool.cjs",
-    "app/src/core/preview.cjs",
-    "app/src/core/agent-dialog-presentation.cjs",
+    "packages/browser-automation/dist/modeBWorker.cjs",
     "renderer/dist/index.html",
-    "packages/browser-automation/dist/electron.cjs",
     "packages/browser-automation/dist/index.cjs",
     "pnpm-lock.yaml",
   ];
@@ -1588,66 +307,14 @@ try {
     checks,
     errors,
     gaps,
-    failureModes,
     events,
-    siteFacts,
     sourceHead: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
     diffSHA256: sha(execFileSync("git", ["diff", "HEAD"], { cwd: root })),
     hashes,
     coreBinary: binary,
     coreBinarySHA256: await readFile(binary).then(sha, (error) => `unavailable ${error.code}`),
-    scope:
-      "Real isolated source Electron, independent desktop service, Core and native browser executor. Loopback model/site, directory chooser, explicit plugin-enabled Profile and its saved draft selection are fixtures. Explicit OS authorization and System Settings opening are guarded to fail and recorded. Native OS actions require explicit mode and pre-existing grants.",
+    scope: "Isolated Electron workspace with Host browser receipts and Core tool history.",
   };
-  if (benchmark) {
-    const entered = benchmark.cases.some((item) => item.status !== "planned");
-    for (const item of benchmark.cases) if (item.status === "planned") item.status = "not_run";
-    const after = await benchmarkSourceSnapshot();
-    const before = benchmark.provenanceBefore ?? after;
-    const changedFiles = [
-      ...new Set([...Object.keys(before.hashes), ...Object.keys(after.hashes)]),
-    ].filter((file) => before.hashes[file] !== after.hashes[file]);
-    const unavailableFiles = Object.keys(before.hashes).filter(
-      (file) => !/^[a-f0-9]{64}$/.test(before.hashes[file]),
-    );
-    benchmark.integrity = {
-      status: changedFiles.length
-        ? "changed"
-        : unavailableFiles.length || !benchmark.provenanceBefore
-          ? "unavailable"
-          : "verified",
-      changedFiles,
-      unavailableFiles,
-    };
-    benchmark.runStatus =
-      passed && benchmark.integrity.status === "verified"
-        ? "completed"
-        : entered
-          ? "failed"
-          : "blocked";
-    if (benchmark.runStatus !== "completed") process.exitCode ||= 1;
-    benchmark.setupMs ??= teardownStarted - runStarted;
-    benchmark.teardownMs = performance.now() - teardownStarted;
-    benchmark.elapsedMs = performance.now() - runStarted;
-    benchmark.provenance = {
-      sourceHead: before.sourceHead,
-      diffSHA256: before.diffSHA256,
-      scriptSHA256: before.hashes["scripts/automation-core-smoke.mjs"],
-      fixtureSHA256: before.hashes["scripts/automation-core-smoke.mjs"],
-      coreBinarySHA256: before.hashes.coreBinary,
-      browserAutomationDistSHA256: before.hashes["packages/browser-automation/dist/electron.cjs"],
-      hashes: before.hashes,
-      hashesAfter: after.hashes,
-      electron: events.runtime?.electron ?? null,
-      chromium: events.runtime?.chromium ?? null,
-      node: process.version,
-      os: benchmark.environment.os,
-      arch: benchmark.environment.arch,
-    };
-    benchmark.errors = errors;
-    delete benchmark.provenanceBefore;
-    manifest.benchmark = benchmark;
-  }
   if (taskBenchmark) await taskBenchmark.finish(scratch, events, errors);
   await writeFile(join(scratch, "run-manifest.json"), JSON.stringify(manifest, null, 2));
   console.log(JSON.stringify({ passed, evidence: scratch, checks, errors, gaps }));

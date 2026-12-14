@@ -2,6 +2,16 @@
 
 # 共享 Host 协议
 
+**本机人工发现。** 协商 `browserTransferV1` 后，`browser.transfer.command` 的两个封闭操作均要求当前人工独占的 fence、`userIntent: true`、本机工作台授权和新的命令 ID。`discoverFrames` 最多返回 64 个跨源直属子帧，每行只有 `frameId`、精确的 HTTP(S) 来源、`revision` 和 `documentGeneration`。授权、重载、撤销都绑定选中的行。`registerDocument` 接受工作区内 HTML 文件的相对路径和明确的 `exactHtml` 或 `workspaceDirectory` 范围，仅返回绑定项目、线程与当前代际的 `documentRef`。拒绝绝对路径、目录穿越、符号链接、已变化的文件和超过 20 MiB 的入口。`openDocument` 继续执行 MIME 白名单与 CSP。Agent 工具和配对设备均无权调用这两个操作。
+
+**BrowserService。** [浏览器契约](browser.md) 的写操作要求 submit、实时项目授权和完整代次上下文。Host 先持久准入，按原主体、Host、项目和 commandId 去重。相同请求取原回执，摘要冲突返回 ID_CONFLICT。丢响应后以 `command.read` 查询 browserResult。observe 不授予像素，manage 不授予 submit，userIntent 不能替代授权。
+
+**浏览器扩展协商。** 客户端在 `browserServiceV1` 之外按组声明 `browserPageV1`、`browserAnnotationV1`、`browserTransferV1`、`browserProfileV1`。Host 按客户端声明、启用组、提供方就绪状态和连接权限取交集。远程及声明扩展的 Unix 端查看 `browserMethods`，回环端分别查看 `methods` 和 `writeMethods`。旧端最多看到原八项。未协商的新操作返回 `CAPABILITY_UNAVAILABLE`。Unix 和远程均拒绝 `frames: true`。
+
+浏览器请求的 `context` 必含 projectId、serviceGeneration、gatewayGeneration 和 grantRevision。Unix 将 context 与写入专用的 UUID commandId 放在 params 内，远程和回环放在顶层。两个新增查询禁止 commandId，回环使用有界查询队列，无需写协商。恢复仍使用原项目上下文和原 commandId 调用 `command.read`。
+
+只有同一已认证的 `/host/socket` 协商 `gui-read-v1`、`browserServiceV1`、`browserFramesV1` 并获得 capture 权限后才能订阅帧，写入另需 `gui-write-v1`。订阅响应后发送 Binary，依次为四字节大端头长、最多 2048 字节的 UTF-8 BrowserFrameHeader、最多 524288 字节的 JPEG。客户端核对总长、streamId、订阅、fence、序号和解码尺寸。上限 1920×1080，每秒默认 5 帧、最多 10 帧，每连接两路。拉取背压允许丢帧，命令回执优先，慢写两秒断开。
+
 本机 WebSocket 的单个响应受 1 MiB 上限约束。响应超限时，仅原请求返回 `LIMIT_EXCEEDED` 与 `reason:responseTooLarge`，连接继续可用；这不证明写入未受理，已有 commandId 仍须查询原回执。后台工作区改动摘要使用 `workspace.review` 的 `summaryOnly:true`，省略 diff 与行级 hunks，保留文件增删统计；完整审查仍按普通请求读取。
 
 `desktop.command` 的预测建议请求与取消按只读查询准入，使用有界查询队列，不占普通命令队列。项目连接正在恢复时，依赖 Core 的普通工作区与会话命令返回 `RECONNECTING`；明确连接、核对与中断入口保留。恢复不会重放未决写入。
@@ -132,7 +142,7 @@ Host 内部共享 Core 连接的监督器在状态探测暂时失败后，仍按
 
 Main 默认启动先准备来源和配置，再连接原生附件与 Host 外壳快照，不启动 Node 工作台或读取其项目投影；重新连接也重新核对原来源。外壳订阅失败会撤销本次原生附件。来源公开不代表启动配置已经就绪，首次项目激活等待同来源的原生配置后继续原请求。
 
-本机 Main 通过 `desktop.core.subscribe` 绑定来源和经核验的启动选项；可选 `environmentCredentials` 只接受已配置的环境凭据名，值仅保留在 Host 内存，不进入启动记录。`desktop.core.event` 的工具回调携带原 `sourceId/projectId/lease/coreInstanceId/coreGeneration/connectionId`，以及用于原生预览的 `guiProjectId/workspacePath`；逻辑项目与执行工作树不能互换。`desktop.core.callback` 仅回复同一附件的原请求，媒体上传仍使用原执行项目和租约。附件断开撤销专用连接，不重放回调或提交。 Main 订阅既有就绪项目或 Core 后续就绪时，Host 在该附件的项目专用租约上发布 `areal.browser.v1` 调度工具；普通原生连接与会话准备复用同一租约。旧 Node 观察连接只撤销自身工具发布，不能接管原生工具宿主。 用户首次打开预览时，Main 经 `desktop.core.call` 的 `browser.scope` 查询 Thread 归属；Host 复用工作树解析并核对 Core 中的未归档 Thread，返回逻辑项目、执行目录和同一原生租约，无需先产生工具回调或打开旧 Node 投影。
+本机 Main 用 `desktop.core.subscribe` 绑定来源和已校验的启动选项。可选的 `environmentCredentials` 只携带配置名称，值保留在 Host 内存中。原生附件不持有浏览器回调权限。
 
 原生附件的订阅结果及 `host.networkSettings` 事件向当前本机来源提供 HTTP 代理、排除列表和 CA 路径。Host 保存有效变更后发布新值，拒绝旧资料库中带用户信息的代理 URL。浏览器共享快照继续屏蔽这三个字段。Main 的本地 `desktop.command` 使用当前附件标识，Host 从附件获取来源和所属连接，再交给桌面命令的同一 Rust 分发器。
 
@@ -162,9 +172,9 @@ Cloud 会话由 Rust Host 管理原来源的 `cloud-sessions.json` 绑定，并�
 
 ## 定时项目激活与准备
 
-`scheduledPreparation` 表示 Host 通过常驻认证连接注册 Core 调度宿主并处理 `areal/task/prepare`。普通 GUI 工具连接和调度连接可以不同，但必须属于同一认证身份；来源会话和执行锚点仍校验原连接与目录归属。Core 保留 Task、Run、准备结果及触发权威。Host 不为缺席的 Main 发布浏览器工具。
+Host 经认证的 Core 连接注册 `scheduledPreparation` 并处理 `areal/task/prepare`。Core 负责任务、运行和触发。Host 校验主体、来源线程与执行目录。
 
-GUI 在线时通过 Core `areal/task/tools/ready` 发布当前 Browser bundle。Run 的调度生命期绑定 Host，桌面工具绑定实际 GUI 连接；退出 GUI 不终止纯模型执行，旧工具调用也不转发给后来的连接。注册是连接级状态，不迁入 Host 的持久任务记录。
+桌面断开后，健康提供方继续支持定时浏览器工具。准备、审批及单次执行始终绑定原 Core 连接、Turn、调用、计划摘要和代次围栏。提供方失联后结算本次运行，后续运行不再发布不可用工具。定时只读 describe 仍按发现处理，显式询问预设下的 describe 走审批流程。
 
 `scheduledActivation` 能力表示 Host 承担定时项目激活。`host.status.projects` 的 `scheduleActivationSuppressed:boolean` 与可选 `scheduleActivationError:string` 是 GUI 的只读投影来源。错误仅包含领域错误码，不公开子进程 stderr 或秘密。
 
@@ -453,3 +463,52 @@ Host 崩溃关闭它持有的生命期管道，既有 service-host、launcher、
 ## 桌面持有的 Host
 
 Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` 启动子进程，独占生命周期管道的写端。Main 核对认证握手的 `appRunId`、PID 和代际。若独立 Host 正在运行，先按观察到的代际请求 `ifIdle`。忙碌时须确认后才能取消该代任务。窗口关闭保留后台，退出、覆盖重启和安装更新等待原代停止回执、进程退出及租约释放。Main 异常退出时管道 EOF 触发清理。
+
+## 浏览器操作验收
+
+原 42 行保持名称与顺序。41 行继续执行，另 1 行含所有者正式批准的退役项。配置的状态查询、clearCache 和 clearAll 仍可用。所有者正式决定停用 `importChrome`，在访问个人 Chrome 数据前固定拒绝。page、annotation、attach、document 分别对应 browser-feasibility、browser-annotations、browser-attach、html-document 套件。electron 对应 test:browser-candidate。
+
+| 序号 | 操作 | 执行器 | 证据 |
+|---|---|---|---|
+| 1 | `setViewport` | `browser.page.command` | 调整到 400 × 600，缩放 1.5 倍 · page |
+| 2 | `show` | `browser.session.subscribe` | 解码并绘制 JPEG · electron |
+| 3 | `navigate` | `browser.page.command` | 提交第二个地址 · page |
+| 4 | `back` | `browser.page.command` | 返回首项 · page |
+| 5 | `forward` | `browser.page.command` | 恢复下一项 · page |
+| 6 | `reload` | `browser.page.command` | 刷新后切换纪元 · page |
+| 7 | `stop` | `browser.page.command` | 停止加载 · page |
+| 8 | `state` | `browser.session.subscribe` | 投影保持原页面身份 · electron |
+| 9 | `external` | `browser.profile.query / profile.command` | 校验当前网页地址后交给本机打开器 · page |
+| 10 | `devtools` | `browser.profile.query / profile.command` | 拒绝无管理权请求，阻断采集，交还后恢复 · page |
+| 11 | `openLink` | `browser.session.open` | 在隔离目标打开站点 · electron |
+| 12 | `release` | `browser.close` | 等待清理确认 · electron |
+| 13 | `claim` | `browser.control` | 重验画面后交还 Agent · page |
+| 14 | `takeover` | `browser.control` | 排空原目标上的在途输入 · attach |
+| 15 | `captureRegion` | `browser.capture` | 保存所属线程的视口 PNG · electron |
+| 16 | `captureElement` | `browser.capture` | 裁剪选中元素 · electron |
+| 17 | `selectElement` | `browser.select` | 按视口 CSS 坐标选取 · electron |
+| 18 | `cancelElementSelection` | `browser.select` | 撤销选择 · electron |
+| 19 | `checkElement` | `browser.check` | 核验 120 × 60 矩形 · document |
+| 20 | `endRegion` | `browser.annotation.command` | 消费捕获并拒绝过期状态 · annotation |
+| 21 | `beginStyleTrial` | `browser.annotation.command` | 绑定选中元素 · annotation |
+| 22 | `applyStyleTrial` | `browser.annotation.command` | 增加试改版本 · annotation |
+| 23 | `undoStyleTrial` | `browser.annotation.command` | 撤销修改 · annotation |
+| 24 | `redoStyleTrial` | `browser.annotation.command` | 重做修改 · annotation |
+| 25 | `styleTrialState` | `browser.annotation.query` | 读取当前版本 · annotation |
+| 26 | `captureStyleTrialAfter` | `browser.annotation.command` | 试改后截图要求捕获权限 · annotation |
+| 27 | `clearStyleTrial` | `browser.annotation.command` | 释放试改状态 · annotation |
+| 28 | `newPage` | `browser.session.open` | 新建空白页 · electron |
+| 29 | `selectPage` | `browser.page.command` | 选择原标签页 · page |
+| 30 | `subscribe` | `browser.session.subscribe` | 接收状态和画面 · electron |
+| 31 | `unsubscribe` | `subscription.close` | 确认退订 · page |
+| 32 | `allowNextDownload` | `browser.transfer.command` | 仅授权前台页面的下一次下载 · page |
+| 33 | `cancelFileHandoff` | `browser.transfer.command` | 撤销未使用的许可 · page |
+| 34 | `cancelDownload` | `browser.transfer.command` | 按 ID 取消，在提供方验证传输中撤销 · page |
+| 35 | `authorizeFrameOrigin` | `browser.transfer.command` | 绑定嵌入页、来源和版本 · page |
+| 36 | `reloadFrameOrigin` | `browser.transfer.command` | 仅重载授权子帧 · page |
+| 37 | `revokeFrameOrigin` | `browser.transfer.command` | 移除获授权的子帧 · page |
+| 38 | `hide` | `subscription.close` | 停流并保留页面 · electron |
+| 39 | `multi-tab` | `browser.page.command` | 两个标签页恢复为一个 · page |
+| 40 | `openDocument / CSP` | `browser.transfer.command` | 拒绝越界访问，渲染授权 HTML · document |
+| 41 | `browserData / profiles` | `browser.profile.query / profile.command` | 状态与清理已验证。所有者正式决定停用 importChrome · page |
+| 42 | `file handoff` | `browser.transfer.command` | 一次性原生保存授权。系统面板确认待机主验收 · page |

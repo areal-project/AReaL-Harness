@@ -115,12 +115,18 @@ const journey = desktopSettingsMode
               })
             : null;
 const received = [];
-let finishBackground, finishAgentParent;
+let finishBackground, finishAgentParent, stopBrowser;
+const previewLoads = [];
 const server = createServer(async (req, res) => {
+  if (req.url.startsWith("/preview/loaded/")) {
+    previewLoads.push(req.url);
+    res.writeHead(204).end();
+    return;
+  }
   if (req.url.startsWith("/preview")) {
     res.setHeader("Content-Type", "text/html");
     res.end(
-      '<html><body style="font:20px system-ui;background:#edf5f1;padding:48px"><h1>Project preview</h1><p>AReaL local workspace</p><a href="/preview?next">Next page</a><button onclick="this.textContent=\'Preview clicked\'">Try preview</button></body></html>',
+      '<html><body style="font:20px system-ui;background:#edf5f1;padding:48px"><h1>Project preview</h1><script>fetch("/preview/loaded/"+typeof window.arealDesktop)</script><p>AReaL local workspace</p><a href="/preview?next">Next page</a><button onclick="this.textContent=\'Preview clicked\'">Try preview</button></body></html>',
     );
     return;
   }
@@ -643,6 +649,31 @@ try {
     await waitForSnapshot((s) => project(s)?.state?.connected, "project ready");
   }
   const pid = project(await state()).id;
+  if (
+    !process.env.AREAL_GUI_EXECUTABLE &&
+    !terminalMode &&
+    (!journey || (hostMode && process.env.AREAL_E4_NATIVE === "1"))
+  ) {
+    const host = new HostClient();
+    await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
+    const { projects } = await host.status();
+    host.close();
+    const matching = projects.filter(({ registration }) => registration.workspace === workspace);
+    assert.equal(matching.length, 1);
+    await quit();
+    const { serveSmokeBrowser } = await import("../../../scripts/shared-host-schedule-smoke.mjs");
+    stopBrowser = await serveSmokeBrowser({
+      core: binary,
+      home: env.AREAL_HARNESS_SERVICE_HOME,
+      registration: matching[0].registration,
+    });
+    await launch();
+    await waitForSnapshot(
+      (s) => project(s)?.state?.connected,
+      "project reconnected to browser Host",
+    );
+    assert.equal(project(await state()).id, pid);
+  }
   const selectFixtureProfile = async () => {
     await page.waitForFunction((id) => {
       const workbench = document.querySelector('[data-testid="areal-workbench"]');
@@ -1574,82 +1605,15 @@ try {
       await shot("05-terminal");
       await button("关闭面板").click();
       checks.push("real Runtime PTY with input/output");
-      await app.evaluate(({ dialog }, origin) => {
-        const showMessageBox = dialog.showMessageBox.bind(dialog);
-        dialog.showMessageBox = async (...args) => {
-          const options = args.at(-1);
-          if (
-            options.title === "允许本地开发站点" &&
-            options.message === `允许此浏览工作区访问 ${origin}？` &&
-            JSON.stringify(options.buttons) === JSON.stringify(["取消", "仅此工作区允许"])
-          ) {
-            return { response: 1 };
-          }
-          return showMessageBox(...args);
-        };
-      }, new URL(previewUrl).origin);
       await openPanel("预览");
-      await page.getByLabel("预览地址").fill(previewUrl);
-      await app.evaluate(({ app, BrowserWindow }) => {
-        const window = BrowserWindow.getAllWindows()[0];
-        if (window.isMinimized()) window.restore();
-        window.show();
-        app.focus({ steal: true });
-        window.focus();
-      });
-      let previewWindowState = null;
-      try {
-        await waitForSnapshot(async () => {
-          previewWindowState = await app.evaluate(({ app, BrowserWindow }) => {
-            const window = BrowserWindow.getAllWindows()[0];
-            return {
-              id: window.id,
-              visible: window.isVisible(),
-              minimized: window.isMinimized(),
-              focused: window.isFocused(),
-              focusedWindowId: BrowserWindow.getFocusedWindow()?.id ?? null,
-              appHidden: app.isHidden(),
-            };
-          });
-          return (
-            previewWindowState.visible &&
-            !previewWindowState.minimized &&
-            previewWindowState.focused
-          );
-        }, "visible focused window for development-site consent");
-      } finally {
-        await writeFile(
-          join(scratch, "preview-window-state.json"),
-          JSON.stringify(previewWindowState, null, 2),
-        );
-      }
-      await page.getByLabel("预览地址").press("Enter");
-      let previewEvidence;
-      for (let i = 0; i < 100; i++) {
-        previewEvidence = await app.evaluate(async ({ webContents }, url) => {
-          const content = webContents
-            .getAllWebContents()
-            .find((item) => item.getURL().startsWith(url));
-          if (!content || content.isLoading()) return null;
-          return {
-            text: await content.executeJavaScript("document.body.innerText"),
-            bridge: await content.executeJavaScript("typeof window.arealDesktop"),
-            image: (await content.capturePage()).toPNG().toString("base64"),
-          };
-        }, previewUrl);
-        if (previewEvidence?.text.includes("Project preview")) break;
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      assert.match(previewEvidence?.text ?? "", /Project preview/);
-      assert.equal(previewEvidence.bridge, "undefined");
-      await writeFile(
-        join(scratch, "06-native-preview.png"),
-        Buffer.from(previewEvidence.image, "base64"),
-      );
-      frames.push("06-native-preview.png");
+      const { openHostPreview } = await import("./conversation-native.mjs");
+      await openHostPreview(page, previewUrl);
+      await waitForSnapshot(() => previewLoads.length, "isolated page loaded");
+      assert.deepEqual(previewLoads, ["/preview/loaded/undefined"]);
       await shot("06-preview");
       await button("关闭面板").click();
-      checks.push("native embedded preview opens local workspace page");
+      await page.locator(".preview-panel canvas").waitFor({ state: "hidden" });
+      checks.push("Host browser renders local page with no desktop bridge");
       await button("设置").click();
       await button("手机连接").click();
       await shot("06-mobile-settings");
@@ -2113,6 +2077,7 @@ try {
       errors.push(`Explicit safe stop failed: ${error.message}`);
     }
   }
+  await stopBrowser?.();
   server.closeAllConnections();
   await new Promise((r) => server.close(r));
   const sourceFiles = {};

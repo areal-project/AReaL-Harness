@@ -1,0 +1,101 @@
+.navigation-task-row[data-state="idle"]:not([aria-current="page"]):not(:hover)
+  .navigation-task-title {
+  color: var(--color-foreground-subtle);
+}
+
+.task-status-slot {
+  position: relative;
+  display: flex;
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.navigation-task-row[data-has-stage="true"] .task-status-slot {
+  margin-top: calc((var(--line-height-ui-sm) - var(--icon-size-control)) / 2);
+}
+
+.navigation-task-stage {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-ui-xs);
+  line-height: var(--line-height-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+
+.navigation-task-stage[data-tone="attention"] {
+  color: var(--color-status-attention);
+}
+
+.navigation-task-stage[data-tone="error"] {
+  color: var(--color-status-error);
+}
+
+.task-row-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  flex-shrink: 0;
+}
+
+.task-row-meta {
+  flex-shrink: 0;
+  font-size: var(--text-ui-xs);
+  line-height: var(--line-height-ui-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-foreground-subtlest);
+  white-space: nowrap;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.navigation-task-row:has(.task-row-actions):is(
+    :hover,
+    :has(:focus-visible),
+    :has([data-popup-open])
+  )
+  .task-row-meta {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: none) {
+  .navigation-task-row:has(.task-row-actions) .task-row-meta {
+    display: none;
+  }
+}
+
+.task-status-dot {
+  display: inline-block;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.task-status-dot[data-status="needsYou"] {
+  background: var(--color-status-attention);
+}
+
+.task-status-dot[data-status="failed"] {
+  background: var(--color-status-error);
+}
+
+.task-status-dot[data-status="unread"] {
+  background: var(--color-brand);
+}
+
+.task-status-pulse {
+  background: var(--color-status-attention);
+}
+
+.task-status-arc {
+  width: var(--activity-chevron-size);
+  height: var(--activity-chevron-size);
+  color: var(--color-status-running);
+  flex-shrink: 0;
+}

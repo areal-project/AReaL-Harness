@@ -203,6 +203,13 @@ impl PreparedCore {
             "RESYNC_REQUIRED"
         );
         if let Some((lease, identity)) = &self.browser {
+            if host.browsers().owns(&self.project) {
+                host.browsers().deployment()?.current()?;
+                ensure!(
+                    host.browsers().leases.borrow().get(&self.project) == Some(lease),
+                    "STALE_GENERATION"
+                );
+            }
             ensure!(
                 connections.frontend_owns(lease)
                     && connections.workbench_identity(&host, &self.project, lease)? == *identity,
@@ -360,6 +367,13 @@ impl PreparedCreation {
             "RESYNC_REQUIRED"
         );
         if let Some((lease, identity)) = &self.browser_lease {
+            if host.browsers().owns(&self.project) {
+                host.browsers().deployment()?.current()?;
+                ensure!(
+                    host.browsers().leases.borrow().get(&self.project) == Some(lease),
+                    "STALE_GENERATION"
+                );
+            }
             ensure!(
                 host.schedules.connections.frontend_owns(lease),
                 "CAPABILITY_UNAVAILABLE"

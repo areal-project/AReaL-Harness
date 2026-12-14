@@ -3341,3 +3341,461 @@ async fn chat_and_responses_propagate_hierarchical_session_affinity_and_custom_h
         }
     }
 }
+
+#[tokio::test]
+async fn tool_images_keep_stable_http_prefix_within_epoch_dehydrate_at_compaction_and_survive_restart()
+ {
+    use areal_engine::{
+        model::{HistoryThinking, ModelOptions},
+        tools::DynamicToolHost,
+    };
+    use areal_protocol::{DynamicToolResponse, ToolContent, ToolDefinition};
+    use async_trait::async_trait;
+    use base64::Engine as _;
+    use tokio_util::sync::CancellationToken;
+
+    fn valid_png_with_tag(tag: u8, payload_len: usize) -> Vec<u8> {
+        // 构造合法的 1x1 RGB PNG，并在尾部附带可识别的辅助字节供体积与存在性核验。
+        let mut png = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
+            0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+            0x0c, b'I', b'D', b'A', b'T', 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03,
+            0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N',
+            b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        png.extend(vec![tag; payload_len]);
+        png
+    }
+
+    struct PictureBookToolHost {
+        stale_b64: String,
+        recent_b64: String,
+    }
+    #[async_trait]
+    impl DynamicToolHost for PictureBookToolHost {
+        fn id(&self) -> &str {
+            "picture-book-tools"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn call(
+            &self,
+            request: Value,
+            _: CancellationToken,
+        ) -> anyhow::Result<DynamicToolResponse> {
+            let page = request["arguments"]["page"].as_str().unwrap_or("unknown");
+            if page == "text-note" {
+                return Ok(DynamicToolResponse {
+                    raw_mcp_result: None,
+                    success: true,
+                    content_items: vec![ToolContent::InputText {
+                        text: json!({"note": "layout margin verified ".repeat(12)}).to_string(),
+                    }],
+                    structured_content: None,
+                });
+            }
+            let b64 = if page == "page-1.png" {
+                self.stale_b64.clone()
+            } else {
+                self.recent_b64.clone()
+            };
+            Ok(DynamicToolResponse {
+                raw_mcp_result: None,
+                success: true,
+                content_items: vec![
+                    ToolContent::InputText {
+                        text: json!({"path": format!("workspace://repo/{page}"), "dimensions": [627, 627]}).to_string(),
+                    },
+                    ToolContent::InlineMedia {
+                        modality: Modality::Image,
+                        mime_type: "image/png".into(),
+                        data_base64: b64,
+                    },
+                ],
+                structured_content: None,
+            })
+        }
+    }
+
+    struct SolveAndSummaryHttpModel(HttpModel);
+    #[async_trait]
+    impl areal_engine::model::Model for SolveAndSummaryHttpModel {
+        fn name(&self) -> &str {
+            self.0.name()
+        }
+        fn capabilities(&self) -> areal_engine::model::ModelCapabilities {
+            self.0.capabilities()
+        }
+        fn max_request_bytes(&self) -> Option<usize> {
+            self.0.max_request_bytes()
+        }
+        fn replay_protocol(&self) -> Option<ModelProtocol> {
+            self.0.replay_protocol()
+        }
+        fn history_thinking(&self) -> HistoryThinking {
+            self.0.history_thinking()
+        }
+        async fn stream(
+            &self,
+            messages: Vec<areal_engine::model::Message>,
+        ) -> anyhow::Result<areal_engine::model::ModelStream> {
+            self.0.stream(messages).await
+        }
+        async fn chat_with_limits(
+            &self,
+            messages: Vec<areal_engine::model::Message>,
+            tools: Vec<Value>,
+            purpose: areal_engine::model::RequestPurpose,
+            limits: areal_engine::model::ToolCallLimits,
+            cap: Option<u64>,
+        ) -> anyhow::Result<areal_engine::model::ModelStream> {
+            anyhow::ensure!(
+                matches!(
+                    purpose,
+                    areal_engine::model::RequestPurpose::Solve
+                        | areal_engine::model::RequestPurpose::Summary
+                ) && !messages.first().is_some_and(|m| {
+                    m.text_content()
+                        .contains("Generate a concise semantic session title")
+                }),
+                "solve-and-summary fixture rejects auxiliary purpose {purpose:?}"
+            );
+            self.0
+                .chat_with_limits(messages, tools, purpose, limits, cap)
+                .await
+        }
+    }
+
+    let stale_png = valid_png_with_tag(0x41, 1800);
+    let recent_png = valid_png_with_tag(0x5a, 1200);
+    let user_png = valid_png_with_tag(0x77, 512);
+    let stale_b64 = base64::engine::general_purpose::STANDARD.encode(&stale_png);
+    let recent_b64 = base64::engine::general_purpose::STANDARD.encode(&recent_png);
+    let user_data_url = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&user_png)
+    );
+
+    for protocol in [ModelProtocol::ChatCompletions, ModelProtocol::Responses] {
+        let captured = Arc::new(std::sync::Mutex::new(Vec::<(usize, String, Value)>::new()));
+        let captured_clone = captured.clone();
+        let step = Arc::new(AtomicUsize::new(0));
+        let step_clone = step.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |bytes: axum::body::Bytes| {
+                let captured_clone = captured_clone.clone();
+                let step_clone = step_clone.clone();
+                async move {
+                    let raw = String::from_utf8(bytes.to_vec()).unwrap();
+                    let body: Value = serde_json::from_str(&raw).unwrap();
+                    let wire_key = if protocol == ModelProtocol::Responses {
+                        "input"
+                    } else {
+                        "messages"
+                    };
+                    let items = body[wire_key].as_array().unwrap();
+                    let is_summary = items.iter().any(|m| {
+                        (m["role"] == "system" || m["role"] == "developer")
+                            && m["content"]
+                                .to_string()
+                                .contains("dedicated checkpoint writer")
+                    });
+                    if !is_summary {
+                        captured_clone
+                            .lock()
+                            .unwrap()
+                            .push((bytes.len(), raw.clone(), body.clone()));
+                    }
+                    let wire = if is_summary {
+                        let summary_text = "Earlier setup summarized.";
+                        match protocol {
+                            ModelProtocol::ChatCompletions => format!(
+                                "data: {}\n\ndata: [DONE]\n\n",
+                                json!({"choices":[{"index":0,"delta":{"content":summary_text},"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":12,"total_tokens":52}})
+                            ),
+                            ModelProtocol::Responses => format!(
+                                "data: {}\n\ndata: {}\n\n",
+                                json!({"type":"response.output_text.delta","delta":summary_text}),
+                                json!({"type":"response.completed","response":{"id":"resp-summary","status":"completed","usage":{"input_tokens":40,"output_tokens":12,"total_tokens":52}}})
+                            ),
+                        }
+                    } else {
+                        let n = step_clone.fetch_add(1, Ordering::SeqCst) + 1;
+                        let call_arg = match n {
+                            1 => Some("text-note"),
+                            3 => Some("page-1.png"),
+                            4 | 5 => Some("text-note"),
+                            6 => Some("page-4.png"),
+                            _ => None,
+                        };
+                        match (protocol, call_arg) {
+                            (ModelProtocol::ChatCompletions, Some(page)) => format!(
+                                "data: {}\n\ndata: [DONE]\n\n",
+                                json!({"id":format!("c-{n}"),"choices":[{"index":0,"delta":{"reasoning_content":format!("think-{n}"),"tool_calls":[{"index":0,"id":format!("call-{n}"),"type":"function","function":{"name":"inspect_book","arguments":json!({"page":page}).to_string()}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":50,"completion_tokens":10,"total_tokens":60}})
+                            ),
+                            (ModelProtocol::ChatCompletions, None) => format!(
+                                "data: {}\n\ndata: [DONE]\n\n",
+                                json!({"id":format!("c-{n}"),"choices":[{"index":0,"delta":{"reasoning_content":format!("think-{n}"),"content":format!("done-{n}-{}", "detail ".repeat(16))},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":10,"total_tokens":60}})
+                            ),
+                            (ModelProtocol::Responses, Some(page)) => {
+                                let reasoning = json!({"type":"reasoning","id":format!("rs-{n}"),"summary":[],"content":[{"type":"reasoning_text","text":format!("think-{n}")}],"encrypted_content":format!("opaque-sig-{n}")});
+                                let fc = json!({"type":"function_call","id":format!("fc-{n}"),"call_id":format!("call-{n}"),"name":"inspect_book","arguments":json!({"page":page}).to_string()});
+                                format!(
+                                    "data: {}\n\ndata: {}\n\ndata: {}\n\n",
+                                    json!({"type":"response.output_item.done","output_index":0,"item":reasoning}),
+                                    json!({"type":"response.output_item.done","output_index":1,"item":fc}),
+                                    json!({"type":"response.completed","response":{"id":format!("resp-{n}"),"status":"completed","output":[reasoning,fc],"usage":{"input_tokens":50,"output_tokens":10,"total_tokens":60}}})
+                                )
+                            }
+                            (ModelProtocol::Responses, None) => {
+                                let reply = format!("done-{n}-{}", "detail ".repeat(16));
+                                let reasoning = json!({"type":"reasoning","id":format!("rs-{n}"),"summary":[],"content":[{"type":"reasoning_text","text":format!("think-{n}")}],"encrypted_content":format!("opaque-sig-{n}")});
+                                let msg = json!({"type":"message","id":format!("msg-{n}"),"role":"assistant","status":"completed","content":[{"type":"output_text","text":reply}]});
+                                format!(
+                                    "data: {}\n\ndata: {}\n\ndata: {}\n\n",
+                                    json!({"type":"response.output_item.done","output_index":0,"item":reasoning}),
+                                    json!({"type":"response.output_text.delta","delta":reply}),
+                                    json!({"type":"response.completed","response":{"id":format!("resp-{n}"),"status":"completed","output":[reasoning,msg],"usage":{"input_tokens":50,"output_tokens":10,"total_tokens":60}}})
+                                )
+                            }
+                        }
+                    };
+                    ([("content-type", "text/event-stream")], wire)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let make_model = || {
+            SolveAndSummaryHttpModel(
+                HttpModel::with_protocol(endpoint.clone(), "vision-fixture".into(), None, protocol)
+                    .unwrap()
+                    .with_options(ModelOptions {
+                        context_window_tokens: Some(40_000),
+                        max_output_tokens: Some(8_192),
+                        history_thinking: HistoryThinking::Preserve,
+                        summary_preserve_prefix: Some(false),
+                        max_retries: 0,
+                        ..Default::default()
+                    })
+                    .unwrap(),
+            )
+        };
+        let limits = Limits {
+            watchdog_disable: true,
+            context_auto_compaction: false,
+            ..Limits::default()
+        };
+        let host = Arc::new(PictureBookToolHost {
+            stale_b64: stale_b64.clone(),
+            recent_b64: recent_b64.clone(),
+        });
+        let tool_defs = vec![ToolDefinition {
+            name: "inspect_book".into(),
+            description: "Read picture book asset".into(),
+            input_schema: json!({"type":"object","properties":{"page":{"type":"string"}},"required":["page"]}),
+            output_schema: None,
+        }];
+
+        let engine = Engine::open(dir.path(), Arc::new(make_model()), limits.clone()).unwrap();
+        let thread = engine
+            .create_with_tools(
+                dir.path().to_string_lossy().into(),
+                tool_defs.clone(),
+                host.clone(),
+            )
+            .await
+            .unwrap();
+
+        let wait_ok = |engine: &Arc<Engine>, id: &str, stage: &str| {
+            let engine = engine.clone();
+            let id = id.to_owned();
+            let stage = stage.to_owned();
+            async move {
+                let done =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), engine.wait(&id))
+                        .await
+                        .unwrap_or_else(|_| panic!("timed out waiting at stage {stage}"))
+                        .unwrap();
+                assert_eq!(
+                    done.turns.last().unwrap().status,
+                    TurnStatus::Completed,
+                    "failed at stage {stage}: {:?}",
+                    done.turns.last().unwrap().error
+                );
+            }
+        };
+
+        // Turn 1：早期背景工作（约 4.5k tokens，默认 60% 自动目标 ~11.8k tokens 下将被切入摘要前缀，而 Turn 2 完整保留在后缀中）。
+        engine
+            .start(
+                &thread.id,
+                vec![Input::text(format!(
+                    "Initialize book project {}",
+                    "setup context ".repeat(1_600)
+                ))],
+            )
+            .await
+            .unwrap();
+        wait_ok(&engine, &thread.id, &format!("{protocol:?}/turn1")).await;
+
+        // Turn 2：带用户参考附图 + 早期工具图 page-1.png + 2 轮文本检查 + 近期工具图 page-4.png。
+        engine
+            .start(
+                &thread.id,
+                vec![
+                    Input::text("Verify all pages against user style card."),
+                    Input::Image {
+                        url: user_data_url.clone(),
+                        detail: None,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        wait_ok(&engine, &thread.id, &format!("{protocol:?}/turn2")).await;
+
+        let wire_key = if protocol == ModelProtocol::Responses {
+            "input"
+        } else {
+            "messages"
+        };
+        // 核对压缩前同一周期内连续 Solve 请求（n=4..=7，此时 page-1.png 已在历史中）：
+        // 每一轮发往 HTTP 线上的历史前缀必须严格不变（KV Cache 前缀 100% 稳定），且包含 stale_b64。
+        {
+            let logs = captured.lock().unwrap();
+            assert_eq!(logs.len(), 7);
+            for idx in 3..6 {
+                let prev_items = logs[idx].2[wire_key].as_array().unwrap();
+                let next_items = logs[idx + 1].2[wire_key].as_array().unwrap();
+                assert!(
+                    next_items.len() > prev_items.len(),
+                    "request history must grow monotonically before compaction"
+                );
+                assert_eq!(
+                    &next_items[..prev_items.len()],
+                    &prev_items[..],
+                    "pre-compaction wire prefix changed between solve requests {} and {} under {protocol:?}",
+                    idx + 1,
+                    idx + 2
+                );
+                assert!(logs[idx].1.contains(&stale_b64));
+            }
+            assert!(logs[6].1.contains(&stale_b64));
+            assert!(logs[6].1.contains(&recent_b64));
+        }
+        let pre_compact_wire_bytes = captured.lock().unwrap()[6].0;
+
+        // 执行上下文压缩：Turn 1 进入摘要，Turn 2 留在保留后缀；其中早期的 page-1.png 必须在检查点边界脱水，紧邻的 page-4.png 与用户附图保留。
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            engine.context_compact(thread.id.clone()),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("timed out compacting under {protocol:?}"))
+        .unwrap();
+        let compacted_state = engine.read(&thread.id, true).await.unwrap();
+        let cp = compacted_state.context_checkpoint.as_ref().unwrap();
+        let all_ids: Vec<_> = compacted_state
+            .turns
+            .iter()
+            .flat_map(|t| &t.items)
+            .map(|i| format!("{}:{}", i.id(), serde_json::to_value(i).unwrap()["type"]))
+            .collect();
+        assert_eq!(
+            cp.dehydrated_tool_media.len(),
+            1,
+            "expected stale page-1.png in retained suffix to dehydrate at checkpoint; through={} remaining_items={all_ids:?}",
+            cp.through_item_id
+        );
+
+        // Turn 3（压后第 1 轮 Solve）与 Turn 4（压后第 2 轮 Solve）：核对旧图退出 wire JSON，且新周期连续请求前缀恒定。
+        for (idx, prompt) in [
+            "Continue post-compaction check 1.",
+            "Continue post-compaction check 2.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            engine
+                .start(&thread.id, vec![Input::text(prompt)])
+                .await
+                .unwrap();
+            wait_ok(&engine, &thread.id, &format!("{protocol:?}/post-{idx}")).await;
+        }
+        engine.shutdown().await;
+        drop(engine);
+
+        // 重启 Engine 并继续 Turn 5：核对重启恢复后脱水投影与重启前 100% 幂等一致，不破坏缓存前缀。
+        let reopened = Engine::open(dir.path(), Arc::new(make_model()), limits).unwrap();
+        reopened.bind_tool_host(&thread.id, host).await.unwrap();
+        reopened
+            .start(
+                &thread.id,
+                vec![Input::text("Continue after engine restart.")],
+            )
+            .await
+            .unwrap();
+        wait_ok(&reopened, &thread.id, &format!("{protocol:?}/reopened")).await;
+        reopened.shutdown().await;
+        server.abort();
+
+        let logs = captured.lock().unwrap();
+        assert_eq!(logs.len(), 10);
+        for (post_idx, label) in [
+            (7usize, "post-compact-1"),
+            (8, "post-compact-2"),
+            (9, "reopened"),
+        ] {
+            let (wire_bytes, ref raw, _) = logs[post_idx];
+            assert!(
+                !raw.contains(&stale_b64),
+                "{label} ({protocol:?}): stale page-1.png base64 must be absent from HTTP wire body"
+            );
+            assert!(
+                raw.contains("workspace://repo/page-1.png"),
+                "{label} ({protocol:?}): original tool receipt metadata must remain intact"
+            );
+            assert!(
+                raw.contains("was omitted at a context checkpoint to bound request size"),
+                "{label} ({protocol:?}): dehydration notice must be present"
+            );
+            assert!(
+                raw.contains(&recent_b64),
+                "{label} ({protocol:?}): recent active page-4.png pixels must be preserved"
+            );
+            assert!(
+                raw.contains(&user_data_url),
+                "{label} ({protocol:?}): user-uploaded reference image must be preserved"
+            );
+            if protocol == ModelProtocol::Responses {
+                assert!(
+                    raw.contains("opaque-sig-3"),
+                    "{label}: Responses encrypted reasoning context paired with dehydrated call must remain intact"
+                );
+            }
+            if post_idx == 7 {
+                assert!(
+                    wire_bytes + 1_800 < pre_compact_wire_bytes,
+                    "post-compaction HTTP body ({wire_bytes} B) should shrink materially vs pre-compaction ({pre_compact_wire_bytes} B)"
+                );
+            }
+        }
+        // 核对压后新周期连续请求（7 -> 8）与重启后请求（8 -> 9）的历史前缀逐项一致（排除最后一轮动态控制提示后）。
+        for (a, b) in [(7usize, 8usize), (8usize, 9usize)] {
+            let items_a = logs[a].2[wire_key].as_array().unwrap();
+            let items_b = logs[b].2[wire_key].as_array().unwrap();
+            // items_a 末尾是 Turn a 的 user prompt，其在 items_b 中作为已提交历史前缀原样保留。
+            assert_eq!(
+                &items_b[..items_a.len()],
+                &items_a[..],
+                "post-compaction / post-restart prefix must remain identical between requests {a} and {b} under {protocol:?}"
+            );
+        }
+    }
+}

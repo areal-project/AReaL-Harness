@@ -23,8 +23,8 @@ export function useArchiveConfirm() {
     settle?.(confirmed);
     setSettle(null);
   };
-  const dialog = (
-    <Dialog open={!!settle} onOpenChange={(open) => !open && finish(false)}>
+  const dialog = settle ? (
+    <Dialog open onOpenChange={(open) => !open && finish(false)}>
       <DialogContent className="max-w-[min(calc(var(--reading-width)/2),calc(100%-var(--spacing-field)*2))]">
         <DialogHeader>
           <DialogTitle>{t("common.navigation.archiveQuestion")}</DialogTitle>
@@ -38,6 +38,6 @@ export function useArchiveConfirm() {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
+  ) : null;
   return { confirm, dialog };
 }

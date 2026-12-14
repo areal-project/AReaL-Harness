@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertHoldingDriftContract, evaluateReadingFrameProbe } from "./reading-frame-probe.mjs";
+import {
+  assertHoldingDriftContract,
+  assertUpwardWheelContract,
+  evaluateReadingFrameProbe,
+} from "./reading-frame-probe.mjs";
 
 function cleanProbe(overrides = {}) {
   return {
@@ -168,4 +172,59 @@ test("flags equal-value scroll writes across scrollTop, scrollTo, scrollBy, and 
     assert.equal(summary.passed, false, `expected ${kind} equalWrite to fail`);
     assert.ok(summary.failures.some((msg) => msg.includes(kind)));
   }
+});
+
+function wheelReplay({
+  prepend = 320,
+  tail = 0,
+  compensation = prepend,
+  pullback = 0,
+  adjacent = false,
+} = {}) {
+  const point = (scrollTop, growth, frame = 1) => ({
+    frame,
+    scrollTop,
+    docTop: 500 + growth,
+    top: 500 + growth - scrollTop,
+    nodes: growth ? 12 : 10,
+    scrollHeight: 1600 + growth + tail,
+  });
+  const wheelTrace = [{ ...point(90, 0), scrollHeight: 1600 }];
+  // 原生滚动实际只移动 70px。DOM 提交与补偿之间没有 rAF 采样。
+  let scrollTop = 20;
+  const write = (delta, frame) => {
+    const pre = point(scrollTop, prepend, frame);
+    scrollTop += delta;
+    wheelTrace.push({ pre, write: { delta }, ...point(scrollTop, prepend, frame) });
+  };
+  if (compensation) write(compensation, 1);
+  if (adjacent) wheelTrace.push(point(scrollTop, prepend, 2));
+  if (pullback) write(pullback, adjacent ? 2 : 1);
+  wheelTrace.push(point(scrollTop, prepend, 3));
+  return { wheelTrace };
+}
+
+test("tall committed prepend preserves actual wheel movement", () => {
+  assert.equal(assertUpwardWheelContract(wheelReplay({ prepend: 1600 })), 1);
+});
+
+for (const [name, options] of [
+  ["same-frame pullback", {}],
+  ["tail growth cannot fund another write", { tail: 24 }],
+  ["adjacent frame cannot reuse compensation", { adjacent: true }],
+  ["streaming Turn 1 without prepend", { prepend: 0, tail: 24 }],
+]) {
+  test(name, () => {
+    assert.throws(
+      () => assertUpwardWheelContract(wheelReplay({ ...options, pullback: 20 })),
+      /reverse pull-back/,
+    );
+  });
+}
+
+test("under-compensation leaves residual anchor drift", () => {
+  assert.throws(
+    () => assertUpwardWheelContract(wheelReplay({ compensation: 300 })),
+    /anchor drift/,
+  );
 });

@@ -1,4 +1,20 @@
 export const browserMessages = {
+  "browser.trial.close": { "zh-CN": "结束选择", en: "End selection" },
+  "browser.trial.property": { "zh-CN": "样式属性", en: "Property" },
+  "browser.trial.value": { "zh-CN": "试改值", en: "New value" },
+  "browser.trial.apply": { "zh-CN": "应用", en: "Apply" },
+  "browser.trial.undo": { "zh-CN": "撤销", en: "Undo" },
+  "browser.trial.redo": { "zh-CN": "重做", en: "Redo" },
+  "browser.trial.after": { "zh-CN": "截取试改结果", en: "Capture result" },
+  "browser.trial.element": { "zh-CN": "截取元素", en: "Capture element" },
+  "browser.trial.saved": { "zh-CN": "已截取", en: "Captured" },
+  "browser.candidate.take": { "zh-CN": "接管页面", en: "Take control" },
+  "browser.candidate.claim": { "zh-CN": "交还控制权", en: "Return control" },
+  "browser.candidate.failed": {
+    "zh-CN": "页面操作未确认，请检查页面状态。",
+    en: "Action unconfirmed. Check the page before trying again.",
+  },
+  "browser.candidate.wait": { "zh-CN": "等待页面画面…", en: "Waiting for the page…" },
   "browser.open": {
     "zh-CN": "打开浏览器",
     en: "Open browser",
@@ -37,6 +53,20 @@ export const browserMessages = {
   "browser.details.reconcile": { "zh-CN": "结果待确认", en: "Result unconfirmed" },
   "browser.details.unknownStatus": { "zh-CN": "状态未知", en: "Status unknown" },
   "browser.details.cancelDownload": { "zh-CN": "取消下载", en: "Cancel download" },
+  "browser.details.relativeHtml": {
+    "zh-CN": "工作区内的 HTML 相对路径",
+    en: "Workspace-relative HTML path",
+  },
+  "browser.details.openHtml": { "zh-CN": "打开 HTML 文件", en: "Open HTML file" },
+  "browser.details.findFrames": { "zh-CN": "查看嵌入站点", en: "List embedded sites" },
+  "browser.details.emptyFrames": {
+    "zh-CN": "未发现跨站嵌入页面",
+    en: "No cross-origin frames found",
+  },
+  "browser.details.revokeSelected": {
+    "zh-CN": "撤销并移除嵌入页面",
+    en: "Revoke and remove frame",
+  },
   "browser.details.frameGrant": { "zh-CN": "嵌入站点授权", en: "Embedded site permission" },
   "browser.details.frame": { "zh-CN": "嵌入站点", en: "Embedded site" },
   "browser.details.reloadFrame": {

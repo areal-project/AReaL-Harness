@@ -609,6 +609,17 @@ pub(super) fn history_with_tool_sources<'a>(
         return Ok(messages);
     }
     let mut messages = Vec::new();
+    let dehydrated_tool_media: HashSet<&str> = thread
+        .context_checkpoint
+        .as_ref()
+        .map(|checkpoint| {
+            checkpoint
+                .dehydrated_tool_media
+                .iter()
+                .map(String::as_str)
+                .collect()
+        })
+        .unwrap_or_default();
     let items: Vec<_> = thread.turns.iter().flat_map(|turn| &turn.items).collect();
     let start = if let Some(checkpoint) = &thread.context_checkpoint {
         let end = match items
@@ -887,6 +898,9 @@ pub(super) fn history_with_tool_sources<'a>(
                 messages[index].tool_calls.push(projected);
                 let mut content = Vec::new();
                 let mut images = Vec::new();
+                let dehydrate_images = dehydrated_tool_media.contains(item.id());
+                let mut dehydrated_image_views = 0usize;
+                let mut dehydrated_image_bytes = 0u64;
                 if let Some(items) = content_items {
                     // 无快照的程序原文只保存在日志；实时请求与后续回放使用首次结算时固定的展示版本。
                     let preview = (tool == "tool_program")
@@ -931,6 +945,12 @@ pub(super) fn history_with_tool_sources<'a>(
                                     .uri
                                     .strip_prefix("areal://blob/")
                                     .context("invalid tool media URI")?;
+                                if modality == Modality::Image && dehydrate_images {
+                                    dehydrated_image_views += 1;
+                                    dehydrated_image_bytes =
+                                        dehydrated_image_bytes.saturating_add(media.size_bytes);
+                                    continue;
+                                }
                                 let bytes = std::fs::read(store.blob_path(blob)?)?;
                                 anyhow::ensure!(
                                     bytes.len() as u64 == media.size_bytes
@@ -1004,6 +1024,21 @@ pub(super) fn history_with_tool_sources<'a>(
                     visuals.push(visual);
                     continue;
                 }
+                if dehydrated_image_views > 0 {
+                    messages.push(result);
+                    let reread = if tool == "image_read" {
+                        "image_read with the path from the tool receipt above"
+                    } else {
+                        "the relevant inspection tool or image_read"
+                    };
+                    visuals.push(Message::text(
+                        "user",
+                        format!(
+                            "Visual content returned by tool {tool}, call {call_id} ({dehydrated_image_views} image view(s), {dehydrated_image_bytes} bytes) was omitted at a context checkpoint to bound request size. Original metadata remains in the tool output above and in archive storage; call {reread} only if pixel re-inspection is needed."
+                        ),
+                    ));
+                    continue;
+                }
                 result
             }
             Item::AgentMedia {
@@ -1048,6 +1083,35 @@ pub(super) fn history_with_tool_sources<'a>(
             || m.content.iter().any(|p| !matches!(p, ContentPart::Text(_)))
     });
     Ok(messages)
+}
+
+pub(crate) fn item_has_settled_tool_image(item: &Item) -> bool {
+    let Item::DynamicToolCall {
+        status,
+        tool,
+        content_items: Some(items),
+        execution,
+        ..
+    } = item
+    else {
+        return false;
+    };
+    if execution.parent_call_id.is_some()
+        || *status == areal_protocol::ToolStatus::InProgress
+        || matches!(
+            execution.outcome,
+            areal_protocol::ToolOutcome::Running | areal_protocol::ToolOutcome::Unknown
+        )
+    {
+        return false;
+    }
+    let preview = (tool == "tool_program")
+        .then(|| crate::tools::journal_program_preview(items, execution.output_projection.as_ref()))
+        .flatten();
+    let items = preview.as_deref().unwrap_or(items);
+    items
+        .iter()
+        .any(|part| part["type"] == "arealMedia" && part["modality"] == "image")
 }
 
 fn append_chat_reasoning(
@@ -1517,6 +1581,7 @@ mod checkpoint_input_tests {
             total_duration_ms: 0,
             usage: Default::default(),
             evidence: Vec::new(),
+            dehydrated_tool_media: Vec::new(),
             retained_inputs: Some(vec![areal_protocol::ContextInput {
                 item_id: "latest".into(),
                 content: vec![Input::text("Latest correction")],

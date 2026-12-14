@@ -343,6 +343,10 @@ test(
       join(app, "Contents/Resources/areal-core/manifest.json"),
       JSON.stringify({ apiVersion: "areal.core.v1", platform: "darwin/arm64", files: {} }),
     );
+    await writeFile(
+      join(app, "Contents/Resources/desktop-build.json"),
+      JSON.stringify({ browserRuntimeMode: "external" }),
+    );
     const preload = join(root, "native-boundaries.cjs");
     await writeFile(
       preload,
@@ -372,7 +376,7 @@ function call(bin, args) {
     if (args[1] === 'log') fs.writeFileSync(args.at(-1), JSON.stringify({jobId: id, sha256: global.receiptDigest, status: 'Accepted'}));
     return {stdout: '{}'};
   }
-  if (bin.endsWith('/plutil')) return { stdout: JSON.stringify({ CFBundleIdentifier: 'org.areal.harness.gui', CFBundleShortVersionString: '1.0.0' }) };
+  if (bin.endsWith('/plutil')) return { stdout: JSON.stringify({ CFBundleIdentifier: process.env.RUNTIME_MODE ? 'org.areal.harness.browser' : 'org.areal.harness.gui', CFBundleShortVersionString: '1.0.0' }) };
   if (bin.endsWith('/security')) return { stdout: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Developer ID Application: Fixture (AAAAAAAAAA)"' };
   if (bin.endsWith('/ditto')) {
     if (args[0] === '-c') fs.writeFileSync(args.at(-1), 'archive');
@@ -388,14 +392,23 @@ cp.spawnSync = (bin, args, options) => {
 };
 Module.syncBuiltinESMExports();
 Module.registerHooks({ load(url, context, next) {
-  if (url.endsWith('/macos-signing-paths.mjs')) return { format: 'module', shortCircuit: true, source: 'export const signCoreTools = async () => []; export const createSigningFilter = () => () => false;' };
+  if (process.env.RUNTIME_MODE && url.endsWith('/browser-runtime.mts')) return {format:'module',shortCircuit:true,source:\`
+    import {writeFileSync} from "node:fs";
+    export const runtimeName="AReaL Browser Runtime.app",runtimeRoot="Contents/Resources/areal-browser",runtimeArchive="runtime.dmg",descriptorName="runtime.json";
+    export const signBrowserTools=async()=>[],runtimeInventory=async()=>[],verifyBrowserPins=async()=>{};
+    export function exportRuntimeDescriptor(output){writeFileSync(output+"/runtime.json","descriptor");return {verified:true};}
+  \`};
+  if (url.endsWith('/macos-signing-paths.mjs')) return { format: 'module', shortCircuit: true, source: 'export const signNativeBrowser = async () => []; export const signCoreTools = async () => []; export const createSigningFilter = () => () => false;' };
   if (url.endsWith('/macos-dmg.mjs')) return { format: 'module', shortCircuit: true, source: 'import {writeFileSync} from "node:fs"; export async function buildMacOSDmg({destination}) {writeFileSync(destination, "dmg");return {};}' };
   return next(url, context);
 }});
 `,
     );
-    for (const mode of ["local-app", "local", "formal"]) {
-      const local = mode !== "formal";
+    const helper = join(root, "AReaL Browser Runtime.app");
+    await mkdir(join(helper, "Contents/Resources/areal-browser"), { recursive: true });
+    for (const mode of ["local-app", "local", "formal", "runtime"]) {
+      const runtime = mode === "runtime";
+      const local = mode !== "formal" && !runtime;
       const appOnly = mode === "local-app";
       const output = join(root, mode);
       const calls = join(root, `${mode}-calls`);
@@ -406,7 +419,8 @@ Module.registerHooks({ load(url, context, next) {
           preload,
           new URL("./notarize-macos.mjs", import.meta.url).pathname,
           "--app",
-          app,
+          runtime ? helper : app,
+          ...(runtime ? ["--runtime"] : []),
           "--output",
           output,
           "--identity",
@@ -419,7 +433,12 @@ Module.registerHooks({ load(url, context, next) {
         ],
         {
           encoding: "utf8",
-          env: { ...process.env, MODE_CALLS: calls, LOCAL_MODE: local ? "1" : "0" },
+          env: {
+            ...process.env,
+            RUNTIME_MODE: runtime ? "1" : "",
+            MODE_CALLS: calls,
+            LOCAL_MODE: local ? "1" : "0",
+          },
         },
       );
       const commands = (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse);
@@ -452,6 +471,17 @@ Module.registerHooks({ load(url, context, next) {
         assert.equal(state.packagedModelSelection, "skipped-by-request");
         assert.equal(state.notarization.zip.status, "Accepted");
         assert.equal(state.notarization.dmg.status, "Accepted");
+        if (runtime) {
+          assert.deepEqual(Object.keys(state.artifacts), ["runtime.dmg", "runtime.json"]);
+          assert.equal(state.browserRuntime.verified, true);
+          assert.deepEqual(
+            commands
+              .filter(([bin, command]) => bin.endsWith("/xcrun") && command === "notarytool")
+              .filter((command) => command[2] === "submit")
+              .map((command) => command[3].split("/").at(-1)),
+            ["app-submission.zip", "runtime.dmg"],
+          );
+        }
         assert.ok(commands.some(([bin, action]) => bin.endsWith("/xcrun") && action === "stapler"));
         assert.ok(commands.some(([bin]) => bin.endsWith("/spctl")));
       }

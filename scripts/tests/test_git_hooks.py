@@ -164,10 +164,24 @@ class GitHooks(unittest.TestCase):
 
     def test_prepush_rejects_untracked_source(self):
         self.assertEqual(self.install().returncode, 0)
-        self.put("clients/gui/renderer/src/uncommitted.ts", "required source\n")
+        self.git("config", "status.showUntrackedFiles", "no")
+        paths = [
+            " leading ",
+            "nested/a file",
+            "nested/b\tfile",
+            "nested/c\nfile",
+            "nested/d",
+            "nested/e",
+        ]
+        for path in paths:
+            self.put(path, "required source\n")
         result = self.hook("pre-push", self.push_input())
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Untracked inputs", result.stderr)
+        for path in paths[:5]:
+            self.assertIn(repr(path), result.stderr)
+        self.assertNotIn(paths[5], result.stderr)
+        self.assertIn("6 files", result.stderr)
         self.assertFalse((self.root / "preflight-ran").exists())
 
     def test_prepush_cannot_inherit_plan_only_arguments(self):

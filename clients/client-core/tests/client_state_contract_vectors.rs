@@ -180,3 +180,107 @@ fn recovery_and_receipt() {
         );
     }
 }
+
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap()
+}
+fn contract(group: &str, input: &Value) -> Value {
+    use command::*;
+    let request = &input["requestId"];
+    match group {
+        "commandDecision" => {
+            let result = &input["result"];
+            match text(&input["op"]) {
+                "settle" => json!(settle_host_command(result)),
+                "admit" => json!(admit_host_command(result)),
+                "zone" => json!(task_draft_time_zone(&input["configuration"])),
+                "close" => closed_side_outcome(text(&input["threadId"])),
+                "outcome" => match host_command_outcome(result, text(request)) {
+                    Ok(outcome) => json!({"outcome":outcome}),
+                    Err(code) => json!({"errorCode":code}),
+                },
+                _ => panic!("unknown operation"),
+            }
+        }
+        "receiptSelection" => {
+            let id = text(request);
+            let gateway = input["gatewayOwner"].as_str();
+            let state = text(&input["state"]);
+            let threads = Vec::<String>::deserialize(&input["threads"]).unwrap();
+            let source = if should_read_draft(state, &threads, input["tasks"] == true)
+                && draft_receipt_matches(&input["draft"], id, &threads)
+            {
+                "draft"
+            } else if should_read_native(state, gateway, input["desktop"] == true)
+                && native_receipt_matches(&input["native"], id).is_some()
+            {
+                "native"
+            } else {
+                "none"
+            };
+            json!({"source":source,"owner":choose_receipt_owner(gateway,text(&input["fallbackOwner"])),"key":pending_owner_key(text(&input["hostId"]),id)})
+        }
+        "sidebarPage" | "sidebarMove" => {
+            let rows = Vec::<sidebar::SidebarRow>::deserialize(&input["rows"]).unwrap();
+            let limit = Option::<usize>::deserialize(&input["limit"]).unwrap();
+            if group == "sidebarPage" {
+                let indices = sidebar::select_displayed_rows(&rows, limit);
+                json!({"hiddenCount":rows.len()-indices.len(),"indices":indices})
+            } else {
+                sidebar::compute_visual_move_targets(
+                    &rows,
+                    usize::deserialize(&input["index"]).unwrap(),
+                    limit,
+                )
+                .unwrap_or_else(|code| json!({"errorCode":code}))
+            }
+        }
+        "sidebarSearch" => json!(sidebar::search_sidebar_rows(
+            &Vec::<sidebar::SearchRow>::deserialize(&input["rows"]).unwrap(),
+            input["archived"] == true,
+            text(&input["needle"])
+        )),
+        "findInThread" => {
+            let mut index = find::ThreadIndex::default();
+            index.replace("t", Vec::deserialize(&input["initial"]).unwrap(), false);
+            let previous = index.search("中").hits.remove(0);
+            index.replace(
+                text(&input["threadId"]),
+                Vec::deserialize(&input["rows"]).unwrap(),
+                input["historyComplete"] == true,
+            );
+            json!({"previousCurrent":index.is_current(&previous),"result":index.search(text(&input["needle"]))})
+        }
+        "displayCache" => {
+            let host = &input["host"];
+            let session = &input["session"];
+            json!({"read":session_read_key(host,session),"display":session_display_key(text(&host["hostId"]),session),"sanitized":sanitize_session_display(session)})
+        }
+        _ => panic!("unknown group"),
+    }
+}
+
+#[test]
+fn shared_client_decisions() {
+    let data = vectors();
+    for group in [
+        "commandDecision",
+        "receiptSelection",
+        "sidebarPage",
+        "sidebarMove",
+        "sidebarSearch",
+        "findInThread",
+        "displayCache",
+    ] {
+        let cases = data[group].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            assert_eq!(
+                contract(group, &case["input"]),
+                case["expected"],
+                "{group} / {}",
+                case["name"]
+            );
+        }
+    }
+}

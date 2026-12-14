@@ -1,22 +1,60 @@
 //! `areal-nsh-native`：连接 NSH TSX 与纯 Rust 共享内核 `areal-client-core` 的薄绑定层。
-//! 不持有任何 Electron/Host 原生前端租约，仅承载状态机投影与提交恢复账本。
+//! 不持有任何 Electron/Host 原生前端租约，只通过同用户控制连接发现端点，持有独立设备密钥。
 
 use areal_client_core::{
     HistoryPageResponse, ReceiptOutcome, SessionAccess, SessionClientCore, SessionEvent,
     SessionFreshness, ShellDelta, ShellSubscriptionIdentity, ShellView, SubmissionLedger,
     SubscriptionIdentity,
 };
+use areal_client_core::{command, find, recovery, sidebar};
+use nsh_base::text_view::{Document, MarkdownStream, Parser};
 use nsh_core::prelude::*;
+use serde_json::{Value, json};
+mod auth;
+mod browser;
+mod uploads;
+fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
+    serde_json::from_str(raw).map_err(|_| "Invalid bridge input".into())
+}
+
+/// 每个消息独享的增量 Markdown 解析器。
+#[class]
+pub struct MarkdownDocument {
+    stream: MarkdownStream,
+    text: String,
+}
+#[class]
+impl MarkdownDocument {
+    /// 创建空文档。
+    pub fn new() -> Self {
+        Self {
+            stream: MarkdownStream::new(Parser::new()),
+            text: String::new(),
+        }
+    }
+    /// 追加或替换文本，返回当前文档。
+    pub fn update(&mut self, source: String) -> Document {
+        self.text.clone_from(&source);
+        self.stream.update(source)
+    }
+    /// 仅将新增后缀跨桥传入，MarkdownStream 自行复用已稳定的块。
+    pub fn append(&mut self, suffix: String) -> Document {
+        self.text.push_str(&suffix);
+        self.stream.update(self.text.clone())
+    }
+}
 
 #[native_module("areal-nsh-native")]
 fn native(registry: &mut Registry) {
     registry.class::<SessionBridge>();
+    registry.class::<MarkdownDocument>();
 }
 
 /// 暴露给 NSH TSX 的纯状态机桥接类，内部委托给 `areal_client_core::SessionClientCore`。
 #[class]
 pub struct SessionBridge {
     core: SessionClientCore,
+    index: find::ThreadIndex,
 }
 
 #[class]
@@ -25,6 +63,7 @@ impl SessionBridge {
     pub fn new() -> Self {
         Self {
             core: SessionClientCore::new(),
+            index: Default::default(),
         }
     }
 
@@ -114,7 +153,7 @@ impl SessionBridge {
     pub fn restore_ledger_json(&mut self, ledger_json: String) -> Result<(), String> {
         let ledger: SubmissionLedger =
             serde_json::from_str(&ledger_json).map_err(|e| format!("invalid ledger: {e}"))?;
-        self.core = SessionClientCore::restore_with_ledger(ledger);
+        self.core.submissions = SessionClientCore::restore_with_ledger(ledger).submissions;
         Ok(())
     }
 
@@ -192,6 +231,9 @@ impl SessionBridge {
         use std::io::Read;
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
+        if !cfg!(feature = "isolated-verification") {
+            return Err("Ticket files require the isolated runner".into());
+        }
         let path = std::env::var_os("AREAL_NSH_TICKET_FILE").ok_or("Host ticket unavailable")?;
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -199,7 +241,10 @@ impl SessionBridge {
             .open(path)
             .map_err(|_| "Host ticket unavailable")?;
         let meta = file.metadata().map_err(|_| "Host ticket unavailable")?;
-        if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() } {
+        if !meta.is_file()
+            || meta.mode() & 0o777 != 0o600
+            || meta.uid() != unsafe { libc::geteuid() }
+        {
             return Err("Host ticket file must be private".into());
         }
         let mut raw = String::new();
@@ -212,33 +257,192 @@ impl SessionBridge {
         Ok(raw)
     }
 
-    /// 只读探测本机 Host 描述符（有界 <= 64 KiB）：仅返回非敏感公开连接元数据，
-    /// 绝不读取或暴露凭据/票据，也不注册 Electron 原生前端 `source` 或持有 Host 生命周期管道。
-    pub fn inspect_local_host_descriptor(&self, descriptor_path: String) -> Result<String, String> {
-        use std::io::Read;
-        const MAX_DESCRIPTOR_BYTES: u64 = 64 * 1024;
-        let file = std::fs::File::open(&descriptor_path)
-            .map_err(|e| format!("host descriptor unavailable: {e}"))?;
-        let mut raw = String::new();
-        file.take(MAX_DESCRIPTOR_BYTES + 1)
-            .read_to_string(&mut raw)
-            .map_err(|e| format!("host descriptor read failed: {e}"))?;
-        if raw.len() as u64 > MAX_DESCRIPTOR_BYTES {
-            return Err("host descriptor exceeds 64 KiB bound".to_owned());
+    /// 后台核验本代 JPEG，像素由调用方按订阅生命周期持有。
+    pub async fn browser_frame(bytes: Vec<u8>, subscription: String, last: f64) -> Option<String> {
+        browser::frame(bytes, subscription, last).await
+    }
+
+    /// 发现同用户 Host，返回待批准请求或本次连接的单次票据。
+    pub async fn connect_host() -> Result<String, String> {
+        auth::connect().await
+    }
+
+    /// 只返回系统选择器选中的路径，取消时返回空值。
+    pub async fn pick_files() -> Result<Option<Vec<String>>, String> {
+        let paths = pick_paths(nsh_core::file_dialog::OpenDialog::files().multiple(true)).await?;
+        paths
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|path| {
+                        path.into_os_string()
+                            .into_string()
+                            .map_err(|_| "Invalid file path".to_owned())
+                    })
+                    .collect()
+            })
+            .transpose()
+    }
+
+    /// 选择并读取附件，取消时不发起上传。
+    pub async fn pick_uploads() -> Result<Option<String>, String> {
+        pick_paths(nsh_core::file_dialog::OpenDialog::files().multiple(true))
+            .await?
+            .map(uploads::prepare)
+            .transpose()
+    }
+
+    /// 判断命令是否应继续核查。
+    pub fn settle_command(&self, raw: String) -> Result<String, String> {
+        Ok(json!(command::settle_host_command(&parse(&raw)?)).to_string())
+    }
+    /// 判断最终准入结果，待定仍为未知。
+    pub fn admit_command(&self, raw: String) -> Result<String, String> {
+        Ok(json!(command::admit_host_command(&parse(&raw)?)).to_string())
+    }
+    /// 按原命令身份校验发送回执。
+    pub fn send_receipt(
+        &self,
+        host: String,
+        project: String,
+        thread: String,
+        id: String,
+        raw: String,
+    ) -> Result<String, String> {
+        // 协议将 projectId 从扩展字段提升为显式字段后，也要校验原项目。
+        let wire: Value = parse(&raw)?;
+        if [&wire, &wire["target"]]
+            .iter()
+            .any(|item| item.get("projectId").is_some_and(|p| p != &project))
+        {
+            return Ok(json!(ReceiptOutcome::StillUnknown).to_string());
         }
-        let parsed: serde_json::Value =
-            serde_json::from_str(&raw).map_err(|e| format!("invalid host descriptor json: {e}"))?;
-        let summary = serde_json::json!({
-            "available": true,
-            "hostId": parsed.get("hostId").and_then(serde_json::Value::as_str),
-            "hostGeneration": parsed.get("hostGeneration").and_then(serde_json::Value::as_str),
-            "protocolVersion": parsed.get("protocolVersion").and_then(serde_json::Value::as_u64),
-            "wsUrl": parsed
-                .get("wsUrl")
-                .or_else(|| parsed.get("loopbackUrl"))
-                .and_then(serde_json::Value::as_str),
-            "mode": "ordinary-host-ws-client",
-        });
-        serde_json::to_string(&summary).map_err(|e| e.to_string())
+        let locator=serde_json::from_value(json!({"hostId":host,"commandId":id,"method":"session.send","projectId":project,"threadId":thread,"state":{"kind":"inFlight"}})).map_err(|_|"Invalid locator")?;
+        let mut outcome = json!(recovery::receipt_outcome(
+            &locator,
+            &host,
+            &project,
+            &parse(&raw)?
+        ));
+        if outcome["outcome"] == "accepted"
+            && let Some(id) = wire["receipt"]["queueItemId"]
+                .as_str()
+                .or_else(|| wire["queueItemId"].as_str())
+                .filter(|id| !id.is_empty())
+        {
+            if outcome["turnId"].is_string() {
+                return Ok(json!(ReceiptOutcome::StillUnknown).to_string());
+            }
+            outcome["queueItemId"] = json!(id);
+        }
+        Ok(outcome.to_string())
+    }
+    /// 选择原所有者和授权内的回执来源。
+    pub fn select_receipt(&self, raw: String) -> Result<String, String> {
+        use command::*;
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Request {
+            host_id: String,
+            request_id: String,
+            gateway_owner: Option<String>,
+            fallback_owner: String,
+            state: String,
+            threads: Vec<String>,
+            #[serde(default)]
+            tasks: bool,
+            #[serde(default)]
+            desktop: bool,
+            #[serde(default)]
+            draft: Value,
+            #[serde(default)]
+            native: Value,
+        }
+        let r: Request = parse(&raw)?;
+        let id = &r.request_id;
+        let gateway = r.gateway_owner.as_deref();
+        let source = if should_read_draft(&r.state, &r.threads, r.tasks)
+            && draft_receipt_matches(&r.draft, id, &r.threads)
+        {
+            "draft"
+        } else if should_read_native(&r.state, gateway, r.desktop)
+            && native_receipt_matches(&r.native, id).is_some()
+        {
+            "native"
+        } else {
+            "none"
+        };
+        Ok(json!({"source":source,"owner":choose_receipt_owner(gateway,&r.fallback_owner),"key":pending_owner_key(&r.host_id,id)}).to_string())
+    }
+    /// 判断该行是否豁免分页。
+    pub fn sidebar_exempt(&self, row: String) -> Result<bool, String> {
+        Ok(sidebar::is_exempt_pagination_row(&parse(&row)?))
+    }
+    /// 计算可见索引及隐藏数量。
+    pub fn sidebar_page(&self, rows: String, limit: Option<u32>) -> Result<String, String> {
+        let rows: Vec<_> = parse(&rows)?;
+        let indices = sidebar::select_displayed_rows(&rows, limit.map(|n| n as usize));
+        Ok(json!({"hiddenCount":rows.len()-indices.len(),"indices":indices}).to_string())
+    }
+    /// 计算可见顺序中的移动目标。
+    pub fn sidebar_move(
+        &self,
+        rows: String,
+        index: u32,
+        limit: Option<u32>,
+    ) -> Result<String, String> {
+        let rows: Vec<_> = parse(&rows)?;
+        Ok(
+            sidebar::compute_visual_move_targets(&rows, index as usize, limit.map(|n| n as usize))
+                .unwrap_or_else(|code| json!({"errorCode":code}))
+                .to_string(),
+        )
+    }
+    /// 返回搜索匹配的原始行索引。
+    pub fn sidebar_search(
+        &self,
+        rows: String,
+        archived: bool,
+        needle: String,
+    ) -> Result<String, String> {
+        let rows: Vec<_> = parse(&rows)?;
+        Ok(json!(sidebar::search_sidebar_rows(&rows, archived, &needle)).to_string())
+    }
+    /// 替换线程当前已加载的全部搜索行。
+    pub fn replace_find_rows(
+        &mut self,
+        thread: String,
+        rows: String,
+        complete: bool,
+    ) -> Result<(), String> {
+        self.index.replace(&thread, parse(&rows)?, complete);
+        Ok(())
+    }
+    /// 按 UTF-16 单位返回各行命中区间。
+    pub fn find_in_thread(&self, needle: String) -> String {
+        json!(self.index.search(&needle)).to_string()
+    }
+    /// 确认命中行和修订号仍有效。
+    pub fn is_current_hit(&self, row_key: String, revision: f64) -> bool {
+        revision >= 0.0
+            && revision <= 9007199254740991.0
+            && revision.fract() == 0.0
+            && self.index.is_current(&find::Hit {
+                row_key,
+                revision: revision as u64,
+                start_utf16: 0,
+                end_utf16: 0,
+            })
+    }
+    /// 清除失效订阅的实时字段，仅保留显示数据。
+    pub fn sanitized_display(&self) -> String {
+        self.core
+            .session
+            .as_ref()
+            .map(|s| areal_client_core::sanitize_session_display(&json!({"snapshot":s.snapshot}))["snapshot"].to_string())
+            .unwrap_or_else(|| "null".into())
     }
 }
+
+#[cfg(test)]
+mod vectors;

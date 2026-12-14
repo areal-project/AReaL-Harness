@@ -1844,6 +1844,7 @@ mod tests {
             retained_inputs: None,
             app_reference_seen: None,
             evidence: vec!["ev".into()],
+            dehydrated_tool_media: Vec::new(),
         });
         let baseline_store = BaselineStore::default();
         baseline_store.publish(&root, &thread).unwrap();

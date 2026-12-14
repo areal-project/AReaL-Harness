@@ -10,17 +10,20 @@ import {
 } from "@areal/workbench/desktop-contract/transport";
 import type { ShellBridge, ShellRequests } from "@areal/workbench/shell-ipc";
 export type { ShellBridge } from "@areal/workbench/shell-ipc";
-import type { DesktopBridge, PreviewRequest } from "@areal/workbench/desktop-contract";
-import type { PlatformServices, NativeServices, Snapshot, Data } from "./services.js";
+export type {
+  OwnedPreviewRequest,
+  PreviewRequest,
+  PreviewViewport,
+} from "./host-browser/requests.js";
+import type { DesktopBridge } from "@areal/workbench/desktop-contract";
+import type { PlatformServices, NativeServices, Snapshot } from "./services.js";
 import { recordRendererError, subscribeRendererErrors } from "./resilience/rendererErrorBuffer.js";
 import { registerExternalOpener } from "./resilience/feedbackLinks.js";
 import {
   readCommandResult,
-  readFields,
   readFileOpenResult,
   readInstallation,
   readProjectDirectory,
-  readPreviewResult,
   readProjectlessDirectory,
   readSnapshot,
   readTaskDirectory,
@@ -35,9 +38,6 @@ export type {
   DesktopError,
   DesktopResult,
   NotificationTarget,
-  OwnedPreviewRequest,
-  PreviewRequest,
-  PreviewViewport,
   QuitProgress,
   TrajectoryStatus,
 } from "@areal/workbench/desktop-contract";
@@ -148,7 +148,7 @@ export function shellOperation(
 ): keyof ShellRequests | undefined {
   if (name === "serviceLifecycle") return "hostLifecycle";
   if (name === "hostInstallation") return name;
-  if (name === "bugReport" || name === "browserData" || name === "exportDiagnostics") return name;
+  if (name === "bugReport" || name === "exportDiagnostics") return name;
   if (name === "providers" && request.operation === "revealKey") return "revealProviderKey";
   if (
     name === "manage" &&
@@ -173,7 +173,6 @@ export async function callShell<N extends keyof ShellRequests>(
       raw.operation !== "owns" &&
       commandSemantics("manage", raw).effect === "mutation") ||
     method === "pluginArchive" ||
-    (method === "browserData" && params.operation !== "status") ||
     (method === "bugReport" && (params.operation === "delete" || params.operation === "save"));
   const malformed = (error: unknown) =>
     commandResponseError(name, params, error, {
@@ -242,13 +241,6 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     },
     { once: true },
   );
-  async function preview(request: Exclude<PreviewRequest, { operation: "show" }>): Promise<Data>;
-  async function preview(request: PreviewRequest): Promise<Data | null>;
-  async function preview(request: PreviewRequest): Promise<Data | null> {
-    const value = await bridge.preview(request);
-    if (value === null && request.operation === "show") return null;
-    return readPreviewResult(value);
-  }
   const snapShots: PlatformServices["snapShots"] = bridge.getSnapShotState
     ? {
         getSnapShotState: async () => readSnapShotState(await bridge.getSnapShotState!()),
@@ -297,6 +289,7 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
       }
     : undefined;
   return {
+    hostBrowser: "hostBrowser" in bridge && bridge.hostBrowser === true,
     getHostTicket: bridge.getHostTicket,
     snapShots,
     snapshot,
@@ -315,7 +308,6 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
       hostInstallation: bridge.hostInstallation,
       terminalProcess: bridge.terminalProcess,
       bugReport: bridge.bugReport,
-      browserData: bridge.browserData,
       exportDiagnostics: bridge.exportDiagnostics,
       pluginArchive: bridge.pluginArchive,
       revealProviderKey: bridge.revealProviderKey,
@@ -335,8 +327,6 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     }),
     theme: async (id) => readTheme(await bridge.theme(id)),
     onTheme: (listener) => bridge.onTheme((value) => listener(readTheme(value))),
-    preview,
-    onPreviewEvent: (listener) => bridge.onPreviewEvent((value) => listener(readFields(value))),
     updateState: async () => readUpdateState(await bridge.updateState()),
     downloadUpdate: async () => readUpdateState(await bridge.downloadUpdate()),
     recoverUpdateResources: async () => readUpdateState(await bridge.recoverUpdateResources()),

@@ -22,6 +22,11 @@ for arg in "$@"; do
   esac
 done
 
+if [ "$MANIFEST_ONLY" -eq 1 ] && [ "$REQUIRE_NSH" -eq 1 ]; then
+  echo "[nsh-smoke] --manifest-only conflicts with --require-nsh" >&2
+  exit 2
+fi
+
 python3 - "$NSH_DIR/nsh.json" <<'PY'
 import json
 import sys
@@ -58,13 +63,27 @@ if ! command -v nsh >/dev/null 2>&1; then
   exit 0
 fi
 
+if [ "$REQUIRE_NSH" -eq 1 ]; then
+  cli="$(nsh --version)"
+  compiler="$(cd "$NSH_DIR" && rustc --version)"
+  echo "[nsh-smoke] $cli / $compiler"
+  if [[ "${cli% (*}" != "nsh 0.9.0" || "${compiler% (*}" != "rustc 1.100.0" ]]; then
+    echo "[nsh-smoke] expected nsh 0.9.0 and rustc 1.100.0" >&2
+    exit 1
+  fi
+fi
+
 run_nsh_clean() {
   local subcmd="$1"
   local log_file
   log_file="$(mktemp "${TMPDIR:-/tmp}/areal-nsh-smoke.XXXXXX")"
   trap 'rm -f "$log_file"' RETURN
   set +e
-  (cd "$NSH_DIR" && CI=1 NO_COLOR=1 TERM=dumb nsh "$subcmd" . >"$log_file" 2>&1)
+  local -a command=(scripts/nsh.sh "$subcmd" .)
+  if [[ "$REQUIRE_NSH" == 1 && "$subcmd" == test && "$(uname -sm)" == "Darwin arm64" ]]; then
+    command=(python3 verification/cold-start.py test)
+  fi
+  (cd "$NSH_DIR" && CI=1 NO_COLOR=1 TERM=dumb "${command[@]}" >"$log_file" 2>&1)
   local status=$?
   set -e
   # 剥离 TTY 进度条回车覆盖帧，避免刷屏截断真实编译或单测报错。

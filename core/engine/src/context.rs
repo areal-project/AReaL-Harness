@@ -8,6 +8,61 @@ const SUMMARY_LIMIT: usize = 16 * 1024;
 
 const PROJECT_INSTRUCTION_LIMIT: usize = 32 * 1024;
 
+const RECENT_TOOL_IMAGE_ROUNDS: usize = 2;
+const MAX_RECENT_SEEN_TOOL_IMAGES: usize = 2;
+
+/// 仅在检查点创建时刻确定保留后缀中的历史工具图像脱水集；普通轮次不重新计算，保证同一检查点周期内请求前缀恒定。
+fn plan_dehydrated_tool_media(
+    thread: &Thread,
+    items: &[&Item],
+    count: usize,
+    observed_end: Option<usize>,
+) -> (Vec<String>, Vec<String>) {
+    let end = observed_end.unwrap_or(items.len()).min(items.len());
+    if count >= end {
+        return (Vec::new(), Vec::new());
+    }
+    let previously_dehydrated: HashSet<&str> = thread
+        .context_checkpoint
+        .as_ref()
+        .map(|cp| {
+            cp.dehydrated_tool_media
+                .iter()
+                .map(String::as_str)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut agent_rounds_seen = 0usize;
+    let mut retained_recent_seen = 0usize;
+    let mut dehydrated_rev = Vec::new();
+    let mut recent_seen_rev = Vec::new();
+    for item in items[count..end].iter().rev() {
+        if matches!(item, Item::AgentMessage { .. }) {
+            agent_rounds_seen = agent_rounds_seen.saturating_add(1);
+            continue;
+        }
+        if !crate::history::item_has_settled_tool_image(item) {
+            continue;
+        }
+        let id = item.id();
+        if previously_dehydrated.contains(id) {
+            dehydrated_rev.push(id.to_owned());
+        } else if agent_rounds_seen == 0 {
+            // 尚未交给模型求解观察的当前尾轮工具图像必须原样保留。
+        } else if agent_rounds_seen < RECENT_TOOL_IMAGE_ROUNDS
+            && retained_recent_seen < MAX_RECENT_SEEN_TOOL_IMAGES
+        {
+            retained_recent_seen += 1;
+            recent_seen_rev.push(id.to_owned());
+        } else {
+            dehydrated_rev.push(id.to_owned());
+        }
+    }
+    dehydrated_rev.reverse();
+    recent_seen_rev.reverse();
+    (dehydrated_rev, recent_seen_rev)
+}
+
 #[derive(Default)]
 struct ProjectInstructions {
     content: String,
@@ -176,6 +231,8 @@ struct ContextPlan<'a> {
     budget: ContextBudget,
     overhead_tokens: usize,
     byte_target: Option<usize>,
+    strict_byte_pressure: bool,
+    observed_items_len: Option<usize>,
     store: &'a store::Store,
     reference_tokens: usize,
     history_thinking: model::HistoryThinking,
@@ -192,11 +249,15 @@ impl ContextPlan<'_> {
             budget,
             overhead_tokens,
             byte_target,
+            strict_byte_pressure,
+            observed_items_len,
             store,
             reference_tokens,
             history_thinking,
         } = *self;
         let items: Vec<_> = thread.turns.iter().flat_map(|t| &t.items).collect();
+        let (dehydrated_tool_media, recent_seen_tool_media) =
+            plan_dehydrated_tool_media(thread, &items, count, observed_items_len);
         let inputs = crate::history::checkpoint_inputs(thread, count);
         let latest = crate::history::checkpoint_inputs(thread, items.len())
             .last()
@@ -210,6 +271,7 @@ impl ContextPlan<'_> {
             summary: summary.to_owned(),
             retained_inputs: Some(mandatory.cloned().into_iter().collect()),
             evidence: Vec::new(),
+            dehydrated_tool_media,
             usage: Default::default(),
             total_duration_ms: 0,
             compactions: 0,
@@ -219,6 +281,23 @@ impl ContextPlan<'_> {
         let projected = model::project_history(history(&projection, store)?, history_thinking);
         let mut tokens = estimate_tokens(&projected).saturating_add(overhead_tokens);
         let mut bytes = message_bytes(&projected);
+        if strict_byte_pressure
+            && !recent_seen_tool_media.is_empty()
+            && let Some(target) = byte_target
+            && bytes.saturating_add(1024) > target
+        {
+            for id in recent_seen_tool_media {
+                checkpoint.dehydrated_tool_media.push(id);
+                projection.context_checkpoint = Some(checkpoint.clone());
+                let projected =
+                    model::project_history(history(&projection, store)?, history_thinking);
+                tokens = estimate_tokens(&projected).saturating_add(overhead_tokens);
+                bytes = message_bytes(&projected);
+                if bytes.saturating_add(1024) <= target {
+                    break;
+                }
+            }
+        }
         // 软目标不能丢弃最新请求，也不能截断已通过验证的摘要。
         if !retain_optional {
             return Ok((checkpoint, tokens, bytes));
@@ -1057,6 +1136,8 @@ impl Engine {
             budget,
             overhead_tokens: 0,
             byte_target: None,
+            strict_byte_pressure: false,
+            observed_items_len: None,
             store: &self.store,
             reference_tokens: self.limits.context_reference_tokens,
             history_thinking: model::HistoryThinking::Omit,
@@ -1503,6 +1584,8 @@ impl Engine {
             },
             overhead_tokens,
             byte_target,
+            strict_byte_pressure: byte_trigger,
+            observed_items_len: Some(items.len()),
             store: &self.store,
             reference_tokens: self.limits.context_reference_tokens,
             history_thinking: model.history_thinking(),
@@ -2111,6 +2194,7 @@ impl Engine {
             audit["throughItemId"] = json!(candidate.context_checkpoint.as_ref().map(|c| &c.through_item_id));
             audit["overheadEstimatedTokens"] = json!(overhead_tokens);
             audit["retainedItems"] = json!(items.len() - cut);
+            audit["dehydratedToolMediaItems"] = json!(candidate.context_checkpoint.as_ref().map_or(0, |c| c.dehydrated_tool_media.len()));
             audit["previousUsageCalibration"] = json!(current_request.and_then(|r| r.previous_usage));
             audit["rawEstimatedInputTokens"] = json!(raw_estimate);
             self.store.save_audit(audit).await?;
@@ -2266,6 +2350,7 @@ mod budget_tests {
                 total_duration_ms: 0,
                 usage: Default::default(),
                 evidence: Vec::new(),
+                dehydrated_tool_media: Vec::new(),
                 retained_inputs: Some(vec![areal_protocol::ContextInput {
                     item_id: "input".into(),
                     content: vec![Input::text("Inspect the uncertain effect")],

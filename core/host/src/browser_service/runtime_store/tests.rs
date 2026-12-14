@@ -1,0 +1,488 @@
+use super::super::lifecycle::{Phase, Reason, Snapshot};
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use serde_json::json;
+use std::{os::unix::fs::symlink, rc::Rc};
+use tokio_util::sync::CancellationToken;
+
+fn status() -> Status {
+    tokio::sync::watch::channel(Snapshot::default()).0
+}
+fn sign(mut payload: Value) -> (Trust, Vec<u8>) {
+    let key = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+    let mut der = vec![48, 42, 48, 5, 6, 3, 43, 101, 112, 3, 33, 0];
+    der.extend(key.public_key().as_ref());
+    payload.sort_all_objects();
+    let raw = serde_json::to_vec(&payload).unwrap();
+    payload["signature"] = json!({"algorithm":"ed25519","keyId":digest(&der),"payloadSha256":digest(&raw),"signatureBase64":STANDARD.encode(key.sign(&raw).as_ref())});
+    payload.sort_all_objects();
+    let raw = serde_json::to_vec(&payload).unwrap();
+    (
+        Trust {
+            pin: digest(&raw),
+            key: der,
+            revoked: vec![],
+            fixture: true,
+        },
+        raw,
+    )
+}
+struct Fixture {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    archive: PathBuf,
+    payload: Value,
+}
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let app = root.join(APP);
+        let mut files = std::collections::BTreeMap::new();
+        let mut pins = json!({});
+        let versions = json!({"browserVersion":"147.0.7727.15","nodeVersion":"24.22.1","playwrightVersion":"1.59.1"});
+        let mut manifest = json!({});
+        for (name, path, _) in descriptor::PINS {
+            let content = if name == "node" {
+                r#"#!/usr/bin/python3 -I
+import json, os, socket, sys
+assert not any(k.startswith("NODE_") for k in os.environ)
+m=json.loads(sys.stdin.readline())
+s=socket.socket(socket.AF_UNIX)
+s.bind(m["socket"])
+s.listen(64)
+sys.stdin.read()
+"#
+            } else {
+                "fixture"
+            };
+            let hash = digest(content.as_bytes());
+            pins[name] = json!({"path":path,"sha256":hash,"expectedCodeRequirements":"ad-hoc"});
+            manifest[name] = json!({"path":path,"sha256":hash});
+            files.insert(format!("{BASE}/{path}"), content.to_owned());
+        }
+        files.insert("Contents/MacOS/Runtime".into(), "helper".into());
+        files.insert("Contents/Info.plist".into(), "plist".into());
+        for path in [
+            "package.json",
+            "playwright-core/package.json",
+            "playwright-core/index.js",
+            "Browser.app/Contents/Frameworks/F.framework/Helpers/Test.app/Contents/MacOS/Test",
+        ] {
+            files.insert(format!("{BASE}/{path}"), "fixture".into());
+        }
+        files.insert(format!("{BASE}/manifest.json"), manifest.to_string());
+        files.insert(format!("{BASE}/versions.json"), versions.to_string());
+        let mut inventory = Vec::new();
+        let mut bytes = 0;
+        for (path, content) in files {
+            let leaf = app.join(&path);
+            fs::create_dir_all(leaf.parent().unwrap()).unwrap();
+            fs::write(&leaf, &content).unwrap();
+            fs::set_permissions(&leaf, fs::Permissions::from_mode(0o755)).unwrap();
+            bytes += content.len();
+            inventory.push(
+                json!({"path":path,"type":"file","sha256":digest(content.as_bytes()),"mode":0o755}),
+            );
+        }
+        let archive = root.join("fixture.zip");
+        tree::run(
+            Command::new("/usr/bin/zip")
+                .current_dir(&root)
+                .arg("-qr")
+                .arg(&archive)
+                .arg(APP),
+        )
+        .unwrap();
+        let raw = fs::read(&archive).unwrap();
+        let payload = json!({"schemaVersion":1,"platform":"darwin","arch":"arm64","minOs":"15.0","runtimeAbi":1,"securityEpoch":1,
+            "components":versions,"archive":{"format":"zip","sha256":digest(&raw),"maxBytes":raw.len(),"expandedMaxBytes":bytes},"pins":pins,"inventory":inventory});
+        Self {
+            _temp: temp,
+            root,
+            archive,
+            payload,
+        }
+    }
+    fn store(&self) -> Store {
+        Store::new(&self.root.join("home"), sign(self.payload.clone()).0)
+    }
+    fn request(&self) -> Install {
+        Install {
+            descriptor: sign(self.payload.clone()).1,
+            media: media::Media::Offline(self.archive.clone()),
+            cancel: CancellationToken::new(),
+        }
+    }
+    fn host(&self) -> Rc<crate::server::Host> {
+        let host = Rc::new(crate::server::schedules::tests::fixture(&self.root));
+        *host.browsers().lifecycle.trust.borrow_mut() = Some(self.store().trust);
+        host
+    }
+}
+#[test]
+fn signature_policy_and_inventory_fail_closed() {
+    let f = Fixture::new();
+    let (mut trust, raw) = sign(f.payload.clone());
+    let descriptor = trust.verify(&raw, true).unwrap();
+    assert!(capacity(0, &descriptor).is_err());
+    let mut value: Value = serde_json::from_slice(&raw).unwrap();
+    value["signature"]["signatureBase64"] = json!(STANDARD.encode([0; 64]));
+    assert!(
+        trust
+            .verify(&serde_json::to_vec(&value).unwrap(), false)
+            .is_err()
+    );
+    trust.revoked.push(descriptor.archive.sha256);
+    assert_eq!(
+        trust.verify(&raw, true).err().unwrap().to_string(),
+        "revoked"
+    );
+    for (ptr, v) in [
+        ("/schemaVersion", json!(2)),
+        ("/arch", json!("x64")),
+        ("/runtimeAbi", json!(2)),
+        ("/platform", json!("linux")),
+        ("/securityEpoch", json!(0)),
+        ("/minOs", json!("1")),
+        ("/inventory/0/path", json!("../unsafe")),
+        ("/archive/sha256", json!("0".repeat(64))),
+        ("/archive/expandedMaxBytes", json!(BUDGET + 1)),
+        ("/pins/node/sha256", json!("a".repeat(64))),
+        ("/pins/node/expectedCodeRequirements", json!("other team")),
+        ("/inventory/0/mode", json!(0o6022)),
+        ("/inventory/0/path", json!("Contents/MacOS/runtime")),
+        ("/inventory/0/path", json!("Contents/é")),
+    ] {
+        let mut p = f.payload.clone();
+        *p.pointer_mut(ptr).unwrap() = v;
+        let (trust, raw) = sign(p);
+        assert!(trust.verify(&raw, true).is_err(), "{ptr}");
+    }
+    let mut p = f.payload.clone();
+    p["inventory"].as_array_mut().unwrap().retain(|v| {
+        !v["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("playwright-core/index.js")
+    });
+    let (trust, raw) = sign(p);
+    assert!(trust.verify(&raw, true).is_err());
+}
+#[test]
+fn install_cancels_rehashes_and_reclaims_interrupted_staging() {
+    let f = Fixture::new();
+    let store = f.store();
+    store.prepare(true).unwrap();
+    let abandoned = store
+        .root
+        .join(format!(".{}.stage-abandoned", store.trust.pin));
+    create(&abandoned).unwrap();
+    let req = f.request();
+    req.cancel.cancel();
+    assert!(store.install(&req, &status()).is_err());
+    fs::write(&f.archive, b"not an archive").unwrap();
+    assert!(store.install(&f.request(), &status()).is_err());
+    assert!(!abandoned.exists() && !store.current().exists());
+}
+#[test]
+fn prespawn_rechecks_tree_and_ancestors() {
+    let f = Fixture::new();
+    let store = f.store();
+    store.install(&f.request(), &status()).unwrap();
+    let base = store.current().join(APP).join(BASE);
+    let file = base.join("playwright-core/index.js");
+    let extra = base.join("extra");
+    let reject = || assert!(store.activate(&status()).is_err());
+    fs::hard_link(&file, &extra).unwrap();
+    reject();
+    fs::remove_file(&extra).unwrap();
+    fs::write(&extra, "extra").unwrap();
+    reject();
+    fs::remove_file(&extra).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o777)).unwrap();
+    reject();
+    fs::remove_file(&file).unwrap();
+    reject();
+    symlink(&f.archive, &file).unwrap();
+    reject();
+    fs::remove_file(&file).unwrap();
+    fs::write(&file, "fixture").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    store.verify(&store.current()).unwrap();
+    fs::write(base.join("node"), "swapped").unwrap();
+    reject();
+    fs::set_permissions(&store.root, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(store.prepare(false).is_err());
+}
+#[test]
+fn gc_requires_signed_identity_exclusive_lease_and_confirmed_exit() {
+    let f = Fixture::new();
+    let store = f.store();
+    store.install(&f.request(), &status()).unwrap();
+    let _gate = store.gate().unwrap();
+    let prior = |n: u64, age: Duration| {
+        let mut p = f.payload.clone();
+        p["archive"]["sha256"] = json!(digest(&n.to_be_bytes()));
+        let (trust, raw) = sign(p);
+        let dir = store.root.join(&trust.pin);
+        create(&dir).unwrap();
+        fs::write(dir.join(DESCRIPTOR), raw).unwrap();
+        let guard = store.lease_file(&trust.pin).unwrap();
+        guard.set_modified(SystemTime::now() - age).unwrap();
+        (dir, guard)
+    };
+    let (live, lock) = prior(1, RETENTION);
+    lock.lock_shared().unwrap();
+    let (stale, _) = prior(2, RETENTION + Duration::from_secs(10));
+    let (recent, _) = prior(3, Duration::from_secs(30));
+    let (older, _) = prior(4, Duration::from_secs(60));
+    let (unclean, _) = prior(5, RETENTION);
+    fs::write(
+        store.root.join(format!(
+            ".{}.running-orphan",
+            unclean.file_name().unwrap().to_str().unwrap()
+        )),
+        "",
+    )
+    .unwrap();
+    let other = store.root.join("c".repeat(64));
+    create(&other).unwrap();
+    let profile = f.root.join("home/browser");
+    create(&profile).unwrap();
+    store.prune(1024).unwrap();
+    assert!(
+        live.exists() && recent.exists() && other.exists() && profile.exists() && unclean.exists()
+    );
+    assert!(!stale.exists() && !older.exists());
+    drop(lock);
+    store.prune(BUDGET).unwrap();
+    assert!(!live.exists() && !recent.exists() && unclean.exists());
+    fs::write(store.root.join(".profile-version"), "148.0.0.0").unwrap();
+    assert!(
+        store
+            .profile_floor(&store.verify(&store.current()).unwrap())
+            .is_err()
+    );
+}
+#[tokio::test]
+async fn empty_store_authorized_install_single_activation_and_clean_exit() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new();
+            let host = f.host();
+            let service = host.browsers();
+            service.init(&host);
+            assert!(!service.enabled() && !service.owns("project") && !f.store().root.exists());
+            assert_eq!(service.runtime_status().phase, Phase::Missing);
+            assert_eq!(
+                service.runtime_status().dependency.unwrap().action,
+                "prefetch"
+            );
+            assert!(
+                service
+                    .deployment()
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("prefetch")
+            );
+            let (a, b) = tokio::join!(
+                service.install_runtime(&host, f.request()),
+                service.install_runtime(&host, f.request())
+            );
+            assert_eq!((a, b), (Ok(()), Ok(())));
+            assert_eq!(service.runtime_status().phase, Phase::Ready);
+            let generation = service.deployment().unwrap().generation;
+            service.init(&host);
+            assert_eq!(service.deployment().unwrap().generation, generation);
+            let store = f.store();
+            let file = store.lease_file(&store.trust.pin).unwrap();
+            assert!(file.try_lock().is_err());
+            service.stop_provider().unwrap();
+            assert!(file.try_lock().is_ok() && !service.enabled());
+            assert!(!fs::read_dir(store.root).unwrap().any(|e| {
+                e.unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".running-")
+            }));
+        })
+        .await;
+}
+#[tokio::test]
+async fn invalid_override_blocks_import_and_provider_loss_requires_restart() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new();
+            let host = f.host();
+            let service = host.browsers();
+            let path = host.home.join("host/browser-deployment.json");
+            symlink("missing", &path).unwrap();
+            service.init(&host);
+            assert!(!service.enabled());
+            assert_eq!(
+                service.install_runtime(&host, f.request()).await,
+                Err(Reason::Blocked)
+            );
+            assert!(!f.store().root.exists());
+            fs::remove_file(path).unwrap();
+            service.install_runtime(&host, f.request()).await.unwrap();
+            service
+                .leases
+                .borrow_mut()
+                .insert("project".into(), "lease".into());
+            let mut rx = service.lifecycle.status.subscribe();
+            service
+                .deployment()
+                .unwrap()
+                .bundled
+                .as_ref()
+                .unwrap()
+                .stop()
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(3), rx.wait_for(|s| s.restart_required))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!service.enabled() && service.leases.borrow().is_empty());
+            assert_eq!(
+                service.install_runtime(&host, f.request()).await,
+                Err(Reason::Blocked)
+            );
+        })
+        .await;
+}
+#[test]
+fn sibling_is_specific_to_desktop_and_never_follows_symlinks() {
+    let f = Fixture::new();
+    let resources = f.root.join("Contents/Resources");
+    let exe = resources.join("areal-core/bin/areal");
+    let sibling = super::super::bundled::sibling;
+    assert!(sibling(&exe).unwrap().is_none());
+    let dir = resources.join("areal-browser");
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(sibling(&exe).unwrap(), Some(dir.clone()));
+    assert!(sibling(&f.root.join("bin/areal")).unwrap().is_none());
+    fs::remove_dir(&dir).unwrap();
+    symlink(&f.root, &dir).unwrap();
+    assert!(sibling(&exe).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn offline_dmg_is_copied_and_detached_even_on_inventory_failure() {
+    let mut f = Fixture::new();
+    let source = f.root.join("image");
+    fs::create_dir(&source).unwrap();
+    fs::rename(f.root.join(APP), source.join(APP)).unwrap();
+    f.archive = f.root.join("runtime.dmg");
+    tree::run(
+        Command::new("/usr/bin/hdiutil")
+            .args(["create", "-quiet", "-fs", "HFS+", "-srcfolder"])
+            .arg(&source)
+            .arg(&f.archive),
+    )
+    .unwrap();
+    let bytes = fs::read(&f.archive).unwrap();
+    f.payload["archive"]["sha256"] = json!(digest(&bytes));
+    f.payload["archive"]["format"] = json!("dmg");
+    f.payload["archive"]["maxBytes"] = json!(bytes.len());
+    let store = f.store();
+    store.install(&f.request(), &status()).unwrap();
+    fs::remove_file(&f.archive).unwrap();
+    store.verify(&store.current()).unwrap();
+    f.payload["inventory"][0]["sha256"] = json!("b".repeat(64));
+    fs::write(&f.archive, &bytes).unwrap();
+    assert!(f.store().install(&f.request(), &status()).is_err());
+    let info = Command::new("/usr/bin/hdiutil")
+        .arg("info")
+        .output()
+        .unwrap();
+    assert!(
+        info.status.success()
+            && !String::from_utf8_lossy(&info.stdout).contains(f.root.to_str().unwrap())
+    );
+}
+
+#[tokio::test]
+async fn mirror_rejects_insecure_and_credential_urls_before_transport() {
+    for url in [
+        "http://example.invalid/runtime",
+        "https://user@example.invalid/runtime",
+        "https://example.invalid/runtime?query",
+    ] {
+        let f = Fixture::new();
+        let store = f.store();
+        let mut request = f.request();
+        request.media = media::Media::Mirror(url.parse().unwrap(), Default::default());
+        let result = tokio::task::spawn_blocking(move || store.install(&request, &status()))
+            .await
+            .unwrap();
+        assert_eq!(result.unwrap_err().to_string(), "blocked");
+        assert!(!f.store().current().exists());
+    }
+}
+
+#[tokio::test]
+async fn https_mirror_uses_verified_tls_and_retries_before_commit() {
+    use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
+    let f = Fixture::new();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("https://{}/runtime", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let issued = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let der = issued.cert.der().clone();
+    let pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        STANDARD.encode(&der)
+    );
+    let network = crate::network::NetworkInput {
+        extra_ca_pem: vec![pem],
+        ..Default::default()
+    };
+    let tls = ServerConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![der],
+            PrivatePkcs8KeyDer::from(issued.key_pair.serialize_der()).into(),
+        )
+        .unwrap();
+    let tls = std::sync::Arc::new(tls);
+    let archive = fs::read(&f.archive).unwrap();
+    let server = std::thread::spawn(move || {
+        for status in ["503 Service Unavailable", "200 OK"] {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut stream = StreamOwned::new(ServerConnection::new(tls.clone()).unwrap(), stream);
+            let mut request = [0; 4096];
+            let n = stream.read(&mut request).unwrap();
+            assert!(request[..n].starts_with(b"GET /runtime HTTP/1.1"));
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                archive.len()
+            )
+            .unwrap();
+            if status == "200 OK" {
+                stream.write_all(&archive).unwrap();
+            }
+            stream.flush().unwrap();
+        }
+    });
+    let mut request = f.request();
+    request.media = media::Media::Mirror(url, network);
+    let store = f.store();
+    tokio::task::spawn_blocking(move || store.install(&request, &status()))
+        .await
+        .unwrap()
+        .unwrap();
+    server.join().unwrap();
+    f.store().verify(&f.store().current()).unwrap();
+}

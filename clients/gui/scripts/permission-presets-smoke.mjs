@@ -1,6 +1,4 @@
-import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
-import { readTurnToolDetails } from "./support/tool-history.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -67,58 +65,6 @@ const facts = {
   launches: [],
   cleanup: [],
 };
-const siteFacts = { documents: [], otherGets: [], posts: [] };
-const site = createServer((request, response) => {
-  const url = new URL(request.url, "http://fixture.invalid");
-  if (request.method !== "GET") {
-    siteFacts.posts.push({ method: request.method, path: url.pathname });
-    response.writeHead(405);
-    response.end("GET only");
-    return;
-  }
-  if (url.pathname !== "/" && url.pathname !== "/search") {
-    siteFacts.otherGets.push(url.pathname);
-    response.writeHead(204);
-    response.end();
-    return;
-  }
-  const query = url.searchParams.get("q") ?? "";
-  siteFacts.documents.push({ path: url.pathname, query });
-  response.setHeader("Content-Type", "text/html; charset=utf-8");
-  response.end(`<!doctype html><title>Search ${query || "ready"}</title>
-    <style>body{font:20px system-ui;padding:32px;background:#fff;color:#172033}input,button{font:inherit;padding:10px}</style>
-    <main><h1>PERMISSION_BROWSER_FIXTURE</h1><form role="search" method="get" action="/search">
-    <label>Search query <input type="search" name="q" aria-label="Search query"></label>
-    <button type="submit">Search fixture</button></form><p id="result">RESULT_${query || "READY"}</p></main>
-    <script>window.nativeSentinel=crypto.randomUUID();</script>`);
-});
-await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
-const siteUrl = `http://browser-synthetic.localhost:${site.address().port}/`;
-const browser = {
-  stage: 0,
-  pageId: null,
-  observation: null,
-  staleTarget: null,
-  takeoverReady: false,
-  release: null,
-};
-function findRecord(value, predicate, depth = 0) {
-  if (value == null || depth > 12) return null;
-  if (typeof value === "string") {
-    try {
-      return findRecord(JSON.parse(value), predicate, depth + 1);
-    } catch {
-      return null;
-    }
-  }
-  if (typeof value !== "object") return null;
-  if (!Array.isArray(value) && predicate(value)) return value;
-  for (const child of Object.values(value)) {
-    const result = findRecord(child, predicate, depth + 1);
-    if (result) return result;
-  }
-  return null;
-}
 const textOf = (content) =>
   typeof content === "string" ? content : (content ?? []).map((part) => part.text ?? "").join("\n");
 const model = createServer((request, response) => {
@@ -132,13 +78,10 @@ const model = createServer((request, response) => {
     const userIndex = messages.findLastIndex(
       (message) =>
         message.role === "user" &&
-        /^(?:permission:(?:ask|autoReview|fullAccess)|browser:continuous)$/.test(
-          textOf(message.content),
-        ),
+        /^(?:permission:(?:ask|autoReview|fullAccess))$/.test(textOf(message.content)),
     );
     const prompt = textOf(messages[userIndex]?.content);
     const results = messages.slice(userIndex + 1).filter((message) => message.role === "tool");
-    const last = results.at(-1);
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     const send = (delta, finish_reason = null) =>
       response.write(
@@ -164,119 +107,6 @@ const model = createServer((request, response) => {
           text: `PERMISSION_WRITE_${write[1]}`,
         });
       else done(`PERMISSION_OK_${write[1]}`);
-    } else if (prompt === "browser:continuous") {
-      const observation = findRecord(
-        last?.content,
-        (value) => typeof value.observationId === "string" && Array.isArray(value.nodes),
-      );
-      if (observation) browser.observation = observation;
-      const descriptor = findRecord(
-        last?.content,
-        (value) => value.available === true && Array.isArray(value.pages),
-      );
-      if (descriptor) browser.pageId = descriptor.pages[0];
-      const observe = (id) =>
-        tool(id, "browser_v1", { operation: "observe", parameters: { pageId: browser.pageId } });
-      const ready = (id) =>
-        tool(id, "browser_v1", {
-          operation: "wait",
-          parameters: {
-            pageId: browser.pageId,
-            condition: { kind: "documentReady", state: "complete" },
-            timeoutMs: 15000,
-          },
-        });
-      const field = () => {
-        assert.ok(browser.observation, "a real native observation precedes every action");
-        const ref = browser.observation.nodes.find(
-          (node) => node.name?.trim() === "Search query" && node.ref,
-        )?.ref;
-        assert.match(ref ?? "", /^r[1-9]\d*$/, "native AX exposes the search field Ref");
-        return ref;
-      };
-      const act = (id, action) =>
-        tool(id, "browser_v1", {
-          operation: "act",
-          parameters: {
-            pageId: browser.pageId,
-            snapshotId: browser.observation.observationId,
-            action,
-          },
-        });
-      switch (browser.stage++) {
-        case 0:
-          tool("browser-describe", "browser_v1", { operation: "describe", parameters: {} });
-          break;
-        case 1:
-          assert.ok(
-            browser.pageId,
-            "Core-approved describe returns the actual native page identity",
-          );
-          tool("browser-navigate", "browser_v1", {
-            operation: "navigate",
-            parameters: { pageId: browser.pageId, url: siteUrl },
-          });
-          break;
-        case 2:
-          ready("browser-ready-initial");
-          break;
-        case 3:
-          observe("browser-read-first");
-          break;
-        case 4:
-          browser.staleTarget = { snapshotId: browser.observation.observationId, ref: field() };
-          observe("browser-read-repeat");
-          break;
-        case 5:
-          act("browser-fill-first", { kind: "fill", ref: field(), value: "FIRST" });
-          break;
-        case 6:
-          observe("browser-read-first-query");
-          break;
-        case 7:
-          act("browser-search-first", { kind: "press", ref: field(), key: "Enter" });
-          break;
-        case 8:
-          ready("browser-ready-first-result");
-          break;
-        case 9:
-          observe("browser-read-first-result");
-          break;
-        case 10:
-          act("browser-fill-second", { kind: "fill", ref: field(), value: "SECOND" });
-          break;
-        case 11:
-          observe("browser-read-second-query");
-          break;
-        case 12:
-          act("browser-search-second", { kind: "press", ref: field(), key: "Enter" });
-          break;
-        case 13:
-          ready("browser-ready-second-result");
-          break;
-        case 14:
-          observe("browser-read-second-result");
-          break;
-        case 15:
-          tool("browser-stale-target", "browser_v1", {
-            operation: "act",
-            parameters: {
-              pageId: browser.pageId,
-              snapshotId: browser.staleTarget.snapshotId,
-              action: { kind: "fill", ref: browser.staleTarget.ref, value: "STALE_FORBIDDEN" },
-            },
-          });
-          break;
-        case 16:
-          browser.takeoverReady = true;
-          await new Promise((resolve) => {
-            browser.release = resolve;
-          });
-          observe("browser-after-takeover");
-          break;
-        default:
-          done("PERMISSION_BROWSER_OK");
-      }
     } else throw new Error(`Unexpected fixture prompt: ${prompt}`);
     response.end("data: [DONE]\n\n");
   })().catch((error) => {
@@ -341,6 +171,14 @@ async function until(predicate, label, timeout = 60000) {
   }
   throw new Error(`Timeout: ${label}`);
 }
+async function bindProjectGeneration() {
+  coreObservation.project = await until(async () => {
+    const project = (await state()).projects.find(
+      (p) => p.id === projectId && p.root === workspace,
+    );
+    return project?.core?.serviceGeneration && project;
+  }, "selected project Core generation");
+}
 async function shot(name) {
   await page.screenshot({
     path: join(evidence, `${name}.png`),
@@ -349,14 +187,6 @@ async function shot(name) {
   });
   await writeFile(join(evidence, `${name}.aria.txt`), await page.locator("body").ariaSnapshot());
   frames.push(`${name}.png`);
-}
-async function preview(operation, threadId, extra = {}) {
-  return page.evaluate((parameters) => window.arealDesktop.preview(parameters), {
-    operation,
-    projectId,
-    threadId,
-    ...extra,
-  });
 }
 async function launch() {
   app = await electron.launch({
@@ -517,6 +347,7 @@ try {
   await page.getByTestId("chat-input").waitFor({ timeout: 60_000 });
   projectId = await page.getByTestId("areal-workbench").getAttribute("data-project-id");
   assert.ok(projectId);
+  await bindProjectGeneration();
   const capabilities = await withCore(coreObservation, (client) =>
     client.request("areal/capabilities", {}),
   );
@@ -558,6 +389,7 @@ try {
   const requestCount = requests.length;
   await launch();
   await createProjectConversation(page, "demo");
+  await bindProjectGeneration();
   for (const { threadId, preset: id } of threads) {
     await selectConversation(page, threadId);
     const preset = presets.find((item) => item.id === id);
@@ -616,203 +448,14 @@ try {
     "Fresh chats default to autoReview; all explicit choices become new-chat defaults; fullAccess and explicit ask persist across restarts; checkmarks are vertically centered.",
   );
 
-  await app.evaluate(
-    ({ dialog, app, BrowserWindow }, { origin, modulePath }) => {
-      const originalDialog = dialog.showMessageBox;
-      dialog.showMessageBox = async (...args) => {
-        const options = args.at(-1);
-        if (
-          options?.title === "允许本地开发站点" &&
-          options.message === `允许此浏览工作区访问 ${origin}？`
-        ) {
-          globalThis.__permissionOriginPrompts = (globalThis.__permissionOriginPrompts ?? 0) + 1;
-          return { response: 0, checkboxChecked: false };
-        }
-        return originalDialog(...args);
-      };
-      const { CorePreview } = process.getBuiltinModule("module").createRequire(modulePath)(
-        modulePath,
-      );
-      globalThis.__permissionMainCalls = [];
-      for (const method of ["prepare", "execute"]) {
-        const original = CorePreview.prototype[method];
-        CorePreview.prototype[method] = async function (request) {
-          const record = {
-            method,
-            operation: request.operation,
-            callId: request.callId,
-            threadId: request.threadId,
-            turnId: request.turnId,
-          };
-          try {
-            const value = await original.call(this, request);
-            globalThis.__permissionMainCalls.push({ ...record, result: structuredClone(value) });
-            return value;
-          } catch (error) {
-            globalThis.__permissionMainCalls.push({ ...record, error: error.message });
-            throw error;
-          }
-        };
-      }
-      app.focus({ steal: true });
-      BrowserWindow.getAllWindows()[0].focus();
-    },
-    { origin: new URL(siteUrl).origin, modulePath: join(gui, "app/src/core/preview.cjs") },
-  );
-  await createProjectConversation(page, "demo");
-  await choosePreset(presets[0]);
-  const browserThread = await send("browser:continuous");
-  const authorization = await until(
-    async () =>
-      approvals(await readCoreThread(browserThread)).find((item) => item.status === "pending"),
-    "initial Core browser authorization",
-  );
-  assert.equal(authorization.tool, "browser_v1");
-  assert.equal(authorization.effectiveArguments.arguments.operation, "describe");
-  await page.getByRole("region", { name: "工具审批", exact: true }).waitFor();
-  await shot("04-initial-browser-authorization");
-  await page.getByRole("button", { name: "允许一次", exact: true }).click();
-  await until(() => browser.takeoverReady, "two real searches and stale target attempt completed");
-  const native = await app.evaluate(async ({ webContents }, origin) => {
-    const contents = webContents
-      .getAllWebContents()
-      .find((item) => item.getURL().startsWith(origin));
-    if (!contents) return null;
-    return {
-      id: contents.id,
-      url: contents.getURL(),
-      facts: await contents.executeJavaScript(
-        `({title:document.title,result:document.querySelector('#result')?.textContent,query:document.querySelector('[name=q]')?.value,sentinel:window.nativeSentinel,bridge:typeof window.arealDesktop,node:typeof require})`,
-      ),
-      png: (await contents.capturePage()).toPNG().toString("base64"),
-    };
-  }, new URL(siteUrl).origin);
-  assert.ok(native?.id && native.facts.sentinel, "actual native WebContents loaded the fixture");
-  assert.equal(native.facts.result, "RESULT_SECOND");
-  assert.equal(native.facts.title, "Search SECOND");
-  assert.equal(native.facts.bridge, "undefined");
-  assert.equal(native.facts.node, "undefined");
-  await writeFile(join(evidence, "05-native-search-result.png"), Buffer.from(native.png, "base64"));
-  delete native.png;
-  const beforeTakeover = await preview("state", browserThread);
-  assert.equal(beforeTakeover.browser.pageId, browser.pageId);
-  assert.equal(beforeTakeover.browser.control, "agent");
-  await preview("takeover", browserThread, { pageId: browser.pageId });
-  const afterTakeover = await until(async () => {
-    const value = await preview("state", browserThread);
-    return value.browser?.control === "human" ? value : null;
-  }, "existing Main takeover path converges native input");
-  browser.release();
-  browser.release = null;
-  const browserHistory = await completed(browserThread);
-  await page.getByText("PERMISSION_BROWSER_OK", { exact: true }).waitFor();
-  const browserTurn = await readTurnToolDetails({
-    command: async (name, params) => {
-      return callHost(page, name, params);
-    },
-    readThread: () => readCoreThread(browserThread),
-    projectId,
-    threadId: browserThread,
-    turnId: browserHistory.turns.at(-1).id,
+  const script = join(root, "scripts/shared-host-schedule-smoke.mjs");
+  execFileSync(process.execPath, [script, "--tool-audit", "--ask-preset"], {
+    stdio: "inherit",
+    env: process.env,
   });
-  const calls = browserTurn.items.filter(
-    (item) => item.type === "dynamicToolCall" && item.tool === "browser_v1",
-  );
-  for (const id of [
-    "browser-describe",
-    "browser-navigate",
-    "browser-ready-initial",
-    "browser-read-first",
-    "browser-read-repeat",
-    "browser-fill-first",
-    "browser-read-first-query",
-    "browser-search-first",
-    "browser-ready-first-result",
-    "browser-read-first-result",
-    "browser-fill-second",
-    "browser-read-second-query",
-    "browser-search-second",
-    "browser-ready-second-result",
-    "browser-read-second-result",
-  ])
-    assert.equal(
-      calls.find((item) => item.callId === id)?.success,
-      true,
-      `actual Core history confirms ${id}`,
-    );
-  for (const id of ["browser-stale-target", "browser-after-takeover"])
-    assert.equal(
-      calls.find((item) => item.callId === id)?.success,
-      false,
-      `actual Core history rejects ${id}`,
-    );
-  const browserApprovals = approvals(browserHistory);
-  assert.equal(
-    browserApprovals.length,
-    1,
-    "continuous reads, two searches and refused stale/revoked calls add no human approval",
-  );
-  assert.equal(browserApprovals[0].response.decision, "allowOnce");
-  assert.deepEqual(siteFacts.documents, [
-    { path: "/", query: "" },
-    { path: "/search", query: "FIRST" },
-    { path: "/search", query: "SECOND" },
-  ]);
-  assert.deepEqual(siteFacts.posts, []);
-  const main = await app.evaluate(() => ({
-    calls: globalThis.__permissionMainCalls,
-    originPrompts: globalThis.__permissionOriginPrompts ?? 0,
-  }));
-  assert.equal(
-    main.originPrompts,
-    0,
-    "the synthetic public-search host requires no local-development Origin grant",
-  );
-  for (const [callId, query] of [
-    ["browser-search-first", "FIRST"],
-    ["browser-search-second", "SECOND"],
-  ]) {
-    const plan = main.calls.find((item) => item.method === "prepare" && item.callId === callId)
-      ?.result?.plan;
-    assert.equal(plan?.localDevelopment, false);
-    assert.equal(plan?.target?.semantics?.kind, "public_search");
-    assert.equal(plan.target.semantics.method, "GET");
-    assert.equal(plan.target.semantics.query, query);
-  }
-  assert.ok(
-    main.calls.some(
-      (item) =>
-        item.method === "prepare" &&
-        item.callId === "browser-stale-target" &&
-        /stale_ref/.test(item.error ?? ""),
-    ),
-  );
-  assert.equal(
-    main.calls.filter(
-      (item) =>
-        item.method === "execute" &&
-        ["browser-stale-target", "browser-after-takeover"].includes(item.callId),
-    ).length,
-    0,
-    "stale or human-controlled calls never dispatch in Main",
-  );
-  facts.browser = {
-    threadId: browserThread,
-    native,
-    beforeTakeover,
-    afterTakeover,
-    approvals: browserApprovals,
-    history: browserHistory,
-    main,
-    siteFacts,
-  };
   checks.push(
-    "One actual Core authorization permits repeated native reads and two GET searches; Core history, Main calls and server receipts agree.",
+    "Host BrowserService checks Core approval, exact plan and rejected replay for every tool",
   );
-  checks.push(
-    "The original stale snapshot is rejected before native dispatch; injected takeover through the existing Main API revokes the following Core read.",
-  );
-  await shot("06-browser-completed");
   assert.deepEqual(errors, []);
   assert.equal(
     sha(await readFile(binary)),
@@ -842,13 +485,12 @@ try {
   }
   process.exitCode = 1;
 } finally {
-  browser.release?.();
   await closeOwned().catch((error) => {
     errors.push(`Cleanup: ${error.stack ?? error}`);
     passed = false;
     process.exitCode = 1;
   });
-  for (const server of [site, model]) {
+  for (const server of [model]) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
@@ -863,7 +505,7 @@ try {
     "core/host/src/session_commands.rs",
     "core/protocol/src/desktop.rs",
     "clients/gui/app/src/core/main.cjs",
-    "clients/gui/app/src/core/preview.cjs",
+    "core/host/src/browser_service/mod.rs",
     "core/engine/src/permissions.rs",
     "core/engine/src/desktop/interactions.rs",
   ];
@@ -883,7 +525,9 @@ try {
     endedAt: new Date().toISOString(),
     sourceHead: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
     worktreeStatus: execFileSync("git", ["status", "--short"], { cwd: root, encoding: "utf8" }),
-    diffSHA256: sha(execFileSync("git", ["diff", "HEAD"], { cwd: root })),
+    diffSHA256: sha(
+      execFileSync("git", ["diff", "HEAD"], { cwd: root, maxBuffer: 16 * 1024 * 1024 }),
+    ),
     sourceSHA256,
     coreBinary: binary,
     coreBinarySHA256: binaryHash,
@@ -893,14 +537,8 @@ try {
     node: process.version,
     fixtureVersion: 1,
     entrypoint: "node clients/gui/scripts/permission-presets-smoke.mjs",
-    scope:
-      "source Electron + real Host/Core/Runtime + local deterministic SSE model + native synthetic GET site through public-search classification",
-    injectedBoundaries: [
-      "Native project picker returns only the owned workspace",
-      "Native dialog spy rejects any unexpected local-Origin prompt for the exact synthetic host",
-      "Read-only CorePreview prepare/execute wrappers record original results",
-      "Human takeover uses the existing Main preview API at a deterministic model-response barrier",
-    ],
+    scope: "source Electron, real Host/Core/Runtime and deterministic SSE model",
+    injectedBoundaries: ["Native project picker returns only the owned workspace"],
     unverified: [
       "real provider and reviewer inference",
       "live public search websites",

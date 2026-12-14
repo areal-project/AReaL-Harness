@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { writeVideoManifest } from "./audit-video.mts";
 import test from "node:test";
 import {
   NETWORK_PRESETS,
@@ -158,4 +164,82 @@ test("presets and slugifyName expose expected defaults", () => {
   assert.ok(NETWORK_PRESETS.slow4g.latency > 0);
   assert.ok(NETWORK_PRESETS["3g"].latency > NETWORK_PRESETS.slow4g.latency);
   assert.equal(slugifyName("Conversation / Image & Diff"), "conversation-image-diff");
+});
+
+test("recording manifest keeps layout and both motion modes for audit:video", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const recordings = ["layout", "motion-normal", "motion-reduced"].map((name) =>
+    join(dir, name + ".webm"),
+  );
+  writeVideoManifest(dir, { recordings }, "run");
+  const { media } = JSON.parse(readFileSync(join(dir, "media-manifest.json"), "utf8"));
+  assert.deepEqual(
+    media.map((m) => m.path),
+    recordings,
+  );
+  assert.equal(new Set(media.map((m) => m.mediaId)).size, 3);
+  assert.ok(
+    media.every((m) => m.runId === "run" && m.kind === "video" && m.role === "implementation"),
+  );
+});
+
+test("both compare CLIs preserve stdout and pair inputs with offline QA output", (t) => {
+  if (spawnSync("ffmpeg", ["-version"]).status !== 0) return t.skip("requires ffmpeg");
+  const dir = mkdtempSync(join(tmpdir(), "compare-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = join(dir, "videos", "sample.webm");
+  mkdirSync(join(dir, "videos"));
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=size=32x32:duration=0.2",
+    input,
+  ]);
+  for (const script of ["layout-shift-audit", "ui-audit-probe"]) {
+    const outDir = join(dir, script);
+    const qa = join(outDir, "qa");
+    const stdout = execFileSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL(`../${script}.mjs`, import.meta.url)),
+        "--compare",
+        dir,
+        dir,
+        "--out",
+        outDir,
+        "--analyze-video",
+        "--out-dir",
+        qa,
+        "--backend",
+        "responses",
+        "--export-auth-file",
+        join(dir, "missing.json"),
+      ],
+      { encoding: "utf8", env: { ...process.env, OPENAI_API_KEY: "" } },
+    );
+    const video = join(outDir, "sample.mp4");
+    assert.deepEqual(JSON.parse(stdout), { compared: 1, outDir, videos: [video] });
+    const { media, pairs, runId } = JSON.parse(
+      readFileSync(join(outDir, "compare-manifest.json"), "utf8"),
+    );
+    assert.deepEqual(pairs, [
+      { before: media[0].mediaId, after: media[1].mediaId, sideBySide: media[2].mediaId },
+    ]);
+    assert.deepEqual(
+      media.map((m) => m.path),
+      [input, input, video],
+    );
+    assert.deepEqual(
+      media.map((m) => m.role),
+      ["reference", "implementation", "implementation"],
+    );
+    const meta = JSON.parse(readFileSync(join(qa, "request-meta.json"), "utf8"));
+    assert.equal(meta.runId, runId);
+    assert.equal(meta.backend, "fallback");
+    assert.equal(meta.verified, false);
+  }
 });

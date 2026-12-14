@@ -306,9 +306,6 @@ it("writes the file-opening preference once through Host and returns the selecte
       onState: () => () => {},
       theme: async () => ({ dark: false, id: "light" }),
       onTheme: () => () => {},
-      preview: async () => {
-        throw new Error("Unexpected preview");
-      },
       fileOpen,
     },
     options(async (lifecycle) => {
