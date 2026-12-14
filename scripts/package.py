@@ -2,8 +2,10 @@
 """Build a relocatable Harness bundle with an integrity manifest."""
 
 import argparse
+import base64
 import hashlib
 import json
+import mmap
 import os
 import platform
 import re
@@ -145,6 +147,45 @@ def private_shell_info(root, source):
     return info
 
 
+def browser_runtime_pin(directory, public_key):
+    """输出构建 areal 前要设置的 AREAL_BROWSER_RUNTIME_PIN。信任根不从可写安装目录读取。"""
+    raw = (Path(directory) / "areal-browser-runtime-v1.json").read_bytes()
+    descriptor = json.loads(raw)
+    pem = Path(public_key).read_text().strip().splitlines()
+    if pem[:1] != ["-----BEGIN PUBLIC KEY-----"] or pem[-1:] != ["-----END PUBLIC KEY-----"]:
+        raise ValueError("Expected an Ed25519 public key")
+    der = base64.b64decode("".join(pem[1:-1]), validate=True)
+    if (
+        len(der) != 44
+        or not der.startswith(bytes.fromhex("302a300506032b6570032100"))
+        or descriptor["signature"]["keyId"] != hashlib.sha256(der).hexdigest()
+        or descriptor["signature"]["algorithm"] != "ed25519"
+        or descriptor["schemaVersion"] != 1
+        or descriptor["platform"] != "darwin"
+        or descriptor["arch"] != "arm64"
+        or descriptor["runtimeAbi"] != 1
+        or descriptor["securityEpoch"] != 1
+        or descriptor["archive"]["sha256"] == "0" * 64
+        or json.dumps(
+            descriptor, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode()
+        != raw
+    ):
+        raise ValueError("Incompatible browser runtime contract")
+    return base64.b64encode(der).decode() + ":" + hashlib.sha256(raw).hexdigest()
+
+
+def check_browser_runtime(binary, directory, public_key):
+    pin = browser_runtime_pin(directory, public_key)
+    # 不能对已验收二进制追加信任数据。缓存命中时同样要求实际 Host 含有本次固定值。
+    with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        if image.find(pin.encode()) < 0:
+            raise ValueError(
+                "Rebuild Host with AREAL_BROWSER_RUNTIME_PIN=$(python3 scripts/package.py --browser-runtime-pin)"
+            )
+    return pin.split(":")[1]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -152,6 +193,11 @@ def main():
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check-inputs", action="store_true")
+    parser.add_argument(
+        "--browser-runtime-pin",
+        action="store_true",
+        help="Print AREAL_BROWSER_RUNTIME_PIN for the CLI and desktop Host build",
+    )
     parser.add_argument("--reuse-core", action="store_true")
     parser.add_argument(
         "--unsigned-local",
@@ -159,6 +205,13 @@ def main():
         help="preserve input bytes without creating signatures; local validation only",
     )
     args = parser.parse_args()
+    runtime_dir = os.environ.get("AREAL_BROWSER_RUNTIME_DIR")
+    public_key = os.environ.get("AREAL_BROWSER_PUBLIC_KEY_FILE")
+    if args.browser_runtime_pin:
+        if not runtime_dir or not public_key:
+            parser.error("AREAL_BROWSER_RUNTIME_DIR and AREAL_BROWSER_PUBLIC_KEY_FILE required")
+        print(browser_runtime_pin(runtime_dir, public_key))
+        return
     root = Path(__file__).resolve().parents[1]
     if not args.check_inputs and not args.output:
         parser.error("--output is required")
@@ -177,6 +230,11 @@ def main():
     for name in names:
         if not (source / name).is_file():
             parser.error(f"missing {name}; build the selected Cargo profile first")
+    runtime_digest = None
+    if runtime_dir and (public_key or args.profile == "release"):
+        if not public_key or target_platform != "darwin/arm64":
+            parser.error("Browser runtime requires a pinned darwin/arm64 Host and public key")
+        runtime_digest = check_browser_runtime(source / "areal", runtime_dir, public_key)
     shell = private_shell_info(root, source) if platform.system() == "Darwin" else None
     if shell:
         names.extend(["shells/bash", "shells/sh"])
@@ -231,6 +289,7 @@ def main():
             files[str(relative)] = hashlib.sha256(target.read_bytes()).hexdigest()
     manifest = {
         "manifestVersion": 2,
+        **({"browserRuntimeDescriptorSha256": runtime_digest} if runtime_digest else {}),
         "productVersion": version,
         "sourceRevision": identity["sourceRevision"],
         "workingTree": identity["workingTree"] == "true",

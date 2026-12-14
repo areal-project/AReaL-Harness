@@ -109,6 +109,7 @@ impl Backend for Worker {
         );
         e.argv = vec![
             self.node.display().to_string(),
+            "--no-global-search-paths".into(),
             e.argv[0].clone(),
             self.library.display().to_string(),
             if self.headed {
@@ -124,6 +125,25 @@ impl Backend for Worker {
             }
             .into(),
         ];
+        // 外置部署的脚本和 Playwright 必须来自同一个封印目录。禁止从祖先 node_modules 补依赖。
+        if let Some(root) = self
+            .library
+            .parent()
+            .filter(|p| p.ends_with("Contents/Resources/areal-browser"))
+        {
+            if e.trusted_executable.as_deref() != Some(&root.join("dist/modeBWorker.cjs"))
+                || self.node != root.join("node")
+            {
+                return Err(lost());
+            }
+            e.argv.splice(
+                1..1,
+                [
+                    "--permission".into(),
+                    format!("--allow-fs-read={}", root.display()),
+                ],
+            );
+        }
         let mut events = self.native.start(e).await?;
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
@@ -234,7 +254,8 @@ async fn main() -> Result<()> {
     let scratch = PathBuf::from(args.next().ok_or_else(lost)?);
     let workspace = PathBuf::from(args.next().ok_or_else(lost)?);
     node.verify(&scratch, &workspace)?;
-    if !library.ends_with("playwright-core")
+    if !library.is_dir()
+        || !library.ends_with("playwright-core")
         || library.starts_with(&workspace)
         || library.starts_with(&scratch)
         || library.canonicalize().ok() != Some(library.clone())

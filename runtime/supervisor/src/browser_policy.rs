@@ -85,14 +85,25 @@ impl PinnedBinary {
         {
             return Err(failure());
         }
+        if !self
+            .path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.nlink() == 1)
+        {
+            return Err(failure());
+        }
         let mut file = File::open(&self.path).map_err(|_| failure())?;
         let meta = file.metadata().map_err(|_| failure())?;
-        if !meta.is_file() || meta.mode() & 0o111 == 0 || meta.mode() & 0o6022 != 0 {
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || meta.mode() & 0o111 == 0
+            || meta.mode() & 0o6022 != 0
+        {
             return Err(failure());
         }
         let mut hash = Sha256::new();
         io::copy(&mut file, &mut hash).map_err(|_| failure())?;
-        if <[u8; 32]>::from(hash.finalize()) != self.sha256 {
+        if <[u8; 32]>::from(hash.finalize()) != self.sha256 || !same(&self.path, &file) {
             return Err(failure());
         }
         Ok(())

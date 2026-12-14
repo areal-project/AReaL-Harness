@@ -152,6 +152,14 @@ async fn browser_supervision_rejects_untrusted_launches_before_spawn() {
     let backend = Arc::new(Provider::default());
     symlink(f.path("provider"), f.path("alias")).unwrap();
     symlink(f.path("scratch"), f.path("shared")).unwrap();
+    fs::hard_link(f.path("provider"), f.path("hardlink")).unwrap();
+    assert!(
+        f.deployment()
+            .provider
+            .verify(&f.path("scratch"), &f.path("one"))
+            .is_err()
+    );
+    fs::remove_file(f.path("hardlink")).unwrap();
     for case in [
         "relative",
         "symlink",

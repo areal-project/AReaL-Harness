@@ -1,0 +1,233 @@
+use super::*;
+use tokio_util::sync::CancellationToken;
+use tree::run;
+
+// Wave 3 的本机管理入口构造介质。
+#[allow(dead_code)]
+pub(in crate::server) enum Media {
+    Offline(PathBuf),
+    // 网络设置由 Host 从已验证的配置读取，绝不透传请求中的代理或证书。
+    Mirror(url::Url, crate::network::NetworkInput),
+}
+pub(in crate::server) struct Install {
+    pub descriptor: Vec<u8>,
+    pub media: Media,
+    pub cancel: CancellationToken,
+}
+
+impl Install {
+    pub(super) fn check(&self) -> Result<()> {
+        ensure!(!self.cancel.is_cancelled(), "cancelled");
+        Ok(())
+    }
+    pub(super) fn transfer(&self, path: &Path, d: &Descriptor, status: &Status) -> Result<()> {
+        let max = d.archive.max_bytes;
+        let mut out = File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        let mut written = 0;
+        let mut append = |buf: &[u8]| -> Result<()> {
+            self.check()?;
+            written += buf.len() as u64;
+            ensure!(written <= max, "blocked");
+            out.write_all(buf)?;
+            status.send_modify(|s| s.received = written);
+            Ok(())
+        };
+        match &self.media {
+            Media::Offline(source) => {
+                let mut f = tree::regular(source, max)?;
+                let mut buffer = vec![0; 128 * 1024];
+                loop {
+                    let n = f.read(&mut buffer)?;
+                    if n == 0 {
+                        break;
+                    }
+                    append(&buffer[..n])?;
+                }
+                // 本机介质的来源与隔离属性跟随私有副本。
+                #[cfg(target_os = "macos")]
+                {
+                    use std::os::fd::AsRawFd;
+                    // COPYFILE_XATTR 只复制扩展属性，保留暂存文件的私有权限。
+                    ensure!(
+                        unsafe {
+                            libc::fcopyfile(
+                                f.as_raw_fd(),
+                                out.as_raw_fd(),
+                                std::ptr::null_mut(),
+                                libc::COPYFILE_XATTR,
+                            )
+                        } == 0,
+                        "blocked"
+                    );
+                }
+            }
+            Media::Mirror(url, network) => {
+                tokio::runtime::Handle::current().block_on(async {
+                    tokio::select! {
+                        _=self.cancel.cancelled()=>anyhow::bail!("cancelled"),
+                        r=download(url,network,&mut append,max)=>r,
+                    }
+                })?;
+            }
+        }
+        self.check()?;
+        out.sync_all()?;
+        ensure!(
+            written > 0 && tree::hash(tree::regular(path, max)?, max)? == d.archive.sha256,
+            "blocked"
+        );
+        Ok(())
+    }
+}
+async fn download(
+    url: &url::Url,
+    network: &crate::network::NetworkInput,
+    append: &mut impl FnMut(&[u8]) -> Result<()>,
+    max: u64,
+) -> Result<()> {
+    ensure!(
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "blocked"
+    );
+    ensure!(!network.proxy_unavailable, "blocked");
+    let client = crate::network::client(network).map_err(|_| anyhow::anyhow!("blocked"))?;
+    for attempt in 0..3 {
+        let mut response = match client
+            .get(url.clone())
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await
+        {
+            Ok(r) if r.status() == reqwest::StatusCode::OK => r,
+            Ok(r) if !r.status().is_server_error() => anyhow::bail!("blocked"),
+            _ => {
+                tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
+                continue;
+            }
+        };
+        ensure!(
+            response.content_length().is_none_or(|n| n <= max),
+            "blocked"
+        );
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| anyhow::anyhow!("failed"))?
+        {
+            append(&chunk)?;
+        }
+        return Ok(());
+    }
+    anyhow::bail!("failed")
+}
+
+struct Mount(PathBuf);
+impl Mount {
+    fn detach(&self) -> Result<()> {
+        run(Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-quiet"])
+            .arg(&self.0))
+    }
+}
+impl Drop for Mount {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() && self.detach().is_err() {
+            let _ = run(Command::new("/usr/bin/hdiutil")
+                .args(["detach", "-quiet", "-force"])
+                .arg(&self.0));
+        }
+    }
+}
+
+pub(super) fn extract(archive: &Path, dir: &Path, d: &Descriptor, fixture: bool) -> Result<()> {
+    if d.archive.format == "zip" {
+        // 系统 bsdtar 默认拒绝穿越父目录和通过先前解出的链接写文件。保留 macOS 元数据。
+        let listing = Command::new("/usr/bin/unzip")
+            .env_clear()
+            .arg("-Z1")
+            .arg(archive)
+            .output()?;
+        ensure!(listing.status.success(), "blocked");
+        for line in std::str::from_utf8(&listing.stdout)?.lines() {
+            let path = line.trim_end_matches('/');
+            ensure!(
+                descriptor::relative(path) && Path::new(path).starts_with(APP),
+                "blocked"
+            );
+        }
+        if cfg!(target_os = "macos") {
+            run(Command::new("/usr/bin/tar")
+                .arg("-xpf")
+                .arg(archive)
+                .arg("-C")
+                .arg(dir))?;
+        } else {
+            ensure!(fixture, "incompatible");
+            run(Command::new("/usr/bin/unzip")
+                .arg("-q")
+                .arg(archive)
+                .arg("-d")
+                .arg(dir))?;
+        }
+        ensure!(fs::read_dir(dir)?.count() == 1, "blocked");
+        return Ok(());
+    }
+    if !fixture {
+        run(Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict"])
+            .arg(archive))?;
+        run(Command::new("/usr/sbin/spctl")
+            .args([
+                "--assess",
+                "--type",
+                "open",
+                "--context",
+                "context:primary-signature",
+            ])
+            .arg(archive))?;
+    }
+    let mount = dir.parent().context("blocked")?.join("mount");
+    fs::DirBuilder::new().mode(0o700).create(&mount)?;
+    let mut guard = Mount(mount);
+    run(Command::new("/usr/bin/hdiutil")
+        .args([
+            "attach",
+            "-readonly",
+            "-nobrowse",
+            "-noautoopen",
+            "-quiet",
+            "-mountpoint",
+        ])
+        .arg(&guard.0)
+        .arg(archive))?;
+    for entry in fs::read_dir(&guard.0)? {
+        let name = entry?.file_name();
+        ensure!(
+            matches!(
+                name.to_str(),
+                Some(
+                    APP | ".fseventsd"
+                        | ".Trashes"
+                        | ".DS_Store"
+                        | ".Spotlight-V100"
+                        | ".HFS+ Private Directory Data\r"
+                )
+            ),
+            "blocked"
+        );
+    }
+    let app = guard.0.join(APP);
+    tree::verify(&app, d, fixture, true)?;
+    run(Command::new("/usr/bin/ditto").arg(app).arg(dir.join(APP)))?;
+    guard.detach()?;
+    guard.0.clear();
+    Ok(())
+}
