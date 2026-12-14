@@ -1,0 +1,45 @@
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_349878df45ed63::t_48a0ea8b1be923 743
+clients/gui/packages/workbench/client/desktop-contract/generated/management-agents-protocol.ts
+  s_349878df45ed63::t_50826cecbb2a9c 46-47
+clients/gui/packages/workbench/client/desktop-contract/generated/management-plugin-setup-protocol.ts
+  s_349878df45ed63::t_80198076775185 46-47
+clients/gui/packages/workbench/client/desktop-contract/generated/management-thread-protocol.ts
+  s_349878df45ed63::t_4ddd7a6a1e1ca4 110-111,152-153
+core/engine/src/context.rs
+  s_349878df45ed63::t_cfe371441c6f73 11-65,234-235,252-253,259-260,274,284-300,1139-1140,1587-1588,2197,2353
+core/engine/src/execution_trace.rs
+  s_349878df45ed63::t_e769f830369749 1165
+core/engine/src/store/archive/own.rs
+  s_349878df45ed63::t_fef5bc630db29d 371
+core/engine/src/store/baseline.rs
+  s_349878df45ed63::t_a89c8a3dc11fd7 1847
+core/engine/src/tests.rs
+  s_349878df45ed63::t_c6bbd1fe0e807a 1684
+core/protocol/generated/host_protocol.rs
+  s_349878df45ed63::t_36a5e222801d76 31213-31219
+core/protocol/src/lib.rs
+  s_349878df45ed63::t_0ff0da0ddd5700 793-795
+docs/design/context-management.en.md
+  s_349878df45ed63::t_4072b4285f6a36 47-48
+docs/design/context-management.md
+  s_349878df45ed63::t_f5f7d7bdee1e8d 47-48
+schemas/areal-host-protocol-v1.json
+  s_349878df45ed63::t_3290a09e0f5288 35391-35397
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c6a633e3a9a89418546f6b7af02944d35b39d253",
+  "prompts": {},
+  "sessions": {
+    "s_349878df45ed63": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259c2-e4b7-7d11-9556-ba0054ac60be",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
