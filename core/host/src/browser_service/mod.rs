@@ -23,7 +23,9 @@ pub(super) fn feature(group: &str) -> Option<&'static Feature> {
 
 mod bundled;
 mod control;
+mod lifecycle;
 mod provider;
+pub(super) mod runtime_store;
 mod session;
 
 use super::Host;
@@ -109,6 +111,7 @@ pub(super) fn permissions(method: &str, op: &str, frames: bool) -> Permissions {
 pub(super) struct BrowserService {
     clients: RefCell<BTreeMap<String, ClientEntry>>,
     deployment: OnceCell<Deployment>,
+    lifecycle: lifecycle::Lifecycle,
     profiles: RefCell<BTreeMap<String, Rc<Profile>>>,
     pages: RefCell<BTreeMap<String, Rc<Page>>>,
     pub leases: RefCell<BTreeMap<String, String>>,
@@ -158,37 +161,6 @@ pub(super) fn validate_uuid(s: &Value) -> Result<&str> {
     Ok(s)
 }
 impl BrowserService {
-    pub fn init(&self, host: &Rc<Host>) {
-        if let Ok(deployment) = Deployment::load(host) {
-            let _ = self.deployment.set(deployment);
-            let host = Rc::downgrade(host);
-            tokio::task::spawn_local(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                    let Some(host) = host.upgrade() else { break };
-                    let service = host.browsers();
-                    if let Ok(deployment) = service.deployment()
-                        && deployment.alive().await.is_err()
-                    {
-                        // 只撤销本代工具附件。运行中的任务仍由原调度连接持有。
-                        for (project, lease) in std::mem::take(&mut *service.leases.borrow_mut()) {
-                            let _ = host
-                                .schedules
-                                .connections
-                                .workbench_detach(&host, &project, &lease);
-                        }
-                        break;
-                    }
-                }
-            });
-        }
-    }
-    pub fn stop_provider(&self) -> Result<()> {
-        if let Some(provider) = self.deployment.get().and_then(|d| d.bundled.as_ref()) {
-            provider.stop()?;
-        }
-        Ok(())
-    }
     pub fn enabled(&self) -> bool {
         self.deployment().and_then(Deployment::current).is_ok()
     }
@@ -206,16 +178,23 @@ impl BrowserService {
             .clone()
     }
     pub fn owns(&self, project: &str) -> bool {
-        self.deployment.get().is_some_and(|d| {
-            if d.candidate {
-                d.project_id == project
-            } else {
-                d.bundled.is_some() || d.projects.contains_key(project)
-            }
-        })
+        self.enabled()
+            && self.deployment.get().is_some_and(|d| {
+                if d.candidate {
+                    d.project_id == project
+                } else {
+                    d.bundled.is_some() || d.projects.contains_key(project)
+                }
+            })
     }
     pub fn deployment(&self) -> Result<&Deployment> {
-        self.deployment.get().context("FORBIDDEN")
+        ensure!(
+            self.runtime_status().phase != lifecycle::Phase::Draining,
+            "PROVIDER_LOST"
+        );
+        self.deployment
+            .get()
+            .context("BROWSER_DEPENDENCY_MISSING: prefetch the browser runtime locally")
     }
     pub fn lookup(&self, page: &Value, principal: &str, project: &str) -> Result<Rc<Page>> {
         validate_uuid(&page["pageId"])?;

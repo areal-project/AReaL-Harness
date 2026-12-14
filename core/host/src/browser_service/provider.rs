@@ -51,12 +51,25 @@ fn identity(path: &Path) -> Result<(u64, u64)> {
 // 远端主体为 Noise 认证的 base58 PeerId，不含连字符。配对设备还须有本代本项目的独立像素授权。
 fn bundled_grant(
     principal: &str,
+    stored: bool,
     required: &Permissions,
     permits: impl Fn(&str, &str) -> bool,
     policy: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
-    if principal == "local-desktop" {
+    if principal == "local-desktop" && !stored {
         return Ok(json!({"view":true,"browse":true,"capture":true,"manage":true}));
+    }
+    // Unix 本机票据共用主体，不能因安装外置运行时就推断为桌面授权。
+    if principal == "local-desktop" {
+        let grant = policy()?;
+        ensure!(
+            grant["view"] == true
+                && grant["browse"] == true
+                && (!required.contains(&Permission::Capture) || grant["capture"] == true)
+                && (!required.contains(&Permission::Manage) || grant["manage"] == true),
+            "FORBIDDEN"
+        );
+        return Ok(grant);
     }
     let device = principal.strip_prefix("browser-").context("FORBIDDEN")?;
     ensure!(
@@ -79,15 +92,36 @@ fn bundled_grant(
 }
 
 impl Deployment {
-    pub(super) fn load(host: &Host) -> Result<Self> {
+    pub(super) fn overridden(host: &Host) -> Result<bool> {
+        let root = host.home.join("host");
+        Ok(
+            runtime_store::exists(&root.join("browser-deployment.json"))?
+                || (cfg!(debug_assertions)
+                    && runtime_store::exists(&root.join("browser-candidate.json"))?),
+        )
+    }
+    pub(super) fn load(
+        host: &Host,
+        stored: impl FnOnce() -> Result<Option<runtime_store::Lease>>,
+    ) -> Result<Option<Self>> {
         let root = host.home.join("host");
         let production = root.join("browser-deployment.json");
-        let candidate = !production.try_exists()?;
-        if candidate
-            && !(cfg!(debug_assertions) && root.join("browser-candidate.json").try_exists()?)
-        {
-            let (provider, root, generation) = super::bundled::Bundled::launch(host)?;
-            return Ok(Self {
+        let candidate = !runtime_store::exists(&production)?;
+        if !Self::overridden(host)? {
+            let sibling = bundled::sibling(&std::env::current_exe()?.canonicalize()?)?;
+            let (bundle, lease) = if let Some(bundle) = sibling {
+                (bundle, None)
+            } else if let Some(lease) = stored()? {
+                (lease.bundle.clone(), Some(lease))
+            } else {
+                return Ok(None);
+            };
+            host.browsers()
+                .lifecycle
+                .status
+                .send_modify(|s| s.phase = lifecycle::Phase::Starting);
+            let (provider, root, generation) = bundled::Bundled::launch(host, bundle, lease)?;
+            return Ok(Some(Self {
                 candidate: false,
                 project_id: String::new(),
                 principal: String::new(),
@@ -96,7 +130,7 @@ impl Deployment {
                 socket: identity(&root.join("browser-provider.sock"))?,
                 root,
                 bundled: Some(provider),
-            });
+            }));
         }
         ensure!(!candidate || cfg!(debug_assertions), "FORBIDDEN");
         let mut result: Self = serde_json::from_value(private(&if candidate {
@@ -124,7 +158,7 @@ impl Deployment {
         }
         result.socket = identity(&root.join("browser-provider.sock"))?;
         result.root = root;
-        Ok(result)
+        Ok(Some(result))
     }
     pub fn current(&self) -> Result<()> {
         ensure!(
@@ -198,6 +232,7 @@ impl Deployment {
                 );
                 let grant = bundled_grant(
                     principal,
+                    provider.stored(),
                     required,
                     |device, scope| host.loopback.browser_permits(device, scope),
                     || {
@@ -330,15 +365,36 @@ mod tests {
         let paired = format!("browser-{device}");
         let pixels = permissions("browser.session.subscribe", "", true);
         let allow = || Ok(json!({"view":true,"browse":true,"capture":true}));
-        assert!(bundled_grant("local-desktop", &pixels, |_, _| false, || unreachable!()).is_ok());
-        assert!(bundled_grant(&paired, &pixels, |d, _| d == device, allow).is_ok());
-        assert!(bundled_grant("12D3KooWRemote", &pixels, |_, _| true, allow).is_err());
-        assert!(bundled_grant(&paired, &pixels, |_, _| false, allow).is_err());
-        assert!(bundled_grant(&paired, &pixels, |_, s| s == "observe", allow).is_err());
-        assert!(bundled_grant(&paired, &pixels, |_, _| true, || Ok(Value::Null)).is_err());
+        assert!(
+            bundled_grant(
+                "local-desktop",
+                true,
+                &pixels,
+                |_, _| false,
+                || Ok(Value::Null)
+            )
+            .is_err()
+        );
+        assert!(bundled_grant("cli", true, &pixels, |_, _| true, allow).is_err());
+        assert!(
+            bundled_grant(
+                "local-desktop",
+                false,
+                &pixels,
+                |_, _| false,
+                || unreachable!()
+            )
+            .is_ok()
+        );
+        assert!(bundled_grant(&paired, true, &pixels, |d, _| d == device, allow).is_ok());
+        assert!(bundled_grant("12D3KooWRemote", true, &pixels, |_, _| true, allow).is_err());
+        assert!(bundled_grant(&paired, true, &pixels, |_, _| false, allow).is_err());
+        assert!(bundled_grant(&paired, true, &pixels, |_, s| s == "observe", allow).is_err());
+        assert!(bundled_grant(&paired, true, &pixels, |_, _| true, || Ok(Value::Null)).is_err());
         assert!(
             bundled_grant(
                 &paired,
+                true,
                 &pixels,
                 |_, _| true,
                 || Ok(json!({"view":true,"browse":true}))
@@ -348,6 +404,7 @@ mod tests {
         assert!(
             bundled_grant(
                 &paired,
+                true,
                 &permissions("browser.profile.command", "devtools", false),
                 |_, _| true,
                 allow
