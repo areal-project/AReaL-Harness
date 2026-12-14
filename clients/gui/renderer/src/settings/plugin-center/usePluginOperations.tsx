@@ -48,7 +48,7 @@ export function usePluginOperations({
     setCheckingProjectOperation,
     projectCheckMessages,
     setProjectCheckMessages,
-    setSetupThreadId,
+    setSetup,
   } = operationState;
   const { project: selectedProject, onOpenThread } = options;
   const { t } = useI18n();
@@ -98,8 +98,14 @@ export function usePluginOperations({
           setRoute({ kind: "plugin", id: result.id, returnTo: listRoute });
         }
       }
-      if (operation === "pluginSetup" && result && "thread" in result)
-        setSetupThreadId(result.thread.id);
+      if (operation === "pluginSetup" && original.pluginId && result && "thread" in result)
+        setSetup({
+          projectId: original.projectId,
+          pluginId: original.pluginId,
+          threadId: result.thread.id,
+        });
+      if (operation === "pluginUninstall")
+        setSetup((current) => (current?.pluginId === original.pluginId ? undefined : current));
       if (operation === "marketplaceAdd" || operation === "marketplaceAddGit") {
         setAdding(false);
         setRoot("");
@@ -181,13 +187,17 @@ export function usePluginOperations({
     }
   };
   const projectRecoveryDetails = (
-    <div className="grid gap-2">
+    <div className="grid justify-items-start gap-2">
       {projectPendingEntries.map((entry, index) => {
         const threadId = entry.params?.threadId ?? entry.operation?.threadId;
         return (
           <div key={entry.params?.requestId ?? index}>
             <p className="break-all text-ui-sm">
-              {entry.method}
+              {t(
+                entry.method === "areal/mcp/configure"
+                  ? "settings.pluginCenter.mcpConfiguration"
+                  : "settings.pluginCenter.pluginSubmissionStatus",
+              )}
               {entry.params?.requestId && (
                 <> · {t("settings.pluginCenter.requestId", { value0: entry.params.requestId })}</>
               )}

@@ -123,7 +123,7 @@ export function PluginInstallReview({
         )}
         <div className="plugin-service-actions">
           {previewCurrent ? (
-            <Button disabled={disabled} onClick={onInstall}>
+            <Button variant="default" disabled={disabled} onClick={onInstall}>
               {detail.installed
                 ? t("settings.pluginCenter.installReviewedSnapshot")
                 : t("settings.pluginCenter.installForValue", {
@@ -134,7 +134,7 @@ export function PluginInstallReview({
                   })}
             </Button>
           ) : (
-            <Button disabled={disabled} onClick={onResolve}>
+            <Button variant="default" disabled={disabled} onClick={onResolve}>
               {t("settings.pluginCenter.resolveSourceAgain")}
             </Button>
           )}

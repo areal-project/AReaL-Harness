@@ -3,13 +3,13 @@ import { useI18n } from "../../i18n/IntlProvider.js";
 import { PluginConnectionPanel } from "../PluginConnectionPanel.js";
 import { Button } from "../../components/ui/button.js";
 import { PluginInstallReview } from "../PluginInstallReview.js";
-import { PluginOverview } from "../PluginOverview.js";
+
 import { failureText } from "../usePluginSubmission.js";
 import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginOperations } from "./usePluginOperations.js";
 import type { PluginCatalogView } from "./usePluginCatalog.js";
 import type { PluginDetailPresentation } from "./pluginDetailPresentation.js";
-import type { PluginCenterProps } from "../PluginCenter.js";
+
 import { pluginInterface } from "./pluginMetadata.js";
 
 export function PluginDetailStatus({
@@ -17,19 +17,21 @@ export function PluginDetailStatus({
   operations,
   catalogView,
   presentation,
-  options,
+  onReviewChange,
+  primary,
   detail,
 }: {
   session: Pick<PluginSession, "host" | "reads" | "writes" | "controls" | "operationState">;
   operations: PluginOperations;
   catalogView: PluginCatalogView;
   presentation: PluginDetailPresentation;
-  options: Pick<PluginCenterProps, "onChooseProject">;
+  onReviewChange: (active: boolean) => void;
+  primary: boolean;
   detail: PluginDetail;
 }) {
   const { host, reads, writes, controls, operationState } = session;
-  const { project, projectId, connected, api, connectProject } = host;
-  const { loading, refresh, readDetail } = reads;
+  const { project, projectId, connected, api } = host;
+  const { refresh, readDetail } = reads;
   const { activity } = writes;
   const {
     authPending,
@@ -39,7 +41,6 @@ export function PluginDetailStatus({
     installReview,
     setInstallReview,
     installReviewPanel,
-    setDetailsOpen,
     submissionDetails,
     setSubmissionDetails,
     onConnectionFacts,
@@ -52,8 +53,6 @@ export function PluginDetailStatus({
     mutate,
     recoverable,
     projectPendingEntries,
-    recoverSubmission,
-    recoveryButton,
     previewCurrent,
     pendingKind,
     pendingMessage,
@@ -66,78 +65,10 @@ export function PluginDetailStatus({
     configureComponent,
   } = operations;
   const { catalogRevision, marketFor } = catalogView;
-  const { managing, detailSnapshot, detailContent, connectionManagement, detailPresentation } =
-    presentation;
-  const { onChooseProject } = options;
+  const { managing, detailSnapshot, detailContent, connectionManagement } = presentation;
   const { t } = useI18n();
   return (
     <>
-      {pendingKind !== "unknown" && pendingKind !== "active" && !installReview && (
-        <PluginOverview
-          presentation={detailPresentation!}
-          disabled={
-            busy ||
-            loading ||
-            ((detailPresentation?.nextAction === "install" ||
-              detailPresentation?.nextAction === "enable") &&
-              disabled)
-          }
-          onNext={() => {
-            const next = detailPresentation?.nextAction;
-            if (next === "connectProject") {
-              void connectProject();
-              return;
-            }
-            if (next === "chooseProject") {
-              onChooseProject();
-              return;
-            }
-            if (next === "refresh") {
-              void refresh();
-              return;
-            }
-            if (next === "install") {
-              setInstallReview(true);
-              void mutate({
-                operation: "pluginResolve",
-                id: detail.id,
-                expectedRevision: catalogRevision(),
-              });
-              return;
-            }
-            if (next === "enable") {
-              void mutate({
-                operation: "pluginConfigure",
-                id: detail.id,
-                enabled: true,
-                scope: "project",
-                expectedRevision: catalogRevision(),
-              });
-              return;
-            }
-            if (next === "queryOriginal") {
-              void recoverSubmission();
-              return;
-            }
-            if (next === "configure" && detail.userConfiguration?.missingRequired.length) {
-              document
-                .querySelector<HTMLElement>("[data-plugin-configuration]")
-                ?.scrollIntoView({ block: "nearest" });
-              return;
-            }
-            if (next === "connections" || next === "configure")
-              document
-                .querySelector<HTMLElement>("[data-plugin-connections]")
-                ?.scrollIntoView({ block: "nearest" });
-            else {
-              setDetailsOpen(true);
-              document
-                .querySelector<HTMLElement>("[data-plugin-components]")
-                ?.scrollIntoView({ block: "nearest" });
-            }
-          }}
-        />
-      )}
       {pendingKind === "unknown" ? (
         <section
           className="plugin-status-panel"
@@ -159,7 +90,6 @@ export function PluginDetailStatus({
               <p>{t("settings.pluginCenter.resultUnconfirmed")}</p>
             </div>
             <div className="plugin-service-actions">
-              {recoveryButton}
               <Button
                 variant="outline"
                 aria-expanded={submissionDetails}
@@ -250,6 +180,8 @@ export function PluginDetailStatus({
             void refresh();
             void readDetail(detail.id);
           }}
+          primary={primary}
+          onReviewChange={onReviewChange}
           summaryPlacement="components"
           onFacts={onConnectionFacts}
           onAuthActivity={onAuthActivity}

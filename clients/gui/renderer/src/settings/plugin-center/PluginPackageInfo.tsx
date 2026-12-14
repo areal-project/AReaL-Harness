@@ -1,10 +1,10 @@
+import { ArrowUpRight, Command } from "lucide-react";
+import { Button, Switch } from "@areal/ui";
 import type { PluginSession } from "./usePluginSession.js";
 import { useI18n } from "../../i18n/IntlProvider.js";
 import { supportBlocked } from "../PluginComponentSupport.js";
-import { Button } from "../../components/ui/button.js";
 import { Feedback } from "../common.js";
-import type { Data } from "../../services.js";
-import { pluginMcpStateLabel } from "../pluginResources.js";
+import type { CenterSkill } from "../PluginSkillsPage.js";
 import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginDrafts } from "./usePluginDrafts.js";
 import type { PluginDetailPresentation } from "./pluginDetailPresentation.js";
@@ -14,129 +14,163 @@ export function PluginPackageInfo({
   drafts,
   presentation,
   detail,
+  openSkill,
+  canTry,
+  onToggle,
 }: {
-  session: Pick<PluginSession, "controls" | "operationState">;
+  session: Pick<PluginSession, "host" | "operationState" | "reads">;
   drafts: PluginDrafts;
   presentation: PluginDetailPresentation;
   detail: PluginDetail;
+  openSkill: (skill: CenterSkill) => void;
+  canTry: boolean;
+  onToggle: (id: string, enabled: boolean) => void;
 }) {
-  const { controls, operationState } = session;
-  const { metadataCopy, copyMetadataLink, connectionLoading, connectionError } = controls;
-  const { disabled } = operationState;
-  const { draftBusy, startPluginDraft } = drafts;
-  const {
-    managing,
-    detailSnapshot,
-    detailContent,
-    detailInterface,
-    detailSkills,
-    hostReady,
-    declaredMcp,
-  } = presentation;
   const { t } = useI18n();
-  if (managing) return null;
+  const { detailContent, detailInterface, detailSkills, declaredMcp } = presentation;
+  const { projectId } = session.host;
+  const prompts = detailInterface.defaultPrompt.filter((text) => text.trim());
+  const name = detailContent?.displayName || detailContent?.name || detail.id;
+  const blocked = supportBlocked(detail.installedComponentSupport, detail.installedDigest);
   return (
     <>
-      {(detailInterface.longDescription || detailContent?.description) && (
-        <p className="plugin-long-description">
-          {detailInterface.longDescription || detailContent?.description}
-        </p>
+      {!!prompts.length && (
+        <div
+          className="plugin-usage-examples"
+          role="group"
+          aria-label={t("settings.pluginCenter.usageExamples")}
+        >
+          {prompts.map((text, index) => (
+            <Button
+              key={index}
+              variant="surface"
+              size="auto"
+              align="start"
+              disabled={!canTry}
+              onClick={() => void drafts.startPluginDraft(detail, text)}
+            >
+              <span className="plugin-prompt-text">{text}</span>
+              <ArrowUpRight aria-hidden />
+            </Button>
+          ))}
+        </div>
       )}
-      {Array.isArray(detailInterface.defaultPrompt) && detailInterface.defaultPrompt.length > 0 && (
-        <section className="plugin-detail-resources">
-          <h2>{t("settings.pluginCenter.usageExamples")}</h2>
-          <div className="plugin-usage-examples">
-            {detailInterface.defaultPrompt.map((text: string) => (
-              <Button
-                key={text}
-                variant="outline"
-                disabled={
-                  !detail.installed ||
-                  disabled ||
-                  !detail.enabled ||
-                  draftBusy ||
-                  !hostReady ||
-                  supportBlocked(detail.installedComponentSupport, detail.installedDigest)
-                }
-                onClick={() => void startPluginDraft(detail, text)}
-              >
-                {text}
-              </Button>
-            ))}
+      {detailInterface.longDescription &&
+        detailInterface.longDescription !== detailContent?.description && (
+          <p className="plugin-long-description">{detailInterface.longDescription}</p>
+        )}
+      {!!detailSkills.length && (
+        <section
+          aria-label={detail.installed ? t("settings.pluginCenter.installedSkills") : "Skills"}
+          className="plugin-skills-list"
+        >
+          <div className="plugin-section-heading">
+            <h2>
+              Skills <span className="plugin-skill-count">{detailSkills.length}</span>
+            </h2>
+            <span>
+              {t(
+                detail.installed
+                  ? "settings.pluginCenter.scopeHint"
+                  : "settings.pluginCenter.skillPreview",
+              )}
+            </span>
           </div>
-        </section>
-      )}
-      {detailSkills.length > 0 && (
-        <section aria-label="Skills" className="plugin-detail-resources">
-          <h2>Skills</h2>
-          <ul className="plugin-component-list">
-            {detailSkills.map((skill) => (
-              <li key={skill.id}>
-                <strong>{skill.name}</strong>
-                <p>{skill.description}</p>
-                {detail.installed &&
-                  detail.componentChoices?.disabledSkills?.includes(skill.id) && (
-                    <p>{t("settings.pluginCenter.componentOffInProject")}</p>
+          {detailSkills.map((skill) => {
+            const requested = !detail.componentChoices?.disabledSkills?.includes(skill.id);
+            const enabled = detail.enabled && requested && !blocked;
+            return (
+              <div className="plugin-skill-entry" key={skill.id}>
+                <span className="plugin-skill-glyph">
+                  <Command aria-hidden size={16} />
+                </span>
+                <div className="plugin-service-info">
+                  {detail.installed && enabled ? (
+                    <Button
+                      variant="inline-link"
+                      size="none"
+                      align="start"
+                      wrap
+                      onClick={() =>
+                        openSkill({
+                          ...skill,
+                          key: `${detail.id}:${skill.id}`,
+                          sourceLabel: {
+                            id: "settings.pluginCenter.pluginsValue",
+                            values: { value0: name },
+                          },
+                          scope: "plugin",
+                          pluginId: detail.id,
+                          projectId,
+                          enabled,
+                        })
+                      }
+                    >
+                      {skill.name}
+                    </Button>
+                  ) : (
+                    <strong>{skill.name}</strong>
                   )}
-              </li>
-            ))}
-          </ul>
+                  <p>{skill.description}</p>
+                  {detail.installed && !enabled && (
+                    <p>
+                      {t(
+                        !requested
+                          ? "settings.pluginCenter.componentOffInProject"
+                          : !detail.enabled
+                            ? "settings.pluginCenter.disabledInCurrentProject"
+                            : "operations.blockedSnapshot",
+                      )}
+                    </p>
+                  )}
+                </div>
+                {detail.installed && (
+                  <Switch
+                    checked={requested}
+                    disabled={session.operationState.disabled || session.reads.detailLoading}
+                    aria-label={t("settings.pluginCenter.enableSkillInProject", {
+                      name: skill.name,
+                    })}
+                    onCheckedChange={(enabled) => onToggle(skill.id, enabled)}
+                  />
+                )}
+              </div>
+            );
+          })}
         </section>
       )}
-      {declaredMcp && (
+      {!detail.installed && declaredMcp && (
         <section
           className="plugin-detail-resources"
           aria-label={t("settings.pluginCenter.mcpConnections")}
         >
           <h2>{t("settings.pluginCenter.mcpConnections")}</h2>
-          {detail.installed && detailSnapshot ? (
-            <>
-              {detailSnapshot.servers.map((server: Data) => (
-                <div className="plugin-content-connection" key={server.serverId}>
-                  <strong>{server.config?.title || server.serverId}</strong>
-                  <p>{pluginMcpStateLabel(server.state, t)}</p>
-                  {["required", "optional", "none"].includes(server.authentication) && (
-                    <p>
-                      {t(
-                        server.authentication === "required"
-                          ? "settings.pluginCenter.declaredAuthenticationRequired"
-                          : server.authentication === "optional"
-                            ? "settings.pluginCenter.declaredAuthenticationOptional"
-                            : "settings.pluginCenter.declaredNoAuthentication",
-                      )}
-                    </p>
-                  )}
-                </div>
-              ))}
-              {!detailSnapshot.servers.length && (
-                <p>{t("settings.pluginCenter.mcpDeclarationNeedsReview")}</p>
-              )}
-            </>
-          ) : detail.installed ? (
-            <>
-              <Feedback error={connectionError} />
-              <p>
-                {t(
-                  connectionLoading
-                    ? "settings.pluginConnectionPanel.loadingConnectionStatus"
-                    : "settings.pluginCenter.mcpDeclarationNeedsReview",
-                )}
-              </p>
-            </>
-          ) : (
-            <p>{t("settings.pluginCenter.mcpDeclaredInstallToReview")}</p>
-          )}
+          <p>{t("settings.pluginCenter.mcpDeclaredInstallToReview")}</p>
           <p className="plugin-status-note">{t("settings.pluginCenter.installDoesNotConnect")}</p>
         </section>
       )}
+    </>
+  );
+}
+
+export function PluginMetadata({
+  session,
+  presentation,
+}: {
+  session: Pick<PluginSession, "controls">;
+  presentation: PluginDetailPresentation;
+}) {
+  const { t } = useI18n();
+  const { detailInterface } = presentation;
+  const { metadataCopy, copyMetadataLink } = session.controls;
+  return (
+    <>
       {(detailInterface.developerName ||
         detailInterface.category ||
-        detailContent?.version ||
         detailInterface.websiteUrl ||
         detailInterface.privacyPolicyUrl ||
         detailInterface.termsOfServiceUrl) && (
-        <section className="plugin-detail-resources">
-          <h2>{t("settings.pluginCenter.pluginInformation")}</h2>
+        <>
           <dl className="plugin-metadata">
             {detailInterface.developerName && (
               <>
@@ -148,12 +182,6 @@ export function PluginPackageInfo({
               <>
                 <dt>{t("settings.pluginCenter.category")}</dt>
                 <dd>{detailInterface.category}</dd>
-              </>
-            )}
-            {detailContent?.version && (
-              <>
-                <dt>{t("settings.pluginCenter.packageVersion")}</dt>
-                <dd>{detailContent?.version}</dd>
               </>
             )}
             {detailInterface.websiteUrl && (
@@ -241,7 +269,7 @@ export function PluginPackageInfo({
               }
             />
           )}
-        </section>
+        </>
       )}
     </>
   );

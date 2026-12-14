@@ -1,6 +1,6 @@
 import type { PluginPresentation } from "./pluginPresentation.js";
 import { useI18n, type MessageId } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
+import { Button, FeedbackNotice } from "@areal/ui";
 
 export const pluginStateMessages: Record<PluginPresentation["state"], MessageId> = {
   unknown: "settings.pluginCenter.operationResultUnconfirmed",
@@ -16,49 +16,59 @@ export const pluginStateMessages: Record<PluginPresentation["state"], MessageId>
   reviewMcp: "settings.pluginConnectionPanel.waitingToConnect",
   available: "settings.pluginCenter.declaredComponentsAvailable",
 };
-const actions: Partial<Record<PluginPresentation["nextAction"], MessageId>> = {
-  connectProject: "settings.pluginCenter.connectProjectBackend",
-  chooseProject: "settings.pluginCenter.chooseProjectToInstall",
-  queryOriginal: "settings.pluginCenter.checkPluginSubmission",
-  install: "settings.pluginCenter.reviewInstallation",
-  enable: "settings.pluginCenter.enablePlugin",
-  components: "operations.viewRequirements",
-  refresh: "settings.pluginCenter.refreshSnapshot",
-  configure: "settings.pluginConnectionPanel.connectionConfigurationRequired",
-  connections: "settings.pluginConnectionPanel.pluginConnectionStatus",
-};
+
 export function PluginOverview({
   presentation,
-  onNext,
-  disabled,
+  readiness,
+  onDeclarations,
+  onConnections,
+  showAction,
+  unsupported,
 }: {
   presentation: PluginPresentation;
-  onNext: () => void;
-  disabled: boolean;
+  readiness: string;
+  onDeclarations: () => void;
+  onConnections: () => void;
+  showAction: boolean;
+  unsupported: boolean;
 }) {
   const { t } = useI18n();
-  const action = actions[presentation.nextAction];
+  const { state, nextAction, skillsAvailable } = presentation;
+  const connections = nextAction === "connections" && !unsupported;
+  const message =
+    readiness ||
+    (state === "notObserved"
+      ? t(
+          nextAction === "refresh"
+            ? "operations.unverifiedSupport"
+            : "settings.pluginCenter.runtimeNotObserved",
+        )
+      : state === "partial" && unsupported && skillsAvailable
+        ? t("settings.pluginCenter.partialSkills")
+        : state === "partial" || state === "blocked"
+          ? t(pluginStateMessages[state])
+          : "");
+  if (!message) return null;
   return (
-    <section className="plugin-status-panel" aria-label={t("settings.pluginCenter.pluginOverview")}>
-      <h2>{t(pluginStateMessages[presentation.state])}</h2>
-      <p className="plugin-status-description">
-        {t(
-          presentation.state === "notObserved"
-            ? "settings.pluginCenter.runtimeNotObserved"
-            : "settings.pluginCenter.componentFactsRemainIndependent",
-        )}
-      </p>
-      {presentation.skillsAvailable && (
-        <p>{t("settings.pluginCenter.skillsInstalledAndEnabled")}</p>
-      )}
-      {presentation.hookReviewRequired && (
-        <p>{t("settings.pluginCenter.hooksRequireSeparateReview")}</p>
-      )}
-      {action && (
-        <Button disabled={disabled} onClick={onNext}>
-          {t(action)}
-        </Button>
-      )}
-    </section>
+    <FeedbackNotice
+      tone={state === "blocked" ? "error" : "warning"}
+      message={message}
+      actions={
+        showAction &&
+        (connections || unsupported || nextAction === "components") && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={connections ? onConnections : onDeclarations}
+          >
+            {t(
+              connections
+                ? "settings.pluginCenter.viewConnections"
+                : "settings.pluginCenter.viewDeclarations",
+            )}
+          </Button>
+        )
+      }
+    />
   );
 }

@@ -3,7 +3,7 @@ import { currentErrorText } from "../errors/currentErrorText.js";
 import { Input } from "@areal/ui";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { Feedback } from "./common.js";
 
@@ -25,6 +25,8 @@ type HookView = {
   diagnostics: string[];
 };
 type Props = {
+  primary?: boolean;
+  onReviewChange?: (active: boolean) => void;
   projectId: string;
   id: string;
   installedDigest: string;
@@ -119,6 +121,8 @@ export function PluginHookSettings({
   api,
   onConfigure,
   refreshKey,
+  primary = true,
+  onReviewChange,
 }: Props) {
   const { t } = useI18n();
   const [view, setView] = useState<HookView>();
@@ -176,6 +180,10 @@ export function PluginHookSettings({
     ? JSON.stringify([id, installedDigest, current.definitionDigest])
     : undefined;
   const reviewed = !!identity && reviewedIdentity === identity;
+  useLayoutEffect(() => {
+    onReviewChange?.(reviewed);
+    return () => onReviewChange?.(false);
+  }, [onReviewChange, reviewed]);
   const hasCommands =
     current?.definitions.some((entry) => entry.definition.handler.type === "command") ?? false;
   const readOnlyReviewed = reviewed && !!identity && readOnlyReviewedIdentity === identity;
@@ -355,7 +363,11 @@ export function PluginHookSettings({
                 </label>
               )}
               <div className="settings-form-actions">
-                <Button disabled={blocked || !reviewed} onClick={() => void configure(true)}>
+                <Button
+                  variant={primary && reviewed ? "default" : "outline"}
+                  disabled={blocked || !reviewed}
+                  onClick={() => void configure(true)}
+                >
                   {t("settings.pluginHookSettings.trustAndEnableCurrentHooks")}
                 </Button>
                 <Button

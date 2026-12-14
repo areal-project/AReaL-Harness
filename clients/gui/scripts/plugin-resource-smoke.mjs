@@ -282,7 +282,9 @@ export async function verifyPluginResourceSlice({
       .getByTestId("plugin-detail-page")
       .getByRole("heading", { name: "Hello Plugin", exact: true })
       .waitFor();
-    await button("卸载插件").waitFor();
+    await button("更多插件操作").click();
+    await page.getByRole("menuitem", { name: "卸载插件", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
     await button("返回插件列表").focus();
     await page.keyboard.press("Enter");
     await row().waitFor();
@@ -301,7 +303,7 @@ export async function verifyPluginResourceSlice({
     );
     await shot("resource-plugin-list-return");
     await row().press("Enter");
-    await button("管理启用范围").click();
+    await page.getByText("启用范围与项目覆盖", { exact: true }).click();
     await button("资源范围 用户").click();
     await page.getByRole("menuitemradio", { name: "当前项目", exact: true }).click();
     await arm("pluginConfigure", "mutation-block");

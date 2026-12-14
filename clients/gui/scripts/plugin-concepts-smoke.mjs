@@ -602,13 +602,15 @@ async function detailFromResource(row) {
   await detail.getByRole("heading", { name: fixture.pluginName, exact: true }).waitFor();
   await reconcilePluginSubmission(detail);
   const sourceDetails = detail.locator("#plugin-source-details");
-  const revealDetails = detail.getByRole("button", { name: "查看详情", exact: true });
-  if (await revealDetails.isVisible()) await revealDetails.click();
+  const revealDetails = detail.getByText("来源与安装详情", { exact: true });
+  if (!(await sourceDetails.isVisible())) await revealDetails.click();
   const pluginIdentity = sourceDetails.getByText(fixture.pluginId, { exact: true });
   if (!(await pluginIdentity.isVisible()))
     await detail.getByText("技术详情", { exact: true }).click();
   await pluginIdentity.waitFor();
-  await detail.getByRole("button", { name: "卸载插件", exact: true }).waitFor();
+  await button("更多插件操作").click();
+  await page.getByRole("menuitem", { name: "卸载插件", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   assert.equal(await page.getByRole("dialog").count(), 0, "plugin details are a content page");
   return detail;
 }

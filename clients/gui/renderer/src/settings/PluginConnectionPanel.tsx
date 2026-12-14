@@ -1,6 +1,6 @@
 import type { PluginCommand, PluginMutate } from "./pluginTypes.js";
 import { useI18n, type UiMessage } from "../i18n/IntlProvider.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { Feedback } from "./common.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
@@ -15,6 +15,8 @@ import type { Data } from "../services.js";
 type AuthState = "notStarted" | "pending" | "ready" | "failed" | "cancelled" | "unknown";
 type Props = {
   summaryPlacement?: "standalone" | "components";
+  primary?: boolean;
+  onReviewChange?: (active: boolean) => void;
   onFacts?: (facts: PluginConnectionFacts) => void;
   projectId: string;
   detail: PluginDetail;
@@ -34,6 +36,8 @@ export function PluginConnectionPanel({
   projectId,
   summaryPlacement = "standalone",
   onFacts,
+  primary = true,
+  onReviewChange,
   detail,
   snapshot,
   loading,
@@ -202,6 +206,15 @@ export function PluginConnectionPanel({
     configurationBlocked,
     mappingRequired,
   ]);
+  const authTarget =
+    authenticatedServers.find(
+      (server) => auth[server.serverId] === "pending" || auth[server.serverId] === "unknown",
+    ) ?? authenticatedServers.find(needsAuth);
+  const reviewing = !loading && !!snapshot && (consentOpen || !!authTarget);
+  useLayoutEffect(() => {
+    onReviewChange?.(reviewing);
+    return () => onReviewChange?.(false);
+  }, [onReviewChange, reviewing]);
   const title =
     loading || !snapshot
       ? t("settings.pluginConnectionPanel.loadingConnectionStatus")
@@ -263,9 +276,10 @@ export function PluginConnectionPanel({
                             "settings.pluginConnectionPanel.confirmThatYouTrustTheCurrentInstallation",
                           );
 
-  return (
+  const panel = (
     <section
       data-plugin-connections
+      tabIndex={-1}
       className="plugin-status-panel"
       aria-label={t("settings.pluginConnectionPanel.pluginConnectionStatus")}
     >
@@ -275,7 +289,10 @@ export function PluginConnectionPanel({
           <p className="plugin-status-description">{description}</p>
         </>
       ) : (
-        <h3>MCP</h3>
+        <>
+          <h3>{t("settings.pluginCenter.connectionHeading", { status: title })}</h3>
+          <p className="plugin-status-description">{description}</p>
+        </>
       )}
       {servers.length > 0 && (
         <p className="plugin-status-note">
@@ -336,6 +353,7 @@ export function PluginConnectionPanel({
                       {pending ? (
                         <>
                           <Button
+                            variant={primary && server === authTarget ? "default" : "outline"}
                             disabled={blocked}
                             onClick={() => void authenticate(server, "status")}
                           >
@@ -353,6 +371,7 @@ export function PluginConnectionPanel({
                         </>
                       ) : requires ? (
                         <Button
+                          variant={primary && server === authTarget ? "default" : "outline"}
                           disabled={blocked}
                           onClick={() => void authenticate(server, "start")}
                         >
@@ -406,7 +425,7 @@ export function PluginConnectionPanel({
             !mappingRequired && (
               <>
                 {!consentOpen ? (
-                  <Button disabled={blocked} onClick={() => setConsentOpen(true)}>
+                  <Button variant="outline" onClick={() => setConsentOpen(true)} disabled={blocked}>
                     {t("settings.pluginConnectionPanel.reviewAndConnect")}
                   </Button>
                 ) : (
@@ -428,6 +447,7 @@ export function PluginConnectionPanel({
                     </p>
                     <div className="plugin-service-actions">
                       <Button
+                        variant={primary && !authTarget ? "default" : "outline"}
                         disabled={blocked}
                         onClick={() => {
                           if (!detail.installedDigest) return;
@@ -480,4 +500,22 @@ export function PluginConnectionPanel({
       )}
     </section>
   );
+  if (
+    summaryPlacement === "components" &&
+    connected &&
+    !reviewing &&
+    !loading &&
+    !error &&
+    !authError &&
+    !snapshot?.diagnostics?.length
+  )
+    return (
+      <SettingsDisclosure
+        className="plugin-detail-fold"
+        title={t("settings.pluginCenter.connectionHeading", { status: title })}
+      >
+        {panel}
+      </SettingsDisclosure>
+    );
+  return panel;
 }

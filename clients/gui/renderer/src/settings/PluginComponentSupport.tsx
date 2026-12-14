@@ -1,6 +1,6 @@
 import { useI18n, type Translate } from "../i18n/IntlProvider.js";
 import type { ManagementResponseMap } from "../services.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+
 export type PackageComponentSupport = NonNullable<
   ManagementResponseMap["plugin"]["componentSupport"]
 >;
@@ -102,42 +102,41 @@ export function PluginComponentSupport({
       )}
       <p>{t("operations.profileAdmission")}</p>
       <p>{t("operations.separateTrust")}</p>
-      <SettingsDisclosure title={t("operations.viewRequirements")}>
-        <p>
-          {t("operations.snapshot")} <code>{report.digest}</code>
-        </p>
-        {!report.components.length && <p>{t("operations.noComponents")}</p>}
-        <ul>
-          {report.components.map((row, index) => (
-            <li key={`${row.sourceField}:${index}`}>
-              <strong>
-                {kinds(t)[row.kind] ?? row.kind} · {statuses(t)[row.status]}
-                {row.required ? t("operations.required") : ""}
-              </strong>
+
+      <p>
+        {t("operations.snapshot")} <code>{report.digest}</code>
+      </p>
+      {!report.components.length && <p>{t("operations.noComponents")}</p>}
+      <ul>
+        {report.components.map((row, index) => (
+          <li key={`${row.sourceField}:${index}`}>
+            <strong>
+              {kinds(t)[row.kind] ?? row.kind} · {statuses(t)[row.status]}
+              {row.required ? t("operations.required") : ""}
+            </strong>
+            <p>
+              <code>{row.sourceField}</code>
+            </p>
+            {row.reasonCodes.map((reason) => (
+              <p key={reason}>{reasonText(reason, t)}</p>
+            ))}
+            {row.supportedSchema && (
               <p>
-                <code>{row.sourceField}</code>
+                {t("operations.parsingContract")} <code>{row.supportedSchema}</code>
               </p>
-              {row.reasonCodes.map((reason) => (
-                <p key={reason}>{reasonText(reason, t)}</p>
-              ))}
-              {row.supportedSchema && (
-                <p>
-                  {t("operations.parsingContract")} <code>{row.supportedSchema}</code>
-                </p>
-              )}
-              {!!row.activationRequirements.length && (
-                <p>
-                  {t("operations.requirements")}
-                  {row.activationRequirements
-                    .map((value) => requirements(t)[value] ?? value)
-                    .join("、")}
-                  。
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      </SettingsDisclosure>
+            )}
+            {!!row.activationRequirements.length && (
+              <p>
+                {t("operations.requirements")}
+                {row.activationRequirements
+                  .map((value) => requirements(t)[value] ?? value)
+                  .join("、")}
+                。
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

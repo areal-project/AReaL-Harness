@@ -44,8 +44,6 @@ export function usePluginDetailControls({
   useEffect(() => {
     if (installReview) installReviewPanel.current?.focus();
   }, [installReview, busy]);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [scopeOpen, setScopeOpen] = useState(false);
   const [submissionDetails, setSubmissionDetails] = useState(false);
   const [copiedDigest, setCopiedDigest] = useState(false);
   const [metadataCopy, setMetadataCopy] = useState<{
@@ -64,8 +62,6 @@ export function usePluginDetailControls({
   useEffect(() => {
     setPreview((current) => (current?.id === selected ? current : null));
     setInstallReview(false);
-    setDetailsOpen(false);
-    setScopeOpen(false);
     setSubmissionDetails(false);
     setCopiedDigest(false);
     setMetadataCopy(null);
@@ -73,8 +69,6 @@ export function usePluginDetailControls({
   }, [selected]);
   useEffect(() => {
     setInstallReview(false);
-    setDetailsOpen(false);
-    setScopeOpen(false);
     setSubmissionDetails(false);
     setCopiedDigest(false);
     setMetadataCopy(null);
@@ -135,10 +129,6 @@ export function usePluginDetailControls({
     installReview,
     setInstallReview,
     installReviewPanel,
-    detailsOpen,
-    setDetailsOpen,
-    scopeOpen,
-    setScopeOpen,
     submissionDetails,
     setSubmissionDetails,
     copiedDigest,

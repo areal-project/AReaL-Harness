@@ -46,9 +46,6 @@ export function pluginDetailPresentation({
     detailContent?.components.includes("mcp");
   const connectionManagement =
     declaredMcp || !!detailSnapshot?.connectors.length || !!detailSnapshot?.diagnostics?.length;
-  const componentWarning =
-    detailSupport?.components.some((row) => row.status !== "supported") ||
-    detailSupport?.compatibility.state === "blocked";
   const detailPresentation = detail
     ? presentPlugin({
         detail,
@@ -78,7 +75,7 @@ export function pluginDetailPresentation({
     detailSupport,
     declaredMcp,
     connectionManagement,
-    componentWarning,
+
     detailPresentation,
   };
 }

@@ -383,6 +383,7 @@ try {
   await button("查看插件 " + pluginId).click();
   const detailUrl = page.url(),
     windowCount = (await app.windows()).length;
+  await page.getByText("来源与安装详情", { exact: true }).click();
   await button("复制隐私政策链接").click();
   await page.getByText(/^已复制隐私政策链接。$/).waitFor();
   assert.equal(
@@ -404,7 +405,9 @@ try {
   );
   assert.equal(await button("安装到用户").isEnabled(), true);
   await button("安装到用户").click();
-  await button("卸载插件").waitFor();
+  await button("更多插件操作").click();
+  await page.getByRole("menuitem", { name: "卸载插件", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   const connections = page.getByRole("region", { name: "插件连接状态", exact: true });
   const authService = connections
     .locator(".plugin-service-row")
@@ -671,6 +674,8 @@ try {
     path: join(scratch, "native-api-key-connected.png"),
     animations: "disabled",
   });
+  const mcpDetails = page.locator("summary").filter({ hasText: "MCP · 已连接" });
+  if (await mcpDetails.isVisible()) await mcpDetails.click();
   await button("断开并撤销信任").click();
   await poll(
     () => call("pluginMcp"),

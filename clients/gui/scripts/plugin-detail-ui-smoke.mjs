@@ -167,7 +167,7 @@ async function checkProjectRecovery() {
     structuredClone(window.pluginFixture.pending),
   );
   assert.equal(await skillSwitch.isEnabled(), false);
-  await page.getByText(/areal\/mcp\/configure/).waitFor();
+  await page.getByText(/^MCP 配置 · /).waitFor();
   await page.getByText(/00000000-0000-4000-a000-000000000222/).waitFor();
   const previousCalls = await page.evaluate(() => window.pluginFixture.calls.length);
   await button("查看项目操作").click();
@@ -220,7 +220,7 @@ try {
       const before = await page.evaluate(() => window.pluginFixture.calls.length);
       await open(mode);
       await page
-        .getByText(/^尚未观察当前项目的运行状态。目录与支持信息来自本地 Store 快照。$/)
+        .getByText(/^连接项目以查看插件状态并继续操作。$/)
         .first()
         .waitFor();
       const calls = await page.evaluate(
@@ -262,13 +262,13 @@ try {
       false,
     );
     await button("连接项目后台").click();
-    await button("检查安装内容").waitFor();
+    await button("安装").waitFor();
     await page.waitForFunction(() =>
       [...document.querySelectorAll("button")].some(
-        (button) => button.textContent?.trim() === "检查安装内容" && !button.disabled,
+        (button) => button.textContent?.trim() === "安装" && !button.disabled,
       ),
     );
-    await button("检查安装内容").click();
+    await button("安装").click();
     await button("安装到用户").waitFor();
     assert.equal(await button("安装到用户").isEnabled(), true);
     const continuation = await page.evaluate(
@@ -290,7 +290,9 @@ try {
     assert.equal(await button("安装到用户").isEnabled(), true);
     await capture("install-review");
     await button("安装到用户").click();
-    await button("卸载插件").waitFor();
+    await button("更多插件操作").click();
+    await page.getByRole("menuitem", { name: "卸载插件", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
     assert.equal(
       await page.evaluate(
         () =>
@@ -321,6 +323,7 @@ try {
       beforeConnect,
     );
     await button("信任并连接").click();
+    await page.locator("summary").filter({ hasText: "MCP · 已连接" }).click();
     await button("断开并撤销信任").waitFor();
     await capture("connected");
     checks.push(
@@ -349,14 +352,17 @@ try {
       await button("GitHub").click();
       await page.getByRole("heading", { name: "连接结果待确认", exact: true }).waitFor();
       await button("查看连接结果").click();
-      if (mode === "unknown") await button("断开并撤销信任").waitFor();
+      if (mode === "unknown") {
+        await page.locator("summary").filter({ hasText: "MCP · 已连接" }).click();
+        await button("断开并撤销信任").waitFor();
+      }
       if (mode === "unresolved")
         await page.getByRole("heading", { name: "连接结果待确认", exact: true }).waitFor();
-      if (mode === "failed")
-        await page
-          .getByText(/PLUGIN_EXECUTION_FAILED_SENTINEL/)
-          .first()
-          .waitFor();
+      if (mode === "failed") {
+        const notice = page.getByTestId("feedback-notice").getByRole("alert");
+        await notice.getByText("操作没有完成，请重试。", { exact: true }).waitFor();
+        assert.equal(await page.getByText(/PLUGIN_EXECUTION_FAILED_SENTINEL/).count(), 0);
+      }
       assert.equal(
         await page.evaluate(
           () =>
@@ -374,6 +380,7 @@ try {
     await page.locator("#plugin-config-TITLE").fill("Public title");
     await page.locator("#plugin-config-TOKEN").fill("TRANSIENT_FIXTURE_SECRET");
     await button("保存插件配置").click();
+    await page.getByText("插件配置", { exact: true }).click();
     await page.locator("#plugin-config-TOKEN").waitFor();
     await page.waitForFunction(() => document.querySelector("#plugin-config-TOKEN")?.value === "");
     assert.equal(await page.locator("#plugin-config-TITLE").inputValue(), "Public title");
@@ -381,6 +388,8 @@ try {
     await capture("configuration-saved");
     checks.push("configuration masks saved secrets and clears transient password input after save");
     await open("templates");
+    await page.getByText("命令", { exact: true }).click();
+    await page.getByText("智能体", { exact: true }).click();
     await page.getByLabel("命令参数", { exact: true }).fill("file with spaces.ts --strict");
     await button("提交到当前任务").click();
     const sent = await page.evaluate(() =>
@@ -403,7 +412,9 @@ try {
     );
     await checkProjectRecovery();
     await page.evaluate(() => window.pluginFixture.language("en"));
-    await button("Uninstall plugin").waitFor();
+    await button("More plugin actions").click();
+    await page.getByRole("menuitem", { name: "Uninstall plugin", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
     await capture("english");
     await page.setViewportSize({ width: 900, height: 850 });
     await page.evaluate(() => document.documentElement.classList.add("dark"));
