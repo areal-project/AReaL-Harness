@@ -1,0 +1,24 @@
+clients/gui/packages/browser-automation/acceptance/transfer.test.cjs
+  s_ba6722e06647c5::t_8333d2a70560b4 311-315,325-327,332-335,344
+clients/gui/packages/browser-automation/src/features/transfer.ts
+  s_ba6722e06647c5::t_8333d2a70560b4 17,53,57,184,217,592
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ba75f770ca1712b29cbab1d8ac070e9225c7f5c6",
+  "prompts": {},
+  "sessions": {
+    "s_ba6722e06647c5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26cdb-dfea-7321-9c20-ce4a5a2a6500",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8333d2a70560b4": 5
+  }
+}

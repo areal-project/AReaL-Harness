@@ -1,0 +1,24 @@
+clients/gui/scripts/browser-attach-smoke.mjs
+  s_3b0bf57fb6c697::t_5fa3a9715c882b 7-11,225-228,237-242
+clients/gui/packages/client/src/browser.ts
+  s_3b0bf57fb6c697::t_5fa3a9715c882b 1,239-242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fc52343968009b33ae4ee90e7517028d2fa4ee2d",
+  "prompts": {},
+  "sessions": {
+    "s_3b0bf57fb6c697": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aff-cd09-7202-a8ae-83bdd0e7bbb1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5fa3a9715c882b": 1
+  }
+}

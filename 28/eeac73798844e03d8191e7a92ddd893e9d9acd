@@ -1,0 +1,86 @@
+clients/nsh/features/chat/ChatFeature.tsx
+  s_b76161bdd59826::t_9f8daca834548a 477
+  s_b76161bdd59826::t_d8a5811687cd45 1,583
+  s_b76161bdd59826::t_6586e7efbd14b7 461,476,558-559
+  s_b76161bdd59826::t_94ad4670fd1c4f 43,475
+  s_b76161bdd59826::t_5436d38264d4f2 460,557,582,595-605
+clients/nsh/tests/Window.test.tsx
+  s_b76161bdd59826::t_7fe04def833050 4-8
+  s_b76161bdd59826::t_f0d868cb6e40a2 38-42
+  s_b76161bdd59826::t_73b76bb66db588 1-3,9-25,27-37,43
+  s_b76161bdd59826::t_b595da832e6cd3 26
+clients/nsh/scripts/smoke.sh
+  s_b76161bdd59826::t_5436d38264d4f2 25-29,66-74
+  s_b76161bdd59826::t_de3aee897c79db 75
+clients/nsh/ui-kit/SurfacePrimitives.tsx
+  s_b76161bdd59826::t_d8a5811687cd45 2,58-60,82
+  s_b76161bdd59826::t_5436d38264d4f2 81,90
+  s_b76161bdd59826::t_3b19166bc31263 100
+clients/nsh/verification/src/main.rs
+  s_b76161bdd59826::t_d8a5811687cd45 13-14
+clients/nsh/app-shell/AppShell.tsx
+  s_b76161bdd59826::t_9f8daca834548a 198,252-257
+  s_b76161bdd59826::t_5436d38264d4f2 196,224,251,258-278
+  s_b76161bdd59826::t_6586e7efbd14b7 197
+clients/nsh/README.md
+  s_b76161bdd59826::t_a6107b0fb567b9 3,7-8,10,44,49,51,55-59,61-81,83-84
+  s_b76161bdd59826::t_eca9d67dc3bd55 60,82
+clients/nsh/App.test.tsx
+  s_b76161bdd59826::t_f0d868cb6e40a2 404-413
+  s_b76161bdd59826::t_8ffeee3d3e1973 237
+clients/nsh/tests/Editor.test.tsx
+  s_b76161bdd59826::t_1fae40a06e6db4 1-4,6-8
+  s_b76161bdd59826::t_d4c024520e085f 5
+clients/nsh/tests/EditorProbe.tsx
+  s_b76161bdd59826::t_1fae40a06e6db4 1-18
+clients/nsh/nsh.json
+  s_b76161bdd59826::t_d8a5811687cd45 9-11
+clients/nsh/verification/Cargo.toml
+  s_b76161bdd59826::t_d8a5811687cd45 14-15
+  s_b76161bdd59826::t_827924fcd167ef 11-13,16-18
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_b76161bdd59826::t_bcb488c548ca68 716,718,746,748
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_b76161bdd59826::t_1d2d16d515e841 12
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_b76161bdd59826::t_78fd293028c9df 245-257
+clients/nsh/nsh.lock
+  s_b76161bdd59826::t_590d5c6ac18f44 9-30
+clients/nsh/rust-toolchain.toml
+  s_b76161bdd59826::t_5dab8e10b8f251 2-3
+clients/nsh/verification/Cargo.lock
+  s_b76161bdd59826::t_b7a97dd15f4f76 2068,2070,2080-2081,2096,2098,2136,2138,2164,2166-2167,2173,2175-2194,2198,2200,2224,2226,2238,2240,2253,2255,2268,2270,2979-2991
+clients/nsh/verification/tests/markdown.rs
+  s_b76161bdd59826::t_2d367724c8a87c 1-53
+clients/nsh/verification/verify.sh
+  s_b76161bdd59826::t_08c65bc922511d 1-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "28eeac73798844e03d8191e7a92ddd893e9d9acd",
+  "prompts": {},
+  "sessions": {
+    "s_b76161bdd59826": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26a80-1794-7493-b86f-588bdb8a6977",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1fae40a06e6db4": 1,
+    "t_5436d38264d4f2": 1,
+    "t_6586e7efbd14b7": 2,
+    "t_73b76bb66db588": 1,
+    "t_7fe04def833050": 2,
+    "t_94ad4670fd1c4f": 2,
+    "t_9f8daca834548a": 2,
+    "t_a6107b0fb567b9": 2,
+    "t_d4c024520e085f": 1,
+    "t_d8a5811687cd45": 2,
+    "t_f0d868cb6e40a2": 2
+  }
+}

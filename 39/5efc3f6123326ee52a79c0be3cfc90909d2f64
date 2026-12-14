@@ -1,0 +1,91 @@
+clients/gui/packages/browser-automation/src/features/transfer.ts
+  s_055327472ac8f3::t_83f248d4ede6e4 745-750
+  s_055327472ac8f3::t_d40f3f08635e23 764,767-778,780-781
+  s_055327472ac8f3::t_c2442e9dcf8f28 763,765-766,779,782
+  s_055327472ac8f3::t_6fae09286a4d24 751-753
+core/host/src/browser_service/transfer.rs
+  s_055327472ac8f3::t_16bd943500914b 213-216,569-598
+  s_055327472ac8f3::t_e0a9089c75c270 12-13,51-73,84-127,129-180,191,309-314,326,372,395,406-422,436,599
+clients/gui/scripts/html-document-smoke.mjs
+  s_055327472ac8f3::t_d40f3f08635e23 38-45,54-62
+  s_055327472ac8f3::t_c2442e9dcf8f28 35,63,65
+docs/api/browser.en.md
+  s_055327472ac8f3::t_be46fd7db52d9d 5-6,16
+clients/gui/renderer/src/host-browser/HumanResources.tsx
+  s_055327472ac8f3::t_795763115591f2 1-65
+  s_055327472ac8f3::t_b053aa27ef7b64 66-118
+scripts/shared-host-schedule-smoke.mjs
+  s_055327472ac8f3::t_c2442e9dcf8f28 404-407,428-430,432-433
+  s_055327472ac8f3::t_1e634a266c470e 431
+docs/api/host.en.md
+  s_055327472ac8f3::t_be46fd7db52d9d 5-6
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_055327472ac8f3::t_795763115591f2 47-51
+  s_055327472ac8f3::t_25a3017302b2ab 52-60
+clients/gui/packages/workbench/client/desktop-contract/types/preview.ts
+  s_055327472ac8f3::t_c2442e9dcf8f28 36-39,86-89
+core/host/src/browser_service/mod.rs
+  s_055327472ac8f3::t_e0a9089c75c270 95-101,132,267
+clients/gui/packages/client/src/browser/transfer.ts
+  s_055327472ac8f3::t_d40f3f08635e23 46-53
+  s_055327472ac8f3::t_c2442e9dcf8f28 5-6,43,45,54
+core/host/src/gateway/browser.rs
+  s_055327472ac8f3::t_45ae91b1b1f52e 507-514,938-951
+  s_055327472ac8f3::t_16bd943500914b 986-991
+  s_055327472ac8f3::t_b946852d56bc74 952
+schemas/areal-host-protocol-v1.json
+  s_055327472ac8f3::t_13329f7c27f61d 58493-58551,58855-58938,59267-59341,60445-60472
+docs/api/browser.md
+  s_055327472ac8f3::t_be46fd7db52d9d 5-6,16
+core/host/tests/host_protocol_conformance.rs
+  s_055327472ac8f3::t_45ae91b1b1f52e 219
+  s_055327472ac8f3::t_16bd943500914b 195-218,220-231
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_055327472ac8f3::t_795763115591f2 1,127
+  s_055327472ac8f3::t_29b642e99815df 128-131,232-238
+core/protocol/generated/host_protocol.rs
+  s_055327472ac8f3::t_13329f7c27f61d 2,1355-1367,2564-2565,2579-2607,2755-2771,2784-2785,2807-2880,6857-6858,6876-6908,7084-7103
+  s_055327472ac8f3::t_ea3e1801e8833a 7104
+core/host/src/browser_service/control.rs
+  s_055327472ac8f3::t_e0a9089c75c270 146,312-325
+clients/gui/renderer/src/host-browser/transfer.ts
+  s_055327472ac8f3::t_d40f3f08635e23 114-128
+clients/gui/renderer/src/host-browser/transfer.test.ts
+  s_055327472ac8f3::t_be46fd7db52d9d 27-28
+  s_055327472ac8f3::t_a6aa0c32d7e8cb 29-33,66-70,125-150
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_055327472ac8f3::t_13329f7c27f61d 2,85,108-109,175
+docs/api/host.md
+  s_055327472ac8f3::t_be46fd7db52d9d 5-6
+clients/gui/scripts/browser-host-journey.mjs
+  s_055327472ac8f3::t_c2442e9dcf8f28 17,82-83
+  s_055327472ac8f3::t_d40f3f08635e23 84-97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "395efc3f6123326ee52a79c0be3cfc90909d2f64",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_13329f7c27f61d": 5,
+    "t_16bd943500914b": 5,
+    "t_23ab7a4ac13528": 5,
+    "t_45ae91b1b1f52e": 5,
+    "t_795763115591f2": 5,
+    "t_83f248d4ede6e4": 5,
+    "t_be46fd7db52d9d": 5,
+    "t_c2442e9dcf8f28": 5,
+    "t_d40f3f08635e23": 5,
+    "t_e0a9089c75c270": 5
+  }
+}

@@ -5,7 +5,7 @@ core/host/src/server_tests.rs
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.7",
+  "git_ai_version": "1.7.8",
   "base_commit_sha": "02e95d8ef39fecefe3738ea794f33d2ae6741509",
   "prompts": {},
   "humans": {

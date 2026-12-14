@@ -1,0 +1,35 @@
+docs/api/desktop.md
+  s_a751ebab980466::t_af62ed10dd452f 263,265
+docs/api/desktop.en.md
+  s_a751ebab980466::t_af62ed10dd452f 265,267
+core/app-server/src/lib.rs
+  s_a8c06d4af66d17::t_3addd7a0a6ed79 557-559
+core/host/src/schedule_connection_tests.rs
+  s_a8c06d4af66d17::t_c4a2b4131e3aec 572-574
+clients/gui/scripts/smoke-navigation.mjs
+  s_a8c06d4af66d17::t_fbee5f6013db03 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "17654c5407dc6e005a519913148b6be6e5cb2428",
+  "prompts": {},
+  "sessions": {
+    "s_a751ebab980466": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1cdb8-fdcd-7421-9ff0-5af3de1e1937",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    },
+    "s_a8c06d4af66d17": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210af-b5fd-7f30-8e57-5b904979daeb",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

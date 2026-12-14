@@ -1,0 +1,216 @@
+core/host/src/server.rs
+  s_055327472ac8f3::t_f266b8f8c1771b 915-918,924
+  s_055327472ac8f3::t_0f94c1b27314a4 919-923
+clients/gui/packages/browser-automation/src/modeBTools.ts
+  s_055327472ac8f3::t_38d18404e8392b 5,9-12,15-17,19-20,22-35,38-47,49-54,56-59,61-74,77-109,111-129,131-134,136-142,144-155,158-162,165,167-227,229-261,263-269,271-275,277-285,287-292,294-295,297-299,302-320,323-334,336-343,346-356
+  s_055327472ac8f3::t_403f48f567a5d3 1-4,6-8,13-14,18,21,36-37,48,55,60,75-76,110,163-164,166,228,286,293,296,300-301,321-322,335,344-345,357-359
+  s_055327472ac8f3::t_9778cdf58d3019 130,135,143,156-157,262,270,276
+scripts/shared-host-schedule-smoke.mjs
+  s_055327472ac8f3::t_781a32c3ce286f 385,481,563,999,1252-1253,1518,1521-1523,1525-1528
+  s_055327472ac8f3::t_eb541249c7f7ec 496,551,956,980,987-989
+  s_055327472ac8f3::t_06be8b5472060e 380-382,454-456,458-467,1015-1017,1524
+  s_055327472ac8f3::t_935c11c18dd851 826
+  s_055327472ac8f3::t_8f8715e75ea0b0 93,95-100,241-244,350-361,428,457,500-506,508-550,552-562,569,617-657,659,667-734,760-766,768,773,867-901,903-913,915-917,921-922,925,931-934,946,950-955,957-979,986,1000-1010,1244-1247,1249-1251,1519
+  s_055327472ac8f3::t_9ff71cca787941 94,507,929-930,948,1011-1014,1520
+  s_055327472ac8f3::t_7cccce62435262 662,666,735-736
+  s_055327472ac8f3::t_baa8190ea667dd 1232
+  s_055327472ac8f3::t_25f008f1f4ffa2 984
+  s_055327472ac8f3::t_ff1194dc967fcc 902,914,918-919
+  s_055327472ac8f3::t_ce51f036cc69a3 767,1248
+clients/gui/scripts/browser-host-journey.mjs
+  s_055327472ac8f3::t_8f8715e75ea0b0 1-21,23-33,35-55,57-75,77-81,83,85-91,94,96-97,99-102,104-106,108-109,111-114,116,118-125,127-138,140-142,144-150,152,154-155
+  s_055327472ac8f3::t_16b297c9e8469d 84
+  s_055327472ac8f3::t_ee6d6e1ab7e562 115,117
+  s_055327472ac8f3::t_2cec7b70328002 22,34,56,76,82,92-93,95,98,103,107,110,126,139,143,151,153
+clients/gui/scripts/browser-observation-privacy.test.cjs
+  s_055327472ac8f3::t_2b8158d8391bfe 369-370,413,475
+  s_055327472ac8f3::t_cf5c5b4f0b9e83 5-9,372,422
+  s_055327472ac8f3::t_06be8b5472060e 113
+  s_055327472ac8f3::t_3e26c93ada0b44 33,75-89,92-101,110-112,114,117-119,121,123-124,145-158,332-337,354-359,371,373-412,414-416
+  s_055327472ac8f3::t_8ea8e02a532531 4
+  s_055327472ac8f3::t_38d18404e8392b 103-109,417-421,423-424,426-427,430-437,439-450,452-460,462-463,465-474
+  s_055327472ac8f3::t_227658aa596bb5 425,428-429,438,451,461,464
+core/host/src/browser_service/mod.rs
+  s_055327472ac8f3::t_67c197da26263d 93-96
+  s_055327472ac8f3::t_36ae783c8581eb 24,179-184,206
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_055327472ac8f3::t_6968a5fb62dc3c 105
+  s_055327472ac8f3::t_e6b393e7e93f77 106-116,118-160,162-199,201,203,205,377-394
+clients/gui/packages/browser-automation/src/modeBProvider.ts
+  s_055327472ac8f3::t_5641d370c5e25b 1-46
+  s_055327472ac8f3::t_437e4a54f59009 47-65
+clients/gui/packages/client/src/websocket.ts
+  s_055327472ac8f3::t_b50ea7ff298e78 83
+  s_055327472ac8f3::t_41b76f514b31a6 84
+core/host/src/browser_service/control.rs
+  s_055327472ac8f3::t_0f32d303e513d5 451-452,467-476,479-480,495,497-512
+  s_055327472ac8f3::t_f9c915692730bb 167-173,235,364,496
+clients/gui/packages/browser-automation/acceptance/transfer.test.cjs
+  s_055327472ac8f3::t_320cdd2ad5255b 14,16,398-404
+  s_055327472ac8f3::t_f266b8f8c1771b 28,72,365,381,407-441,443,445-463,465-466,468-475,477,479-496,498-519,521-525
+  s_055327472ac8f3::t_a1804819eabe18 13,17,25-27,65-71,74,194-196,373-380,382-397,405-406,442,444,464,467,476,478,497,520
+clients/gui/renderer/src/host-browser/desktop.ts
+  s_055327472ac8f3::t_b50ea7ff298e78 1-45,47-81
+  s_055327472ac8f3::t_33763f62b478fc 46
+  s_055327472ac8f3::t_22fed8ca24c5f9 82-104
+clients/gui/packages/browser-automation/src/features/nativeSave.ts
+  s_055327472ac8f3::t_b2b83d12021d22 1-26,30-45,47-105
+  s_055327472ac8f3::t_f266b8f8c1771b 27-29
+  s_055327472ac8f3::t_51de35f2993934 46
+clients/gui/packages/browser-automation/src/features/transfer.ts
+  s_055327472ac8f3::t_baf5557101755a 514-516,549
+  s_055327472ac8f3::t_628b75c866e6a3 68,74,357-358,517-518
+  s_055327472ac8f3::t_b2b83d12021d22 19-20,88,106,108-109,136-142,163,168-170,185,189-190,193,229-230,260
+  s_055327472ac8f3::t_320cdd2ad5255b 110
+  s_055327472ac8f3::t_4cd978a41a876e 111-115,519-522,528,548,550,593
+core/host/src/browser_service/capture.rs
+  s_055327472ac8f3::t_0f32d303e513d5 78,99,103
+  s_055327472ac8f3::t_532bbdf4a99ffb 60,79-95,97-98,100-102
+clients/gui/packages/browser-automation/src/modeBBroker.ts
+  s_055327472ac8f3::t_5641d370c5e25b 11,31
+  s_055327472ac8f3::t_a33f2195a69367 32,316
+clients/gui/app/src/core/preload.cjs
+  s_055327472ac8f3::t_6968a5fb62dc3c 239-242
+  s_055327472ac8f3::t_5f21a2f5985828 243-247
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_055327472ac8f3::t_628b75c866e6a3 454,458-462,476,521,527
+  s_055327472ac8f3::t_0f32d303e513d5 7,212,528-529
+  s_055327472ac8f3::t_67c197da26263d 5-6
+  s_055327472ac8f3::t_38d18404e8392b 53-56,62,80,199,234,319,448-453,455-457,463-475,477-520,522-526
+clients/gui/renderer/src/services.ts
+  s_055327472ac8f3::t_b50ea7ff298e78 270
+clients/gui/scripts/browser-feasibility.mjs
+  s_055327472ac8f3::t_8f8715e75ea0b0 1-5
+clients/gui/packages/browser-automation/src/modeBTransferState.ts
+  s_055327472ac8f3::t_67c197da26263d 1-139
+clients/gui/packages/client/src/index.ts
+  s_055327472ac8f3::t_b50ea7ff298e78 135
+clients/gui/scripts/package.mjs
+  s_055327472ac8f3::t_46042ba2176d76 13,26-59,87
+  s_055327472ac8f3::t_c1ecb2ffd044bc 60-86,88-91,403,407
+clients/gui/scripts/browser-attach-smoke.mjs
+  s_055327472ac8f3::t_4ec348aeb66058 59-60,82-83
+  s_055327472ac8f3::t_276d1469cbf6dd 69
+  s_055327472ac8f3::t_41ba661bed68e9 25,34,44,81,102,104,111-113
+  s_055327472ac8f3::t_f834f9f3d9adfb 21
+  s_055327472ac8f3::t_2535bc546f8784 50
+  s_055327472ac8f3::t_88f5fbd4612dd6 77,79
+  s_055327472ac8f3::t_ff1194dc967fcc 2-3,6-19,22-24,26-27,29-33,35-43,45-49,51-58,62,64-68,71-73,75-76,78,80,84-101,103,105-110,114-120
+  s_055327472ac8f3::t_ebbb72c16c8d71 20,70,121-151,153-154,156-190,192-195
+core/host/src/browser_service/provider.rs
+  s_055327472ac8f3::t_bc208fd58294ab 19,56-70,163-172,233-237
+  s_055327472ac8f3::t_36ae783c8581eb 18,71,173-175,277
+clients/gui/app/src/core/main.cjs
+  s_055327472ac8f3::t_6968a5fb62dc3c 39,45-47,159,301-311,556-582
+  s_055327472ac8f3::t_924eb286b8ffc9 583-595,773-774
+clients/gui/renderer/src/desktop-services.ts
+  s_055327472ac8f3::t_b50ea7ff298e78 302
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_055327472ac8f3::t_38d18404e8392b 476-508,526-530
+  s_055327472ac8f3::t_a1682cec1c096f 525
+  s_055327472ac8f3::t_c93f9d4e793982 472
+clients/gui/packages/client/src/node/host-client.ts
+  s_055327472ac8f3::t_36ae783c8581eb 129
+clients/gui/renderer/src/host-services.ts
+  s_055327472ac8f3::t_b50ea7ff298e78 3,118-129
+  s_055327472ac8f3::t_bc59966cecd687 130-144,1824
+clients/gui/scripts/browser-annotation-smoke.mjs
+  s_055327472ac8f3::t_6d97132c6fce00 130
+core/host/src/browser_service/bundled.rs
+  s_055327472ac8f3::t_f266b8f8c1771b 8,13-14,17-43,45-71,73-86,91-93,96-105,107-116,119-125,128-129,131-132,137-140
+  s_055327472ac8f3::t_36ae783c8581eb 1-7,9-12,15-16,44,72,87-90,94-95,106,117-118,126-127,130,133-136,141
+clients/gui/packages/browser-automation/src/modeBAx.ts
+  s_055327472ac8f3::t_fc7c22d72c37d4 35-46,51-53,78,97,108-109,117-118,129-130,146,163-164,173,177-178,209-211,215,236,270-271,273,278-279,282
+  s_055327472ac8f3::t_6968a5fb62dc3c 155
+  s_055327472ac8f3::t_3d8694286a2ccd 156,169,208,216,243
+  s_055327472ac8f3::t_06be8b5472060e 47-50,55,57,64-77,79-89,91-96,99-103,106-107,110-116,119-128,131-145,147-154,157-162,165-168,170-172,174-176,179-207,212-214,217-235,237-242,244-269,272,274-277,280-281
+  s_055327472ac8f3::t_82a6bfb4c2f463 54,56,58-63,90,98,104-105,283-295
+clients/gui/packages/browser-automation/acceptance/annotation.test.cjs
+  s_055327472ac8f3::t_3e26c93ada0b44 9,193,197,200-202,204-211,214,227-233
+  s_055327472ac8f3::t_80eedaceaae42b 6
+clients/gui/packages/browser-automation/scripts/build.mjs
+  s_055327472ac8f3::t_46042ba2176d76 13
+  s_055327472ac8f3::t_fc7c22d72c37d4 10
+  s_055327472ac8f3::t_f266b8f8c1771b 19-20
+  s_055327472ac8f3::t_67c197da26263d 11
+clients/gui/packages/browser-automation/package.json
+  s_055327472ac8f3::t_e731dd80f7fe30 36
+clients/gui/packages/browser-automation/src/modeBCapture.ts
+  s_055327472ac8f3::t_17cfa4a916ba2c 4,65,73-79,98-114,119,124-128,132-133,135,137
+core/host/src/browser_service/transfer.rs
+  s_055327472ac8f3::t_e9e7b2612ccc95 77,82-128,165,187,189-191,198-201,230-248
+core/host/src/gateway/browser.rs
+  s_055327472ac8f3::t_a52467616d2637 963-968
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f5a05c9b05a4f3ead9a0f5b394673dcebdbea53e",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_06be8b5472060e": 2,
+    "t_0f32d303e513d5": 2,
+    "t_16b297c9e8469d": 4,
+    "t_1961dca596b96f": 2,
+    "t_21ec940c2aaf10": 3,
+    "t_2535bc546f8784": 3,
+    "t_25f008f1f4ffa2": 3,
+    "t_276d1469cbf6dd": 3,
+    "t_2b8158d8391bfe": 2,
+    "t_320cdd2ad5255b": 2,
+    "t_33763f62b478fc": 3,
+    "t_36ae783c8581eb": 3,
+    "t_38d18404e8392b": 4,
+    "t_3ac5fab856e151": 4,
+    "t_3d8694286a2ccd": 3,
+    "t_3e26c93ada0b44": 2,
+    "t_403f48f567a5d3": 2,
+    "t_41ba661bed68e9": 3,
+    "t_42f74d742d9e28": 3,
+    "t_46042ba2176d76": 3,
+    "t_4ec348aeb66058": 3,
+    "t_5641d370c5e25b": 3,
+    "t_628b75c866e6a3": 3,
+    "t_665ba43158cbbf": 3,
+    "t_67c197da26263d": 2,
+    "t_6968a5fb62dc3c": 3,
+    "t_6d97132c6fce00": 4,
+    "t_781a32c3ce286f": 2,
+    "t_7cccce62435262": 3,
+    "t_86c9ad1d97884b": 3,
+    "t_88f5fbd4612dd6": 3,
+    "t_8ea8e02a532531": 2,
+    "t_8f8715e75ea0b0": 4,
+    "t_935c11c18dd851": 3,
+    "t_9591a31dc88727": 3,
+    "t_9593ce43127eb7": 3,
+    "t_9ff71cca787941": 2,
+    "t_a1682cec1c096f": 3,
+    "t_b2b83d12021d22": 2,
+    "t_b50ea7ff298e78": 3,
+    "t_baa8190ea667dd": 3,
+    "t_baf5557101755a": 3,
+    "t_bb14ee34ff422d": 3,
+    "t_bc208fd58294ab": 4,
+    "t_c4e47bb42cc581": 3,
+    "t_cf5c5b4f0b9e83": 4,
+    "t_eb3c2b7a8ae014": 3,
+    "t_eb541249c7f7ec": 3,
+    "t_ed31d03da1d565": 3,
+    "t_ee6d6e1ab7e562": 4,
+    "t_f266b8f8c1771b": 4,
+    "t_f834f9f3d9adfb": 3,
+    "t_fc7c22d72c37d4": 2,
+    "t_ff1194dc967fcc": 3
+  }
+}

@@ -13,7 +13,7 @@ core/host/src/server.rs
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.7",
+  "git_ai_version": "1.7.8",
   "base_commit_sha": "c835ebd0e149b5ec69b291d01c4de3375818b3b8",
   "prompts": {},
   "humans": {

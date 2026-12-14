@@ -1,0 +1,21 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_d446887efa346e::t_30ad58899586fd 599-602
+clients/nsh/features/browser/BrowserPane.tsx
+  s_d446887efa346e::t_ccdfc5e3c498d7 5,8,11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0a7b2a6ac355094186f31965c0b8c0b2e1a19dbb",
+  "prompts": {},
+  "sessions": {
+    "s_d446887efa346e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a271db-10fb-7ad2-af8e-41da3510e6a0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

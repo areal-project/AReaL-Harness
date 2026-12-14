@@ -1,0 +1,91 @@
+clients/cli/src/run.rs
+  s_91e3bd1d6b9f2c::t_fe40c8b6a8f066 24-71,275,614-615,653,672,676-682,686,694-696,698-701,716-731,741-742
+clients/cli/src/run/recovery/history.rs
+  s_91e3bd1d6b9f2c::t_cb19e8fd31bd90 221-228,414-455
+clients/cli/src/run_tests.rs
+  s_91e3bd1d6b9f2c::t_d9af9f6f242882 527-552
+clients/gui/packages/workbench/client/desktop-contract/generated/management-agents-protocol.ts
+  s_91e3bd1d6b9f2c::t_b0cd6897b31bd0 355-356,361-362,364-365,370-371,394-395,403-404,409-410,424-425,427-428
+clients/gui/packages/workbench/client/desktop-contract/generated/management-execution-protocol.ts
+  s_91e3bd1d6b9f2c::t_f1d42235dc380f 145-146,151-152,154-155,163-164,187-188,196-197,202-203,220-221,223-224,235-237,256-257,259-260,301-302,313-314
+clients/gui/packages/workbench/client/desktop-contract/generated/management-plugin-setup-protocol.ts
+  s_91e3bd1d6b9f2c::t_7ba3db672c872f 355-356,361-362,364-365,370-371,394-395,403-404,409-410,424-425,427-428
+clients/gui/packages/workbench/client/desktop-contract/generated/management-thread-protocol.ts
+  s_91e3bd1d6b9f2c::t_3587dc2c4194f4 173-174,179-180,182-183,191-192,215-216,224-225,230-231
+clients/gui/renderer/src/ModelTrajectoryHelpers.test.ts
+  s_91e3bd1d6b9f2c::t_c9a08a8be830ec 3,5-6,26-43
+clients/gui/renderer/src/ModelTrajectoryHelpers.ts
+  s_91e3bd1d6b9f2c::t_75eedb0fdaef3a 53-89
+clients/gui/renderer/src/ModelTrajectoryPane.tsx
+  s_91e3bd1d6b9f2c::t_c0af1032815347 11,494,501-507
+clients/gui/renderer/src/i18n/messages/trajectory.ts
+  s_91e3bd1d6b9f2c::t_8ffc72e2cfac91 164,166-167
+clients/gui/renderer/src/trajectory-inspection.test.ts
+  s_91e3bd1d6b9f2c::t_f4acb95327508c 179,182-336
+clients/gui/renderer/src/trajectory-inspection.ts
+  s_91e3bd1d6b9f2c::t_bf0f9338fe8434 2,291
+clients/gui/renderer/src/trajectory.ts
+  s_91e3bd1d6b9f2c::t_19081a7e9cb33d 3,12-17,23-35,39-46,48-54,57-78,80-81,83-87,92-93,95-100,102-108,114-115,117-120,131-142,148-155,167-172,194,201-225
+clients/gui/renderer/src/trajectory/TrajectoryInspector.tsx
+  s_91e3bd1d6b9f2c::t_413f003520408b 1,9,63,65-70,225-228,233,279-304,575-578,580-583,779-784,787-790,792-798,800-802,819,821,855-868,870-876,878-880,890-891,901-909,913-919,921-923,936,938-954,956-958
+clients/gui/renderer/src/trajectory/TrajectoryLedger.test.tsx
+  s_91e3bd1d6b9f2c::t_307486da7d03a5 138-139
+clients/gui/renderer/src/trajectory/TrajectoryLedger.tsx
+  s_91e3bd1d6b9f2c::t_258106b75ce5eb 15-19,108-117,217,426,428-437,592-597
+clients/gui/renderer/src/trajectory/TrajectoryTimeline.tsx
+  s_91e3bd1d6b9f2c::t_a8bc6f66fa19ad 151-155
+clients/gui/renderer/src/trajectory/ledger-model.test.ts
+  s_91e3bd1d6b9f2c::t_436e3305d3dd6f 647-816
+clients/gui/renderer/src/trajectory/ledger-model.ts
+  s_91e3bd1d6b9f2c::t_ad5a545a02fc3d 10,37,40,58-60,107,110,130-131,337-348,354-355,428-436,496,502,561-568,574,627,630,674,711,786-801,859-866,872,906-911,927-928,959-966,972,1069,1128,1171-1176,1183-1185
+clients/tui/src/app.rs
+  s_91e3bd1d6b9f2c::t_b3bb7748981e09 2838-2839,3417-3418
+clients/tui/src/history.rs
+  s_91e3bd1d6b9f2c::t_254b2ceccc5c19 928-929,952-953,1125-1126,1151-1152
+clients/tui/src/ui.rs
+  s_91e3bd1d6b9f2c::t_438e1e228b99c2 1493-1494,1667,1673-1674
+core/app-server/tests/contracts.rs
+  s_91e3bd1d6b9f2c::t_de184032a57a8a 215
+core/engine/examples/schema/mod.rs
+  s_91e3bd1d6b9f2c::t_84babd80f87b24 488,677-680,682-687
+core/engine/src/delegation.rs
+  s_91e3bd1d6b9f2c::t_582d123ebf712c 14,827-829,1314,1316,1333,1337,1361,1371-1396,1398,1400-1410,1418-1439
+core/engine/src/desktop/mcp_interactions.rs
+  s_91e3bd1d6b9f2c::t_412500553131d7 715,718-721,737
+core/engine/src/store/archive/model.rs
+  s_91e3bd1d6b9f2c::t_5b3ea44844dae6 479-480
+core/engine/src/store/archive/own.rs
+  s_91e3bd1d6b9f2c::t_97d56f49d054f8 217,222-226,986
+core/engine/src/tests.rs
+  s_91e3bd1d6b9f2c::t_8fb8490435e851 90,206,380,386-387,550,708-709,719-720,1657,1663,1672-1673,1743-1744
+core/engine/src/tools/agents.rs
+  s_91e3bd1d6b9f2c::t_766a945bb35823 443-444
+core/engine/src/trajectory.rs
+  s_91e3bd1d6b9f2c::t_dc5668de373b15 202,218-219,223,315-318,1121
+core/engine/src/turns.rs
+  s_91e3bd1d6b9f2c::t_e9653745398756 206,210,230,508,1215-1216,1218,1234-1240,1281-1308,1446-1453
+core/engine/tests/lifecycle.rs
+  s_91e3bd1d6b9f2c::t_fd3fb80e226a2e 1087,1093-1094
+core/protocol/src/lib.rs
+  s_91e3bd1d6b9f2c::t_cd841099991cfd 420-425,432-443,452-463,483-488,538-539,599-604,656-661,669-670,695-696,1082-1241
+docs/guides/execution-trace.en.md
+  s_91e3bd1d6b9f2c::t_0f0775d2d9554d 9,25
+docs/guides/execution-trace.md
+  s_91e3bd1d6b9f2c::t_cfa6fce7627d52 9,25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "af21c9fe7d8e31d9bc43cc0401be8cfdf412b5ad",
+  "prompts": {},
+  "sessions": {
+    "s_91e3bd1d6b9f2c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25550-b09b-76d2-b4b8-9fe167119c1f",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

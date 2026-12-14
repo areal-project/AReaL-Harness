@@ -1,0 +1,32 @@
+clients/gui/packages/browser-automation/acceptance/navigation-recovery.cjs
+  s_055327472ac8f3::t_719d192105f693 2-10
+clients/gui/packages/browser-automation/acceptance/page-actions.test.cjs
+  s_055327472ac8f3::t_719d192105f693 218-220
+  s_055327472ac8f3::t_ac895305af1d13 1-217
+clients/gui/packages/browser-automation/acceptance/wrapped-inline.cjs
+  s_055327472ac8f3::t_719d192105f693 3-11
+clients/gui/scripts/test-manifest.json
+  s_055327472ac8f3::t_ac895305af1d13 631,663,884
+clients/gui/packages/browser-automation/acceptance/run.mjs
+  s_055327472ac8f3::t_719d192105f693 2-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e0895ac79a4a01137d75cd82633f2009968cd234",
+  "prompts": {},
+  "sessions": {
+    "s_055327472ac8f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26d62-6276-7701-b9f3-3eb2922fde8d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_719d192105f693": 6,
+    "t_ac895305af1d13": 6
+  }
+}

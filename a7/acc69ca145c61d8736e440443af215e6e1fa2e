@@ -17,7 +17,7 @@ clients/gui/scripts/host-lifecycle.test.cjs
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.7",
+  "git_ai_version": "1.7.8",
   "base_commit_sha": "a7acc69ca145c61d8736e440443af215e6e1fa2e",
   "prompts": {},
   "humans": {

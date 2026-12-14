@@ -1,0 +1,55 @@
+clients/gui/app/package.json
+  s_fd37073c5571eb::t_89ab4af721c1e3 18,26-28
+clients/gui/package.json
+  s_fd37073c5571eb::t_b055567bb986e8 34,39
+clients/gui/packages/browser-automation/package.json
+  s_fd37073c5571eb::t_958b902afae781 20-31
+clients/gui/pnpm-lock.yaml
+  s_fd37073c5571eb::t_d0b11535baa581 117-122
+clients/gui/scripts/browser-jit.plist
+  s_fd37073c5571eb::t_ef872e2c95f09f 1-5
+clients/gui/scripts/browser-runtime.mjs
+  s_fd37073c5571eb::t_40c4ed051f9dc4 1-498
+clients/gui/scripts/browser-runtime.test.mjs
+  s_fd37073c5571eb::t_159f4bbef0ee9b 1-217
+clients/gui/scripts/bundle.test.mjs
+  s_fd37073c5571eb::t_672c1a928f8326 70-105
+clients/gui/scripts/macos-dmg.mjs
+  s_fd37073c5571eb::t_faef9a151ba09e 22-27,115-121,123-129,157,162,179-181,184
+clients/gui/scripts/macos-signing-paths.mjs
+  s_fd37073c5571eb::t_863bb4aee04c94 118-156
+clients/gui/scripts/macos-signing-paths.test.mjs
+  s_fd37073c5571eb::t_3c14bcebfc8e0b 346-349,379,395-401,407-411,422-423,436-441,474-484
+clients/gui/scripts/notarize-macos.mjs
+  s_fd37073c5571eb::t_a885d7032d5910 5-14,157,250-261,267-271,273-282,284,364-365,369-370,378-403,405-440,442-448,450-456,582,599-605,644-645,695-702,719-722
+clients/gui/scripts/package-build.mjs
+  s_fd37073c5571eb::t_1ddf18e407b837 1-4,266-305
+clients/gui/scripts/package.mjs
+  s_fd37073c5571eb::t_f3735f20311b40 2,14,18-25,39,58,110-114,351-364,366,369,382-383,403-411,434,436-440,492-494
+clients/gui/scripts/release-assets.mjs
+  s_fd37073c5571eb::t_d02eaa55fe577d 7-8,20-41,43-168,194-213
+clients/gui/scripts/release-channels.mjs
+  s_fd37073c5571eb::t_7b35918e66960a 4-9,48-74,86,98-116
+clients/gui/scripts/stage-app.mjs
+  s_fd37073c5571eb::t_12ccdc3db34f6c 13,88,94,117,134-141,188-189,221-225,236-253
+docs/development/releasing.md
+  s_fd37073c5571eb::t_b31dc1948e68f6 79-85
+schemas/areal-browser-runtime-v1.json
+  s_fd37073c5571eb::t_a2135d3e62902c 1-316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "24112d5eeafdbf64542f4c0220584f8f373d27fc",
+  "prompts": {},
+  "sessions": {
+    "s_fd37073c5571eb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272aa-68fb-7082-9500-ac6910f2c90f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
