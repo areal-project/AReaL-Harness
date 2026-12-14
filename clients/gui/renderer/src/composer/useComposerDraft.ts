@@ -80,7 +80,8 @@ export function useComposerDraft(
     attachmentDrafts.set(key, files);
     window.dispatchEvent(new CustomEvent("areal-attachments-change", { detail: key }));
   }, [key, files]);
-  useEffect(() => {
+  // 附件拒绝与释放提交锁可能同时发生，必须先写入本次错误，再由下方的布局副作用恢复草稿。
+  useLayoutEffect(() => {
     if (admissionError) attachmentErrors.set(key, admissionError);
     else attachmentErrors.delete(key);
   }, [key, admissionError]);

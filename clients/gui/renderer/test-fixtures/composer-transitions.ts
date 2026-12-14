@@ -263,6 +263,10 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       },
     },
     async command(name, params) {
+      if (name === "media" && "operation" in params && params.operation === "upload") {
+        await hold("upload");
+        return { ok: false, error: { code: "ATTACHMENT_UNSUPPORTED", message: "binary file" } };
+      }
       if (name === "create" && "requestId" in params)
         return { ok: true, value: { requestId: params.requestId, threadId: "A" } };
       if (name === "send") {

@@ -159,6 +159,28 @@ export async function checkComposerTransitions(browser, url, evidence) {
     await meter("A");
     await release("lateMeter");
     await finish("rapid");
+    await input.fill("draft after rejection");
+    await page
+      .getByTestId("chat-view")
+      .locator("input[type=file]")
+      .setInputFiles({
+        name: "binary.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from([65, 0, 66]),
+      });
+    await page.getByTestId("chat-send-button").click();
+    await wait("upload");
+    await settle();
+    await release("upload");
+    const rejection = page
+      .getByRole("alert")
+      .filter({ hasText: /不支持|UTF-8/ })
+      .first();
+    await rejection.waitFor();
+    await settle();
+    assert.ok(await rejection.isVisible());
+    assert.equal(await input.textContent(), "draft after rejection");
+    assert.ok(await page.getByRole("button", { name: "移除附件 binary.txt" }).isVisible());
   } catch (error) {
     console.error(
       await page.evaluate(() => [
