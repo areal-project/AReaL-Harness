@@ -1,0 +1,87 @@
+clients/gui/scripts/support/composer-transitions.mjs
+  s_25123633827b76::t_3e406825f31564 310-329,447,481,508
+  s_25123633827b76::t_82c713e337b291 396-397,448-454
+  s_25123633827b76::t_6a1d30e1194ede 393
+  s_25123633827b76::t_a6595a55b92c92 333-391,398-444,457-460,464-480,483-506
+  s_25123633827b76::t_27edf44ca08da9 309,330-332,392,394-395,445-446,455-456,461-463,482,507
+clients/gui/packages/client/src/websocket.ts
+  s_25123633827b76::t_a6595a55b92c92 326-330
+  s_25123633827b76::t_dad8c943c63d54 312-313,322-325,331-332
+  s_25123633827b76::t_8fcdd3c67f80bd 333
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_25123633827b76::t_098da69f18f817 253,262-263
+  s_25123633827b76::t_1483ec46e75233 233-240,252,254,264,274-276
+  s_25123633827b76::t_a6595a55b92c92 84-85,255-261
+  s_25123633827b76::t_82c713e337b291 242-246,265-273,279
+clients/gui/renderer/src/App.tsx
+  s_25123633827b76::t_a6595a55b92c92 881-921,923-933
+  s_25123633827b76::t_02fba3c960eeee 20,591,880,935
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_25123633827b76::t_a6595a55b92c92 184-190
+clients/gui/renderer/src/mentions/pluginMentionMetadata.ts
+  s_25123633827b76::t_dad8c943c63d54 1,23-25,30
+  s_25123633827b76::t_a6595a55b92c92 26-29
+clients/gui/renderer/src/draft-composer/useBrowserDraftPreparation.ts
+  s_25123633827b76::t_4e54edd2fb6736 104-105
+  s_25123633827b76::t_098da69f18f817 2,51,63-64,102
+  s_25123633827b76::t_82c713e337b291 103,106-109
+clients/gui/renderer/src/browser-contract.test.ts
+  s_25123633827b76::t_0780149a8a8ec2 2,46-47,72,78,90,122,143,217-219,229-231,238-240
+  s_25123633827b76::t_a6595a55b92c92 75-77,91-113,220-228,232-237
+clients/gui/renderer/src/state/useWorkspacePreview.ts
+  s_25123633827b76::t_098da69f18f817 2,40,61-67,157
+clients/gui/renderer/src/draftComposerTypes.ts
+  s_25123633827b76::t_098da69f18f817 8-10,28
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_25123633827b76::t_098da69f18f817 22-33
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_25123633827b76::t_098da69f18f817 2,137
+clients/gui/renderer/src/settings/SettingsWorkspace.tsx
+  s_25123633827b76::t_a6595a55b92c92 43-48
+  s_25123633827b76::t_d4028c28d3c5cd 1-2,39-42,49-63
+clients/gui/renderer/src/i18n/messages/browserHost.ts
+  s_25123633827b76::t_d18dc33663594a 45-48,50-51
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_25123633827b76::t_a6595a55b92c92 1-4
+  s_25123633827b76::t_456678d5875128 186-187,189,193,266-268,270-271,286
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_25123633827b76::t_a6595a55b92c92 256-265,281-288,294-302
+  s_25123633827b76::t_c68bcdb740e14d 291-293
+  s_25123633827b76::t_674e64829df8dc 65,92,247,252-255,289-290
+clients/gui/renderer/src/host-browser/RuntimePanel.tsx
+  s_25123633827b76::t_d18dc33663594a 74-75,80,87-88,103,133,141,160,167,173
+  s_25123633827b76::t_a6595a55b92c92 89-92,94-101
+clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx
+  s_25123633827b76::t_99dde79d2e1860 306-309,313,316,351-352,625
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ea2f8d669e6ec3f1c8be9f3e2817f5db90026ee5",
+  "prompts": {},
+  "sessions": {
+    "s_25123633827b76": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274f3-4635-7ac2-a5ad-50bafa61774a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0780149a8a8ec2": 3,
+    "t_098da69f18f817": 3,
+    "t_1483ec46e75233": 3,
+    "t_3e406825f31564": 3,
+    "t_4e54edd2fb6736": 3,
+    "t_6a1d30e1194ede": 3,
+    "t_82c713e337b291": 3,
+    "t_a6595a55b92c92": 3,
+    "t_c68bcdb740e14d": 3,
+    "t_d18dc33663594a": 3,
+    "t_dad8c943c63d54": 3,
+    "t_eaae902088cc01": 3,
+    "t_f460eb7183e22e": 3
+  }
+}
