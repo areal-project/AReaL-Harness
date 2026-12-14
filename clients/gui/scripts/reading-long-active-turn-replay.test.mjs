@@ -529,7 +529,7 @@ test("bench-20261209-monkey-moon production-shape replay locks in PR #213, PR #2
 
   // 中断的 Turn 0 默认展开。先落实下方断言要求的折叠态，避免过程组内部展开动画与前插混在一起。
   const turn0Toggle = page
-    .locator('section[data-turn-id="turn-bench-0"] [data-testid="turn-elapsed"] button')
+    .locator('section[data-turn-id="turn-bench-0"] .turn-progress-heading button[aria-expanded]')
     .first();
   if ((await turn0Toggle.getAttribute("aria-expanded")) === "true") {
     await turn0Toggle.click();

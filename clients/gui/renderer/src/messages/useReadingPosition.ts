@@ -17,6 +17,7 @@ import {
   cancelTurnStart,
   scheduleSaveReadingViews,
   type ResponseSpace,
+  type ReadingAnchor,
 } from "../readingViews.js";
 import type { useConversationHistory } from "../ConversationHistory.js";
 import { useRef, useState } from "react";
@@ -62,7 +63,18 @@ export function useReadingPosition(
   historyCurrent.current = history;
   const retainedReading = useRef("");
   const activeOwner = useRef<string | undefined>(undefined);
-  const reservation = useRef<ResponseSpace | undefined>(readingViews.get(owner)?.responseSpace);
+  const reservation = useRef<
+    | (ResponseSpace & {
+        pause?: {
+          generation: string;
+          anchor?: ReadingAnchor;
+          top: number;
+          width: number;
+          firstTurn: boolean;
+        };
+      })
+    | undefined
+  >(readingViews.get(owner)?.responseSpace);
   const pendingProgrammatic = useRef<PendingProgrammaticScroll | undefined>(undefined);
   const lastClampedTail = useRef<
     { scrollHeight: number; clientHeight: number; scrollTop: number } | undefined
@@ -253,7 +265,10 @@ export function useReadingPosition(
       top: element.scrollTop,
       following: isFollowing,
       atTail,
-      responseSpace: reservation.current && { ...reservation.current },
+      // 暂停补位只属于这一次布局，不把旧窗口的像素位置带到重新打开的会话。
+      responseSpace: reservation.current?.pause
+        ? undefined
+        : reservation.current && { ...reservation.current },
       anchor,
     });
     const identity = `${generation}\0${anchor?.turnId ?? ""}\0${anchor?.itemId ?? ""}`;

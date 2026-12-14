@@ -1,3 +1,5 @@
+import { startReadingFrameProbe, checkPauseFrames } from "./support/reading-frame-probe.mjs";
+import { createReadingFixture } from "./conversation-reading-fixture.mjs";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
@@ -26,6 +28,179 @@ const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
+
+// 固定流式正文，仅替换同一轮终态。真实点击和原请求回执由下方 Electron 旅程覆盖。
+async function checkPauseLayouts() {
+  const { chromium } = require("playwright-core");
+  const fixture = await createReadingFixture({ pageCount: 0 });
+  let browser;
+  try {
+    browser = await chromium.launch(
+      process.env.AREAL_GUI_TEST_BROWSER
+        ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
+        : { channel: "chrome" },
+    );
+    for (const shape of [
+      "first",
+      "empty",
+      "text",
+      "tools-text",
+      "tools-text-closed",
+      "long-text",
+      "long-text-holding",
+    ]) {
+      const page = await browser.newPage({ viewport: { width: 900, height: 650 } });
+      try {
+        const paragraphs = Array.from({ length: 64 }, (_, i) => "Visible paragraph " + i).join(
+          "\n\n",
+        );
+        const user = {
+          id: "prompt",
+          type: "userMessage",
+          content: [{ type: "text", text: "Pause here" }],
+        };
+        const reply = {
+          id: "partial",
+          type: "agentMessage",
+          phase: "commentary",
+          text: shape.startsWith("long") ? paragraphs : "Partial answer",
+        };
+        const live = {
+          id: "active",
+          status: "inProgress",
+          startedAt: Math.floor(Date.now() / 1000) - 2,
+          items: [
+            user,
+            ...(shape.startsWith("tools-text")
+              ? [
+                  {
+                    id: "read",
+                    type: "dynamicToolCall",
+                    tool: "fs_read",
+                    status: "completed",
+                    success: true,
+                    arguments: { path: "example.txt" },
+                    contentItems: [],
+                  },
+                ]
+              : []),
+            ...(shape.includes("text") ? [reply] : []),
+          ],
+        };
+        const history = { snapshotId: "pause", complete: true, nextCursor: null };
+        const previous = {
+          id: "previous",
+          status: "completed",
+          items: [
+            { ...user, id: "older" },
+            { ...reply, id: "answer", text: paragraphs, phase: "final_answer" },
+          ],
+        };
+        const show = (turn) =>
+          fixture.replaceObservation({
+            thread: {
+              id: "reading-thread",
+              status: "active",
+              turns: shape === "first" ? [turn] : [previous, turn],
+            },
+            history,
+          });
+        show(live);
+        await page.goto(fixture.url);
+        const reader = page.locator(".messages");
+        const section = reader.locator('section[data-turn-id="active"]');
+        await section.getByTestId("turn-activity").waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForFunction(() => {
+          const el = document.querySelector(".messages");
+          return (
+            el &&
+            !el.querySelector("[data-reading-pending]") &&
+            el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+          );
+        });
+        const disclosure = section.locator(".turn-progress-heading button[aria-expanded]");
+        if (shape.endsWith("closed")) {
+          await disclosure.press("Enter");
+          await section.locator(".turn-progress-heading button[aria-expanded=false]").waitFor();
+          await section.evaluate(async (element) => {
+            await Promise.all(
+              element
+                .getAnimations({ subtree: true })
+                .filter((animation) => animation.effect?.getComputedTiming().iterations === 1)
+                .map((animation) => animation.finished.catch(() => {})),
+            );
+          });
+        }
+        if (shape.endsWith("holding")) {
+          await reader.hover();
+          await page.mouse.wheel(0, -230);
+          await page.waitForFunction(() => {
+            const el = document.querySelector(".messages");
+            return el.scrollHeight - el.clientHeight - el.scrollTop > 200;
+          });
+        }
+        const anchor = await section.evaluate((el) => {
+          const viewport = el.closest(".messages").getBoundingClientRect();
+          const items = [...el.querySelectorAll("[data-side-item-id]")];
+          for (const node of items) {
+            const rect = node.getBoundingClientRect();
+            if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+            const blocks = [...node.querySelectorAll(".conversation-markdown p")];
+            const index = blocks.findIndex(
+              (p) =>
+                p.getBoundingClientRect().top >= viewport.top &&
+                p.getBoundingClientRect().bottom < viewport.bottom,
+            );
+            return {
+              turnId: el.dataset.turnId,
+              itemId: node.dataset.sideItemId,
+              blockIndex: index < 0 ? null : index,
+            };
+          }
+          throw Error("No visible pause anchor");
+        });
+        await startReadingFrameProbe(page, { anchor });
+        show({ ...live, status: "interrupted", durationMs: 2000, interruption: "userPause" });
+        await reader
+          .locator('section[data-turn-id="active"][data-turn-status="interrupted"]')
+          .waitFor();
+        await checkPauseFrames(page, shape);
+        assert.equal(
+          await section
+            .locator(
+              ".turn-stop-heading, .message-branch-meta, .turn-activity, [data-testid=turn-elapsed]",
+            )
+            .count(),
+          0,
+        );
+        if (shape.startsWith("tools-text")) {
+          assert.equal(
+            await disclosure.getAttribute("aria-expanded"),
+            String(!shape.endsWith("closed")),
+          );
+          assert.equal(await section.locator(".turn-elapsed").count(), 0);
+          if (shape.endsWith("closed")) {
+            await disclosure.press("Space");
+            await section.locator(".turn-progress-heading button[aria-expanded=true]").waitFor();
+          }
+        }
+        if (shape.includes("text"))
+          await section.getByText(reply.text.split("\n")[0], { exact: true }).waitFor();
+        if (shape === "empty")
+          assert.equal(await section.locator(":scope > :not(.user-message)").count(), 0);
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await browser?.close();
+    await fixture.close();
+  }
+}
+
+await checkPauseLayouts();
+if (process.argv.includes("--reading-only")) process.exit(0);
 const binary = process.env.AREAL_CORE_BIN;
 const snapshotCompletion = process.env.AREAL_STOP_SNAPSHOT_COMPLETION === "1";
 assert.ok(binary && isAbsolute(binary), "Set AREAL_CORE_BIN to an absolute fixed Core binary");
@@ -478,6 +653,10 @@ try {
     await writeFile(join(scratch, "snapshot-target.json"), JSON.stringify(armed, null, 2));
   }
   await page.bringToFront();
+  const originalTurnId = current(await snapshot()).turns.at(-1).id;
+  const originalSection = 'section[data-turn-id="' + originalTurnId + '"]';
+  await page.locator(originalSection + " .user-message").waitFor();
+  await startReadingFrameProbe(page, { anchor: { selector: originalSection + " .user-bubble" } });
   await page.getByRole("button", { name: "暂停执行", exact: true }).click();
   await until(
     async () => current(await snapshot())?.turns.at(-1)?.status === "interrupted",
@@ -488,12 +667,16 @@ try {
     async () => (await readFile(commandLog, "utf8")).includes("receiptHeld"),
     "Completed receipt held",
   );
-  await page.locator('section[data-turn-status="interrupted"]').waitFor();
-  assert.equal(await page.getByText("执行已暂停", { exact: true }).count(), 0);
-  await page
-    .locator(".turn-stop-heading[role='status']")
-    .getByText("本轮已停止。", { exact: true })
-    .waitFor();
+  const stoppedSection = page.locator(originalSection + '[data-turn-status="interrupted"]');
+  await stoppedSection.waitFor();
+  await checkPauseFrames(page, "Electron first turn");
+  assert.equal(
+    await stoppedSection
+      .locator(".turn-stop-heading, .message-branch-meta, [data-testid=timeline-continue-button]")
+      .count(),
+    0,
+  );
+  assert.equal(await stoppedSection.getByText(/本轮已停止|执行已暂停|工作了/).count(), 0);
   assert.equal(await page.locator(".turn-execution [role='status']").count(), 0);
   assert.equal(await page.getByText(/^命令资源/).count(), 0);
   await page.evaluate(

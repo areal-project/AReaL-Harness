@@ -48,20 +48,13 @@ export function renderTurnItem(
     creationAnchor,
     onExpandUserMessage,
   } = context;
-  const { inlineContinueRetryId, initialUser, finalMessage, approval } = view;
+  const { initialUser, finalMessage, approval } = view;
   const mediaGeneration = localThread.displayHistory?.viewGeneration;
   if (item.historyOmitted) return null;
   if (item.type === "systemNoticeCluster")
     return <SystemNoticeCluster key={item.id} entries={item.entries as SystemNoticeEntry[]} />;
   if (isTurnTimelineNotice(item))
-    return (
-      <TurnTimelineNoticeItem
-        key={item.id}
-        notice={item}
-        inline={progress}
-        onContinue={item.id === inlineContinueRetryId ? () => live.onContinue?.() : undefined}
-      />
-    );
+    return <TurnTimelineNoticeItem key={item.id} notice={item} inline={progress} />;
   if (item.type === "historyPageGap") return renderGap(item);
   if (item.type === "historyDeferred")
     return (
@@ -144,7 +137,7 @@ export function renderTurnItem(
       item,
       turn,
       item.id === finalMessage?.id,
-      progress && item.phase === "commentary",
+      progress && turn.status !== "interrupted" && item.phase === "commentary",
       lastInteractiveItemId,
     );
   if (item.type === "agentMedia")

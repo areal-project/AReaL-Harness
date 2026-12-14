@@ -125,6 +125,19 @@ describe("TurnExecution reading identity", () => {
     expect(after).toHaveLength(1);
     expect(after[0].key).toBe(before[0].key);
   });
+  it("preserves the tool output after a manual stop without another status line", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TurnExecution, {
+        items: [read("evidence")],
+        turn: { id: "turn", status: "interrupted", interruption: "userPause" },
+        project,
+        threadId: "thread",
+        renderItem: (item) => createElement("span", null, item.id),
+      }),
+    );
+    expect(markup).toContain("evidence");
+    expect(markup).not.toContain('role="status"');
+  });
   it("does not infer unfinished work from an omitted body", () => {
     const markup = renderToStaticMarkup(
       createElement(TurnExecution, {

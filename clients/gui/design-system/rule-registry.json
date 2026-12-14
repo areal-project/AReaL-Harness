@@ -1760,7 +1760,7 @@
       "title": "TurnExecution.tsx 由 Messages 使用，按顺序组织过程项",
       "owner": "clients/gui/renderer/src/Messages.md#turnexecution",
       "strength": "default",
-      "textSha256": "94f12466b4d949480a3e77b5c04e1be55a80bf7cf3ee5241ebb9a515aa01b85a"
+      "textSha256": "ccdc3577c232d88716f7489f0c6582725746df642f7989757da43762fae58837"
     },
     {
       "id": "R-MESSAGES-009",
@@ -1809,7 +1809,7 @@
       "title": "对话时间线只有一种节奏",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "default",
-      "textSha256": "8f9b6a96dd20752a0e6efbf2d59bc62c847abca8db6679d9a809702eeb439dda"
+      "textSha256": "6e8a218a69ef8550884bf51d65b33889ec920c6d754cddd1612d80ef7f63abfc"
     },
     {
       "id": "CONV-ACTIVITY-01",
@@ -1824,7 +1824,7 @@
       "title": "对话时间线以 Core 的 commentary / final_answer 为边界，不按文字内容猜测思考或工具事件",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "default",
-      "textSha256": "02fa9d45075018b7bcc08ad766658a130dbce1346b92bdf74d6e812352a9b758"
+      "textSha256": "8d7f3d59acc899b9cbcb8226511f2b27bd44a041f549210f09b010f1cf3e7cb0"
     },
     {
       "id": "CONV-STATUS-01",
@@ -1852,7 +1852,7 @@
       "title": "跟随最新时，新内容可推进视口",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "default",
-      "textSha256": "ef34a906093a7a96c4d87900d5721bdd8df010fec6fa273afcc5291f7b6c25f0"
+      "textSha256": "a4c3377644ee3a94455c4b4dd5b764a8aeb7ac8524bdbcab30f65681145da67c"
     },
     {
       "id": "CONV-RESOURCE-01",
@@ -1887,7 +1887,7 @@
       "title": "过程耗时按界面语言显示：中文运行中为已工作 15 分 29 秒，完成后为工作了 15 分 29 秒",
       "owner": "clients/gui/renderer/src/Messages.md#混合内容与过程标题",
       "strength": "default",
-      "textSha256": "045c155a2c8db4022afa63574703106cbddd5d17ed24dc43e247266bd284f6b8"
+      "textSha256": "b9608a8b5f9e5083660a34a40142654fa664c707a73eba57cb628daa191e3cbe"
     },
     {
       "id": "R-ACTIONBUTTON-007",

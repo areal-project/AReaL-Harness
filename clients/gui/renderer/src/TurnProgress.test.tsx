@@ -264,7 +264,10 @@ describe("TurnProgress heading", () => {
         children: "Activity content",
       }),
     );
-    expect(expanded).toContain("Worked for 72m 58s");
+    expect(expanded).not.toContain("Worked for");
+    expect(expanded).toContain("chat.turn.interruptedProgress");
+    expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).toContain("Activity content");
     expect(expanded).not.toContain("chat.progress.compactionCount");
   });
 

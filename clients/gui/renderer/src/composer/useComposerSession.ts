@@ -3,7 +3,7 @@ import { uploadComposerFiles } from "../ComposerUploads.js";
 import { pendingMessageProjected, usePendingMessage } from "../pendingMessage.js";
 import { parseMentionMarkdown } from "../mentions/mentionMarkdown.js";
 import { runningCompaction } from "../conversationEvents.js";
-import { stopConversationTurn, releaseSettledStops } from "../conversationStop.js";
+import { stopConversationTurn, releaseSettledStops, useTurnStopping } from "../conversationStop.js";
 import { safeReadString } from "../resilience/safeStorage.js";
 import { composerPending } from "../composerPending.js";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -85,6 +85,7 @@ export function useComposerSession({
   };
   const inspection = useToolInspection(project, thread, action, () => api.current?.focus());
   const running = thread.turns?.find((t: Data) => t.status === "inProgress");
+  const stopping = useTurnStopping(project, thread.id, running);
   const compacting =
     compactingLocally || (thread.turns ?? []).some((item: Data) => runningCompaction(item));
   useEffect(() => {
@@ -286,6 +287,7 @@ export function useComposerSession({
     showDeliveryNotice,
     inspection,
     running,
+    stopping,
     compacting,
     archived,
     hasRequests: Boolean(questions.length || approvals.length),

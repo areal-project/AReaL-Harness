@@ -24,8 +24,6 @@ export type SystemNoticeEntry = {
   timestampMs?: number;
   status?: string;
   dataCompaction?: string;
-  onContinue?: () => void;
-  continueDisabled?: boolean;
 };
 
 function formatCompactCount(value: number): string {
@@ -180,18 +178,6 @@ export function SystemNoticeCluster({ entries }: { entries: SystemNoticeEntry[] 
               >
                 <ActivityRowText action={entry.label} detail={entry.detail} />
                 {timeText && <ActivityRowStatus>{timeText}</ActivityRowStatus>}
-                {entry.onContinue && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="xs"
-                    disabled={entry.continueDisabled}
-                    data-testid="timeline-continue-button"
-                    onClick={entry.onContinue}
-                  >
-                    {t("chat.timeline.continue")}
-                  </Button>
-                )}
               </ActivityRow>
             </div>
           );
@@ -203,13 +189,9 @@ export function SystemNoticeCluster({ entries }: { entries: SystemNoticeEntry[] 
 
 export function TurnTimelineNoticeItem({
   notice,
-  onContinue,
-  continueDisabled = false,
   inline = false,
 }: {
   notice: TurnTimelineNotice;
-  onContinue?: () => void;
-  continueDisabled?: boolean;
   /** 位于 TurnProgress 过程区内部时以安静行内条目呈现，替代全宽横线分隔符。 */
   inline?: boolean;
 }) {
@@ -303,18 +285,6 @@ export function TurnTimelineNoticeItem({
           {" · "}
           {t("chat.timeline.retry.attempts", { attempts: retry.attempts })}
         </span>
-        {stoppedOrExhausted && onContinue && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="xs"
-            disabled={continueDisabled}
-            data-testid="timeline-continue-button"
-            onClick={onContinue}
-          >
-            {t("chat.timeline.continue")}
-          </Button>
-        )}
         {presented?.detail && (
           <Button
             type="button"
@@ -446,7 +416,7 @@ export function hasTraceProgressSteps(turn: Data): boolean {
   const steps = traceProgressSteps(turn);
   if (steps.length === 0) return false;
   if (turn.status === "inProgress") return true;
-  // 纯文本中断轮次仅有单条非失败模型轨迹，中断终态已由分隔提示表达，不额外展开空过程区。
+  // 纯文本中断轮次仅有单条非失败模型轨迹，不额外展开空过程区。
   if (
     turn.status === "interrupted" &&
     steps.length === 1 &&

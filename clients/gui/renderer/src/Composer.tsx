@@ -77,7 +77,7 @@ export function Composer(props: ComposerProps) {
 }
 
 function useComposerCommands(context: ComposerContext, session: ComposerSession) {
-  const { project, thread, action, readAction, onSide, continueRef } = context;
+  const { project, thread, action, readAction, onSide } = context;
   const { key, t, disabled, readOnly, queueEditor, running, config, setDeliveryNotice, draft } =
     session;
   const isSide = thread.conversation?.kind === "side";
@@ -305,11 +305,8 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       markSending(key, false);
     }
   };
-  const continueExecution = async (ignoreDraft = false) => {
-    const allowed = ignoreDraft
-      ? !readOnly && !!session.interrupted && !draft.creatingGoal && !queueEditor.edit
-      : session.canContinue;
-    if (session.desktopUnsupported || !allowed || disabled || sending.has(key)) return;
+  const continueExecution = async () => {
+    if (session.desktopUnsupported || !session.canContinue || disabled || sending.has(key)) return;
     if (session.inspection.request()) return;
     markSending(key, true);
     setDeliveryNotice(null);
@@ -333,15 +330,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       markSending(key, false);
     }
   };
-  useEffect(() => {
-    if (!continueRef) return;
-    continueRef.current = () => {
-      void continueExecution(true);
-    };
-    return () => {
-      continueRef.current = null;
-    };
-  });
+
   const configure = async (values: Data) => {
     if (readOnly || queueEditor.edit || disabled || running || sending.has(key) || !config) return;
     const requestId = session.configuration.begin(config.revision);
