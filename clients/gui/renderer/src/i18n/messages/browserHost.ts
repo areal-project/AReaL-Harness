@@ -1,4 +1,52 @@
 export const browserHostMessages = {
+  "browserRuntime.mirror": {
+    "zh-CN": "HTTPS 镜像目录（可选）",
+    en: "HTTPS mirror directory (optional)",
+  },
+  "browserRuntime.title": { "zh-CN": "浏览器运行时", en: "Browser runtime" },
+  "browserRuntime.ready": { "zh-CN": "浏览器已就绪 {version}", en: "Browser ready {version}" },
+  "browserRuntime.schedule": {
+    "zh-CN": "有定时任务。如需使用浏览器，请提前安装。",
+    en: "Scheduled tasks are enabled. Install before any task needs the browser.",
+  },
+  "browserRuntime.version": {
+    "zh-CN": "{version} · {size} MiB · {digest}",
+    en: "{version} · {size} MiB · {digest}",
+  },
+  "browserRuntime.sizes": {
+    "zh-CN": "首次使用需下载约 {download} MiB，安装后约占 {installed} MiB。",
+    en: "First use requires about {download} MiB to download and {installed} MiB on disk.",
+  },
+  "browserRuntime.install": { "zh-CN": "下载并安装", en: "Download and install" },
+  "browserRuntime.import": { "zh-CN": "离线导入已签名介质", en: "Import signed media offline" },
+  "browserRuntime.verify": { "zh-CN": "验证并导入", en: "Verify and import" },
+  "browserRuntime.archive": { "zh-CN": "安装包完整路径", en: "Full archive path" },
+  "browserRuntime.descriptor": {
+    "zh-CN": "签名描述文件完整路径",
+    en: "Full signed descriptor path",
+  },
+  "browserRuntime.back": { "zh-CN": "返回", en: "Back" },
+  "browserRuntime.cancel": { "zh-CN": "暂不安装", en: "Cancel" },
+  "browserRuntime.stop": { "zh-CN": "取消安装", en: "Cancel installation" },
+  "browserRuntime.checking": { "zh-CN": "正在检查浏览器…", en: "Checking browser…" },
+  "browserRuntime.installing": {
+    "zh-CN": "正在安装，已读取 {received} / {total} MiB",
+    en: "Installing · {received} of {total} MiB received",
+  },
+  "browserRuntime.error": {
+    "zh-CN": "浏览器暂不可用。聊天已保留，请检查安装包或网络后重试。",
+    en: "Browser unavailable. Chats are safe. Check the media or connection and retry.",
+  },
+  "browserRuntime.refresh": { "zh-CN": "刷新状态", en: "Refresh status" },
+  "browserRuntime.restart": {
+    "zh-CN": "请重启应用后再打开浏览器。",
+    en: "Restart the app before opening the browser.",
+  },
+  "browserRuntime.readOnly": {
+    "zh-CN": "仅可查看。请在本机桌面应用中管理浏览器。",
+    en: "View only. Manage the browser in the local desktop app.",
+  },
+  "browserRuntime.prune": { "zh-CN": "清理未使用的旧版本", en: "Remove unused older versions" },
   "browserHost.projectFolder": { "zh-CN": "项目文件夹完整路径", en: "Full project folder path" },
   "browserHost.fullPath": {
     "zh-CN": "请输入项目文件夹的完整路径。",

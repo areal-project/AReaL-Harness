@@ -1,0 +1,202 @@
+import { useEffect, useRef, useState } from "react";
+import type { RuntimeAction, RuntimeRequest } from "@areal/client";
+import type { BrowserRuntimeStatus } from "@areal/client/protocol";
+import { Button, FeedbackNotice, Input } from "@areal/ui";
+import { usePolling } from "../lib/usePolling.js";
+import { useI18n } from "../i18n/IntlProvider.js";
+
+export type RuntimePanelProps = {
+  request: RuntimeRequest;
+  projectId: string;
+  threadId: string;
+  open?: () => Promise<void>;
+  cancel?: () => void;
+};
+
+function mib(bytes: number) {
+  return Math.ceil(bytes / 1048576);
+}
+export function RuntimePanel({ request, projectId, threadId, open, cancel }: RuntimePanelProps) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<BrowserRuntimeStatus>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [mirror, setMirror] = useState("");
+  const [archive, setArchive] = useState("");
+  const [descriptor, setDescriptor] = useState("");
+  const sequence = useRef(0);
+  const opening = useRef(false);
+  const pending = useRef(false);
+  async function run(input: RuntimeAction) {
+    if (pending.current) return;
+    const token = ++sequence.current;
+    pending.current = true;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const next = await request(projectId, threadId, input);
+      if (token !== sequence.current) return;
+      if (input.action === "install" || input.action === "import") opening.current = true;
+      if (input.action === "cancel" || next.phase === "missing") opening.current = false;
+      setStatus(next);
+      if (next.phase === "ready" && opening.current) {
+        opening.current = false;
+        await open?.();
+      }
+    } catch {
+      if (token === sequence.current) setFailed(true);
+    } finally {
+      if (token === sequence.current) {
+        pending.current = false;
+        setBusy(false);
+      }
+    }
+  }
+  const refresh = useRef(run);
+  refresh.current = run;
+  useEffect(() => {
+    void refresh.current({ action: "status" });
+    return () => {
+      sequence.current++;
+      pending.current = false;
+      opening.current = false;
+    };
+  }, [projectId, threadId, request]);
+  const installing = status && ["installing", "verified", "starting"].includes(status.phase);
+  usePolling(() => run({ action: "status" }), {
+    enabled: !!installing && !failed,
+    intervalMs: 600,
+    immediate: false,
+  });
+  const missing = status?.phase === "missing";
+  const ready = status?.phase === "ready";
+  const error = failed || (missing && status.reason && status.reason !== "cancelled");
+  return (
+    <section className="flex min-w-0 flex-col gap-3 p-3">
+      <h3>{t("browserRuntime.title")}</h3>
+      {status?.schedulePreflight && (
+        <FeedbackNotice tone="warning" message={t("browserRuntime.schedule")} />
+      )}
+      {error && <FeedbackNotice tone="error" message={t("browserRuntime.error")} />}
+      <p role="status" className="break-words text-ui-base text-foreground-subtle">
+        {ready
+          ? t("browserRuntime.ready", { version: status.version ?? "" })
+          : missing
+            ? t("browserRuntime.sizes", {
+                download: mib(status.bytes) || 193,
+                installed: mib(status.expandedBytes) || 466,
+              })
+            : installing
+              ? t("browserRuntime.installing", {
+                  received: mib(status.received),
+                  total: mib(status.bytes) || 193,
+                })
+              : status?.restartRequired
+                ? t("browserRuntime.restart")
+                : t("browserRuntime.checking")}
+      </p>
+      {status && !status.canManage && <p>{t("browserRuntime.readOnly")}</p>}
+      {missing && status.canManage && !offline && status.reason === "blocked" && (
+        <Input
+          aria-label={t("browserRuntime.mirror")}
+          placeholder={t("browserRuntime.mirror")}
+          value={mirror}
+          onChange={(e) => setMirror(e.target.value)}
+        />
+      )}
+      {missing && status.canManage && offline && (
+        <>
+          <Input
+            aria-label={t("browserRuntime.archive")}
+            placeholder={t("browserRuntime.archive")}
+            value={archive}
+            onChange={(e) => setArchive(e.target.value)}
+          />
+          <Input
+            aria-label={t("browserRuntime.descriptor")}
+            placeholder={t("browserRuntime.descriptor")}
+            value={descriptor}
+            onChange={(e) => setDescriptor(e.target.value)}
+          />
+        </>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {missing && status.canManage && (
+          <>
+            {offline ? (
+              <Button
+                disabled={busy || !archive || !descriptor}
+                onClick={() => void run({ action: "import", archive, descriptor })}
+              >
+                {t("browserRuntime.verify")}
+              </Button>
+            ) : (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void run({
+                    action: "install",
+                    ...(mirror.trim() ? { mirror: mirror.trim() } : {}),
+                  })
+                }
+              >
+                {t("browserRuntime.install")}
+              </Button>
+            )}
+            <Button variant="secondary" disabled={busy} onClick={() => setOffline(!offline)}>
+              {t(offline ? "browserRuntime.back" : "browserRuntime.import")}
+            </Button>
+          </>
+        )}
+        {installing && status.canManage && status.operationId && (
+          <Button
+            disabled={busy}
+            onClick={() => void run({ action: "cancel", operationId: status.operationId! })}
+          >
+            {t("browserRuntime.stop")}
+          </Button>
+        )}
+        {missing && cancel && (
+          <Button variant="ghost" disabled={busy} onClick={cancel}>
+            {t("browserRuntime.cancel")}
+          </Button>
+        )}
+        {ready && open && (
+          <Button disabled={busy} onClick={() => void open()}>
+            {t("browser.open")}
+          </Button>
+        )}
+        {(failed || !installing) && (
+          <Button variant="ghost" disabled={busy} onClick={() => void run({ action: "status" })}>
+            {t("browserRuntime.refresh")}
+          </Button>
+        )}
+      </div>
+      {!open && status && status.installedVersions.length > 0 && (
+        <>
+          {status.installedVersions.map((v) => (
+            <p key={v.digest} className="break-all">
+              {t("browserRuntime.version", {
+                version: v.version,
+                size: mib(v.expandedBytes),
+                digest: v.digest.slice(0, 12),
+              })}
+            </p>
+          ))}
+          {status.canManage && (
+            <div>
+              <Button
+                variant="secondary"
+                disabled={busy || !status.installedVersions.some((v) => v.digest !== status.digest)}
+                onClick={() => void run({ action: "prune" })}
+              >
+                {t("browserRuntime.prune")}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

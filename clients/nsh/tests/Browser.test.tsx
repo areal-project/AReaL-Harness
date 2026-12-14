@@ -101,3 +101,32 @@ test("Browser frozen projection excludes letterbox and preserves CSS coordinates
   expect(point(box, image, 160, 200)?.x).toBe(400);
   expect(point(box, image, 160, 200)?.y).toBe(300);
 });
+
+test("Browser runtime status is passive and actions bind the Host operation", async () => {
+  const calls: string[] = [];
+  const rpc: Request = async <T,>(
+    method: string,
+    params: Record<string, unknown>,
+    id?: string,
+  ) => {
+    calls.push(method);
+    expect(!!id).toBe(method !== "browser.runtime.status");
+    expect(!!params.userIntent).toBe(!!id);
+    if (method === "browser.runtime.cancel") expect(params.operationId).toBe("active");
+    return {
+      phase: id ? "installing" : "missing",
+      canManage: true,
+      digest: "pinned",
+      installedVersions: [],
+      operationId: "active",
+    } as T;
+  };
+  const client = new Viewport(target, rpc, undefined, undefined, true);
+  expect((await client.runtime("status")).digest).toBe("pinned");
+  expect(calls.length).toBe(1);
+  const progress = await client.runtime("import", { archive: "/media", descriptor: "/signed" });
+  await client.runtime("cancel", { operationId: progress.operationId });
+  expect(calls.join(",")).toBe(
+    "browser.runtime.status,browser.runtime.import,browser.runtime.cancel",
+  );
+});

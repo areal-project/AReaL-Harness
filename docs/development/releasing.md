@@ -78,7 +78,6 @@ node clients/gui/scripts/macos-dmg.mjs --app "/absolute/AReaL Harness GUI.app" \
 
 预览与正式 DMG 共用导出器。导出器复制已经签名的应用，在 HFS+ ULFO 镜像只读挂载后核对应用签名和单份 Electron framework 的布局与内容，再写入目标路径。正式流程随后执行 DMG 签名、公证和 stapling。ZIP 继续用于自动更新。ad-hoc 预览用于本机验证。
 
-**独立浏览器运行时（可选）**。桌面默认内置浏览器。运行 `pnpm --dir clients/gui run dist:browser-runtime --output /absolute/new-runtime` 可构建本机 ad-hoc 签名的 `AReaL Browser Runtime.app` 和独立描述符。该模式不生成归档，使用临时 Ed25519 密钥和全零归档摘要，仅供本地验收。设置 `AREAL_BROWSER_RUNTIME_DIR` 指向该目录，再运行 `pnpm --dir clients/gui run dist:local --slim --output /absolute/new-app`。也可用 `AREAL_GUI_BUNDLE_BROWSER_RUNTIME=0` 选择精简模式。未指定目录的本机 ad-hoc 应用构建会在输出目录旁路生成测试运行时。精简版将运行时描述符摘要、组件版本和归档限制写入 `desktop-build.json` 并纳入桌面身份。Host 安装能力接入前，精简版仅用于打包验证。查看 `package-evidence.json` 的 `sizes` 可比较各组件的磁盘占用、逻辑字节和逐文件 DEFLATE 估算值。最终 DMG 仍须通过 250 MiB 硬上限。
 
 发布前确认浏览器和依赖的再分发授权。仅在获授权的发布环境提供 `CSC_NAME`、`APPLE_KEYCHAIN_PROFILE`，以及指向 Ed25519 PEM 私钥和独立可信公钥文件的 `AREAL_BROWSER_PRIVATE_KEY_FILE` 与 `AREAL_BROWSER_PUBLIC_KEY_FILE`。在独立运行时命令上加 `--notarized`，先签嵌套代码、重算五项摘要，再封装并分别公证和装订辅助应用与 DMG。中断时按下文用原输出目录恢复。最终描述符遵循 [运行时契约](../../schemas/areal-browser-runtime-v1.json)，清单以辅助应用为根，五项路径相对 `Contents/Resources/areal-browser`。去掉顶层 `signature` 后递归按键排序，使用无空白 UTF-8 JSON 签名。桌面固定含签名的规范 JSON 摘要。
 
@@ -142,3 +141,9 @@ python3 scripts/sync-homebrew.py --tag vX.Y.Z --tap-checkout /absolute/new-tap -
 脚本不会创建仓库或凭据。公共渠道验收必须在未认证的公开地址核查 tap、formula、双平台归档和 SHA256，并在两平台的隔离 Homebrew prefix 实测首次安装、旧版升级、实际来源路由和稳定/beta 隔离。`homebrew-smoke.py` 在 macOS/Linux runner 执行原生候选验收；其中 `areal-validation/channel` 是隔离测试 tap，不等于公共 tap 验收。安装器完整性、Linux 原生工具、真实运行任务及旧包保留检查继续执行。Homebrew 可能清理旧 keg，升级要求先让任务完成并安全停服；不隐式停止后台。
 
 Linux 完整包仍在 Ubuntu 22.04 / glibc 2.35 原生构建并执行安装器、工具回归；Linuxbrew 在 Ubuntu 24.04 上下载并验证同一归档。Homebrew 自身当前需要较新的 glibc，旧宿主与长自定义 prefix 会触发其额外工具链引导，不能把该行为当作产品 glibc 基线变化，也不能跳过依赖检查冒充验收通过。两项均保留为本地发行验收与草稿发布前的必需证据。
+
+## 精简桌面构建
+
+`pnpm --dir clients/gui run dist:local --output /absolute/new-app` 默认只构建精简应用，不下载 Chromium。仅本机应用测试可加 `--bundle-browser`。未提供可信介质的开发构建不启用外部运行时。用 `package-evidence.json` 中的 sizes 估算压缩大小，发行 DMG 仍须满足 250 MiB 硬上限。
+
+发行构建设置 `AREAL_BROWSER_RUNTIME_DIR`、`AREAL_BROWSER_PUBLIC_KEY_FILE` 和 `AREAL_BROWSER_RUNTIME_MIRROR`。镜像必须直接通过 HTTPS 返回同目录的 `areal-browser-runtime-v1.json` 与 `AReaL-Browser-Runtime-macos-arm64.dmg`，禁止重定向。桌面打包验证签名后自动设置固定值。独立 CLI 构建前导出 `AREAL_BROWSER_RUNTIME_PIN="$(python3 scripts/package.py --browser-runtime-pin)"` 并使用相同镜像。核对桌面和 Host 的描述符摘要，先发布运行时再推广客户端。临时密钥签名的本机样本不能发行。

@@ -108,3 +108,9 @@ Core 恢复旧 Thread 时移除活动工具表中可识别的已退役内建电�
 | 40 | `openDocument / CSP` | `browser.transfer.command` | 拒绝越界访问，渲染授权 HTML · document |
 | 41 | `browserData / profiles` | `browser.profile.query / profile.command` | 状态与清理已验证。所有者正式决定停用 importChrome · page |
 | 42 | `file handoff` | `browser.transfer.command` | 一次性原生保存授权。系统面板确认待机主验收 · page |
+
+## 预装与离线导入
+
+在本机运行 `areal browser runtime status`。显式运行 `areal browser runtime install` 使用构建时指定的 HTTPS 目录，可用 `--mirror <url>` 指定直接返回文件的镜像。离线使用 `areal browser runtime import --archive <path> --descriptor <path>`。状态中的 `operationId` 可用于 `areal browser runtime cancel --operation-id <id>`。`areal browser runtime prune` 清理未使用的旧版本，保留当前固定版本和租用中的版本。CLI 不依赖 Electron。
+
+`phase` 为 missing、installing、verified、starting、ready 或 draining。检查 `reason`、`restartRequired`、`digest`、`version`、`received`、`bytes`、`expandedBytes` 和 `installedVersions`。验证描述文件前容量为估算值。非交互浏览器请求缺少运行时时返回 `dependency_missing`、`prefetch` 及本地安装命令。

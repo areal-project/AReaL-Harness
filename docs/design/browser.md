@@ -64,3 +64,7 @@ Core 负责审批、工具历史和线程媒体。Host BrowserService 负责工�
 | 40 | `openDocument / CSP` | `browser.transfer.command` | 拒绝越界访问，渲染授权 HTML · document |
 | 41 | `browserData / profiles` | `browser.profile.query / profile.command` | 状态与清理已验证。所有者正式决定停用 importChrome · page |
 | 42 | `file handoff` | `browser.transfer.command` | 一次性原生保存授权。系统面板确认待机主验收 · page |
+
+## 首次使用
+
+精简桌面、NSH 和 CLI 共用本机 Host 的固定摘要、安装锁和提供方。预览与浏览器设置展示运行时状态。首次使用时由本机用户选择下载、离线导入或取消。验证通过后可直接打开页面。未安装时启动、工具枚举、聊天和定时任务均不会下载。任务目录没有静态工具依赖标记，因此 `schedulePreflight` 对项目内已启用的定时任务保守提示，用户可提前安装。网页用户请联系本机管理员。

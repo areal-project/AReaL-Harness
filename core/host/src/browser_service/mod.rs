@@ -161,6 +161,27 @@ pub(super) fn validate_uuid(s: &Value) -> Result<&str> {
     Ok(s)
 }
 impl BrowserService {
+    pub fn runtime_permitted(host: &Host, project: &str, service: &str, device: &str) -> bool {
+        if !["observe", "submit", "manage"]
+            .iter()
+            .all(|cap| host.loopback.browser_permits(device, cap))
+        {
+            return false;
+        }
+        let Ok(policy) = provider::private(&host.home.join("host/browser-permissions.json")) else {
+            return false;
+        };
+        let entry = &policy["projects"][project][format!("browser-{device}")];
+        policy["hostGeneration"] == host.identity.generation
+            && entry["serviceGeneration"] == service
+            && entry["runtimeManage"] == true
+            && entry["manage"] == true
+            && host
+                .slots
+                .borrow()
+                .get(project)
+                .is_some_and(|slot| entry["workspace"] == json!(slot.registration.workspace))
+    }
     pub fn enabled(&self) -> bool {
         self.deployment().and_then(Deployment::current).is_ok()
     }

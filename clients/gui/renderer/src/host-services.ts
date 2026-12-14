@@ -33,6 +33,7 @@ import {
   refreshReadingWindow,
 } from "./host-history-cache.js";
 import {
+  BrowserRuntime,
   HostClient,
   isTextAppendContinuation,
   sessionLoadTiming,
@@ -115,32 +116,31 @@ export function createHostReadServices(
     preferredSourceId?: string;
   },
 ): PlatformServices {
+  const runtime = new BrowserRuntime();
+  const resolveBrowser = (projectId?: string, threadId?: string) => {
+    const shell = client.readsSnapshot().shell;
+    if (shell.state !== "fresh") return;
+    const project = snapshot.projects.find((p) => p.id === projectId) as ReadProject | undefined;
+    const id = project
+      ? executionProjectId(project, threadId)
+      : projectId === undefined
+        ? session?.projectId
+        : undefined;
+    const generation = shell.value.snapshot.projects.find(
+      (p) => p.projectId === id,
+    )?.serviceGeneration;
+    if (!id || !generation) return;
+    const thread = threadId ?? (session?.projectId === id ? session.threadId : undefined);
+    if (!thread) return;
+    return { projectId: id, serviceGeneration: generation, threadId: thread };
+  };
   const desktopProvider =
-    desktop?.hostBrowser && !options.browser
-      ? desktopBrowser((projectId, threadId) => {
-          const shell = client.readsSnapshot().shell;
-          if (shell.state !== "fresh") return;
-          const project = snapshot.projects.find((p) => p.id === projectId) as
-            | ReadProject
-            | undefined;
-          const id = project
-            ? executionProjectId(project, threadId)
-            : projectId === undefined
-              ? session?.projectId
-              : undefined;
-          const generation = shell.value.snapshot.projects.find(
-            (p) => p.projectId === id,
-          )?.serviceGeneration;
-          if (!id || !generation) return;
-          const thread = threadId ?? (session?.projectId === id ? session.threadId : undefined);
-          if (!thread) return;
-          return { projectId: id, serviceGeneration: generation, threadId: thread };
-        })
-      : undefined;
+    desktop?.hostBrowser && !options.browser ? desktopBrowser(resolveBrowser) : undefined;
   const client: HostClient = new HostClient({
     ...options,
     writes: true,
     browserChannel: desktopProvider?.channel,
+    browserRuntime: runtime,
   });
   const hostBots = createHostBots(client);
   let desktopSnapshot: Snapshot | undefined;
@@ -1821,6 +1821,24 @@ export function createHostReadServices(
       },
     }),
     preview: unavailable,
+    browserRuntime:
+      options.browser || !desktopProvider
+        ? undefined
+        : async (projectId, threadId, input) => {
+            const target = resolveBrowser(projectId, threadId);
+            if (!target) throw Error("RESYNC_REQUIRED");
+            const result = await runtime.request(
+              { projectId: target.projectId, serviceGeneration: target.serviceGeneration },
+              input,
+            );
+            const current = resolveBrowser(projectId, threadId);
+            if (
+              current?.projectId !== target.projectId ||
+              current.serviceGeneration !== target.serviceGeneration
+            )
+              throw Error("RESYNC_REQUIRED");
+            return result;
+          },
     ...desktopProvider?.services,
     ...(options.browser
       ? {

@@ -1,4 +1,5 @@
 //! 统一产品命令；子命令只装配已有入口，历史、工具循环和队列仍属于 Core。
+mod browser;
 mod cloud;
 mod doctor;
 mod history_snapshot;
@@ -35,6 +36,8 @@ struct MultitoolCli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 按需安装或检查本机浏览器。
+    Browser(browser::Options),
     /// 创建或选择隔离空间，不导入旧任务或凭据。
     Space(space::Options),
     /// 经 Host 管理定时任务与收件箱，无需 GUI。
@@ -263,6 +266,7 @@ async fn main() {
             execute(*cli).await;
             return;
         }
+        Some(Command::Browser(options)) => browser::execute(options).await,
         Some(Command::Tasks(options)) => tasks::execute(options).await,
         Some(Command::Worktree(options)) => worktree::run(options).await,
         Some(Command::Host { command }) => host::execute(command).await,

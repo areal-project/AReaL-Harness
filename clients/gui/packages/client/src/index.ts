@@ -124,6 +124,7 @@ export interface HostReadCache {
     threadId: string;
   }): void | Promise<void>;
 }
+export { BrowserRuntime, type RuntimeRequest, type RuntimeAction } from "./browser/runtime.js";
 export {
   HostBrowser,
   viewportPoint,
@@ -131,6 +132,7 @@ export {
   type BrowserCandidate,
 } from "./browser.js";
 export interface HostClientOptions {
+  browserRuntime?: import("./browser/runtime.js").BrowserRuntime;
   browser?: import("./browser.js").HostBrowser;
   browserChannel?: Pick<import("./browser.js").HostBrowser, "connect" | "event" | "frame">;
   bootstrap(): Promise<unknown>;

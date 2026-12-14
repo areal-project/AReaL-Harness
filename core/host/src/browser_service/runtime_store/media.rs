@@ -2,8 +2,6 @@ use super::*;
 use tokio_util::sync::CancellationToken;
 use tree::run;
 
-// Wave 3 的本机管理入口构造介质。
-#[allow(dead_code)]
 pub(in crate::server) enum Media {
     Offline(PathBuf),
     // 网络设置由 Host 从已验证的配置读取，绝不透传请求中的代理或证书。
@@ -16,6 +14,59 @@ pub(in crate::server) struct Install {
 }
 
 impl Install {
+    pub(in crate::server) async fn from_input(
+        params: Value,
+        cancel: CancellationToken,
+    ) -> Result<Self> {
+        let (descriptor, media) = if let Some(file) = params["archive"].as_str() {
+            let path = PathBuf::from(params["descriptor"].as_str().context("blocked")?);
+            let raw =
+                tokio::task::spawn_blocking(move || tree::read(&path, MAX_DESCRIPTOR)).await??;
+            (raw, Media::Offline(file.into()))
+        } else {
+            let base = params["mirror"]
+                .as_str()
+                .or(option_env!("AREAL_BROWSER_RUNTIME_MIRROR"))
+                .context("blocked")?;
+            let mut url = url::Url::parse(base)?;
+            ensure!(
+                url.scheme() == "https"
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none(),
+                "blocked"
+            );
+            url.path_segments_mut()
+                .map_err(|_| anyhow::anyhow!("blocked"))?
+                .pop_if_empty()
+                .push(DESCRIPTOR);
+            let environment = std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect();
+            let network = crate::network::desktop(&serde_json::json!({}), &environment).await?;
+            let mut raw = Vec::new();
+            let mut append = |chunk: &[u8]| {
+                ensure!(raw.len() + chunk.len() <= MAX_DESCRIPTOR, "blocked");
+                raw.extend_from_slice(chunk);
+                Ok(())
+            };
+            tokio::select! {
+                _=cancel.cancelled()=>anyhow::bail!("cancelled"),
+                result=download(&url,&network,&mut append,MAX_DESCRIPTOR as u64)=>result?,
+            }
+            (
+                raw,
+                Media::Mirror(url.join("AReaL-Browser-Runtime-macos-arm64.dmg")?, network),
+            )
+        };
+        Ok(Self {
+            descriptor,
+            media,
+            cancel,
+        })
+    }
+
     pub(super) fn check(&self) -> Result<()> {
         ensure!(!self.cancel.is_cancelled(), "cancelled");
         Ok(())

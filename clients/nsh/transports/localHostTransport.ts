@@ -206,6 +206,7 @@ export function createOrdinaryHostWsAdapter(
         "sessionOpenAutoV1",
         "conversationTextAppendV1",
         "browserServiceV1",
+        "browserRuntimeV1",
         "browserFramesV1",
         "browserPageV1",
         "browserAnnotationV1",
@@ -466,7 +467,13 @@ export function createOrdinaryHostWsAdapter(
             receipt = method === "command.read";
           if (closed || socket !== ws || (!close && live !== identity))
             throw Error("Browser disconnected");
-          if (!close && method !== "browser.session.subscribe" && !permitted(method))
+          const runtimeRead = method === "browser.runtime.status" && methods.includes(method);
+          if (
+            !close &&
+            !runtimeRead &&
+            method !== "browser.session.subscribe" &&
+            !permitted(method)
+          )
             throw Error("Permission required");
           const result = await rpc<T>(method, params, {
             commandId,
@@ -494,7 +501,13 @@ export function createOrdinaryHostWsAdapter(
           identity.serviceGeneration,
           threadId,
         ]);
-        browser = new Viewport({ ...context, threadId }, request, undefined, pages.get(browserKey));
+        browser = new Viewport(
+          { ...context, threadId },
+          request,
+          undefined,
+          pages.get(browserKey),
+          methods.includes("browser.runtime.status"),
+        );
       }
       return { snapshot, writable, access: access ?? { kind: "live" }, identity };
     },
