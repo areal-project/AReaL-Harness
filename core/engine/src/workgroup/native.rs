@@ -436,6 +436,18 @@ fn successful_tool(messages: &[Message], result: &Message) -> Option<Value> {
             output.as_object_mut()?.remove("processId");
             // A cursor includes the unique process ID; it is not source progress.
             output.as_object_mut()?.remove("nextCursor");
+            // 同一命令退出时，后台后代可能自行退出或收到清理信号。仅在清理已确认时
+            // 从进度签名剔除这对提示，模型和历史仍保留原始回执。
+            if output["cleanupConfirmed"] == true
+                && output["cleanupError"].is_null()
+                && output["backgroundDescendantsSignalled"] == true
+                && output["warning"] == crate::tools::BACKGROUND_CLEANUP_WARNING
+            {
+                output
+                    .as_object_mut()?
+                    .remove("backgroundDescendantsSignalled");
+                output.as_object_mut()?.remove("warning");
+            }
         }
         // A model can repeatedly overwrite a file with identical bytes while
         // each conditional write succeeds. Treat only confirmed writes with
@@ -1312,7 +1324,7 @@ mod progress_tests {
                 json!({
                     "exitCode":0,"processId":index,"stdout":"same result","stderr":"",
                     "stopReason":null,"truncated":false,"state":"exited","outputClosed":true,"gap":false,
-                    "turnElapsedSeconds":index,
+                    "turnElapsedSeconds":index,"cleanupConfirmed":true,
                     "nextCursor":format!("{index}/11"),
                     "remainingToolCalls":128 - index
                 })
@@ -1321,6 +1333,32 @@ mod progress_tests {
             .content;
         }
         messages
+    }
+
+    #[test]
+    fn confirmed_background_cleanup_is_not_command_progress() {
+        let workspace = tempfile::tempdir().unwrap();
+        for (confirmed, warning, expected) in [
+            (false, crate::tools::BACKGROUND_CLEANUP_WARNING, false),
+            (true, "different warning", false),
+            (true, crate::tools::BACKGROUND_CLEANUP_WARNING, true),
+        ] {
+            let mut messages = successful_history(4);
+            // 只有第二次成功命令收到清理提示，其余回执与工作区不变。
+            let mut receipt: Value = serde_json::from_str(&messages[3].text_content()).unwrap();
+            receipt["cleanupConfirmed"] = json!(confirmed);
+            receipt["backgroundDescendantsSignalled"] = json!(true);
+            receipt["warning"] = json!(warning);
+            messages[3].content = Message::text("tool", receipt.to_string()).content;
+            let mut guard = SuccessfulTools::default();
+            for count in 1..=4 {
+                assert_eq!(
+                    guard.observe(&messages[..count * 2], workspace.path()),
+                    expected && count == 4,
+                );
+            }
+            assert_eq!(messages[3].text_content(), receipt.to_string());
+        }
     }
 
     #[test]

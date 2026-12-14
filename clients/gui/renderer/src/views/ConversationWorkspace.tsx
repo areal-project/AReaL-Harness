@@ -57,7 +57,7 @@ import { recoverySettings } from "../recoveryPresentation.js";
 import { diagnosticDetail } from "../errors/errorCopy.js";
 import { conversationLoadState } from "./conversationLoadState.js";
 import { type Action, type PlatformServices } from "../services.js";
-import { projectExecutionBlocked } from "../state/projectExecution.js";
+import { projectExecutionBlocked, waitForProjectCapabilities } from "../state/projectExecution.js";
 import { useTaskWorkspace } from "../state/taskWorkspace.js";
 import type { useComposerWorkspace } from "../state/useComposerWorkspace.js";
 import type { useConversationFork } from "../state/useConversationFork.js";
@@ -842,36 +842,6 @@ function DraftConversation() {
     changeDraftEnvironment?.(project.id, next);
   };
   const draftSettings = startup.viewFailure && recoverySettings(startup.viewFailure);
-  const waitForProjectCapabilities = async (
-    initial: NonNullable<typeof project>,
-  ): Promise<NonNullable<typeof project>> => {
-    if (initial.core?.features != null || typeof services.onState !== "function") return initial;
-    return await new Promise<NonNullable<typeof project>>((resolve) => {
-      let settled = false;
-      const finish = (value: NonNullable<typeof project>) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        unsubscribe();
-        resolve(value);
-      };
-      const unsubscribe = services.onState((nextSnapshot) => {
-        const match = nextSnapshot.projects.find((item) => item.id === initial.id);
-        if (match && projectUserState(match).canAct && match.core?.features != null) {
-          finish(match);
-        }
-      });
-      const timer = setTimeout(() => {
-        void services
-          .snapshot()
-          .then((latest) => {
-            const match = latest.projects.find((item) => item.id === initial.id);
-            finish(match ?? initial);
-          })
-          .catch(() => finish(initial));
-      }, 3000);
-    });
-  };
   const prepareProject =
     project && (!projectUserState(project).canAct || project.core?.features == null)
       ? async () => {
@@ -884,7 +854,7 @@ function DraftConversation() {
             throw new Error("项目已手动停止，请先点击“重新连接项目”再继续，草稿已保留。");
           }
           if (current && projectUserState(current).canAct) {
-            return await waitForProjectCapabilities(current);
+            return await waitForProjectCapabilities(services, current);
           }
           // 普通草稿唤醒必须保留其他窗口的显式停止意图，绝不隐式传 resumeScheduling: true。
           await resourceAction("connect", {
@@ -896,7 +866,7 @@ function DraftConversation() {
           if (!refreshed || !projectUserState(refreshed).canAct) {
             throw new Error("项目尚未连接完成，草稿已保留，请稍后重试。");
           }
-          return await waitForProjectCapabilities(refreshed);
+          return await waitForProjectCapabilities(services, refreshed);
         }
       : undefined;
   return (
