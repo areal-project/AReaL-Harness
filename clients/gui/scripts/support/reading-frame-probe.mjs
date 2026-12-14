@@ -329,7 +329,13 @@ export async function startReadingFrameProbe(page, options = {}) {
       if (probe.wheelTrace) probe.wheelTrace.push(measureArchive());
       probe.frames.push({
         frame: probe.frame,
+        phase: reader.querySelector("section[data-latest-turn=true]")?.dataset.turnStatus,
+        reserve: reader.querySelector(".message-response-space")?.offsetHeight,
         anchorTop,
+        outerScrollTop: Math.max(
+          Math.abs(window.scrollY),
+          Math.abs(reader.closest(".conversation-pane")?.scrollTop ?? 0),
+        ),
         drift,
         resolvedVia,
         disconnectedThisFrame,
@@ -764,4 +770,28 @@ export function assertHoldingDriftContract(probe, label, options = {}) {
     `${label}: reading probe contract failed:\n- ${summary.failures.join("\n- ")}`,
   );
   return summary;
+}
+
+export async function checkPauseFrames(page, name) {
+  await page.evaluate(async () => {
+    for (let n = 0; n < 6; n++) await new Promise(requestAnimationFrame);
+  });
+  const probe = await stopReadingFrameProbe(page);
+  assert.ok(probe.frames.length >= 6 && probe.baselineTop !== null, name);
+  assert.equal(probe.counts.selectorMisses, 0, name);
+  assert.equal(probe.counts.wrongParagraphMatches, 0, name);
+  for (const frame of probe.frames) {
+    assert.equal(frame.outerScrollTop, 0, name);
+    assert.ok(
+      frame.anchorTop !== null && Math.abs(frame.drift) <= 2,
+      name + " " + JSON.stringify({ baseline: probe.baselineTop, before: probe.frames[0], frame }),
+    );
+  }
+  console.log(
+    "PASS pause frames",
+    name,
+    probe.frames.length,
+    "peak drift",
+    probe.excursions.peakAbsDrift,
+  );
 }

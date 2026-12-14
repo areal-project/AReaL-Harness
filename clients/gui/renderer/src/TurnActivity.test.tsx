@@ -350,7 +350,7 @@ describe("TurnTraceSteps", () => {
     expect(unknownMarkup).not.toContain("chat.timeline.compaction.failed");
   });
 
-  it("renders inline continue action and collapsed error toggle on stopped retry notices", () => {
+  it("renders only the collapsed error toggle on stopped retry notices", () => {
     const markup = renderToStaticMarkup(
       createElement(TurnTimelineNoticeItem, {
         notice: {
@@ -364,11 +364,10 @@ describe("TurnTraceSteps", () => {
             error: "upstream gateway timeout",
           },
         },
-        onContinue: () => {},
       }),
     );
-    expect(markup).toContain('data-testid="timeline-continue-button"');
-    expect(markup).toContain("chat.timeline.continue");
+    expect(markup).not.toContain('data-testid="timeline-continue-button"');
+    expect(markup).not.toContain("chat.timeline.continue");
     expect(markup).toContain("chat.timeline.retry.showDetail");
     expect(markup).not.toContain("upstream gateway timeout");
   });

@@ -54,6 +54,9 @@ it.each([true, false])("routes Escape within a Side pane with running=%s", async
   });
   page.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(true);
+  const repeated = new Event("keydown", { cancelable: true });
+  Object.assign(repeated, { key: "Escape", composedPath: () => [side] });
+  page.dispatchEvent(repeated);
   expect(action).toHaveBeenCalledTimes(running ? 1 : 0);
   if (running)
     expect(action).toHaveBeenCalledWith(

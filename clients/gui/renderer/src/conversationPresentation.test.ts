@@ -23,6 +23,7 @@ import {
   toolPresentation,
   additionalSettlementMessages,
   turnSettlementMessage,
+  isManualPause,
 } from "./conversationPresentation.js";
 import { turnTimelineNotices } from "./conversationEvents.js";
 import { hasTraceProgressSteps } from "./ConversationTimeline.js";
@@ -58,6 +59,20 @@ describe("Turn settlement", () => {
     expect(turnSettlementMessage({ status: "interrupted", interruption: "userPause" })).toBe(
       "chat.timeline.interruption.userPause",
     );
+  });
+  it("only silences the original manual stop while keeping its receipt", () => {
+    const stopped = terminal("interrupted", "HARNESS_INTERRUPTED", "core", "stop_requested");
+    expect(isManualPause(stopped)).toBe(true);
+    expect(turnSettlementMessage(stopped)).toBe("chat.timeline.interruption.stop");
+    expect(isManualPause({ status: "interrupted", interruption: "userPause" })).toBe(true);
+    expect(
+      isManualPause(
+        terminal("interrupted", "HARNESS_INTERRUPTED", "core", "server_drain_requested"),
+      ),
+    ).toBe(false);
+    expect(
+      isManualPause(terminal("failed", "HARNESS_INTERNAL_ERROR", "core", "unknown_tool_outcome")),
+    ).toBe(false);
   });
   it("shows unresolved cleanup alongside the original failure without trusting free text", () => {
     const receipt = (issues: unknown) => ({

@@ -4,6 +4,25 @@ import { turnPresentation } from "./turnPresentation.js";
 const thread = { id: "thread" };
 
 describe("turn presentation", () => {
+  it("retains the raw settlement and partial text without inferring a completed summary", () => {
+    const view = turnPresentation(
+      {},
+      thread,
+      {
+        id: "paused",
+        status: "interrupted",
+        interruption: "userPause",
+        items: [{ id: "partial", type: "agentMessage", phase: "commentary", text: "partial" }],
+      },
+      false,
+    );
+    expect(view.settlementMessage).toBe("chat.timeline.interruption.userPause");
+    expect(view.hasInterruption).toBe(true);
+    expect(view.hasReadingSummary).toBe(false);
+    expect(view.responseMessage?.id).toBe("partial");
+    expect(view.firstProgress).toBe(-1);
+  });
+
   it("keeps the final response outside the commentary group as a turn settles", () => {
     const items = [
       { id: "user", type: "userMessage" },
@@ -11,7 +30,7 @@ describe("turn presentation", () => {
       { id: "answer", type: "agentMessage", phase: "final_answer", text: "Found it" },
     ];
     for (const status of ["inProgress", "completed"]) {
-      const view = turnPresentation({}, thread, { id: "turn", items, status }, false, false);
+      const view = turnPresentation({}, thread, { id: "turn", items, status }, false);
       expect(view.responseMessage?.id).toBe("answer");
       expect(
         view.groups.map(({ progress, entries }) => [progress, entries.map(({ item }) => item.id)]),
@@ -36,7 +55,7 @@ describe("turn presentation", () => {
       const project = {
         state: { interactions: { thread: { data: [{ turnId, status: "pending" }] } } },
       };
-      const view = turnPresentation(project, thread, turn, false, false);
+      const view = turnPresentation(project, thread, turn, false);
       expect(view.hasReadingSummary).toBe(expectedSummary);
       expect(view.responseMessage?.id).toBe("reply");
     }
@@ -52,7 +71,7 @@ describe("turn presentation", () => {
         { id: "gap", type: "historyPageGap", tailGap: true },
       ],
     };
-    const view = turnPresentation({}, thread, turn, false, false);
+    const view = turnPresentation({}, thread, turn, false);
     expect(view.hasReadingSummary).toBe(true);
     expect(view.hasTailHistoryGap).toBe(true);
     expect(view.responseMessage).toBeUndefined();
@@ -85,7 +104,7 @@ describe("turn presentation", () => {
       },
     ];
     for (const status of ["interrupted", "completed"] as const) {
-      const view = turnPresentation({}, thread, { id: "turn", items, status }, false, false);
+      const view = turnPresentation({}, thread, { id: "turn", items, status }, false);
       const progressOnly = view.groups.filter((group) => group.progress);
       expect(progressOnly).toHaveLength(1);
       expect(progressOnly[0].entries.map(({ item }) => item.id)).toEqual([
@@ -107,13 +126,7 @@ describe("turn presentation", () => {
         text: "Partial answer before stop",
       },
     ];
-    const view = turnPresentation(
-      {},
-      thread,
-      { id: "turn", items, status: "interrupted" },
-      false,
-      false,
-    );
+    const view = turnPresentation({}, thread, { id: "turn", items, status: "interrupted" }, false);
     expect(
       view.groups.map(({ progress, entries }) => [progress, entries.map(({ item }) => item.id)]),
     ).toEqual([

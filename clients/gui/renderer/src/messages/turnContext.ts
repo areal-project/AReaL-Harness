@@ -20,14 +20,7 @@ import type {
 type MessagesProps = ComponentProps<typeof Messages>;
 type TurnCallbacks = Pick<
   MessagesProps,
-  | "onFork"
-  | "onContinue"
-  | "onFile"
-  | "onAgent"
-  | "readTurnReview"
-  | "onReview"
-  | "responseActions"
-  | "onLink"
+  "onFork" | "onFile" | "onAgent" | "readTurnReview" | "onReview" | "responseActions" | "onLink"
 > & {
   reloadGap: (gap: Data, trigger: HTMLElement | null) => void;
   readHere: () => void;
@@ -52,7 +45,6 @@ export type TurnContext = Pick<MessagesProps, "project" | "action" | "dark"> & {
   localThread: Data;
   readOnly: boolean;
   decisionShown: boolean;
-  ordinary: boolean;
   canFork: boolean;
   forking: boolean;
   setForking: (forking: boolean) => void;
@@ -62,7 +54,6 @@ export type TurnContext = Pick<MessagesProps, "project" | "action" | "dark"> & {
   latestSchedules: Set<string>;
   editable?: string;
   creationAnchor?: string;
-  continuableTurnId?: string;
   history: ReturnType<typeof useConversationHistory>;
   matchesFailedGap: (gap: Data) => boolean;
   retryHistory: ReactNode;
@@ -83,6 +74,7 @@ export type TurnLocation = {
   leadingExternalNotices?: SystemNoticeEntry[];
   /** 本轮尾部系统事件已由紧邻下一轮开头合并展示，此处不再重复渲染。 */
   tailNoticesAbsorbed?: boolean;
+  hideContinuation?: boolean;
 };
 
 const PinTurnContext = createContext<TurnPinRegistry | null>(null);

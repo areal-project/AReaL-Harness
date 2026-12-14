@@ -192,7 +192,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle"],
-    "requires": ["electron", "core-binary", "git", "gui-build", "python3"],
+    "requires": ["electron", "browser", "core-binary", "git", "gui-build", "python3"],
     "qualificationJourney": "stop-turn"
   },
   {

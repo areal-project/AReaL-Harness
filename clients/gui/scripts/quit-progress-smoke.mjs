@@ -1,3 +1,4 @@
+import { startReadingFrameProbe, checkPauseFrames } from "./support/reading-frame-probe.mjs";
 import { openProjectInDesktop } from "./support/journey-fixture.mjs";
 import { readHostSnapshot, readNativeState } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
@@ -282,13 +283,21 @@ try {
   const streaming = (await observeThread(threadId)).turns.at(-1);
   assert.equal(streaming.status, "inProgress");
   await page.bringToFront();
+  await startReadingFrameProbe(page, {
+    anchor: {
+      turnId: streaming.id,
+      itemId: streaming.items.find((item) => item.type === "userMessage").id,
+    },
+  });
   await page.getByRole("button", { name: "暂停执行", exact: true }).click();
   await until(async () => {
     const paused = (await observeThread(threadId)).turns.at(-1);
     return paused?.id === streaming.id && paused.status === "interrupted";
   }, "Original Core turn interrupted");
   await until(() => held.size === 0, "Provider stream closes after pause");
-  await page.getByText("本轮已停止。", { exact: true }).waitFor();
+  await page.getByTestId("chat-continue-button").waitFor();
+  await checkPauseFrames(page, "Electron pause");
+  assert.equal(await page.locator(".messages .turn-stop-heading").count(), 0);
   await writeFile(
     join(scratch, "after-pause.json"),
     JSON.stringify({ projectId, threadId, turnId: streaming.id, status: "interrupted" }, null, 2),

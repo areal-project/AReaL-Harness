@@ -26,6 +26,7 @@ import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { captureSmokeFailure, selectConversation } from "./smoke-navigation.mjs";
+import { startReadingFrameProbe, checkPauseFrames } from "./support/reading-frame-probe.mjs";
 import { withSmokeDeadline } from "./smoke-deadline.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 
@@ -324,9 +325,24 @@ async function send(text) {
   );
 }
 async function pause() {
+  const turn = (await turns()).at(-1);
+  const turnId = turn.id;
+  const section = 'section[data-turn-id="' + turnId + '"]';
+  const inputs = turn.items.filter((item) => item.type === "userMessage");
+  // 先等同轮追问投影落地，再测量始终存活的首条正文，避免把新内容的到达计入暂停。
+  await page.locator(section + ' [data-side-item-id="' + inputs.at(-1).id + '"]').waitFor();
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+  await startReadingFrameProbe(page, { anchor: { turnId, itemId: inputs[0].id } });
   await page.getByRole("button", { name: "暂停执行", exact: true }).click();
   await until((s) => s?.turns?.at(-1)?.status === "interrupted", "pause settled");
-  await page.getByRole("button", { name: "继续执行", exact: true }).waitFor();
+  assert.equal(await page.getByTestId("timeline-continue-button").count(), 0);
+  await page.getByTestId("chat-continue-button").waitFor();
+  await page.locator(section + '[data-turn-status="interrupted"]').waitFor();
+  await checkPauseFrames(page, "Web pause");
 }
 async function closeGeneration(label) {
   const host = await readFixtureHost(env);
@@ -584,7 +600,7 @@ try {
     "cancelled command never reaches its final write",
   );
   const beforeContinue = requests.length;
-  await page.getByRole("button", { name: "继续执行", exact: true }).click();
+  await page.getByTestId("chat-continue-button").click();
   await until(
     (s) => s?.turns?.at(-1)?.status === "completed",
     "Runtime pause continuation completed",
@@ -629,9 +645,9 @@ try {
   await launch();
   await reconnectCore();
   await selectConversation(page, threadId);
-  await page.getByRole("button", { name: "继续执行", exact: true }).waitFor();
+  await page.getByTestId("chat-continue-button").waitFor();
   assert.equal(requests.length, beforeRestart, "restart must not submit to model");
-  await page.getByRole("button", { name: "继续执行", exact: true }).click();
+  await page.getByTestId("chat-continue-button").click();
   const resumeReply = await waitFor(
     () =>
       commands.find(
@@ -653,13 +669,17 @@ try {
   assert.ok(JSON.stringify(requests.at(-1).body).includes(pausePrompt));
   assert.ok(JSON.stringify(requests.at(-1).body).includes("CONFIRMED_PROGRESS_"));
   assert.equal((await readThread()).goals?.goal ?? null, null);
+  const previous = page.locator('section[data-turn-id="' + original.id + '"]');
+  await previous.waitFor();
+  assert.equal(await previous.locator(".turn-stop-heading, .message-branch-meta").count(), 0);
+  assert.equal(await page.locator(".messages").getByText("继续执行", { exact: true }).count(), 0);
   await shot("02-continued.png");
   checks.push(
     "pause/play creates one new Turn in the same Thread after restart, preserving history and confirmed progress without an automatic Goal",
   );
   await checkpoint(checks.at(-1));
   assert.equal(
-    await page.getByRole("button", { name: "继续执行", exact: true }).count(),
+    await page.getByTestId("chat-continue-button").count(),
     0,
     "completed ordinary turn has no continue",
   );
@@ -667,7 +687,7 @@ try {
   await send(`HOLD_${marker} changed requirements next`);
   await pause();
   await input().fill(`PLAIN_${marker}`);
-  assert.equal(await page.getByRole("button", { name: "继续执行", exact: true }).count(), 0);
+  assert.equal(await page.getByTestId("chat-continue-button").count(), 0);
   await page.getByTestId("chat-send-button").click();
   await until((s) => s?.turns?.at(-1)?.status === "completed", "plain message complete");
   const plain = requests
@@ -1193,7 +1213,7 @@ try {
     "steer accepted",
   );
   await pause();
-  await page.getByRole("button", { name: "继续执行", exact: true }).click();
+  await page.getByTestId("chat-continue-button").click();
   await until(
     (s) =>
       s.turns.at(-1).status === "completed" && s.turns.at(-1).continuedFromTurnId === steerBase.id,
@@ -1285,6 +1305,10 @@ try {
       "pending input",
     );
   }
+  await page
+    .locator(".composer-queue-row")
+    .filter({ hasText: `QUEUE_SECOND_${marker}` })
+    .waitFor();
   await pause();
   const anchor = (await turns()).at(-1).id;
   assert.ok(
@@ -1352,16 +1376,12 @@ try {
   await selectConversation(page, threadId);
   await until((s) => s?.turns?.at(-1)?.interruption === "coreRecovery", "Core recovery fact");
   const recoveryRequests = requests.length;
-  await page.getByRole("button", { name: "继续执行", exact: true }).waitFor();
+  await page.getByTestId("chat-continue-button").waitFor();
   assert.equal(requests.length, recoveryRequests);
   await closeGeneration("recovered-generation");
   const unknownRecord = JSON.parse(await readFile(recordPath, "utf8"));
-  // 此处注入 Runtime 调用的旧 UNKNOWN。直连 Core 的断言使用不需要浏览器工具主人的会话。
-  assert.deepEqual(
-    unknownRecord.thread.dynamicTools.map((tool) => tool.name),
-    ["browser_v1"],
-  );
-  unknownRecord.thread.dynamicTools = [];
+  // Web 会话没有桌面浏览器工具主人，Core 序列化时省略空的动态工具列表。
+  assert.deepEqual(unknownRecord.thread.dynamicTools ?? [], []);
   const unknownTurn = unknownRecord.thread.turns.at(-1);
   unknownTurn.status = "failed";
   delete unknownTurn.interruption;
@@ -1478,9 +1498,9 @@ try {
   run.unknownFixture.inspection = inspection;
   await saveRun();
   assert.equal(requests.length, recoveryRequests, "inspection does not submit to the model");
-  await page.getByRole("button", { name: "继续执行", exact: true }).waitFor();
+  await page.getByTestId("chat-continue-button").waitFor();
   await shot("04-legacy-recovery-inspected.png");
-  await page.getByRole("button", { name: "继续执行", exact: true }).click();
+  await page.getByTestId("chat-continue-button").click();
   await until(
     (s) =>
       s?.turns?.at(-1)?.continuedFromTurnId === interruptedId &&

@@ -40,7 +40,6 @@ function makeContext(overrides?: Partial<TurnContext>): TurnContext {
     dark: false,
     readOnly: false,
     decisionShown: false,
-    ordinary: true,
     owner: "owner-1",
     canFork: false,
     forking: false,
@@ -51,7 +50,6 @@ function makeContext(overrides?: Partial<TurnContext>): TurnContext {
     latestSchedules: new Set(),
     editable: undefined,
     creationAnchor: undefined,
-    continuableTurnId: undefined,
     history: { generation: "g1", failure: null } as unknown as TurnContext["history"],
     matchesFailedGap: () => false,
     retryHistory: createElement("button", { type: "button" }, "recovery.retryView"),
@@ -191,7 +189,9 @@ describe("renderTranscriptTurn completed-turn progress headers (P2)", () => {
       ),
     );
     expect(markup.match(/class="turn-progress"/g)).toHaveLength(1);
-    expect(markup).toContain('data-testid="turn-elapsed"');
+    expect(markup).not.toContain('data-testid="turn-elapsed"');
+    expect(markup).toContain("chat.turn.interruptedProgress");
+    expect(markup).toContain('aria-expanded="true"');
     expect(markup).toContain("Now I have the full picture.");
     expect(markup).not.toContain("chat.turn.currentProgress");
     expect(markup).not.toContain("chat.progress.defaultLabel");
@@ -280,9 +280,11 @@ describe("renderTranscriptTurn completed-turn progress headers (P2)", () => {
         }),
       ),
     );
-    expect(markup).toContain('data-testid="turn-elapsed"');
+    expect(markup).not.toContain('data-testid="turn-elapsed"');
+    expect(markup).toContain("chat.turn.interruptedProgress");
+    expect(markup).toContain('aria-expanded="true"');
     expect(markup).not.toContain("chat.turn.currentProgress");
-    expect(markup).not.toContain('turn-progress-heading"><div class="turn-progress-label"');
+    expect(markup.match(/class="[^"]*turn-progress-heading"/g)).toHaveLength(1);
   });
 });
 

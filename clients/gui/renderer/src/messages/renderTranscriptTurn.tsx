@@ -15,6 +15,8 @@ import { UnknownToolInspection } from "../UnknownToolInspection.js";
 import { hasUnknownToolOutcome, showTurnStatus } from "../toolInspection.js";
 import { turnIdentity } from "../conversationTurns.js";
 import {
+  isManualPause,
+  hasVisibleProgressEntries,
   executionOutcome,
   turnFailureMessage,
   additionalSettlementMessages,
@@ -167,7 +169,6 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
     dark,
     readOnly,
     decisionShown,
-    ordinary,
     canFork,
     forking,
     setForking,
@@ -175,7 +176,6 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
     setForkError,
     latestTurnId,
     latestSchedules,
-    continuableTurnId,
     matchesFailedGap,
     retryHistory,
   } = context;
@@ -201,7 +201,7 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
   };
   const forkControls = (
     <>
-      {canFork && turn.status !== "inProgress" && turn.status !== "failed" && (
+      {canFork && turn.status === "completed" && (
         <Button
           type="button"
           variant="ghost-subtle"
@@ -217,7 +217,7 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
           <span>{t("chat.fork.label")}</span>
         </Button>
       )}
-      {canFork && inspectTurn && turn.status !== "inProgress" && turn.status !== "failed" && (
+      {canFork && inspectTurn && turn.status === "completed" && (
         <Button
           type="button"
           variant="ghost-subtle"
@@ -244,8 +244,8 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
       )}
     </>
   );
-  const canContinueHere = !isInherited && turn.id === continuableTurnId;
-  const view = turnPresentation(project, thread, turn, turnStartIncomplete, canContinueHere);
+  const view = turnPresentation(project, thread, turn, turnStartIncomplete);
+  const interrupted = turn.status === "interrupted";
   let lastInteractiveItemId: string | undefined;
   if (turn.status === "inProgress" && Array.isArray(turn.items)) {
     for (let i = turn.items.length - 1; i >= 0; i -= 1) {
@@ -300,8 +300,6 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
     pendingInput,
     responseMessage,
     trailingNotices,
-    inlineContinueRetryId,
-    stopAccepted,
     resourceLabel,
     settlementMessage,
     hasInterruption,
@@ -343,23 +341,7 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
       />
     );
   };
-  const stopHeading = (
-    <TimelineNotice className="turn-stop-heading" role="status">
-      <span>{settlementMessage && t(settlementMessage)}</span>
-      {canContinueHere && (
-        <Button
-          type="button"
-          variant="secondary"
-          size="xs"
-          data-testid="timeline-continue-button"
-          onClick={() => live.onContinue?.()}
-        >
-          {t("chat.timeline.continue")}
-        </Button>
-      )}
-    </TimelineNotice>
-  );
-  const chunkStamp = `${context.owner}|${turn.id}|${dark ? 1 : 0}|${context.editable ?? ""}|${context.creationAnchor ?? ""}|${view.inlineContinueRetryId ?? ""}|${view.finalMessage?.id ?? ""}|${view.initialUser?.id ?? ""}|${localThread.worktreeEvents?.length ?? 0}|${localThread.worktree?.directory ?? ""}:${localThread.worktree?.branch ?? ""}|${turn.continuedFromTurnId ?? ""}|${turn.goal?.origin ?? ""}|${turn.goal?.goalId ?? ""}`;
+  const chunkStamp = `${context.owner}|${turn.id}|${dark ? 1 : 0}|${context.editable ?? ""}|${context.creationAnchor ?? ""}|${view.finalMessage?.id ?? ""}|${view.initialUser?.id ?? ""}|${localThread.worktreeEvents?.length ?? 0}|${localThread.worktree?.directory ?? ""}:${localThread.worktree?.branch ?? ""}|${turn.continuedFromTurnId ?? ""}|${turn.goal?.origin ?? ""}|${turn.goal?.goalId ?? ""}`;
   const locationExt = location as TurnLocation & { virtualized?: boolean };
   const contextExt = context as TurnContext & { embedded?: boolean; virtualized?: boolean };
   const isEmbedded = contextExt.embedded ?? context.owner.endsWith(",true]");
@@ -378,18 +360,27 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
         forceEager,
       });
   const firstUserId = dataItems(turn.items).find((entry) => entry.type === "userMessage")?.id;
-  const onContinueHandler = live.onContinue ? () => live.onContinue?.() : undefined;
-  const primaryProgressId = firstProgress >= 0 ? groups[firstProgress]?.id : undefined;
+  // 追问或媒体可能把纯文字和工具拆成不同的组。中断时仅为第一个有真实工具的组保留标题。
+  const primaryProgressId = interrupted
+    ? groups.find(
+        (group) =>
+          group.progress &&
+          group.entries.some(
+            (entry) => entry.item.type === "executionGroup" && hasVisibleProgressEntries([entry]),
+          ),
+      )?.id
+    : groups[firstProgress]?.id;
   const displayGroups = buildCoalescedDisplayGroups({
-    groups,
+    // 跳过手动继续的合成输入，保留真正的用户追问和其他系统事件。
+    groups: location.hideContinuation
+      ? groups.filter((group) => group.entries[0]?.item !== initialUser)
+      : groups,
     leadingExternalNotices,
     turn,
     threadCloud: Boolean(thread.cloud),
     initialUser,
     t,
     firstUserId,
-    inlineContinueRetryId,
-    onContinue: onContinueHandler,
   });
   const additionalMessages = additionalSettlementMessages(turn);
   const statusNoticeVisible = showTurnStatus(
@@ -403,15 +394,11 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
         turn,
         t,
         firstUserId,
-        hasInterruption,
         settlementMessage,
-        canContinueHere,
         additionalMessages,
         trailingNotices,
-        inlineContinueRetryId,
         forkPreTurnCompaction,
         statusNoticeVisible,
-        onContinue: onContinueHandler,
       });
   const coalesceTailNotices = !tailNoticesAbsorbed && tailNoticeEntries.length >= 2;
   return (
@@ -422,11 +409,6 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
       className={settledClassName}
       style={settledTurnStyle(settledClassName, measuredHeight)}
     >
-      {stopAccepted && (
-        <TimelineNotice role="status">
-          {ordinary ? t("chat.turn.pauseRequested") : t("chat.turn.stopRequested")}
-        </TimelineNotice>
-      )}
       {resourceLabel && <TimelineNotice role="status">{resourceLabel}</TimelineNotice>}
       {displayGroups.map((group) => {
         const outcome = executionOutcome(
@@ -467,9 +449,10 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
         // 已结束轮次在展开态（!settled）若因媒体/问答拆成多段，后续段直接沿时间线展示，
         // 避免嵌套冗余的“本轮过程”折叠头；已收起态（settled）仍保留可展开入口并使用完成态文案。
         const showProgressHeading = isPrimaryProgress || !isTerminal || settled;
-        const progressLabel =
-          // 过渡：到 0.2.0 删；无 phase 旧快照过程标题沿用早期活动文案。
-          legacyReply
+        const progressLabel = interrupted
+          ? t("chat.turn.interruptedProgress")
+          : // 过渡：到 0.2.0 删；无 phase 旧快照过程标题沿用早期活动文案。
+            legacyReply
             ? t("chat.turn.earlierActivity")
             : !isTerminal
               ? t("chat.turn.currentProgress")
@@ -496,6 +479,7 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             )}
             {group.hasInitialUser &&
               firstProgress < 0 &&
+              !interrupted &&
               (hasTraceProgressSteps(turn) ? (
                 <TurnProgress
                   readingKey={JSON.stringify([project.id, thread.id, turn.id, "trace"])}
@@ -553,7 +537,7 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             action={action}
             inherited={isInherited}
           />
-          {turn.status !== "failed" && (
+          {turn.status === "completed" && (
             <span className="message-branch-meta">
               {forkControls}
               <MessageTime createdAt={responseMessage.createdAt} />
@@ -571,7 +555,7 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             />
           )}
         </MessageActions>
-      ) : turn.status !== "inProgress" ? (
+      ) : turn.status !== "inProgress" && !interrupted ? (
         <div className="message-actions">
           <TurnHookStats turn={turn} />
           <TurnUsage
@@ -581,7 +565,7 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             action={action}
             inherited={isInherited}
           />
-          {turn.status !== "failed" && (
+          {turn.status === "completed" && (
             <span className="message-branch-meta">
               {forkControls}
               <MessageTime
@@ -597,18 +581,18 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
         <SystemNoticeCluster entries={tailNoticeEntries} />
       ) : !tailNoticesAbsorbed ? (
         <>
-          {hasInterruption && stopHeading}
+          {settlementMessage && !isManualPause(turn) && (
+            <TimelineNotice className="turn-stop-heading" role="status">
+              {t(settlementMessage)}
+            </TimelineNotice>
+          )}
           {additionalMessages.map((notice) => (
             <TimelineNotice key={notice} role="status">
               {t(notice)}
             </TimelineNotice>
           ))}
           {trailingNotices.map((notice) => (
-            <TurnTimelineNoticeItem
-              key={notice.id}
-              notice={notice}
-              onContinue={notice.id === inlineContinueRetryId ? onContinueHandler : undefined}
-            />
+            <TurnTimelineNoticeItem key={notice.id} notice={notice} />
           ))}
           {forkPreTurnCompaction && (
             <TimelineNotice data-compaction="fork-checkpoint" role="status">
@@ -618,7 +602,7 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
         </>
       ) : null}
       <ModelChanges changes={thread.desktop?.modelChanges} afterTurnId={turn.id} />
-      {canFork && forkReason && turn.status !== "inProgress" && turn.status !== "failed" && (
+      {canFork && forkReason && turn.status === "completed" && (
         <p id={`fork-reason-${turn.id}`} className="notice">
           {forkReason}
         </p>

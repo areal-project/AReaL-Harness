@@ -21,7 +21,6 @@ export function turnPresentation(
   thread: Data,
   turn: Data,
   turnStartIncomplete: boolean,
-  canContinueHere: boolean,
 ) {
   const allSegments = executionSegments(turn.items ?? [], turn.status, turnTimelineNotices(turn), {
     turnStartIncomplete,
@@ -99,8 +98,6 @@ export function turnPresentation(
   );
   const initialUser = segments.find((item) => item.type === "userMessage");
   const queue = project.state?.queues?.[thread.id];
-  const stopAccepted =
-    turn.status === "inProgress" && queue?.paused === true && queue?.pauseReason === "stopped";
   const command = (turn.items ?? []).find(
     (item: Data) => item.type === "dynamicToolCall" && item.tool === "run_command",
   );
@@ -110,17 +107,6 @@ export function turnPresentation(
       : null;
   const settlementMessage = turnSettlementMessage(turn);
   const hasInterruption = !!settlementMessage;
-  const inlineContinueRetryId =
-    canContinueHere && !hasInterruption
-      ? [...allSegments]
-          .reverse()
-          .find(
-            (item) =>
-              isTurnTimelineNotice(item) &&
-              item.noticeKind === "retry" &&
-              (item.retry.state === "exhausted" || item.retry.state === "stopped"),
-          )?.id
-      : undefined;
   return {
     groups,
     firstProgress,
@@ -133,8 +119,6 @@ export function turnPresentation(
     pendingInput,
     responseMessage,
     trailingNotices,
-    inlineContinueRetryId,
-    stopAccepted,
     resourceLabel,
     settlementMessage,
     hasInterruption,
