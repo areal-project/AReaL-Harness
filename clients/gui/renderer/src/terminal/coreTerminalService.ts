@@ -12,6 +12,9 @@ type TerminalPresentation = {
 interface Disposable {
   dispose(): void;
 }
+export const terminalAttemptKey = (owner: string, clientId: string) =>
+  `areal-gui:terminal-create:${owner}:${clientId}`;
+
 export interface TerminalServices {
   terminalService: {
     create(params: {
@@ -74,8 +77,7 @@ export function createTerminalServices(
     } & TerminalPresentation;
   };
   const creations = new Map<string, Attempt>();
-  const attemptKey = (clientId: string) =>
-    `areal-gui:terminal-create:${projectId}:${threadId}:${clientId}`;
+  const attemptKey = (clientId: string) => terminalAttemptKey(`${projectId}:${threadId}`, clientId);
   const saveAttempt = (clientId: string, attempt: Attempt) => {
     // Only the request identity and UI acknowledgement are durable here.
     // Process identity/liveness and consumed controls are re-read from Core.

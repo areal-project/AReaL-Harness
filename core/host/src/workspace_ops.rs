@@ -2204,7 +2204,16 @@ fn check_no_deferred_tool_calls(turn: &Value, item_id: Option<&str>) -> Result<(
     Ok(())
 }
 
+fn incomplete_review(turn: &Value, item_id: Option<&str>) -> bool {
+    item_id.is_none() && matches!(turn["status"].as_str(), Some("failed" | "interrupted"))
+}
+
 fn needed_file_before_items(turn: &Value, item_id: Option<&str>) -> Result<Vec<(String, Value)>> {
+    // 整轮无法比较时不解析工具或读取前像，单项审查仍校验原始证据。
+    if incomplete_review(turn, item_id) {
+        return Ok(Vec::new());
+    }
+    check_no_deferred_tool_calls(turn, item_id)?;
     let mut out = Vec::new();
     for item in turn["items"].as_array().into_iter().flatten() {
         let Some(id) = item["id"].as_str() else {
@@ -2306,7 +2315,6 @@ async fn read_persisted_turn_for_review(
             .cloned();
         let outcome = match found_turn {
             Some(turn) => {
-                check_no_deferred_tool_calls(&turn, item_key.as_deref())?;
                 let mut file_befores = BTreeMap::new();
                 for (item_id_key, reference) in
                     needed_file_before_items(&turn, item_key.as_deref())?
@@ -2836,10 +2844,10 @@ async fn turn_review(
         fetch_live_turn_and_blobs(host, &scope.canonical_id, thread_id, turn_id, item_id).await?
     };
 
-    if turn["status"] == "inProgress" && item_id.is_none() {
+    if incomplete_review(&turn, item_id) || (turn["status"] == "inProgress" && item_id.is_none()) {
         let turn_id_out = turn["id"].as_str().unwrap_or(turn_id);
         let version = format!("turn:{turn_id_out}");
-        return Ok(json!({
+        let mut review = json!({
             "root": scope.workspace.to_string_lossy(),
             "diff": "",
             "unavailableFiles": [],
@@ -2849,9 +2857,16 @@ async fn turn_review(
             "head": format!("{version}:after"),
             "base": format!("{version}:before"),
             "token": "",
-            "inProgress": true,
-            "notice": "本轮正在进行中，完成后可查看本轮更改；你也可以切换到「未暂存的更改」查看实时改动。",
-        }));
+        });
+        if turn["status"] == "inProgress" {
+            review["inProgress"] = json!(true);
+            review["notice"] = json!(
+                "本轮正在进行中，完成后可查看本轮更改；你也可以切换到「未暂存的更改」查看实时改动。"
+            );
+        } else {
+            review["turnStatus"] = turn["status"].clone();
+        }
+        return Ok(review);
     }
 
     let (changes, unavailable_files) =
@@ -3026,8 +3041,6 @@ async fn fetch_live_turn_and_blobs(
     let Some(turn) = turn else {
         return Err(cmd_err("轮次不属于当前任务"));
     };
-    check_no_deferred_tool_calls(&turn, item_id)?;
-
     let mut file_befores = BTreeMap::new();
     for (item_id_key, reference) in needed_file_before_items(&turn, item_id)? {
         let (digest, expected_size) = validate_file_before_ref(&reference)?;
@@ -3149,6 +3162,7 @@ mod tests {
     async fn start_mock_core(
         host: &Rc<Host>,
         workspace: &Path,
+        turns: Value,
     ) -> (tokio::task::JoinHandle<()>, Box<dyn Fn()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let registration = host.slots.borrow()["project"].registration.clone();
@@ -3204,7 +3218,7 @@ mod tests {
                             "sessionId": "session-1",
                             "cwd": ws,
                             "conversation": { "kind": "ordinary", "policy": { "kind": "ordinaryV1" } },
-                            "turns": [],
+                            "turns": turns,
                             "desktop": { "configuration": { "revision": 1, "options": { "permissionPreset": "ask" } } }
                         }
                     }),
@@ -3387,7 +3401,7 @@ mod tests {
                 );
 
                 // 4. save requires Core & valid threadId (admission check), then supports save + conflict
-                let (server, close_core) = start_mock_core(&host, &workspace).await;
+                let (server, close_core) = start_mock_core(&host, &workspace, json!([])).await;
                 assert!(
                     run_cmd(
                         &host,
@@ -3679,7 +3693,7 @@ mod tests {
                 assert!(worktrees_via_ws["worktrees"].is_array());
 
                 // Git mutations require Core + admission (and threadId), reject stale token, and push cleanly.
-                let (server, close_core) = start_mock_core(&host, &workspace).await;
+                let (server, close_core) = start_mock_core(&host, &workspace, json!([])).await;
                 let gs0 = run_cmd(&host, json!({ "projectId": alias, "operation": "gitState" }))
                     .await
                     .unwrap();
@@ -4109,7 +4123,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn turn_review_returns_in_progress_notice_instead_of_error() {
+    async fn turn_review_preserves_status_offline_and_live() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -4167,31 +4181,58 @@ mod tests {
                         "cliVersion": "fixture",
                         "source": "cli",
                         "ephemeral": false,
-                        "turns": [{
-                            "id": "turn-active",
-                            "status": "inProgress",
-                            "items": []
-                        }]
+                        "turns": [
+                            {"id":"turn-done", "status":"completed", "items":[]},
+                            {"id":"turn-stopped", "status":"interrupted", "items":[]},
+                            {"id":"turn-failed", "status":"failed", "items":[]},
+                            {"id":"turn-active", "status":"inProgress", "items":[]}
+                        ]
                     }
                 });
                 let record_path = registration.data_dir.join(format!("{thread_id}.json"));
                 storage::write(&record_path, &record).unwrap();
 
-                let res = run_cmd(
-                    &host,
-                    json!({
-                        "projectId": alias,
-                        "operation": "turnReview",
-                        "threadId": thread_id,
-                        "turnId": "turn-active"
-                    }),
-                )
-                .await
-                .unwrap();
-                assert_eq!(res["scope"], "last-turn");
-                assert_eq!(res["inProgress"], true);
-                assert_eq!(res["files"].as_array().unwrap().len(), 0);
-                assert!(res["notice"].as_str().is_some_and(|s| s.contains("进行中")));
+                let check = async || {
+                    for turn in record["thread"]["turns"].as_array().unwrap() {
+                        let res = run_cmd(
+                            &host,
+                            json!({
+                                "projectId": alias, "operation": "turnReview",
+                                "threadId": thread_id, "turnId": turn["id"]
+                            }),
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(res["scope"], "last-turn");
+                        assert_eq!(res["turnId"], turn["id"]);
+                        assert_eq!(res["files"], json!([]));
+                        assert_eq!(res["diff"], "");
+                        match turn["status"].as_str().unwrap() {
+                            "completed" => assert!(res.get("turnStatus").is_none()),
+                            "inProgress" => {
+                                assert_eq!(res["inProgress"], true);
+                                assert!(res["notice"].as_str().unwrap().contains("进行中"));
+                            }
+                            _ => {
+                                assert_eq!(res["turnStatus"], turn["status"]);
+                                assert_eq!(res["token"], "");
+                                assert!(res.get("inProgress").is_none());
+                            }
+                        }
+                    }
+                };
+                check().await;
+                assert!(
+                    host.schedules
+                        .connections
+                        .shared_identity(&host, "project")
+                        .is_err()
+                );
+                let (server, close_core) =
+                    start_mock_core(&host, &workspace, record["thread"]["turns"].clone()).await;
+                check().await;
+                close_core();
+                server.abort();
             })
             .await;
     }

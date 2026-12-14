@@ -9,6 +9,7 @@ export interface ReviewStatusFlags {
   nonGit: boolean;
   truncated: boolean;
   inProgress: boolean;
+  turnStatus?: "failed" | "interrupted";
 }
 
 export const EMPTY_REVIEW_FLAGS: ReviewStatusFlags = {
@@ -40,11 +41,13 @@ export function GitPaneErrorView({
           </pre>
         </SettingsDisclosure>
       )}
-      <div>
-        <Button variant="secondary" size="sm" onClick={onRetry}>
-          {t("review.error.retry")}
-        </Button>
-      </div>
+      {presented.retryable && (
+        <div>
+          <Button variant="secondary" size="sm" onClick={onRetry}>
+            {t("review.error.retry")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -84,6 +87,20 @@ export function GitPaneEmptyView({
             {t("review.empty.nonGit.viewTurn")}
           </Button>
         )}
+      </div>
+    );
+  }
+  if (flags.turnStatus) {
+    return (
+      <div
+        role="status"
+        className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-foreground-subtle"
+      >
+        <ReviewEmptyGlyph className="review-empty-illustration" />
+        <div className="review-empty-copy">
+          <p className="review-empty-heading">{t(`review.empty.${flags.turnStatus}`)}</p>
+          <p className="review-empty-description">{t("review.empty.incomplete")}</p>
+        </div>
       </div>
     );
   }

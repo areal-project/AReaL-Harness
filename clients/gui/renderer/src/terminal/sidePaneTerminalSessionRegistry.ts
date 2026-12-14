@@ -29,6 +29,7 @@ export interface SidePaneTerminalSessionEntry {
   key: string;
   term: XTerm;
   fitAddon: FitAddon;
+  creating: boolean;
   terminalId: string;
   /** Creation/receipt lookup continues while the view is detached. */
   ready?: Promise<void>;
@@ -81,7 +82,7 @@ function releaseEntry(key: string): void {
     // 否则单个 terminal release 异常会卡住整批关闭（关闭其他/全部）。吞掉打日志，对称下侧容错。
     // 清理失败仍可能残留；GUI 主进程退出时按已确认的终端句柄再次通过 Core 清理。
     if (typeof console !== "undefined") {
-      // eslint-disable-next-line no-console
+      // eslint-disable-next-line no-console -- 清理失败后继续释放其余标签，保留诊断信息
       console.warn("[sidePaneTerminalSessionRegistry] release dispose failed", error);
     }
   }

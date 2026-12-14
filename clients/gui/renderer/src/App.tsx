@@ -5,6 +5,7 @@ import { BackendStatusNotice } from "./BackendStatusNotice.js";
 import { useIsQuitting } from "./QuitProgressDialog.js";
 import { BugReportDialog } from "./BugReportDialog.js";
 import { Button } from "./components/ui/button.js";
+import { hasPendingSubmission } from "./composerPending.js";
 import { sending, subscribeSending } from "./Composer.js";
 import { DiagnosticsRecallNotice } from "./DiagnosticsRecallNotice.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -475,7 +476,7 @@ function AppContent({ services }: { services: PlatformServices }) {
       title: row.isUntitledFallback ? t("common.navigation.newConversation") : row.title,
       updatedAt: row.updatedAt,
     }));
-  const pending = project?.pending?.some((p: Data) => p.params?.threadId === threadId);
+  const pending = hasPendingSubmission(project?.pending, threadId);
   const currentRow = threadId
     ? summaries.find((r) => r.owner.id === project?.id && r.summary.id === threadId)
     : undefined;

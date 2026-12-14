@@ -17,7 +17,6 @@ import { sidePaneTerminalSessionRegistry } from "./sidePaneTerminalSessionRegist
 import {
   addTerminal,
   closeTerminal,
-  ensureTerminal,
   recordTerminalFailure,
   selectTerminal,
   terminalFailure,
@@ -27,6 +26,8 @@ import {
   terminalServices,
   terminalTitle,
   useTerminalWorkspace,
+  terminalWait,
+  wakeTerminal,
 } from "./terminalWorkspace.js";
 const noop = () => {};
 
@@ -38,7 +39,7 @@ export function TerminalPane({
   onLink,
   terminalId,
   onClosed,
-  canStart,
+  submitting,
 }: {
   project: Data;
   thread: Data;
@@ -47,7 +48,7 @@ export function TerminalPane({
   onLink: (url: string) => void;
   terminalId?: string;
   onClosed?: (id: string) => void;
-  canStart: boolean;
+  submitting: boolean;
 }) {
   const { t } = useI18n();
   const owner = terminalOwner(project.id, thread.id),
@@ -55,8 +56,7 @@ export function TerminalPane({
   const id = terminalId ?? state.active;
   const [nextLifetime, setNextLifetime] = useState<"turn" | "thread">("thread");
   useEffect(() => {
-    if (!terminalId) ensureTerminal(owner);
-    else selectTerminal(owner, terminalId);
+    if (terminalId) selectTerminal(owner, terminalId);
   }, [owner, terminalId]);
   const services = useMemo(
     () => terminalServices(action, project.id, thread.id, onError),
@@ -133,24 +133,30 @@ export function TerminalPane({
     let message = "";
     try {
       if (await services.terminalService.recover(key)) recordTerminalFailure(owner, id);
-      else message = "尚未找到创建收据，请稍后再次核对；不会重建终端。";
+      else message = t("terminal.notFound");
     } catch (error) {
       message = (error as Error).message;
     } finally {
       setRecovery((current) => (current.key === key ? { key, busy: false, message } : current));
     }
   };
+  const wait = terminalWait(project, id, submitting);
+  const canStart = !wait;
   const ready =
     canStart ||
     sidePaneTerminalSessionRegistry.has(key) ||
     services.terminalService.hasAttempt(key);
+  useEffect(() => {
+    if (wait === "terminal.waking" && !ready && !failure)
+      void wakeTerminal(action, project.id, thread.id, id);
+  }, [ready, failure, wait, action, project.id, thread.id, id]);
   const restart = () => {
     if (!id || closing || failure?.unknown || !canStart) return;
     void terminalLifecycle
       .restart(lifecycleOwner, async (current) => {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const entry = sidePaneTerminalSessionRegistry.get(`${lifecycleOwner}:${current}`);
-        if (!entry?.terminalId && !failure) throw new Error("终端仍在创建，请稍后重开。");
+        if (entry?.creating) throw new Error(t("terminal.creating"));
         if (entry?.terminalId) await services.terminalService.dispose({ id: entry.terminalId });
         if (entry) sidePaneTerminalSessionRegistry.release(entry.key);
         recordTerminalFailure(owner, id);
@@ -178,7 +184,7 @@ export function TerminalPane({
         <div className="panel-toolbar flex shrink-0 items-center gap-1">
           <div
             role="tablist"
-            aria-label="终端实例"
+            aria-label={t("terminal.instances")}
             className="flex min-w-0 flex-1 gap-1 overflow-x-auto"
           >
             {state.ids.map((value) => (
@@ -200,8 +206,8 @@ export function TerminalPane({
             value={nextLifetime}
             onValueChange={(value) => setNextLifetime(value === "turn" ? "turn" : "thread")}
           >
-            <TitleTooltip title={"Turn 终端需要正在执行的任务，范围由 Core 校验"}>
-              <SelectTrigger size="sm" aria-label="新终端保留范围">
+            <TitleTooltip title={t("terminal.turnHint")}>
+              <SelectTrigger size="sm" aria-label={t("terminal.lifetime")}>
                 <SelectValue>
                   {nextLifetime === "turn"
                     ? t("common.terminal.lifetimeTurn")
@@ -218,7 +224,7 @@ export function TerminalPane({
             variant="ghost"
             size="icon-sm"
             type="button"
-            aria-label="新建终端"
+            aria-label={t("terminal.new")}
             onClick={() => addTerminal(owner, nextLifetime)}
           >
             <Plus size={15} />
@@ -227,7 +233,7 @@ export function TerminalPane({
             variant="ghost"
             size="icon-sm"
             type="button"
-            aria-label="关闭当前终端"
+            aria-label={t("terminal.closeCurrent")}
             disabled={!id || closing || restarting}
             onClick={() => void close()}
           >
@@ -253,7 +259,7 @@ export function TerminalPane({
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col p-3">
-        {id && state.ids.includes(id) && !restarting && ready && !failure && (
+        {id && state.ids.includes(id) && !closing && !restarting && ready && !failure && (
           <TerminalSession
             key={key}
             sessionId={key}
@@ -274,7 +280,7 @@ export function TerminalPane({
             <p role="alert">{failure.message /* raw-error-ok: 已是呈现后的文案 */}</p>
             {failure.unknown ? (
               <>
-                <p>创建结果尚未确认；核对原请求后连接已有终端，不会自动重建。</p>
+                <p>{t("terminal.closeUnknown")}</p>
                 <Button
                   variant="outline"
                   size="sm"
@@ -283,7 +289,7 @@ export function TerminalPane({
                   disabled={recovering}
                   onClick={() => void recover()}
                 >
-                  {recovering ? "正在核对…" : "核对终端创建"}
+                  {recovering ? t("terminal.checking") : t("terminal.check")}
                 </Button>
                 {recoveryMessage && <p role="status">{recoveryMessage}</p>}
               </>
@@ -296,14 +302,14 @@ export function TerminalPane({
                 disabled={!canStart || restarting}
                 onClick={restart}
               >
-                重试创建终端
+                {t("terminal.retry")}
               </Button>
             )}
           </div>
         )}
-        {!ready && !failure && <p role="status">等待当前提交完成后启动终端…</p>}
+        {id && !ready && !failure && wait && <p role="status">{t(wait)}</p>}
         {(restarting || closing) && (
-          <p role="status">{restarting ? "正在重开终端…" : "正在关闭终端…"}</p>
+          <p role="status">{restarting ? t("terminal.restarting") : t("terminal.closing")}</p>
         )}
       </div>
     </section>
