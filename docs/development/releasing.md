@@ -76,7 +76,13 @@ node clients/gui/scripts/macos-dmg.mjs --app "/absolute/AReaL Harness GUI.app" \
   --output /absolute/new-preview.dmg --volume-name "AReaL Harness Preview"
 ```
 
-预览与正式 DMG 共用导出器。导出器复制已经签名的应用，在 HFS+ UDBZ 镜像只读挂载后核对应用签名和单份 Electron framework 的布局与内容，再写入目标路径。正式流程随后执行 DMG 签名、公证和 stapling。ZIP 继续用于自动更新。ad-hoc 预览用于本机验证。
+预览与正式 DMG 共用导出器。导出器复制已经签名的应用，在 HFS+ ULFO 镜像只读挂载后核对应用签名和单份 Electron framework 的布局与内容，再写入目标路径。正式流程随后执行 DMG 签名、公证和 stapling。ZIP 继续用于自动更新。ad-hoc 预览用于本机验证。
+
+**独立浏览器运行时（可选）**。桌面默认内置浏览器。运行 `pnpm --dir clients/gui run dist:browser-runtime --output /absolute/new-runtime` 可构建本机 ad-hoc 签名的 `AReaL Browser Runtime.app` 和独立描述符。该模式不生成归档，使用临时 Ed25519 密钥和全零归档摘要，仅供本地验收。设置 `AREAL_BROWSER_RUNTIME_DIR` 指向该目录，再运行 `pnpm --dir clients/gui run dist:local --slim --output /absolute/new-app`。也可用 `AREAL_GUI_BUNDLE_BROWSER_RUNTIME=0` 选择精简模式。未指定目录的本机 ad-hoc 应用构建会在输出目录旁路生成测试运行时。精简版将运行时描述符摘要、组件版本和归档限制写入 `desktop-build.json` 并纳入桌面身份。Host 安装能力接入前，精简版仅用于打包验证。查看 `package-evidence.json` 的 `sizes` 可比较各组件的磁盘占用、逻辑字节和逐文件 DEFLATE 估算值。最终 DMG 仍须通过 250 MiB 硬上限。
+
+发布前确认浏览器和依赖的再分发授权。仅在获授权的发布环境提供 `CSC_NAME`、`APPLE_KEYCHAIN_PROFILE`，以及指向 Ed25519 PEM 私钥和独立可信公钥文件的 `AREAL_BROWSER_PRIVATE_KEY_FILE` 与 `AREAL_BROWSER_PUBLIC_KEY_FILE`。在独立运行时命令上加 `--notarized`，先签嵌套代码、重算五项摘要，再封装并分别公证和装订辅助应用与 DMG。中断时按下文用原输出目录恢复。最终描述符遵循 [运行时契约](../../schemas/areal-browser-runtime-v1.json)，清单以辅助应用为根，五项路径相对 `Contents/Resources/areal-browser`。去掉顶层 `signature` 后递归按键排序，使用无空白 UTF-8 JSON 签名。桌面固定含签名的规范 JSON 摘要。
+
+精简版正式打包和准备附件时同时设置可信公钥路径和 `AREAL_BROWSER_RUNTIME_DIR`，指向已完成公证的运行时输出。将生成的 `AReaL-Browser-Runtime-macos-arm64.dmg` 和 `areal-browser-runtime-v1.json` 随版本附件一起上传。推进频道时保留可信公钥路径，脚本核对描述符签名、桌面固定值、公开附件大小和摘要。缺失或不匹配时停止。
 
 CLI/TUI/Host 与 GUI 共用一个版本号，只有 `X.Y.Z` 与 `X.Y.Z-beta.N` 两种形状，同号 Beta 低于正式版。用 `python3 scripts/set-version.py X.Y.Z[-beta.N]` 同时改 `Cargo.toml`、`Cargo.lock` 中的工作区成员、`clients/gui/package.json` 与 `clients/gui/app/package.json`，脚本拒绝回退；`--check` 核对两边一致。GUI 包内自带同号的 `areal`，`release-assets.mjs` 核对二者版本相同，客户端才能按版本号判断后台新旧。发布地址统一为 `areal-project/AReaL-Harness`；版本 Release 使用 `gui-v<版本>` 标签，CLI 继续使用 `v<版本>`。GUI Release 不设为 GitHub Latest，避免改变 CLI 安装器的 Latest 语义。
 

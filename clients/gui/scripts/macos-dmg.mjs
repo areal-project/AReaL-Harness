@@ -19,6 +19,12 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { checkDmgSize } from "./dmg-size.mjs";
 
+import {
+  runtimeInventory,
+  runtimeName,
+  runtimeRoot,
+  verifyBrowserPins,
+} from "./browser-runtime.mjs";
 const frameworkRelative = "Contents/Frameworks/Electron Framework.framework";
 
 function run(bin, args) {
@@ -106,8 +112,21 @@ async function frameworkTree(base) {
   return entries;
 }
 
+export async function dmgPayload(app, runtime) {
+  if (!runtime) return frameworkTree(await localDirectory(app, frameworkRelative));
+  assert.equal(basename(app), runtimeName);
+  await verifyBrowserPins(await localDirectory(app, runtimeRoot));
+  return runtimeInventory(app);
+}
+
 /** Export a staged copy without modifying the source application's signed bytes. */
-export async function buildMacOSDmg({ app, destination, volumeName, verifySignatures = true }) {
+export async function buildMacOSDmg({
+  app,
+  destination,
+  volumeName,
+  verifySignatures = true,
+  runtime = false,
+}) {
   assert.equal(process.platform, "darwin", "macOS is required for DMG export");
   assert.ok(typeof app === "string" && app.endsWith(".app"), "app must be an application bundle");
   assert.ok(
@@ -135,12 +154,12 @@ export async function buildMacOSDmg({ app, destination, volumeName, verifySignat
     mount = join(temporary, "mount");
   let mounted = false;
   try {
-    const sourceFramework = await frameworkTree(await localDirectory(source, frameworkRelative));
+    const sourcePayload = await dmgPayload(source, runtime);
     for (const path of [staging, mount]) await mkdir(path);
     const stagedApp = join(staging, basename(source));
     run("/usr/bin/ditto", [source, stagedApp]);
     if (verifySignatures) run("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedApp]);
-    await symlink("/Applications", join(staging, "Applications"));
+    if (!runtime) await symlink("/Applications", join(staging, "Applications"));
     run("/usr/bin/hdiutil", [
       "create",
       "-volname",
@@ -157,12 +176,12 @@ export async function buildMacOSDmg({ app, destination, volumeName, verifySignat
     mounted = true;
     const mountedApp = join(mount, basename(source));
     assert.deepEqual(
-      await frameworkTree(await localDirectory(mountedApp, frameworkRelative)),
-      sourceFramework,
-      "Mounted framework differs from the source application",
+      await dmgPayload(mountedApp, runtime),
+      sourcePayload,
+      "Mounted payload differs from the source application",
     );
     if (verifySignatures) run("/usr/bin/codesign", ["--verify", "--deep", "--strict", mountedApp]);
-    assert.equal(await readlink(join(mount, "Applications")), "/Applications");
+    if (!runtime) assert.equal(await readlink(join(mount, "Applications")), "/Applications");
     run("/usr/bin/hdiutil", ["detach", mount]);
     mounted = false;
     if (verifySignatures) run("/usr/bin/codesign", ["--verify", "--deep", "--strict", source]);

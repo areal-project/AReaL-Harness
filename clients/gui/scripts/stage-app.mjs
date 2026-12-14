@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 // Third-party packages retain their declared dependency and required peer closure.
 const forbidden = new Set([
   "electron",
+  "playwright-core",
   "dsh-builtin-browser",
   "dsh-ego-browser",
   "@deepseek-ai/dsh-credentials",
@@ -84,11 +85,13 @@ export async function stageCoreApp({ root, destination }) {
     }
     placed.set(target, source);
     await mkdir(target, { recursive: true });
+    const validation = name === "@areal/browser-automation" ? pkg.desktopValidation : undefined;
     await cp(source, target, {
       recursive: true,
       dereference: true,
       filter: (path) => {
         const rel = relative(source, path);
+        if (validation && rel) return validation.files.includes(rel) || rel === "dist";
         return (
           !rel
             .split("/")
@@ -111,7 +114,7 @@ export async function stageCoreApp({ root, destination }) {
         );
       },
     });
-    const deps = required(pkg);
+    const deps = validation ? validation.dependencies : required(pkg);
     const optional = Object.keys(pkg.optionalDependencies ?? {}).filter((dep) => {
       try {
         manifestAt(dep, source);
@@ -128,6 +131,14 @@ export async function stageCoreApp({ root, destination }) {
     delete staged.peerDependenciesMeta;
     delete staged.optionalDependencies;
     delete staged.scripts;
+    if (validation) {
+      delete staged.desktopValidation;
+      delete staged.files;
+      staged.exports = {
+        ".": pkg.exports["."].default,
+        "./host-tool": pkg.exports["./host-tool"].default,
+      };
+    }
     staged.dependencies = {};
     for (const dep of new Set([...deps, ...optional]))
       staged.dependencies[dep] = await install(dep, source, target);
@@ -174,8 +185,8 @@ export async function verifyCoreApp(appRoot) {
   }
   await visit(join(appRoot, "package.json"));
   assert.ok(
-    existsSync(join(appRoot, "node_modules/@areal/chatgpt-provider/oauth-worker.js")),
-    "Missing OAuth worker",
+    existsSync(join(appRoot, "src/core/snapshots/build/SnapShotAccessibilityWorker.cjs")),
+    "Missing SnapShot accessibility worker",
   );
   async function inspectModules(dir) {
     if (!existsSync(dir)) return;
@@ -207,7 +218,11 @@ const assert = require("node:assert/strict");
 assert.equal(typeof stagedRequire("@areal/client/node").HostClient, "function");
 assert.equal(typeof stagedRequire("@areal/client/node").DesktopHostOwner, "function");
 assert.equal(typeof stagedRequire("@areal/client/gui-source").GuiSourceSession, "function");
-assert.equal(typeof stagedRequire("@areal/browser-automation/host-tool").validToolInput, "function");
+const {validToolInput,describeCommands} = stagedRequire("@areal/browser-automation/host-tool");
+const command = method=>({operation:"command",parameters:{pageId:"a".repeat(36),command:{method}}});
+assert.ok(validToolInput(command("list")));
+assert.ok(!validToolInput(command("invalid")));
+assert.ok(describeCommands("command.navigate").commandSchema);
 assert.equal(typeof stagedRequire("@areal/workbench/history-projection").mergeHistory, "function");
 assert.equal(typeof stagedRequire("@areal/workbench/model-selection").resolveModelEffort, "function");
 const native = stagedRequire("./src/core/generated/native-host-transport.cjs");
@@ -217,4 +232,22 @@ if (typeof native.createNativeHostTransport !== "function") throw new Error("Nat
     { stdio: "inherit", timeout: 30000 },
   );
   return visited.size;
+}
+
+// ASAR 头是两个 Pickle，第二个包含 JSON 文件树。直接查封包结果，避免依赖源码目录解析。
+export function verifyMainArchive(asar) {
+  const header = JSON.parse(asar.toString("utf8", 16, 16 + asar.readUInt32LE(12)));
+  const modules = header.files.node_modules.files;
+  const validation = modules["@areal"].files["browser-automation"].files;
+  assert.deepEqual(Object.keys(validation.dist.files).sort(), ["host-tool.cjs", "index.cjs"]);
+  function inspect(files) {
+    for (const [name, entry] of Object.entries(files)) {
+      assert.ok(
+        !["playwright-core", "modeBWorker.cjs", "modeBTools.cjs"].includes(name),
+        "Worker dependency in Main: " + name,
+      );
+      if (entry.files) inspect(entry.files);
+    }
+  }
+  inspect(modules);
 }

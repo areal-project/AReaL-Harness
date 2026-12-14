@@ -67,3 +67,39 @@ test("declared shell components require complete assets and safe manifest paths"
   manifest.files["libexec/areal/shells/../outside"] = "digest";
   assert.throws(() => coreBundleFiles(manifest), /路径无效/);
 });
+
+test("Main ASAR keeps validation and rejects nested Playwright and worker files", async () => {
+  const { verifyMainArchive } = await import("./stage-app.mjs");
+  const files = { "index.cjs": {}, "host-tool.cjs": {} };
+  const modules = { "@areal": { files: { "browser-automation": { files: { dist: { files } } } } } };
+  const check = () => {
+    const json = Buffer.from(JSON.stringify({ files: { node_modules: { files: modules } } }));
+    const header = Buffer.alloc(16);
+    header.writeUInt32LE(json.length, 12);
+    verifyMainArchive(Buffer.concat([header, json]));
+  };
+  check();
+  for (const name of ["modeBWorker.cjs", "modeBTools.cjs"]) {
+    files[name] = {};
+    assert.throws(check);
+    delete files[name];
+  }
+  modules.other = { files: { node_modules: { files: { "playwright-core": { files: {} } } } } };
+  assert.throws(check, /Worker dependency/);
+});
+
+test("component reporting ignores symlink aliases and tracks the unchanged DMG limit", async (t) => {
+  const { componentSizes } = await import("./package-build.mjs");
+  const { symlinkSync } = await import("node:fs");
+  const root = mkdtempSync(join(tmpdir(), "budget-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "Contents/Resources");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "app.asar"), Buffer.alloc(1024));
+  symlinkSync("app.asar", join(dir, "alias"));
+  const sizes = await componentSizes(root);
+  assert.equal(sizes.dmgMaxBytes, 250 * 1024 * 1024);
+  assert.equal(sizes.logicalBytes, 1024);
+  assert.equal(sizes.deflateBytes, sizes.components["app.asar"].deflateBytes);
+  assert.ok(sizes.deflateBytes > 0 && sizes.deflateBytes < 1024 && !sizes.exceedsDmgBudget);
+});

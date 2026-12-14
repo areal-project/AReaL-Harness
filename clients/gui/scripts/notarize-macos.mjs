@@ -2,6 +2,16 @@
 import assert from "node:assert/strict";
 import { createTimings } from "./package-build.mjs";
 import { createSigningFilter, signCoreTools } from "./macos-signing-paths.mjs";
+import {
+  signBrowserTools,
+  runtimeInventory,
+  runtimeRoot,
+  runtimeName,
+  runtimeArchive,
+  descriptorName,
+  verifyBrowserPins,
+  exportRuntimeDescriptor,
+} from "./browser-runtime.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -144,6 +154,7 @@ async function main() {
       identity: { type: "string" },
       "keychain-profile": { type: "string" },
       "history-source": { type: "string" },
+      runtime: { type: "boolean" },
       resume: { type: "boolean" },
       "skip-tests": { type: "boolean" },
       "no-notarize": { type: "boolean" },
@@ -236,27 +247,41 @@ async function main() {
         { encoding: "utf8" },
       ),
     );
-    assert.equal(info.CFBundleIdentifier, "org.areal.harness.gui", "Expected an AReaL Harness app");
+    const runtime = options.runtime === true;
+    assert.equal(
+      info.CFBundleIdentifier,
+      runtime ? "org.areal.harness.browser" : "org.areal.harness.gui",
+      "Unexpected application identifier",
+    );
+    if (runtime) {
+      assert.equal(appName, runtimeName);
+      assert.ok(!options["no-notarize"], "Distribution runtime requires notarization");
+      await runtimeInventory(source);
+      await verifyBrowserPins(join(source, runtimeRoot));
+    }
     assert.match(
       info.CFBundleShortVersionString,
       /^[0-9A-Za-z][0-9A-Za-z.+-]*$/,
       "Invalid app version",
     );
-    assert.ok(
-      existsSync(join(source, "Contents/Frameworks/Electron Framework.framework")),
-      "Missing Electron framework",
-    );
+    if (!runtime)
+      assert.ok(
+        existsSync(join(source, "Contents/Frameworks/Electron Framework.framework")),
+        "Missing Electron framework",
+      );
     const manifestRelative = "Contents/Resources/areal-core/manifest.json";
-    const inputManifestSha256 = hash(join(source, manifestRelative));
-    const manifest = readJSON(join(source, manifestRelative));
-    assert.equal(manifest.apiVersion, "areal.core.v1", "Missing Core bundle");
-    assert.equal(
-      manifest.platform,
-      "darwin/arm64",
-      "This command currently supports macOS arm64 packages",
-    );
+    const inputManifestSha256 = runtime ? undefined : hash(join(source, manifestRelative));
+    const manifest = runtime ? undefined : readJSON(join(source, manifestRelative));
+    if (!runtime) {
+      assert.equal(manifest.apiVersion, "areal.core.v1", "Missing Core bundle");
+      assert.equal(
+        manifest.platform,
+        "darwin/arm64",
+        "This command currently supports macOS arm64 packages",
+      );
+    }
     let historyPreflight = "skipped-by-request";
-    if (!options["skip-tests"] && !options["no-notarize"]) {
+    if (!runtime && !options["skip-tests"] && !options["no-notarize"]) {
       // 在访问签名身份、Apple 或创建输出前，使用候选包验证私有历史副本。
       const historySource = resolve(
         options["history-source"] ||
@@ -336,12 +361,13 @@ async function main() {
       identityName: matches[0][2],
       teamId,
       profile,
-      coreSourceRevision: manifest.sourceRevision,
+      runtime,
+      coreSourceRevision: manifest?.sourceRevision,
       inputManifestSha256,
       historyPreflight,
       noNotarize: options["no-notarize"] === true,
-      skipTests: options["skip-tests"] === true,
-      dmgOnly: options["dmg-only"] === true,
+      skipTests: runtime || options["skip-tests"] === true,
+      dmgOnly: runtime || options["dmg-only"] === true,
       appOnly: options["app-only"] === true,
       notarization: {},
       startedAt: new Date().toISOString(),
@@ -349,47 +375,85 @@ async function main() {
     save();
     const app = join(output, appName);
     timings.measureSync("copy-app", () => run("/usr/bin/ditto", [source, app]));
-    const core = join(app, "Contents/Resources/areal-core");
-    const ignored = await timings.measure("sign-core", () =>
-      signCoreTools({
-        directory: core,
-        manifest,
-        identity: state.identity,
-        run,
-        timestamp: !state.noNotarize,
-      }),
-    );
-    writeFileSync(join(app, manifestRelative), JSON.stringify(manifest, null, 2) + "\n");
-    await timings.measure("sign-electron", () =>
-      signAsync({
+    const browser = join(app, runtimeRoot);
+    const desktopBuild = join(app, "Contents/Resources/desktop-build.json");
+    if (!runtime) state.desktopBuildSha256 = hash(desktopBuild);
+    const external =
+      !runtime &&
+      existsSync(desktopBuild) &&
+      readJSON(desktopBuild).browserRuntimeMode === "external";
+    assert.equal(existsSync(browser), !external, "Browser runtime mode mismatch");
+    const signedBrowser = external
+      ? []
+      : await timings.measure("sign-browser", () =>
+          signBrowserTools({
+            directory: browser,
+            identity: state.identity,
+            run,
+            timestamp: !state.noNotarize,
+          }),
+        );
+    if (runtime) {
+      run("/usr/bin/codesign", [
+        "--force",
+        "--sign",
+        state.identity,
+        "--timestamp",
+        "--options",
+        "runtime",
         app,
-        identity: state.identity,
-        platform: "darwin",
-        type: "distribution",
-        gatekeeperAssess: false,
-        preAutoEntitlements: false,
-        preEmbedProvisioningProfile: false,
-        ...(state.noNotarize ? { timestamp: "none" } : {}),
-        ignore: createSigningFilter({ app, protectedPaths: ignored }),
-        optionsForFile: (path) => {
-          // 目标开始点用于区分扫描与逐文件签名；不冒充内部 codesign 的精确结束时间。
-          timingEvent({ type: "sign-target", path, startedAt: new Date().toISOString() });
-          return {
-            hardenedRuntime: true,
-            entitlements: join(desktop, "scripts/entitlements.mac.plist"),
-            ...(state.noNotarize ? { timestamp: "none" } : {}),
-          };
-        },
-      }),
-    );
+      ]);
+    } else {
+      const core = join(app, "Contents/Resources/areal-core");
+      const ignored = await timings.measure("sign-core", () =>
+        signCoreTools({
+          directory: core,
+          manifest,
+          identity: state.identity,
+          run,
+          timestamp: !state.noNotarize,
+        }),
+      );
+      writeFileSync(join(app, manifestRelative), JSON.stringify(manifest, null, 2) + "\n");
+      await timings.measure("sign-electron", () =>
+        signAsync({
+          app,
+          identity: state.identity,
+          platform: "darwin",
+          type: "distribution",
+          gatekeeperAssess: false,
+          preAutoEntitlements: false,
+          preEmbedProvisioningProfile: false,
+          ...(state.noNotarize ? { timestamp: "none" } : {}),
+          ignore: createSigningFilter({ app, protectedPaths: [...ignored, ...signedBrowser] }),
+          optionsForFile: (path) => {
+            // 目标开始点用于区分扫描与逐文件签名；不冒充内部 codesign 的精确结束时间。
+            timingEvent({ type: "sign-target", path, startedAt: new Date().toISOString() });
+            return {
+              hardenedRuntime: true,
+              entitlements: join(desktop, "scripts/entitlements.mac.plist"),
+              ...(state.noNotarize ? { timestamp: "none" } : {}),
+            };
+          },
+        }),
+      );
+    }
     timings.measureSync("verify-signed-app", assertApp);
+    if (!external) await verifyBrowserPins(browser);
+    if (!runtime)
+      assert.equal(
+        hash(desktopBuild),
+        state.desktopBuildSha256,
+        "Desktop runtime contract changed while signing",
+      );
     // 外层签名不得改变已签 Core 的字节；在任何 Apple 上传前检查，失败保留现场。
-    timings.measureSync("verify-core-bundle", () =>
-      require(join(desktop, "packages/workbench/node/bundle.cjs")).verifyCoreBundle(
-        join(app, "Contents/Resources"),
-        { hashes: true },
-      ),
-    );
+    if (!state.runtime)
+      timings.measureSync("verify-core-bundle", () =>
+        require(join(desktop, "packages/workbench/node/bundle.cjs")).verifyCoreBundle(
+          join(app, "Contents/Resources"),
+          { hashes: true },
+        ),
+      );
     if (!state.noNotarize)
       timings.measureSync("archive-app-submission", () =>
         run("/usr/bin/ditto", [
@@ -515,7 +579,7 @@ async function main() {
   const app = join(output, state.appName);
   const stem = "AReaLHarness-" + state.version + "-macos-arm64";
   const zip = join(output, stem + ".zip"),
-    dmg = join(output, stem + ".dmg"),
+    dmg = join(output, state.runtime ? runtimeArchive : stem + ".dmg"),
     dmgOnly = state.dmgOnly === true,
     appOnly = state.appOnly === true;
   if (
@@ -532,12 +596,13 @@ async function main() {
       assertApp();
       run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--verbose=2", app]);
     }
-    timings.measureSync("verify-core-bundle", () =>
-      require(join(desktop, "packages/workbench/node/bundle.cjs")).verifyCoreBundle(
-        join(app, "Contents/Resources"),
-        { hashes: true },
-      ),
-    );
+    if (!state.runtime)
+      timings.measureSync("verify-core-bundle", () =>
+        require(join(desktop, "packages/workbench/node/bundle.cjs")).verifyCoreBundle(
+          join(app, "Contents/Resources"),
+          { hashes: true },
+        ),
+      );
     if (options["skip-tests"] || state.skipTests || state.noNotarize) {
       state.packagedGui = "skipped-by-request";
       state.packagedModelSelection = "skipped-by-request";
@@ -576,7 +641,8 @@ async function main() {
       buildMacOSDmg({
         app,
         destination: dmg,
-        volumeName: "AReaL Harness " + state.version,
+        runtime: state.runtime,
+        volumeName: state.runtime ? "AReaL Browser Runtime" : "AReaL Harness " + state.version,
       }),
     );
     run("/usr/bin/codesign", ["--force", "--sign", state.identity, "--timestamp", dmg]);
@@ -626,6 +692,14 @@ async function main() {
   try {
     const inside = join(mount, state.appName);
     run("/usr/bin/codesign", ["--verify", "--deep", "--strict", inside]);
+    if (state.runtime) {
+      assert.deepEqual(
+        await runtimeInventory(inside),
+        await runtimeInventory(app),
+        "Final runtime DMG changed",
+      );
+      await verifyBrowserPins(join(inside, runtimeRoot));
+    }
     if (!state.noNotarize) {
       run("/usr/bin/xcrun", ["stapler", "validate", inside]);
       run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--verbose=2", inside]);
@@ -642,6 +716,10 @@ async function main() {
   if (failure) throw failure;
   if (dmgOnly) rmSync(join(output, "app-submission.zip"), { force: true });
   const artifactPaths = dmgOnly ? [dmg] : [zip, dmg];
+  if (state.runtime) {
+    state.browserRuntime = await exportRuntimeDescriptor(output, state.teamId);
+    artifactPaths.push(join(output, descriptorName));
+  }
   state.artifacts = Object.fromEntries(
     artifactPaths.map((path) => [basename(path), { sha256: hash(path) }]),
   );
