@@ -2248,7 +2248,6 @@ async function runFullModelSelection() {
   recordCheck(
     "scheduled creation explains unavailable credentials, opens model settings, and restores the same independent draft after a saved-key repair without sending input",
   );
-  await button("首页").click();
   await createProjectConversation(page, "workspace");
   await button(/^选择模型/).click();
   await (await showModel("theta-model")).click().catch(async (error) => {
