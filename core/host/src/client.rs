@@ -21,6 +21,14 @@ pub struct Client {
     identity: HostIdentity,
 }
 impl Client {
+    pub async fn browser_runtime(&self, method: &str, mut params: Value) -> Result<Value> {
+        ensure!(
+            method.starts_with("browser.runtime.") && params.is_object(),
+            "Invalid runtime request"
+        );
+        params["expectedGeneration"] = json!(self.identity.generation);
+        self.call(method, params).await
+    }
     pub async fn tasks_read(&self, params: Value) -> Result<Value> {
         self.call("tasks.read", params).await
     }
@@ -164,7 +172,7 @@ impl Client {
             "invalid Host peer"
         );
         let mut connection = BufReader::new(stream);
-        wire::write(connection.get_mut(),&json!({"version":VERSION,"id":"hello","method":"hello","params":{"protocolVersions":[VERSION],"capabilities":["projects","stopOperations"],"authToken":token}})).await?;
+        wire::write(connection.get_mut(),&json!({"version":VERSION,"id":"hello","method":"hello","params":{"protocolVersions":[VERSION],"capabilities":["projects","stopOperations","browserRuntimeV1"],"authToken":token}})).await?;
         let response = tokio::time::timeout(Duration::from_secs(10), wire::read(&mut connection))
             .await??
             .context("Host closed handshake")?;

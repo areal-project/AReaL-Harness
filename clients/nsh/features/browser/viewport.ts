@@ -1,6 +1,7 @@
 import { SessionBridge } from "areal-nsh-native";
 import type {
   BrowserAck,
+  BrowserRuntimeStatus,
   BrowserState,
   BrowserTarget,
   BrowserFrameHeader,
@@ -71,8 +72,26 @@ export class Viewport {
     private request: Request,
     private decode = SessionBridge.browserFrame,
     resume?: Pick<Preview, "state" | "pages">,
+    readonly runtimeAvailable = false,
   ) {
     this.snapshot = resume ?? { pages: [] };
+  }
+  async runtime(action: "status" | "install" | "import" | "cancel" | "prune", params: Fields = {}) {
+    if (!this.runtimeAvailable) throw Error("Runtime management unavailable");
+    const status = await this.request<BrowserRuntimeStatus>(
+      "browser.runtime." + action,
+      action === "status" ? {} : { ...params, userIntent: true },
+      action === "status" ? undefined : crypto.randomUUID(),
+    );
+    if (
+      !["missing", "installing", "verified", "starting", "ready", "draining"].includes(
+        status.phase,
+      ) ||
+      typeof status.canManage !== "boolean" ||
+      !Array.isArray(status.installedVersions)
+    )
+      throw Error("Invalid runtime status");
+    return status;
   }
   get view() {
     return this.snapshot;

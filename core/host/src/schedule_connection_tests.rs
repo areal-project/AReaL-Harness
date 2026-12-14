@@ -1683,3 +1683,59 @@ async fn conversation_burst_coalesces_real_observes_and_flushes_boundaries() {
         core.abort();
     }).await;
 }
+
+#[tokio::test]
+async fn browser_runtime_refuses_spoofed_devices_read_only_tickets_and_stale_projects() {
+    let root = tempfile::tempdir().unwrap();
+    let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
+    service(&host, "fixture".into());
+    let context = json!({"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"first","grantRevision":0});
+    let mut raw = json!({"version":1,"id":"request","context":context,"method":"browser.runtime.status","params":{}});
+    let status = host
+        .runtime_control("browser.runtime.status", raw.clone(), Some((None, false)))
+        .unwrap();
+    assert_eq!(status["canManage"], false);
+    assert_eq!(status["phase"], "missing");
+    for method in [
+        "browser.runtime.install",
+        "browser.runtime.import",
+        "browser.runtime.prune",
+        "browser.runtime.cancel",
+    ] {
+        let command = uuid::Uuid::new_v4().to_string();
+        raw["method"] = json!(method);
+        raw["commandId"] = json!(command);
+        raw["params"] = match method {
+            "browser.runtime.cancel" => json!({"userIntent":true,"operationId":command}),
+            "browser.runtime.import" => {
+                json!({"userIntent":true,"archive":"/media","descriptor":"/descriptor"})
+            }
+            _ => json!({"userIntent":true}),
+        };
+        let denied = |value: &Value, device, writable| {
+            host.runtime_control(method, value.clone(), Some((device, writable)))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(denied(&raw, None, false), "FORBIDDEN");
+        assert_eq!(denied(&raw, Some("local-desktop"), true), "FORBIDDEN");
+        let mut forged = raw.clone();
+        forged["params"]["principal"] = json!("local-desktop");
+        assert_eq!(denied(&forged, None, true), "INVALID_PARAMS");
+        for field in [
+            "gatewayGeneration",
+            "serviceGeneration",
+            "projectId",
+            "grantRevision",
+        ] {
+            let mut stale = raw.clone();
+            stale["context"][field] = if field == "grantRevision" {
+                json!(1)
+            } else {
+                json!("old")
+            };
+            assert_eq!(denied(&stale, None, true), "RESYNC_REQUIRED");
+        }
+        assert!(host.receipt(&command).unwrap().is_none());
+    }
+}

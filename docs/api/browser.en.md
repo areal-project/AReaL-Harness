@@ -108,3 +108,9 @@ The 42 original rows retain their names and order. There are 41 active rows and 
 | 40 | `openDocument / CSP` | `browser.transfer.command` | Reject traversal and render scoped HTML · document |
 | 41 | `browserData / profiles` | `browser.profile.query / profile.command` | Active profile controls verified. Owner formally retired importChrome · page |
 | 42 | `file handoff` | `browser.transfer.command` | One-shot native save permission. Panel confirmation remains an owner check · page |
+
+## Prefetch and offline import
+
+Run `areal browser runtime status` locally. Explicitly run `areal browser runtime install` to use the HTTPS directory compiled into Host or pass `--mirror <url>` for a mirror serving files directly. Offline, run `areal browser runtime import --archive <path> --descriptor <path>`. Pass the active `operationId` to `areal browser runtime cancel --operation-id <id>`. Use `areal browser runtime prune` to clear unused older versions while keeping pinned and leased ones. The CLI operates independently of Electron.
+
+The `phase` is missing, installing, verified, starting, ready or draining. Inspect `reason`, `restartRequired`, `digest`, `version`, `received`, `bytes`, `expandedBytes` and `installedVersions`. Sizes are estimates until descriptor verification. Noninteractive browser requests with a missing runtime report `dependency_missing`, `prefetch` and the local installation command.

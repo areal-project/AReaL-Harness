@@ -20,7 +20,6 @@ import {
   signBrowserTools,
   stageBrowser,
   readRuntimeContract,
-  localRuntime,
 } from "./browser-runtime.mts";
 import { stageCoreApp, verifyMainArchive } from "./stage-app.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
@@ -37,6 +36,7 @@ const { values: options } = parseArgs({
   options: {
     help: { type: "boolean" },
     slim: { type: "boolean" },
+    "bundle-browser": { type: "boolean" },
     build: { type: "boolean" },
     platform: { type: "string", default: "mac" },
     arch: { type: "string", default: "arm64" },
@@ -55,7 +55,7 @@ const { values: options } = parseArgs({
 });
 if (options.help) {
   console.log(
-    "Usage: pnpm --dir clients/gui run dist [--slim] --platform mac --arch arm64 --formats app|dmg,zip --signing adhoc|developer-id|notarized|none [--core-profile release-local|release|debug] [--output NEW_DIRECTORY] [--replace-installed APP [--installed-evidence PACKAGE_EVIDENCE]] [--require-ref REF]... [--identity ID --keychain-profile PROFILE] [--skip-tests]\n" +
+    "Usage: pnpm --dir clients/gui run dist [--bundle-browser] --platform mac --arch arm64 --formats app|dmg,zip --signing adhoc|developer-id|notarized|none [--core-profile release-local|release|debug] [--output NEW_DIRECTORY] [--replace-installed APP [--installed-evidence PACKAGE_EVIDENCE]] [--require-ref REF]... [--identity ID --keychain-profile PROFILE] [--skip-tests]\n" +
       "dist builds Core and GUI. Only native macOS arm64 is supported. none preserves input signatures; no launch trust is implied. Defaults to adhoc. developer-id signs without notarization (supports --formats app to skip DMG for local replacement); notarized performs Apple acceptance (functional tests may be explicitly skipped). Replacement builds compare the installed GUI source and required refs with HEAD before building. Never publishes. Resume pending Apple work with sign:mac --resume --output OUTPUT/signed.",
   );
   process.exit(0);
@@ -107,11 +107,11 @@ if (developerId) {
 if (process.platform !== "darwin" || process.arch !== "arm64")
   throw new Error("Local package acceptance currently targets macOS arm64");
 const release = notarized || process.env.AREAL_GUI_RELEASE === "1";
-const slim = options.slim || process.env.AREAL_GUI_BUNDLE_BROWSER_RUNTIME === "0";
-const runtimeDirectory = process.env.AREAL_BROWSER_RUNTIME_DIR;
-const fixture = !release && signing === "adhoc" && appOnly;
-if (slim && !fixture)
-  assert.ok(runtimeDirectory, "Slim distribution requires AREAL_BROWSER_RUNTIME_DIR");
+const slim = !options["bundle-browser"];
+assert.ok(
+  slim || (!release && appOnly && !options.slim),
+  "Bundled browser is for local app testing only",
+);
 const unsignedLocal = signing === "none";
 const coreProfile =
   options["core-profile"] ||
@@ -121,14 +121,6 @@ assert.ok(
   ["debug", "release", "release-local"].includes(coreProfile),
   "Invalid --core-profile; expected debug, release, or release-local",
 );
-if (release) {
-  assert.equal(coreProfile, "release", "GUI release requires --core-profile release");
-  assert.equal(
-    execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim(),
-    "",
-    "GUI release requires a clean source checkout",
-  );
-}
 assert.ok(!(release && unsignedLocal), "Unsigned local packaging cannot enable release mode");
 const output = resolve(
   options.output || process.env.AREAL_GUI_PACKAGE_DIR || join(gui, "dist", `local-${Date.now()}`),
@@ -138,6 +130,44 @@ try {
   throw new Error("Package output already exists; choose a new --output directory");
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
+}
+const runtimeDirectory = process.env.AREAL_BROWSER_RUNTIME_DIR;
+if (release || !appOnly)
+  assert.ok(
+    runtimeDirectory && process.env.AREAL_BROWSER_PUBLIC_KEY_FILE,
+    "Slim distribution requires signed browser runtime media and a trusted public key",
+  );
+// 没有发行介质的本机构建不生成临时信任根，也不下载浏览器。
+const browserRuntime =
+  slim && runtimeDirectory
+    ? await timings.measure("verify-runtime", () => readRuntimeContract(resolve(runtimeDirectory)))
+    : undefined;
+if (browserRuntime) {
+  const pin = execFileSync("python3", [join(root, "scripts/package.py"), "--browser-runtime-pin"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  assert.equal(pin.split(":")[1], browserRuntime.descriptorSha256);
+  process.env.AREAL_BROWSER_RUNTIME_PIN = pin;
+} else {
+  assert.ok(!process.env.AREAL_BROWSER_RUNTIME_PIN, "Build pin requires verified runtime media");
+}
+if (release) {
+  const mirror = new URL(process.env.AREAL_BROWSER_RUNTIME_MIRROR || "about:blank");
+  assert.ok(
+    mirror.protocol === "https:" &&
+      !mirror.username &&
+      !mirror.password &&
+      !mirror.search &&
+      !mirror.hash,
+    "A direct HTTPS browser runtime mirror is required for distribution",
+  );
+  assert.equal(coreProfile, "release", "GUI release requires --core-profile release");
+  assert.equal(
+    execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim(),
+    "",
+    "GUI release requires a clean source checkout",
+  );
 }
 const checkoutSource = () => ({
   revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
@@ -349,16 +379,31 @@ try {
       // 与实际封装的字节绑定，签名前写入；安装路径和后续原生签名不参与内容身份。
       const resources = join(app, "Contents/Resources");
       const browserRuntimeMode = slim ? "external" : "bundled";
-      const browserRuntime = slim
-        ? await timings.measure("verify-runtime", () =>
-            runtimeDirectory
-              ? readRuntimeContract(
-                  resolve(runtimeDirectory),
-                  fixture && !process.env.AREAL_BROWSER_PUBLIC_KEY_FILE,
-                )
-              : localRuntime(join(output, "local-runtime"), coreProfile),
-          )
-        : undefined;
+      if (slim) {
+        assert.equal(
+          coreBundle.manifest.browserRuntimeDescriptorSha256,
+          browserRuntime?.descriptorSha256,
+          "Host and desktop runtime pins differ",
+        );
+        // 复用 Core 时拒绝隐含别的信任根的 Host，包括本机无固定值构建。
+        const image = await readFile(coreBundle.paths.areal);
+        if (browserRuntime) {
+          assert.ok(
+            image.includes(process.env.AREAL_BROWSER_RUNTIME_PIN),
+            "Packaged Host is missing the runtime pin",
+          );
+          if (release)
+            assert.ok(
+              image.includes(process.env.AREAL_BROWSER_RUNTIME_MIRROR),
+              "Packaged Host is missing the runtime mirror",
+            );
+        } else {
+          assert.ok(
+            !/MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=:[a-f0-9]{64}/.test(image.toString("latin1")),
+            "Rebuild Core without a browser runtime pin or supply its verified media",
+          );
+        }
+      }
       const browserManifest = slim
         ? undefined
         : await timings.measure("stage-browser", () => stageBrowser(resources, coreProfile));

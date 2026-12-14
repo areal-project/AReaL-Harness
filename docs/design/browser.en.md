@@ -64,3 +64,7 @@ The 42 original rows retain their names and order. There are 41 active rows and 
 | 40 | `openDocument / CSP` | `browser.transfer.command` | Reject traversal and render scoped HTML · document |
 | 41 | `browserData / profiles` | `browser.profile.query / profile.command` | Active profile controls verified. Owner formally retired importChrome · page |
 | 42 | `file handoff` | `browser.transfer.command` | One-shot native save permission. Panel confirmation remains an owner check · page |
+
+## First use
+
+The slim desktop app, NSH and CLI share the local Host's digest, installation lock and provider. Preview and browser settings show runtime status. A local user chooses download, offline import or cancellation. Successful verification allows opening a page immediately. Startup, tool discovery, chat and schedules never download a missing runtime. The task catalog lacks a static tool dependency marker, so `schedulePreflight` conservatively warns about enabled schedules in the project. Web users should contact a local administrator.

@@ -1154,6 +1154,189 @@ impl Host {
     }
 }
 
+// 只从已认证的 Unix 管理连接或本机票据入口调用。主体来自票据，不能由请求指定。
+impl Host {
+    pub(in crate::server) async fn runtime_rpc(
+        self: &Rc<Self>,
+        method: &str,
+        raw: Value,
+        loopback: Option<(Option<&str>, bool)>,
+    ) -> Result<Value> {
+        let status = self.runtime_control(method, raw.clone(), loopback)?;
+        if method != "browser.runtime.status"
+            || status["phase"] != "missing"
+            || status["schedulePreflight"] == true
+        {
+            return Ok(status);
+        }
+        // 首次升级时可能尚未订阅任务列表。只读取所属项目的只读目录，禁止唤醒项目。
+        let project = raw["context"]["projectId"].as_str();
+        for registration in self.registrations() {
+            let id = &registration.project_id;
+            if project.is_some_and(|p| p != id) || self.schedules.suppressed(id) {
+                continue;
+            }
+            if crate::server::schedules::enabled_catalog(&self.bin, &registration)
+                .await
+                .unwrap_or(false)
+            {
+                let mut current = self.runtime_control(method, raw, loopback)?;
+                current["schedulePreflight"] = json!(current["phase"] == "missing");
+                return Ok(current);
+            }
+        }
+        self.runtime_control(method, raw, loopback)
+    }
+    pub(in crate::server) fn runtime_control(
+        self: &Rc<Self>,
+        method: &str,
+        raw: Value,
+        loopback: Option<(Option<&str>, bool)>,
+    ) -> Result<Value> {
+        use crate::server::browser_service::{BrowserService, id, validate_uuid};
+        use areal_protocol::host as protocol;
+        let write = method != "browser.runtime.status";
+        let (project, manage, principal, params, command) = if let Some((device, writable)) =
+            loopback
+        {
+            macro_rules! check {
+                ($ty:ty) => {
+                    serde_json::from_value::<$ty>(raw.clone())
+                        .map(drop)
+                        .map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?
+                };
+            }
+            match method {
+                "browser.runtime.status" => check!(protocol::LoopbackBrowserRuntimeStatusRequest),
+                "browser.runtime.install" => check!(protocol::LoopbackBrowserRuntimeInstallRequest),
+                "browser.runtime.import" => check!(protocol::LoopbackBrowserRuntimeImportRequest),
+                "browser.runtime.prune" => check!(protocol::LoopbackBrowserRuntimePruneRequest),
+                "browser.runtime.cancel" => check!(protocol::LoopbackBrowserRuntimeCancelRequest),
+                _ => anyhow::bail!("INVALID_PARAMS"),
+            }
+            let ctx = &raw["context"];
+            let project = id(&ctx["projectId"])?;
+            let service = id(&ctx["serviceGeneration"])?;
+            ensure!(
+                raw["version"] == 1
+                    && raw["method"] == method
+                    && ctx["gatewayGeneration"] == self.identity.generation
+                    && ctx["grantRevision"] == 0
+                    && self.ready_generation(project).as_deref() == Some(service),
+                "RESYNC_REQUIRED"
+            );
+            ensure!(
+                device.is_none_or(|d| self.loopback.browser_permits(d, "observe")),
+                "FORBIDDEN"
+            );
+            let manage = writable
+                && device
+                    .is_none_or(|d| BrowserService::runtime_permitted(self, project, service, d));
+            (
+                project,
+                manage,
+                device.unwrap_or("desktop"),
+                &raw["params"],
+                &raw["commandId"],
+            )
+        } else {
+            self.generation(id(&raw["expectedGeneration"])?)?;
+            ("", true, "unix", &raw, &raw["commandId"])
+        };
+        let fields = params.as_object().context("INVALID_PARAMS")?;
+        ensure!(
+            fields.keys().all(|k| match k.as_str() {
+                "expectedGeneration" => loopback.is_none(),
+                "commandId" => loopback.is_none() && write,
+                "userIntent" => write,
+                "archive" | "descriptor" => method == "browser.runtime.import",
+                "mirror" => method == "browser.runtime.install",
+                "operationId" => method == "browser.runtime.cancel",
+                _ => false,
+            }),
+            "INVALID_PARAMS"
+        );
+        let service = self.browsers();
+        if write {
+            self.admission()?;
+            ensure!(manage && params["userIntent"] == true, "FORBIDDEN");
+            let command = validate_uuid(command)?;
+            if method == "browser.runtime.import" {
+                for field in ["archive", "descriptor"] {
+                    ensure!(
+                        params[field].as_str().is_some_and(
+                            |s| s.len() <= 4096 && std::path::Path::new(s).is_absolute()
+                        ),
+                        "INVALID_PARAMS"
+                    );
+                }
+            }
+            if let Some(mirror) = params.get("mirror") {
+                ensure!(
+                    mirror
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty() && s.len() <= 2048),
+                    "INVALID_PARAMS"
+                );
+            }
+            let (digest, previous) = self.accepted(
+                command,
+                method,
+                &json!([principal, raw["context"], params]),
+                project,
+            )?;
+            if previous.is_none() {
+                let result = match method {
+                    "browser.runtime.install" | "browser.runtime.import" if service.enabled() => {
+                        Ok(())
+                    }
+                    "browser.runtime.install" | "browser.runtime.import" => {
+                        service.start_runtime(self, command.into(), params.clone(), digest.clone())
+                    }
+                    "browser.runtime.cancel" => validate_uuid(&params["operationId"])
+                        .and_then(|op| service.cancel_runtime(op)),
+                    "browser.runtime.prune" => service.prune_runtime(self),
+                    _ => anyhow::bail!("INVALID_PARAMS"),
+                };
+                if result.is_err()
+                    || !matches!(method, "browser.runtime.install" | "browser.runtime.import")
+                    || service.enabled()
+                {
+                    self.finish_runtime(command, &digest, result.is_ok())?;
+                }
+                result?;
+            } else {
+                ensure!(
+                    previous.as_ref().is_some_and(|r| r["state"] != "blocked"),
+                    "blocked"
+                );
+            }
+        }
+        // 目录没有静态工具依赖标记。对已启用的定时任务保守提示，不从自然语言推断工具使用。
+        let warning = self
+            .schedules
+            .task_rows
+            .borrow()
+            .iter()
+            .any(|(name, (_, rows))| {
+                (project.is_empty() || name == project)
+                    && rows
+                        .iter()
+                        .any(|r| r["mode"] == "scheduled" && r["enabled"] != false)
+            });
+        service.runtime_projection(self, manage, warning)
+    }
+    pub(in crate::server) fn finish_runtime(&self, id: &str, digest: &str, ok: bool) -> Result<()> {
+        let mut record = self.receipt(id)?.context("missing runtime admission")?;
+        ensure!(
+            record.digest == digest && record.receipt["generation"] == self.identity.generation,
+            "RESYNC_REQUIRED"
+        );
+        record.receipt["state"] = json!(if ok { "completed" } else { "blocked" });
+        self.save(id, digest, &record.receipt)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

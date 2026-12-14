@@ -551,3 +551,37 @@ test("replacement preflight compares the installed GUI and requested refs across
   await writeFile(join(originalResources, "desktop-build.json"), JSON.stringify({ identity }));
   assert.deepEqual(await checkPackageSources(previous), [installed, feature]);
 });
+
+test("slim distribution fails closed without signed media and forbids a bundled release", async (t) => {
+  if (process.platform !== "darwin" || process.arch !== "arm64")
+    return t.skip("macOS arm64 packaging");
+  const root = await mkdtemp(join(tmpdir(), "areal-slim-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = { ...process.env, AREAL_GUI_RELEASE: "1" };
+  delete env.AREAL_BROWSER_RUNTIME_DIR;
+  delete env.AREAL_BROWSER_PUBLIC_KEY_FILE;
+  const script = new URL("./package.mjs", import.meta.url).pathname;
+  for (const bundled of [true, false]) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        script,
+        "--formats",
+        "app",
+        "--core-profile",
+        "release",
+        "--output",
+        join(root, "output"),
+        ...(bundled ? ["--bundle-browser"] : []),
+      ],
+      { env, encoding: "utf8", timeout: 15000 },
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(
+      result.stderr,
+      bundled
+        ? /Bundled browser is for local app testing only/
+        : /Slim distribution requires signed browser runtime/,
+    );
+  }
+});

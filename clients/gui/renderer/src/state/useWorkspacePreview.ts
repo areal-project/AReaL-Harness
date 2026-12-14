@@ -66,6 +66,17 @@ export function useWorkspacePreview(
           threadId
             ? browserWorkspace.request(params)
             : services.preview({ ...params, projectId: project.id, threadId: targetThread });
+        if (services.browserRuntime) {
+          const runtime = await services.browserRuntime(project.id, targetThread, {
+            action: "status",
+          });
+          if (previewOwner.current !== targetOwner) return;
+          if (runtime.phase !== "ready") {
+            workspacePanels.exposePanel();
+            workspacePanels.selectPanel("preview");
+            return;
+          }
+        }
         let value = await request({ operation: "state" });
         if (previewOwner.current !== targetOwner) return;
         if (create || !value.workspace?.selectedPageId) {
