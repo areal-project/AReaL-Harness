@@ -204,6 +204,14 @@ def build_steps(
     if scope["needs_gui_manifest_fast"](changed):
         steps.append({"id": "gui-manifest-fast", "cmd": ["make", "gui-manifest-fast"]})
 
+    if gui_files and "reading-continuity" in scope["select_journeys"](gui_files):
+        steps.append(
+            {
+                "id": "reading-continuity",
+                "cmd": ["node", "--test", "clients/gui/scripts/reading-stream-p0.test.mjs"],
+            }
+        )
+
     if gui_files:
         gui_rel = [p.removeprefix("clients/gui/") for p in gui_files if (root / p).is_file()]
         if gui_rel:

@@ -118,6 +118,37 @@
       "boundaries": ["request-admission", "host-lifecycle", "history-projection"]
     },
     {
+      "id": "reading-continuity",
+      "title": "翻阅历史时保留阅读位置，回到底部后继续跟随",
+      "surfaces": ["web", "desktop"],
+      "paths": [
+        "clients/gui/renderer/src/Messages.tsx",
+        "clients/gui/renderer/src/messages/useOlderHistory.ts",
+        "clients/gui/renderer/src/messages/useReadingPosition.ts",
+        "clients/gui/renderer/src/messages/useReadingLayout.ts",
+        "clients/gui/renderer/src/messages/preserveReadingPosition.ts",
+        "clients/gui/renderer/src/conversationReading.ts",
+        "clients/gui/renderer/src/conversationReadingDom.ts",
+        "clients/gui/scripts/support/reading-frame-probe.mjs"
+      ],
+      "authorities": ["renderer"],
+      "terminalFacts": ["olderPageAndDeltaLanded", "readingAnchorHeld", "endResumesFollowing"],
+      "checks": ["smoke:test:conversation-reading:cold", "smoke:test:reading-ownership-cache"]
+    },
+    {
+      "id": "inline-edit-focus",
+      "title": "编辑用户消息时焦点环完整可见，Tab 可到达取消按钮",
+      "surfaces": ["web", "desktop"],
+      "paths": [
+        "clients/gui/renderer/src/UserPromptEdit.tsx",
+        "clients/gui/renderer/src/UserPromptEdit.css",
+        "clients/gui/scripts/conversation-continue-smoke.mjs"
+      ],
+      "authorities": ["renderer"],
+      "terminalFacts": ["editorFocused", "focusRingUnclipped", "cancelReachedByTab"],
+      "checks": ["smoke:test:conversation-continue"]
+    },
+    {
       "id": "ui-visual-audit",
       "title": "亮暗多视口视觉与动效量化巡检",
       "surfaces": ["web", "desktop"],

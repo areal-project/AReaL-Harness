@@ -105,6 +105,90 @@ let webSession,
   failure,
   cleanupResult;
 const snapshot = () => withSmokeDeadline("web workbench snapshot", () => readDesktopSnapshot(page));
+
+async function measureFocusRing(shell) {
+  // 普通模式用无模糊外阴影，强制色用 outline。等过渡完成后再读实际扩展距离。
+  await Promise.all(
+    shell
+      .getAnimations()
+      .filter((animation) => animation.transitionProperty === "box-shadow")
+      .map((animation) => animation.finished),
+  );
+  const style = getComputedStyle(shell);
+  const offset = parseFloat(style.outlineOffset);
+  // Chromium 在 outline-style: none 时仍可能返回非零的 outline-width。
+  const width = ["none", "hidden"].includes(style.outlineStyle)
+    ? 0
+    : parseFloat(style.outlineWidth);
+  const shadow = style.boxShadow.match(/ 0px 0px 0px ([\d.]+)px$/);
+  const spread = Number(shadow?.[1] ?? 0);
+  if (!width && !spread) throw new Error(`Missing outer focus ring: ${style.boxShadow}`);
+  const reach = spread ? Math.max(spread, width ? width + offset : 0) : width + offset;
+  const box = shell.getBoundingClientRect();
+  const ring = {
+    left: box.left - reach,
+    top: box.top - reach,
+    right: box.right + reach,
+    bottom: box.bottom + reach,
+  };
+  const clip = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  for (let node = shell.parentElement; node; node = node.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    if (overflowX !== "visible") {
+      const left = rect.left + node.clientLeft;
+      clip.left = Math.max(clip.left, left);
+      clip.right = Math.min(clip.right, left + node.clientWidth);
+    }
+    if (overflowY !== "visible") {
+      const top = rect.top + node.clientTop;
+      clip.top = Math.max(clip.top, top);
+      clip.bottom = Math.min(clip.bottom, top + node.clientHeight);
+    }
+  }
+  return { ring, clip, width, offset, spread, reach };
+}
+
+function assertFocusRing({ ring, clip }) {
+  assert.ok(
+    ring.left >= clip.left &&
+      ring.top >= clip.top &&
+      ring.right <= clip.right &&
+      ring.bottom <= clip.bottom,
+    `Outer focus ring clipped: ${JSON.stringify({ ring, clip })}`,
+  );
+}
+
+async function checkFocusRingFixture(browser) {
+  const fixture = await browser.newPage();
+  try {
+    await fixture.setContent(`<div style="overflow:hidden;border:1px solid;padding:2px">
+      <div style="outline:1px solid;outline-offset:1px;height:20px"></div></div>`);
+    const shell = fixture.locator("div > div");
+    assertFocusRing(await shell.evaluate(measureFocusRing));
+    await shell.evaluate((node) => {
+      node.parentElement.style.paddingLeft = "1px";
+    });
+    const clipped = await shell.evaluate(measureFocusRing);
+    assert.equal(clipped.clip.left - clipped.ring.left, 1);
+    assert.throws(() => assertFocusRing(clipped), /Outer focus ring clipped/);
+    await shell.evaluate((node) => {
+      node.style.outlineOffset = "-2px";
+    });
+    const inset = await shell.evaluate(measureFocusRing);
+    assert.equal(inset.reach, -1);
+    assertFocusRing(inset);
+    await shell.evaluate((node) => {
+      node.style.cssText = "height:20px;outline:3px none;box-shadow:0 0 0 1px black";
+    });
+    const shadow = await shell.evaluate(measureFocusRing);
+    assert.equal(shadow.reach, 1);
+    assertFocusRing(shadow);
+  } finally {
+    await fixture.close();
+  }
+}
+
 async function checkpoint(step) {
   run.step = step;
   console.log(JSON.stringify({ step }));
@@ -839,7 +923,9 @@ try {
   assert.equal(await input().innerText(), mainDraft);
   assert.equal(requests.length, editRequests);
   await page.getByRole("button", { name: "编辑消息", exact: true }).click();
+  await checkFocusRingFixture(page.context().browser());
   await edit.getByRole("textbox").fill(`REVISED_${marker}`);
+  const editSurface = edit.locator(".composer-surface");
   const focusEvidence = await edit.getByRole("textbox").evaluate((element) => {
     const style = getComputedStyle(element);
     const rect = (node) => {
@@ -859,7 +945,9 @@ try {
           .display !== "none",
     };
   });
+  focusEvidence.outer = await editSurface.evaluate(measureFocusRing);
   await writeFile(join(scratch, "focused-editor.json"), JSON.stringify(focusEvidence, null, 2));
+  assertFocusRing(focusEvidence.outer);
   assert.equal(focusEvidence.focused, true);
   assert.equal(focusEvidence.outlineStyle, "none", "the editor has no clipped inner focus outline");
   assert.ok(
@@ -896,6 +984,9 @@ try {
   );
   assert.equal(forcedFocus.style, "solid", "forced colors retains a visible shell focus indicator");
   assert.notEqual(forcedFocus.width, "0px");
+  forcedFocus.outer = await editSurface.evaluate(measureFocusRing);
+  await writeFile(join(scratch, "forced-editor.json"), JSON.stringify(forcedFocus, null, 2));
+  assertFocusRing(forcedFocus.outer);
   await page.emulateMedia({ forcedColors: "none" });
   const originalDark = await page.evaluate(() =>
     document.documentElement.classList.contains("dark"),

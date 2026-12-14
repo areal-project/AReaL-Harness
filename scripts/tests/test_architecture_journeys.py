@@ -66,6 +66,36 @@ class ArchitectureAndJourneys(unittest.TestCase):
             [],
         )
 
+    def test_reading_and_inline_focus_select_only_adjacent_journeys_once(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        src = "clients/gui/renderer/src/"
+        reading = [src + "messages/useOlderHistory.ts", src + "messages/useReadingLayout.ts"]
+        editing = [src + "UserPromptEdit.tsx", src + "UserPromptEdit.css"]
+        expected = {
+            "reading-continuity": [
+                "smoke:test:conversation-reading:cold",
+                "smoke:test:reading-ownership-cache",
+            ],
+            "inline-edit-focus": ["smoke:test:conversation-continue"],
+        }
+        for paths, ids in (
+            (reading, ["reading-continuity"]),
+            (editing[:1], ["inline-edit-focus"]),
+            (editing, ["inline-edit-focus", "ui-visual-audit"]),
+            ([src + "messages/readingChromeStore.ts", "docs/features.md"], []),
+        ):
+            with self.subTest(paths=paths):
+                plan = scope.build_plan(paths, {"baseRevision": "base"}, manifest)
+                self.assertEqual(plan["affectedJourneys"], ids)
+                items = [item["id"] for item in plan["items"]]
+                for journey in ids:
+                    checks = expected.get(journey, ["smoke:test:ui-audit"])
+                    self.assertEqual(plan["journeyChecks"][journey], checks)
+                    for check in checks:
+                        self.assertEqual(items.count(check), 1)
+                if "inline-edit-focus" not in ids:
+                    self.assertNotIn("smoke:test:conversation-continue", items)
+
     def test_forbidden_renderer_import_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

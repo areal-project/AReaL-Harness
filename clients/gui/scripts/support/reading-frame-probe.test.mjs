@@ -75,6 +75,33 @@ test("clean holding probe passes contract with zero disconnections and <=2px exc
   assert.equal(summary.excursions.peakAbsDrift, 0.5);
 });
 
+// 边界独立于探针默认值。首帧与终帧超限也会计入峰值，瞬时偏移则在终帧回落。
+for (const [index, phase] of ["first update", "transient peak", "final frame"].entries()) {
+  for (const drift of [-2.01, -2, 2, 2.01]) {
+    test(`${phase}: enforce the 2px holding limit at ${drift}px`, () => {
+      const probe = cleanProbe({ excursions: undefined });
+      probe.frames = [0, 1, 2].map((i) => ({
+        ...probe.frames[0],
+        frame: i + 1,
+        anchorTop: probe.baselineTop + (i === index ? drift : 0),
+        drift: i === index ? drift : 0,
+      }));
+      const result = evaluateReadingFrameProbe(probe);
+      const frame = JSON.stringify(probe.frames[index]);
+      const expected = [];
+      if (Math.abs(drift) > 2) {
+        if (index === 0) expected.push(`first-update-frame drift exceeded 2px: ${frame}`);
+        expected.push(
+          `peak offset excursion exceeded 2px (peakAbs=2.01px, maxPositive=${Math.max(0, drift)}px, maxNegative=${Math.min(0, drift)}px)`,
+        );
+        if (index === 2) expected.push(`stabilized drift exceeded 2px: ${frame}`);
+      }
+      assert.deepEqual(result.failures, expected);
+      assert.equal(result.passed, Math.abs(drift) <= 2);
+    });
+  }
+}
+
 test("distinctly flags selector misses, wrong paragraphs, reverse excursions, and lost controls/focus", () => {
   const probe = cleanProbe({
     counts: {
