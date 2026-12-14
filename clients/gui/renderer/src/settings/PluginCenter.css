@@ -82,6 +82,9 @@
   min-width: 0;
   overflow-y: auto;
 }
+.plugin-center-scroll:has(.plugin-detail-page:not([hidden])) {
+  scroll-padding-block: var(--spacing-inline);
+}
 .plugin-center-content {
   width: min(100%, 1160px);
   margin: 0 auto;
