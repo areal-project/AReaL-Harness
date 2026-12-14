@@ -638,12 +638,6 @@
   font-size: var(--text-ui-caption);
   line-height: var(--line-height-ui-sm);
   color: var(--color-foreground);
-  text-overflow: clip;
-  mask-image: linear-gradient(
-    to right,
-    currentColor calc(100% - var(--spacing-section)),
-    transparent 100%
-  );
 }
 .resource-scope {
   display: flex;

@@ -56,6 +56,12 @@ function renderMessages(turns: Data[]) {
   );
 }
 
+it("keeps the transcript keyboard focus ring inside its scroll boundary", () => {
+  const container = renderMessages([]).match(/<div[^>]*class="messages[ "][^>]*>/)?.[0];
+  expect(container).toContain('tabindex="0"');
+  expect(container).toContain("focus-visible:-outline-offset-(--focus-width)");
+});
+
 describe("Messages failed turn actions and commentary presentation", () => {
   const paused = {
     id: "paused",
