@@ -1,0 +1,52 @@
+clients/gui/AGENTS.md
+  h_6273be3493c652 8
+clients/gui/README.en.md
+  h_6273be3493c652 374-389
+clients/gui/README.md
+  h_6273be3493c652 372-387
+clients/gui/package.json
+  h_6273be3493c652 20
+clients/gui/scripts/composer-smoke.mjs
+  h_6273be3493c652 1,75-76,2208,2314-2315
+clients/gui/scripts/interaction-smoke.mjs
+  h_6273be3493c652 1,66-70,1115,1203-1204
+clients/gui/scripts/macos-signing-paths.test.mjs
+  h_6273be3493c652 461-523
+clients/gui/scripts/package-build.mjs
+  h_6273be3493c652 16-75
+clients/gui/scripts/package.mjs
+  h_6273be3493c652 3,38-40,49-50,128-141,342-346,352,433
+clients/gui/scripts/service-feedback-journey.mjs
+  h_6273be3493c652 1-364
+clients/gui/scripts/service-feedback-runner.test.mjs
+  h_6273be3493c652 1-67
+clients/gui/scripts/service-feedback-smoke.mjs
+  h_6273be3493c652 1-5,8-9,14-15,17-22,24-34,36-42,44-78,80-85,87-93
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 119
+clients/gui/scripts/verification-build.mjs
+  h_6273be3493c652 1,5,51-85
+docs/development/agent-environment.en.md
+  h_6273be3493c652 23
+docs/development/agent-environment.md
+  h_6273be3493c652 23
+scripts/baseline-diff.py
+  h_6273be3493c652 3,8-9,34-35,42-52,111-115,119,123,129-147
+scripts/release-acceptance-summary.py
+  h_6273be3493c652 73-79,281-331,336-337,339-355,371,382,390-392,407-409,453-459,476-479,499-501
+scripts/tests/test_baseline_diff.py
+  h_6273be3493c652 1-75
+scripts/tests/test_release_acceptance_summary.py
+  h_6273be3493c652 68-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "89821c7937b56e5ddee0405bc7f590383826346e",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
