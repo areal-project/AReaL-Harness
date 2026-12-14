@@ -46,6 +46,7 @@ class PreReviewRoutingTests(unittest.TestCase):
             ids,
             [
                 "public-hygiene",
+                "gate-delta",
                 "host-protocol-fast",
                 "rust-fmt",
                 "rust-clippy",
@@ -65,6 +66,19 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertIn("areal-host", clippy["cmd"])
         vp_check = next(step for step in steps if step["id"] == "gui-vp-check")
         self.assertIn("renderer/src/Composer.tsx", vp_check["cmd"])
+
+    def test_gate_delta_uses_merge_base_and_selected_files(self):
+        with patch.object(pre_review, "resolve_design_base", return_value="abc") as resolve:
+            steps = pre_review.build_steps(
+                ROOT, ["file.rs", "docs/x.md"], scoped_files=True, base="origin/main"
+            )
+        resolve.assert_called_once_with(ROOT, "origin/main")
+        self.assertEqual(
+            next(s["cmd"] for s in steps if s["id"] == "gate-delta")[1:],
+            ["scripts/check-gate-delta.py", "--base", "abc", "--files", "file.rs"],
+        )
+        with patch.object(pre_review, "resolve_design_base", return_value=None):
+            self.assertNotEqual(pre_review.main(["--files", "file.rs"]), 0)
 
     def test_empty_change_only_runs_public_hygiene(self):
         steps = pre_review.build_steps(ROOT, [])

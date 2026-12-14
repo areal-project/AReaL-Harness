@@ -409,6 +409,18 @@ def is_fast_renderer_path(path):
     return normalized in FAST_RENDERER_EXACT_PATHS or normalized.startswith(FAST_RENDERER_PREFIXES)
 
 
+BUNDLE_BUDGET = "clients/gui/bundle-budget.json"
+READING_P0 = "clients/gui/scripts/reading-stream-p0.test.mjs"
+
+
+def gate_delta_paths(paths):
+    return [
+        path
+        for path in map(_normalize_posix_path, paths)
+        if path.endswith(".rs") or path in (BUNDLE_BUDGET, READING_P0)
+    ]
+
+
 def needs_gui_manifest_fast(paths):
     return any(
         path.startswith("clients/gui/scripts/")
@@ -910,6 +922,14 @@ def build_plan(
             phase="commit",
         )
         add("docs", ["python3", "scripts/check-docs.py"], "early", phase="commit")
+    if gate_delta_paths(paths):
+        add(
+            "gate-delta",
+            ["python3", "scripts/check-gate-delta.py", "--base", comparison_base or ""],
+            "early",
+            phase="commit",
+            requires_comparison_base=True,
+        )
     if affected["audit"]:
         add(
             "dependency-audit",

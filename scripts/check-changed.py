@@ -111,6 +111,7 @@ def select_checks(plan, phase, failures):
         "gui-manifest-fast",
         "architecture-boundary",
         "journey-registry",
+        "gate-delta",
         "gui-check",
         "gui-types",
         "rust-lint",

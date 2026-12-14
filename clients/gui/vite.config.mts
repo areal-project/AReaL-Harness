@@ -19,6 +19,11 @@ export default defineConfig({
     },
     overrides: [
       {
+        files: ["**/*.{test,spec}.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+        excludeFiles: ["**/vendor/**"],
+        rules: { "areal/no-disabled-test": "error" },
+      },
+      {
         files: ["renderer/src/**/*.{ts,tsx}"],
         rules: { "areal/no-unchecked-array-method": "warn" },
       },
