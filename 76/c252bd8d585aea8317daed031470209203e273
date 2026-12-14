@@ -1,0 +1,29 @@
+clients/gui/packages/ui/src/workbench/task-title-overflow/task-title-overflow.css
+  s_80d514a8a13fe1::t_9d486e8459ad7e 1
+clients/gui/packages/ui/src/workbench/task-title-overflow/task-title-overflow.md
+  s_80d514a8a13fe1::t_0afd20c4d866d2 4,9,30
+clients/gui/packages/ui/src/workbench/task-title-overflow/task-title-overflow.tsx
+  s_80d514a8a13fe1::t_7284d5539eef45 18,31,34-35,41-42,49,52
+clients/gui/renderer/src/Messages.tsx
+  s_80d514a8a13fe1::t_3e0b6397a9c43c 1365-1369
+clients/gui/renderer/src/MessagesRender.test.tsx
+  s_80d514a8a13fe1::t_e8993eb0cf955f 59-64
+clients/gui/renderer/src/TaskListItem.test.tsx
+  s_80d514a8a13fe1::t_495f9877396b5c 1,32-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "76c252bd8d585aea8317daed031470209203e273",
+  "prompts": {},
+  "sessions": {
+    "s_80d514a8a13fe1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273b8-d12c-7631-bde3-31833098523c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
