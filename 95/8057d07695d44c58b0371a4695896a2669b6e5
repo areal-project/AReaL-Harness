@@ -1,0 +1,61 @@
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_52543ea7f9fcf2::t_1f8ac11068f82a 252-253
+clients/gui/renderer/src/conversationPresentation.ts
+  s_52543ea7f9fcf2::t_1f8ac11068f82a 1572-1580,1582,1584,1586,1588,1590-1593,1595,1598,1608
+  s_52543ea7f9fcf2::t_27838b0dbd6ef7 1585,1596-1597,1600-1604,1607
+clients/gui/scripts/design-system-smoke.mjs
+  s_52543ea7f9fcf2::t_02de6b8380f2a5 990-1006
+clients/gui/renderer/src/design-system/ConversationTimelinePreview.tsx
+  s_52543ea7f9fcf2::t_ba7cce96b569ce 289-295
+  s_52543ea7f9fcf2::t_8056c81571fa05 286,453
+clients/gui/renderer/src/i18n/messages/timeline.ts
+  s_52543ea7f9fcf2::t_1f8ac11068f82a 47-86,104-105,108,116-117,124-125,128-129
+clients/gui/renderer/src/i18n/messages/userStates.ts
+  s_52543ea7f9fcf2::t_1f8ac11068f82a 10
+clients/gui/renderer/src/messages/turnNoticeCoalescing.ts
+  s_52543ea7f9fcf2::t_ba7cce96b569ce 39,95,283-288,352-353,357
+clients/gui/renderer/src/ConversationTimeline.tsx
+  s_52543ea7f9fcf2::t_27838b0dbd6ef7 12-13,24,138-151,301-385,390,392,394-396,400-408
+clients/gui/renderer/src/MessagesRender.test.tsx
+  s_52543ea7f9fcf2::t_27838b0dbd6ef7 107-185
+  s_52543ea7f9fcf2::t_b05eda24466155 80-82,106,186
+clients/gui/renderer/src/workbench.css
+  s_52543ea7f9fcf2::t_27838b0dbd6ef7 5505-5514
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_52543ea7f9fcf2::t_ba7cce96b569ce 6,18,23,629-635
+clients/gui/scripts/conversation-flow-smoke.mjs
+  s_52543ea7f9fcf2::t_9940c23c02009d 231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "958057d07695d44c58b0371a4695896a2669b6e5",
+  "prompts": {},
+  "sessions": {
+    "s_52543ea7f9fcf2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02de6b8380f2a5": 1,
+    "t_1f8ac11068f82a": 1,
+    "t_27838b0dbd6ef7": 1,
+    "t_2e1fc1587d0544": 1,
+    "t_36b20e79fbb953": 1,
+    "t_4763221f63b1ad": 1,
+    "t_4b15f0d4e0c260": 1,
+    "t_75e481162890ed": 1,
+    "t_8600ddb5c09e42": 1,
+    "t_ba7cce96b569ce": 1,
+    "t_be315bbb488a1b": 1,
+    "t_c93d179441fd42": 1,
+    "t_cebc6d6b1bf01a": 1,
+    "t_d2b8e732f4e10b": 1,
+    "t_dde20a43c6f700": 1
+  }
+}
