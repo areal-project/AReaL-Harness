@@ -497,6 +497,36 @@ class ChangedChecks(unittest.TestCase):
         )
         self.assertEqual(checks.select_checks(plan, "full", {}), plan["items"])
 
+    def test_push_checks_real_manifest_only_for_inventory_or_classification_changes(self):
+        for path in (
+            "clients/gui/package.json",
+            "clients/gui/scripts/support/manifest-requirements.mts",
+            "scripts/ci-scope.py",
+            "scripts/tests/test_ci_contracts.py",
+            "scripts/tests/test_architecture_journeys.py",
+        ):
+            with self.subTest(path=path):
+                selected = checks.select_checks(self.plan([path]), "push", {})
+                commands = {item["id"]: item["command"] for item in selected}
+                self.assertEqual(commands["gui-manifest-fast"], ["make", "gui-manifest-fast"])
+                self.assertIn("manifest", commands)
+
+    def test_push_propagates_manifest_failure(self):
+        (self.root / "Makefile").write_text("gui-manifest-fast:\n\t@exit 7\n")
+        plan = self.plan(["clients/gui/scripts/test-manifest.json"])
+        item = next(i for i in plan["items"] if i["id"] == "gui-manifest-fast")
+        plan["items"] = [dict(item, requires=[])]
+        with (
+            patch.object(checks, "ROOT", self.root),
+            patch.object(checks.ci_scope, "repository_plan", return_value=plan),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(checks.main(["--base", self.base, "--phase", "push"]), 1)
+        report = json.loads(
+            next((self.root / "target/ci/changed").glob("*/report.json")).read_text()
+        )
+        self.assertEqual(report["progress"]["failed"], ["gui-manifest-fast"])
+
     def test_push_selection_runs_static_checks_and_defers_slow_failed_smoke(self):
         plan = self.plan(["clients/gui/renderer/src/Composer.tsx", "core/host/src/lib.rs"])
         selected = checks.select_checks(plan, "push", {"smoke:test:composer": ["failed"]})
@@ -506,6 +536,7 @@ class ChangedChecks(unittest.TestCase):
         )
         self.assertNotIn("rust-types", names)
         self.assertNotIn("gui-public", names)
+        self.assertNotIn("gui-manifest-fast", names)
         self.assertNotIn("plan-contracts", names)
         self.assertNotIn("smoke:test:composer", names)
         with (

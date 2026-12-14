@@ -8,6 +8,34 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, rc::Rc};
 
+#[cfg(test)]
+tokio::task_local! {
+    // 路由夹具只提供已连接的 Core，不能为它再拉起项目服务。
+    pub(super) static CONNECTED_FIXTURE: (Rc<Host>, String);
+}
+
+async fn ensure_owner(host: &Rc<Host>, project: &str) -> Result<()> {
+    #[cfg(test)]
+    if CONNECTED_FIXTURE
+        .try_with(|(owner, id)| Rc::ptr_eq(host, owner) && project == id)
+        .unwrap_or(false)
+    {
+        host.schedules.connections.shared_identity(host, project)?;
+        return Ok(());
+    }
+    host.ensure(Ensure {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        project_id: project.to_owned(),
+        no_auto_restart: false,
+        resume_scheduling: false,
+        launch_inputs: None,
+        credentials: BTreeMap::new(),
+    })
+    .await?;
+    Ok(())
+}
+
 fn bindings(host: &Host, source: &str) -> Result<Vec<(String, String)>> {
     let registrations: Vec<_> = host
         .slots
@@ -39,7 +67,7 @@ async fn summaries(host: &Host, project: &str) -> Result<Vec<Value>> {
             host,
             project,
             "thread/list",
-            json!({"limit":200,"cursor":cursor}),
+            json!({"limit":100,"cursor":cursor}),
         )
         .await?;
         rows.extend(
@@ -229,16 +257,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
                 .find(|(_, alias)| alias == id)
                 .context("RESOURCE_UNAVAILABLE")?
                 .0;
-            host.ensure(Ensure {
-                request_id: uuid::Uuid::new_v4().to_string(),
-                expected_generation: host.identity.generation.clone(),
-                project_id: canonical.clone(),
-                no_auto_restart: false,
-                resume_scheduling: false,
-                launch_inputs: None,
-                credentials: BTreeMap::new(),
-            })
-            .await?;
+            ensure_owner(host, canonical).await?;
             for summary in summaries(host, canonical).await? {
                 let result = rpc(
                     host,

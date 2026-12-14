@@ -8,10 +8,14 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+needs_gui_manifest_fast = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))[
+    "needs_gui_manifest_fast"
+]
 
 PROTOCOL_TRIGGERS = (
     "schemas/areal-host-protocol-v1.json",
@@ -176,6 +180,9 @@ def build_steps(
             clippy_cmd.extend(["--tests", "--", "-D", "warnings"])
             steps.append({"id": "rust-clippy", "cmd": clippy_cmd})
         steps.append({"id": "rust-size", "cmd": [sys.executable, "scripts/check-rust-size.py"]})
+
+    if needs_gui_manifest_fast(changed):
+        steps.append({"id": "gui-manifest-fast", "cmd": ["make", "gui-manifest-fast"]})
 
     if gui_files:
         gui_rel = [p.removeprefix("clients/gui/") for p in gui_files if (root / p).is_file()]
