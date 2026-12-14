@@ -409,6 +409,21 @@ def is_fast_renderer_path(path):
     return normalized in FAST_RENDERER_EXACT_PATHS or normalized.startswith(FAST_RENDERER_PREFIXES)
 
 
+def needs_gui_manifest_fast(paths):
+    return any(
+        path.startswith("clients/gui/scripts/")
+        or path
+        in {
+            "clients/gui/package.json",
+            "scripts/ci-scope.py",
+            "scripts/check-journeys.py",
+            "scripts/tests/test_ci_contracts.py",
+            "scripts/tests/test_architecture_journeys.py",
+        }
+        for path in map(_normalize_posix_path, paths)
+    )
+
+
 def impact(paths):
     code = [
         path
@@ -975,6 +990,14 @@ def build_plan(
             "gui-portable",
             phase="commit",
         )
+        if needs_gui_manifest_fast(paths):
+            add(
+                "gui-manifest-fast",
+                ["make", "gui-manifest-fast"],
+                "gui-portable",
+                requires=("node-24.22.1",),
+                phase="commit",
+            )
         add(
             "gui-renderer-boundary",
             [

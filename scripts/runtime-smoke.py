@@ -148,6 +148,50 @@ def text(page):
     return b"".join(base64.b64decode(c["dataBase64"]) for c in page["chunks"])
 
 
+def read_leader_pid(runtime, process_id):
+    # 单页等待到期可以返回空页，只有换行才能确认读到了完整的进程号。
+    deadline = time.monotonic() + 5
+    stdout = bytearray()
+    state = {}
+
+    def failure(reason):
+        return AssertionError(f"leader PID readiness ({process_id}): {reason}, page={state}")
+
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise failure("timeout")
+        request = runtime.send(
+            "output.read",
+            {
+                "processId": process_id,
+                "after": state.get("nextCursor"),
+                "maxBytes": 100,
+                "waitMs": min(1000, int(remaining * 1000)),
+            },
+        )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise failure("timeout")
+        try:
+            page = runtime.receive(request, timeout=remaining)
+        except AssertionError as error:
+            raise failure(str(error)) from error
+        state = {key: page[key] for key in ("nextCursor", "gap", "truncated", "closed")}
+        if time.monotonic() > deadline:
+            raise failure("timeout")
+        if page["gap"] or page["truncated"] or page["closed"]:
+            raise failure("incomplete output or early exit")
+        for chunk in page["chunks"]:
+            if chunk["stream"] == "stdout":
+                stdout.extend(base64.b64decode(chunk["dataBase64"]))
+        line, newline, _ = stdout.partition(b"\n")
+        if newline:
+            if not line.isdigit() or len(line) > 10 or not 1 < int(line) <= 2**31 - 1:
+                raise failure("invalid PID line")
+            return int(line)
+
+
 def run(binary, root):
     workspace = root / "workspace"
     workspace.mkdir()
@@ -385,10 +429,7 @@ def run(binary, root):
 
         cancelled_scope = runtime.scope()
         process_id = runtime.start(cancelled_scope, "printf '%s\\n' \"$$\"; exec /bin/sleep 30")
-        page = runtime.call(
-            "output.read", {"processId": process_id, "maxBytes": 100, "waitMs": 1000}
-        )
-        leader = int(text(page).strip())
+        leader = read_leader_pid(runtime, process_id)
         # 填满长等待许可，撤销仍走固定控制路径。
         waiting = [runtime.send("process.wait", {"processId": process_id}) for _ in range(32)]
         revoked = runtime.call("scope.revoke", {"scopeId": cancelled_scope})
@@ -406,10 +447,7 @@ def run(binary, root):
         # EOF 代表拥有该私有连接的 Core 退出；不能等到墙钟期限才回收进程。
         attached_scope = runtime.scope()
         process_id = runtime.start(attached_scope, "printf '%s\\n' \"$$\"; exec /bin/sleep 30")
-        page = runtime.call(
-            "output.read", {"processId": process_id, "maxBytes": 100, "waitMs": 1000}
-        )
-        leader = int(text(page).strip())
+        leader = read_leader_pid(runtime, process_id)
         start = time.monotonic()
         runtime.close()
         assert runtime.process.returncode == 0, runtime.errors
@@ -423,10 +461,7 @@ def run(binary, root):
         runtime = Runtime(binary, workspace)
         runtime.info = runtime.call("connection.open", {"protocolVersion": "areal.runtime.v0"})
         process_id = runtime.start(runtime.scope(), "printf '%s\\n' \"$$\"; exec /bin/sleep 30")
-        page = runtime.call(
-            "output.read", {"processId": process_id, "maxBytes": 100, "waitMs": 1000}
-        )
-        leader = int(text(page).strip())
+        leader = read_leader_pid(runtime, process_id)
         runtime.process.terminate()
         runtime.process.wait(timeout=12)
         assert runtime.process.returncode == 0, runtime.errors
@@ -441,10 +476,7 @@ def run(binary, root):
         runtime = Runtime(binary, workspace)
         runtime.info = runtime.call("connection.open", {"protocolVersion": "areal.runtime.v0"})
         process_id = runtime.start(runtime.scope(), "printf '%s\\n' \"$$\"; exec /bin/sleep 30")
-        page = runtime.call(
-            "output.read", {"processId": process_id, "maxBytes": 100, "waitMs": 1000}
-        )
-        leader = int(text(page).strip())
+        leader = read_leader_pid(runtime, process_id)
         runtime.read_gate.clear()
         data = b"".join(
             (

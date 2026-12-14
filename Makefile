@@ -153,6 +153,13 @@ check-public-hygiene: ## 检查全仓不含内部域名/词汇、本机路径与
 check-fault-isolation-gates: ## 定向静态门禁：拦截裸 read_dir、无界 HTTP 读取、Host 主循环同步凭据调用、裸 localStorage 与空壳 ErrorBoundary
 	python3 scripts/check-fault-isolation-gates.py
 
+.PHONY: gui-manifest-fast
+gui-manifest-fast: ## 核对真实脚本依赖和 GUI 测试的 CI 平台归属
+	node clients/gui/scripts/test-manifest.mjs
+	python3 -m unittest \
+		scripts.tests.test_ci_contracts.CiContracts.test_qualified_linux_web_core_suites_move_out_of_macos_smoke_into_required_linux_gate \
+		scripts.tests.test_architecture_journeys.ArchitectureAndJourneys.test_linux_web_core_matrix_selects_headless_real_core_web_journeys_only
+
 pre-review: ## 发审前按本次改动面一键快检（公开卫生、格式、clippy、vp check、copy-budget、ui-honesty、协议与文档）
 	python3 scripts/pre-review.py $(ARGS)
 

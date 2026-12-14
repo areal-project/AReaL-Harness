@@ -224,6 +224,95 @@ async fn explicit_backend_failure_settles_as_rejection_not_unknown() {
     }).await;
 }
 
+async fn check_hide_project(active_on_second_page: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let observed = calls.clone();
+    let (host, source, server, close) =
+        setup_archive_fixture(root.path(), move |method, params| {
+            let result = match method {
+                "initialize" | "areal/server/status" | "areal/capabilities" => json!({}),
+                "areal/task/list" => json!({"data":[],"nextCursor":null}),
+                "thread/list" => {
+                    observed.borrow_mut().push(params["cursor"].clone());
+                    let limit = params["limit"].as_u64().unwrap();
+                    if !(1..=100).contains(&limit) {
+                        return Some(
+                            json!({"error":{"code":-32602,"message":"limit must be 1..100"}}),
+                        );
+                    }
+                    if !active_on_second_page {
+                        json!({"data":[],"nextCursor":null})
+                    } else if params["cursor"].is_null() {
+                        let rows: Vec<_> =
+                            (1..=100).map(|id| json!({"id":id.to_string()})).collect();
+                        json!({"data":rows,"nextCursor":"100"})
+                    } else {
+                        json!({"data":[{"id":"101"}],"nextCursor":null})
+                    }
+                }
+                "thread/read" => {
+                    let id = &params["threadId"];
+                    observed.borrow_mut().push(id.clone());
+                    let turns = if id == "101" {
+                        json!([{"status":"inProgress"}])
+                    } else {
+                        json!([])
+                    };
+                    json!({"thread":{"id":id,"turns":turns}})
+                }
+                other => panic!("unexpected {other}"),
+            };
+            Some(json!({"result":result}))
+        })
+        .await;
+    let command = uuid::Uuid::new_v4().to_string();
+    let request = json!({"method":"library.command","commandId":command,"params":{
+        "sourceId":source,"operation":"hideProject","projectId":TEST_PROJECT_ALIAS,"hidden":true
+    }});
+    let submit = || {
+        crate::server::library_service::CONNECTED_FIXTURE.scope(
+            (host.clone(), "project".into()),
+            backend_command(&host, "local", &request),
+        )
+    };
+    let first = submit().await.unwrap();
+    let library = crate::server::library_store::read_source(&host, &source).unwrap();
+    let hidden = &library["projects"][TEST_PROJECT_ALIAS]["hidden"];
+    if active_on_second_page {
+        assert_ne!(hidden, true);
+        let mut expected = vec![Value::Null, json!("100")];
+        expected.extend((1..=101).map(|id| json!(id.to_string())));
+        assert_eq!(*calls.borrow(), expected);
+    } else {
+        assert_eq!(first["submissionUnknown"], false);
+        assert_eq!(hidden, true);
+        assert_eq!(*calls.borrow(), [Value::Null]);
+    }
+    let before = calls.borrow().len();
+    let receipt = backend_receipt(&host, "local", &command).unwrap().unwrap();
+    assert_eq!(receipt["commandId"], command);
+    assert_eq!(receipt["receipt"], first["receipt"]);
+    assert_eq!(submit().await.unwrap(), first);
+    assert_eq!(calls.borrow().len(), before);
+    close();
+    server.abort();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn hide_project_persists_empty_project_and_reuses_receipt() {
+    tokio::task::LocalSet::new()
+        .run_until(check_hide_project(false))
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn hide_project_checks_active_turn_on_second_page() {
+    tokio::task::LocalSet::new()
+        .run_until(check_hide_project(true))
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn lost_backend_reply_keeps_the_original_library_command_unknown() {
     tokio::task::LocalSet::new().run_until(async {
