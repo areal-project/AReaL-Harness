@@ -1,26 +1,22 @@
 import type { PluginSession } from "./usePluginSession.js";
-import { DelayedVisible } from "@areal/ui";
-import { useI18n } from "../../i18n/IntlProvider.js";
+import { DelayedVisible, EmptyState, Spinner, FeedbackNotice } from "@areal/ui";
+import { useI18n, formatUiMessage } from "../../i18n/IntlProvider.js";
 import { PluginHookSettings } from "../PluginHookSettings.js";
-import { MoreHorizontal, Package } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../../components/ui/dropdown-menu.js";
+import { useState, useRef } from "react";
+import { PluginOverview } from "../PluginOverview.js";
+import { PluginDetailHeader, detailAction } from "./PluginDetailHeader.js";
 import type { CenterSkill } from "../PluginSkillsPage.js";
 import { supportBlocked } from "../PluginComponentSupport.js";
 import { Button } from "../../components/ui/button.js";
 import { Feedback } from "../common.js";
-import { PluginConfiguration } from "../PluginConfiguration.js";
+import { PluginConfiguration, PluginDevelopmentSource } from "../PluginConfiguration.js";
 import { PluginTemplateActions } from "../PluginTemplateActions.js";
 import type { PluginOperations } from "./usePluginOperations.js";
 import type { PluginCatalogView } from "./usePluginCatalog.js";
 import type { PluginDrafts } from "./usePluginDrafts.js";
 import type { PluginDetailPresentation } from "./pluginDetailPresentation.js";
 import type { PluginCenterProps } from "../PluginCenter.js";
-import { officialMarket } from "./pluginMetadata.js";
+
 import { PluginDetailStatus } from "./PluginDetailStatus.js";
 import { PluginPackageInfo } from "./PluginPackageInfo.js";
 import { PluginManagement } from "./PluginManagement.js";
@@ -62,156 +58,210 @@ export function PluginDetailPage({
   const { projectId, connected, api } = host;
   const { catalog, components, componentError, detail, detailLoading, detailError, readDetail } =
     reads;
-  const { preview, installReview, setInstallReview } = controls;
-  const { disabled } = operationState;
-  const { mutate, projectRecovery, pendingKind, displayedError } = operations;
-  const { catalogRevision, marketFor } = catalogView;
-  const { draftBusy, startPluginDraft } = drafts;
-  const { managing, detailContent, detailInterface, hostReady } = presentation;
-  const { thread, apps, active: panelActive, onStartDraft, onRunCommand } = options;
+  const { disabled, busy } = operationState;
+  const { mutate, pendingKind, recoverable, projectRecovery, operationMessage, displayedError } =
+    operations;
+  const { detailContent, hostReady, detailPresentation } = presentation;
+  const { active: panelActive, apps, onStartDraft, onRunCommand } = options;
   const { t } = useI18n();
+  const page = useRef<HTMLElement>(null);
+  const declarations = useRef<HTMLDetailsElement>(null);
+  const [connectionReview, setConnectionReview] = useState(false);
+  const [hookReview, setHookReview] = useState(false);
   if (!selected) return null;
+  const reviewing =
+    controls.installReview || (!detail?.installed && controls.preview?.id === selected);
+  const missing = !!detail?.userConfiguration?.missingRequired.length;
+  const configuration = detail?.installed && (
+    <PluginConfiguration
+      key="configuration"
+      detail={detail}
+      mutate={mutate}
+      disabled={disabled}
+      active={panelActive}
+    />
+  );
+  const canTry =
+    !!detail?.installed &&
+    !!detail.installedDigest &&
+    !!detailContent &&
+    detail.enabled &&
+    hostReady &&
+    !supportBlocked(detail.installedComponentSupport, detail.installedDigest);
+  const action =
+    pendingKind === "unknown"
+      ? recoverable
+        ? "recover"
+        : null
+      : pendingKind === "active" || reviewing || !detailPresentation || projectRecovery
+        ? null
+        : detailAction(detailPresentation, canTry);
+  const primaryInline = pendingKind === "none" && !reviewing && !projectRecovery;
+  const showDeclarations = () => {
+    const section = declarations.current;
+    if (!section) return;
+    section.open = true;
+    section.querySelector("summary")?.focus({ preventScroll: true });
+    section.scrollIntoView({ block: "start" });
+  };
+  const focusPanel = (selector: string) => {
+    const panel = page.current?.querySelector<HTMLElement>(selector);
+    if (!panel) return showDeclarations();
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: "start" });
+  };
+  const showConnections = () => focusPanel("[data-plugin-connections]");
+  const unavailable =
+    typeof detailError === "object" &&
+    detailError.id === "settings.pluginCenter.pluginNotInSnapshot";
+  const { readiness, readinessError } = reads;
+  const readinessMessage =
+    detail?.installed && detail.enabled && connected && !hostReady
+      ? readinessError
+        ? formatUiMessage(t, readinessError)
+        : readiness?.pluginId === detail.id && readiness.installedDigest === detail.installedDigest
+          ? drafts.readinessReason(readiness)
+          : t("settings.pluginCenter.checkingHostToolDeployment")
+      : "";
+  const error =
+    detailError || (pendingKind !== "unknown" && displayedError ? displayedError.message : ""); // raw-error-ok: failure() 已呈现
   return (
     <article
+      ref={page}
       data-testid="plugin-detail-page"
       className="plugin-detail-page"
       hidden={route.kind !== "plugin" || !panelActive}
     >
-      <header className="plugin-detail-header">
-        <span className="plugin-resource-icon">
-          <Package size={30} />
-        </span>
-        <div>
-          <h1>{detailContent?.displayName || detailContent?.name || selected}</h1>
-          {detailInterface.developerName && <p>{detailInterface.developerName}</p>}
-          {detail && marketFor(detail) && (
-            <p className="plugin-source-label">
-              {t("settings.pluginCenter.sourceName", {
-                name: officialMarket(marketFor(detail)?.sourceUrl)
-                  ? t("settings.pluginCenter.openaiPluginMarketplace")
-                  : marketFor(detail)?.name,
-              })}
-            </p>
-          )}
-        </div>
-        <div className="plugin-detail-actions">
-          {detail && !detail.installed && !installReview && preview?.id !== detail.id && (
-            <Button
-              disabled={disabled || detailLoading}
-              onClick={() => {
-                setInstallReview(true);
-                void mutate({
-                  operation: "pluginResolve",
-                  id: detail.id,
-                  expectedRevision: catalogRevision(),
-                });
-              }}
-            >
-              {t("settings.pluginCenter.installPlugin")}
-            </Button>
-          )}
-          {detail?.installed && (
-            <>
-              {managing ? (
-                <Button
-                  variant="outline"
-                  disabled={disabled}
-                  onClick={() =>
-                    void mutate({
-                      operation: "pluginUninstall",
-                      id: detail.id,
-                      expectedRevision: detail.revision,
-                    })
-                  }
-                >
-                  {t("settings.pluginCenter.uninstallPlugin")}
-                </Button>
-              ) : null}
-              <Button
-                disabled={
-                  disabled ||
-                  draftBusy ||
-                  !detailContent ||
-                  !detail.enabled ||
-                  !hostReady ||
-                  supportBlocked(detail.installedComponentSupport, detail.installedDigest)
-                }
-                onClick={() =>
-                  void startPluginDraft(
-                    detail,
-                    t("settings.pluginCenter.pleaseUseValueToHelpMeComplete", {
-                      value0: detailContent?.displayName || detailContent?.name || detail.id,
-                    }),
-                  )
-                }
-              >
-                {t("settings.pluginCenter.tryPlugin")}
-              </Button>
-            </>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("settings.pluginCenter.morePluginActions")}
-                >
-                  <MoreHorizontal size={18} />
-                </Button>
-              }
-            />
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                onClick={() => void navigator.clipboard.writeText(detail?.id || selected)}
-              >
-                {t("settings.pluginCenter.copyPluginID")}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </header>
-      <DelayedVisible active={detailLoading && !detail}>
-        <p role="status">{t("settings.pluginCenter.loadingPluginDetails")}</p>
-      </DelayedVisible>
-      <Feedback
-        error={
-          detailError ||
-          (pendingKind !== "unknown"
-            ? displayedError?.message // raw-error-ok: failure() 已呈现
-            : "")
+      <PluginDetailHeader
+        session={session}
+        operations={operations}
+        presentation={presentation}
+        catalogView={catalogView}
+        action={action}
+        secondary={primaryInline && (connectionReview || hookReview || controls.authPending)}
+        onTry={() => {
+          if (detail && canTry && !drafts.draftBusy)
+            void drafts.startPluginDraft(
+              detail,
+              t("settings.pluginCenter.pleaseUseValueToHelpMeComplete", {
+                value0: detailContent?.displayName || detailContent?.name || detail.id,
+              }),
+            );
+        }}
+        onChooseProject={options.onChooseProject}
+        onDeclarations={showDeclarations}
+        onConfiguration={
+          missing ? () => focusPanel("[data-plugin-configuration]") : showConnections
         }
+        onConnections={showConnections}
+        draftBusy={drafts.draftBusy}
       />
-      {isDetail && projectRecovery}
-      {detailError && (
-        <Button variant="outline" onClick={() => void readDetail(selected)}>
-          {t("settings.pluginCenter.retryLoadingDetails")}
-        </Button>
+      <DelayedVisible active={detailLoading && !detail}>
+        <Spinner label={t("settings.pluginCenter.loadingPluginDetails")} />
+      </DelayedVisible>
+      {unavailable ? (
+        <EmptyState
+          size="compact"
+          title={t("settings.pluginCenter.missingDetails")}
+          description={t("settings.pluginCenter.pluginNotInSnapshot")}
+          action={
+            <Button variant="outline" onClick={navigation.closeDetail}>
+              {t("settings.pluginCenter.backToPluginList")}
+            </Button>
+          }
+        />
+      ) : (
+        error && (
+          <FeedbackNotice
+            tone="error"
+            message={formatUiMessage(t, error)}
+            actions={
+              detailError && (
+                <Button variant="outline" onClick={() => void readDetail(selected)}>
+                  {t("settings.pluginCenter.retryLoadingDetails")}
+                </Button>
+              )
+            }
+          />
+        )
       )}
+      {isDetail && projectRecovery}
       {detail && (
-        <div className="plugin-detail-body">
+        <div
+          className="plugin-detail-body"
+          key={JSON.stringify([projectId, detail.id, detail.installedDigest])}
+        >
           <PluginDetailStatus
             session={session}
             operations={operations}
             catalogView={catalogView}
             presentation={presentation}
-            options={options}
             detail={detail}
+            primary={primaryInline && !hookReview}
+            onReviewChange={setConnectionReview}
           />
+          {operationMessage && pendingKind !== "unknown" && !busy && (
+            <Feedback message={operationMessage} />
+          )}
+          {missing && configuration}
+          {connected && detail.installed && detail.installedDigest && (
+            <PluginHookSettings
+              projectId={projectId}
+              id={detail.id}
+              installedDigest={detail.installedDigest}
+              disabled={disabled || detailLoading}
+              api={api}
+              primary={primaryInline}
+              onReviewChange={setHookReview}
+              onConfigure={async (parameters) => {
+                await mutate({ operation: "pluginHooksConfigure", ...parameters });
+              }}
+              refreshKey={catalog?.revision}
+            />
+          )}
+          {!error && pendingKind === "none" && !reviewing && !missing && detailPresentation && (
+            <PluginOverview
+              presentation={detailPresentation}
+              readiness={readinessMessage}
+              onDeclarations={showDeclarations}
+              onConnections={showConnections}
+              showAction={action === "try"}
+              unsupported={
+                !!presentation.detailSupport?.components.some((row) => row.status !== "supported")
+              }
+            />
+          )}
           <PluginPackageInfo
             session={session}
             drafts={drafts}
             presentation={presentation}
             detail={detail}
+            canTry={canTry && !disabled && !drafts.draftBusy && !detailLoading}
+            openSkill={openSkill}
+            onToggle={(id, enabled) => operations.configureComponent("skill", id, enabled)}
           />
+          {!missing && configuration}
+          {detail.installed && (
+            <>
+              <Feedback error={componentError} />
+              <PluginTemplateActions
+                detail={detail}
+                components={components}
+                disabled={disabled}
+                onRunCommand={onRunCommand}
+                onStartDraft={onStartDraft}
+              />
+              {components?.developmentError && <Feedback error={components.developmentError} />}
+              {connected && apps?.(detail.id)}
+            </>
+          )}
           <PluginManagement
             session={session}
             operations={operations}
             catalogView={catalogView}
-            drafts={drafts}
             presentation={presentation}
             options={options}
-            openSkill={openSkill}
+            declarationRef={declarations}
             detail={detail}
           />
           <PluginTechnicalDetails
@@ -222,62 +272,7 @@ export function PluginDetailPage({
             detail={detail}
           />
           {detail.installed && (
-            <>
-              <Feedback error={componentError} />
-              <PluginConfiguration
-                key={`${projectId ?? "user"}:${detail.id}:${detail.installedDigest}`}
-                detail={detail}
-                mutate={mutate}
-                disabled={disabled}
-                active={panelActive}
-              />
-              <PluginTemplateActions
-                key={`${detail.id}:${detail.installedDigest}`}
-                detail={detail}
-                components={components}
-                disabled={disabled}
-                onRunCommand={onRunCommand}
-                onStartDraft={onStartDraft}
-              />
-              {components?.developmentError && <Feedback error={components.developmentError} />}
-            </>
-          )}
-          {connected && managing && detail.installed && detail.installedDigest && (
-            <PluginHookSettings
-              projectId={projectId}
-              id={detail.id}
-              installedDigest={detail.installedDigest}
-              disabled={disabled || detailLoading}
-              api={api}
-              onConfigure={async (parameters) => {
-                await mutate({ operation: "pluginHooksConfigure", ...parameters });
-              }}
-              refreshKey={catalog?.revision}
-            />
-          )}
-          {connected && managing && detail.installed && apps?.(detail.id)}
-          {managing && detail.installed && detail.installedOnboardingSkill && (
-            <section className="plugin-detail-resources">
-              <h3>{t("settings.pluginCenter.pluginSettings")}</h3>
-              <p>{t("settings.pluginCenter.runTheSetupSkillInARegular")}</p>
-              <Button
-                disabled={
-                  disabled ||
-                  !detail.enabled ||
-                  !hostReady ||
-                  supportBlocked(detail.installedComponentSupport, detail.installedDigest)
-                }
-                onClick={() =>
-                  void mutate({
-                    operation: "pluginSetup",
-                    id: detail.id,
-                    ...(thread?.id ? { threadId: thread.id } : {}),
-                  })
-                }
-              >
-                {t("settings.pluginCenter.runSetup")}
-              </Button>
-            </section>
+            <PluginDevelopmentSource detail={detail} mutate={mutate} disabled={disabled} />
           )}
         </div>
       )}

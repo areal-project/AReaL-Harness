@@ -58,6 +58,9 @@
   min-width: 0;
   overflow-y: auto;
 }
+.plugin-center-scroll:has(.plugin-detail-page:not([hidden])) {
+  scroll-padding-block: var(--spacing-inline);
+}
 .plugin-center-content {
   width: min(100%, 1160px);
   margin: 0 auto;
@@ -137,8 +140,7 @@
   padding: calc(var(--spacing-inline) / 4) 0;
   border-radius: var(--radius-compact);
 }
-.plugin-row-info:hover strong,
-.plugin-skill-link:hover {
+.plugin-row-info:hover strong {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -221,12 +223,18 @@
   overflow-wrap: anywhere;
 }
 .plugin-breadcrumb {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: var(--spacing-inline);
   color: var(--color-foreground-subtle);
   font-size: var(--text-ui-caption);
-  margin-bottom: calc(var(--spacing-field) * 2);
+  margin-bottom: var(--spacing-section);
+}
+.plugin-breadcrumb > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .plugin-breadcrumb button {
   display: flex;
@@ -241,21 +249,13 @@
 .plugin-breadcrumb button:hover {
   color: var(--color-foreground);
 }
-.plugin-center-detail {
-  max-width: 1000px;
-}
 .plugin-detail-header {
   display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-field);
-  margin-bottom: calc(var(--spacing-inline) * 7 / 2);
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-section);
 }
-.plugin-detail-header > .plugin-resource-icon {
-  height: 58px;
-  width: 58px;
-  border-radius: var(--radius-dialog);
-}
-.plugin-detail-header > div:first-of-type {
+.plugin-detail-identity {
   flex: 1;
   min-width: 0;
 }
@@ -263,12 +263,7 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-inline);
-}
-.plugin-detail-actions button {
-  font-size: var(--text-ui-sm);
-}
-.plugin-detail-body {
-  gap: var(--spacing-section);
+  flex-wrap: wrap;
 }
 .plugin-metadata {
   display: grid;
@@ -290,8 +285,8 @@
   flex-wrap: wrap;
   gap: var(--spacing-inline);
 }
-.plugin-detail-page section {
-  margin: var(--spacing-section) 0;
+.plugin-detail-page .plugin-skills-list {
+  margin-block: var(--spacing-inline);
 }
 .plugin-detail-page section h3,
 .plugin-detail-page section > strong {
@@ -299,6 +294,7 @@
   font-weight: 600;
 }
 .plugin-detail-page pre {
+  white-space: pre-wrap;
   font-size: var(--text-ui-caption);
   padding: calc(var(--spacing-inline) * 3 / 2);
   background: var(--color-sidebar-item, var(--color-hover));
@@ -320,31 +316,58 @@
   color: var(--color-foreground-subtle);
   margin: calc(var(--spacing-inline) / 4) 0;
 }
-.plugin-skill-link {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  font-size: var(--text-ui-sm);
-  font-weight: 500;
-  color: inherit;
-  text-align: left;
-}
 .plugin-long-description {
   white-space: pre-wrap;
   font-size: var(--text-ui-sm);
   line-height: 1.7;
 }
 .plugin-usage-examples {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--spacing-inline);
+  margin-bottom: var(--spacing-field);
 }
-.plugin-usage-examples button {
-  white-space: normal;
-  text-align: left;
-  min-height: calc(var(--spacing-inline) * 5);
-  height: auto;
+.plugin-prompt-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  padding-block: var(--spacing-1);
+}
+.plugin-section-heading,
+.plugin-skill-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+.plugin-section-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: var(--text-ui-caption);
+  color: var(--color-foreground-subtle);
+  padding-bottom: var(--spacing-inline);
+}
+.plugin-section-heading h2 {
+  color: var(--color-foreground);
+  font-size: var(--text-ui-xl);
+  font-weight: var(--font-weight-medium);
+}
+.plugin-skill-count {
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-base);
+}
+.plugin-skill-entry {
+  border-top: var(--border-width-default) solid var(--color-border);
+  padding-block: var(--spacing-field);
+  padding-inline-end: var(--spacing-3);
+}
+.plugin-skill-glyph {
+  display: grid;
+  place-items: center;
+  background: var(--color-surface);
+  border-radius: var(--radius-inset);
+  color: var(--color-foreground-subtle);
+  width: var(--spacing-control-lg);
+  height: var(--spacing-control-lg);
 }
 .plugin-skills {
   margin-top: calc(var(--spacing-inline) * 7 / 2);
@@ -405,12 +428,6 @@
   }
   .plugin-catalog-grid {
     grid-template-columns: 1fr;
-  }
-  .plugin-detail-header {
-    flex-wrap: wrap;
-  }
-  .plugin-detail-actions {
-    width: 100%;
   }
 }
 
@@ -624,37 +641,35 @@
 }
 
 .plugin-center-content.plugin-center-detail {
-  width: min(100%, 840px);
+  width: min(100%, calc(var(--reading-width) + var(--spacing-section) * 2));
 }
 .plugin-detail-page {
-  font-size: var(--text-ui-sm);
-}
-.plugin-detail-header {
-  align-items: center;
-  gap: calc(var(--spacing-inline) * 3 / 2);
-  padding-bottom: var(--spacing-section);
-  border-bottom: var(--border-width-default) solid var(--color-border);
+  font-size: var(--text-ui-base);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 .plugin-detail-header > .plugin-resource-icon {
   width: calc(var(--spacing-field) * 3);
   height: calc(var(--spacing-field) * 3);
   border-radius: var(--radius-control);
 }
-.plugin-detail-header > .plugin-resource-icon svg {
-  width: var(--spacing-control);
-  height: var(--spacing-control);
-}
 .plugin-detail-page .plugin-detail-header h1 {
   font-size: var(--text-page-title);
-  margin-bottom: calc(var(--spacing-inline) / 4);
+  margin-bottom: var(--spacing-1);
 }
-.plugin-detail-header .plugin-source-label {
-  margin-top: calc(var(--spacing-inline) / 4);
-  font-size: var(--text-ui-caption);
+.plugin-detail-description {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.plugin-detail-actions {
+.plugin-source-label {
+  display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  align-items: center;
+  gap: var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  margin-top: var(--spacing-1);
+  font-size: var(--text-ui-caption);
 }
 .plugin-detail-body {
   display: flex;
@@ -721,6 +736,7 @@
 }
 .plugin-detail-setting-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: calc(var(--spacing-inline) * 5 / 2);
@@ -736,6 +752,9 @@
 }
 .plugin-detail-setting-row > div {
   min-width: 0;
+}
+.plugin-detail-setting-row > div:first-child {
+  flex: 1 1 20ch;
 }
 .plugin-trust-review {
   border-top: var(--border-width-default) solid var(--color-border);
@@ -779,9 +798,6 @@
   padding: var(--spacing-section) 0;
   border-top: var(--border-width-default) solid var(--color-border);
 }
-.plugin-detail-resources .settings-group-card {
-  margin-top: var(--spacing-field);
-}
 .plugin-detail-page .plugin-component-list {
   list-style: none;
   padding: 0;
@@ -791,23 +807,23 @@
   margin: 0;
   padding: calc(var(--spacing-inline) * 3 / 2) 0;
 }
-.plugin-detail-resources .settings-field-description p,
-.plugin-content-connection p {
-  line-height: 1.65;
-  font-size: var(--text-ui-sm);
-  color: var(--color-foreground-subtle);
-}
-.plugin-content-connection {
-  padding: var(--spacing-inline) 0;
-}
-.plugin-content-connection p {
-  margin: calc(var(--spacing-inline) / 4) 0;
-}
 .plugin-source-details {
   padding-bottom: var(--spacing-section);
 }
-.plugin-detail-page .settings-disclosure {
-  margin-top: var(--spacing-field);
+.plugin-detail-fold {
+  border-top: var(--border-width-default) solid var(--color-border);
+  padding-block: var(--spacing-1);
+}
+.plugin-detail-fold:last-child {
+  border-bottom: var(--border-width-default) solid var(--color-border);
+}
+@container (width < 28rem) {
+  .plugin-detail-header {
+    flex-wrap: wrap;
+  }
+  .plugin-detail-actions {
+    flex-basis: 100%;
+  }
 }
 .plugin-detail-page .plugin-apps-hub {
   margin: 0;
@@ -831,13 +847,7 @@
   .plugin-center-content.plugin-center-detail {
     padding: var(--spacing-section);
   }
-  .plugin-detail-header {
-    flex-wrap: wrap;
-  }
-  .plugin-detail-actions {
-    justify-content: flex-start;
-    width: 100%;
-  }
+
   .plugin-detail-setting-row {
     align-items: flex-start;
     flex-wrap: wrap;

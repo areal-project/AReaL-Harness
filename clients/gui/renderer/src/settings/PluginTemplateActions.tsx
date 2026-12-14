@@ -7,6 +7,7 @@ import type { ResourceDraftSeed } from "./PluginSkillsPage.js";
 import { UiMessageError, formatUiMessage, useI18n } from "../i18n/IntlProvider.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
+import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { Feedback } from "./common.js";
 
 export function PluginTemplateActions({
@@ -43,13 +44,19 @@ export function PluginTemplateActions({
       setBusy(false);
     }
   };
-  if (!components) return null;
+  if (
+    !components ||
+    !(components.commands.length || components.agents.length || components.agentDiagnostics.length)
+  )
+    return null;
   return (
-    <section className="plugin-detail-resources" data-plugin-components>
+    <>
       <Feedback error={error} />
       {components.commands.length > 0 && (
-        <>
-          <h3>{t("settings.pluginCenter.commandsTitle")}</h3>
+        <SettingsDisclosure
+          className="plugin-detail-fold"
+          title={t("settings.pluginCenter.commandsTitle")}
+        >
           <p>{t("settings.pluginCenter.commandSubmissionBoundary")}</p>
           {!onRunCommand && <p>{t("settings.pluginCenter.selectTaskForCommand")}</p>}
           <ul className="plugin-component-list">
@@ -84,6 +91,7 @@ export function PluginTemplateActions({
                     />
                   </label>
                   <Button
+                    variant="outline"
                     type="submit"
                     disabled={
                       disabled ||
@@ -99,11 +107,13 @@ export function PluginTemplateActions({
               </li>
             ))}
           </ul>
-        </>
+        </SettingsDisclosure>
       )}
       {components.agents.length > 0 && (
-        <>
-          <h3>{t("settings.pluginCenter.agentsTitle")}</h3>
+        <SettingsDisclosure
+          className="plugin-detail-fold"
+          title={t("settings.pluginCenter.agentsTitle")}
+        >
           <p>{t("settings.pluginCenter.agentProfileBoundary")}</p>
           <ul className="plugin-component-list">
             {components.agents.map((agent) => (
@@ -127,11 +137,11 @@ export function PluginTemplateActions({
               </li>
             ))}
           </ul>
-        </>
+        </SettingsDisclosure>
       )}
       {!!components.agentDiagnostics.length && (
         <Feedback error={components.agentDiagnostics.join("\n")} />
       )}
-    </section>
+    </>
   );
 }

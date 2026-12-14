@@ -326,11 +326,12 @@ try {
   await settings();
   await button("安装").waitFor();
   assert.equal(await page.getByText("已安装 Skills（0）", { exact: true }).count(), 0);
-  await button("查看详情").focus();
+  const sourceToggle = page.locator("summary").filter({ hasText: "来源与安装详情" });
+  await sourceToggle.focus();
   await page.keyboard.press("Enter");
-  await button("收起详情").waitFor();
+  await page.locator("#plugin-source-details").waitFor();
   await page.keyboard.press("Enter");
-  assert.equal(await button("查看详情").evaluate((el) => el === document.activeElement), true);
+  assert.equal(await sourceToggle.evaluate((el) => el === document.activeElement), true);
   await page.screenshot({ path: join(scratch, "uninstalled-plugin.png"), animations: "disabled" });
   await button("安装").click();
   assert.equal(
@@ -341,7 +342,9 @@ try {
   );
   assert.equal(await button("安装到用户").isEnabled(), true);
   await button("安装到用户").click();
-  await button("卸载插件").waitFor();
+  await button("更多插件操作").click();
+  await page.getByRole("menuitem", { name: "卸载插件", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   assert.equal(requests.length, 0, "installation cannot run setup/model");
   const supportDetail = await call("manage", {
     projectId,
@@ -370,6 +373,7 @@ try {
   );
   assert.deepEqual(cliDetail.componentSupport, supportDetail.componentSupport);
   assert.deepEqual(cliDetail.installedComponentSupport, supportDetail.installedComponentSupport);
+  await button("查看声明").click();
   await page
     .getByRole("region", { name: "已安装组件支持", exact: true })
     .getByText("部分组件不受支持", { exact: true })
@@ -584,7 +588,7 @@ try {
       threadId: setupThread,
     });
     assert(!available.data.some((skill) => skill.id === setupSkill.id));
-    await button("查看详情").click();
+    await sourceToggle.click();
     await page.waitForFunction(() =>
       [...document.querySelectorAll('[role="switch"]')].some(
         (element) =>
@@ -612,7 +616,7 @@ try {
     checks.push(
       "project Skill switch persists across detail/settings navigation; Core denies retained reads and discovery while off and rejects stale CAS",
     );
-    await button("管理启用范围").click();
+    await page.getByText("启用范围与项目覆盖", { exact: true }).click();
     await button("在用户范围停用").click();
     await pluginState((r) => r?.enabled === false, "disable committed");
     const current = await call("manage", { projectId, operation: "plugins" });
@@ -620,7 +624,8 @@ try {
     checks.push("GUI disable reaches same Core state");
     await button("在用户范围启用").click();
     await pluginState((r) => r?.enabled === true, "enable committed");
-    await button("卸载插件").click();
+    await button("更多插件操作").click();
+    await page.getByRole("menuitem", { name: "卸载插件", exact: true }).click();
     await pluginState((r) => !r?.installed, "uninstall committed");
     const removed = await call("manage", { projectId, operation: "plugins" });
     assert.equal(

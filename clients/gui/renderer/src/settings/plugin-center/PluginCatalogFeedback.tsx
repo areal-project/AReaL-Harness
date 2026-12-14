@@ -132,7 +132,7 @@ export function PluginCatalogFeedback({
         )}
       {!isDetail && !adding && recoveryButton}
       {!isDetail && setupThreadId && onOpenThread && (
-        <Button onClick={() => onOpenThread(projectId, setupThreadId)}>
+        <Button variant="link" onClick={() => onOpenThread(projectId, setupThreadId)}>
           {t("settings.pluginCenter.openSetupConversation")}
         </Button>
       )}

@@ -1,9 +1,38 @@
 export const pluginMessages = {
+  "settings.pluginCenter.connectionHeading": { "zh-CN": "MCP · {status}", en: "MCP · {status}" },
+  "settings.pluginCenter.scopeOverrides": {
+    "zh-CN": "启用范围与项目覆盖",
+    en: "Enablement and project overrides",
+  },
+  "settings.pluginCenter.declarations": {
+    "zh-CN": "逐项声明与兼容性",
+    en: "Declarations and compatibility",
+  },
+  "settings.pluginCenter.viewDeclarations": { "zh-CN": "查看声明", en: "View declarations" },
+  "settings.pluginCenter.viewConfiguration": { "zh-CN": "填写配置", en: "Complete configuration" },
+  "settings.pluginCenter.viewConnections": { "zh-CN": "查看连接", en: "View connections" },
+  "settings.pluginCenter.checkRequirements": { "zh-CN": "查看兼容性", en: "Check compatibility" },
+  "settings.pluginCenter.partialBadge": { "zh-CN": "部分可用", en: "Partially available" },
+  "settings.pluginCenter.attentionBadge": { "zh-CN": "需要处理", en: "Needs attention" },
+  "settings.pluginCenter.enabledBadge": { "zh-CN": "已启用", en: "Enabled" },
+  "settings.pluginCenter.disabledBadge": { "zh-CN": "已停用", en: "Disabled" },
+  "settings.pluginCenter.scopeHint": { "zh-CN": "仅影响当前项目", en: "This project only" },
+  "settings.pluginCenter.skillPreview": {
+    "zh-CN": "安装后可按项目开关",
+    en: "Manage per project after installation",
+  },
+  "settings.pluginCenter.partialSkills": {
+    "zh-CN": "部分组件不受支持，当前项目已启用 Skills。",
+    en: "Some components are unsupported. Skills are enabled in this project.",
+  },
+  "settings.pluginCenter.mcpConfiguration": { "zh-CN": "MCP 配置", en: "MCP configuration" },
+  "settings.pluginCenter.missingDetails": { "zh-CN": "找不到此插件", en: "Plugin not found" },
+  "settings.pluginCenter.installedVersionLabel": { "zh-CN": "已安装版本", en: "Installed version" },
   "settings.pluginCenter.commandsTitle": { "zh-CN": "命令", en: "Commands" },
   "settings.pluginCenter.agentsTitle": { "zh-CN": "智能体", en: "Agents" },
   "settings.pluginCenter.connectProjectBackend": {
     "zh-CN": "连接项目后台",
-    en: "Connect project Core",
+    en: "Connect project",
   },
   "settings.pluginCenter.chooseProjectToInstall": {
     "zh-CN": "选择项目以继续安装",
@@ -791,8 +820,8 @@ export const pluginMessages = {
     en: "Change scope",
   },
   "settings.pluginCenter.projectConfigurationCanOverrideUserConfigurationThe": {
-    "zh-CN": "项目配置可覆盖用户配置；上方显示当前项目的有效状态。",
-    en: "Project configuration can override user configuration. The current project's effective status is shown above.",
+    "zh-CN": "项目设置优先于用户设置。仅修改所选范围。",
+    en: "Project settings override user settings. Changes apply only to the selected scope.",
   },
   "settings.pluginCenter.catalogContentsChanged": {
     "zh-CN": "目录内容已变化",

@@ -287,7 +287,9 @@ try {
   await button("安装").click();
   await page.getByRole("region", { name: "来源解析与预览", exact: true }).waitFor();
   await button("安装到用户").click();
-  await button("卸载插件").waitFor();
+  await button("更多插件操作").click();
+  await page.getByRole("menuitem", { name: "卸载插件", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   assert.equal(requests.length, 0, "installation cannot run setup/model");
   checks.push("GUI discovers unmodified package and installs through Core without model execution");
   const hooks = page.getByRole("region", { name: "插件钩子", exact: true });
@@ -397,7 +399,7 @@ try {
     "native revoke reaches authoritative Core definition trust and removes independent read-only consent",
   );
   await page.screenshot({ path: join(scratch, "hook-revoked.png"), animations: "disabled" });
-  await button("管理启用范围").click();
+  await page.getByText("启用范围与项目覆盖", { exact: true }).click();
   await button("在用户范围停用").click();
   await pluginState((r) => r?.enabled === false, "disable committed");
   const current = await call("manage", { projectId, operation: "plugins" });
@@ -405,7 +407,8 @@ try {
   checks.push("GUI disable reaches same Core state");
   await button("在用户范围启用").click();
   await pluginState((r) => r?.enabled === true, "enable committed");
-  await button("卸载插件").click();
+  await button("更多插件操作").click();
+  await page.getByRole("menuitem", { name: "卸载插件", exact: true }).click();
   await pluginState((r) => r?.installed === false, "uninstall committed");
   const removed = await call("manage", { projectId, operation: "plugins" });
   assert.equal(removed.data.find((x) => x.id === "hello@gui-p0").installed, false);

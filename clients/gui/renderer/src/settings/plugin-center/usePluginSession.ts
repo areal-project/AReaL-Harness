@@ -99,7 +99,13 @@ export function usePluginSession(
     });
   };
   const { unconfirmedFailure, setError, setMessage, activity } = writes;
-  const [setupThreadId, setSetupThreadId] = useState<string | null>(null);
+  const [setup, setSetup] = useState<{ projectId: string; pluginId: string; threadId: string }>();
+  const setupThreadId =
+    setup &&
+    setup.projectId === projectId &&
+    (route.kind !== "plugin" || setup.pluginId === route.id)
+      ? setup.threadId
+      : undefined;
   const [checkingProjectOperation, setCheckingProjectOperation] = useState(false);
   const [projectCheckMessages, setProjectCheckMessages] = useState<
     Record<string, UiMessage | string>
@@ -264,7 +270,7 @@ export function usePluginSession(
       projectCheckMessages,
       setProjectCheckMessages,
       setupThreadId,
-      setSetupThreadId,
+      setSetup,
     },
     reads,
     writes,
