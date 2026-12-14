@@ -1,0 +1,50 @@
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_8a717c8e6c3218::t_99546ed592895b 60,857,869
+clients/gui/renderer/src/ProjectlessDraft.test.tsx
+  s_8a717c8e6c3218::t_4afffff014105f 115-140
+  s_8a717c8e6c3218::t_9fca7f74aef496 5,8,13,17-21,31-35,38,43,52-87
+  s_8a717c8e6c3218::t_e9e1fd85741be6 6,88-113
+  s_8a717c8e6c3218::t_21ae751ee33eba 114
+clients/gui/renderer/src/ProjectlessDraft.tsx
+  s_8a717c8e6c3218::t_ddac2931e00aca 9,58-60
+core/engine/src/tools.rs
+  s_8a717c8e6c3218::t_9f5101f496f0af 10-11,2459
+clients/gui/renderer/src/state/projectExecution.ts
+  s_8a717c8e6c3218::t_4afffff014105f 1,12,28,33
+  s_8a717c8e6c3218::t_e9e1fd85741be6 6-9
+  s_8a717c8e6c3218::t_ddac2931e00aca 2-5,10-11,13-27,29-32,34-36
+core/engine/src/workgroup/native.rs
+  s_8a717c8e6c3218::t_8f49a1efb5b6d3 439-445,449-450
+  s_8a717c8e6c3218::t_4708b8b4e1008d 446-448
+  s_8a717c8e6c3218::t_f581da14b17675 1327,1338-1361
+  s_8a717c8e6c3218::t_679bbfa05f0160 1362-1363
+clients/gui/scripts/image-annotation-smoke.mjs
+  s_8a717c8e6c3218::t_ddac2931e00aca 571-572
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "01a42fd13b5f86ed68d903e848bd876f43edd26c",
+  "prompts": {},
+  "sessions": {
+    "s_8a717c8e6c3218": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273cb-641d-71d2-873d-057b281af1bf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4708b8b4e1008d": 1,
+    "t_4afffff014105f": 1,
+    "t_8f49a1efb5b6d3": 1,
+    "t_99546ed592895b": 1,
+    "t_9f5101f496f0af": 1,
+    "t_9fca7f74aef496": 1,
+    "t_ddac2931e00aca": 1,
+    "t_e9e1fd85741be6": 1,
+    "t_f581da14b17675": 1
+  }
+}
