@@ -1,0 +1,94 @@
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_d446887efa346e::t_ad6bfc49f2feb7 14,260-262
+  s_d446887efa346e::t_25492d14d0708d 263-264
+clients/nsh/transports/localHostTransport.ts
+  s_d446887efa346e::t_d062e583d5f632 31-32,34-41,43,45-48,135,156,190,208-211,399-402,458-485,490-497
+  s_d446887efa346e::t_363b7935ac079f 33,42,44,188
+  s_d446887efa346e::t_01ecb7bb456ab1 1,49-51,136-139,155,157-159,189,403,420,422,486-489,498,599
+clients/nsh/verification/browser-provider.mjs
+  s_d446887efa346e::t_ed7259b2f27400 9,88
+  s_d446887efa346e::t_d062e583d5f632 1-8,10-79,81-87
+  s_d446887efa346e::t_7c9221a20084c7 80
+clients/nsh/verification/local-host-e2e.mjs
+  s_d446887efa346e::t_ed7259b2f27400 12
+  s_d446887efa346e::t_9eafecc8df05fd 79-80,82-99,454,473,481-482
+  s_d446887efa346e::t_d062e583d5f632 13-15,430-442,446-453,455-459,487,514
+  s_d446887efa346e::t_56056a7253097d 206,443-445,460-472,474-480,483-486
+clients/nsh/app-shell/contracts.ts
+  s_d446887efa346e::t_d062e583d5f632 16-19
+clients/nsh/verification/verify.sh
+  s_d446887efa346e::t_8601919b1b4d51 64,68-84,114
+clients/nsh/tests/Browser.test.tsx
+  s_d446887efa346e::t_d062e583d5f632 1-6,12-13,44,46-47,71,97
+  s_d446887efa346e::t_9fc12310dbc0ef 7-11,14-42,45,48-69,72-95,98-102
+  s_d446887efa346e::t_f377156b75bb20 43,70,96,103
+clients/nsh/README.md
+  s_d446887efa346e::t_a48aaf3eac887c 103-129
+core/host/src/browser_service/provider.rs
+  s_d446887efa346e::t_171f1759055727 51-80,194-196,199-215,217,327-357
+  s_d446887efa346e::t_f2cd98b12fee1d 358
+clients/nsh/ext/areal-nsh-native/src/browser.rs
+  s_d446887efa346e::t_1d7b66005115d6 4-5,7-13,15-18,23-27,29-30,32-36,38-43,46-51,53-60,71-105,108-118,125,128,130-134,136-154,156-164
+  s_d446887efa346e::t_ad6bfc49f2feb7 1-3,6,14,19-22,28,31,37,44-45,52,61-70,106-107,119-124,126-127,129,135,155,165-166
+clients/nsh/features/browser/BrowserPane.tsx
+  s_d446887efa346e::t_01ecb7bb456ab1 1-3,5,7,186
+  s_d446887efa346e::t_d062e583d5f632 4,6,8,12,16,81,130,180
+  s_d446887efa346e::t_9fc12310dbc0ef 9-11,13-15,17-80,82-129,131-179,181-185
+clients/nsh/app-shell/AppShell.tsx
+  s_d446887efa346e::t_9fc12310dbc0ef 165-166,306,491-504,506-516,597-600
+  s_d446887efa346e::t_01ecb7bb456ab1 1
+  s_d446887efa346e::t_d062e583d5f632 517
+clients/nsh/verification/BrowserProbe.tsx
+  s_d446887efa346e::t_ed7259b2f27400 1,3-6,82-83,98,106
+  s_d446887efa346e::t_9fc12310dbc0ef 8-9,11-15,17-18,20-21,32-33,38-46,59-75,77-81,85-93,95-97,100-105
+  s_d446887efa346e::t_9eafecc8df05fd 48-57
+  s_d446887efa346e::t_d062e583d5f632 2,7,31,84,94,99,107
+  s_d446887efa346e::t_9a86ec94e9608e 10,16,19,22-30,34-37,47,58,76
+clients/nsh/verification/src/main.rs
+  s_d446887efa346e::t_dbf36c04d7587c 50-51
+  s_d446887efa346e::t_5c3a9090e65b41 40-49,52-63
+clients/nsh/features/browser/viewport.ts
+  s_d446887efa346e::t_d062e583d5f632 3-12,16-34,36-41,43-49,51-57,59-64,66-99,102-110,120-281,287-318,322,324-355,358-361,363-380
+  s_d446887efa346e::t_b190490e2ce001 65,100-101,111,117-119,284,286,321
+  s_d446887efa346e::t_7c3c9cb0356b8f 112-116,282-283,285,319-320,323
+  s_d446887efa346e::t_e383f80d45d2e6 1-2,13-15,35,42,50,58,381
+  s_d446887efa346e::t_305e0e8f6c0a55 356-357,362
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bcafc939bfea35bf38110bb1482f3f3eb3755c1c",
+  "prompts": {},
+  "sessions": {
+    "s_d446887efa346e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a271db-10fb-7ad2-af8e-41da3510e6a0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01ecb7bb456ab1": 2,
+    "t_171f1759055727": 2,
+    "t_1d7b66005115d6": 2,
+    "t_363b7935ac079f": 2,
+    "t_7c3c9cb0356b8f": 2,
+    "t_8601919b1b4d51": 2,
+    "t_8ef0b3f1606a39": 2,
+    "t_9eafecc8df05fd": 2,
+    "t_9fc12310dbc0ef": 2,
+    "t_a484c30d884c82": 2,
+    "t_a48aaf3eac887c": 2,
+    "t_ad6bfc49f2feb7": 2,
+    "t_b190490e2ce001": 2,
+    "t_d062e583d5f632": 2,
+    "t_d26eaff1db0189": 2,
+    "t_dbf36c04d7587c": 2,
+    "t_dd1582e933cb49": 2,
+    "t_e383f80d45d2e6": 2,
+    "t_ed7259b2f27400": 2,
+    "t_f377156b75bb20": 2
+  }
+}
