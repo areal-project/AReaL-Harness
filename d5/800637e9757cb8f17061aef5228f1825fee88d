@@ -1,0 +1,41 @@
+clients/gui/app/package.json
+  s_fd37073c5571eb::t_275fec6ec62306 15
+clients/gui/package.json
+  s_fd37073c5571eb::t_98cec3447ea03b 34
+clients/gui/pnpm-lock.yaml
+  s_fd37073c5571eb::t_753755a8685e1a 86-88
+clients/gui/scripts/browser-runtime.mts
+  s_fd37073c5571eb::t_e1db9f788dbdc9 27-54,62,69-71,73-75,77,83,85,102,110,116,173,186,195,200,202-203,205,231,241,254,258,271-275,288,332,334,359,363-365,370,372,377,383,389-390,393,426,467-477,490
+clients/gui/scripts/browser-runtime.test.mjs
+  s_fd37073c5571eb::t_ff59aaf3da54f4 22
+clients/gui/scripts/macos-dmg.mjs
+  s_fd37073c5571eb::t_9ee9f0f8af3459 27
+clients/gui/scripts/macos-signing-paths.test.mjs
+  s_fd37073c5571eb::t_d51c1197573d54 395
+clients/gui/scripts/notarize-macos.mjs
+  s_fd37073c5571eb::t_2d42798a3d2d2e 14
+clients/gui/scripts/package.mjs
+  s_fd37073c5571eb::t_54fdb86d3357bd 24
+clients/gui/scripts/release-assets.mjs
+  s_fd37073c5571eb::t_df616df371acfd 8
+clients/gui/scripts/release-channels.mjs
+  s_fd37073c5571eb::t_44e132e8754d17 9
+clients/gui/scripts/stage-app.mjs
+  s_fd37073c5571eb::t_a9f26107aa07d5 218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d5800637e9757cb8f17061aef5228f1825fee88d",
+  "prompts": {},
+  "sessions": {
+    "s_fd37073c5571eb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272aa-68fb-7082-9500-ac6910f2c90f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
