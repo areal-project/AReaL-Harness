@@ -421,6 +421,10 @@ def gate_delta_paths(paths):
     ]
 
 
+def select_journeys(paths, registry=None):
+    return sorted(journey_registry.affected(paths, registry))
+
+
 def needs_gui_manifest_fast(paths):
     return any(
         path.startswith("clients/gui/scripts/")
@@ -804,7 +808,7 @@ def build_plan(
     items = []
     registry = journey_registry.load_manifest(JOURNEY_MANIFEST)
     journeys = registry["journeys"]
-    affected_journeys = sorted(journey_registry.affected(paths, registry))
+    affected_journeys = select_journeys(paths, registry)
     journey_authorities = {
         journey["id"]: journey["authorities"]
         for journey in journeys

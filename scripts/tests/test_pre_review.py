@@ -157,6 +157,21 @@ class PreReviewRoutingTests(unittest.TestCase):
                     ["node", "clients/gui/scripts/terms-lint.mjs"],
                 )
 
+    def test_reading_journey_runs_p0_once_without_sibling_fanout(self):
+        src = "clients/gui/renderer/src/"
+        cmd = ["node", "--test", "clients/gui/scripts/reading-stream-p0.test.mjs"]
+        for paths, count in (
+            ([src + "messages/useOlderHistory.ts", src + "messages/useReadingLayout.ts"], 1),
+            (["clients/gui/scripts/support/reading-frame-probe.mjs"], 1),
+            ([src + "messages/readingChromeStore.ts", "docs/features.md"], 0),
+            ([src + "UserPromptEdit.css"], 0),
+        ):
+            with self.subTest(paths=paths):
+                steps = pre_review.build_steps(ROOT, paths, scoped_files=True, base="HEAD")
+                self.assertEqual([step["cmd"] for step in steps].count(cmd), count)
+                if src + "UserPromptEdit.css" in paths:
+                    self.assertIn("gui-design-system-audit", [step["id"] for step in steps])
+
     def test_gui_scripts_only_changes_skip_ui_only_parity_checks(self):
         steps = pre_review.build_steps(ROOT, ["clients/gui/scripts/check.mjs"])
         ids = [step["id"] for step in steps]

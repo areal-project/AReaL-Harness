@@ -19,13 +19,13 @@ Drive the real AReaL-Harness stack (shared Host + Core + Runtime + built React W
 
 ## Prerequisites & Builds
 
-Wrap local Node/Python commands with `.agents/scripts/with-ci-env.sh` so GUI Node 24.22.1, Relay Node 24.2.0, Python `.venv`, and short macOS `TMPDIR` are active.
+The local `.agents/scripts/with-ci-env.sh` prefix in examples is optional. On a clean checkout, activate GUI Node 24.22.1, Relay Node 24.2.0 when needed, Python `.venv` and a short macOS `TMPDIR`, then omit the prefix. Run `.mjs` scripts with `node`.
 
 If Core/Runtime or Renderer sources changed since the last build, rebuild before launching:
 
 ```sh
-.agents/scripts/with-ci-env.sh make build
-.agents/scripts/with-ci-env.sh make gui-build
+make build
+make gui-build
 ```
 
 ## Launch
@@ -183,7 +183,8 @@ For full regression suites and desktop/fault-injection contracts, invoke the reg
 - Approval & Ask User interactions: `.agents/scripts/with-ci-env.sh pnpm --dir clients/gui run test:interactions`
 - Model selection & credential hot-apply: `.agents/scripts/with-ci-env.sh pnpm --dir clients/gui run test:model-selection`
 - Host transport fault injection: reuse `clients/gui/scripts/support/host-transport-barrier.mjs`
-- Conversation reading & scroll acceptance: read `docs/development/conversation-reading-acceptance.md`
+- Conversation reading: follow `docs/development/conversation-reading-acceptance.md` and run `pnpm --dir clients/gui run test:conversation-reading:cold`. Its deterministic RPC fixture proves Renderer behavior. For Host/Core claims, obtain the matching request receipt separately.
+- Inline edit and focus: run `pnpm --dir clients/gui run test:conversation-continue` with a real isolated Host/Core.
 - Signed `.app`/DMG & macOS system permissions: read [mac-acceptance](../mac-acceptance/SKILL.md)
 
 ## Evidence
@@ -193,6 +194,7 @@ Store all proof artifacts inside `<evidenceDir>` (outside `/tmp/areal-v-<runId>/
 - **Proof standards:**
   - Exercise real user paths (UI controls, Host WebSocket, `areal` CLI), never internal state setters or test-only bypass endpoints.
   - Capture both the **action** and the **resulting state** (screenshots + ARIA snapshots for UI; exact command, stdout, stderr, exit code for CLI).
+  - For timing and focus, match screenshots, ARIA snapshots and probe JSON by runId, target, action window and frame number. Report gaps in sampling or correlation.
   - Verify **authoritative side effects** alongside what is visible: Core `thread/read` (`core-thread`), workspace files on disk, `areal service list --json`, and `model-log` for outbound model IDs.
   - Mocks are permitted **only** at the external model provider boundary (local deterministic SSE server) unless explicitly verifying a real provider.
   - Never write API keys, bearer tokens, browser auth tickets, or private user data into logs or evidence files.
