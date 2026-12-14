@@ -48,6 +48,36 @@ fn identity(path: &Path) -> Result<(u64, u64)> {
     );
     Ok((m.dev(), m.ino()))
 }
+// 远端主体为 Noise 认证的 base58 PeerId，不含连字符。配对设备还须有本代本项目的独立像素授权。
+fn bundled_grant(
+    principal: &str,
+    required: &Permissions,
+    permits: impl Fn(&str, &str) -> bool,
+    policy: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    if principal == "local-desktop" {
+        return Ok(json!({"view":true,"browse":true,"capture":true,"manage":true}));
+    }
+    let device = principal.strip_prefix("browser-").context("FORBIDDEN")?;
+    ensure!(
+        Uuid::parse_str(device).is_ok_and(|id| id.to_string() == device)
+            && permits(device, "observe")
+            && permits(device, "submit")
+            && !required.contains(&Permission::LocalHuman),
+        "FORBIDDEN"
+    );
+    let grant = policy()?;
+    ensure!(
+        grant["view"] == true
+            && grant["browse"] == true
+            && (!required.contains(&Permission::Capture) || grant["capture"] == true)
+            && (!required.contains(&Permission::Manage)
+                || (grant["manage"] == true && permits(device, "manage"))),
+        "FORBIDDEN"
+    );
+    Ok(grant)
+}
+
 impl Deployment {
     pub(super) fn load(host: &Host) -> Result<Self> {
         let root = host.home.join("host");
@@ -161,15 +191,30 @@ impl Deployment {
             let slot = slots.get(project).context("FORBIDDEN")?;
             if let Some(provider) = &self.bundled {
                 ensure!(
-                    principal == "local-desktop"
-                        && slot
-                            .service
-                            .as_ref()
-                            .is_some_and(|s| s.identity.generation == target["serviceGeneration"]),
+                    slot.service
+                        .as_ref()
+                        .is_some_and(|s| s.identity.generation == target["serviceGeneration"]),
                     "FORBIDDEN"
                 );
+                let grant = bundled_grant(
+                    principal,
+                    required,
+                    |device, scope| host.loopback.browser_permits(device, scope),
+                    || {
+                        let policy = private(&host.home.join("host/browser-permissions.json"))
+                            .map_err(|_| anyhow::anyhow!("FORBIDDEN"))?;
+                        let entry = &policy["projects"][project][principal];
+                        ensure!(
+                            policy["hostGeneration"] == host.identity.generation
+                                && entry["workspace"] == json!(slot.registration.workspace)
+                                && entry["serviceGeneration"] == target["serviceGeneration"],
+                            "FORBIDDEN"
+                        );
+                        Ok(entry.clone())
+                    },
+                )?;
                 provider.bind(project, &slot.registration.workspace)?;
-                return Ok(json!({"view":true,"browse":true,"capture":true,"manage":true}));
+                return Ok(grant);
             }
             let workspace = self.projects.get(project).context("FORBIDDEN")?;
             ensure!(
@@ -278,6 +323,38 @@ impl Deployment {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn browser_bundled_grant_is_live_and_explicit() {
+        let device = Uuid::new_v4().to_string();
+        let paired = format!("browser-{device}");
+        let pixels = permissions("browser.session.subscribe", "", true);
+        let allow = || Ok(json!({"view":true,"browse":true,"capture":true}));
+        assert!(bundled_grant("local-desktop", &pixels, |_, _| false, || unreachable!()).is_ok());
+        assert!(bundled_grant(&paired, &pixels, |d, _| d == device, allow).is_ok());
+        assert!(bundled_grant("12D3KooWRemote", &pixels, |_, _| true, allow).is_err());
+        assert!(bundled_grant(&paired, &pixels, |_, _| false, allow).is_err());
+        assert!(bundled_grant(&paired, &pixels, |_, s| s == "observe", allow).is_err());
+        assert!(bundled_grant(&paired, &pixels, |_, _| true, || Ok(Value::Null)).is_err());
+        assert!(
+            bundled_grant(
+                &paired,
+                &pixels,
+                |_, _| true,
+                || Ok(json!({"view":true,"browse":true}))
+            )
+            .is_err()
+        );
+        assert!(
+            bundled_grant(
+                &paired,
+                &permissions("browser.profile.command", "devtools", false),
+                |_, _| true,
+                allow
+            )
+            .is_err()
+        );
+    }
 
     fn candidate(dir: &Path) -> BrowserService {
         let service = BrowserService::default();

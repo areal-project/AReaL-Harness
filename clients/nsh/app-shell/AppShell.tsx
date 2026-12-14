@@ -1,3 +1,4 @@
+import { BrowserPane } from "../features/browser/BrowserPane";
 import { Application, Window, windowState } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import {
@@ -161,6 +162,8 @@ export function AppShell(props: AppShellProps) {
   ) => ReturnType<typeof ChatFeature> = props.slots?.chat ?? ChatFeature;
   const host: WorkbenchHost = props.adapter;
   const sidebarWidth = signal(220);
+  const browserOpen = signal(false);
+  const browserSession = signal("");
   const inspectorOpen = signal(false);
   const fpsOverlay = signal(false);
   const active = signal<{ projectId: string; threadId: string } | null>(null);
@@ -300,6 +303,7 @@ export function AppShell(props: AppShellProps) {
       async openThread(projectId, threadId) {
         const opened = await host.openThread(projectId, threadId);
         if (!disposed && active() === target) {
+          browserSession.set(opened.identity.subscriptionId);
           const thread = opened.snapshot.thread as { turns?: Array<{ id: string }> };
           turns.set((thread.turns ?? []).map((t) => t.id).reverse());
         }
@@ -484,10 +488,33 @@ export function AppShell(props: AppShellProps) {
               onPress={() => void openSurface("trajectory")}
             />
           )}
+          {!props.demo && (
+            <ActionButton
+              label="Browser"
+              testID="browser.toggle"
+              active={browserOpen() && inspectorOpen()}
+              onPress={() => {
+                if (browserOpen() && inspectorOpen()) inspectorOpen.set(false);
+                else {
+                  browserOpen.set(true);
+                  inspectorOpen.set(true);
+                }
+              }}
+            />
+          )}
           <ActionButton
-            label={inspectorOpen() ? "Hide Inspector" : props.demo ? "Show Inspector" : "Changes"}
-            active={inspectorOpen()}
-            onPress={() => inspectorOpen.set(!inspectorOpen())}
+            label={
+              inspectorOpen() && !browserOpen()
+                ? "Hide Inspector"
+                : props.demo
+                  ? "Show Inspector"
+                  : "Changes"
+            }
+            active={inspectorOpen() && !browserOpen()}
+            onPress={() => {
+              inspectorOpen.set(browserOpen() || !inspectorOpen());
+              browserOpen.set(false);
+            }}
           />
           <ActionButton
             label={colorScheme() === "dark" ? "Light Theme" : "Dark Theme"}
@@ -567,6 +594,13 @@ export function AppShell(props: AppShellProps) {
           );
           if (!props.demo && (!target || !project))
             return <ActionButton label="Close changes" onPress={() => inspectorOpen.set(false)} />;
+          if (browserOpen() && target && browserSession())
+            return (
+              <BrowserPane
+                browser={host.browser?.(target.projectId, target.threadId)}
+                close={() => inspectorOpen.set(false)}
+              />
+            );
           if (!props.demo && target && project)
             return (
               <ReviewPane

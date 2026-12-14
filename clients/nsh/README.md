@@ -100,3 +100,30 @@ bash verification/verify.sh media "$ABSOLUTE_WINDOW_MP4"
 `tests/Window.test.tsx` 使用官方 id: 选择器，动态段为编码后的项目、会话、回合和条目键。sidebar.resize 对应 Widen，composer.stop 仅停止离线演示流，不代表 Host 支持取消。官方 accessibility、layout 和 viewStyle 提供角色、禁用状态、边界、裁切、背景和透明度。代理未提供的 AXIdentifier、焦点和选区仍记为 null。release 入口另外按 PID、可执行文件和窗口读取系统 AX，检查八个标识、原生文本角色、聚焦、选区和切换会话。向签名应用提供相同开发服务器地址，确认其运行期间没有监听端口且同一 attach 驱动明确报告无宿主。检查需要本机辅助功能权限。实际 VoiceOver 朗读和物理拼音需另验。
 
 媒体入口需要 ffprobe 和 GUI 的 pnpm 依赖，仅传入本次隔离窗口的连续录像。每次生成独立的 .nsh/video-*/media-manifest.json，调用 audit:video 时同时指定 R-FLOW-015、任务、输出目录和 --dry-run。离线 fallback 的 verified:false 只证明格式兼容，不上传或认定视觉验收通过。
+
+## Host 浏览器预览
+
+打开已连接的线程，从侧栏选择 Browser，再输入 HTTP(S) 地址并点 Open page。留空会打开空白页。预览只展示 Host 画面，默认每秒 5 帧。Take over 后在 Chromium 原窗口操作，Return to agent 等待 Host 返回新控制代次。Freeze 后点击画面选择元素，End selection 清除底图。Hide browser 只退订。需要结束页面时先点 Close page。断线、切换线程或撤权会清屏，重连只在原 Host、项目服务代次和设备身份下重新订阅已知页面。不会重放写命令。
+
+内置提供方默认拒绝配对设备。Host 所有者必须单独批准本机设备的 observe、submit，并在服务目录的 host/browser-permissions.json 为该设备、项目、规范工作区和当前代次显式授予 view、browse、capture。冻结 PNG 的 attachment.read 还需要 manage，普通预览不需要。不要给不可信设备管理权限。由 Host 所有者在私有目录原子替换该文件，权限 0600，保留其他项目的条目。示意字段如下，设备 ID 取自配对批准结果，其余取自本代 Host 描述和项目状态。
+
+```json
+{
+  "hostGeneration": "<host generation>",
+  "projects": {
+    "<project id>": {
+      "browser-<device uuid>": {
+        "workspace": "<canonical workspace path>",
+        "serviceGeneration": "<service generation>",
+        "view": true,
+        "browse": true,
+        "capture": true
+      }
+    }
+  }
+}
+```
+
+移除条目或撤销设备后，Host 会在重新核权时断开订阅连接。换代后需重新授权。远端 PeerId 不能使用本机设备授权。外置提供方沿用其自己的 providerGeneration 策略。
+
+在仓库根执行 make build、cargo build --locked -p areal-runtime-exec-native --bin areal-browser-worker 和 pnpm --dir clients/gui/packages/browser-automation run build。安装匹配的 Playwright Chromium。按上文设置 AREAL_TEST_BIN_DIR 并执行全套验证后，另跑 bash clients/nsh/verification/verify.sh browser。此入口使用隔离 Host、配对设备与有窗调试 worker，验证 JPEG、接管、冻结、坐标、归还、退订和关闭。不会替生产包批准钥匙串弹窗。
