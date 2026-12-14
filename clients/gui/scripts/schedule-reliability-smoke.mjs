@@ -1,3 +1,4 @@
+import { returnToWorkspace } from "./smoke-navigation.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
@@ -442,7 +443,7 @@ async function addProject(directory) {
   );
 }
 async function measureOpen() {
-  await page.getByRole("button", { name: "首页", exact: true }).click();
+  await returnToWorkspace(page);
   const navigation = page.getByRole("button", { name: "定时任务", exact: true });
   await navigation.evaluate((button) => {
     window.__scheduleTiming = { clickedAt: null, visibleAt: null };
@@ -1145,7 +1146,7 @@ try {
           damaged.data.some((row) => row.id === owner.taskId),
           "damaged source retains its previously trusted row",
         );
-        await page.getByRole("button", { name: "首页", exact: true }).click();
+        await returnToWorkspace(page);
         await page.getByRole("button", { name: "定时任务", exact: true }).click();
         await page
           .getByRole("button", { name: `打开定时任务 ${retained.objectivePreview}`, exact: true })

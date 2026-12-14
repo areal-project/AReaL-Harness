@@ -1,4 +1,5 @@
 import { useLibraryReadOnly } from "../PlatformReadContext.js";
+import { CircleAlert } from "lucide-react";
 import { observeVisibleAnimation } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { memo, useCallback, useMemo, type ReactNode } from "react";
@@ -109,13 +110,8 @@ export const SidebarCustomSection = memo(function SidebarCustomSection({
             {rollupNeedsYou > 0 && (
               <span className="project-row-rollup-item">
                 <span
-                  ref={observeVisibleAnimation}
                   data-status="needsYou"
-                  className={
-                    reducedMotion
-                      ? "project-row-rollup-dot"
-                      : "project-row-rollup-dot areal-visible-pulse"
-                  }
+                  className="project-row-rollup-dot"
                   aria-hidden="true"
                 />
                 <span>{rollupNeedsYou}</span>
@@ -146,7 +142,11 @@ export const SidebarCustomSection = memo(function SidebarCustomSection({
             )}
             {rollupFailed > 0 && (
               <span className="project-row-rollup-item">
-                <span data-status="failed" className="project-row-rollup-dot" aria-hidden="true" />
+                <CircleAlert
+                  data-status="failed"
+                  className="task-status-failed"
+                  aria-hidden="true"
+                />
                 <span>{rollupFailed}</span>
               </span>
             )}

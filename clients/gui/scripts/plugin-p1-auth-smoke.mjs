@@ -376,10 +376,8 @@ try {
     .getByRole("navigation", { name: "应用导航", exact: true })
     .getByRole("button", { name: "插件", exact: true })
     .click();
-  await page
-    .getByRole("tablist", { name: "市场范围", exact: true })
-    .getByRole("tab", { name: "个人", exact: true })
-    .click();
+  await page.getByRole("button", { name: "市场范围", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "个人", exact: true }).click();
   await button("查看插件 " + pluginId).click();
   const detailUrl = page.url(),
     windowCount = (await app.windows()).length;

@@ -1,9 +1,12 @@
 import { TitleTooltip } from "@areal/ui";
+import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { ReactNode } from "react";
 import {
   ArrowLeft,
-  Box,
+  ArrowUpRight,
+  ListFilter,
+  ChevronDown,
   ChevronRight,
   Package,
   Plug,
@@ -15,9 +18,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
-import { SettingsPluginIcon } from "./settingsNavIcons.js";
 import type { CenterSkill, ResourceDraftSeed } from "./PluginSkillsPage.js";
 import { Button } from "../components/ui/button.js";
 import { SettingsSearchInput } from "./SettingsSearchInput.js";
@@ -40,6 +45,7 @@ import { PluginDetailPage } from "./plugin-center/PluginDetailPage.js";
 export type { PluginDetail, PluginCommand, PluginMutate } from "./pluginTypes.js";
 export type PluginCenterProps = ScopedProps & {
   active: boolean;
+  chrome?: ReactNode;
   marketRequest: number;
   surface: "workspace" | "settings";
   projects: Data[];
@@ -106,16 +112,19 @@ export function PluginCenter(options: PluginCenterProps) {
       setError(failure(cause));
     }
   };
+  const workspace = surface === "workspace";
   const addMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
-            variant="outline"
+            variant={workspace ? "default" : "outline"}
+            shape={workspace ? "pill" : "default"}
             disabled={disabled}
             aria-label={t("settings.pluginCenter.addResource")}
           >
             {t("settings.pluginCenter.add")}
+            {workspace && <ChevronDown size={14} />}
           </Button>
         }
       />
@@ -147,82 +156,132 @@ export function PluginCenter(options: PluginCenterProps) {
       ? detailContent?.displayName || detailContent?.name || selected
       : route.kind === "skill"
         ? route.skill.name
-        : listRoute.kind === "market"
-          ? t("settings.pluginCenter.pluginMarketplace")
-          : listRoute.kind === "skills"
-            ? "Skills"
-            : t("settings.pluginCenter.plugins");
-  return (
-    <div
-      className={`plugin-center ${surface === "settings" ? "plugin-center-settings" : "plugin-center-workspace"}`}
-      hidden={!panelActive}
-    >
-      {surface === "workspace" && (
-        <aside
-          className="plugin-center-sidebar"
-          aria-label={t("settings.pluginCenter.pluginNavigation")}
-        >
-          <div className="plugin-center-sidebar-title">AReaL Harness</div>
-          <small className="plugin-nav-label">{t("settings.pluginCenter.extensions")}</small>
-          <Button
-            unstyled
-            data-slot={undefined}
-            type="submit"
-            aria-current={listRoute.kind === "market" && !isDetail ? "page" : undefined}
-            onClick={() => navigateRoute({ kind: "market", audience: "public" })}
-          >
-            <SettingsPluginIcon width={15} height={15} />
-            {t("settings.pluginCenter.pluginMarketplace")}
-          </Button>
-          <Button
-            unstyled
-            data-slot={undefined}
-            type="submit"
-            aria-current={listRoute.kind === "skills" && !isDetail ? "page" : undefined}
-            onClick={() => navigateRoute({ kind: "skills" })}
-          >
-            <Box size={15} strokeWidth={1.5} />
-            Skills
-          </Button>
-          <small className="plugin-nav-label plugin-installed-label">
-            {t("settings.pluginCenter.installed")}
-          </small>
-          <div className="plugin-installed-shortcuts">
+        : t("settings.pluginCenter.plugins");
+  const projectName = project?.name || project?.root?.split(/[\\/]/).pop();
+  const projectContext = project && (
+    <TitleTooltip title={project.root}>
+      <span className="plugin-management-context">
+        {workspace
+          ? projectName
+          : t("settings.pluginCenter.managedProjectName", { name: projectName })}
+      </span>
+    </TitleTooltip>
+  );
+  const returnToTask = onReturnToTask && (
+    <Button variant="ghost" size="sm" onClick={onReturnToTask}>
+      <ArrowLeft size={15} />
+      {t("settings.pluginCenter.returnToTask")}
+    </Button>
+  );
+  const workspaceNav = workspace && (
+    <nav className="plugin-center-nav" aria-label={t("settings.pluginCenter.pluginNavigation")}>
+      <Button
+        variant="ghost-subtle"
+        shape="pill"
+        size="lg"
+        active={listRoute.kind === "market"}
+        aria-label={t("settings.pluginCenter.pluginMarketplace")}
+        aria-current={listRoute.kind === "market" ? "page" : undefined}
+        onClick={() => navigateRoute({ kind: "market", audience: "public" })}
+      >
+        {t("settings.pluginCenter.plugins")}
+      </Button>
+      <Button
+        variant="ghost-subtle"
+        shape="pill"
+        size="lg"
+        active={listRoute.kind === "skills"}
+        aria-current={listRoute.kind === "skills" ? "page" : undefined}
+        onClick={() => navigateRoute({ kind: "skills" })}
+      >
+        Skills
+      </Button>
+      <div className="plugin-center-management">
+        {projectContext}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button variant="ghost-subtle" active={listRoute.kind === "installed"}>
+                {t("settings.pluginCenter.manage")}
+                <ChevronDown size={14} />
+              </Button>
+            }
+          />
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => navigate(onSettings)}>
+              <ArrowUpRight size={16} />
+              {t("settings.pluginCenter.manageInstalled")}
+            </DropdownMenuItem>
+            {installed.length > 0 && <DropdownMenuSeparator />}
             {installed.map((item) => (
-              <Button
-                unstyled
-                data-slot={undefined}
-                type="submit"
+              <DropdownMenuItem
                 key={item.id}
                 aria-current={route.kind === "plugin" && selected === item.id ? "page" : undefined}
                 onClick={() => setSelected(item.id)}
               >
                 <Package size={16} />
-                <span>
+                <span className="truncate">
                   {item.installedMetadata?.displayName || item.installedMetadata?.name || item.id}
                 </span>
-              </Button>
+              </DropdownMenuItem>
             ))}
-          </div>
-          <Button
-            unstyled
-            data-slot={undefined}
-            type="submit"
-            className="mt-4"
-            onClick={() => navigate(onSettings)}
-          >
-            {t("settings.pluginCenter.manageInstalled")}
-          </Button>
-        </aside>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {route.kind === "market" && (
+          <>
+            <span className="plugin-filter-divider" aria-hidden="true" />
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost-subtle"
+                    size="icon"
+                    active={audience === "personal"}
+                    aria-label={t("settings.pluginCenter.marketplaceScope")}
+                    title={t("settings.pluginCenter.marketplaceScope")}
+                  >
+                    <ListFilter size={16} />
+                  </Button>
+                }
+              />
+              <DropdownMenuContent align="end">
+                <DropdownMenuRadioGroup
+                  value={audience}
+                  onValueChange={(value) => {
+                    if (value !== "public" && value !== "personal") return;
+                    setQuery("");
+                    navigateRoute({ kind: "market", audience: value });
+                  }}
+                >
+                  <DropdownMenuRadioItem value="public">
+                    {t("settings.pluginCenter.public")}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="personal">
+                    {t("settings.pluginCenter.personal")}
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        )}
+      </div>
+    </nav>
+  );
+  return (
+    <div
+      className={`plugin-center ${surface === "settings" ? "plugin-center-settings" : "plugin-center-workspace"}`}
+      hidden={!panelActive}
+    >
+      {workspace && (
+        <WorkspaceHeader>
+          {options.chrome}
+          {returnToTask}
+        </WorkspaceHeader>
       )}
       <div className="plugin-center-scroll" ref={scrollRegion} aria-busy={loading}>
         <div className={`plugin-center-content ${isDetail ? "plugin-center-detail" : ""}`}>
-          {onReturnToTask && (
-            <Button variant="ghost" size="sm" className="mb-4" onClick={onReturnToTask}>
-              <ArrowLeft size={15} />
-              {t("settings.pluginCenter.returnToTask")}
-            </Button>
-          )}
+          {!workspace && returnToTask && <div className="mb-4">{returnToTask}</div>}
+          {isDetail && workspaceNav}
           {isDetail ? (
             <nav className="plugin-breadcrumb" aria-label={t("settings.pluginCenter.breadcrumb")}>
               <Button
@@ -247,23 +306,11 @@ export function PluginCenter(options: PluginCenterProps) {
               {!(surface === "workspace" && listRoute.kind === "skills") && (
                 <header className="plugin-center-header">
                   <div>
-                    {project && (
-                      <TitleTooltip title={project.root}>
-                        <p className="plugin-management-context">
-                          {t("settings.pluginCenter.managedProjectName", {
-                            name: project.name || project.root?.split(/[\\/]/).pop(),
-                          })}
-                        </p>
-                      </TitleTooltip>
-                    )}
+                    {!workspace && projectContext}
                     <h1>{title}</h1>
-                    <p>
-                      {listRoute.kind === "market"
-                        ? t("settings.pluginCenter.discoverAndInstallPluginsToExtendAReaL")
-                        : listRoute.kind === "skills"
-                          ? t("settings.pluginCenter.addReusableExpertiseForDifferentTasks")
-                          : t("settings.pluginCenter.manageInstalledPluginsMCPServersAndSkills")}
-                    </p>
+                    {!workspace && (
+                      <p>{t("settings.pluginCenter.manageInstalledPluginsMCPServersAndSkills")}</p>
+                    )}
                   </div>
                   <div className="plugin-center-toolbar">
                     {(showPlugins ||
@@ -271,6 +318,7 @@ export function PluginCenter(options: PluginCenterProps) {
                       <SettingsSearchInput
                         ref={searchInput}
                         containerClassName="plugin-center-search"
+                        className={workspace ? "rounded-full" : undefined}
                         aria-label={t("settings.pluginCenter.searchPluginPackages")}
                         placeholder={t("settings.pluginCenter.searchPlugins")}
                         value={query}
@@ -305,20 +353,7 @@ export function PluginCenter(options: PluginCenterProps) {
                   </div>
                 </header>
               )}
-              {listRoute.kind === "market" && (
-                <SettingsSegmentedTabs
-                  ariaLabel={t("settings.pluginCenter.marketplaceScope")}
-                  items={[
-                    { label: t("settings.pluginCenter.public"), value: "public" },
-                    { label: t("settings.pluginCenter.personal"), value: "personal" },
-                  ]}
-                  value={audience}
-                  onValueChange={(value) => {
-                    setQuery("");
-                    navigateRoute({ kind: "market", audience: value as "public" | "personal" });
-                  }}
-                />
-              )}
+              {listRoute.kind !== "skills" && workspaceNav}
               {listRoute.kind === "installed" && (
                 <SettingsSegmentedTabs
                   ariaLabel={t("settings.pluginCenter.installedResourceType")}
@@ -356,6 +391,7 @@ export function PluginCenter(options: PluginCenterProps) {
             isDetail={isDetail}
           />
           <PluginResourceLists
+            workspaceNav={workspaceNav}
             session={session}
             operations={operations}
             catalogView={catalogView}

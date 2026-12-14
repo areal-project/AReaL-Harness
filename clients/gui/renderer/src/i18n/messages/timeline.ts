@@ -40,6 +40,46 @@ export const timelineMessages = {
     "zh-CN": "收起报错",
     en: "Hide error",
   },
+  "chat.timeline.resumed": {
+    "zh-CN": "{reason} · 随后已继续",
+    en: "{reason} · Resumed later",
+  },
+  "chat.timeline.failure.model": {
+    "zh-CN": "模型未能完成回复。请先查看进度，再决定是否继续。",
+    en: "The model couldn't finish its reply. Check your progress before continuing.",
+  },
+  "chat.timeline.failure.timeout": {
+    "zh-CN": "等待模型回复超时。请先查看进度，稍后再试。",
+    en: "The model took too long to respond. Check progress before trying again.",
+  },
+  "chat.timeline.failure.context": {
+    "zh-CN": "对话超出了模型能处理的长度。请精简内容或新建会话。",
+    en: "This conversation is too long for the model. Shorten it or start a new chat.",
+  },
+  "chat.timeline.failure.output": {
+    "zh-CN": "回复已达到长度上限。可以分几次提问。",
+    en: "The reply reached its length limit. Try asking in smaller parts.",
+  },
+  "chat.timeline.failure.image": {
+    "zh-CN": "模型未能处理消息。请检查模型是否支持图片，或移除图片后再试。",
+    en: "The model couldn't process the message. Check image support or remove the image and try again.",
+  },
+  "chat.timeline.failure.effort": {
+    "zh-CN": "模型不支持当前思考强度。请在模型菜单中选择其他强度。",
+    en: "The model doesn't support this reasoning effort. Choose another level in the model menu.",
+  },
+  "chat.timeline.failure.steps": {
+    "zh-CN": "已达到执行步数上限。请查看进度，分步处理剩余任务。",
+    en: "The step limit was reached. Check progress and break up the remaining work.",
+  },
+  "chat.timeline.failure.duration": {
+    "zh-CN": "已达到执行时间上限。请查看进度，分步处理剩余任务。",
+    en: "The time limit was reached. Check progress and break up the remaining work.",
+  },
+  "chat.timeline.failure.hide": {
+    "zh-CN": "收起详情",
+    en: "Hide details",
+  },
   "chat.trace.model": {
     "zh-CN": "请求模型",
     en: "Model request",
@@ -57,11 +97,11 @@ export const timelineMessages = {
     en: "This turn was paused",
   },
   "chat.timeline.interruption.coreRecovery": {
-    "zh-CN": "服务恢复时发现本轮没有终态记录，原始原因未记录。",
-    en: "Service recovery found no terminal record for this turn. The original cause is unknown.",
+    "zh-CN": "服务恢复后，无法确认上次执行结果。请先检查进度。",
+    en: "After recovery, the last result is still unknown. Check your progress first.",
   },
   "chat.timeline.interruption.other": {
-    "zh-CN": "本轮已中断，未记录具体原因。",
+    "zh-CN": "本轮已中断，原因不明。",
     en: "This turn was interrupted. No specific cause was recorded.",
   },
   "chat.timeline.interruption.stop": {
@@ -69,20 +109,20 @@ export const timelineMessages = {
     en: "This turn was stopped.",
   },
   "chat.timeline.interruption.managed": {
-    "zh-CN": "执行控制器请求停止本轮。",
-    en: "The execution controller requested a stop for this turn.",
+    "zh-CN": "系统请求停止，本轮已结束。",
+    en: "The system requested a stop, so this turn ended.",
   },
   "chat.timeline.interruption.goal": {
     "zh-CN": "目标暂停请求中断了本轮。",
     en: "A request to pause the goal interrupted this turn.",
   },
   "chat.timeline.interruption.drain": {
-    "zh-CN": "服务正在排空，已按请求停止活动轮次。",
-    en: "The service was draining and received a request to stop active turns.",
+    "zh-CN": "服务暂停接收任务，本轮已停止",
+    en: "This turn stopped while the service was winding down",
   },
   "chat.timeline.interruption.worker": {
-    "zh-CN": "任务控制器请求停止此工作轮次。",
-    en: "The task controller requested a stop for this worker turn.",
+    "zh-CN": "任务请求停止，本轮已结束。",
+    en: "The task requested a stop, so this turn ended.",
   },
   "chat.timeline.interruption.side": {
     "zh-CN": "关闭侧边聊天的请求中断了本轮。",

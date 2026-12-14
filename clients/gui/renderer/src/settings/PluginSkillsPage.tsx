@@ -3,7 +3,7 @@ import { projectUserState } from "../state/userStates.js";
 import { errorText } from "../errors/errorCopy.js";
 import { TitleTooltip } from "@areal/ui";
 import { useI18n, UiMessageError, type UiMessage, formatUiMessage } from "../i18n/IntlProvider.js";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { BookOpen, Check, MoreHorizontal } from "lucide-react";
 import { Button } from "../components/ui/button.js";
 import { Switch } from "../components/ui/switch.js";
@@ -102,6 +102,7 @@ async function skillBody(action: Action, skill: CenterSkill, project?: Data) {
 }
 
 export function PluginSkillsPage({
+  workspaceNav,
   action,
   projects,
   project,
@@ -115,6 +116,7 @@ export function PluginSkillsPage({
   createBusy,
   active,
 }: {
+  workspaceNav?: ReactNode;
   action: Action;
   projects: Data[];
   project?: Data;
@@ -417,6 +419,7 @@ export function PluginSkillsPage({
   );
   const search = (
     <SettingsSearchInput
+      className={!compact ? "rounded-full" : undefined}
       aria-label={t("settings.pluginSkillsPage.searchSkills")}
       placeholder={t("settings.pluginSkillsPage.searchSkills2")}
       value={query}
@@ -555,13 +558,11 @@ export function PluginSkillsPage({
   return (
     <section className="plugin-skills plugin-skills-workspace">
       <header className="plugin-center-header plugin-skills-header">
-        <div>
-          <h1>Skills</h1>
-          <p>{t("settings.pluginSkillsPage.addReusableExpertiseForDifferentTasks")}</p>
-        </div>
+        <h1>{t("settings.pluginCenter.plugins")}</h1>
         <div className="plugin-center-toolbar">
           {search}
           <Button
+            shape="pill"
             disabled={createBusy}
             onClick={onCreate}
             title={t("settings.pluginSkillsPage.createASkillInValue", {
@@ -572,6 +573,7 @@ export function PluginSkillsPage({
           </Button>
         </div>
       </header>
+      {workspaceNav}
       <Feedback error={displayedError} message={message} />
       <div className="plugin-skill-section-heading">
         <h2>

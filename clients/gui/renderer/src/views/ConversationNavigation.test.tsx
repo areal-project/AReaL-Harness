@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { IntlProvider } from "react-intl";
+import { PlatformReadProvider } from "../PlatformReadContext.js";
 import { catalogs } from "../i18n/messages.js";
 import { conversationCatalog } from "../state/conversationCatalog.js";
 import { createNavigationWorkspace } from "../state/navigationWorkspace.js";
@@ -86,6 +87,8 @@ function renderSidebar({
   searchOpen = false,
   locale = "zh-CN",
   initialProjectVisibleCounts,
+  libraryReadOnly = false,
+  conversationCreateReadOnly = false,
 }: {
   projects: Data[];
   allProjects?: Data[];
@@ -97,6 +100,8 @@ function renderSidebar({
   searchOpen?: boolean;
   locale?: "zh-CN" | "en";
   initialProjectVisibleCounts?: Record<string, number>;
+  libraryReadOnly?: boolean;
+  conversationCreateReadOnly?: boolean;
 }) {
   const snapshot = {
     projects: allProjects ?? projects,
@@ -105,46 +110,51 @@ function renderSidebar({
   const navigation = createNavigationWorkspace();
   if (archived) navigation.toggleArchive();
   if (searchOpen) navigation.openSearch();
+  const sidebar = createElement(
+    IntlProvider,
+    { locale, defaultLocale: locale, messages: catalogs[locale] },
+    createElement(ConversationNavigation, {
+      snapshot,
+      services: { fileOpen: async () => ({}) },
+      setError: vi.fn(),
+      projects,
+      hiddenProjects,
+      summaries,
+      projectId: projects[0]?.id,
+      threadId: summaries[0]?.summary.id ?? "",
+      conversationActive: true,
+      sidebar: true,
+      visible: true,
+      appearance: {
+        sidebarWidth: 260,
+        setSidebarWidth: vi.fn(),
+        collapsedProjects,
+        setCollapsedProjects: vi.fn(),
+        toggleSidebarGroup: vi.fn(),
+      },
+      workspaceNavigation: null,
+      applicationRail: null,
+      navigation,
+      action: vi.fn(async () => ({})) as unknown as SidebarNavigationProps["action"],
+      requestNavigation: vi.fn(async (fn) => {
+        await fn();
+        return true;
+      }) as never,
+      choose: vi.fn(async () => {}),
+      newTask: vi.fn(),
+      open: vi.fn(async () => {}),
+      onOpenProjectTasks: vi.fn(),
+      closePanels: vi.fn(),
+      initialProjectVisibleCounts,
+    }),
+  );
   return renderToStaticMarkup(
-    createElement(
-      IntlProvider,
-      { locale, defaultLocale: locale, messages: catalogs[locale] },
-      createElement(ConversationNavigation, {
-        snapshot,
-        services: { fileOpen: async () => ({}) },
-        setError: vi.fn(),
-        projects,
-        hiddenProjects,
-        summaries,
-        projectId: projects[0]?.id,
-        threadId: summaries[0]?.summary.id ?? "",
-        taskCenterOpen: false,
-        pluginsOpen: false,
-        sidebar: true,
-        visible: true,
-        appearance: {
-          sidebarWidth: 260,
-          setSidebarWidth: vi.fn(),
-          collapsedProjects,
-          setCollapsedProjects: vi.fn(),
-          toggleSidebarGroup: vi.fn(),
-        },
-        workspaceNavigation: null,
-        applicationRail: null,
-        navigation,
-        action: vi.fn(async () => ({})) as unknown as SidebarNavigationProps["action"],
-        requestNavigation: vi.fn(async (fn) => {
-          await fn();
-          return true;
-        }) as never,
-        choose: vi.fn(async () => {}),
-        newTask: vi.fn(),
-        open: vi.fn(async () => {}),
-        onOpenProjectTasks: vi.fn(),
-        closePanels: vi.fn(),
-        initialProjectVisibleCounts,
-      }),
-    ),
+    <PlatformReadProvider
+      libraryReadOnly={libraryReadOnly}
+      conversationCreateReadOnly={conversationCreateReadOnly}
+    >
+      {sidebar}
+    </PlatformReadProvider>,
   );
 }
 
@@ -164,6 +174,19 @@ describe("searchSidebarRows", () => {
     expect(searchSidebarRows(rows, {}, true, "", "New chat")).toEqual([
       { row: archived, displayTitle: "Closed", projectTitle: "Alpha" },
     ]);
+  });
+
+  it("finds path and prompt details omitted from a compact fallback title", () => {
+    const compact = makeSummary(owner, "compact", "完成弹出书 3D 场景制作", false, {
+      summary: {
+        id: "compact",
+        preview:
+          "请严格使用 /workspace/picture-book-shell 的 feat/popup-book-v3 分支，完成弹出书 3D 场景制作",
+      },
+    });
+    expect(
+      searchSidebarRows([compact], projects, false, "feat/popup-book-v3", "New chat")[0]?.row,
+    ).toBe(compact);
   });
 
   it("breaks update ties by activity rank, creation time and id without reordering the catalog", () => {
@@ -313,7 +336,7 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
     expect(allLoaded).toContain('data-testid="sidebar-exit-archive"');
   });
 
-  it("renders unarchive hover action on archived rows, empty-project state when only projectless exists, and 0-thread project inline hint", () => {
+  it("keeps archived row actions in the menu, empty-project state when only projectless exists", () => {
     const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
     const archivedRow = makeSummary(p1, "t-arch", "Archived task", false, { archived: true });
     const archivedHtml = renderSidebar({
@@ -322,16 +345,7 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
       library: {},
       archived: true,
     });
-    expect(archivedHtml).toContain('aria-label="取消归档 Archived task"');
-
-    const emptyProjectHtml = renderSidebar({
-      projects: [p1],
-      summaries: [],
-      library: {},
-    });
-    expect(emptyProjectHtml).toContain('data-testid="project-empty-p1"');
-    expect(emptyProjectHtml).toContain("暂无对话");
-    expect(emptyProjectHtml).toContain("新建对话");
+    expect(archivedHtml).toContain('aria-label="任务操作 Archived task"');
 
     const onlyProjectless = makeProject("p-less", "Chats", "/workspace/chats", {
       projectless: true,
@@ -342,6 +356,23 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
       library: {},
     });
     expect(noProjectsHtml).toContain('data-testid="sidebar-empty-projects"');
+  });
+
+  it("keeps one project-scoped create button for empty projects according to creation permissions", () => {
+    const p1 = makeProject("p1", "Alpha", "/workspace/alpha");
+    const project = { projects: [p1], summaries: [], library: {} };
+    const label = 'aria-label="在项目 alpha 中新建对话"';
+    for (const collapsed of [false, true]) {
+      for (const libraryReadOnly of [false, true]) {
+        const options = { ...project, libraryReadOnly, collapsedProjects: { p1: collapsed } };
+        const html = renderSidebar(options);
+        expect(html.split(label)).toHaveLength(2);
+        expect(html).not.toContain("暂无对话");
+        expect(renderSidebar({ ...options, conversationCreateReadOnly: true })).not.toContain(
+          label,
+        );
+      }
+    }
   });
 
   it("renders custom renamed project title in SidebarSearch and omits success toast when restoreHiddenProject fails (N3)", async () => {
@@ -384,8 +415,7 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
           summaries: [],
           projectId: undefined,
           threadId: "",
-          taskCenterOpen: false,
-          pluginsOpen: false,
+          conversationActive: true,
           sidebar: true,
           visible: true,
           appearance: {
@@ -550,8 +580,13 @@ describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ord
         stageKind: "approval",
       }),
       makeSummary(p1, "t-run", "Working", false, { running: true, stageKind: "working" }),
-      makeSummary(p1, "t-fail", "Failed", false, { failed: true, stageKind: "failed" }),
+      makeSummary(p1, "t-fail", "Failed", false, {
+        failed: true,
+        unread: true,
+        stageKind: "failed",
+      }),
       makeSummary(p1, "t-pinned-run", "Pinned running", true, { running: true }),
+      makeSummary(p1, "t-read-fail", "Read failure", false, { failed: true, unread: false }),
       makeSummary(p1, "t-arch-fail", "Archived failed", false, { archived: true, failed: true }),
     ];
 
@@ -563,7 +598,7 @@ describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ord
       locale: "zh-CN",
     });
     expect(collapsedZh).toContain('data-testid="project-rollup-p1"');
-    expect(collapsedZh).toContain('aria-label="1 项待处理、1 项运行中、1 项出错"');
+    expect(collapsedZh).toContain('aria-label="1 项待处理、1 项运行中、1 项回复未完成"');
 
     const collapsedEn = renderSidebar({
       projects: [p1],
@@ -572,7 +607,7 @@ describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ord
       collapsedProjects: { p1: true },
       locale: "en",
     });
-    expect(collapsedEn).toContain('aria-label="1 needs you, 1 running, 1 failed"');
+    expect(collapsedEn).toContain('aria-label="1 needs you, 1 running, 1 incomplete reply"');
 
     // Expanded folder does NOT show collapsed rollup.
     const expanded = renderSidebar({
@@ -652,8 +687,7 @@ describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ord
           summaries: rows,
           projectId: "p1",
           threadId: "1",
-          taskCenterOpen: false,
-          pluginsOpen: false,
+          conversationActive: true,
           sidebar: true,
           visible: true,
           appearance: {
@@ -812,8 +846,7 @@ describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ord
           summaries: mixedRows,
           projectId: "p1",
           threadId: "1",
-          taskCenterOpen: false,
-          pluginsOpen: false,
+          conversationActive: true,
           sidebar: true,
           visible: true,
           appearance: {
@@ -884,7 +917,7 @@ describe("PR-S3 custom sections, exact dropSidebar payloads, dangling sectionId 
       makeSummary(pPinned, "t-pin", "Pinned chat", true),
       makeSummary(pSec1A, "t-a1", "Needs you", false, { attention: true }),
       makeSummary(pSec1A, "t-a2", "Working", false, { running: true }),
-      makeSummary(pSec1B, "t-b1", "Failed", false, { failed: true }),
+      makeSummary(pSec1B, "t-b1", "Failed", false, { failed: true, unread: false }),
       makeSummary(pChat, "t-chat", "Independent task", false),
     ];
     const library = {
@@ -931,6 +964,7 @@ describe("PR-S3 custom sections, exact dropSidebar payloads, dangling sectionId 
     expect(collapsed).not.toContain('data-sidebar-project="p-s1a"');
     expect(collapsed).not.toContain('data-sidebar-project="p-s1b"');
     expect(collapsed).toContain('data-testid="section-rollup-sec-1"');
+    expect(collapsed).not.toContain('data-status="failed"');
   });
 
   it("emits exact dropSidebar payloads for empty section, populated section, member project, section reorder, dangling sectionId & pinned precedence (Round 3 B3 + N7)", () => {
@@ -972,8 +1006,7 @@ describe("PR-S3 custom sections, exact dropSidebar payloads, dangling sectionId 
           summaries: [],
           projectId: "p1",
           threadId: "",
-          taskCenterOpen: false,
-          pluginsOpen: false,
+          conversationActive: true,
           sidebar: true,
           visible: true,
           appearance: {

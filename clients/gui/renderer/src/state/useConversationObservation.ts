@@ -6,8 +6,7 @@ export function useConversationObservation(
   action: Action,
   nextPromptSuggestions: boolean,
   initialReleased: boolean,
-  settingsOpen: boolean,
-  taskCenterOpen: boolean,
+  conversationActive: boolean,
 ) {
   const { project, thread, threadId, snapshot, library, resourceAction } = session;
   const cancelledPredictions = useRef(new Set<string>());
@@ -85,8 +84,7 @@ export function useConversationObservation(
       thread?.id !== threadId ||
       !selectedCompletion ||
       completionInterruptPending ||
-      settingsOpen ||
-      taskCenterOpen ||
+      !conversationActive ||
       !document.hasFocus() ||
       document.visibilityState !== "visible"
     )

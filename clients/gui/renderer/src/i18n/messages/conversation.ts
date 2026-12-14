@@ -250,8 +250,8 @@ export const conversationMessages = {
     en: "Stopped",
   },
   "chat.turn.statusFailed": {
-    "zh-CN": "执行失败",
-    en: "Failed",
+    "zh-CN": "本轮未完成。请先检查已有进度。",
+    en: "This turn didn’t finish. Check your progress first.",
   },
   "chat.fork.label": {
     "zh-CN": "分支",

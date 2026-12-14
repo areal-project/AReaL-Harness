@@ -200,7 +200,7 @@ export const botInspectorMessages = {
     en: "This bot",
   },
   "bots.inspectorExtra.noComputersHint": {
-    "zh-CN": "尚未绑定个人电脑。前往左侧底部“连接服务”完成配对后可在此按 Bot 授权。",
+    "zh-CN": "尚未绑定个人电脑。在“连接服务”中完成配对后，可在此为 Bot 授权。",
     en: "No computer paired yet. Pair one in Connected Services to grant access per bot.",
   },
   "bots.inspectorExtra.grantDeviceAria": {

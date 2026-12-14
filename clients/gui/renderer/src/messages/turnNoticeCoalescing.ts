@@ -9,7 +9,6 @@ import {
   goalContinuationLabel,
   isManualPause,
   hasVisibleProgressEntries,
-  turnFailureMessage,
   turnSettlementMessage,
 } from "../conversationPresentation.js";
 import { dataItems } from "../data-shapes.js";
@@ -38,6 +37,7 @@ export function sameSystemNoticeCluster(a: Data, b: Data): boolean {
     if (
       ae[i].id !== be[i].id ||
       ae[i].label !== be[i].label ||
+      ae[i].continuedFromTurnId !== be[i].continuedFromTurnId ||
       ae[i].detail !== be[i].detail ||
       ae[i].timestampMs !== be[i].timestampMs ||
       ae[i].status !== be[i].status
@@ -89,6 +89,7 @@ export function noticeEntryFromTurnItem(
         id: item.id,
         kind: "continuation",
         label: continuation,
+        continuedFromTurnId: turn.continuedFromTurnId,
       };
     }
   }
@@ -249,6 +250,12 @@ export function buildCoalescedDisplayGroups({
   return displayGroups;
 }
 
+export function turnStatusLabel(turn: Data, t: Translate): string {
+  if (turn.status === "completed") return t("chat.turn.statusCompleted");
+  if (turn.status === "interrupted") return t("chat.turn.statusInterrupted");
+  return String(turn.status);
+}
+
 export function collectTurnTailNoticeEntries({
   turn,
   t,
@@ -296,19 +303,12 @@ export function collectTurnTailNoticeEntries({
       dataCompaction: "fork-checkpoint",
     });
   }
-  if (statusNoticeVisible) {
-    const statusBase =
-      (
-        {
-          completed: t("chat.turn.statusCompleted"),
-          interrupted: t("chat.turn.statusInterrupted"),
-          failed: t("chat.turn.statusFailed"),
-        } as Data
-      )[turn.status] ?? turn.status;
+  // 失败原因和详情始终留在本轮末尾，避免被相邻的整理或重试记录折叠。
+  if (statusNoticeVisible && turn.status !== "failed") {
     entries.push({
       id: `status:${turn.id}`,
       kind: "status",
-      label: turn.error ? `${statusBase}：${turnFailureMessage(turn)}` : String(statusBase),
+      label: turnStatusLabel(turn, t),
     });
   }
   return entries;

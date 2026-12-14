@@ -1,6 +1,6 @@
 import React, { lazy, Suspense } from "react";
 import type { ComponentProps } from "react";
-import { NavigationSidebar } from "../app-shell/WorkbenchShell.js";
+import { DelayedVisible, Spinner } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotsWorkspace as BotsWorkspaceComponent } from "./BotsWorkspace.js";
 import { ErrorBoundary } from "../resilience/ErrorBoundary.js";
@@ -26,20 +26,19 @@ export function LazyBotsWorkspace(props: ComponentProps<typeof BotsWorkspaceComp
       <Suspense
         fallback={
           <div className="bots-workspace-root" hidden={!props.active} aria-busy="true">
-            <NavigationSidebar
-              chrome={props.chrome ?? null}
-              rail={props.rail}
-              width={props.sidebarWidth}
-              onWidthChange={props.onSidebarWidthChange}
-              aria-label={t("bots.navigation.label")}
-              className="bot-sidebar"
-              footer={<div className="bot-sidebar-footer" />}
-            >
-              <div className="bot-sidebar-body">
-                <div className="sidebar-workspace-header" />
+            <main className="bots-main">
+              <header className="bot-header workspace-header">
+                <div className="bot-header-identity">
+                  {props.chrome && <div className="bot-workspace-chrome">{props.chrome}</div>}
+                  <span className="bot-header-name">{t("bots.title")}</span>
+                </div>
+              </header>
+              <div className="bots-center-empty">
+                <DelayedVisible active>
+                  <Spinner />
+                </DelayedVisible>
               </div>
-            </NavigationSidebar>
-            <main className="bots-main" />
+            </main>
           </div>
         }
       >

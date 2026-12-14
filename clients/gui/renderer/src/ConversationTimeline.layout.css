@@ -1,0 +1,12 @@
+.turn-failure-notice .conversation-event-content {
+  flex-wrap: wrap;
+}
+.turn-failure-message {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+  text-wrap: balance;
+}
+.turn-failure-message > svg {
+  flex: none;
+}

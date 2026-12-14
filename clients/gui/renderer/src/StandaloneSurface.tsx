@@ -152,7 +152,6 @@ export function StandaloneSurface({
   onExit: () => void;
 }) {
   const { t } = useI18n();
-  const [sidebarWidth, setSidebarWidth] = useState(264);
   const botDrafts = useRef(new Map<string, string>());
 
   useEffect(() => {
@@ -167,15 +166,11 @@ export function StandaloneSurface({
           <LazyBotsWorkspace
             service={services.bots}
             drafts={botDrafts.current}
-            rail={
-              <div className="flex flex-col items-center p-2">
-                <Button variant="ghost" size="sm" onClick={onExit}>
-                  {t("common.close")}
-                </Button>
-              </div>
+            chrome={
+              <Button variant="ghost" size="sm" onClick={onExit}>
+                {t("common.close")}
+              </Button>
             }
-            sidebarWidth={sidebarWidth}
-            onSidebarWidthChange={setSidebarWidth}
             active={true}
             onOpenExternal={services.openExternal}
           />

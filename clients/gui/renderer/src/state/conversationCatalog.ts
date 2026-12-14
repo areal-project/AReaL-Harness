@@ -34,7 +34,9 @@ export function readableThreadTitle(
   raw: string,
   maxChars = DEFAULT_THREAD_TITLE_MAX_CHARS,
 ): string {
-  const plain = raw
+  const heading = raw.match(/^\s{0,3}#{1,6}\s+([^\n]+)(?:\n|$)/)?.[1];
+  const candidate = heading && Array.from(heading).length <= maxChars ? heading : raw;
+  const plain = candidate
     .replace(/!\[([^\]]*)\]\((?:<[^>\n]+>|[^)\s]+)\)/g, "$1")
     .replace(/\[([^\]]+)\]\((?:<[^>\n]+>|[^)\s]+)\)/g, "$1")
     .replace(
@@ -54,7 +56,47 @@ export function readableThreadTitle(
     .replace(/(^|[\s(（【「『])\*([^*\s][^*\n]*?)\*(?=$|[\s)）】」』，。,.!?;:：；])/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
-  return truncateByGrapheme(plain, maxChars);
+  // 只移除明确的提示前缀；无法分离任务正文时仍展示原文，避免猜测会话目的。
+  const withoutContext = plain
+    .replace(/^\[(?:项目[^\]]*?(?:接续|续跑)|接续|续跑)\]\s*/, "")
+    .replace(/^请作为[^，,。:：]{1,30}[，,：:]\s*/, "")
+    .replace(
+      /^在(?:当前|本次)?(?:隔离)?(?:工作区|项目)(?:\s+(?:\/|~\/|[A-Za-z]:\\)[^，,。;；]+?)?\s*内[，,：:]?\s*/,
+      "",
+    )
+    .replace(
+      /^(?:请)?(?:严格)?使用\s+(?:\/|~\/|[A-Za-z]:\\)[^\s，,。;；]+(?:\s*的\s*[^\s，,。;；]+\s*分支)?\s*[，,。;；]\s*/,
+      "",
+    );
+  return truncateByGrapheme(withoutContext || plain, maxChars);
+}
+
+/** 首条提示的原文同时用于标题回退与搜索；分页尾页不能接管首轮标题。 */
+export function conversationTitleSource(owner: Data, summary: Data): string {
+  const live = owner.state?.threads?.[summary.id];
+  // 分页历史尚未加载到首轮（displayHistory.complete === false）时，live.turns 只包含尾页轮次（如“继续”），
+  // 不能用尾页消息覆盖 Core/Host 摘要里记录的真实首轮 preview；若首条用户消息已被省略或延后，同样回退摘要。
+  const firstUser =
+    live?.displayHistory?.complete !== false
+      ? dataItems(live?.turns)
+          .flatMap((t: Data) => dataItems(t.items))
+          .find(
+            (i: Data) =>
+              i.type === "userMessage" ||
+              (i.type === "historyDeferred" && i.originalType === "userMessage"),
+          )
+      : undefined;
+  const firstTurnText =
+    firstUser?.type === "userMessage" && !firstUser.historyOmitted
+      ? dataItems(firstUser.content).find((p: Data) => p.type === "text")?.text
+      : undefined;
+  return (
+    firstTurnText ||
+    summary.preview ||
+    live?.preview ||
+    getPendingMessage(`areal-gui:draft:${owner.id}:${summary.id}`)?.text ||
+    ""
+  );
 }
 
 type ProjectCatalogCacheEntry = {
@@ -69,38 +111,13 @@ const projectCatalogCache = new WeakMap<Data, ProjectCatalogCacheEntry>();
 
 function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | undefined) {
   const title = (summary: Data) => {
-    const live = owner.state?.threads[summary.id];
-    // 分页历史尚未加载到首轮（displayHistory.complete === false）时，live.turns 只包含尾页轮次（如“继续”），
-    // 不能用尾页消息覆盖 Core/Host 摘要里记录的真实首轮 preview；若首条用户消息已被省略或延后，同样回退摘要。
-    const firstUser =
-      live?.displayHistory?.complete !== false
-        ? dataItems(live?.turns)
-            .flatMap((t: Data) => dataItems(t.items))
-            .find(
-              (i: Data) =>
-                i.type === "userMessage" ||
-                (i.type === "historyDeferred" && i.originalType === "userMessage"),
-            )
-        : undefined;
-    const firstTurnText =
-      firstUser?.type === "userMessage" && !firstUser.historyOmitted
-        ? dataItems(firstUser.content).find((p: Data) => p.type === "text")?.text
-        : undefined;
+    const live = owner.state?.threads?.[summary.id];
     const resolvedTitle =
       library.threads?.[`${owner.id}:${summary.id}`]?.title ||
       live?.name ||
       summary.name ||
       readableThreadTitle(
-        imageAnnotationTitle(
-          browserAnnotationTitle(
-            firstTurnText ||
-              summary.preview ||
-              live?.preview ||
-              // 新建会话首条消息发出但尚未投影前复用待发正文，避免侧栏先闪“新对话”再跳变标题。
-              getPendingMessage(`areal-gui:draft:${owner.id}:${summary.id}`)?.text ||
-              "",
-          ),
-        ),
+        imageAnnotationTitle(browserAnnotationTitle(conversationTitleSource(owner, summary))),
       );
     return resolvedTitle;
   };
@@ -137,7 +154,7 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
     owner.summariesFreshness !== "cached";
   const rows = [];
   for (const summary of map.values()) {
-    const live = owner.state?.threads[summary.id];
+    const live = owner.state?.threads?.[summary.id];
     const opened = openThreadId === summary.id;
     const threadLibrary = library.threads?.[`${owner.id}:${summary.id}`];
     const blank =
@@ -145,7 +162,7 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
       !summary.name &&
       !summary.preview &&
       !live?.name &&
-      !live?.turns?.some((turn: Data) => turn.items?.length || turn.status === "inProgress");
+      !dataItems(live?.turns).some((turn) => turn.items?.length || turn.status === "inProgress");
     if (
       !(opened || !blank) ||
       scheduledThreads.has(summary.id) ||

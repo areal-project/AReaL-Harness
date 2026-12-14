@@ -56,6 +56,12 @@ function renderMessages(turns: Data[]) {
   );
 }
 
+it("keeps the transcript keyboard focus ring inside its scroll boundary", () => {
+  const container = renderMessages([]).match(/<div[^>]*class="messages[ "][^>]*>/)?.[0];
+  expect(container).toContain('tabindex="0"');
+  expect(container).toContain("focus-visible:-outline-offset-(--focus-width)");
+});
+
 describe("Messages failed turn actions and commentary presentation", () => {
   const paused = {
     id: "paused",
@@ -130,6 +136,9 @@ describe("Messages failed turn actions and commentary presentation", () => {
     expect(failedMarkup).not.toContain("message-branch-meta");
     expect(failedMarkup).not.toContain("从此轮创建聊天分支");
     expect(failedMarkup).not.toContain("message-time");
+    expect(failedMarkup).toContain("模型未能完成回复");
+    expect(failedMarkup).toContain("查看详情");
+    expect(failedMarkup).not.toMatch(/LLM_RESPONSE_FAILED|model reported|回合失败|执行失败/);
 
     const completedMarkup = renderMessages([
       {
@@ -151,6 +160,87 @@ describe("Messages failed turn actions and commentary presentation", () => {
     expect(completedMarkup).toContain("message-branch-meta");
     expect(completedMarkup).toContain("从此轮创建聊天分支");
     expect(completedMarkup).toContain("message-time");
+  });
+
+  it("keeps failure details out of the tool history and the adjacent notices", () => {
+    const html = renderMessages([
+      {
+        id: "failed",
+        status: "failed",
+        error: {
+          message: "provider detail",
+          outcome: {
+            code: "LLM_RESPONSE_FAILED",
+            details: { settlementIssues: ["child_cleanup_unconfirmed"] },
+          },
+        },
+        items: [
+          { id: "u", type: "userMessage", content: [{ type: "text", text: "检查进度" }] },
+          {
+            id: "tool",
+            type: "dynamicToolCall",
+            tool: "fs_read",
+            status: "completed",
+            success: true,
+            arguments: { path: "README.md" },
+          },
+        ],
+      },
+    ]);
+    expect(html).toContain("清理状态未确认");
+    expect(html.match(/模型未能完成回复/g)).toHaveLength(1);
+    expect(html).not.toMatch(
+      /回合失败|provider detail|LLM_RESPONSE_FAILED|timeline-continue-button/,
+    );
+  });
+
+  it("describes an interruption and its recorded continuation together", () => {
+    const stopped = {
+      id: "stopped",
+      status: "interrupted",
+      error: {
+        outcome: {
+          code: "HARNESS_INTERRUPTED",
+          class: "interrupted",
+          source: "core",
+          details: { reason: "server_drain_requested" },
+        },
+      },
+      items: [{ id: "u", type: "userMessage", content: [{ type: "text", text: "检查进度" }] }],
+    };
+    const html = renderMessages([stopped]);
+    expect(html).toContain("服务暂停接收任务，本轮已停止");
+    expect(html).not.toMatch(/排空|随后已继续/);
+    const next = {
+      id: "next",
+      status: "completed",
+      continuedFromTurnId: stopped.id,
+      items: [{ id: "u2", type: "userMessage", content: [{ type: "text", text: "继续" }] }],
+    };
+    expect(renderMessages([stopped, next])).toContain("服务暂停接收任务，本轮已停止 · 随后已继续");
+    expect(renderMessages([stopped, { ...next, continuedFromTurnId: "another" }])).not.toContain(
+      "随后已继续",
+    );
+  });
+
+  it("keeps specific advice, with a safe fallback for unrecognized errors", () => {
+    const items = [{ id: "u", type: "userMessage", content: [{ type: "image" }] }];
+    const renderFailure = (code?: string) =>
+      renderMessages([
+        {
+          id: "failed",
+          status: "failed",
+          items,
+          error: {
+            message: "provider detail",
+            outcome: code ? { code, details: { httpStatus: 400 } } : undefined,
+          },
+        },
+      ]);
+    expect(renderFailure("LLM_RESPONSE_FAILED")).toContain("是否支持图片");
+    expect(renderFailure("MODEL_PARAMETER_UNSUPPORTED")).toContain("思考强度");
+    expect(renderFailure()).toContain("本轮未完成");
+    expect(renderFailure()).not.toContain("provider detail");
   });
 
   it("wraps settled process commentary in CollapsibleText but leaves streaming commentary and final answers unwrapped", () => {

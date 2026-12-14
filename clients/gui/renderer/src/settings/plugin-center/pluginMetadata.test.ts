@@ -38,3 +38,11 @@ it("uses only correctly typed interface fields from plugin metadata", () => {
     pluginInterface({ category: 42, defaultPrompt: ["try", false], capabilities: "publish" }),
   ).toMatchObject({ category: undefined, defaultPrompt: ["try"], capabilities: [] });
 });
+
+it("accepts a catalog brand color only as a hex color", () => {
+  expect(pluginInterface({ brandColor: "#0aBC34", shortDescription: "Preview" })).toMatchObject({
+    brandColor: "#0aBC34",
+    shortDescription: "Preview",
+  });
+  expect(pluginInterface({ brandColor: "url(./logo.png)" }).brandColor).toBeUndefined();
+});

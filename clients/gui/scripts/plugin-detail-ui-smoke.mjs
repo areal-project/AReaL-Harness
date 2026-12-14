@@ -94,7 +94,7 @@ const errors = [],
 const button = (name) => page.getByRole("button", { name, exact: true });
 async function open(mode) {
   await page.evaluate((mode) => window.pluginFixture.reset(mode), mode);
-  await page.getByRole("tablist", { name: "市场范围", exact: true }).waitFor();
+  await button("市场范围").waitFor();
   await button("查看插件 github@official").click();
   await page.getByTestId("plugin-detail-page").waitFor();
 }
@@ -216,12 +216,39 @@ try {
   if (process.env.AREAL_PLUGIN_PROJECT_RECOVERY_ONLY === "1") {
     await checkProjectRecovery();
   } else {
+    await page.evaluate(() => window.pluginFixture.reset("connected"));
+    const navigation = page.getByRole("navigation", { name: "插件导航" });
+    await navigation.getByRole("button", { name: "插件市场" }).waitFor();
+    const workspace = page.locator(".plugin-center-workspace");
+    await workspace.evaluate((element) => (element.style.maxWidth = "600px"));
+    await button("查看插件 github@official").waitFor();
+    assert.equal(
+      await workspace
+        .locator(".plugin-center-scroll")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      true,
+    );
+    await capture("market-narrow-pane");
+    await button("市场范围").click();
+    await page.getByRole("menuitemradio", { name: "个人", exact: true }).click();
+    await button("查看插件 github@official").waitFor({ state: "hidden" });
+    await button("市场范围").click();
+    await page.getByRole("menuitemradio", { name: "公共", exact: true }).click();
+    await button("查看插件 github@official").waitFor();
+    await navigation.getByRole("button", { name: "Skills" }).click();
+    await button("创建 Skill").waitFor();
+    await navigation.getByRole("button", { name: "管理", exact: true }).click();
+    await page.getByRole("menuitem", { name: "管理已安装" }).click();
+    await button("浏览市场").waitFor();
+    checks.push(
+      "narrow plugin workspace exposes Skills and installed management through its local navigation",
+    );
     for (const mode of ["offline", "disconnected"]) {
       const before = await page.evaluate(() => window.pluginFixture.calls.length);
       await open(mode);
       await page
-        .getByText(/^连接项目以查看插件状态并继续操作。$/)
-        .first()
+        .getByTestId("plugin-detail-page")
+        .getByText("连接项目以查看插件状态并继续操作。", { exact: true })
         .waitFor();
       const calls = await page.evaluate(
         (offset) => window.pluginFixture.calls.slice(offset),
@@ -344,12 +371,14 @@ try {
         () =>
           window.pluginFixture.calls.filter((call) => call.operation === "pluginConnection").length,
       );
-      await button("Other Plugin").click();
+      await button("管理").click();
+      await page.getByRole("menuitem", { name: "Other Plugin", exact: true }).click();
       await page
         .getByTestId("plugin-detail-page")
         .getByRole("heading", { name: "Other Plugin", exact: true })
         .waitFor();
-      await button("GitHub").click();
+      await button("管理").click();
+      await page.getByRole("menuitem", { name: "GitHub", exact: true }).click();
       await page.getByRole("heading", { name: "连接结果待确认", exact: true }).waitFor();
       await button("查看连接结果").click();
       if (mode === "unknown") {
@@ -363,6 +392,17 @@ try {
         await notice.getByText("操作没有完成，请重试。", { exact: true }).waitFor();
         assert.equal(await page.getByText(/PLUGIN_EXECUTION_FAILED_SENTINEL/).count(), 0);
       }
+      const { original, lookup } = await page.evaluate(() => ({
+        original: window.pluginFixture.calls.findLast(
+          (call) => call.operation === "pluginConnection",
+        ),
+        lookup: window.pluginFixture.calls.findLast(
+          (call) => call.operation === "pluginSubmission",
+        ),
+      }));
+      assert.equal(lookup.mutation, "pluginConnection");
+      assert.equal(lookup.projectId, original.projectId);
+      assert.equal(lookup.requestId, original.requestId);
       assert.equal(
         await page.evaluate(
           () =>
@@ -384,7 +424,8 @@ try {
     await page.locator("#plugin-config-TOKEN").waitFor();
     await page.waitForFunction(() => document.querySelector("#plugin-config-TOKEN")?.value === "");
     assert.equal(await page.locator("#plugin-config-TITLE").inputValue(), "Public title");
-    await button("重新载入当前项目凭据").waitFor();
+    await page.getByPlaceholder("已配置，输入新值可替换", { exact: true }).waitFor();
+    assert.equal(await button("保存插件配置").isDisabled(), true);
     await capture("configuration-saved");
     checks.push("configuration masks saved secrets and clears transient password input after save");
     await open("templates");

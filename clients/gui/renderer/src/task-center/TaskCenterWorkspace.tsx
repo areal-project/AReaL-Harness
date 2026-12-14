@@ -8,13 +8,14 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import type { Data } from "../services.js";
 import type { TaskCenterProps } from "./types.js";
 import type { projectCatalog, OwnerRead } from "./catalogProjection.js";
 import type { useTaskDetails } from "./useTaskDetails.js";
 import { ScheduleCreationView, type CreationViewState } from "./ScheduleCreationView.js";
 import { TaskList } from "./TaskList.js";
 import { ScheduledWorkspace } from "../ScheduledTasks.js";
-import { SidebarToggleIcon } from "../homeChromeIcons.js";
+import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
 import { NavigationBackIcon } from "../interfaceIcons.js";
 import { scheduledTaskName } from "../scheduleText.js";
 import { ScheduledTaskConversation } from "../ScheduledTaskConversation.js";
@@ -25,7 +26,6 @@ import { finished, taskStatus } from "./taskPresentation.js";
 import { errorText } from "../errors/errorCopy.js";
 import { TitleTooltip } from "@areal/ui";
 import { observeResize } from "@areal/ui/observe-resize";
-import { ArrowRight } from "lucide-react";
 
 export function TaskCenterWorkspace({
   projects,
@@ -55,7 +55,7 @@ export function TaskCenterWorkspace({
   creating: boolean;
   setCreating: (v: boolean) => void;
   selected: string;
-  onSelect: (key: string) => void;
+  onSelect: (key: string, button: HTMLButtonElement) => void;
   newTaskButton: RefObject<HTMLButtonElement | null>;
   closeDetails: () => void;
   projection: ReturnType<typeof projectCatalog>;
@@ -88,7 +88,6 @@ export function TaskCenterWorkspace({
     if (!layout.current) return;
     return observeResize(layout.current, ([entry]) => setNarrow(entry.contentRect.width < 760));
   }, []);
-  const [navCollapsed, setNavCollapsed] = useState(false);
   const detailOpen = creating || (!!task && !!project);
   const updatedTask = useCallback(() => {
     void refresh();
@@ -99,44 +98,38 @@ export function TaskCenterWorkspace({
       aria-label={t("operations.schedules.center")}
       className={`task-center text-ui-base ${detailOpen ? "has-detail" : ""} ${narrow ? "is-narrow" : ""}`}
     >
-      <div className="task-center-toolbar">
-        <Button
-          variant="ghost-subtle"
-          size="icon"
-          type="button"
-          aria-label={t("operations.schedules.toggleSidebar")}
-          aria-expanded={!navCollapsed}
-          onClick={() => setNavCollapsed(!navCollapsed)}
-        >
-          <SidebarToggleIcon />
-        </Button>
-        {navigation}
-        <Button
-          variant="ghost-subtle"
-          size="icon"
-          type="button"
-          aria-label={t("operations.schedules.forward")}
-          disabled
-        >
-          <ArrowRight size={16} />
-        </Button>
-      </div>
+      <WorkspaceHeader>{navigation}</WorkspaceHeader>
+      {pending.length > 0 && (
+        <div className="task-plan-note">
+          <p role="alert">{t("operations.admissionUnknown")}</p>
+          {pending.some((entry: Data) => entry.method === "areal/task/runNow") && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!connected || busy}
+              onClick={() => {
+                setError("");
+                void action("reconcile", { projectId: project?.id }).catch((cause) =>
+                  setError(errorText(t, cause)),
+                );
+              }}
+            >
+              {t("operations.checkAdmission")}
+            </Button>
+          )}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="task-plan-note">
+          {error}
+        </p>
+      )}
       <ScheduledWorkspace>
         <TaskList
-          hidden={navCollapsed || (narrow && detailOpen)}
+          hidden={detailOpen}
           newTaskButton={newTaskButton}
           connected={connected}
-          creating={creating}
           beginCreate={beginCreate}
-          pending={pending}
-          busy={busy}
-          error={error}
-          onCheckAdmission={() => {
-            setError("");
-            void action("reconcile", { projectId: project?.id }).catch((cause) =>
-              setError(errorText(t, cause)),
-            );
-          }}
           projects={projects}
           projection={projection}
           catalog={catalog}
@@ -148,7 +141,6 @@ export function TaskCenterWorkspace({
           state={creation}
           creating={creating}
           connected={connected}
-          detailOpen={detailOpen}
           setCreating={setCreating}
         />
         {task && project && !creating && !detailsReady && (
@@ -192,11 +184,6 @@ export function TaskCenterWorkspace({
               >
                 {t("operations.schedules.refreshProject")}
               </Button>
-            )}
-            {error && (
-              <p role="alert" className="task-plan-note">
-                {error}
-              </p>
             )}
           </main>
         )}

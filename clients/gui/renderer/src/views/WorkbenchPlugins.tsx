@@ -8,12 +8,14 @@ export function WorkbenchPlugins({
   navigationCommands,
   surface,
   active,
+  chrome,
 }: {
   session: ReturnType<typeof useSessionNavigation>;
   surfaces: ReturnType<typeof useWorkbenchSurfaces>;
   navigationCommands: ReturnType<typeof useWorkbenchNavigation>;
   surface?: "workspace" | "settings";
   active?: boolean;
+  chrome?: React.ReactNode;
 }) {
   const { project, snapshot, thread, threadId, resourceAction } = session;
   const {
@@ -30,6 +32,7 @@ export function WorkbenchPlugins({
   return (
     <PluginCenter
       active={resolvedActive}
+      chrome={chrome}
       marketRequest={pluginMarketRequest}
       surface={resolvedSurface}
       initialTab={settingsTab === "Skills" ? "skills" : settingsTab === "MCP" ? "mcp" : "plugins"}

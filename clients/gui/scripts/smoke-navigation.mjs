@@ -8,6 +8,16 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withSmokeDeadline } from "./smoke-deadline.mjs";
 
+export async function returnToWorkspace(page) {
+  // 首页只在收起的导航栏中显示。切回原会话后恢复原宽度，避免影响后续布局测量。
+  const sidebar = page.getByTestId("areal-sidebar");
+  const expanded = (await sidebar.getAttribute("data-collapsed")) === "false";
+  if (expanded) await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
+  await sidebar.getByRole("button", { name: "首页", exact: true }).click();
+  await page.locator('[data-testid="areal-workbench"][data-view="workspace"]').waitFor();
+  if (expanded) await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
+}
+
 export async function createProjectConversation(page, projectName) {
   await page
     .locator(".project-row")

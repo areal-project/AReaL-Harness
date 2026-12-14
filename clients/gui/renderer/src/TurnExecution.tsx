@@ -253,8 +253,6 @@ export const TurnExecution = memo(
         <p role="status">{t("chat.activity.status", { state: "unsettled" })}</p>
       ) : unfinished && turn.status !== "inProgress" ? (
         <p role="status">{t("chat.activity.stillRunning")}</p>
-      ) : turn.status === "failed" ? (
-        <p role="status">{t("common.turn.failed")}</p>
       ) : null;
     const runs = activityRuns(
       rows,

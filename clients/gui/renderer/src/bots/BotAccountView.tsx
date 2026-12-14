@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, ChevronLeft, LogOut, RefreshCw, Server, User } from "lucide-react";
+import { CheckCircle2, LogOut, RefreshCw, Server, User } from "lucide-react";
 import { Badge, Callout, ConfirmDialog } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
@@ -8,13 +8,7 @@ import { BotColorSwatch } from "./BotMascot.js";
 import { AVATAR_COLORS, type BotProbeResult } from "./botTypes.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
 
-export function BotAccountView({
-  model,
-  onMobileBack,
-}: {
-  model: BotsWorkspaceModel;
-  onMobileBack?: () => void;
-}) {
+export function BotAccountView({ model }: { model: BotsWorkspaceModel }) {
   const { t } = useI18n();
   const [gatewayUrl, setGatewayUrl] = useState(model.gatewayStatus?.gatewayUrl ?? "");
   const [apiToken, setApiToken] = useState("");
@@ -97,21 +91,6 @@ export function BotAccountView({
     <div className="bot-subpage" data-testid="bot-account-view">
       <header className="bot-subpage-header">
         <div className="bot-subpage-header-copy">
-          {onMobileBack && (
-            <span className="bot-mobile-back-btn">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={t("bots.mobile.backToList")}
-                onClick={onMobileBack}
-                data-testid="bot-mobile-back-account"
-              >
-                <ChevronLeft size={15} />
-                <span>{t("bots.mobile.backToList")}</span>
-              </Button>
-            </span>
-          )}
           <h1>{t("bots.account.title")}</h1>
           <p>{t("bots.gateway.desc")}</p>
         </div>

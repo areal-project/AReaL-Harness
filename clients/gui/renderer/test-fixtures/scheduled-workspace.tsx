@@ -1,9 +1,13 @@
 import React, { type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { TaskCenter } from "../src/TaskCenter";
+import { PlatformReadProvider } from "../src/PlatformReadContext";
+import { useTaskWorkspace } from "../src/state/taskWorkspace";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import type { Action, Data } from "../src/services";
+import { WorkbenchShell, WorkSurface } from "@areal/ui/compositions";
 import "../src/styles.css";
+import "../src/workbench.css";
 
 const query = new URLSearchParams(location.search);
 const recovery = query.get("recovery");
@@ -70,7 +74,19 @@ const action = async (name: string, params: Data) => {
   }
   if (name === "manage" && params.operation === "taskUnwatch") return { removed: true };
   if (name === "projectless" && params.operation === "catalog")
-    return { models: [], lastAcceptedModel: null };
+    return {
+      models: [
+        {
+          providerId: "fixture",
+          modelId: "fixture-model",
+          displayName: "Fixture model",
+          available: true,
+          isDefault: true,
+          reasoningEffortOptions: [],
+        },
+      ],
+      lastAcceptedModel: null,
+    };
   if (name === "projectless" && params.operation === "scratch")
     return { projectId: project.id, cwd: "/scratch" };
   if (name === "projectless") return { projectId: project.id };
@@ -100,7 +116,7 @@ const action = async (name: string, params: Data) => {
         {
           projectId: project.id,
           status: "ready",
-          source: "live",
+          source: query.has("published") ? "published" : "live",
           coverage: { kind: "complete" },
           readAt: Date.now(),
           connectionGeneration: 1,
@@ -117,7 +133,11 @@ const action = async (name: string, params: Data) => {
 
 function Fixture() {
   const [projects, setProjects] = React.useState([project]);
+  const { workspace } = useTaskWorkspace();
+  const view = React.useSyncExternalStore(workspace.subscribe, workspace.getSnapshot);
   Object.assign(window, {
+    openCatalog: workspace.openCatalog,
+    openTarget: (taskId: string) => workspace.openTarget({ projectId: project.id, taskId }),
     publishContract: (currentCommands: boolean) =>
       setProjects([{ ...project, desktopCapabilities: { currentCommands } }]),
     publishOutcome: () => {
@@ -133,18 +153,24 @@ function Fixture() {
   });
   return (
     <ApplicationIntlProvider>
-      <div style={{ height: "100vh", display: "flex" }}>
-        <TaskCenter
-          projects={projects}
-          connected
-          action={action as Action}
-          onOpenThread={(projectId, threadId) => fixture.opened.push({ projectId, threadId })}
-          onOpenModelSettings={() => {}}
-          navigation={null}
-          renderConversation={() => <p>会话详情</p>}
-          renderResources={() => null}
-        />
-      </div>
+      <PlatformReadProvider taskReadOnly={query.has("readonly")}>
+        <WorkbenchShell>
+          <WorkSurface panelOpen={false} split={false}>
+            <TaskCenter
+              projects={projects}
+              catalogRequest={view.target ? undefined : view}
+              target={view.target}
+              connected
+              action={action as Action}
+              onOpenThread={(projectId, threadId) => fixture.opened.push({ projectId, threadId })}
+              onOpenModelSettings={() => {}}
+              navigation={null}
+              renderConversation={() => <p>会话详情</p>}
+              renderResources={() => null}
+            />
+          </WorkSurface>
+        </WorkbenchShell>
+      </PlatformReadProvider>
     </ApplicationIntlProvider>
   );
 }

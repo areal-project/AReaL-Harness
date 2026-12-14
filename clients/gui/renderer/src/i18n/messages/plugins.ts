@@ -383,10 +383,6 @@ export const pluginMessages = {
     "zh-CN": "插件导航",
     en: "Plugin navigation",
   },
-  "settings.pluginCenter.extensions": {
-    "zh-CN": "扩展",
-    en: "Extensions",
-  },
   "settings.pluginCenter.installed": {
     "zh-CN": "已安装",
     en: "Installed",
@@ -406,14 +402,6 @@ export const pluginMessages = {
   "settings.pluginCenter.pluginSettings": {
     "zh-CN": "插件设置",
     en: "Plugin settings",
-  },
-  "settings.pluginCenter.discoverAndInstallPluginsToExtendAReaL": {
-    "zh-CN": "发现并安装插件，扩展 AReaL Harness 的能力。",
-    en: "Discover and install plugins to extend AReaL Harness.",
-  },
-  "settings.pluginCenter.addReusableExpertiseForDifferentTasks": {
-    "zh-CN": "为不同任务添加可复用的专业能力。",
-    en: "Add reusable expertise for different tasks.",
   },
   "settings.pluginCenter.manageInstalledPluginsMCPServersAndSkills": {
     "zh-CN": "管理已安装的插件、MCP 和 Skills。",
@@ -542,10 +530,6 @@ export const pluginMessages = {
   "settings.pluginCenter.valuePluginValue2": {
     "zh-CN": "{value0}插件 {value1}",
     en: "{value0} plugin {value1}",
-  },
-  "settings.pluginCenter.added": {
-    "zh-CN": "已添加",
-    en: "Added",
   },
   "settings.pluginCenter.noMatchingPlugins": {
     "zh-CN": "没有匹配的插件",
@@ -1358,10 +1342,6 @@ export const pluginMessages = {
   "settings.pluginSkillsPage.createAReusableSkillOrInstallOne": {
     "zh-CN": "创建可复用的 Skill，或从插件市场安装。",
     en: "Create a reusable skill or install one from the plugin marketplace.",
-  },
-  "settings.pluginSkillsPage.addReusableExpertiseForDifferentTasks": {
-    "zh-CN": "为不同任务添加可复用的专业能力。",
-    en: "Add reusable expertise for different tasks.",
   },
   "settings.pluginSkillsPage.selectedProject": {
     "zh-CN": "所选项目",

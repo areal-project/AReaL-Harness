@@ -88,6 +88,10 @@
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-standard);
 }
+/* 正圆主动作保留圆弧，避免通用按钮的超椭圆曲率把四边拉平。 */
+.composer-toolbar [data-action-emphasis] {
+  corner-shape: round;
+}
 .composer-toolbar :is([type="submit"], .composer-primary-action):active:not(:disabled) {
   transform: scale(0.95);
 }
