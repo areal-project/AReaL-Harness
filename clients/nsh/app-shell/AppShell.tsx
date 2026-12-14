@@ -596,7 +596,10 @@ export function AppShell(props: AppShellProps) {
             return <ActionButton label="Close changes" onPress={() => inspectorOpen.set(false)} />;
           if (browserOpen() && target && browserSession())
             return (
-              <BrowserPane host={host} target={target} close={() => inspectorOpen.set(false)} />
+              <BrowserPane
+                browser={host.browser?.(target.projectId, target.threadId)}
+                close={() => inspectorOpen.set(false)}
+              />
             );
           if (!props.demo && target && project)
             return (

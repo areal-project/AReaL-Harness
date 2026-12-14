@@ -2,16 +2,13 @@ import { Image, Text, View, cleanup, signal, colorScheme } from "nsh";
 import { Input } from "nsh/base";
 import { ActionButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
 import { tokens, surfacePalette } from "../../ui-kit/tokens";
-import type { WorkbenchHost } from "../../app-shell/contracts";
-import { fit, point, viewport, type Preview } from "./viewport";
+import { fit, point, viewport, type Preview, type Viewport } from "./viewport";
 
 export function BrowserPane(props: {
-  host: WorkbenchHost;
-  target: { projectId: string; threadId: string };
+  browser?: Viewport;
   close: () => void;
 }) {
-  const { projectId, threadId } = props.target;
-  const browser = props.host.browser?.(projectId, threadId);
+  const { browser } = props;
   if (!browser)
     return (
       <View>
