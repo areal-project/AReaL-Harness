@@ -1,3 +1,4 @@
+import { returnToWorkspace } from "./smoke-navigation.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
@@ -488,7 +489,7 @@ try {
   await page.evaluate((id) => localStorage.setItem("areal-gui:project", id), primaryId);
   await stopFixture();
   await launch();
-  await page.getByRole("button", { name: "首页", exact: true }).click();
+  await returnToWorkspace(page);
   await check("unopened-due-admission", async () => {
     for (const owner of owners) {
       const committed = await until(

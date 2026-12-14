@@ -635,10 +635,6 @@ async function reconcilePluginSubmission(container) {
   );
 }
 async function selectOwner(ownerThreadId) {
-  await page
-    .getByRole("navigation", { name: "应用导航", exact: true })
-    .getByRole("button", { name: "首页", exact: true })
-    .click();
   if (await button("展开侧栏").isVisible()) await button("展开侧栏").click();
   await call("connect", { projectId, threadId: ownerThreadId });
   if (!(await page.getByTestId(`task-item-${ownerThreadId}`).count()))
@@ -821,10 +817,6 @@ try {
     await launch();
     await selectNative(workspace);
     await chooseFixtureProject(page);
-    await page
-      .getByRole("navigation", { name: "应用导航", exact: true })
-      .getByRole("button", { name: "首页", exact: true })
-      .click();
     await createProjectConversation(page, "workspace");
     await ownedCoreGeneration(workspace);
     const owner = await until(
@@ -893,10 +885,6 @@ try {
     await capture("00-projectless-plugins");
     await selectNative(workspace);
     await chooseFixtureProject(page);
-    await page
-      .getByRole("navigation", { name: "应用导航", exact: true })
-      .getByRole("button", { name: "首页", exact: true })
-      .click();
     await createProjectConversation(page, "workspace");
     await ownedCoreGeneration(workspace);
     const ready = await until(async () => {
@@ -1618,10 +1606,6 @@ try {
     execFileSync("git", ["init", "-b", "main"], { cwd: creatorWorkspace, stdio: "ignore" });
     await selectNative(creatorWorkspace);
     await chooseFixtureProject(page);
-    await page
-      .getByRole("navigation", { name: "应用导航", exact: true })
-      .getByRole("button", { name: "首页", exact: true })
-      .click();
     await createProjectConversation(page, "creator-workspace");
     await ownedCoreGeneration(creatorWorkspace);
     const creatorOwner = await until(

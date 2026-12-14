@@ -1,3 +1,4 @@
+import { returnToWorkspace } from "./smoke-navigation.mjs";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
@@ -568,7 +569,7 @@ async function openLegacyFixture() {
     "TaskDraft confirmation publishes the original Task in its owner directory",
   );
   // 夹具通过 Host 播种任务后重新进入任务中心，读取已确认的目录。
-  await page.getByRole("button", { name: "首页", exact: true }).click();
+  await returnToWorkspace(page);
   await page.getByRole("button", { name: "定时任务", exact: true }).click();
   await page.getByRole("button", { name: `打开定时任务 ${seed.objective}`, exact: true }).click();
   await page.getByRole("main", { name: "定时任务会话", exact: true }).waitFor();
@@ -602,7 +603,11 @@ async function checkLegacyTargetRegression() {
     threadId: history.threadId,
   });
   assert.ok(original.messages.some((message) => message.text === creation.seed.objective));
-  await page.getByText(creation.seed.objective, { exact: true }).first().waitFor();
+  await page
+    .getByRole("main", { name: "定时任务会话", exact: true })
+    .getByRole("paragraph")
+    .and(page.getByText(creation.seed.objective, { exact: true }))
+    .waitFor();
   const configuration = (await readAuthoritativeThread(history.threadId)).desktop.configuration;
   const targetLine = configuration.options.appendInstructions
     .split("\n")

@@ -395,10 +395,6 @@ try {
   assert.deepEqual((await manage("plugin", { id: pluginId })).componentChoices.disabledSkills, []);
   await capture("skill-enabled");
 
-  await page
-    .getByRole("navigation", { name: "应用导航", exact: true })
-    .getByRole("button", { name: "首页", exact: true })
-    .click();
   if (await button("展开侧栏").isVisible()) await button("展开侧栏").click();
   await createProjectConversation(page, "workspace");
   await input.fill("Independent fresh draft with selected skill");

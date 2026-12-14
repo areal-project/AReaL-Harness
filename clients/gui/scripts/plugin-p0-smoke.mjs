@@ -315,10 +315,6 @@ try {
     "projectless plugin page reads the actual Main/CLI user Store without creating a project Core",
   );
   await chooseFixtureProject(page);
-  await page
-    .getByRole("navigation", { name: "应用导航", exact: true })
-    .getByRole("button", { name: "首页", exact: true })
-    .click();
   const expandSidebar = button("展开侧栏");
   if (await expandSidebar.isVisible()) await expandSidebar.click();
   await createProjectConversation(page, "workspace");
