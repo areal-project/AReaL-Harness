@@ -1,4 +1,5 @@
 import { definePlugin } from "@oxlint/plugins";
+import noDisabledTest from "./rules/no-disabled-test.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
 import noRawResizeObserver from "./rules/no-raw-resize-observer.ts";
 import noRawTimer from "./rules/no-raw-timer.ts";
@@ -20,6 +21,7 @@ export default definePlugin({
   meta: { name: "areal" },
   rules: {
     "no-unchecked-array-method": noUncheckedArrayMethod,
+    "no-disabled-test": noDisabledTest,
     "require-suppression-reason": requireSuppressionReason,
     "no-raw-resize-observer": noRawResizeObserver,
     "no-raw-timer": noRawTimer,

@@ -21,7 +21,7 @@ endif
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke native-macos-tools-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native integration-boundaries ci-preflight ci-gui-static ci-gui-health \
-	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-fault-isolation-gates lazy-mcp-compare release-acceptance-summary \
+	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-gate-delta check-fault-isolation-gates lazy-mcp-compare release-acceptance-summary \
 	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static core-cache-key
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
@@ -149,6 +149,9 @@ check-rust-size: ## 输出 Rust 文件体积优化信号（不作为失败门禁
 
 check-public-hygiene: ## 检查全仓不含内部域名/词汇、本机路径与高置信密钥
 	python3 scripts/check-public-hygiene.py
+
+check-gate-delta: ## 比对测试禁用与 GUI 预算变化，CI_BASE 指定基准提交
+	python3 scripts/check-gate-delta.py --base "$(CI_BASE)" $(ARGS)
 
 check-fault-isolation-gates: ## 定向静态门禁：拦截裸 read_dir、无界 HTTP 读取、Host 主循环同步凭据调用、裸 localStorage 与空壳 ErrorBoundary
 	python3 scripts/check-fault-isolation-gates.py

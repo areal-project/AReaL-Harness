@@ -13,9 +13,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-needs_gui_manifest_fast = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))[
-    "needs_gui_manifest_fast"
-]
+scope = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))
 
 PROTOCOL_TRIGGERS = (
     "schemas/areal-host-protocol-v1.json",
@@ -52,6 +50,8 @@ def _git_lines(root: Path, *args: str) -> list[str]:
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
         raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
+    if "-z" in args:
+        return [path for path in proc.stdout.split("\0") if path]
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
@@ -83,9 +83,9 @@ def resolve_design_base(root: Path, base: str | None = None) -> str | None:
 def collect_changed_files(root: Path, base: str | None = None) -> list[str]:
     changed: set[str] = set()
     # 未暂存、已暂存与未跟踪的新文件
-    changed.update(_git_lines(root, "diff", "--name-only"))
-    changed.update(_git_lines(root, "diff", "--cached", "--name-only"))
-    changed.update(_git_lines(root, "ls-files", "--others", "--exclude-standard"))
+    changed.update(_git_lines(root, "diff", "--no-renames", "--name-only", "-z"))
+    changed.update(_git_lines(root, "diff", "--cached", "--no-renames", "--name-only", "-z"))
+    changed.update(_git_lines(root, "ls-files", "--others", "--exclude-standard", "-z"))
     resolved_base = base if base is not None else detect_default_base(root)
     if not resolved_base:
         raise RuntimeError(
@@ -93,7 +93,9 @@ def collect_changed_files(root: Path, base: str | None = None) -> list[str]:
         )
     # 先校验基线提交可达，避免拼错 --base 或浅克隆缺少基线时静默退化为零变更。
     _git_lines(root, "rev-parse", "--verify", f"{resolved_base}^{{commit}}")
-    changed.update(_git_lines(root, "diff", "--name-only", f"{resolved_base}...HEAD"))
+    changed.update(
+        _git_lines(root, "diff", "--no-renames", "--name-only", "-z", f"{resolved_base}...HEAD")
+    )
     return sorted(changed)
 
 
@@ -155,6 +157,24 @@ def build_steps(
         for p in changed
     )
 
+    if selected := scope["gate_delta_paths"](changed):
+        comparison = resolve_design_base(root, base)
+        if not comparison:
+            raise RuntimeError("gate-delta needs a comparison base; pass --base <ref>")
+        steps.append(
+            {
+                "id": "gate-delta",
+                "cmd": [
+                    sys.executable,
+                    "scripts/check-gate-delta.py",
+                    "--base",
+                    comparison,
+                    "--files",
+                    *selected,
+                ],
+            }
+        )
+
     if protocol_touched:
         steps.append({"id": "host-protocol-fast", "cmd": ["make", "host-protocol-fast"]})
 
@@ -181,7 +201,7 @@ def build_steps(
             steps.append({"id": "rust-clippy", "cmd": clippy_cmd})
         steps.append({"id": "rust-size", "cmd": [sys.executable, "scripts/check-rust-size.py"]})
 
-    if needs_gui_manifest_fast(changed):
+    if scope["needs_gui_manifest_fast"](changed):
         steps.append({"id": "gui-manifest-fast", "cmd": ["make", "gui-manifest-fast"]})
 
     if gui_files:
@@ -271,10 +291,10 @@ def main(argv: list[str] | None = None) -> int:
         changed = (
             sorted(args.files) if args.files is not None else collect_changed_files(ROOT, args.base)
         )
+        steps = build_steps(ROOT, changed, scoped_files=args.files is not None, base=args.base)
     except RuntimeError as error:
         print(f"[pre-review] ERROR: {error}", file=sys.stderr)
         return 2
-    steps = build_steps(ROOT, changed, scoped_files=args.files is not None, base=args.base)
 
     if args.plan:
         print(json.dumps({"changed": changed, "steps": steps}, ensure_ascii=False, indent=2))

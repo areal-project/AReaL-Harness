@@ -726,3 +726,61 @@ describe("no-direct-vite-smoke-server", () => {
     expect(rejected.stdout + rejected.stderr).toContain("createRendererSmokeServer");
   });
 });
+
+describe("no-disabled-test", () => {
+  const rule = "no-disabled-test";
+  test.each([
+    'import { test } from "vitest"; test.skip("lost", () => {});',
+    'import { it as check } from "node:test"; check.only("single", () => {});',
+    'import run from "node:test"; run["skip"]("lost", () => {});',
+    'import * as v from "vitest"; v.describe.only("single", () => {});',
+    'import { describe } from "vitest"; describe.skip("lost", () => {});',
+  ])("blocks imported test filters: %s", (source) => {
+    const result = lint(rule, source, "suite.spec.ts");
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("areal(no-disabled-test)");
+  });
+
+  test.each([
+    [
+      'import { test } from "vitest"; // test.only()\n test.skipIf(!ok)("test.skip()", fn)',
+      "a.test.ts",
+    ],
+    [
+      'import test from "node:test"; test("a", {skip: process.platform !== "darwin"}, fn)',
+      "b.test.mjs",
+    ],
+    ['import { it } from "vitest"; function f(it) { it.skip() } shop.it.only()', "c.spec.js"],
+    ['import { test } from "./business"; test.only()', "d.spec.ts"],
+    ['import { test } from "vitest"; test.only()', "vendor/example.test.ts"],
+    ['import { test } from "vitest"; test.only()', "ordinary.ts"],
+  ])("allows unrelated calls and conditional skips: %s", (source, file) => {
+    const result = lint(rule, source, file);
+    expect(result.status, result.output).toBe(0);
+  });
+
+  const path = "scripts/reading-stream-p0.test.mjs";
+  const scenario = (id: string, assertion: string) =>
+    `test("P0-${id} (order)", async () => { const probe = await stopFrameProbe(page); ${assertion} });`;
+  const imports =
+    'import { test } from "node:test"; import { assertHoldingDriftContract as hold } from "./support/reading-frame-probe.mjs";';
+  const a = scenario("A", 'hold(probe, "P0-A")');
+  const b = scenario("B", 'hold(probe, "P0-B")');
+  test("keeps both direct default drift contracts", () => {
+    const result = lint(rule, imports + a + b, path);
+    expect(result.status, result.output).toBe(0);
+  });
+  test.each([
+    a,
+    b,
+    a + scenario("B", '// hold(probe,"P0-B")\n'),
+    scenario("A", 'hold(probe, "P0-A", { maxDriftPx: 4 })') + b,
+    a + scenario("B", 'if (false) hold(probe, "P0-B")'),
+    a + scenario("B", 'hold(other, "P0-B")'),
+    a + scenario("B", 'hold(probe, ...["P0-B", {maxDriftPx: 4}])'),
+  ])("requires each scenario's measured probe: %s", (body) => {
+    const result = lint(rule, imports + body, path);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("areal(no-disabled-test)");
+  });
+});

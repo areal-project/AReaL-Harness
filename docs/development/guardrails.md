@@ -16,6 +16,8 @@
 | React Hooks 不可放在早返回或条件分支后 | `clients/gui/vite.config.mts` `react/rules-of-hooks`（`vp check` / `pre-commit` / CI `gui-check`） |
 | 禁止改写 `@areal/ui` 外观、原生 `title`、`transition-all`、裸 `ResizeObserver`、静默吞 IDB 事务中止、函数式 `*ErrorBoundary` 空壳、无原因禁用 lint | `clients/gui/vite.config.mts` `areal/no-restyle`、`areal/no-functional-error-boundary` 等规则（`vp check` / `pre-commit` / CI `gui-check`） |
 | 验收脚本禁止 monkey-patch 传输原型、`async` `waitForFunction`、直接导入 `vite`/`vite-plus` `createServer` 与向 Vite `optimizeDeps` 抓取 `package.json` `exports` | `clients/gui/vite.config.mts` `areal/no-smoke-transport-patch`、`areal/no-async-wait-for-function`、`areal/no-direct-vite-smoke-server`、`areal/no-smoke-exports-scrape`（`vp check` / `pre-commit` / CI `gui-check`） |
+| GUI 自有 test/spec 禁止对从 `vitest` 或 `node:test` 导入的测试调用 `.skip()` 或 `.only()`，保留平台条件跳过。阅读 P0-A、P0-B 必须各自用默认参数检查实际采样 | `areal/no-disabled-test`（`vp check` / `pre-commit` / CI `gui-check`） |
+| Rust 已启用的测试不得改为忽略，新增无理由忽略失败，有理由的新手动夹具列入审查。禁止删除阅读 P0 文件、放宽总 JS、已有入口或同名 chunk 预算、删除禁载模块 | `make check-gate-delta CI_BASE=<基准提交>`（`pre-review` / `pre-push` / CI `early`）。缺少基准或基准与 HEAD 相同无法通过。发审可用 `make pre-review ARGS="--base origin/main"` 指定目标分支，`--files` 仅检查所选范围。 |
 | 冻结 `renderer/src/workbench.css` 严格只删不增（总行数与 diff 新增行双阻断） | `clients/gui/scripts/gui-health.mjs` + `clients/gui/scripts/gui-health.test.mjs`（`ci-gui-health` / CI） |
 | Host 错误码必须登记用户文案，原始错误仅经 `errorCopy.ts` 进详情（例外须写 `raw-error-ok: <原因>`） | `clients/gui/scripts/ui-honesty-lint.mjs` + `clients/gui/scripts/ui-honesty-lint.test.mjs`（`ci-gui-health` / CI） |
 | 界面文案长度预算、双语词条覆盖与 `.mjs`/`.cjs` 测试边界 | `clients/gui/scripts/copy-budget.mjs`、`clients/gui/scripts/verify-i18n.mjs`、`clients/gui/scripts/check-test-module-boundary.mts`（`ci-gui-health` / `verify:ci` / CI） |

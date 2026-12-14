@@ -497,6 +497,34 @@ class ChangedChecks(unittest.TestCase):
         )
         self.assertEqual(checks.select_checks(plan, "full", {}), plan["items"])
 
+    def test_gate_delta_uses_comparison_base_on_commit_and_push(self):
+        for path in (
+            "src/tests.rs",
+            "clients/gui/bundle-budget.json",
+            "clients/gui/scripts/reading-stream-p0.test.mjs",
+        ):
+            plan = checks.ci_scope.build_plan(
+                [path],
+                {"baseRevision": "not-the-comparison"},
+                self.manifest,
+                comparison_base=self.base,
+            )
+            for phase in ("commit", "push"):
+                by_id = {item["id"]: item for item in checks.select_checks(plan, phase, {})}
+                gate = by_id["gate-delta"]
+                self.assertEqual(gate["group"], "early")
+                self.assertTrue(gate["requiresComparisonBase"])
+                self.assertEqual(
+                    gate["command"], ["python3", "scripts/check-gate-delta.py", "--base", self.base]
+                )
+        self.assertNotIn("gate-delta", [i["id"] for i in self.plan(["docs/new.md"])["items"]])
+        plan = checks.ci_scope.build_plan(
+            ["src/tests.rs"], {"baseRevision": self.base}, self.manifest, comparison_base=None
+        )
+        gate = next(i for i in plan["items"] if i["id"] == "gate-delta")
+        self.assertTrue(gate["requiresComparisonBase"])
+        self.assertNotIn(self.base, gate["command"])
+
     def test_push_checks_real_manifest_only_for_inventory_or_classification_changes(self):
         for path in (
             "clients/gui/package.json",
