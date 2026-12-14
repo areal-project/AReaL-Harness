@@ -26,7 +26,6 @@ type BaseProps = Omit<
   | "cloudTitle"
   | "hasWorktree"
   | "stageText"
-  | "stageTone"
 >;
 
 export type TaskListItemProps = BaseProps & {
@@ -107,12 +106,6 @@ export const MemoTaskItem = memo(function TaskListItem({
           : t("userState.conversation.failed");
     }
   }, [stageKind, stageStepDone, stageStepTotal, stageToolCategory, stageErrorCode, t]);
-  const stageTone: "neutral" | "attention" | "error" =
-    stageKind === "needsYou" || stageKind === "approval" || stageKind === "question"
-      ? "attention"
-      : stageKind === "failed"
-        ? "error"
-        : "neutral";
   const branch = worktreeBranch ?? worktree?.branch;
   const directory = worktreeDirectory ?? worktree?.directory;
   const state = worktreeState ?? worktree?.state;
@@ -146,6 +139,7 @@ export const MemoTaskItem = memo(function TaskListItem({
 
   const baseLabels = useMemo(
     () => ({
+      unread: t("common.navigation.railStatus.unread"),
       running: t("userState.conversation.working"),
       attention: t("userState.conversation.needsYou"),
       failed: t("userState.conversation.failed"),
@@ -159,14 +153,6 @@ export const MemoTaskItem = memo(function TaskListItem({
       markUnread: t("common.navigation.markUnread"),
       moveUp: t("common.navigation.moveUp"),
       moveDown: t("common.navigation.moveDown"),
-      pinAction: (taskTitle: string, isPinned: boolean) =>
-        t(isPinned ? "common.navigation.unpinTaskAction" : "common.navigation.pinTaskAction", {
-          title: taskTitle,
-        }),
-      archiveAction: (taskTitle: string) =>
-        t("common.navigation.archiveTaskAction", { title: taskTitle }),
-      unarchiveAction: (taskTitle: string) =>
-        t("common.navigation.unarchiveTaskAction", { title: taskTitle }),
       moreActions: (taskTitle: string) =>
         t("common.navigation.taskActionsFor", { title: taskTitle }),
     }),
@@ -232,7 +218,6 @@ export const MemoTaskItem = memo(function TaskListItem({
       cloudTitle={cloud ? t("resources.cloud") : undefined}
       cloudLabel={cloud ? t("resources.cloud") : undefined}
       stageText={stageText}
-      stageTone={stageTone}
       dragActivator={dragActivator}
       renderSurface={renderSurface}
     />

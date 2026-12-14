@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { setPendingMessage } from "../pendingMessage.js";
-import { conversationCatalog } from "./conversationCatalog.js";
+import { conversationCatalog, readableThreadTitle } from "./conversationCatalog.js";
 
 const summaries = [{ id: "named", preview: "读一下 README" }, { id: "blank" }, { id: "titled" }];
 // Host 对未启动项目给出缓存摘要，同一份也写进资料库的导航缓存。
@@ -210,7 +210,7 @@ test("keeps original summary preview when opening a paginated session whose load
     },
   );
   expect(catalog.find((row) => row.summary.id === "long-session")?.title).toBe(
-    "请作为全自动制作工程师，在当前隔离工作区内完整制作一本《猴子捞月》3D 立体绘本",
+    "完整制作一本《猴子捞月》3D 立体绘本",
   );
   expect(catalog.find((row) => row.summary.id === "deferred-first")?.title).toBe(
     "首轮长任务原始标题",
@@ -272,9 +272,7 @@ test("sanitizes and truncates multi-kilobyte raw markdown fallback prompts to cl
   expect(title).not.toContain("**");
   expect(title).not.toMatch(/^#\s/);
   expect(Array.from(title!).length).toBeLessThanOrEqual(80);
-  expect(title!.endsWith("…")).toBe(true);
-  expect(title).toContain("《猴子捞月》双版本绘本全自动制作");
-  expect(title).toContain("请作为全自动制作工程师");
+  expect(title).toBe("《猴子捞月》双版本绘本全自动制作");
 });
 
 test("N1 archived precedence: current live false beats stale summary true, while fresh summary true beats stale or persisted live false", () => {
@@ -320,4 +318,35 @@ test("N1 archived precedence: current live false beats stale summary true, while
   const untitled = catalog.find((r) => r.summary.id === "untitled");
   expect(untitled?.isUntitledFallback).toBe(true);
   expect(untitled?.title).toBe("");
+});
+
+test("fallback title removes only recognizable role, continuation and path setup", () => {
+  expect(readableThreadTitle("[项目03-接续] 继续制作项目 03 绘本")).toBe("继续制作项目 03 绘本");
+  expect(readableThreadTitle("[项目03续跑] 完成弹出书 3D 场景制作")).toBe("完成弹出书 3D 场景制作");
+  expect(readableThreadTitle("请作为制作工程师，在当前隔离工作区内完整制作绘本")).toBe(
+    "完整制作绘本",
+  );
+  expect(
+    readableThreadTitle(
+      "请严格使用 /workspace/picture-book-shell 的 feat/popup-book-v3 分支，完成弹出书 3D 场景制作",
+    ),
+  ).toBe("完成弹出书 3D 场景制作");
+  expect(
+    readableThreadTitle("请严格使用 /workspace/picture-book-shell 的 feat/popup-book-v3 分支"),
+  ).toBe("请严格使用 /workspace/picture-book-shell 的 feat/popup-book-v3 分支");
+  expect(readableThreadTitle("请使用 /tmp/input.csv 生成报告，保留原始列名")).toBe(
+    "请使用 /tmp/input.csv 生成报告，保留原始列名",
+  );
+  expect(readableThreadTitle("修复工作区路径显示，并保留全部参数")).toBe(
+    "修复工作区路径显示，并保留全部参数",
+  );
+});
+
+test("explicit names retain every character even if they look like prompt setup", () => {
+  const name = "[项目03-接续] 请作为制作工程师，继续绘本制作";
+  const owner = { ...project(true), summaries: [{ id: "explicit", name, preview: "原始提示" }] };
+  expect(conversationCatalog([owner], {})[0]?.title).toBe(name);
+  expect(
+    conversationCatalog([owner], { threads: { "p:explicit": { title: name } } })[0]?.title,
+  ).toBe(name);
 });

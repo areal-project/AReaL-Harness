@@ -10,17 +10,14 @@ import { scheduleZone } from "../TaskRunConversations.js";
 import { TaskCatalogNotice } from "../TaskCatalogNotice.js";
 import { Input, DelayedVisible } from "@areal/ui";
 import { Plus, Search } from "lucide-react";
+import { useTaskReadOnly } from "../PlatformReadContext.js";
+import { ScheduleTemplates, type CreationViewState } from "./ScheduleCreationView.js";
 
 export function TaskList({
   hidden,
   newTaskButton,
   connected,
-  creating,
   beginCreate,
-  pending,
-  busy,
-  error,
-  onCheckAdmission,
   projects,
   projection,
   catalog,
@@ -31,20 +28,16 @@ export function TaskList({
   hidden: boolean;
   newTaskButton: RefObject<HTMLButtonElement | null>;
   connected: boolean;
-  creating: boolean;
-  beginCreate: () => Promise<void>;
-  pending: Data[];
-  busy: boolean;
-  error: string;
-  onCheckAdmission: () => void;
+  beginCreate: CreationViewState["beginCreate"];
   projects: Data[];
   projection: ReturnType<typeof projectCatalog>;
   catalog: Record<string, OwnerRead>;
   selected: string;
-  onSelect: (key: string) => void;
+  onSelect: (key: string, button: HTMLButtonElement) => void;
   refresh: (more?: boolean, owner?: string) => Promise<void>;
 }) {
   const { t } = useI18n();
+  const readOnly = useTaskReadOnly();
   const { listed, catalogSupported, initialLoading, fresh, loading, moreAvailable } = projection;
   const [searching, setSearching] = useState(false),
     [search, setSearch] = useState("");
@@ -53,16 +46,21 @@ export function TaskList({
       row.mode === "scheduled" &&
       (row.objectivePreview ?? row.objective).toLowerCase().includes(search.toLowerCase()),
   );
+  const showTemplates =
+    !readOnly &&
+    connected &&
+    catalogSupported &&
+    !loading &&
+    !moreAvailable &&
+    !listed.length &&
+    !search;
   const rowDescription = (row: Data) => {
     const cached =
       ownerRows(catalog[row.projectId])?.source === "published" ||
       !connected ||
       catalog[row.projectId]?.status === "error";
-    const state = scheduledTaskState(
-      row,
-      projects.find((owner) => owner.id === row.projectId),
-      t,
-    );
+    const owner = projects.find((project) => project.id === row.projectId);
+    const state = scheduledTaskState(row, owner, t);
     const pausedGroupRow = row.paused && !row.cancelled && !finished(row);
     const text =
       row.deletedAt != null
@@ -76,21 +74,43 @@ export function TaskList({
               : row.nextRunAt != null
                 ? `${describeMoment(row.nextRunAt, t, scheduleZone(row))} · ${describeSchedule(row, t)}`
                 : taskStatus(row, t);
-    return cached ? `${text} · ${t("operations.schedules.cached")}` : text;
+    return [
+      owner && !owner.projectless && projectLabel(owner),
+      text,
+      cached && t("operations.schedules.cached"),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   };
   return (
     <div data-testid="task-center-list" className="task-center-list" hidden={hidden}>
       <header className="task-list-heading">
         <h1>{t("operations.schedules.title")}</h1>
         <Button
-          unstyled
-          data-slot={undefined}
-          type="submit"
+          variant="ghost-subtle"
+          size="icon"
+          type="button"
+          aria-expanded={searching}
           aria-label={t("operations.schedules.search")}
-          onClick={() => setSearching(!searching)}
+          onClick={() => {
+            setSearching(!searching);
+            setSearch("");
+          }}
         >
           <Search size={16} />
         </Button>
+        {!readOnly && (
+          <Button
+            ref={newTaskButton}
+            type="button"
+            size="sm"
+            disabled={!connected}
+            onClick={() => void beginCreate()}
+          >
+            <Plus size={16} />
+            {t("operations.schedules.newLabel")}
+          </Button>
+        )}
       </header>
       {searching && (
         <Input
@@ -108,42 +128,7 @@ export function TaskList({
           }}
         />
       )}
-      <Button
-        ref={newTaskButton}
-        type="button"
-        variant="row"
-        size="lg"
-        active={creating}
-        className="w-full shrink-0"
-        aria-label={t("operations.schedules.newLabel")}
-        aria-pressed={creating}
-        disabled={!connected}
-        onClick={() => void beginCreate()}
-      >
-        <Plus size={18} />
-        {t("operations.schedules.newLabel")}
-      </Button>
-
-      <div className="task-list-subheading">
-        <span>{t("operations.schedules.catalog")}</span>
-      </div>
       <div className="task-list-scroll">
-        {pending.length > 0 && (
-          <div>
-            <p role="alert">{t("operations.admissionUnknown")}</p>
-            {pending.some((entry: Data) => entry.method === "areal/task/runNow") && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!connected || busy}
-                onClick={onCheckAdmission}
-              >
-                {t("operations.checkAdmission")}
-              </Button>
-            )}
-          </div>
-        )}
-        {error && <p role="alert">{error}</p>}
         {connected && !catalogSupported && (
           <p role="status">{t("operations.schedules.backendUpdateRequired")}</p>
         )}
@@ -208,21 +193,31 @@ export function TaskList({
                     disabled={!connected}
                     title={row.objectivePreview ?? row.objective}
                     description={rowDescription(row)}
-                    onClick={() => onSelect(taskKey(row))}
+                    onClick={(event) => onSelect(taskKey(row), event.currentTarget)}
                   />
                 ))}
               </ScheduledWorkspace.Group>
             )
           );
         })}
-        {fresh && !visibleRows.length && (
-          <p>
-            {moreAvailable
-              ? t("operations.schedules.moreNoMatches")
-              : listed.length || search
-                ? t("operations.schedules.noMatches")
-                : t("operations.schedules.catalogEmpty")}
-          </p>
+        {showTemplates ? (
+          <ScheduleTemplates
+            title={
+              fresh ? t("operations.schedules.catalogEmpty") : t("operations.schedules.newTitle")
+            }
+            beginCreate={beginCreate}
+          />
+        ) : (
+          !visibleRows.length &&
+          (fresh || (search && !loading)) && (
+            <p>
+              {moreAvailable
+                ? t("operations.schedules.moreNoMatches")
+                : listed.length || search
+                  ? t("operations.schedules.noMatches")
+                  : t("operations.schedules.catalogEmpty")}
+            </p>
+          )
         )}
         {moreAvailable && (
           <Button

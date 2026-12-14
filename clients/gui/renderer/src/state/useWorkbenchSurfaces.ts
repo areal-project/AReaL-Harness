@@ -30,6 +30,11 @@ export function useWorkbenchSurfaces(
   const pluginTaskFocus = useRef<PluginTaskOrigin | null>(null);
   const [pluginMarketRequest, setPluginMarketRequest] = useState(0);
   const [settingsOpen, updateSettingsOpen] = useState(false);
+  const leaveWorkspacePages = useCallback(() => {
+    setPluginsOpen(false);
+    setBotsOpen(false);
+    tasks.close();
+  }, [tasks]);
   const rememberPluginTask = () => {
     if (!pluginsOpen && !settingsOpen && !botsOpen) {
       setPluginTaskOrigin(
@@ -47,9 +52,7 @@ export function useWorkbenchSurfaces(
           element: document.activeElement,
           route: `${projectId}:${threadId}`,
         };
-      setPluginsOpen(false);
-      setBotsOpen(false);
-      tasks.close();
+      leaveWorkspacePages();
       updateSettingsOpen(true);
     } else requestNavigation(() => updateSettingsOpen(false));
   };
@@ -129,6 +132,8 @@ export function useWorkbenchSurfaces(
   };
   const pluginSettingsOpen = settingsOpen && ["plugins", "Skills", "MCP"].includes(settingsTab);
   return {
+    conversationActive: !settingsOpen && !taskCenterOpen && !pluginsOpen && !botsOpen,
+    leaveWorkspacePages,
     pluginSettingsOpen,
     pluginCenterActive: pluginsOpen || pluginSettingsOpen,
     worktreeSettingsTarget,

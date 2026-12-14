@@ -13,7 +13,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
-import { MoreOptionsIcon } from "../interfaceIcons.js";
+import { ListFilter } from "lucide-react";
 import type { Data, Snapshot } from "../services.js";
 import {
   type useSidebarNavigation,
@@ -69,8 +69,9 @@ export const SidebarOrganizeMenu = memo(function SidebarOrganizeMenu({
             variant="ghost-subtle"
             size="icon-sm"
             aria-label={t("common.navigation.organize")}
+            title={t("common.navigation.organize")}
           >
-            <MoreOptionsIcon className="size-3.5" />
+            <ListFilter className="size-4" aria-hidden="true" />
           </Button>
         }
       />

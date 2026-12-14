@@ -7,7 +7,7 @@ export const userStateMessages = {
   "userState.conversation.idle": { "zh-CN": "空闲", en: "Idle" },
   "userState.conversation.working": { "zh-CN": "正在回复", en: "Working" },
   "userState.conversation.needsYou": { "zh-CN": "等你处理", en: "Needs you" },
-  "userState.conversation.failed": { "zh-CN": "出错了", en: "Something went wrong" },
+  "userState.conversation.failed": { "zh-CN": "回复未完成", en: "Reply incomplete" },
   "userState.task.scheduled": { "zh-CN": "等待下次运行", en: "Scheduled" },
   "userState.task.running": { "zh-CN": "运行中", en: "Running" },
   "userState.task.needsYou": { "zh-CN": "等你处理", en: "Needs you" },

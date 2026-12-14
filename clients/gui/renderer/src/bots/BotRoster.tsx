@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Plus, Search, X } from "lucide-react";
+import { AlertCircle, Plus } from "lucide-react";
 import { RiEqualizerLine, RiUserSettingsLine } from "@remixicon/react";
 import { observeResize } from "@areal/ui/observe-resize";
-import { NavigationSidebar } from "../app-shell/WorkbenchShell.js";
 import { Button } from "../components/ui/button.js";
 import { Input } from "../components/ui/input.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../components/ui/popover.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { useApplicationPreferences } from "../settings/applicationPreferences.js";
 import { partitionBotRoster } from "./botApprovalStore.js";
 import { BotMascot, type BotMascotMood } from "./BotMascot.js";
 import { BotConnectedServicesStack } from "./BotServiceIcon.js";
@@ -32,11 +29,7 @@ function resolveSidebarMascotMood(bot: BotItem): BotMascotMood {
   return "idle";
 }
 
-export function BotSidebar({
-  chrome,
-  rail,
-  width,
-  onWidthChange,
+export function BotRoster({
   signedIn,
   statusReady = true,
   botsReady = true,
@@ -55,10 +48,6 @@ export function BotSidebar({
   onOpenAccount,
   onReconnectStream,
 }: {
-  chrome?: React.ReactNode;
-  rail: React.ReactNode;
-  width: number;
-  onWidthChange: (width: number) => void;
   signedIn: boolean;
   statusReady?: boolean;
   botsReady?: boolean;
@@ -78,18 +67,9 @@ export function BotSidebar({
   onReconnectStream: () => void;
 }) {
   const { t } = useI18n();
-  // 订阅应用偏好变化，确保在设置里调大界面字号（如 18px）时底栏同步切换紧凑态。
-  const appPrefs = useApplicationPreferences();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [accountPopOpen, setAccountPopOpen] = useState(false);
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement | null>(null);
-  const footerRef = useRef<HTMLDivElement | null>(null);
   const [fadeEdges, setFadeEdges] = useState({ top: false, bottom: false });
-  const [footerWidth, setFooterWidth] = useState(0);
-
-  // 多 Bot 扩容场景（≥ 6 个）常显轻搜索框，快速筛选定位。
-  const showSearchInput = signedIn && (searchOpen || bots.length >= 6);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -125,25 +105,7 @@ export function BotSidebar({
     const el = listRef.current;
     if (!el) return;
     return observeResize(el, updateScrollFades);
-  }, [filtered.length, showGroups, searchOpen, updateScrollFades]);
-
-  useEffect(() => {
-    const el = footerRef.current;
-    if (!el) return;
-    const syncWidth = () => setFooterWidth(el.clientWidth);
-    syncWidth();
-    return observeResize(el, syncWidth);
-  }, []);
-
-  const prefFontSize = typeof appPrefs?.contentSize === "number" ? appPrefs.contentSize : 0;
-  const computedFontPx =
-    typeof window !== "undefined" && typeof document !== "undefined"
-      ? Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 14
-      : 14;
-  const rootFontPx = Math.max(prefFontSize, computedFontPx);
-  // 按可用底栏宽度与字号自适应收敛服务按钮文字，保证 240px 最窄侧栏与 18px 大字号下绝不越过右边界。
-  const effectiveFooterWidth = footerWidth > 0 ? footerWidth : Math.max(0, width - 16);
-  const compactServices = effectiveFooterWidth < rootFontPx * 19;
+  }, [filtered.length, showGroups, updateScrollFades]);
 
   const streamPhase = gatewayStatus?.streamState.phase ?? "disconnected";
   const connectedServices = useMemo(() => {
@@ -164,9 +126,9 @@ export function BotSidebar({
     (c) => c.status === "pending_auth" || c.status === "expired",
   );
   const servicesTitle = hasAttention
-    ? `${t("bots.sidebar.services")} · 有待确认授权`
+    ? t("bots.sidebar.servicesAttention")
     : connectedCount > 0
-      ? `${t("bots.sidebar.services")} · 已连接 ${connectedCount} 项服务`
+      ? t("bots.sidebar.servicesConnected", { count: connectedCount })
       : t("bots.sidebar.services");
   const accountLabel =
     signedIn && user ? user.displayName || user.username : t("bots.sidebar.account");
@@ -206,7 +168,12 @@ export function BotSidebar({
             ) : null}
           </div>
           <div className="bot-list-item-main">
-            <span className="bot-list-item-name">{bot.name}</span>
+            <div className="min-w-0 flex-1 text-left">
+              <div className="bot-list-item-name">{bot.name}</div>
+              {bot.tagline && (
+                <div className="truncate text-ui-xs text-foreground-subtle">{bot.tagline}</div>
+              )}
+            </div>
             {(hasApproval || bot.unreadCount > 0) && (
               <div className="bot-list-item-badges">
                 {hasApproval && (
@@ -234,200 +201,34 @@ export function BotSidebar({
   };
 
   return (
-    <NavigationSidebar
-      chrome={chrome ?? null}
-      rail={rail}
-      width={width}
-      onWidthChange={onWidthChange}
-      aria-label={t("bots.navigation.label")}
-      className="bot-sidebar"
-      footer={
-        // 单行 44px 极简底栏：左个人暖感首字章 + 设置微标 / 右微叠已连服务章入口（窄栏或大字号自动收敛文字防溢出）。
-        <div ref={footerRef} className="bot-sidebar-footer">
-          <div className="bot-sidebar-account-slot">
-            {signedIn && user ? (
-              <Popover open={accountPopOpen} onOpenChange={setAccountPopOpen}>
-                <PopoverTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant={activeView === "account" || accountPopOpen ? "secondary" : "ghost"}
-                      size="sm"
-                      align="start"
-                      className="w-full"
-                      title={accountLabel}
-                      data-testid="bot-account-nav-btn"
-                    >
-                      <span className="bot-sidebar-avatar-wrap" aria-hidden="true">
-                        <span className="bot-sidebar-avatar">{userInitial(user)}</span>
-                        {streamPhase === "connected" && (
-                          <span className="bot-sidebar-avatar-online" />
-                        )}
-                      </span>
-                      <span className="bot-sidebar-footer-label">{accountLabel}</span>
-                      {!compactServices && (
-                        <RiEqualizerLine
-                          size={13}
-                          className="bot-sidebar-account-gear"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </Button>
-                  }
-                />
-                <PopoverContent align="start" side="top">
-                  <div className="bot-account-popover" data-testid="bot-account-popover">
-                    <div className="bot-account-popover-head">
-                      <PopoverTitle>{accountLabel}</PopoverTitle>
-                      <span>@{user.username}</span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      align="start"
-                      className="w-full"
-                      onClick={() => {
-                        setAccountPopOpen(false);
-                        onOpenAccount();
-                      }}
-                    >
-                      <span className="bot-header-popover-label">
-                        {t("bots.account.popoverGateway")}
-                      </span>
-                      <span className="bot-header-popover-meta">
-                        {streamPhase === "connected"
-                          ? t("bots.stream.connectedShort")
-                          : streamPhase === "connecting"
-                            ? t("bots.stream.connectingShort")
-                            : t("bots.stream.disconnectedShort")}
-                      </span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      align="start"
-                      className="w-full"
-                      onClick={() => {
-                        setAccountPopOpen(false);
-                        onOpenAccount();
-                      }}
-                    >
-                      <span className="bot-header-popover-label">
-                        {t("bots.account.popoverQuietHours")}
-                      </span>
-                      <span className="bot-header-popover-meta">
-                        {user.quietHoursStart && user.quietHoursEnd
-                          ? `${user.quietHoursStart} – ${user.quietHoursEnd}`
-                          : t("bots.account.popoverQuietUnset")}
-                      </span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      align="start"
-                      className="w-full"
-                      onClick={() => {
-                        setAccountPopOpen(false);
-                        onOpenAccount();
-                      }}
-                      data-testid="bot-account-popover-settings"
-                    >
-                      <span className="bot-header-popover-label">
-                        {t("bots.account.popoverSettings")}
-                      </span>
-                    </Button>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            ) : (
-              <Button
-                type="button"
-                variant={activeView === "account" ? "secondary" : "ghost"}
-                size="sm"
-                align="start"
-                className="w-full"
-                title={accountLabel}
-                onClick={onOpenAccount}
-                data-testid="bot-account-nav-btn"
-              >
-                <RiUserSettingsLine size={15} aria-hidden="true" />
-                <span className="bot-sidebar-footer-label">{accountLabel}</span>
-              </Button>
-            )}
-          </div>
-          {signedIn && (
-            <div className="bot-sidebar-services-slot">
-              <Button
-                type="button"
-                variant={activeView === "services" ? "secondary" : "ghost"}
-                size="sm"
-                aria-label={servicesTitle}
-                title={servicesTitle}
-                onClick={onOpenServices}
-                data-testid="bot-services-nav-btn"
-              >
-                <BotConnectedServicesStack connectedServices={connectedServices} />
-                {!compactServices && <span>{t("bots.sidebar.services")}</span>}
-                {hasAttention && <span className="bot-sidebar-dot is-warn" aria-hidden="true" />}
-              </Button>
-            </div>
-          )}
-        </div>
-      }
-    >
+    <div className="bot-roster-panel" data-expanded={signedIn && bots.length >= 6}>
       <div className="bot-sidebar-body">
-        <div className="sidebar-workspace-header">
+        <div className="bot-roster-header">
           <strong>
-            {t("bots.title")}
+            {t("bots.navigation.label")}
             {signedIn && bots.length >= 6 ? ` · ${bots.length}` : ""}
           </strong>
           {signedIn && (
-            <div className="bot-sidebar-header-actions">
-              {bots.length < 6 && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("bots.searchPlaceholder")}
-                  title={t("bots.searchPlaceholder")}
-                  onClick={() => {
-                    setSearchOpen((open) => {
-                      if (open) setQuery("");
-                      return !open;
-                    });
-                  }}
-                >
-                  {searchOpen ? <X size={15} /> : <Search size={15} />}
-                </Button>
+            <>
+              {bots.length > 1 && (
+                <div className="bot-sidebar-search" data-testid="bot-sidebar-search">
+                  <Input
+                    size="sm"
+                    type="search"
+                    aria-label={t("bots.searchPlaceholder")}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={t("bots.searchPlaceholder")}
+                  />
+                </div>
               )}
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t("bots.new")}
-                title={t("bots.new")}
-                onClick={onCreate}
-                data-testid="bot-create-trigger"
-              >
-                <Plus size={16} />
+              <Button size="sm" onClick={onCreate} data-testid="bot-create-trigger">
+                <Plus size={15} />
+                {t("bots.new")}
               </Button>
-            </div>
+            </>
           )}
         </div>
-
-        {showSearchInput && (
-          <div className="bot-sidebar-search" data-testid="bot-sidebar-search">
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                bots.length >= 6 ? `筛选 ${bots.length} 位数字同事…` : t("bots.searchPlaceholder")
-              }
-              autoFocus={searchOpen && bots.length < 6}
-            />
-          </div>
-        )}
 
         {signedIn && streamPhase === "error" && (
           <div className="bot-sidebar-banner">
@@ -501,7 +302,9 @@ export function BotSidebar({
               </div>
             ) : !botsReady && bots.length === 0 ? null : filtered.length === 0 ? (
               <div className="bot-list-empty">
-                <p className="bot-list-empty-title">{t("bots.emptyList")}</p>
+                <p className="bot-list-empty-title">
+                  {t(query.trim() ? "bots.noMatches" : "bots.emptyList")}
+                </p>
               </div>
             ) : showThreeGroups ? (
               <>
@@ -544,6 +347,50 @@ export function BotSidebar({
           </div>
         </div>
       </div>
-    </NavigationSidebar>
+      <div className="bot-sidebar-footer">
+        <div className="bot-sidebar-account-slot">
+          <Button
+            type="button"
+            variant={activeView === "account" ? "secondary" : "ghost"}
+            size="sm"
+            align="start"
+            className="w-full"
+            title={t("bots.account.title")}
+            onClick={onOpenAccount}
+            data-testid="bot-account-nav-btn"
+          >
+            {signedIn && user ? (
+              <span className="bot-sidebar-avatar-wrap" aria-hidden="true">
+                <span className="bot-sidebar-avatar">{userInitial(user)}</span>
+                {streamPhase === "connected" && <span className="bot-sidebar-avatar-online" />}
+              </span>
+            ) : (
+              <RiUserSettingsLine size={15} aria-hidden="true" />
+            )}
+            <span className="bot-sidebar-footer-label">{accountLabel}</span>
+            {signedIn && (
+              <RiEqualizerLine size={13} className="bot-sidebar-account-gear" aria-hidden="true" />
+            )}
+          </Button>
+        </div>
+        {signedIn && (
+          <div className="bot-sidebar-services-slot">
+            <Button
+              type="button"
+              variant={activeView === "services" ? "secondary" : "ghost"}
+              size="sm"
+              aria-label={servicesTitle}
+              title={servicesTitle}
+              onClick={onOpenServices}
+              data-testid="bot-services-nav-btn"
+            >
+              <BotConnectedServicesStack connectedServices={connectedServices} />
+              <span className="bot-service-label">{t("bots.sidebar.services")}</span>
+              {hasAttention && <span className="bot-sidebar-dot is-warn" aria-hidden="true" />}
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

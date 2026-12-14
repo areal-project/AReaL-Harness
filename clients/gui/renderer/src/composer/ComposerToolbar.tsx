@@ -1,4 +1,5 @@
 import { ComposerActionButton } from "@areal/ui/compositions";
+import { Pause } from "lucide-react";
 import { setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { permissionOptions, planModeOptions } from "../permissions.js";
@@ -124,12 +125,18 @@ export function composerSubmitControl(
           draft.api.current?.focus();
         }}
       >
-        {session.stopping ? <Spinner className="size-4" /> : <StopIcon className="size-4" />}
+        {session.stopping ? (
+          <Spinner className="size-4" />
+        ) : ordinary ? (
+          <Pause className="size-4" fill="currentColor" />
+        ) : (
+          <StopIcon className="size-4" />
+        )}
       </ComposerActionButton>
     </ControlHintTooltip>
   );
   return queueEditor.edit ? (
-    <Button
+    <ComposerActionButton
       type="button"
       size="icon"
       aria-label="保存排队消息"
@@ -146,7 +153,7 @@ export function composerSubmitControl(
       onClick={() => void session.saveQueueEdit()}
     >
       <SendMessageIcon className="size-5" />
-    </Button>
+    </ComposerActionButton>
   ) : running && session.emptyDraft ? (
     stopControl
   ) : running ? (

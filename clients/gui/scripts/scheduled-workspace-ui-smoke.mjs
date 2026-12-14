@@ -11,6 +11,7 @@ const { chromium } = require("playwright-core");
 const evidence = await makeTempDir("areal-scheduled-ui-");
 const vite = await createRendererSmokeServer({
   entry: "test-fixtures/scheduled-workspace.tsx",
+  server: { hmr: false, watch: null },
   plugins: [
     {
       name: "scheduled-fixture",
@@ -52,7 +53,7 @@ try {
     0,
   );
   assert.equal(await page.getByText("尚无定时任务", { exact: true }).count(), 0);
-  assert.equal(await page.getByRole("button", { name: "重新加载任务", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "打开项目以更新", exact: true }).count(), 0);
   await page.screenshot({ path: join(evidence, "00-legacy-catalog.png") });
   await page.evaluate(() => window.publishContract(true));
   await page.getByRole("button", { name: "打开定时任务 每日进展", exact: true }).waitFor();
@@ -91,16 +92,41 @@ try {
   assert.ok(
     !(await page.locator("body").innerText()).includes("00000000-0000-4000-a000-000000000001"),
   );
+  assert.equal(await page.getByRole("button", { name: /整理每日计划/ }).count(), 0);
   await page.screenshot({ path: join(evidence, "01-groups.png") });
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((animation) => animation.finished)),
+  );
+  await page.screenshot({ path: join(evidence, "01-groups-dark.png") });
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await page.getByRole("button", { name: "搜索定时任务", exact: true }).click();
   await page.getByRole("textbox", { name: "搜索定时任务", exact: true }).fill("每周");
   assert.equal(await page.getByRole("button", { name: "打开定时任务 每日进展" }).count(), 0);
   await page.getByRole("button", { name: "打开定时任务 每周回顾" }).click();
   await page.getByRole("heading", { name: "每周回顾", exact: true }).waitFor();
+  await page.getByTestId("task-center-list").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "返回任务列表", exact: true }).click();
+  assert.equal(await page.getByRole("textbox", { name: "搜索定时任务" }).inputValue(), "每周");
+  await page.getByRole("button", { name: "搜索定时任务" }).click();
+  await page.getByRole("button", { name: "打开定时任务 每日进展" }).click();
   await page.setViewportSize({ width: 480, height: 800 });
   await page.getByTestId("task-center-list").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "返回任务列表", exact: true }).click();
   await page.getByTestId("task-center-list").waitFor();
+  await page.evaluate(() => window.openTarget("paused"));
+  await page.getByRole("heading", { name: "每周回顾", exact: true }).waitFor();
+  await page.evaluate(() => window.openCatalog());
+  await page.getByRole("button", { name: "打开定时任务 每日进展" }).click();
+  await page.getByTestId("task-center-list").waitFor({ state: "hidden" });
+  await page.evaluate(() => window.openCatalog());
+  await page.getByTestId("task-center-list").waitFor();
+  await page.goto(url + "?empty&readonly");
+  await page.getByText("尚无定时任务", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /新建定时任务|整理每日计划/ }).count(), 0);
+  await page.goto(url + "?empty&published");
+  await page.getByRole("button", { name: /整理每日计划/ }).waitFor();
+  assert.equal(await page.getByText("尚无定时任务", { exact: true }).count(), 0);
   await page.goto(url + "?empty");
   await page.getByText("尚无定时任务", { exact: true }).waitFor();
   await page.screenshot({ path: join(evidence, "02-narrow-empty.png") });
@@ -125,6 +151,7 @@ try {
     (call) => call.name === "manage" && call.params.operation === "taskCreate",
   ).params;
   assert.equal(created.mode, "scheduled");
+  assert.deepEqual(created.model, { providerId: "fixture", modelId: "fixture-model" });
   assert.equal(created.delivery, "thread");
   assert.match(created.cwd, /^\/scratch\/\d{4}-\d{2}-\d{2}-/);
   assert.equal(
@@ -138,10 +165,10 @@ try {
     null,
   );
   await page.goto(url + "?fail");
-  await page.getByRole("button", { name: "重新加载任务", exact: true }).waitFor();
+  await page.getByRole("button", { name: "打开项目以更新", exact: true }).waitFor();
   assert.equal(await page.getByText("尚无定时任务", { exact: true }).count(), 0);
   await page.evaluate(() => (window.fail = false));
-  await page.getByRole("button", { name: "重新加载任务", exact: true }).click();
+  await page.getByRole("button", { name: "打开项目以更新", exact: true }).click();
   await page.getByRole("button", { name: "打开定时任务 每日进展" }).waitFor();
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto(url + "?empty");
@@ -172,6 +199,7 @@ try {
       });
       await page.goto(url + "?empty&recovery=" + mode);
       await page.getByRole("button", { name: "整理每日计划", exact: false }).click();
+      await page.getByRole("button", { name: "使用此模板", exact: true }).click();
       await page.getByRole("button", { name: "检查操作状态", exact: true }).first().waitFor();
       const original = await page.evaluate(() =>
         JSON.parse(localStorage.getItem("areal-gui:ordinary-schedule-creation")),
@@ -201,6 +229,7 @@ try {
       }
       if (mode === "unresolved") {
         await page.getByRole("button", { name: "检查操作状态", exact: true }).first().waitFor();
+        await page.getByRole("button", { name: "关闭", exact: true }).click();
         await page.getByRole("button", { name: "新建定时任务", exact: true }).click();
         await page.waitForFunction(
           () => window.calls.filter((call) => call.name === "reconcile").length === 2,

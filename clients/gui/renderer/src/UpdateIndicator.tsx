@@ -16,7 +16,10 @@ export function UpdateIndicator({
   services,
   settings = false,
 }: {
-  services: PlatformServices;
+  services: Pick<
+    PlatformServices,
+    "updateState" | "onUpdate" | "downloadUpdate" | "recoverUpdateResources"
+  >;
   settings?: boolean;
 }) {
   const { t } = useI18n();

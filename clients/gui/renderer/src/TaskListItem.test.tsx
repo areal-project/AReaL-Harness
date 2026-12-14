@@ -47,7 +47,7 @@ it("ellipsizes session titles without masking the text or shortening the accessi
 });
 
 describe("TaskListItem localized and bounded action aria-labels", () => {
-  it("formats and bounds action button aria-labels in both zh-CN and en", () => {
+  it("exposes one localized menu trigger with a bounded title in both zh-CN and en", () => {
     const longPrompt =
       "# Title\n请作为全自动制作工程师，在 `/workspace/projects/demo-storybook` 内制作绘本\n" +
       "正文 ".repeat(1500);
@@ -55,18 +55,18 @@ describe("TaskListItem localized and bounded action aria-labels", () => {
     const zhHtml = renderRow("zh-CN", longPrompt, false);
     const enHtml = renderRow("en", longPrompt, true);
 
-    for (const [html, prefixes] of [
-      [zhHtml, ["置顶 ", "归档 ", "任务操作 "]],
-      [enHtml, ["Unpin ", "Archive ", "Task actions for "]],
+    for (const [html, prefix, inlineActions] of [
+      [zhHtml, "任务操作 ", /^(置顶|归档) /],
+      [enHtml, "Task actions for ", /^(Unpin|Archive) /],
     ] as const) {
       const labels = [...html.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
-      for (const prefix of prefixes) {
-        const matched = labels.find((value) => value.startsWith(prefix));
-        expect(matched).toBeDefined();
-        expect(Array.from(matched!).length).toBeLessThan(100);
-        expect(matched).not.toContain("\n");
-        expect(matched).not.toContain("`");
-      }
+      expect(labels.some((label) => inlineActions.test(label))).toBe(false);
+      const triggers = labels.filter((label) => label.startsWith(prefix));
+      expect(triggers).toHaveLength(1);
+      const title = triggers[0].slice(prefix.length);
+      expect(title).toMatch(/^# Title 请作为.*…$/);
+      expect(Array.from(title).length).toBeLessThanOrEqual(48);
+      expect(title).not.toContain("`");
     }
   });
 });

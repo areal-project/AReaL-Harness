@@ -51,10 +51,11 @@ import { BotOAuthConnectorCard } from "./BotOAuthConnectorCard.js";
 import { BotProgressStrip } from "./BotProgressStrip.js";
 import { BotInspectorPane } from "./BotInspectorPane.js";
 import { BotServicesView } from "./BotServicesView.js";
-import { BotSidebar } from "./BotSidebar.js";
+import { BotRoster } from "./BotRoster.js";
 import { BotsWorkspace } from "./BotsWorkspace.js";
 import type { BotServices } from "../host-bots.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
+import * as botsWorkspace from "./useBotsWorkspace.js";
 
 const testIntl = createIntl({ locale: "zh-CN", messages: catalogs["zh-CN"] }, createIntlCache());
 
@@ -770,10 +771,7 @@ describe("Gateway Bot UI surfaces", () => {
     expect(inboxHtml).toContain("查看原对话");
 
     const quietSidebarHtml = renderZh(
-      createElement(BotSidebar, {
-        rail: null,
-        width: 268,
-        onWidthChange: vi.fn(),
+      createElement(BotRoster, {
         signedIn: true,
         user: stubModel().user,
         gatewayStatus: stubModel().gatewayStatus,
@@ -792,8 +790,8 @@ describe("Gateway Bot UI surfaces", () => {
       }),
     );
     expect(quietSidebarHtml).toContain("待拍板已清空");
-    expect(quietSidebarHtml).toContain("值班运行中");
-    expect(quietSidebarHtml).toContain("静默待命");
+    expect(quietSidebarHtml).toContain("运行中");
+    expect(quietSidebarHtml).toContain("空闲");
 
     const libraryInspectorHtml = renderZh(
       createElement(BotInspectorPane, {
@@ -991,11 +989,34 @@ describe("Gateway Bot UI surfaces", () => {
     expect(emptyBoundariesHtml).not.toContain("代码托管");
   });
 
+  it("keeps one workspace header with the bot switcher, pending approvals, and a way back from each detail page", () => {
+    const mock = vi.spyOn(botsWorkspace, "useBotsWorkspace");
+    try {
+      for (const activeView of ["chat", "services", "inbox", "account"] as const) {
+        mock.mockReturnValue(
+          stubModel({ activeView, totalPendingApprovals: 2, inspectorOpen: false }),
+        );
+        const html = renderZh(
+          createElement(BotsWorkspace, {
+            service: undefined,
+            active: true,
+            drafts: new Map(),
+            chrome: createElement("span", null, "workspace-navigation"),
+          }),
+        );
+        expect(html.match(/workspace-navigation/g)).toHaveLength(1);
+        expect(html).not.toContain('id="areal-sidebar"');
+        expect(html).toContain('data-testid="bot-roster-trigger"');
+        expect(html.includes('data-testid="bot-back-chat"')).toBe(activeView !== "chat");
+        expect(html.includes('data-testid="bot-header-inbox"')).toBe(activeView !== "inbox");
+      }
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
   it("suppresses auth and empty-list flicker before initial status and bot list resolve", () => {
     const baseSidebarProps = {
-      rail: createElement("div"),
-      width: 260,
-      onWidthChange: vi.fn(),
       signedIn: false,
       user: null,
       gatewayStatus: null,
@@ -1014,13 +1035,13 @@ describe("Gateway Bot UI surfaces", () => {
     };
 
     const pendingStatusSidebar = renderZh(
-      createElement(BotSidebar, { ...baseSidebarProps, statusReady: false, botsReady: false }),
+      createElement(BotRoster, { ...baseSidebarProps, statusReady: false, botsReady: false }),
     );
     expect(pendingStatusSidebar).not.toContain("bot-list-empty-hint");
     expect(pendingStatusSidebar).not.toContain("bot-list-empty-title");
 
     const pendingBotsSidebar = renderZh(
-      createElement(BotSidebar, {
+      createElement(BotRoster, {
         ...baseSidebarProps,
         signedIn: true,
         statusReady: true,
@@ -1038,23 +1059,21 @@ describe("Gateway Bot UI surfaces", () => {
     const initialWorkspace = renderZh(
       createElement(BotsWorkspace, {
         service: pendingService,
-        rail: createElement("div"),
-        sidebarWidth: 260,
-        onSidebarWidthChange: vi.fn(),
+        chrome: createElement("span", null, "workspace-navigation"),
         active: true,
         drafts: new Map(),
       }),
     );
     expect(initialWorkspace).toContain('aria-busy="true"');
+    expect(initialWorkspace).toContain("workspace-navigation");
+    expect(initialWorkspace).not.toContain('id="areal-sidebar"');
+    expect(initialWorkspace).not.toContain("bot-roster-panel");
     expect(initialWorkspace).not.toContain("bot-auth-card");
     expect(initialWorkspace).not.toContain("bot-empty-templates-card");
 
     const hiddenWorkspace = renderZh(
       createElement(BotsWorkspace, {
         service: pendingService,
-        rail: createElement("div"),
-        sidebarWidth: 260,
-        onSidebarWidthChange: vi.fn(),
         active: false,
         drafts: new Map(),
       }),
@@ -1120,7 +1139,7 @@ describe("Gateway Bot UI surfaces", () => {
     expect(composerHtml).toContain('rows="2"');
   });
 
-  it("renders unified Dots × Grok sidebar roster, tactile M1 mascot moods, Remix service stack, footer steps/memory pills, pill prompt options, and settled receipt", () => {
+  it("renders unified Bot switcher roster, tactile M1 mascot moods, Remix service stack, footer steps/memory pills, pill prompt options, and settled receipt", () => {
     const activeBot = sampleBot({ id: "bot_active", name: "消息小助手", pendingApprovalCount: 1 });
     const standbyBot = sampleBot({
       id: "bot_standby",
@@ -1130,10 +1149,7 @@ describe("Gateway Bot UI surfaces", () => {
       activeRoutineCount: 0,
     });
     const sidebarHtml = renderZh(
-      createElement(BotSidebar, {
-        rail: null,
-        width: 300,
-        onWidthChange: vi.fn(),
+      createElement(BotRoster, {
         signedIn: true,
         user: stubModel().user,
         gatewayStatus: stubModel().gatewayStatus,
@@ -1160,32 +1176,10 @@ describe("Gateway Bot UI surfaces", () => {
     expect(sidebarHtml).toContain("bot-sidebar-account-gear");
     expect(sidebarHtml).toContain("bot-list scrollbar-on-hover");
 
-    // 最窄 240px 侧栏下自动收敛服务按钮文字并保留完整可访问名称，防止越过右边界
-    const narrowSidebarHtml = renderZh(
-      createElement(BotSidebar, {
-        rail: null,
-        width: 240,
-        onWidthChange: vi.fn(),
-        signedIn: true,
-        user: stubModel().user,
-        gatewayStatus: stubModel().gatewayStatus,
-        connectorDescriptors: stubModel().connectorDescriptors,
-        connectors: stubModel().connectors,
-        bots: [activeBot, standbyBot],
-        pendingApprovalTotal: 1,
-        selectedBotId: "bot_active",
-        activeView: "chat",
-        onSelectBot: vi.fn(),
-        onOpenInbox: vi.fn(),
-        onCreate: vi.fn(),
-        onOpenServices: vi.fn(),
-        onOpenAccount: vi.fn(),
-        onReconnectStream: vi.fn(),
-      }),
-    );
-    expect(narrowSidebarHtml).toContain("bot-service-micro-stack");
-    expect(narrowSidebarHtml).toContain('aria-label="连接服务 · 已连接 1 项服务"');
-    expect(narrowSidebarHtml).not.toContain("<span>连接服务</span>");
+    expect(sidebarHtml).toContain('aria-label="连接服务 · 已连接 1 项服务"');
+    expect(sidebarHtml).toContain('data-testid="bot-account-nav-btn"');
+    expect(sidebarHtml).toContain('data-testid="bot-create-trigger"');
+    expect(sidebarHtml).not.toContain('id="areal-sidebar"');
 
     // 校验新增的英文单复数与状态文案目录完整可用
     const enIntl = createIntl({ locale: "en", messages: catalogs.en }, createIntlCache());
@@ -1785,7 +1779,7 @@ describe("Gateway Bot UI surfaces", () => {
     expect(wakingHtml).toContain('data-testid="bot-waking-stage"');
     expect(wakingHtml).toContain("正在唤醒专属云端电脑");
 
-    // 4. B1 14-Bot 扩容：3 级轻分组（待拍板 / 值班运行中 / 静默待命）+ 自动常显搜索框
+    // 4. B1 14-Bot 扩容：3 级轻分组（需要审批 / 运行中 / 空闲）+ 自动常显搜索框
     const manyBots = [
       sampleBot({ id: "b1", name: "协同管家", pendingApprovalCount: 1, activeRoutineCount: 0 }),
       sampleBot({ id: "b2", name: "发布值班", pendingApprovalCount: 0, computerState: "working" }),
@@ -1800,10 +1794,7 @@ describe("Gateway Bot UI surfaces", () => {
       ),
     ];
     const scaledSidebarHtml = renderZh(
-      createElement(BotSidebar, {
-        rail: null,
-        width: 280,
-        onWidthChange: vi.fn(),
+      createElement(BotRoster, {
         signedIn: true,
         user: stubModel().user,
         gatewayStatus: stubModel().gatewayStatus,
@@ -1825,7 +1816,8 @@ describe("Gateway Bot UI surfaces", () => {
     expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-pending"');
     expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-active"');
     expect(scaledSidebarHtml).toContain('data-testid="bot-roster-group-standby"');
-    // 左侧 Bot 列表只展示 Bot 名称与必要徽标，不渲染任务名称/消息摘要第二行以保持低信息密度。
+    // 名称下只展示 Bot 简介，避免把聊天内容带进列表。
+    expect(scaledSidebarHtml).toContain("后台调研并产出结构化简报");
     expect(scaledSidebarHtml).not.toContain("bot-list-item-preview");
     expect(scaledSidebarHtml).not.toContain("已完成首轮调研");
     // 待你拍板、分组标题与 Bot 列表行统一位于同一滚动列表内并使用等宽右对齐计数，保证右侧数字严格成垂线。
@@ -1895,7 +1887,7 @@ describe("Gateway Bot UI surfaces", () => {
     expect(emptyCreateHtml).not.toContain("bot-ceremony-grant-badge");
   });
 
-  it("renders Codex review regressions: device loading/error, partial grant retry/verify, inspector watches, and mobile back nav", () => {
+  it("renders Codex review regressions: device loading/error, partial grant retry/verify, and inspector watches", () => {
     // 1. 新建弹窗设备加载态、失败重试态、部分授权失败/未知态（禁止静默关闭）
     const loadingDevicesHtml = renderZh(
       createElement(CreateBotCeremonyForm, {
@@ -2006,31 +1998,5 @@ describe("Gateway Bot UI surfaces", () => {
     expect(routinesHtml).toContain("bot-inspector-card is-focused");
     expect(routinesHtml).toContain('data-testid="inspector-watch-check-w_dp_1"');
     expect(routinesHtml).toContain('data-testid="inspector-watch-stop-w_dp_1"');
-
-    // 3. 窄屏移动端返回列表按钮挂载在审批箱与服务页
-    const inboxMobileHtml = renderZh(
-      createElement(BotApprovalInbox, {
-        items: [],
-        totalPending: 0,
-        hydrating: false,
-        resolvingApproval: {},
-        hasAnyBot: true,
-        onMobileBack: vi.fn(),
-        onRefresh: vi.fn(),
-        onSelectBot: vi.fn(),
-        onBackToChat: vi.fn(),
-        onResolveApproval: vi.fn(),
-      }),
-    );
-    expect(inboxMobileHtml).toContain('data-testid="bot-mobile-back-inbox"');
-
-    const servicesMobileHtml = renderZh(
-      createElement(BotServicesView, {
-        model: stubModel(),
-        onMobileBack: vi.fn(),
-        onSelectBot: vi.fn(),
-      }),
-    );
-    expect(servicesMobileHtml).toContain('data-testid="bot-mobile-back-services"');
   });
 });

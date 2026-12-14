@@ -572,8 +572,7 @@ function SidebarP2Harness() {
               summaries={summaries}
               projectId={projects[0]?.id}
               threadId={mode === "scale" ? "t-0-0" : "t-1a"}
-              taskCenterOpen={false}
-              pluginsOpen={false}
+              conversationActive
               sidebar={true}
               visible={true}
               appearance={appearance}

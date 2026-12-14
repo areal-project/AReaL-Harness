@@ -1578,51 +1578,43 @@ export function additionalSettlementMessages(turn: Data): MessageId[] {
 }
 
 // 分类只来自 Core 的结构化终态，不按错误正文反推执行事实。
-const turnOutcomeLabels: Readonly<Record<string, string>> = {
-  LLM_CONTEXT_WINDOW_EXCEEDED: "上下文超出限制",
-  LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED: "模型因输出长度限制结束响应",
-  LLM_RESPONSE_TIMEOUT: "模型响应超时",
-  AGENT_MAX_TURNS_EXCEEDED: "已达到模型执行轮数上限",
-  AGENT_RUN_TIMEOUT: "已达到任务活动时间上限",
-  LLM_RESPONSE_FAILED: "模型响应失败",
-  MODEL_PARAMETER_UNSUPPORTED: "模型不支持所选思考强度，请在模型菜单重新选择强度或服务默认",
-  HARNESS_INTERNAL_ERROR: "Harness 内部错误",
-};
+const turnFailureMessages = new Map<string, MessageId>([
+  ["LLM_CONTEXT_WINDOW_EXCEEDED", "chat.timeline.failure.context"],
+  ["LLM_OUTPUT_TOKEN_LIMIT_EXCEEDED", "chat.timeline.failure.output"],
+  ["LLM_RESPONSE_TIMEOUT", "chat.timeline.failure.timeout"],
+  ["LLM_RESPONSE_FAILED", "chat.timeline.failure.model"],
+  ["MODEL_PARAMETER_UNSUPPORTED", "chat.timeline.failure.effort"],
+  ["AGENT_MAX_TURNS_EXCEEDED", "chat.timeline.failure.steps"],
+  ["AGENT_RUN_TIMEOUT", "chat.timeline.failure.duration"],
+]);
 
-/** 图片 400 只给检查建议；结构化 code 优先，旧历史保持原展示。 */
-export function turnFailureMessage(turn: Data): string {
-  const message = turn.error?.message; // raw-error-ok: 模型服务原话，按已知情况改写
+export function turnFailureMessage(turn: Data, t: Translate): string {
   const outcome = turn.error?.outcome;
-  if (outcome?.code === "GOAL_TOKEN_BUDGET" && outcome.source === "core_goal_token_budget")
+  const code = outcome?.code;
+  const message = turn.error?.message; // raw-error-ok: 仅识别旧记录中的已知原因，原文不作提示。
+  if (code === "GOAL_TOKEN_BUDGET" && outcome.source === "core_goal_token_budget")
     return goalBudgetMessage("GOAL_TOKEN_BUDGET")!;
-  if (outcome?.code === "AGENT_RUN_TIMEOUT" && outcome.details?.goalDeadlineReached === true)
+  if (code === "AGENT_RUN_TIMEOUT" && outcome.details?.goalDeadlineReached === true)
     return goalBudgetMessage("GOAL_TIME_BUDGET")!;
-  if (typeof outcome?.code === "string" && outcome.code) {
-    const label = Object.hasOwn(turnOutcomeLabels, outcome.code)
-      ? turnOutcomeLabels[outcome.code]
-      : "未知终止原因";
-    const imageAdvice =
-      outcome.details?.httpStatus === 400 &&
-      turn.items?.some(
-        (item: Data) =>
-          item.type === "userMessage" && item.content?.some((part: Data) => part.type === "image"),
-      )
-        ? "。这条消息包含图片，请确认所选模型支持图片输入，或移除图片后重试。"
-        : "";
-    return `${label}（${outcome.code}）${message ? `：${message}` : ""}${imageAdvice}`;
+  if (!code) {
+    const budget = goalBudgetMessage(message);
+    if (budget) return budget;
+    if (message === "turn deadline exceeded") return t("chat.timeline.failure.duration");
   }
-  const budget = goalBudgetMessage(message);
-  if (budget) return budget;
-  if (message === "turn deadline exceeded") return "任务执行超时，可重新发送或新建任务。";
+  const badRequest = code
+    ? outcome.details?.httpStatus === 400 &&
+      (code === "LLM_RESPONSE_FAILED" || !turnFailureMessages.has(code))
+    : message === "model HTTP status 400 Bad Request";
   if (
-    message === "model HTTP status 400 Bad Request" &&
-    turn.items?.some(
-      (item: Data) =>
-        item.type === "userMessage" && item.content?.some((part: Data) => part.type === "image"),
+    badRequest &&
+    recordItems(turn.items).some(
+      (item) =>
+        item.type === "userMessage" &&
+        recordItems(item.content).some((part) => part.type === "image"),
     )
   )
-    return `${message}。这条消息包含图片，请确认所选模型支持图片输入，或移除图片后重试。`;
-  return message ?? "这一轮没有完成。";
+    return t("chat.timeline.failure.image");
+  return t(turnFailureMessages.get(code) ?? "chat.turn.statusFailed");
 }
 
 const settledLabels: Record<string, string> = {

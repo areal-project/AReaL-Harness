@@ -31,21 +31,16 @@ const sourceHashes = Object.fromEntries(
 );
 const vite = await createRendererSmokeServer({
   entry: "test-fixtures/navigation-cache.tsx",
+  server: { hmr: false, watch: null },
   plugins: [
     {
       name: "navigation-cache-measurement",
       enforce: "pre",
       transform(source, id) {
         if (id.endsWith("/state/conversationCatalog.ts")) {
-          assert.ok(
-            source.includes(
-              "export function conversationCatalog(projects: Data[], library: Data) {",
-            ),
-          );
-          return source.replace(
-            "export function conversationCatalog(projects: Data[], library: Data) {",
-            "export function conversationCatalog(projects: Data[], library: Data) { window.navigationCounts.catalog++;",
-          );
+          const catalog = /export function conversationCatalog\([^)]*\) \{/;
+          assert.match(source, catalog);
+          return source.replace(catalog, "$& window.navigationCounts.catalog++;");
         }
         if (id.endsWith("/state/useSessionNavigation.ts")) {
           assert.ok(source.includes(".filter((p) => !library.projects?.[p.id]?.hidden)"));
@@ -55,10 +50,10 @@ const vite = await createRendererSmokeServer({
           );
         }
         if (id.endsWith("/state/useSidebarNavigation.ts")) {
-          assert.ok(source.includes(".sort(compareActivity)"));
+          assert.ok(source.includes("return compareActivity(a, b);"));
           return source.replace(
-            ".sort(compareActivity)",
-            ".sort((a, b) => (window.navigationCounts.comparisons++, compareActivity(a, b)))",
+            "return compareActivity(a, b);",
+            "window.navigationCounts.comparisons++; return compareActivity(a, b);",
           );
         }
       },
@@ -69,7 +64,7 @@ const vite = await createRendererSmokeServer({
           res.end(
             await server.transformIndexHtml(
               "/__navigation-cache.html",
-              '<html><body style="margin:0"><div id="root"></div><script>window.navigationCounts={catalog:0,projectVisits:0,comparisons:0}</script><script type="module" src="/test-fixtures/navigation-cache.tsx"></script></body></html>',
+              '<!doctype html><html><body style="margin:0"><div id="root"></div><script>window.navigationCounts={catalog:0,projectVisits:0,comparisons:0}</script><script type="module" src="/test-fixtures/navigation-cache.tsx"></script></body></html>',
             ),
           );
         });
@@ -141,7 +136,7 @@ try {
     const row = page.getByTestId("task-item-thread-0-39").first();
     if (kind === "rename") await row.getByText("Renamed conversation", { exact: true }).waitFor();
     if (kind === "unread") assert.equal(await row.getAttribute("data-unread"), "true");
-    if (kind === "running") assert.equal(await row.locator(".animate-spin").count(), 1);
+    if (kind === "running") assert.equal(await row.getAttribute("data-state"), "working");
     if (kind === "order") {
       const first = await page
         .locator("[data-testid^='task-item-']")
@@ -151,6 +146,57 @@ try {
     }
     report.changes.push(kind);
   }
+  await page.screenshot({ path: join(evidence, "navigation.png") });
+  if (!baseline) {
+    await page.evaluate(() => {
+      localStorage.setItem("areal.gui.labs.v1", JSON.stringify({ bots: true }));
+      window.dispatchEvent(new Event("areal-labs-changed"));
+    });
+    const shell = page.getByTestId("areal-workbench");
+    const sidebar = shell.getByTestId("areal-sidebar");
+    const thread = sidebar.getByTestId("task-item-thread-0-39").first();
+    const link = (name) => sidebar.getByRole("button", { name, exact: true });
+    const toggle = (name) => page.getByRole("button", { name, exact: true });
+    const pages = [
+      ["定时任务", "tasks", ".task-center"],
+      ["插件", "plugins", ".plugin-center-workspace"],
+      ["AReaL Bot", "bots", ".bots-workspace-root"],
+    ];
+    const show = async (name, view, selector) => {
+      await link(name).click();
+      await page.locator(`[data-view="${view}"] ${selector}`).waitFor();
+    };
+    await thread.click();
+    for (const [name, view, selector] of pages) {
+      await show(name, view, selector);
+      assert.equal(await sidebar.getAttribute("data-collapsed"), "false");
+      assert.equal(await link(name).getAttribute("aria-current"), "page");
+      assert.equal(await sidebar.locator('.navigation-task-row[aria-current="page"]').count(), 0);
+      assert.ok(await thread.isVisible());
+      await page.screenshot({ path: join(evidence, view + ".png") });
+      await toggle("收起侧栏").click();
+      await sidebar.locator(".application-rail").waitFor();
+      assert.equal(await link(name).getAttribute("aria-current"), "page");
+      await toggle("展开侧栏").click();
+      await thread.click();
+      await page
+        .locator('[data-view="workspace"] .navigation-task-row[aria-current="page"]')
+        .waitFor();
+      assert.equal(await thread.getAttribute("aria-current"), "page");
+    }
+    await page.setViewportSize({ width: 420, height: 800 });
+    for (const [name, view, selector] of pages) {
+      await toggle("展开侧栏").click();
+      await show(name, view, selector);
+      assert.equal(await sidebar.isVisible(), false);
+      await page.screenshot({ path: join(evidence, view + "-narrow.png") });
+      await toggle("展开侧栏").click();
+      await sidebar.waitFor();
+      assert.equal(await shell.locator(selector).isVisible(), false);
+      await sidebar.getByTestId("task-new-button").click();
+      await page.locator('[data-view="workspace"][data-thread-id=""] .work-area').waitFor();
+    }
+  }
   assert.equal(errors.length, 0);
   assert.equal(
     (await page.evaluate(() => window.navigationFixture.calls)).some((name) =>
@@ -158,7 +204,6 @@ try {
     ),
     false,
   );
-  await page.screenshot({ path: join(evidence, "navigation.png") });
   report.passed = true;
 } finally {
   await browser?.close();

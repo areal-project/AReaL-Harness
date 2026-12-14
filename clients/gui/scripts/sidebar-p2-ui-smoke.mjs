@@ -107,7 +107,7 @@ try {
 
   // 2. Create two sections ("Core Work", "Archive Later") via 项目 ... menu.
   for (const title of ["Core Work", "Archive Later"]) {
-    await page.locator('[data-sidebar-projects] button[aria-label="侧栏整理"]').click();
+    await page.locator('.sidebar-workspace-header button[aria-label="侧栏整理"]').click();
     await page.locator('[data-testid="sidebar-new-section-item"]').click();
     const input = page.locator('input[aria-label="分组名称"]');
     await input.waitFor({ state: "visible" });

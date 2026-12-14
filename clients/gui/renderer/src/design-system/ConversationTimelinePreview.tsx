@@ -283,9 +283,16 @@ function ActivityReadingPreview({ dark }: { dark: boolean }) {
     id: "reading-turn",
     status: ["paused", "recovery"].includes(state)
       ? "interrupted"
-      : ["recovered", "exhausted", "otherFailure"].includes(state)
+      : ["recovered", "exhausted", "otherFailure", "modelFailure"].includes(state)
         ? "failed"
         : "inProgress",
+    error:
+      state === "modelFailure"
+        ? {
+            message: "model reported a streaming error (event=error, code=None)",
+            outcome: { code: "LLM_RESPONSE_FAILED" },
+          }
+        : undefined,
     interruption:
       state === "paused" ? "userPause" : state === "recovery" ? "coreRecovery" : undefined,
     trace: {
@@ -443,6 +450,7 @@ function ActivityReadingPreview({ dark }: { dark: boolean }) {
             <option value="recovered">重试恢复后其他请求失败</option>
             <option value="exhausted">重试耗尽</option>
             <option value="otherFailure">其他原因停止重试</option>
+            <option value="modelFailure">模型回复未完成</option>
             <option value="paused">用户暂停</option>
             <option value="recovery">Core 恢复中断</option>
             <option value="disconnected">连接中断</option>

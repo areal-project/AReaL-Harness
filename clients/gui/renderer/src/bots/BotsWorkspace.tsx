@@ -24,7 +24,7 @@ import {
 } from "./botTypes.js";
 import { useBotsWorkspace } from "./useBotsWorkspace.js";
 import { BotMascot, type BotMascotMood } from "./BotMascot.js";
-import { BotSidebar } from "./BotSidebar.js";
+import { BotRoster } from "./BotRoster.js";
 import { BotAuthGate } from "./BotAuthGate.js";
 import { BotAccountView } from "./BotAccountView.js";
 import { BotServicesView } from "./BotServicesView.js";
@@ -40,18 +40,12 @@ import { stripMarkdown } from "./botReconcile.js";
 export function BotsWorkspace({
   service,
   chrome,
-  rail,
-  sidebarWidth,
-  onSidebarWidthChange,
   active,
   drafts,
   onOpenExternal,
 }: {
   service: BotServices | undefined;
   chrome?: React.ReactNode;
-  rail: React.ReactNode;
-  sidebarWidth: number;
-  onSidebarWidthChange: (width: number) => void;
   active: boolean;
   drafts: Map<string, string>;
   onOpenExternal?: (url: string) => Promise<void> | void;
@@ -69,13 +63,20 @@ export function BotsWorkspace({
   const [focusWatchId, setFocusWatchId] = useState<string | null>(null);
   const [focusServiceProvider, setFocusServiceProvider] =
     useState<PlatformConnectorProvider | null>(null);
-  const [mobilePane, setMobilePane] = useState<"list" | "detail">("list");
+  const [rosterOpen, setRosterOpen] = useState(false);
   const prevComputerStateRef = useRef<{ botId: string; state: string } | null>(null);
   const [, bumpDraft] = useState(0);
   const chipsByKeyRef = useRef<Map<string, BotComposerChip[]>>(new Map());
   const draftVersionByKeyRef = useRef<Map<string, number>>(new Map());
 
   const selectedBot = model.selectedBot;
+
+  useEffect(() => {
+    if (!active) {
+      setRosterOpen(false);
+      setCapsOpen(false);
+    }
+  }, [active]);
 
   // 连接器状态恢复为已连接时，自动清除该服务此前的过期提示忽略标记，确保下次再次过期仍可提醒。
   useEffect(() => {
@@ -167,13 +168,14 @@ export function BotsWorkspace({
   };
 
   const openCreateDialog = () => {
+    setRosterOpen(false);
     setCreateOpen(true);
     void model.loadUserDevices();
   };
 
   const handleSelectBot = (botId: string) => {
+    setRosterOpen(false);
     model.selectBot(botId);
-    setMobilePane("detail");
   };
 
   // 当一条此前未知状态的发送经权威历史/WS 确认为已送达时，若输入框仍保留该原草稿，自动清空避免重复发送。
@@ -210,14 +212,13 @@ export function BotsWorkspace({
     if (creatingTemplate) return;
     setCreatingTemplate(true);
     try {
-      const created = await model.createBot({
+      await model.createBot({
         name: tpl.title,
         avatarShape: tpl.shape,
         avatarColor: tpl.color,
         tagline: tpl.subtitle,
         autoGreet: true,
       });
-      if (created) setMobilePane("detail");
     } finally {
       setCreatingTemplate(false);
     }
@@ -226,6 +227,152 @@ export function BotsWorkspace({
   const isSending = selectedBot ? Boolean(model.sendingByBot[selectedBot.id]) : false;
   const activeUnknown = selectedBot ? (model.unknownByBot[selectedBot.id] ?? null) : null;
   const blockedByUnknown = Boolean(activeUnknown && !activeUnknown.verifiedAbsent);
+
+  const headerMood: BotMascotMood = !selectedBot
+    ? "idle"
+    : selectedBot.pendingApprovalCount > 0
+      ? "pending"
+      : selectedBot.computerState === "working" || selectedBot.computerState === "waking"
+        ? "working"
+        : celebratingBotId === selectedBot.id
+          ? "done"
+          : selectedBot.computerState === "idle" && selectedBot.activeRoutineCount === 0
+            ? "sleep"
+            : "idle";
+
+  const showChat =
+    model.available && model.signedIn && selectedBot !== null && model.activeView === "chat";
+  const backToChat = () => {
+    if (selectedBot) handleSelectBot(selectedBot.id);
+    else if (model.bots[0]) handleSelectBot(model.bots[0].id);
+    else model.setActiveView("chat");
+  };
+  const openInbox = () => {
+    setRosterOpen(false);
+    model.setActiveView("inbox");
+    void model.refreshPendingApprovals(false);
+  };
+  const unread = model.bots.reduce(
+    (sum, bot) => (bot.id === selectedBot?.id ? sum : sum + bot.unreadCount),
+    0,
+  );
+  const botNavigation = (
+    <>
+      {chrome && <div className="bot-workspace-chrome">{chrome}</div>}
+      <div className="bot-header-identity">
+        {model.activeView !== "chat" && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t("bots.inbox.backToChat")}
+            title={t("bots.inbox.backToChat")}
+            onClick={backToChat}
+            data-testid="bot-back-chat"
+          >
+            <ChevronLeft size={16} />
+          </Button>
+        )}
+        {model.available && (model.statusReady || model.gatewayStatus) ? (
+          <Popover open={active && rosterOpen} onOpenChange={setRosterOpen}>
+            <PopoverTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="lg"
+                  className="min-w-0 shrink gap-2"
+                  title={
+                    selectedBot
+                      ? t("bots.switchBot", { name: selectedBot.name })
+                      : t("bots.navigation.label")
+                  }
+                  data-testid="bot-roster-trigger"
+                  aria-label={
+                    selectedBot
+                      ? t("bots.switchBot", { name: selectedBot.name })
+                      : t("bots.navigation.label")
+                  }
+                >
+                  {selectedBot && (
+                    <BotMascot
+                      shape={selectedBot.avatarShape}
+                      color={selectedBot.avatarColor}
+                      size={28}
+                      animated={headerMood === "working"}
+                      mood={headerMood}
+                    />
+                  )}
+                  <span className="bot-header-name" data-testid="bot-active-name">
+                    {selectedBot?.name ?? t("bots.title")}
+                  </span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                  {unread > 0 && (
+                    <span className="bot-sidebar-count is-info">
+                      {t("bots.unreadCount", { count: unread })}
+                    </span>
+                  )}
+                </Button>
+              }
+            />
+            <PopoverContent variant="flush" align="start" aria-label={t("bots.navigation.label")}>
+              <BotRoster
+                key={selectedBot?.id}
+                signedIn={model.signedIn}
+                statusReady={model.statusReady}
+                botsReady={model.botsReady}
+                user={model.user}
+                gatewayStatus={model.gatewayStatus}
+                connectorDescriptors={model.connectorDescriptors}
+                connectors={model.connectors}
+                bots={model.bots}
+                pendingApprovalTotal={model.totalPendingApprovals}
+                selectedBotId={selectedBot?.id ?? null}
+                activeView={model.activeView}
+                onSelectBot={handleSelectBot}
+                onOpenInbox={openInbox}
+                onCreate={openCreateDialog}
+                onOpenServices={() => {
+                  setRosterOpen(false);
+                  model.setActiveView("services");
+                }}
+                onOpenAccount={() => {
+                  setRosterOpen(false);
+                  model.setActiveView("account");
+                }}
+                onReconnectStream={() => void model.reconnectStream()}
+              />
+            </PopoverContent>
+          </Popover>
+        ) : (
+          <span className="bot-header-name">{t("bots.title")}</span>
+        )}
+        {showChat &&
+          selectedBot &&
+          (selectedBot.computerState === "error" || selectedBot.computerState === "waking") && (
+            <Badge tone={selectedBot.computerState === "error" ? "danger" : "warning"}>
+              {t(`bots.state.${selectedBot.computerState}`)}
+            </Badge>
+          )}
+        {model.signedIn && model.activeView !== "inbox" && model.totalPendingApprovals > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="chip"
+            data-testid="bot-header-inbox"
+            onClick={openInbox}
+            aria-label={t("bots.pendingCount", { count: model.totalPendingApprovals })}
+          >
+            <span className="bot-sidebar-inbox-dot is-hot" aria-hidden="true" />
+            <span className="bot-header-inbox-label">{t("bots.inbox.navLabel")}</span>
+            <span className="bot-sidebar-count is-warning">
+              {model.totalPendingApprovals > 99 ? "99+" : model.totalPendingApprovals}
+            </span>
+          </Button>
+        )}
+      </div>
+    </>
+  );
 
   const renderMainStage = () => {
     if (!model.available) {
@@ -241,7 +388,7 @@ export function BotsWorkspace({
     }
 
     if (model.activeView === "account") {
-      return <BotAccountView model={model} onMobileBack={() => setMobilePane("list")} />;
+      return <BotAccountView model={model} />;
     }
 
     // 首次状态探测返回前不误显登录门禁，避免已登录用户切入 Bot 时闪一帧登录框。
@@ -265,7 +412,7 @@ export function BotsWorkspace({
           model={model}
           focusProvider={focusServiceProvider}
           onClearFocusProvider={() => setFocusServiceProvider(null)}
-          onMobileBack={() => setMobilePane("list")}
+
           onSelectBot={handleSelectBot}
           onOpenExternal={onOpenExternal}
         />
@@ -280,17 +427,10 @@ export function BotsWorkspace({
           hydrating={model.hydratingApprovals}
           resolvingApproval={model.resolvingApproval}
           hasAnyBot={model.bots.length > 0}
-          onMobileBack={() => setMobilePane("list")}
+
           onRefresh={() => void model.refreshPendingApprovals(true)}
           onSelectBot={handleSelectBot}
-          onBackToChat={() => {
-            if (selectedBot) handleSelectBot(selectedBot.id);
-            else if (model.bots[0]) handleSelectBot(model.bots[0].id);
-            else {
-              model.setActiveView("chat");
-              setMobilePane("detail");
-            }
-          }}
+          onBackToChat={backToChat}
           onResolveApproval={(botId, approvalId, decision, note, scope, edited) =>
             void model.resolveApproval(botId, approvalId, decision, note, scope, edited)
           }
@@ -355,16 +495,6 @@ export function BotsWorkspace({
     const computerLive =
       selectedBot.computerState === "ready" || selectedBot.computerState === "working";
     const primaryDevice = grantedDevices[0]?.device ?? null;
-    const headerMood: BotMascotMood =
-      selectedBot.pendingApprovalCount > 0
-        ? "pending"
-        : selectedBot.computerState === "working" || selectedBot.computerState === "waking"
-          ? "working"
-          : celebratingBotId === selectedBot.id
-            ? "done"
-            : selectedBot.computerState === "idle" && selectedBot.activeRoutineCount === 0
-              ? "sleep"
-              : "idle";
     const activeWatches = (model.activeWatchesByBot[selectedBot.id] ?? []).filter((w) => w.active);
     const activeRoutines = (model.routinesByBot[selectedBot.id] ?? []).filter(
       (r) => r.status !== "done" && r.status !== "cancelled",
@@ -410,44 +540,10 @@ export function BotsWorkspace({
     return (
       <div className="bots-stage">
         <div className="bots-chat-column">
-          <header className="bot-header">
-            <div className="bot-header-identity">
-              <span className="bot-mobile-back-btn">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("bots.mobile.backToList")}
-                  onClick={() => setMobilePane("list")}
-                  data-testid="bot-mobile-back-chat"
-                >
-                  <ChevronLeft size={16} />
-                </Button>
-              </span>
-              <BotMascot
-                shape={selectedBot.avatarShape}
-                color={selectedBot.avatarColor}
-                size={28}
-                animated={
-                  selectedBot.computerState === "working" || selectedBot.computerState === "waking"
-                }
-                mood={headerMood}
-              />
-              <div className="bot-header-titles">
-                <h1 className="bot-header-name" data-testid="bot-active-name">
-                  {selectedBot.name}
-                </h1>
-                {(selectedBot.computerState === "error" ||
-                  selectedBot.computerState === "waking") && (
-                  <Badge tone={selectedBot.computerState === "error" ? "danger" : "warning"}>
-                    {t(`bots.state.${selectedBot.computerState}`)}
-                  </Badge>
-                )}
-              </div>
-            </div>
-
+          <header className="bot-header workspace-header">
+            {botNavigation}
             <div className="bot-header-actions">
-              <Popover open={capsOpen} onOpenChange={setCapsOpen}>
+              <Popover open={active && capsOpen} onOpenChange={setCapsOpen}>
                 <PopoverTrigger
                   render={
                     <Button
@@ -703,7 +799,6 @@ export function BotsWorkspace({
             onReconnectStream={() => void model.reconnectStream()}
             onReauthExpiredService={(provider) => {
               setFocusServiceProvider(provider as PlatformConnectorProvider);
-              setMobilePane("detail");
               model.setActiveView("services");
             }}
             onDismissExpiredService={(provider) => {
@@ -765,7 +860,6 @@ export function BotsWorkspace({
             }}
             onDraftFollowUp={handleDraftFollowUp}
             onOpenServices={() => {
-              setMobilePane("detail");
               model.setActiveView("services");
             }}
             onClose={() => {
@@ -778,53 +872,15 @@ export function BotsWorkspace({
     );
   };
 
-  const effectiveMobilePane = !model.signedIn || !model.available ? "detail" : mobilePane;
-
   return (
-    <div
-      className="bots-workspace-root"
-      data-mobile-pane={effectiveMobilePane}
-      data-testid="bots-workspace"
-      hidden={!active}
-    >
-      <BotSidebar
-        chrome={chrome}
-        rail={rail}
-        width={sidebarWidth}
-        onWidthChange={onSidebarWidthChange}
-        signedIn={model.signedIn}
-        statusReady={model.statusReady}
-        botsReady={model.botsReady}
-        user={model.user}
-        gatewayStatus={model.gatewayStatus}
-        connectorDescriptors={model.connectorDescriptors}
-        connectors={model.connectors}
-        bots={model.bots}
-        pendingApprovalTotal={model.totalPendingApprovals}
-        selectedBotId={selectedBot?.id ?? null}
-        activeView={model.activeView}
-        onSelectBot={handleSelectBot}
-        onOpenInbox={() => {
-          setMobilePane("detail");
-          model.setActiveView("inbox");
-          void model.refreshPendingApprovals(false);
-        }}
-        onCreate={openCreateDialog}
-        onOpenServices={() => {
-          setMobilePane("detail");
-          model.setActiveView("services");
-        }}
-        onOpenAccount={() => {
-          setMobilePane("detail");
-          model.setActiveView("account");
-        }}
-        onReconnectStream={() => void model.reconnectStream()}
-      />
-
-      <main className="bots-main">{renderMainStage()}</main>
+    <div className="bots-workspace-root" data-testid="bots-workspace" hidden={!active}>
+      <main className="bots-main">
+        {!showChat && <header className="bot-header workspace-header">{botNavigation}</header>}
+        {renderMainStage()}
+      </main>
 
       <CreateBotDialog
-        open={createOpen}
+        open={active && createOpen}
         initialCount={model.bots.length}
         connectorDescriptors={model.connectorDescriptors}
         connectors={model.connectors}
@@ -833,11 +889,7 @@ export function BotsWorkspace({
         devicesLoadState={model.userDevicesLoadState}
         onReloadDevices={() => void model.loadUserDevices()}
         onOpenChange={setCreateOpen}
-        onCreate={async (params) => {
-          const created = await model.createBot(params);
-          if (created) setMobilePane("detail");
-          return created;
-        }}
+        onCreate={model.createBot}
         onGrantDevice={(botId, deviceId) =>
           model.grantBotDeviceDetailed(botId, deviceId, "workspace-write", "")
         }
@@ -846,7 +898,7 @@ export function BotsWorkspace({
       />
 
       <GatewayConfigDialog
-        open={gatewayDialogOpen}
+        open={active && gatewayDialogOpen}
         initialUrl={model.gatewayStatus?.gatewayUrl ?? ""}
         hasApiToken={Boolean(model.gatewayStatus?.hasApiToken)}
         onOpenChange={setGatewayDialogOpen}

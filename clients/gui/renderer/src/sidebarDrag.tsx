@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type HTMLAttributes,
+  type Ref,
   type KeyboardEventHandler,
 } from "react";
 import {
@@ -249,6 +250,7 @@ export function SidebarDragHandle({ label }: { label: string }) {
 
 export function SidebarDragSurface({
   as: Tag = "div",
+  ref,
   dragId,
   dragSource,
   dragDisabled,
@@ -257,7 +259,8 @@ export function SidebarDragSurface({
   style,
   onPointerDown,
   ...props
-}: SidebarSurfaceDragProps & HTMLAttributes<HTMLElement> & { as?: "li" | "div" }) {
+}: SidebarSurfaceDragProps &
+  HTMLAttributes<HTMLElement> & { as?: "li" | "div"; ref?: Ref<HTMLElement> }) {
   const readOnly = useLibraryReadOnly();
   const id =
     dragId ??
@@ -310,6 +313,8 @@ export function SidebarDragSurface({
         ref={(element: HTMLElement | null) => {
           draggable.setNodeRef(element);
           droppable.setNodeRef(element);
+          if (typeof ref === "function") return ref(element);
+          if (ref) ref.current = element;
         }}
         data-sidebar-drag-disabled={!dragSource || dragDisabled ? "true" : undefined}
         data-sidebar-dragging={draggable.isDragging ? "true" : undefined}

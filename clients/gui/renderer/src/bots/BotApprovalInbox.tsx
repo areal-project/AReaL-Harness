@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ArrowRight, ChevronLeft, RefreshCw } from "lucide-react";
+import { ArrowRight, RefreshCw } from "lucide-react";
 import { EmptyState, Spinner } from "@areal/ui";
 import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -19,7 +19,6 @@ export function BotApprovalInbox({
   hydrating,
   resolvingApproval,
   hasAnyBot,
-  onMobileBack,
   onRefresh,
   onSelectBot,
   onBackToChat,
@@ -30,7 +29,6 @@ export function BotApprovalInbox({
   hydrating: boolean;
   resolvingApproval: Record<string, boolean>;
   hasAnyBot: boolean;
-  onMobileBack?: () => void;
   onRefresh: () => void;
   onSelectBot: (botId: string) => void;
   onBackToChat: () => void;
@@ -55,21 +53,6 @@ export function BotApprovalInbox({
       <div className="bot-subpage-body bot-inbox-col">
         <header className="bot-inbox-head">
           <div className="bot-inbox-title-row">
-            {onMobileBack && (
-              <span className="bot-mobile-back-btn">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t("bots.mobile.backToList")}
-                  onClick={onMobileBack}
-                  data-testid="bot-mobile-back-inbox"
-                >
-                  <ChevronLeft size={15} />
-                  <span>{t("bots.mobile.backToList")}</span>
-                </Button>
-              </span>
-            )}
             <h1>{t("bots.inbox.title")}</h1>
           </div>
 

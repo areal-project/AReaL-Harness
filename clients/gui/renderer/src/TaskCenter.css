@@ -7,75 +7,32 @@
   min-height: 0;
   min-width: 0;
 }
-.task-center-toolbar {
-  height: var(--shell-bar-height);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-inline);
-  padding: 0 var(--spacing-field);
-}
 .task-center-list {
-  width: 248px;
-  flex: 0 0 248px;
+  flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: var(--reading-width);
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
-  /* 与主会话侧栏统一使用透明底 + 细分割线，避免深色模式下顶栏下方切出断层灰块。 */
-  background: transparent;
-  border-right: var(--border-width-default) solid var(--color-border-hairline);
-  padding: 0 var(--spacing-inline) var(--spacing-inline);
+  gap: var(--spacing-field);
+  padding: var(--spacing-field) var(--spacing-section) 0;
 }
 .task-center-list[hidden] {
   display: none;
 }
 .task-list-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 calc(var(--spacing-inline) / 2) 0 var(--spacing-inline);
-  height: var(--rail-width);
-  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
 }
 .task-list-heading h1 {
+  margin-inline-end: auto;
   font-size: var(--text-ui-xl);
   font-weight: var(--font-weight-strong);
   line-height: var(--line-height-title);
-}
-.task-list-heading button,
-.task-list-subheading button {
-  padding: calc(var(--spacing-inline) / 2);
-  color: var(--color-foreground-subtle);
-}
-.task-new {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-inline);
-  min-height: var(--navigation-row-height);
-  flex-shrink: 0;
-  padding: 0 var(--spacing-inline);
-  font-size: var(--text-ui-base);
-  text-align: left;
-  border-radius: var(--radius-navigation);
-}
-.task-new:hover {
-  background: var(--color-hover);
-}
-.task-list-subheading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--spacing-inline);
-  height: var(--navigation-row-height);
-  margin-top: var(--spacing-field);
-  flex-shrink: 0;
-  color: var(--color-foreground-subtle);
-}
-.task-search {
-  margin: 0 var(--spacing-inline) var(--spacing-inline);
-  border: var(--border-width-default) solid var(--color-border);
-  border-radius: var(--radius-inset);
-  padding: calc(var(--spacing-inline) * 3 / 4) var(--spacing-inline);
 }
 .task-list-scroll {
   overflow-y: auto;

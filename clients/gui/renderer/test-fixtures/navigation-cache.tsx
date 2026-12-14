@@ -44,8 +44,53 @@ const services: PlatformServices = {
     return () => listeners.delete(listener);
   },
   chooseProject: async () => null,
-  command: async (name) => {
+  command: async (name, params) => {
     calls.push(name);
+    if (name === "recovery")
+      return { ok: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "No upgrade" } };
+    if (
+      name === "tasks" &&
+      "projectId" in params &&
+      "requestId" in params &&
+      "viewEpoch" in params
+    ) {
+      const { projectId, requestId, viewEpoch } = params;
+      return {
+        ok: true,
+        value: {
+          projectId,
+          requestId,
+          viewEpoch,
+          data: [],
+          hasMore: false,
+          errors: [],
+          owners: [
+            {
+              projectId,
+              status: "ready",
+              source: "live",
+              coverage: { kind: "complete" },
+              readAt: Date.now(),
+              connectionGeneration: 1,
+            },
+          ],
+        },
+      };
+    }
+    if (name === "manage" && "operation" in params && params.operation === "pluginCapabilities")
+      return { ok: true, value: { enabled: true } };
+    if (name === "manage" && "operation" in params && params.operation === "pluginStoreSnapshot")
+      return {
+        ok: true,
+        value: {
+          revision: 1,
+          scope: { kind: "project", workspace: "/fixture/project-0" },
+          observedAt: Date.now(),
+          runtimeObserved: false,
+          list: { revision: 1, data: [], marketplaces: [], errors: [] },
+          detail: null,
+        },
+      };
     if (name === "open" || name === "connect" || name === "library")
       return { ok: true, value: snapshot };
     if (name === "workspace") return { ok: true, value: { git: false } };

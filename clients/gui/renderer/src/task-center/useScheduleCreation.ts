@@ -19,6 +19,14 @@ type ScheduleCreation = {
   pending?: boolean;
 };
 
+function creationOutcome(project: Data, requestId: string) {
+  return recoveredOutcome(project, requestId, "", {
+    requestId,
+    method: "areal/thread/start",
+    target: { kind: "project" },
+  });
+}
+
 export function useScheduleCreation({
   action,
   connected,
@@ -151,7 +159,7 @@ export function useScheduleCreation({
             projectId: draft.projectId,
             requestId: draft.requestId,
           });
-          const outcome = recoveredOutcome({ outcomes: result.outcomes }, draft.requestId, "");
+          const outcome = creationOutcome({ outcomes: result.outcomes }, draft.requestId);
           const method = outcome?.operation?.method ?? outcome?.method;
           if (
             (!record || record.state === "missing") &&
@@ -235,7 +243,7 @@ export function useScheduleCreation({
     const record = owner.worktreeOperations?.findLast(
       (item: Data) => item.requestId === draft.requestId,
     );
-    const outcome = recoveredOutcome(owner, draft.requestId, "");
+    const outcome = creationOutcome(owner, draft.requestId);
     const method = outcome?.operation?.method ?? outcome?.method;
     const id =
       record?.state === "ready"

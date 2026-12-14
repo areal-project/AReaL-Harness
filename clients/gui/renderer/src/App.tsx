@@ -56,6 +56,7 @@ import { TaskWorkspace } from "./views/TaskWorkspace.js";
 import {
   ConversationHeader,
   WorkbenchRail,
+  WorkbenchRailFooter,
   WorkspaceNavigation,
   WorkspaceTaskActions,
 } from "./views/WorkbenchChrome.js";
@@ -130,6 +131,7 @@ function AppContent({ services }: { services: PlatformServices }) {
   const {
     settingsTab,
     settingsOpen,
+    conversationActive,
     pluginsOpen,
     botsOpen,
     setSettingsTab,
@@ -238,8 +240,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     action,
     nextPromptSuggestions,
     initialReleased,
-    settingsOpen,
-    taskCenterOpen,
+    conversationActive,
   );
   useEffect(observation.cancelDisabledPredictions, [
     nextPromptSuggestions,
@@ -269,10 +270,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     enabled:
       !session.readOnly &&
       initialReleased &&
-      !settingsOpen &&
-      !taskCenterOpen &&
-      !pluginsOpen &&
-      !botsOpen &&
+      conversationActive &&
       workspaceView !== "panel" &&
       !!project?.state?.connected &&
       !projectExecutionBlocked(snapshot.lifecycle, project?.id ?? ""),
@@ -295,8 +293,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     thread?.id,
     selectedCompletion,
     completionInterruptPending,
-    settingsOpen,
-    taskCenterOpen,
+    conversationActive,
     action,
   ]);
   const reconnectService = async () => {
@@ -334,7 +331,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     setError,
     composerWorkspace.resetDraftEnvironment,
   );
-  const { choose, open, newTask, traverseWorkspaceHistory } = navigationCommands;
+  const { chooseWorkspace, open, newTask, traverseWorkspaceHistory } = navigationCommands;
   useEffect(surfaces.restorePluginFocus, [
     pluginsOpen,
     botsOpen,
@@ -405,10 +402,14 @@ function AppContent({ services }: { services: PlatformServices }) {
             : ordered.length - 1
           : Math.max(0, Math.min(ordered.length - 1, currentIndex + delta));
       const target = ordered[nextIndex];
-      if (!target || (target.owner.id === project?.id && target.summary.id === threadId)) return;
+      if (
+        !target ||
+        (conversationActive && target.owner.id === project?.id && target.summary.id === threadId)
+      )
+        return;
       void requestNavigation(() => void open(target.owner.id, target.summary.id));
     },
-    [summaries, project?.id, threadId, requestNavigation, open],
+    [summaries, project?.id, threadId, conversationActive, requestNavigation, open],
   );
   useWorkbenchShortcuts({
     initialReleased,
@@ -423,7 +424,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     toggleSidebar: () => setSidebar((value) => !value),
     stepConversation,
     traverseWorkspaceHistory,
-    openWorkspace: () => void requestNavigation(() => void choose()),
+    openWorkspace: () => void requestNavigation(() => void chooseWorkspace()),
     newTask: () => void newTask(),
   });
   useEffect(panelNavigation.subscribeNarrowLayout, [panel, workspaceView]);
@@ -458,11 +459,15 @@ function AppContent({ services }: { services: PlatformServices }) {
   const closeSidebarPanels = useCallback(() => workspacePanels.selectPanel(""), [workspacePanels]);
   const onOpenProjectTasks = useCallback(
     (pid: string) => {
-      surfaces.leaveSettings();
-      surfaces.leaveBots();
-      tasks.openCatalog(pid);
+      void requestNavigation(() => {
+        surfaces.leaveSettings();
+        surfaces.leaveBots();
+        surfaces.leavePlugins();
+        tasks.openCatalog(pid);
+        if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
+      });
     },
-    [surfaces, tasks],
+    [surfaces, tasks, requestNavigation, setSidebar],
   );
   const onUpgradeHistory = useMemo(
     () => (upgradeAvailable ? () => setUpgradeOpenRequest((value) => value + 1) : undefined),
@@ -545,6 +550,7 @@ function AppContent({ services }: { services: PlatformServices }) {
   );
   const applicationRail = (
     <WorkbenchRail
+      expanded={sidebar}
       session={session}
       surfaces={surfaces}
       tasks={tasks}
@@ -693,17 +699,24 @@ function AppContent({ services }: { services: PlatformServices }) {
                 summaries={summaries}
                 projectId={project?.id}
                 threadId={threadId}
-                taskCenterOpen={taskCenterOpen}
-                pluginsOpen={pluginsOpen}
+                conversationActive={conversationActive}
                 sidebar={sidebar}
-                visible={!botsOpen}
+                visible
                 appearance={sidebarAppearance}
                 workspaceNavigation={workspaceNavigation}
                 applicationRail={applicationRail}
+                applicationFooter={
+                  <WorkbenchRailFooter
+                    expanded
+                    services={services}
+                    surfaces={surfaces}
+                    showPanel={showPanel}
+                  />
+                }
                 navigation={navigation}
                 action={action}
                 requestNavigation={requestNavigation}
-                choose={choose}
+                choose={chooseWorkspace}
                 newTask={newTask}
                 onUpgradeHistory={onUpgradeHistory}
                 open={open}
@@ -715,10 +728,7 @@ function AppContent({ services }: { services: PlatformServices }) {
               <LazyBotsWorkspace
                 service={services.bots}
                 drafts={botDrafts.current}
-                chrome={workspaceNavigation}
-                rail={applicationRail}
-                sidebarWidth={sidebarWidth}
-                onSidebarWidthChange={setSidebarWidth}
+                chrome={botsOpen && !sidebar ? workspaceNavigation : undefined}
                 active={botsOpen}
                 onOpenExternal={services.openExternal}
               />
@@ -742,7 +752,7 @@ function AppContent({ services }: { services: PlatformServices }) {
                   )}
                   split={workspaceView === "split" && !pluginsOpen && !taskCenterOpen}
                 >
-                  {!taskCenterOpen && (!pluginsOpen || !sidebar) && (
+                  {!taskCenterOpen && !pluginsOpen && (
                     <ConversationHeader
                       session={session}
                       surfaces={surfaces}
@@ -771,7 +781,8 @@ function AppContent({ services }: { services: PlatformServices }) {
                   {
                     <WorkbenchPlugins
                       surface="workspace"
-                      active={surfaces.pluginsOpen}
+                      active={pluginsOpen}
+                      chrome={pluginsOpen && !sidebar ? workspaceNavigation : undefined}
                       session={session}
                       surfaces={surfaces}
                       navigationCommands={navigationCommands}

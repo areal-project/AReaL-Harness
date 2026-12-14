@@ -47,7 +47,11 @@ type Session = ReturnType<typeof useSessionNavigation>;
 type Surfaces = ReturnType<typeof useWorkbenchSurfaces>;
 type Panels = ReturnType<typeof useWorkspacePanels>;
 type Tasks = ReturnType<typeof useTaskWorkspace>["workspace"];
+type RailServices = Pick<PlatformServices, "capabilities" | "bots"> &
+  React.ComponentProps<typeof UpdateIndicator>["services"];
+
 export function WorkbenchRail({
+  expanded = false,
   session,
   surfaces,
   tasks,
@@ -57,18 +61,19 @@ export function WorkbenchRail({
   setSidebar,
   showPanel,
 }: {
+  expanded?: boolean;
   session: Session;
   surfaces: Surfaces;
   tasks: Tasks;
   taskSurface: ReturnType<typeof useTaskWorkspace>["surface"];
-  services: PlatformServices;
+  services: RailServices;
   requestNavigation: ReturnType<typeof useGuardedNavigation>;
   setSidebar: (show: boolean) => void;
   showPanel: (name: string) => void;
 }) {
   const { t } = useI18n();
   const { project, threadId, summaries, recordWorkspaceLocation } = session;
-  const { settingsOpen, pluginsOpen, botsOpen, trajectoryAttention, rememberPluginTask } = surfaces;
+  const { settingsOpen, pluginsOpen, botsOpen, rememberPluginTask } = surfaces;
   const readOnly = useReadOnly();
   const botsEnabled = useLabsFeature("bots");
   const botsVisible = botsEnabled && (!readOnly || Boolean(services.capabilities?.bots));
@@ -80,7 +85,7 @@ export function WorkbenchRail({
     for (const row of summaries ?? []) {
       if (row.archived) continue;
       if (row.attention) return "attention";
-      if (row.failed) hasFailed = true;
+      if (row.failed && row.unread) hasFailed = true;
       else if (row.running) hasWorking = true;
       else if (row.unread) hasUnread = true;
     }
@@ -102,6 +107,7 @@ export function WorkbenchRail({
     status === "none" ? undefined : t(`common.navigation.railStatus.${status}`);
   return (
     <ApplicationRail
+      expanded={expanded}
       activeId={
         settingsOpen
           ? "settings"
@@ -135,7 +141,7 @@ export function WorkbenchRail({
         {
           id: "tasks",
           label: t("operations.schedules.title"),
-          icon: <RailTasksIcon filled={taskCenterOpen} />,
+          icon: <RailTasksIcon size={expanded ? 16 : undefined} filled={taskCenterOpen} />,
           onSelect: () =>
             requestNavigation(() => {
               surfaces.leavePlugins();
@@ -148,7 +154,9 @@ export function WorkbenchRail({
         {
           id: "plugins",
           label: t("settings.plugins.title"),
-          icon: <RailPluginsIcon filled={pluginsOpen} />,
+          icon: (
+            <RailPluginsIcon className={expanded ? "scale-115" : undefined} filled={pluginsOpen} />
+          ),
           onSelect: () =>
             requestNavigation(() => {
               rememberPluginTask();
@@ -156,6 +164,7 @@ export function WorkbenchRail({
               surfaces.leaveSettings();
               tasks.close();
               surfaces.openMarketplace();
+              if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
             }),
         },
         {
@@ -163,7 +172,7 @@ export function WorkbenchRail({
           label: t("bots.title"),
           status: botsStatus,
           statusLabel: railStatusLabel(botsStatus),
-          icon: <RailBotsIcon filled={botsOpen} />,
+          icon: <RailBotsIcon className={expanded ? "scale-115" : undefined} filled={botsOpen} />,
           onSelect: () =>
             requestNavigation(() => {
               surfaces.leavePlugins();
@@ -174,6 +183,7 @@ export function WorkbenchRail({
             }),
         },
       ].filter((item) => {
+        if (expanded && item.id === "home") return false;
         if (item.id === "bots") {
           return botsVisible;
         }
@@ -184,32 +194,66 @@ export function WorkbenchRail({
         );
       })}
       footer={
-        readOnly && !services.capabilities?.settings?.length ? null : (
-          <>
-            <UpdateIndicator services={services} />
-            <Button
-              variant="ghost-subtle"
-              size="rail"
-              data-kubai-trigger
-              active={settingsOpen}
-              className="relative"
-              aria-label={t("settings.title")}
-              title={t(trajectoryAttention ? "settings.attention" : "settings.title")}
-              aria-current={settingsOpen ? "page" : undefined}
-              onClick={() => showPanel("settings")}
-            >
-              <RailSettingsIcon filled={settingsOpen} />
-              {trajectoryAttention && (
-                <span
-                  aria-label={t("settings.trajectory.attention")}
-                  className="absolute top-1 right-1 size-2 rounded-full bg-[var(--color-settings-attention-indicator)]"
-                />
-              )}
-            </Button>
-          </>
+        expanded ? null : (
+          <WorkbenchRailFooter services={services} surfaces={surfaces} showPanel={showPanel} />
         )
       }
     />
+  );
+}
+
+export function WorkbenchRailFooter({
+  services,
+  surfaces: { settingsOpen, trajectoryAttention },
+  showPanel,
+  expanded = false,
+}: {
+  services: RailServices;
+  surfaces: Pick<Surfaces, "settingsOpen" | "trajectoryAttention">;
+  showPanel: (name: string) => void;
+  expanded?: boolean;
+}) {
+  const { t } = useI18n();
+  const readOnly = useReadOnly();
+  if (readOnly && !services.capabilities?.settings?.length) return null;
+  const update = <UpdateIndicator services={services} />;
+  return (
+    <>
+      {!expanded && update}
+      <Button
+        variant={expanded ? "ghost" : "ghost-subtle"}
+        size={expanded ? undefined : "rail"}
+        align={expanded ? "start" : undefined}
+        data-kubai-trigger
+        active={settingsOpen}
+        className={expanded ? "relative min-w-0 flex-1 gap-2" : "relative"}
+        aria-label={t("settings.title")}
+        title={
+          trajectoryAttention ? t("settings.attention") : expanded ? undefined : t("settings.title")
+        }
+        aria-current={settingsOpen ? "page" : undefined}
+        onClick={() => showPanel("settings")}
+      >
+        <RailSettingsIcon size={expanded ? 16 : undefined} filled={settingsOpen} />
+        {expanded && <span className="truncate">{t("settings.title")}</span>}
+        {trajectoryAttention && (
+          <span
+            className={
+              expanded
+                ? "ml-auto -mr-px flex w-(--icon-size-control) shrink-0 justify-center"
+                : "absolute top-1 right-1"
+            }
+          >
+            <span
+              aria-label={t("settings.trajectory.attention")}
+              role="img"
+              className="block size-2 rounded-full bg-[var(--color-settings-attention-indicator)]"
+            />
+          </span>
+        )}
+      </Button>
+      {expanded && update}
+    </>
   );
 }
 export function WorkspaceNavigation({

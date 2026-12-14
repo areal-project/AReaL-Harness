@@ -9,14 +9,12 @@ import type { Data, Snapshot } from "../services.js";
 import { SidebarDragSurface, type SidebarDropResolver } from "../sidebarDrag.js";
 import { useMinuteTick } from "../state/useMinuteTick.js";
 import {
-  type useSidebarNavigation,
   type CatalogRow,
   type SidebarNavigationProps,
   type SidebarSection,
 } from "../state/useSidebarNavigation.js";
 import { useSidebarActions } from "./SidebarScope.js";
 import { SidebarCustomSection } from "./SidebarCustomSection.js";
-import { SidebarOrganizeMenu } from "./SidebarOrganizeMenu.js";
 import { renderProjectGroups } from "./SidebarProjectGroup.js";
 import { EMPTY_ROWS } from "./sidebarRows.js";
 import { renderTaskRows } from "./SidebarTaskRows.js";
@@ -26,11 +24,9 @@ const EMPTY_PROJECTS: readonly Data[] = [];
 export const SidebarScrollTree = memo(function SidebarScrollTree({
   library,
   hasNonProjectlessProject,
-  hiddenProjects,
   hasAnyUnknownCatalog,
   projectId,
   threadId,
-  taskCenterOpen,
   collapsedProjects,
   projectVisibleCounts,
   toggleSidebarGroup,
@@ -44,8 +40,6 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   sortProjects,
   sortPinned,
   sortedGroups,
-  organize,
-  restoreHiddenProject,
   dragActiveType,
   dragBusy,
   overKey,
@@ -54,19 +48,14 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   existingSectionIds,
   unsectionedProjects,
   sectionProjectsMap,
-  openCreateSection,
   hasVisibleRows,
   pinnedProjects,
-  getVisibleOrder,
-  onUpgradeHistory,
 }: {
   library: NonNullable<Snapshot["library"]>;
   hasNonProjectlessProject: boolean;
-  hiddenProjects: readonly Data[];
   hasAnyUnknownCatalog: boolean;
   projectId: string | undefined;
   threadId: string;
-  taskCenterOpen: boolean;
   collapsedProjects: Record<string, boolean>;
   projectVisibleCounts: Record<string, number>;
   toggleSidebarGroup: (id: string) => void;
@@ -80,8 +69,6 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   sortProjects: string;
   sortPinned: string;
   sortedGroups: ReadonlyMap<string, readonly CatalogRow[]>;
-  organize: ReturnType<typeof useSidebarNavigation>["organize"];
-  restoreHiddenProject: ReturnType<typeof useSidebarNavigation>["restoreHiddenProject"];
   dragActiveType: string | undefined;
   dragBusy: boolean;
   overKey: string | undefined;
@@ -90,11 +77,8 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   existingSectionIds: ReadonlySet<string>;
   unsectionedProjects: readonly Data[];
   sectionProjectsMap: ReadonlyMap<string, readonly Data[]>;
-  openCreateSection: () => void;
   hasVisibleRows: boolean;
   pinnedProjects: readonly Data[];
-  getVisibleOrder: () => string[];
-  onUpgradeHistory?: () => void;
 }) {
   const readOnly = useReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
@@ -119,7 +103,6 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
     sortedGroups,
     collapsedProjects,
     projectVisibleCounts,
-    taskCenterOpen,
     projectId,
     threadId,
     search,
@@ -246,24 +229,6 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
               <NavAddProjectIcon className="size-3.5" />
             </Button>
           )}
-          <SidebarOrganizeMenu
-            libraryReadOnly={libraryReadOnly}
-            readOnly={readOnly}
-            archived={archived}
-            hiddenProjects={hiddenProjects}
-            libraryProjects={library.projects}
-            sortChats={sortChats}
-            sortProjects={sortProjects}
-            sortPinned={sortPinned}
-            requestNavigation={requestNavigation}
-            choose={choose}
-            openCreateSection={openCreateSection}
-            organize={organize}
-            restoreHiddenProject={restoreHiddenProject}
-            toggleArchive={toggleArchive}
-            onUpgradeHistory={onUpgradeHistory}
-            getVisibleOrder={getVisibleOrder}
-          />
         </SidebarDragSurface>
         <div id="sidebar-projects" hidden={projectsCollapsed}>
           {!projectsCollapsed && (
@@ -316,7 +281,7 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
                 if (row.archived || row.pinned) continue;
                 if (row.attention) rollupNeedsYou += 1;
                 else if (row.running) rollupWorking += 1;
-                else if (row.failed) rollupFailed += 1;
+                else if (row.failed && row.unread) rollupFailed += 1;
               }
             }
           }

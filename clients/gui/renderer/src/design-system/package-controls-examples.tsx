@@ -871,8 +871,7 @@ export function PopupAnchorExamples() {
         summaries={[]}
         projectId={project.id}
         threadId=""
-        taskCenterOpen={false}
-        pluginsOpen={false}
+        conversationActive
         sidebar
         visible
         appearance={{

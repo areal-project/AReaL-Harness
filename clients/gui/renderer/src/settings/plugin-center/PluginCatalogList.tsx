@@ -1,7 +1,8 @@
+import type { CSSProperties } from "react";
 import type { PluginSession } from "./usePluginSession.js";
 import { EmptyState } from "@areal/ui";
 import { useI18n } from "../../i18n/IntlProvider.js";
-import { Package, Plus } from "lucide-react";
+import { MoreHorizontal, Package, Plus } from "lucide-react";
 import { Switch } from "../../components/ui/switch.js";
 import { Button } from "../../components/ui/button.js";
 import type { PluginDetail } from "../pluginTypes.js";
@@ -12,6 +13,26 @@ import { pluginInterface } from "./pluginMetadata.js";
 const FEATURED = "\u0000featured";
 const featured = (item: PluginDetail) =>
   (item.interface as { featured?: unknown } | null | undefined)?.featured === true;
+function PluginRowInfo({ item, market }: { item: PluginDetail; market: boolean }) {
+  const name = item.displayName || item.name || item.id;
+  const metadata = market ? pluginInterface(item.interface) : null;
+  return (
+    <span className="plugin-row-info">
+      <span
+        className="plugin-resource-icon"
+        aria-hidden="true"
+        style={{ "--plugin-color": metadata?.brandColor } as CSSProperties}
+      >
+        {market ? Array.from(name)[0]?.toUpperCase() : <Package size={20} />}
+      </span>
+      <span>
+        <strong>{name}</strong>
+        <small>{metadata?.shortDescription || item.description || item.id}</small>
+      </span>
+    </span>
+  );
+}
+
 export function PluginCatalogList({
   session,
   operations,
@@ -79,11 +100,7 @@ export function PluginCatalogList({
           <section className="plugin-market-group" key={group.key}>
             <h2>{group.label}</h2>
             <div
-              className={
-                listRoute.kind === "installed" || audience === "personal"
-                  ? "plugin-row-list"
-                  : "plugin-catalog-grid"
-              }
+              className={listRoute.kind === "installed" ? "plugin-row-list" : "plugin-catalog-grid"}
             >
               {rows.map((item) => (
                 <article
@@ -108,15 +125,7 @@ export function PluginCatalogList({
                     })}
                     onClick={() => setSelected(item.id)}
                   >
-                    <span className="plugin-row-info">
-                      <span className="plugin-resource-icon">
-                        <Package size={20} />
-                      </span>
-                      <span>
-                        <strong>{item.displayName || item.name}</strong>
-                        <small>{item.description || item.id}</small>
-                      </span>
-                    </span>
+                    <PluginRowInfo item={item} market={listRoute.kind === "market"} />
                   </Button>
                   {listRoute.kind === "installed" ? (
                     <Switch
@@ -142,7 +151,7 @@ export function PluginCatalogList({
                     <Button
                       type="button"
                       variant="ghost-subtle"
-                      size={item.installed ? "sm" : "icon"}
+                      size="icon-lg"
                       aria-label={t("settings.pluginCenter.valuePluginValue2", {
                         value0: item.installed
                           ? t("settings.pluginCenter.manage")
@@ -152,7 +161,7 @@ export function PluginCatalogList({
                       disabled={busy || (!item.installed && disabled)}
                       onClick={() => (item.installed ? setSelected(item.id) : void quickAdd(item))}
                     >
-                      {item.installed ? t("settings.pluginCenter.added") : <Plus size={18} />}
+                      {item.installed ? <MoreHorizontal size={18} /> : <Plus size={18} />}
                     </Button>
                   )}
                 </article>

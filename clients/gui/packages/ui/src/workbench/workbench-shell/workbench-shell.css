@@ -85,6 +85,7 @@
   padding: 0 calc(var(--spacing-inline) * 3 / 2) 0 var(--spacing-field);
 }
 .sidebar-workspace-header strong {
+  margin-right: auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -97,8 +98,18 @@
   width: var(--spacing-control);
   height: var(--spacing-control);
 }
-.sidebar-with-rail .sidebar-tools {
-  padding-top: 0;
+.sidebar-links {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.sidebar-links .application-rail-status-dot {
+  top: 50%;
+  transform: translateY(-50%);
+  right: var(--spacing-inline);
+}
+.sidebar-footer:empty {
+  display: none;
 }
 .sidebar-chrome {
   height: var(--shell-bar-height);
@@ -113,10 +124,10 @@
   -webkit-app-region: no-drag;
 }
 .sidebar-tools {
-  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline) var(--spacing-inline);
+  padding: 0 var(--spacing-inline) var(--spacing-field);
   display: flex;
   flex-direction: column;
-  gap: calc(var(--spacing-inline) / 2);
+  flex-shrink: 0;
 }
 .sidebar-scroll {
   flex: 1;
@@ -299,7 +310,8 @@
   .areal-workbench:has(.sidebar[data-collapsed="true"]) .workspace-header {
     padding-left: max(var(--spacing-field), var(--window-inset));
   }
-  .areal-workbench:has(.sidebar:not(.settings-sidebar):not([data-collapsed="true"])) > .work-area {
+  .areal-workbench:has(.sidebar:not(.settings-sidebar):not([data-collapsed="true"]))
+    > :is(.work-area, .bots-workspace-root) {
     display: none;
   }
   .sidebar-resize {
@@ -606,8 +618,9 @@
 }
 
 .navigation-task-row {
-  min-height: var(--navigation-row-height);
-  padding: calc((var(--navigation-row-height) - var(--line-height-ui-sm)) / 2) var(--spacing-inline);
+  height: var(--spacing-control);
+  min-height: var(--spacing-control);
+  padding: 0 var(--spacing-inline);
   border-radius: var(--radius-navigation);
   font-size: var(--text-ui-caption);
   font-weight: var(--ui-font-weight);
@@ -623,16 +636,19 @@
   background: var(--color-navigation-selected);
 }
 
-/* 显隐交给 HoverActions；这里只负责定位，标题在操作区可见时让出空间。 */
+/* 操作区和状态槽各自保留宽度，悬停与执行状态变化不移动标题。 */
 .task-row-actions {
   position: absolute;
-  right: var(--spacing-inline);
+  right: calc(var(--spacing-inline) * 2 + var(--icon-size-control));
   top: 50%;
   transform: translateY(-50%);
   gap: var(--spacing-inline);
 }
-.navigation-task-row:is(:hover, :has(:focus-visible), :has([data-popup-open])) .task-row-title {
-  padding-right: calc(var(--spacing-control-xs) * 3 + var(--spacing-inline) * 2);
+.task-row-title {
+  padding-right: calc(var(--spacing-control-xs) + var(--spacing-inline));
+}
+.navigation-task-row[data-task-view="tree"] {
+  padding-left: calc(var(--spacing-inline) * 9 / 2);
 }
 .navigation-task-title {
   font-size: var(--text-ui-caption);
@@ -684,17 +700,6 @@
   background: var(--color-navigation-selected);
 }
 
-.sidebar-project-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-inline);
-  min-height: var(--navigation-row-height);
-  padding: 0 var(--spacing-inline) 0 calc(var(--spacing-inline) * 4);
-  font-size: var(--text-ui-caption);
-  color: var(--color-foreground-subtle);
-}
-
 .sidebar-archived-notice {
   display: flex;
   flex-direction: column;
@@ -703,6 +708,11 @@
   padding: var(--spacing-inline);
   font-size: var(--text-ui-caption);
   color: var(--color-foreground-subtle);
+}
+
+/* 整行居中缩放会让左侧文件夹图标和项目名在按下时向右跳。 */
+.project-row > button[aria-controls]:active {
+  scale: none;
 }
 
 .project-row-rollup {
@@ -748,10 +758,6 @@
   background: var(--color-status-attention);
 }
 
-.project-row-rollup-dot[data-status="failed"] {
-  background: var(--color-status-error);
-}
-
 .project-row-rollup-arc {
   width: var(--spacing-3);
   height: var(--spacing-3);
@@ -778,7 +784,7 @@
 }
 
 .application-rail-status-dot[data-status="failed"] {
-  background: var(--color-status-error);
+  background: var(--color-status-attention);
 }
 
 .application-rail-status-dot[data-status="unread"] {

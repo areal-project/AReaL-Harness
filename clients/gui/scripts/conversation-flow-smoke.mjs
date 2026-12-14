@@ -253,14 +253,14 @@ try {
     );
     assert.equal(await paused.locator(".user-message").count(), 1);
     for (const [state, expected] of [
-      ["recovery", "服务恢复时发现本轮没有终态记录"],
+      ["recovery", "服务恢复后，无法确认上次执行结果"],
       ["waiting", "正在等待重试"],
       ["recovered", "重试后已恢复"],
       ["exhausted", "回复未完成"],
       ["otherFailure", "重试已停止"],
     ]) {
       await reading.getByLabel("活动状态", { exact: true }).selectOption(state);
-      await reading.getByText(expected, { exact: false }).waitFor();
+      await reading.locator(".messages").getByText(expected, { exact: false }).waitFor();
       if (state !== "exhausted")
         assert.equal(await reading.locator('[data-retry-state="exhausted"]').count(), 0);
       if (["recovered", "exhausted", "otherFailure"].includes(state)) {
