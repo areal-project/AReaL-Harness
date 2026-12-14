@@ -1,0 +1,27 @@
+Cargo.lock
+  s_678e3b9e105a8d::t_c277d0c4b9191b 411,3311-3325,3524-3532,4903-4908
+core/host/src/workbench_submissions.rs
+  s_678e3b9e105a8d::t_8df428a864ecec 171-172,187-188,893-894,945-946,1017-1092
+core/protocol/Cargo.toml
+  s_678e3b9e105a8d::t_052d36f9731489 14-16
+core/protocol/src/submissions.rs
+  s_678e3b9e105a8d::t_25c5b60557683f 80-82,136-146,166-168,171-188,200,256-258,262,265,318,323
+core/protocol/src/submissions/pbt.rs
+  s_678e3b9e105a8d::t_748d4917d73125 1-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "899e3972019625fedf76c9afdfd63b92bc1994c0",
+  "prompts": {},
+  "sessions": {
+    "s_678e3b9e105a8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273e2-7342-7580-befd-ab4042bf93c4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
