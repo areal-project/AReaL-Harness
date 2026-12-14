@@ -312,6 +312,10 @@ kbd {
   color: var(--color-foreground);
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
+/* 整行居中缩放会让左侧文件夹图标和项目名在按下时向右跳。 */
+.project-row > button[aria-controls]:active {
+  scale: none;
+}
 [data-sidebar-pinned] {
   padding-bottom: calc(var(--spacing-inline) * 3 / 4);
   margin-bottom: calc(var(--spacing-inline) * 3 / 4);

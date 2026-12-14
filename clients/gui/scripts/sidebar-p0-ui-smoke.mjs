@@ -77,6 +77,25 @@ try {
     0,
   );
   assert.equal(await sidebar.locator(".sidebar-footer").innerText(), "设置");
+  // 按住整行按钮时检查图标位置，松开后再测会错过按压缩放。
+  const projectToggle = sidebar.locator('button[aria-controls="project-threads-p-active"]');
+  const folder = projectToggle.locator("svg");
+  for (const expanded of [false, true]) {
+    const before = await folder.boundingBox();
+    assert.ok(before);
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await page.mouse.down();
+    try {
+      await projectToggle.evaluate(async (button) => {
+        await Promise.all(button.getAnimations().map((animation) => animation.finished));
+      });
+      assert.deepEqual(await folder.boundingBox(), before, "Project icon moved while pressed");
+    } finally {
+      await page.mouse.up();
+    }
+    assert.equal(await projectToggle.getAttribute("aria-expanded"), String(expanded));
+  }
+
   const row = page.getByTestId("task-item-t-2");
   const geometry = () =>
     page.evaluate(() =>
