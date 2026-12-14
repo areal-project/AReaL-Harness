@@ -1,3 +1,7 @@
+export function lastFinishedTurnId(turns?: readonly { id: string; status: string }[]) {
+  return turns?.findLast((turn) => turn.status !== "inProgress")?.id;
+}
+
 export type ReviewScope =
   | NonNullable<
       Extract<import("./services.js").CommandParams<"workspace">, { operation: "review" }>["scope"]

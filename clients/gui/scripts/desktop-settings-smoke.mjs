@@ -176,14 +176,14 @@ export function desktopSettingsSmoke(scratch, workspace) {
         if (!(await page.locator(".terminal-pane").isVisible()))
           await page.keyboard.press("Control+Backquote");
         await page.locator(".terminal-pane").waitFor();
-        const tabs = page.getByRole("tablist", { name: "终端实例", exact: true }).getByRole("tab");
+        const tabs = page.getByRole("tablist", { name: "终端列表", exact: true }).getByRole("tab");
         while (await tabs.count()) {
           const count = await tabs.count();
           await button("关闭当前终端").click();
           await page.waitForFunction(
             (count) =>
               [...document.querySelectorAll('[role="tablist"]')]
-                .find((element) => element.getAttribute("aria-label") === "终端实例")
+                .find((element) => element.getAttribute("aria-label") === "终端列表")
                 ?.querySelectorAll('[role="tab"]').length < count,
             count,
           );

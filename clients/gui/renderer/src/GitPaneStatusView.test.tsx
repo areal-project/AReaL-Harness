@@ -1,11 +1,50 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { lastFinishedTurnId } from "./gitReviewState.js";
 import { EMPTY_REVIEW_FLAGS, GitPaneEmptyView, GitPaneErrorView } from "./GitPaneStatusView.js";
 
 vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
 
 describe("GitPaneStatusView", () => {
+  it.each(["failed", "interrupted"] as const)(
+    "keeps the last %s turn and explains why it can't be compared",
+    (status) => {
+      const turns = [
+        { id: "older", status: "completed" },
+        { id: "latest", status },
+        { id: "active", status: "inProgress" },
+      ];
+      expect(lastFinishedTurnId(turns)).toBe("latest");
+      const html = renderToStaticMarkup(
+        <GitPaneEmptyView
+          scope="last-turn"
+          flags={{ ...EMPTY_REVIEW_FLAGS, turnStatus: status }}
+          notice=""
+          hasUnavailableFiles={false}
+          unavailableHeading=""
+          hasTurn
+          onSelectScope={vi.fn()}
+          onRefresh={vi.fn()}
+        />,
+      );
+      expect(html).toContain(`review.empty.${status}`);
+      expect(html).toContain("review.empty.incomplete");
+      expect(html).not.toMatch(/errors.generic|review.error.retry|review.empty.noChanges|<button/);
+    },
+  );
+
+  it("keeps the detail without offering a deterministic retry", () => {
+    const html = renderToStaticMarkup(
+      <GitPaneErrorView
+        presented={{ message: "failure", action: "retry", retryable: false, detail: "detail" }}
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(html).toContain("review.error.details");
+    expect(html).not.toContain("review.error.retry");
+  });
+
   it("renders non-git directory state with turn review switch when turn exists", () => {
     const html = renderToStaticMarkup(
       createElement(GitPaneEmptyView, {

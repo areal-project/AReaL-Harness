@@ -14,6 +14,8 @@
 
 本机 WebSocket 的单个响应受 1 MiB 上限约束。响应超限时，仅原请求返回 `LIMIT_EXCEEDED` 与 `reason:responseTooLarge`，连接继续可用；这不证明写入未受理，已有 commandId 仍须查询原回执。后台工作区改动摘要使用 `workspace.review` 的 `summaryOnly:true`，省略 diff 与行级 hunks，保留文件增删统计；完整审查仍按普通请求读取。
 
+通过 `desktop.command` 请求整轮 `workspace.turnReview` 时，若目标轮次失败或中断，响应保留原 `turnId`，并返回 `turnStatus`（`failed` 或 `interrupted`）、空文件列表和空差异。此时无法比较整轮版本，工作区仍可能有已写入的更改。
+
 `desktop.command` 的预测建议请求与取消按只读查询准入，使用有界查询队列，不占普通命令队列。项目连接正在恢复时，依赖 Core 的普通工作区与会话命令返回 `RECONNECTING`；明确连接、核对与中断入口保留。恢复不会重放未决写入。
 
 当前实现提供认证后的项目管理、停止回执、状态订阅、旧服务迁移、来源导入、旧秘密退役、提交 journal 和固定凭据槽。Remote Gateway、定时激活与准备、provider subscription transport 和防休眠由 Host 持有；GUI 通过 Host 使用这些服务。`hello` 声明 `projects`、`stopOperations`、`subscriptions`、`legacyMigration`、`guiImport`、`submissionJournal`、`credentialVault`、`remoteState`、`remoteGatewayV1`、`subscriptionOwnerV1`、`activity`、`scheduledActivation`、`scheduledPreparation`、`powerV1` 和 `updates`。客户端按能力协商，开发布局仍可对受控更新返回 `updateUnavailable`。系统服务安装和受控更新接口已实现，完整 H0–H4 验收仍未完成；协议定义不代表真机、真实登录或签名安装包验收通过。另见[实施规格](../development/shared-host-spec.md)、[所有权决策](../adr/0016-shared-host.md)与[每项目服务契约](local-service.md)。
@@ -163,6 +165,8 @@ GUI 来源的新项目登记由 Host 生成首次 `LaunchInputs`，不等待 Nod
 项目外目录的 `projectless` 命令与本机附件的 `projectless.command` 共用 Rust Host 所有者。Host 先将原 requestId 和规范目录写入来源的预约文件，再创建目录与登记项目；重复请求只能恢复原目录，不能改绑，已有普通项目目录不能被转成项目外任务。预约与登记跨异步调用串行处理。模型目录复用 Host 的配置与订阅投影，响应不含端点或凭据值。
 
 本机附件的 `terminal.command` 将 GUI 终端的创建、读取、控制与原提交核对交给 Host；执行目录沿已登记的 Thread 归属解析，专用 Core 租约只归原附件。GUI 的 turn/thread 回收选项仍映射到 Core 的连接生命周期，窗口断开即撤销租约。重复创建只核对原回执，不再次启动进程；退出前须确认已登记进程的清理状态。
+
+显式新建终端可按需唤醒空闲休眠的项目，保留手动停止状态。创建尚未发出时，关闭标签会取消启动。已发出但结果未知时，须先查原请求。
 
 资源入口的 `inspect` 和 `status` 只读当前来源的 Host journal 与 Core 连接，不启动停止的项目。进程只公开可执行文件名；失效连接和不完整观察保留为 unavailable，未决提交公开原线程与等待状态。独立会话创建公开经核对的原请求 ID，诊断据此在原执行项目查询回执。诊断不包含提交参数或草稿。状态读取也能显示停机导入保留的原创建记录。它们只作诊断展示，不加入运行日志或后台活动判断。`status` 省略已退休 Node 后台的客户端数和活动命令数，不用控制连接数或空值冒充这些计数。
 

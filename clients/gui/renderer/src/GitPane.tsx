@@ -459,6 +459,7 @@ export function GitPane({
           nonGit: result.git === false,
           truncated: result.truncated === true,
           inProgress: result.inProgress === true,
+          turnStatus: result.turnStatus,
         });
         setUnavailableFiles(result.unavailableFiles ?? []);
         const patches = result.diff.split(/(?=^diff --git )/m).filter(Boolean);

@@ -31,6 +31,7 @@ import {
 } from "@/terminal/terminalComposedInputFallback.js";
 import { normalizePowerShellReadlineRedraw } from "@/terminal/terminalDataTransform.js";
 import { getHttpLinksForTerminalBufferLine } from "@/terminal/terminalLinks.js";
+import { terminalCanAttach } from "./terminalWorkspace.js";
 import { mergeTerminalTheme } from "@/terminal/terminalTheme.js";
 import {
   sidePaneTerminalSessionRegistry,
@@ -345,6 +346,7 @@ export function TerminalSession({
     // 组件卸载只 detach DOM、不 dispose；重挂按 persistentKey 复用，scrollback 跨 workspace 保活。
     // 原路径（下侧 terminal，不传 persistentKey）字节级不变。
     if (persistentKey) {
+      if (workspaceKey && !terminalCanAttach(workspaceKey, persistentKey)) return;
       terminalProfileThemeRef.current = undefined;
       const existingEntry = sidePaneTerminalSessionRegistry.get(persistentKey);
 
@@ -531,6 +533,7 @@ export function TerminalSession({
         key: persistentKey,
         term,
         fitAddon,
+        creating: true,
         terminalId: "",
         cwd: cwd ?? "",
         // workspaceKey 用于 workspace tab 真正关闭时按 workspace 批量回收（对称下侧 openWorkspaceKeys）。
@@ -574,6 +577,7 @@ export function TerminalSession({
             void services.terminalService.dispose({ id }).catch(() => {});
             return;
           }
+          entry.creating = false;
           entry.terminalId = id;
           hostEl.dataset.terminalId = id;
           terminalIdRef.current = id;

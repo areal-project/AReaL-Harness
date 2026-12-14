@@ -139,6 +139,7 @@ export function usePanelNavigation(
     }
     if (name === "terminal") {
       if (isTerminalTab(panel) || panel === "terminal") workspacePanels.selectPanel("launcher");
+      if (!terminalOpen && project && threadId) ensureTerminal(terminalOwner(project.id, threadId));
       setTerminalOpen((value) => !value);
       return;
     }

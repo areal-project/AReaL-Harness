@@ -114,6 +114,7 @@ export type Review = {
   git?: boolean;
   truncated?: boolean;
   inProgress?: boolean;
+  turnStatus?: "failed" | "interrupted";
 };
 export type Settings = {
   worktreeRoot: string;
@@ -242,6 +243,9 @@ export function review(value: unknown): value is Review {
     ["root", "head", "base", "diff", "scope", "token"].every(
       (key) => typeof value[key] === "string",
     ) &&
+    (value.turnStatus === undefined ||
+      value.turnStatus === "failed" ||
+      value.turnStatus === "interrupted") &&
     (value.unavailableFiles === undefined ||
       (Array.isArray(value.unavailableFiles) &&
         value.unavailableFiles.every(
