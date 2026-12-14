@@ -1,3 +1,4 @@
+import { checkComposerTransitions } from "./support/composer-transitions.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
@@ -18,6 +19,8 @@ const sources = [
   "renderer/src/state/useSessionNavigation.ts",
   "renderer/src/state/useSidebarNavigation.ts",
   "renderer/test-fixtures/navigation-cache.tsx",
+  "renderer/test-fixtures/composer-transitions.ts",
+  "scripts/support/composer-transitions.mjs",
 ];
 const sourceHashes = Object.fromEntries(
   await Promise.all(
@@ -162,13 +165,68 @@ try {
       ["插件", "plugins", ".plugin-center-workspace"],
       ["AReaL Bot", "bots", ".bots-workspace-root"],
     ];
-    const show = async (name, view, selector) => {
-      await link(name).click();
+    report.presses = {};
+    const press = async (button) => {
+      await button.hover();
+      const sample = (count) =>
+        button.evaluate(async (el, count) => {
+          const frames = [];
+          for (let i = 0; i < count; i++) {
+            await new Promise(requestAnimationFrame);
+            const nodes = [
+              el,
+              el.querySelector("svg"),
+              el.querySelector("span"),
+              el.closest('[data-testid="areal-sidebar"]'),
+            ];
+            frames.push({
+              active: el.matches(":active"),
+              rects: nodes.map((node) => {
+                const { left, width } = node.getBoundingClientRect();
+                return [left, width];
+              }),
+            });
+          }
+          return frames;
+        }, count);
+      const name = await button.getAttribute("aria-label");
+      const frames = await sample(1);
+      await page.mouse.down();
+      try {
+        frames.push(...(await sample(3)));
+      } finally {
+        await page.mouse.up();
+      }
+      frames.push(...(await sample(2)));
+      assert.deepEqual(
+        frames.map((frame) => frame.active),
+        [false, true, true, true, false, false],
+      );
+      report.presses[name] = frames[0].rects.map((pair, i) =>
+        pair.map((_, j) => {
+          const values = frames.map((frame) => frame.rects[i][j]);
+          return Math.max(...values) - Math.min(...values);
+        }),
+      );
+    };
+    const show = async (name, view, selector, desktop = false) => {
+      if (desktop) await press(link(name));
+      else await link(name).click();
       await page.locator(`[data-view="${view}"] ${selector}`).waitFor();
     };
     await thread.click();
     for (const [name, view, selector] of pages) {
-      await show(name, view, selector);
+      await show(name, view, selector, true);
+      if (view === "bots") {
+        const title = page.locator(".bots-workspace-root:visible .bot-header-name");
+        const left = () => title.evaluate((node) => node.getBoundingClientRect().left);
+        report.botTitle = [await left()];
+        await page.getByTestId("bots-workspace").waitFor();
+        report.botTitle.push(await left());
+        await page.evaluate(() => window.navigationFixture.releaseBots());
+        await page.getByTestId("bot-active-name").waitFor();
+        report.botTitle.push(await left());
+      }
       assert.equal(await sidebar.getAttribute("data-collapsed"), "false");
       assert.equal(await link(name).getAttribute("aria-current"), "page");
       assert.equal(await sidebar.locator('.navigation-task-row[aria-current="page"]').count(), 0);
@@ -184,6 +242,9 @@ try {
         .waitFor();
       assert.equal(await thread.getAttribute("aria-current"), "page");
     }
+    await press(sidebar.getByTestId("task-new-button"));
+    await press(link("设置"));
+    await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 420, height: 800 });
     for (const [name, view, selector] of pages) {
       await toggle("展开侧栏").click();
@@ -196,6 +257,16 @@ try {
       await sidebar.getByTestId("task-new-button").click();
       await page.locator('[data-view="workspace"][data-thread-id=""] .work-area').waitFor();
     }
+  }
+  if (!baseline) {
+    report.composer = await checkComposerTransitions(browser, page.url(), evidence);
+    assert.equal(Object.keys(report.presses).length, 5);
+    for (const [name, deltas] of Object.entries(report.presses))
+      assert.ok(
+        deltas.flat().every((delta) => delta === 0),
+        name + " moved on press",
+      );
+    assert.equal(new Set(report.botTitle).size, 1, "Bot title moved during cold open");
   }
   assert.equal(errors.length, 0);
   assert.equal(

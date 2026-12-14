@@ -76,6 +76,21 @@ describe("TurnExecution paused presentation", () => {
 });
 
 describe("TurnActivity", () => {
+  it.each([
+    ["response", [], "chat.activity.waitingForResponse"],
+    [
+      "continuation",
+      [{ ...turn.items[0], status: "completed", success: true }],
+      "chat.activity.waitingForContinuation",
+    ],
+  ] as const)("distinguishes waiting for model %s from reasoning", (_, items, label) => {
+    const markup = renderToStaticMarkup(
+      createElement(TurnActivity, { turn: { ...turn, items }, project, threadId: "thread" }),
+    );
+    expect(markup).toContain(label);
+    expect(markup).not.toContain("chat.activity.thinking");
+  });
+
   it("states a running long command in one line with only its summary", () => {
     const markup = renderToStaticMarkup(
       createElement(TurnActivity, { turn, project, threadId: "thread" }),

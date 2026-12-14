@@ -170,7 +170,7 @@ export function TurnActivity({
     ? `${t("chat.timeline.retry.waiting", { attempts: retry.attempts })}${retry.delayMs != null ? ` ${t("chat.timeline.retry.delay", { seconds: retry.delayMs / 1000 })}` : ""}`
     : compacting && animate
       ? t("chat.timeline.compaction.running")
-      : activityLabel(project, threadId, modelRetry ? turn : { ...turn, modelRetry: undefined });
+      : activityLabel(project, threadId, modelRetry ? turn : { ...turn, modelRetry: undefined }, t);
   // 需要你注意的状态只在这一行表达：图标着色、文字加深，不再在过程标题或其他位置重复。
   const tone =
     !(project.state?.threads?.[threadId]?.executionConnected ?? project.state?.connected) ||
@@ -186,11 +186,7 @@ export function TurnActivity({
       {currentTool ? (
         <ThinkingStatus lines="single" label={detail ? `${label} ${detail}` : label} />
       ) : animate && !unconfirmed ? (
-        <ThinkingStatus
-          lines="single"
-          fallbackLabel={t("chat.activity.thinking")}
-          label={summary || (/^(等待模型|正在思考)/.test(label) ? undefined : label)}
-        />
+        <ThinkingStatus lines="single" fallbackLabel={label} label={summary} />
       ) : (
         <p className="execution-status" role="status" data-tone={tone}>
           {tone && <CircleAlert size={14} aria-hidden="true" />}

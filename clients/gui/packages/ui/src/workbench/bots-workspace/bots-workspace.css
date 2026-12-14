@@ -727,6 +727,11 @@
   min-width: 0;
 }
 
+/* 懒加载和网关读取时的纯文字标题，预留 lg 按钮的起始边框与内距。 */
+.bot-header-identity > .bot-header-name {
+  margin-inline-start: calc(var(--border-width-default) + var(--spacing-1) * 2.5);
+}
+
 .bot-header-name {
   margin: 0;
   font-size: var(--text-ui-base);

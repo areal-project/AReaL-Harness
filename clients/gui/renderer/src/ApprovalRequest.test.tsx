@@ -84,7 +84,10 @@ describe("approval and activity summaries", () => {
     const html = render(
       locale,
       createElement(TurnActivity, {
-        turn: { status: "inProgress", items: [] },
+        turn: {
+          status: "inProgress",
+          items: [{ id: "r", type: "reasoning", summary: [], content: ["private"] }],
+        },
         project: { state: { connected: true } },
         threadId: "thread",
       }),
@@ -92,6 +95,37 @@ describe("approval and activity summaries", () => {
     expect(html).toContain('data-content="fallback"');
     expect(html).toContain(label);
   });
+  it.each([
+    ["zh-CN", "等待模型响应…", "等待模型继续…"],
+    ["en", "Waiting for the model to respond…", "Waiting for the model to continue…"],
+  ] as const)(
+    "distinguishes the two %s waits without a public summary",
+    (locale, initial, afterTool) => {
+      const activity = (items: Data[]) =>
+        render(
+          locale,
+          createElement(TurnActivity, {
+            turn: { status: "inProgress", items },
+            project: { state: { connected: true } },
+            threadId: "thread",
+          }),
+        );
+      const waiting = activity([]);
+      expect(waiting).toContain('data-content="fallback"');
+      expect(waiting).toContain(initial);
+      expect(
+        activity([
+          {
+            id: "tool",
+            type: "dynamicToolCall",
+            tool: "fs_read",
+            status: "completed",
+            success: true,
+          },
+        ]),
+      ).toContain(afterTool);
+    },
+  );
   it("locks approval buttons while keeping deny available for deferred large arguments", () => {
     const html = approval({
       requestId: "req-big",

@@ -1,3 +1,4 @@
+import { Skeleton } from "@areal/ui";
 import { ComposerActionButton } from "@areal/ui/compositions";
 import { Pause } from "lucide-react";
 import { setApplicationPreferences } from "../settings/applicationPreferences.js";
@@ -25,7 +26,7 @@ export function composerLeadingActions({
   configure: (values: Data) => Promise<void>;
   project: Data;
 }) {
-  const { key, config, queueEditor, running, t, draft } = session;
+  const { key, config, queueEditor, t, draft } = session;
   const { reconciling, reconcileUnknown } = recovery;
   return (
     <>
@@ -40,22 +41,24 @@ export function composerLeadingActions({
           {t(reconciling ? "recovery.checkingOriginal" : "recovery.checkOriginal")}
         </Button>
       )}
-      {!session.readOnly && (
+      {!session.readOnly && !session.executionPermission && (
+        <Skeleton shape="pill" className="w-20" />
+      )}
+      {!session.readOnly && session.executionPermission && (
         <ComposerPermissionMenu
           value={session.executionPermission}
           configuration={config}
           permissionsSupported={project.core?.features?.permissionPresets === true}
           fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
-          disabled={session.controlsDisabled || !!queueEditor.edit || !!running || !config}
+          disabled={session.controlsDisabled || session.selectorsLocked}
           pending={session.configuring}
           lockedReadOnly={session.taskManagement || session.executionPermission === "readOnly"}
           onClose={() => draft.api.current?.focus()}
           onChange={(mode) => {
             if (
               session.readOnly ||
-              queueEditor.edit ||
+              session.selectorsLocked ||
               session.disabled ||
-              running ||
               sending.has(key) ||
               !config
             )
@@ -75,8 +78,7 @@ export function composerLeadingActions({
           disabled={
             session.readOnly ||
             session.controlsDisabled ||
-            !!queueEditor.edit ||
-            !!running ||
+            session.selectorsLocked ||
             config?.profile?.readOnly === true
           }
           pending={session.configuring}
@@ -104,6 +106,8 @@ export function composerSubmitControl(
 ) {
   const { executionBlocked, submitTestId = "chat-send-button" } = context;
   const { queueEditor, ordinary, running, desktopUnsupported, t, draft } = session;
+  // 已送出的正文仍在草稿中等待回执，不代表用户又输入了排队内容。
+  const hasFollowUp = !session.outgoing && !session.emptyDraft;
   const stopLabel = session.stopping
     ? t(ordinary ? "chat.turn.pauseRequested" : "chat.turn.stopRequested")
     : ordinary
@@ -116,7 +120,7 @@ export function composerSubmitControl(
         variant="secondary"
         size="icon"
         mode="stop"
-        emphasis={session.activePendingRequest || !session.emptyDraft ? "secondary" : "primary"}
+        emphasis={session.activePendingRequest || hasFollowUp ? "secondary" : "primary"}
         aria-label={stopLabel}
         aria-busy={session.stopping || undefined}
         disabled={executionBlocked || session.stopping}
@@ -154,7 +158,7 @@ export function composerSubmitControl(
     >
       <SendMessageIcon className="size-5" />
     </ComposerActionButton>
-  ) : running && session.emptyDraft ? (
+  ) : running && !hasFollowUp ? (
     stopControl
   ) : running ? (
     <div className="flex items-center gap-[calc(var(--spacing-inline)/2)]">

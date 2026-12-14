@@ -58,6 +58,22 @@ const observed = vi.hoisted(() => ({
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof import("react")>();
+  const effect = (fn: () => void | (() => void), deps?: unknown[]) => {
+    if (!hooks.mounted) return react.useEffect(fn, deps);
+    const index = hooks.effectIdx++;
+    const prev = hooks.effects[index];
+    const changed =
+      !prev ||
+      !deps ||
+      !prev.deps ||
+      deps.length !== prev.deps.length ||
+      deps.some((value, i) => !Object.is(value, prev.deps![i]));
+    if (changed) {
+      prev?.cleanup?.();
+      const cleanup = fn() || undefined;
+      hooks.effects[index] = { deps, cleanup };
+    }
+  };
   return {
     ...react,
     useId: () => `id-${hooks.idIdx++}`,
@@ -89,22 +105,8 @@ vi.mock("react", async (importOriginal) => {
       if (!hooks.refs.has(index)) hooks.refs.set(index, { current: initial });
       return hooks.refs.get(index);
     },
-    useEffect: (fn: () => void | (() => void), deps?: unknown[]) => {
-      if (!hooks.mounted) return react.useEffect(fn, deps);
-      const index = hooks.effectIdx++;
-      const prev = hooks.effects[index];
-      const changed =
-        !prev ||
-        !deps ||
-        !prev.deps ||
-        deps.length !== prev.deps.length ||
-        deps.some((value, i) => !Object.is(value, prev.deps![i]));
-      if (changed) {
-        prev?.cleanup?.();
-        const cleanup = fn() || undefined;
-        hooks.effects[index] = { deps, cleanup };
-      }
-    },
+    useEffect: effect,
+    useLayoutEffect: effect,
   };
 });
 

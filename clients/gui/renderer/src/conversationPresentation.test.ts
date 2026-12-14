@@ -926,11 +926,16 @@ describe("Timeline notice anchoring", () => {
   it("reports running compaction in activityLabel", () => {
     const project = { state: { connected: true, threads: { t: { executionConnected: true } } } };
     expect(
-      activityLabel(project, "t", {
-        status: "inProgress",
-        items: [{ id: "r1", type: "reasoning", summary: ["thinking"] }],
-        trace: { activities: [{ id: "c1", kind: "compaction", status: "running" }] },
-      }),
+      activityLabel(
+        project,
+        "t",
+        {
+          status: "inProgress",
+          items: [{ id: "r1", type: "reasoning", summary: ["thinking"] }],
+          trace: { activities: [{ id: "c1", kind: "compaction", status: "running" }] },
+        },
+        t,
+      ),
     ).toBe("正在压缩上下文…");
   });
 
@@ -1258,6 +1263,7 @@ describe("inline <think> projection", () => {
           },
         ],
       },
+      t,
     );
     expect(streamingLabel).toBe("正在思考…");
   });

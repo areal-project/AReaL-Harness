@@ -54,9 +54,11 @@ export function ContextMeter({
   anchor?: HTMLElement | null;
 }) {
   const { t } = useI18n();
-  const { result, busy, error, read } = useContextUsage(project, thread, action);
+  const configured =
+    !thread || !!(project.configurations?.[thread.id] ?? thread.desktop?.configuration);
+  const { result, busy, error, read } = useContextUsage(project, thread, action, configured);
   const [open, setOpen] = useState(false);
-  const reading = result?.contextUsage,
+  const reading = configured ? result?.contextUsage : undefined,
     budget = reading?.budget,
     estimate = reading?.kind === "ready" ? reading.estimate : null;
   const percent =
@@ -108,6 +110,7 @@ export function ContextMeter({
             size="icon"
             shape="pill"
             aria-label={t("chat.context.occupancy")}
+            aria-description={percent === null ? t("chat.context.noEstimate") : undefined}
             title={label}
             data-testid="context-meter"
           />
@@ -121,6 +124,7 @@ export function ContextMeter({
             cy="12"
             r="8"
             pathLength="100"
+            strokeOpacity={percent === null ? 0 : 1}
             strokeDasharray={`${percent ?? 0} 100`}
           />
         </svg>

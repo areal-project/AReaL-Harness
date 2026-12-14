@@ -13,6 +13,14 @@ export const conversationMessages = {
   "chat.submission.starting": { "zh-CN": "正在启动聊天", en: "Starting your chat" },
   "chat.submission.sending": { "zh-CN": "正在发送消息", en: "Sending your message" },
   "chat.submission.context": { "zh-CN": "附加的上下文", en: "Attached context" },
+  "chat.activity.waitingForResponse": {
+    "zh-CN": "等待模型响应…",
+    en: "Waiting for the model to respond…",
+  },
+  "chat.activity.waitingForContinuation": {
+    "zh-CN": "等待模型继续…",
+    en: "Waiting for the model to continue…",
+  },
   "chat.activity.thinking": { "zh-CN": "正在思考…", en: "Thinking…" },
   "chat.activity.action": {
     "zh-CN":

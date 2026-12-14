@@ -332,7 +332,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   };
 
   const configure = async (values: Data) => {
-    if (readOnly || queueEditor.edit || disabled || running || sending.has(key) || !config) return;
+    if (readOnly || session.selectorsLocked || disabled || sending.has(key) || !config) return;
     const requestId = session.configuration.begin(config.revision);
     markSending(key, true);
     try {

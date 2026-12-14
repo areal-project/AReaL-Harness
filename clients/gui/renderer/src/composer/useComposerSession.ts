@@ -26,7 +26,7 @@ import { recoveryMessage, type RecoveryFailure } from "../recoveryPresentation.j
 import { attachmentDrafts, sending } from "../composerDraftAttachments.js";
 import type { ComposerContext } from "./types.js";
 import { useComposerDraft, useComposerDraftRestoration } from "./useComposerDraft.js";
-import { markSending, subscribeSending } from "./sending.js";
+import { isLocalSend, markSending, subscribeSending } from "./sending.js";
 
 export function useComposerSession({
   project,
@@ -56,13 +56,15 @@ export function useComposerSession({
   const awaitingProjection =
     pendingMessage?.accepted === true && !pendingMessageProjected(thread.turns, pendingMessage);
   const outgoing = busy ? pendingMessage : undefined;
-  // 常规消息发送只阻断提交防重入，不把编辑区、权限与模型按钮整块置灰，避免每次发送短暂闪烁。
+  // 配置请求也占用提交锁，但不应刷新消息草稿。
   const sendingMessage = busy && !configuring;
   const draft = useComposerDraft(key, project, thread, sendingMessage, outgoing, t);
   const { api, input } = draft;
-  const [storedUnknown, setUnknown] = useState<string | null>(() =>
-    safeReadString(`${key}:pending`),
-  );
+  const readUnknown = () => {
+    const requestId = safeReadString(`${key}:pending`);
+    return isLocalSend(key, requestId) ? null : requestId;
+  };
+  const [storedUnknown, setUnknown] = useState(readUnknown);
   const unknown = storedUnknown ?? configuration.unknownId ?? null;
   const [compactingLocally, setCompactingLocally] = useState(false);
   const compactingRef = useRef(false);
@@ -235,14 +237,15 @@ export function useComposerSession({
     !draft.annotationEditing;
   const canContinue =
     !readOnly && !!interrupted && emptyDraft && !draft.creatingGoal && !queueEditor.edit;
-  const planActive = permissionMode(config ?? {}) === "plan";
+  const permission = config ? permissionMode(config) : undefined;
+  const planActive = permission === "plan";
   const executionPermission = planActive
     ? permissionMode({
         ...config,
         readOnly: false,
         options: planModeOptions(false, config?.options),
       })
-    : permissionMode(config ?? {});
+    : permission;
   const planReady = canExecutePlan(config ?? {}, thread, project.state?.queues?.[thread.id]);
   const clear = () =>
     draft.clear(() => {
@@ -257,7 +260,7 @@ export function useComposerSession({
   }, [key]);
   useEffect(() => {
     // 提交身份统一走持久存储 safeStorage，不受侧聊临时草稿内存存储影响。
-    setUnknown(safeReadString(`${key}:pending`));
+    setUnknown(readUnknown());
   }, [key, sendingMessage]);
   useComposerDraftRestoration(key, sendingMessage, draft);
   return {
@@ -299,6 +302,7 @@ export function useComposerSession({
     draftDisabled,
     editorDisabled,
     controlsDisabled,
+    selectorsLocked: awaitingProjection || !!running || !!queueEditor.edit,
     disabled,
     compatibilityDescription,
     desktopUnsupported,

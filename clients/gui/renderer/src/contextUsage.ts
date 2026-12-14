@@ -211,7 +211,7 @@ export function useContextUsage(
       window.clearInterval(timer);
     };
   }, [enabled, active, scopeKey, read]);
-  return { result: acceptedScope.current === scopeKey ? result : null, error, busy, read };
+  return { result: acceptedScope.current === scopeKey ? result : initialCached, error, busy, read };
 }
 
 export const tokenCount = (value: number) =>

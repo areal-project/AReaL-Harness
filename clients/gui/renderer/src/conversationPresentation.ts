@@ -571,7 +571,7 @@ function runningToolLabel(item: Data): string {
   return `正在${toolAction(item)}…`;
 }
 
-export function activityLabel(project: Data, threadId: string, turn: Data) {
+export function activityLabel(project: Data, threadId: string, turn: Data, t: Translate) {
   if (!(project.state?.threads?.[threadId]?.executionConnected ?? project.state?.connected))
     return project.cloud ? "等待会话恢复…" : "连接已中断，任务状态待同步";
   if (project.state?.interactions?.[threadId]?.data?.some((i: Data) => i.status === "pending"))
@@ -596,10 +596,12 @@ export function activityLabel(project: Data, threadId: string, turn: Data) {
           [...(i.summary ?? []), ...(i.content ?? [])].some((text: string) => text.trim())),
     )
     .at(-1);
-  if (last?.type === "reasoning") return "正在思考…";
+  if (last?.type === "reasoning") return t("chat.activity.thinking");
   if (last?.type === "dynamicToolCall")
-    return last.status === "inProgress" ? runningToolLabel(last) : "等待模型继续…";
-  return last?.text?.trim() ? "正在生成回复…" : "等待模型响应…";
+    return last.status === "inProgress"
+      ? runningToolLabel(last)
+      : t("chat.activity.waitingForContinuation");
+  return last?.text?.trim() ? "正在生成回复…" : t("chat.activity.waitingForResponse");
 }
 const toolPresentationCache = new WeakMap<
   Data,

@@ -328,7 +328,7 @@ export function conversationJourney(
         await latest().locator('[data-testid="turn-activity"]').waitFor();
         assert.match(
           await latest().locator('[data-testid="turn-activity"]').innerText(),
-          /正在思考/,
+          /等待模型响应…/,
         );
         await capture(
           "s2-02-accepted",

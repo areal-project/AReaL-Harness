@@ -9,7 +9,7 @@ import {
 } from "../conversationSelectionReference.js";
 import { composerDraftStorage, flushComposerDrafts } from "../composerDraftStorage.js";
 import { errorText, rawText } from "../errors/errorCopy.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   composerInput,
   isComposerFile,
@@ -189,7 +189,9 @@ export function useComposerDraftRestoration(
     messageSendingRef,
     sendingMessageRef,
   } = draft;
-  useEffect(() => {
+  // 首发的回执由草稿页消费，目标会话的本地输入可能仍是转存的原文。
+  // 释放提交锁时在绘制前同步已结算的草稿，避免把它显示成下一条排队消息。
+  useLayoutEffect(() => {
     setGoalMode(composerDraftStorage.getItem(`${key}:goal`) === "true");
     if (!sendingMessage) {
       const draft = composerDraftStorage.getItem(key) ?? "";

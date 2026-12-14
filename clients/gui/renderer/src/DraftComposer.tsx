@@ -9,7 +9,7 @@ import {
 import { moveSnapShotDraft } from "./snapshots/drafts.js";
 import { requestTurnStart, cancelTurnStart, type TurnStartRequest } from "./readingViews.js";
 import type { DraftComposerProps } from "./draftComposerTypes.js";
-import { setPendingMessage } from "./pendingMessage.js";
+import { getPendingMessage, setPendingMessage, type PendingMessage } from "./pendingMessage.js";
 import { setApplicationPreferences } from "./settings/applicationPreferences.js";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { composerInput, hasMissingComposerFiles } from "./ComposerAttachments.js";
@@ -28,7 +28,7 @@ import {
 } from "./Composer.js";
 import { useBrowserDraftPreparation } from "./draft-composer/useBrowserDraftPreparation.js";
 import { renderDraftComposerSurface } from "./draft-composer/DraftComposerSurface.js";
-import { useDraftEditor } from "./draft-composer/useDraftEditor.js";
+import { useDraftEditor, type DraftEditor } from "./draft-composer/useDraftEditor.js";
 import {
   makeCreationRequest,
   readPendingCreateId,
@@ -38,6 +38,22 @@ import { sendFirstDraftTurn } from "./draft-composer/sendFirstDraftTurn.js";
 import { useWorktreeProgress, type ActiveCreation } from "./draft-composer/useWorktreeProgress.js";
 
 export { validateDraftCreation } from "./draft-composer/creationRequest.js";
+
+// 清除持久草稿后，旧视图只展示原请求的选择，直到导航完成或被另一次选择取代。
+function submittedChoices(requestId: string, editor: DraftEditor) {
+  return {
+    requestId,
+    effectiveModel: editor.effectiveModel,
+    effort: editor.effort,
+    serviceTier: editor.serviceTier,
+    models: editor.models,
+    modelReady: editor.modelReady,
+    permission: editor.permission,
+    plan: editor.plan,
+    chosenProfile: editor.chosenProfile,
+    preferenceNotice: editor.preferenceNotice,
+  };
+}
 
 export function DraftComposer(props: DraftComposerProps) {
   const { project, draftKey, readAction, onOpen, onWorktreeCreated, worktree, prepareProject } =
@@ -49,6 +65,7 @@ export function DraftComposer(props: DraftComposerProps) {
   const [checkingCreation, setCheckingCreation] = useState(false);
   const [creationChecked, setCreationChecked] = useState(false);
   const acceptedRecovery = useRef<string | null>(null);
+  const [handoff, setHandoff] = useState<ReturnType<typeof submittedChoices>>();
   const [activeCreation, setActiveCreation] = useState<ActiveCreation>();
   const stoppedCreation = useRef(new Set<string>());
   const [cancellingCreation, setCancellingCreation] = useState(false);
@@ -57,7 +74,7 @@ export function DraftComposer(props: DraftComposerProps) {
   const editor = useDraftEditor(
     props,
     key,
-    !!unknown || corruptPendingCreate,
+    !!unknown || corruptPendingCreate || !!handoff,
     busy && activeCreation?.worktree === true,
     busy,
   );
@@ -253,14 +270,18 @@ export function DraftComposer(props: DraftComposerProps) {
       (goalMode && !submittedInput.text.trim())
     )
       return;
+    const creationRequestId = crypto.randomUUID();
+    setHandoff(submittedChoices(creationRequestId, editor));
     markSending(key, true);
+    let preview: PendingMessage | undefined;
     if (!goalMode && selection?.mode !== "worktree") {
-      setPendingMessage(key, {
+      preview = {
         text: submittedInput.text,
         files: submittedInput.files,
         previousUserIds: [],
         starting: true,
-      });
+      };
+      setPendingMessage(key, preview);
       // 就地清空输入内容，不再通过切换 ChatPromptEditor key 强制卸载重挂载编辑器。
       api.current?.clear();
     }
@@ -268,9 +289,12 @@ export function DraftComposer(props: DraftComposerProps) {
     let turnStart: TurnStartRequest | undefined;
     let sendStarted = false;
     let targetKey: string | undefined;
-    let opening: Promise<unknown> | undefined;
+    let opening = false;
     let inFlightRequestId: string | undefined;
-    const creationRequestId = crypto.randomUUID();
+    const settle = () => {
+      if (preview && getPendingMessage(key) === preview) setPendingMessage(key);
+      setHandoff((current) => (current?.requestId === creationRequestId ? undefined : current));
+    };
     try {
       const owner = prepareProject ? await prepareProject() : project;
       if (!readOnly && owner.desktopCapabilities?.currentCommands === false && !goalMode)
@@ -323,7 +347,11 @@ export function DraftComposer(props: DraftComposerProps) {
       }
       clear();
       // 首条模型请求仍在等待时，也应立即打开已受理的任务。
-      if (mounted.current) opening = Promise.resolve(onOpen(owner.id, result.threadId));
+      if (mounted.current) {
+        const opened = Promise.resolve(onOpen(owner.id, result.threadId));
+        opening = true;
+        void opened.then(settle, settle);
+      }
       await sendFirstDraftTurn(props, {
         owner,
         threadId: result.threadId,
@@ -378,8 +406,7 @@ export function DraftComposer(props: DraftComposerProps) {
         }
       }
     } finally {
-      if (targetKey && opening) void opening.finally(() => setPendingMessage(key));
-      else setPendingMessage(key);
+      if (!opening) settle();
       if (targetKey) {
         markSending(targetKey, false);
       }
@@ -446,7 +473,7 @@ export function DraftComposer(props: DraftComposerProps) {
     busy,
     activeCreation,
   );
-  return renderDraftComposerSurface(props, editor, {
+  return renderDraftComposerSurface(props, handoff ? { ...editor, ...handoff } : editor, {
     key,
     busy,
     activeCreation,

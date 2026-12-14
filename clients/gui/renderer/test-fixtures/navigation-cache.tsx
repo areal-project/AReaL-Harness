@@ -1,3 +1,5 @@
+import { createHostBots } from "../src/host-bots";
+import { composerTransitions } from "./composer-transitions";
 import { createRoot } from "react-dom/client";
 import { App } from "../src/App";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
@@ -37,7 +39,26 @@ let snapshot: Snapshot = {
 };
 const listeners = new Set<(value: Snapshot) => void>();
 const calls: string[] = [];
+let releaseBots!: () => void;
+const botsReady = new Promise<void>((resolve) => {
+  releaseBots = resolve;
+});
 const services: PlatformServices = {
+  bots: createHostBots({
+    writable: () => true,
+    subscribeBotEvents: () => () => {},
+    async workbench() {
+      await botsReady;
+      return {
+        gatewayUrl: "",
+        gatewayUrlSource: "unconfigured",
+        hasApiToken: false,
+        signedIn: false,
+        user: null,
+        streamState: { phase: "disconnected", error: "" },
+      };
+    },
+  }).bots,
   snapshot: async () => snapshot,
   onState(listener) {
     listeners.add(listener);
@@ -109,6 +130,7 @@ localStorage.removeItem("areal-gui:thread:project-0");
 Object.assign(window, {
   navigationFixture: {
     calls,
+    releaseBots,
     publish(kind: "rename" | "unread" | "running" | "order" | "snapshot") {
       const library = snapshot.library ?? {};
       snapshot = {
@@ -159,7 +181,7 @@ Object.assign(window, {
 createRoot(document.getElementById("root")!).render(
   <ApplicationIntlProvider>
     <TooltipProvider>
-      <App services={services} />
+      <App services={location.search === "?composer" ? composerTransitions(services) : services} />
     </TooltipProvider>
   </ApplicationIntlProvider>,
 );
