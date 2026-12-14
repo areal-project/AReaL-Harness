@@ -21,6 +21,7 @@ const sources = [
   "renderer/test-fixtures/navigation-cache.tsx",
   "renderer/test-fixtures/composer-transitions.ts",
   "scripts/support/composer-transitions.mjs",
+  "scripts/support/ui-geometry.mjs",
 ];
 const sourceHashes = Object.fromEntries(
   await Promise.all(
@@ -100,6 +101,7 @@ try {
   browser = await chromium.launch({
     executablePath:
       process.env.AREAL_CHROMIUM_BIN ||
+      process.env.AREAL_GUI_TEST_BROWSER ||
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     headless: true,
   });
@@ -165,6 +167,16 @@ try {
       ["插件", "plugins", ".plugin-center-workspace"],
       ["AReaL Bot", "bots", ".bots-workspace-root"],
     ];
+    await link("AReaL Bot").waitFor();
+    const triggers = await sidebar
+      .locator(
+        ":is(.sidebar-tools, .sidebar-links, .sidebar-footer) > button[data-kubai-trigger]:visible",
+      )
+      .evaluateAll((buttons) =>
+        buttons
+          .filter((button) => button.offsetWidth >= button.parentElement.clientWidth * 0.8)
+          .map((button) => button.ariaLabel),
+      );
     report.presses = {};
     const press = async (button) => {
       await button.hover();
@@ -244,6 +256,7 @@ try {
     }
     await press(sidebar.getByTestId("task-new-button"));
     await press(link("设置"));
+    assert.deepEqual(Object.keys(report.presses).sort(), triggers.sort(), "Unsampled sidebar row");
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 420, height: 800 });
     for (const [name, view, selector] of pages) {

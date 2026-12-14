@@ -149,6 +149,7 @@
     "test:proxy": "node --test scripts/system-proxy.test.mjs",
     "test:desktop-settings": "node scripts/migration-smoke.mjs --desktop-settings",
     "test:desktop-network": "node scripts/desktop-network-smoke.mjs",
+    "test:plugin-detail-geometry": "node scripts/plugin-detail-ui-smoke.mjs --geometry",
     "test:plugins": "node --test scripts/plugin-readiness.test.cjs scripts/plugin-presentation.test.mjs scripts/plugin-store-reader.test.cjs scripts/plugin-configuration.test.cjs scripts/plugin-command.test.cjs && node scripts/plugin-p0-smoke.mjs",
     "design:sync": "pnpm --filter @areal/ui generate && pnpm --filter @areal/ui build && node scripts/design-system-catalog.mjs --write",
     "test:bug-report": "node --test scripts/bug-report.test.cjs",

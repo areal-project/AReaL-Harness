@@ -51,6 +51,7 @@ class PreReviewRoutingTests(unittest.TestCase):
                 "rust-fmt",
                 "rust-clippy",
                 "rust-size",
+                "shell-transitions",
                 "gui-vp-check",
                 "gui-copy-budget",
                 "gui-ui-honesty",
@@ -171,6 +172,22 @@ class PreReviewRoutingTests(unittest.TestCase):
                 self.assertEqual([step["cmd"] for step in steps].count(cmd), count)
                 if src + "UserPromptEdit.css" in paths:
                     self.assertIn("gui-design-system-audit", [step["id"] for step in steps])
+
+    def test_geometry_journeys_are_scoped_and_deduplicated(self):
+        src = "clients/gui/renderer/src/"
+        shared = "clients/gui/scripts/support/ui-geometry.mjs"
+        for paths, nav, plugin in (
+            ([src + "Messages.tsx", src + "Composer.tsx"], 1, 0),
+            ([src + "settings/plugin-center/PluginManagement.tsx"], 0, 1),
+            ([shared, src + "DraftComposer.tsx", src + "settings/PluginCenter.css"], 1, 1),
+            ([src + "messages/readingChromeStore.ts", "docs/features.md"], 0, 0),
+        ):
+            with self.subTest(paths=paths):
+                steps = pre_review.build_steps(ROOT, paths, scoped_files=True, base="HEAD")
+                commands = [step["cmd"] for step in steps]
+                prefix = ["pnpm", "--dir", "clients/gui", "run"]
+                self.assertEqual(commands.count([*prefix, "test:navigation-cache"]), nav)
+                self.assertEqual(commands.count([*prefix, "test:plugin-detail-geometry"]), plugin)
 
     def test_gui_scripts_only_changes_skip_ui_only_parity_checks(self):
         steps = pre_review.build_steps(ROOT, ["clients/gui/scripts/check.mjs"])

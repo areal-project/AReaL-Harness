@@ -1,3 +1,4 @@
+import { assertFocusRing, measureFocusRing, measureTaskActions } from "./ui-geometry.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -90,10 +91,16 @@ export async function checkComposerTransitions(browser, url, evidence) {
       (id) => window.composerProbe.frames.at(-1)?.percent === window.composerProbe.usage[id],
       id,
     );
-  const send = async () => {
+  const toolbar = page.locator('[data-testid="chat-view"] .composer-toolbar:not([inert])');
+  const send = async (followUp = false) => {
     await input.click();
     await page.keyboard.insertText("hi");
     await start();
+    if (followUp) {
+      const queued = await toolbar.evaluate(measureTaskActions);
+      assert.ok(queued.coherent, JSON.stringify(queued));
+      assert.deepEqual(queued.primary, ["发送"]);
+    }
     await page.getByTestId("chat-send-button").click();
   };
   try {
@@ -132,7 +139,10 @@ export async function checkComposerTransitions(browser, url, evidence) {
       else await project();
       await finish(order);
     }
-    await send();
+    const stop = await toolbar.evaluate(measureTaskActions);
+    assert.ok(stop.coherent, JSON.stringify(stop));
+    assert.deepEqual(stop.primary, ["暂停执行"]);
+    await send(true);
     await wait("queue");
     await settle();
     await release("queue");
@@ -159,6 +169,16 @@ export async function checkComposerTransitions(browser, url, evidence) {
     await meter("A");
     await release("lateMeter");
     await finish("rapid");
+    const transcript = page.locator('.messages[tabindex="0"]:visible');
+    await transcript.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    assert.ok(
+      await transcript.evaluate(
+        (el) => el === document.activeElement && el.matches(":focus-visible"),
+      ),
+      "Tab must focus the transcript",
+    );
+    assertFocusRing(await transcript.evaluate(measureFocusRing));
     await input.fill("draft after rejection");
     await page
       .getByTestId("chat-view")
