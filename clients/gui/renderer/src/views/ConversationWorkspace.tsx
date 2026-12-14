@@ -270,7 +270,7 @@ function ConversationContent() {
                 thread={thread}
                 action={action}
                 onClosed={workspacePanels.removeTerminalTab}
-                canStart={!admitting && !pending && projectUserState(project).canAct}
+                submitting={admitting || !!pending}
                 onError={setError}
                 onLink={onLink}
               />

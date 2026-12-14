@@ -8,6 +8,7 @@ import { browserPageId, isBrowserTab } from "../app-shell/useBrowserWorkspace.js
 import { ContextPane } from "../ContextPane.js";
 import { createCorePanels } from "../CorePanels.js";
 import { ExecutionsPane } from "../ExecutionsPane.js";
+import { lastFinishedTurnId } from "../gitReviewState.js";
 import { GitPane } from "../GitPane.js";
 import { GoalEditor } from "../Goal.js";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -18,7 +19,7 @@ import { Button } from "../components/ui/button.js";
 import { ProcessesPane } from "../ProcessesPane.js";
 import { Queue } from "../Queue.js";
 import { SavedPermissionsPane } from "../SavedPermissionsPane.js";
-import { type Action, type Data, type PlatformServices } from "../services.js";
+import { type Action, type PlatformServices } from "../services.js";
 import { McpSettings, TaskSkillsSettings } from "../settings/ResourceSettings.js";
 import { SideChatPane } from "../SideChatPane.js";
 import { projectExecutionBlocked } from "../state/projectExecution.js";
@@ -184,7 +185,7 @@ export function WorkspacePanelContent({
         key={`${project.id}:${reviewedId}`}
         projectId={project.id}
         threadId={reviewedId}
-        turnId={reviewedThread?.turns?.findLast((turn: Data) => turn.status !== "inProgress")?.id}
+        turnId={lastFinishedTurnId(reviewedThread?.turns)}
         reviewRequest={reviewRequest?.owner === panelOwner ? reviewRequest : undefined}
         root={project.root}
         action={resourceAction}
@@ -416,7 +417,7 @@ export function WorkspacePanelContent({
           key={`${project.id}:${threadId}:${panel}`}
           {...threadProps}
           terminalId={panel}
-          canStart={!admitting && !pending && projectUserState(project).canAct}
+          submitting={admitting || !!pending}
           onError={setError}
           onLink={onLink}
         />

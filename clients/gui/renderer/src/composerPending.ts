@@ -1,5 +1,9 @@
 import type { Data } from "./services.js";
 
+export function hasPendingSubmission(entries: Data[] | undefined, threadId: string) {
+  return entries?.some((entry) => entry.params?.threadId === threadId) === true;
+}
+
 export function composerPending(
   entries: Data[],
   threadId: string,

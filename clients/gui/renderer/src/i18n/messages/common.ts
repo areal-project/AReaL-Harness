@@ -495,6 +495,12 @@ export const commonMessages = {
     en: "Initialize a Git repository to inspect workspace diffs.",
   },
   "review.empty.nonGit.viewTurn": { "zh-CN": "查看本轮更改", en: "View last turn changes" },
+  "review.empty.failed": { "zh-CN": "本轮执行失败", en: "This turn failed" },
+  "review.empty.interrupted": { "zh-CN": "本轮已中断", en: "This turn was interrupted" },
+  "review.empty.incomplete": {
+    "zh-CN": "无法比较本轮的文件版本。已写入的更改可能仍在工作区中。",
+    en: "File versions can’t be compared for this turn. Changes may still be present in the workspace.",
+  },
   "review.empty.inProgress.title": { "zh-CN": "本轮正在进行中", en: "Turn in progress" },
   "review.empty.inProgress.description": {
     "zh-CN": "本轮完成后可查看本轮更改，也可切换到未暂存更改查看实时改动。",
@@ -1061,6 +1067,44 @@ export const commonMessages = {
     en: "View the table in a larger scrolling area.",
   },
   "markdownTable.previewTitle": { "zh-CN": "表格预览", en: "Table preview" },
+  "terminal.waitSubmission": {
+    "zh-CN": "等待当前提交完成后启动终端…",
+    en: "Waiting for the current submission before starting the terminal…",
+  },
+  "terminal.waking": { "zh-CN": "正在唤醒项目…", en: "Waking the project…" },
+  "terminal.connecting": { "zh-CN": "正在连接项目…", en: "Connecting to the project…" },
+  "terminal.projectStopped": {
+    "zh-CN": "项目已停止。请先打开项目。",
+    en: "The project is stopped. Open it to start the terminal.",
+  },
+  "terminal.projectUnavailable": {
+    "zh-CN": "暂时无法连接项目。请重新打开项目后新建终端。",
+    en: "Can’t connect to the project. Reopen it and create a new terminal.",
+  },
+  "terminal.creating": {
+    "zh-CN": "终端仍在创建，请稍候。",
+    en: "The terminal is still starting. Please wait.",
+  },
+  "terminal.closeUnknown": {
+    "zh-CN": "请先检查终端是否已创建。不会自动新建终端。",
+    en: "Check whether the terminal started before closing it. A new one won’t start automatically.",
+  },
+  "terminal.closing": { "zh-CN": "正在关闭终端…", en: "Closing the terminal…" },
+  "terminal.restarting": { "zh-CN": "正在重开终端…", en: "Restarting the terminal…" },
+  "terminal.instances": { "zh-CN": "终端列表", en: "Terminals" },
+  "terminal.closeCurrent": { "zh-CN": "关闭当前终端", en: "Close current terminal" },
+  "terminal.lifetime": { "zh-CN": "新终端保留范围", en: "New terminal lifetime" },
+  "terminal.turnHint": {
+    "zh-CN": "本轮终端需要正在执行的任务。",
+    en: "A turn terminal requires a running task.",
+  },
+  "terminal.retry": { "zh-CN": "重试创建终端", en: "Retry starting terminal" },
+  "terminal.check": { "zh-CN": "检查终端创建结果", en: "Check terminal status" },
+  "terminal.checking": { "zh-CN": "正在检查…", en: "Checking…" },
+  "terminal.notFound": {
+    "zh-CN": "暂未找到创建结果，请稍后再检查。",
+    en: "The result isn’t available yet. Check again later.",
+  },
   "terminal.close": { "zh-CN": "关闭终端面板", en: "Close terminal panel" },
   "terminal.closeTab": { "zh-CN": "关闭 {title}", en: "Close {title}" },
   "terminal.contextMenu.copy": { "zh-CN": "复制", en: "Copy" },
