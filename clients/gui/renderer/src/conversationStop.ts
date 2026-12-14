@@ -34,13 +34,10 @@ function hasPendingStop(project: Data, threadId: string, turnId: string): boolea
   );
 }
 export function useTurnStopping(project: Data, threadId: string, turn?: Data) {
-  const queue = project.state?.queues?.[threadId];
+  // 队列的 stopped 会保留到下一轮。只有指向当前轮的请求才能禁用停止按钮。
   return useSyncExternalStore(
     subscribeStops,
-    () =>
-      turn?.status === "inProgress" &&
-      (hasPendingStop(project, threadId, turn.id) ||
-        (queue?.paused === true && queue.pauseReason === "stopped")),
+    () => turn?.status === "inProgress" && hasPendingStop(project, threadId, turn.id),
     () => false,
   );
 }

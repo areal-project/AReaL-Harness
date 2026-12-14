@@ -89,6 +89,7 @@ function fixture(
     }),
   );
   const pending: { method: string; params: { threadId: string; turnId: string } }[] = [];
+  const queues: Record<string, { paused: boolean; pauseReason: string }> = {};
   const render = () => {
     observed.approve = undefined;
     const composer = createElement(Composer, {
@@ -107,7 +108,7 @@ function fixture(
           ...(hostState ? { hostState } : {}),
           threads: { thread },
           interactions: {},
-          queues: {},
+          queues,
         },
       },
       thread,
@@ -130,6 +131,7 @@ function fixture(
   return {
     key,
     owner,
+    queues,
     pending,
     action,
     render,
@@ -147,6 +149,9 @@ describe("Composer reading intent across unknown boundaries", () => {
       f.render();
       return renderToStaticMarkup(createElement("div", null, observed.composer?.submitControl));
     };
+    f.queues.thread = { paused: true, pauseReason: "stopped" };
+    expect(markup()).toContain('aria-label="暂停执行"');
+    expect(markup()).not.toContain('disabled=""');
     f.pending.push({ method: "turn/interrupt", params: { threadId: "thread", turnId: "other" } });
     expect(markup()).not.toContain('aria-busy="true"');
     f.pending[0].params.turnId = "old";
