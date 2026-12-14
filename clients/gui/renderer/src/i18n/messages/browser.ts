@@ -19,6 +19,18 @@ export const browserMessages = {
     "zh-CN": "打开浏览器",
     en: "Open browser",
   },
+  "browser.modelRequired": {
+    "zh-CN": "请先在模型设置中连接模型，再打开浏览器。",
+    en: "Connect a model in Settings before opening the browser.",
+  },
+  "browser.projectPending": {
+    "zh-CN": "项目连接尚未就绪，请稍后打开浏览器。",
+    en: "Wait for the project to connect before opening the browser.",
+  },
+  "browser.createFailed": {
+    "zh-CN": "未能创建会话，草稿已保留。请重试。",
+    en: "Could not start a conversation. Your draft is saved. Try again.",
+  },
   "browser.desktopRequired": {
     "zh-CN": "内嵌浏览器需要桌面应用。网页链接会在当前设备的浏览器中打开。",
     en: "The embedded browser requires the desktop app. Web links open in this device's browser.",

@@ -303,13 +303,17 @@ export function ChatPromptEditor({
     [onChange],
   );
 
+  const submissionBlocked = useCallback(
+    () => pendingReferencesRef.current > 0 || !!formRef.current?.closest("[inert]"),
+    [],
+  );
   const handleSubmit: FormEventHandler<HTMLFormElement> = useCallback(
     (event) => {
       event.preventDefault();
-      if (!pendingReferencesRef.current)
+      if (!submissionBlocked())
         onSubmit(resolvedInputApiRef.current?.getMarkdown() ?? latestTextRef.current);
     },
-    [onSubmit, resolvedInputApiRef],
+    [onSubmit, resolvedInputApiRef, submissionBlocked],
   );
 
   const handleKeyDown: KeyboardEventHandler<HTMLFormElement> = useCallback(
@@ -344,8 +348,8 @@ export function ChatPromptEditor({
   const handleEditorSubmit = useCallback(
     // 适配：透传业务层返回值（false = 不 reset 编辑器，草稿保留），
     // 吞掉返回值会让 Enter 路径总是清空。
-    (value: string) => (pendingReferencesRef.current ? false : onSubmit(value)),
-    [onSubmit],
+    (value: string) => (submissionBlocked() ? false : onSubmit(value)),
+    [onSubmit, submissionBlocked],
   );
 
   const handleDragOver: DragEventHandler<HTMLDivElement> = useCallback(
@@ -618,7 +622,7 @@ export function ChatPromptEditor({
             onSubmit={handleEditorSubmit}
             onModifiedSubmit={
               onModifiedSubmit
-                ? (value) => (pendingReferencesRef.current ? false : onModifiedSubmit(value))
+                ? (value) => (submissionBlocked() ? false : onModifiedSubmit(value))
                 : undefined
             }
             onChange={handleTextChange}

@@ -309,9 +309,8 @@ export async function connectWebSocket(
           if (browser && value.negotiatedCapabilities.includes("browserServiceV1")) {
             browserNegotiated = true;
             if (Array.isArray(value.methods))
-              for (const m of value.methods) if (typeof m === "string") browserReads.add(m);
-            if (writable && Array.isArray(value.writeMethods))
-              for (const m of value.writeMethods) if (typeof m === "string") browserWrites.add(m);
+              for (const m of value.methods)
+                if (typeof m === "string" && !m.startsWith("browser.runtime.")) browserReads.add(m);
           }
           if (
             value.negotiatedCapabilities.includes("browserRuntimeV1") &&
@@ -319,6 +318,18 @@ export async function connectWebSocket(
             value.methods.includes("browser.runtime.status")
           ) {
             browserReads.add("browser.runtime.status");
+          }
+          // 运行时可在页面服务就绪前独立协商，写入仍须本机桌面通道和逐方法授权。
+          if (browser && writable && Array.isArray(value.writeMethods)) {
+            for (const m of value.writeMethods) {
+              if (typeof m !== "string") continue;
+              if (
+                m.startsWith("browser.runtime.")
+                  ? browserReads.has("browser.runtime.status")
+                  : browserNegotiated
+              )
+                browserWrites.add(m);
+            }
           }
           connectionIdentity = {
             hostId,

@@ -181,7 +181,13 @@ Object.assign(window, {
 createRoot(document.getElementById("root")!).render(
   <ApplicationIntlProvider>
     <TooltipProvider>
-      <App services={location.search === "?composer" ? composerTransitions(services) : services} />
+      <App
+        services={
+          new URLSearchParams(location.search).has("composer")
+            ? composerTransitions(services)
+            : services
+        }
+      />
     </TooltipProvider>
   </ApplicationIntlProvider>,
 );

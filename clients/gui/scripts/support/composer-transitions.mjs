@@ -306,3 +306,203 @@ export async function checkComposerTransitions(browser, url, evidence) {
   assert.deepEqual([...new Set(failures)], []);
   return report;
 }
+
+async function assertReadableAction(button) {
+  const contrast = await button.evaluate((el) => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    function luminance(color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return r * 0.2126 + g * 0.7152 + b * 0.0722;
+    }
+    const { color, backgroundColor } = getComputedStyle(el);
+    const text = luminance(color);
+    const background = luminance(backgroundColor);
+    return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+  });
+  assert.ok(contrast >= 4.5, (await button.textContent()) + " contrast " + contrast);
+}
+
+export async function checkComposerBoundaries(browser, url, evidence) {
+  const checks = {};
+  const failures = [];
+  for (const mode of [
+    "mention",
+    "no-model",
+    "rejected",
+    "desktop",
+    "unpinned",
+    "restricted",
+    "web",
+  ]) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(7000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const events = () => page.evaluate(() => window.composerProbe.events);
+    const input = page.getByTestId("chat-input");
+    const shot = (label) => page.screenshot({ path: join(evidence, mode + "-" + label + ".png") });
+    try {
+      await page.goto(url + "?composer=" + mode);
+      await input.waitFor();
+      if (mode === "mention") {
+        await input.fill("@REA");
+        await page
+          .getByTestId("composer-catalog")
+          .getByText("README.md", { exact: true })
+          .waitFor();
+        await page.keyboard.press("Enter");
+        const chip = input.locator('[data-mention-category="files"]');
+        await chip.waitFor();
+        assert.equal(await chip.textContent(), "README.md");
+        await page.locator('[data-testid="chat-send-button"]:enabled').waitFor();
+        const draft = () =>
+          input.evaluate((el) => [
+            el.textContent,
+            el.querySelector("[data-mention-id]")?.dataset.mentionId,
+            localStorage.getItem("areal-gui:draft:p0:new"),
+          ]);
+        await page.waitForFunction(() =>
+          localStorage.getItem("areal-gui:draft:p0:new")?.includes("README.md"),
+        );
+        const before = await draft();
+        await button("设置").click();
+        const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+        await dialog.waitFor();
+        await dialog.evaluate((el) => {
+          window.composerProbe.escaped = [];
+          document.addEventListener("focusin", (event) => {
+            if (
+              el.isConnected &&
+              !el.contains(event.target) &&
+              !event.target.hasAttribute("data-base-ui-focus-guard")
+            )
+              window.composerProbe.escaped.push(
+                event.target.dataset.testid || event.target.tagName,
+              );
+          });
+        });
+        for (const tab of ["常规", "外观"])
+          await dialog.getByRole("button", { name: tab, exact: true }).click();
+        await page.keyboard.type("xyz");
+        const typed = await draft();
+        await page.keyboard.press("Enter");
+        await shot("enter");
+        // 浏览器的 inert 会挡住真实按键，程序化提交也必须被编辑器拒绝。
+        await input.evaluate((el) => el.closest("form").requestSubmit());
+        const inside = () =>
+          dialog.evaluate(async (el) => {
+            // Base UI 的循环焦点哨兵在下一帧把焦点移回弹窗。
+            if (document.activeElement?.hasAttribute("data-base-ui-focus-guard"))
+              await new Promise(requestAnimationFrame);
+            return el.contains(document.activeElement);
+          });
+        const contained = [await inside()];
+        for (const key of ["Shift+Tab", ...Array(40).fill("Tab")]) {
+          await page.keyboard.press(key);
+          contained.push(await inside());
+        }
+        const escaped = await page.evaluate(() => window.composerProbe.escaped);
+        const commands = (await events()).filter((n) =>
+          ["create", "send", "enqueue", "steer"].includes(n),
+        );
+        assert.deepEqual(
+          { escaped, commands, typed, draft: await draft(), contained: contained.every(Boolean) },
+          { escaped: [], commands: [], typed: before, draft: before, contained: true },
+        );
+        await dialog.getByRole("button", { name: "常规", exact: true }).click();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await page.waitForFunction(
+          () => document.activeElement?.getAttribute("aria-label") === "设置",
+        );
+        assert.deepEqual(await draft(), before);
+      } else {
+        const unsent = mode === "no-model" || mode === "rejected";
+        if (unsent) await input.fill("保留这条草稿");
+        else {
+          await page.getByTestId("task-item-B").first().click();
+          await page.locator('[data-thread-id="B"]').first().waitFor();
+        }
+        await button("展开侧边面板").click();
+        await page
+          .getByRole("button", { name: /^浏览器/ })
+          .first()
+          .click();
+        const install = button("下载并安装");
+        if (unsent) {
+          const banner = page.getByText("命令未受理，请刷新状态后检查草稿");
+          const notice = page.getByText(
+            mode === "no-model"
+              ? "请先在模型设置中连接模型，再打开浏览器。"
+              : "未能创建会话，草稿已保留。请重试。",
+          );
+          await notice.or(banner).first().waitFor();
+          await shot("browser");
+          await assertReadableAction(button("打开浏览器"));
+          if (mode === "no-model") {
+            await button("前往模型设置").click();
+            const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+            await dialog.getByRole("heading", { name: "模型设置", exact: true }).waitFor();
+            await page.mouse.click(8, 8);
+            await dialog.waitFor({ state: "hidden" });
+          }
+          const visible = await notice.isVisible();
+          const sticky = [await banner.isVisible()];
+          if (await button("打开侧边面板标签页").isVisible()) {
+            await button("打开侧边面板标签页").click();
+            await page.getByRole("menuitem", { name: /^文件/ }).click();
+          } else await page.getByRole("button", { name: /^文件/ }).first().click();
+          await page.locator('[data-file-path="README.md"]').waitFor();
+          sticky.push(await banner.isVisible());
+          await button("关闭面板").click();
+          await button("关闭面板").waitFor({ state: "hidden" });
+          sticky.push(await banner.isVisible());
+          assert.deepEqual(
+            {
+              visible,
+              sticky,
+              draft: await input.textContent(),
+              creates: (await events()).filter((n) => n === "create").length,
+            },
+            {
+              visible: true,
+              sticky: [false, false, false],
+              draft: "保留这条草稿",
+              creates: mode === "no-model" ? 0 : 1,
+            },
+          );
+        } else if (mode === "desktop") {
+          await assertReadableAction(install);
+          await install.click();
+          await page.waitForFunction(() => window.composerProbe.events.includes("install:p0:B"));
+          assert.equal((await events()).filter((n) => n.startsWith("install:")).length, 1);
+        } else {
+          const message = {
+            unpinned: "此版本不支持安装浏览器，请换用含浏览器运行时的版本。",
+            restricted: "当前连接没有安装权限，请联系本机管理员。",
+            web: "内嵌浏览器需要桌面应用。",
+          }[mode];
+          await page.getByText(message).waitFor();
+          assert.equal(await install.count(), 0);
+          assert.equal(await button("离线导入已签名介质").count(), 0);
+        }
+        await shot("result");
+      }
+      assert.deepEqual(errors, []);
+      checks[mode] = await events();
+    } catch (error) {
+      await shot("failure");
+      failures.push(new Error(mode + ": " + error.message));
+    } finally {
+      await page.close();
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, "Composer and browser boundaries");
+  return checks;
+}

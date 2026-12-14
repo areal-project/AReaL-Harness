@@ -1,4 +1,5 @@
 import React, { useCallback } from "react";
+import type { BrowserDraftIssue } from "../draftComposerTypes.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   browserPageId,
@@ -36,6 +37,7 @@ export function useWorkspacePreview(
     if (element instanceof HTMLElement && !element.closest(".side-panel"))
       panelReturnTarget.current = { element, route: `${projectId}:${threadId}` };
   }, [projectId, threadId]);
+  const [draftIssue, setDraftIssue] = React.useState<{ owner: string; issue: BrowserDraftIssue }>();
   const openingBrowser = React.useRef<string | null>(null);
   const openBrowser = useCallback(
     async (create = false, url?: string) => {
@@ -56,6 +58,13 @@ export function useWorkspacePreview(
         if (!targetThread) {
           const prepared = await session.prepareBrowserDraft.current?.();
           if (!prepared || previewOwner.current !== owner) return;
+          if (typeof prepared !== "string") {
+            setDraftIssue({ owner, issue: prepared.issue });
+            workspacePanels.exposePanel();
+            workspacePanels.selectPanel("preview");
+            return;
+          }
+          setDraftIssue(undefined);
           targetThread = prepared;
           session.recordWorkspaceLocation({ projectId: project.id, threadId: targetThread }, true);
           await session.selectConversation(project.id, targetThread);
@@ -145,6 +154,7 @@ export function useWorkspacePreview(
     });
   return {
     previewOwner,
+    browserDraftIssue: draftIssue?.owner === previewOwner.current ? draftIssue.issue : undefined,
     browserWorkspace,
     panelReturnTarget,
     rememberPanelTrigger,

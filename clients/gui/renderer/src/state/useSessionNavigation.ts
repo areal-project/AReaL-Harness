@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { PrepareBrowserDraft } from "../draftComposerTypes.js";
 import { beginSessionLoad } from "@areal/client";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { getPendingMessage, subscribePendingMessages } from "../pendingMessage.js";
@@ -133,7 +134,7 @@ export function useSessionNavigation(
   onError: (message: string) => void,
 ) {
   const resourceBrowsing = useRef(false);
-  const prepareBrowserDraft = useRef<(() => Promise<string | undefined>) | null>(null);
+  const prepareBrowserDraft = useRef<PrepareBrowserDraft | null>(null);
   const [snapshot, updateSnapshot] = useState<Snapshot>({
     projects: [],
     connection: { state: "connecting" },

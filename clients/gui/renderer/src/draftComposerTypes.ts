@@ -5,6 +5,9 @@ import type { ImageAnnotationTarget } from "./imageAnnotations.js";
 import type { WorktreeSelection } from "./WorktreeStarter.js";
 import type { ComposerCatalogEntry } from "./prompt-editor/ComposerCatalog.js";
 
+export type BrowserDraftIssue = "model" | "project" | "rejected";
+export type PrepareBrowserDraft = () => Promise<string | { issue: BrowserDraftIssue } | undefined>;
+
 export type DraftComposerProps = {
   surfaceLayout?: "default" | "compact";
   project: Data;
@@ -22,5 +25,5 @@ export type DraftComposerProps = {
   onAnnotate?: (target: ImageAnnotationTarget) => void;
   worktree?: WorktreeSelection;
   onWorktreeCreated?: () => void;
-  prepareBrowserDraft?: MutableRefObject<(() => Promise<string | undefined>) | null>;
+  prepareBrowserDraft?: MutableRefObject<PrepareBrowserDraft | null>;
 };

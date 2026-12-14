@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { DraftComposerProps } from "../draftComposerTypes.js";
+import type { DraftComposerProps, PrepareBrowserDraft } from "../draftComposerTypes.js";
 import { markSending, sending, stageThreadDraft } from "../Composer.js";
 import { moveSnapShotDraft } from "../snapshots/drafts.js";
 import { transferNewReviewComments } from "../reviewComments.js";
@@ -29,13 +29,11 @@ export function useBrowserDraftPreparation(
     unknown,
     corruptPendingCreate,
     setUnknown,
-    onFailure,
   }: {
     key: string;
     unknown: string | null;
     corruptPendingCreate: boolean;
     setUnknown(requestId: string): void;
-    onFailure(requestId: string, accepted: boolean, failure: RecoveryFailure): void;
   },
 ) {
   const {
@@ -50,7 +48,7 @@ export function useBrowserDraftPreparation(
   } = editor;
   useEffect(() => {
     if (!prepareBrowserDraft) return;
-    const prepare = async () => {
+    const prepare: PrepareBrowserDraft = async () => {
       if (sending.has(key) || unknown || conversationCreateReadOnly) return;
       const existingCreate = readPendingCreateId(key);
       if (corruptPendingCreate || existingCreate.corrupt) {
@@ -62,14 +60,11 @@ export function useBrowserDraftPreparation(
         if (mounted.current) setUnknown(existingCreate.requestId);
         return undefined;
       }
-      if (!executionReady && !prepareProject) {
-        setDraftError("项目连接尚未就绪，请稍后打开浏览器。");
-        return;
-      }
+      if (!executionReady && !prepareProject) return { issue: "project" };
+      if (!editor.effectiveModel) return { issue: "model" };
       const requestId = crypto.randomUUID();
       let accepted = false;
       markSending(key, true);
-      setDraftError("");
       try {
         const owner = prepareProject ? await prepareProject() : project;
         const request = makeCreationRequest(owner, worktree, requestId, editor);
@@ -104,8 +99,14 @@ export function useBrowserDraftPreparation(
         clear();
         return result.threadId as string;
       } catch (cause) {
-        onFailure(requestId, accepted, cause as RecoveryFailure);
-        return undefined;
+        // 只有已明确拒绝的创建可在浏览器面板重试，未知结果仍由创建记录恢复。
+        if (accepted || (cause as RecoveryFailure).submissionUnknown) {
+          writeSubmissionIdentity(`${key}:pending-create`, requestId);
+          if (mounted.current) setUnknown(requestId);
+          return;
+        }
+        safeRemoveItem(`${key}:pending-create-request`);
+        if (mounted.current) return { issue: "rejected" };
       } finally {
         markSending(key, false);
       }

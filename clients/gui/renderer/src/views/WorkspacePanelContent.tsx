@@ -81,7 +81,8 @@ export function WorkspacePanelContent({
   const { project, thread, threadId, snapshot, library, resourceAction, contextualFileOpen } =
     session;
   const panelOwner = `${project?.id ?? ""}:${threadId}`;
-  const { browserWorkspace, openBrowser, onLink, rememberPanelTrigger } = preview;
+  const { browserWorkspace, openBrowser, onLink, rememberPanelTrigger, browserDraftIssue } =
+    preview;
   const { showPanel, hidePanel } = panelNavigation;
   const { open } = navigationCommands;
   const { openFile, reviewRequest, requestReview: setReviewRequest } = documents;
@@ -229,27 +230,53 @@ export function WorkspacePanelContent({
     services.capabilities?.native !== false
   )
     return (
-      <div className="utility-content">
-        <RuntimePanel
-          key={JSON.stringify([project.id, threadId])}
-          request={services.browserRuntime}
-          projectId={project.id}
-          threadId={threadId}
-          open={openBrowser}
-          cancel={hidePanel}
-        />
-      </div>
+      <RuntimePanel
+        key={JSON.stringify([project.id, threadId])}
+        request={services.browserRuntime}
+        projectId={project.id}
+        threadId={threadId}
+        open={openBrowser}
+        cancel={hidePanel}
+      />
     );
-  if (panel === "preview")
+  if (panel === "preview") {
+    const showModelSettings =
+      browserDraftIssue === "model" &&
+      panelNavigation.canOpenSettings &&
+      (!services.capabilities?.settings || services.capabilities.settings.includes("providers"));
     return services.capabilities?.native === false ? (
       <p role="status" className="p-3 text-ui-base text-foreground-subtle">
         {t("browser.desktopRequired")}
       </p>
     ) : (
-      <div className="utility-content">
-        <Button onClick={() => void openBrowser()}>{t("browser.open")}</Button>
+      <div className="flex min-w-0 flex-col items-start gap-3 p-3">
+        {browserDraftIssue && (
+          <p role="status" className="text-ui-base text-foreground-subtle">
+            {t(
+              browserDraftIssue === "model"
+                ? "browser.modelRequired"
+                : browserDraftIssue === "project"
+                  ? "browser.projectPending"
+                  : "browser.createFailed",
+            )}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {showModelSettings && (
+            <Button variant="default" onClick={() => panelNavigation.openSettings("providers")}>
+              {t("recovery.openModelSettings")}
+            </Button>
+          )}
+          <Button
+            variant={showModelSettings ? "secondary" : "default"}
+            onClick={() => void openBrowser()}
+          >
+            {t("browser.open")}
+          </Button>
+        </div>
       </div>
     );
+  }
   if (isBrowserTab(panel))
     return (
       <Preview

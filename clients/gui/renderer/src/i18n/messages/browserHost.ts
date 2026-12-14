@@ -42,9 +42,13 @@ export const browserHostMessages = {
     "zh-CN": "请重启应用后再打开浏览器。",
     en: "Restart the app before opening the browser.",
   },
+  "browserRuntime.unsupportedBuild": {
+    "zh-CN": "此版本不支持安装浏览器，请换用含浏览器运行时的版本。",
+    en: "This build cannot install a browser. Use a build that includes the browser runtime.",
+  },
   "browserRuntime.readOnly": {
-    "zh-CN": "仅可查看。请在本机桌面应用中管理浏览器。",
-    en: "View only. Manage the browser in the local desktop app.",
+    "zh-CN": "当前连接没有安装权限，请联系本机管理员。",
+    en: "This connection cannot install a browser. Ask the administrator of this computer.",
   },
   "browserRuntime.prune": { "zh-CN": "清理未使用的旧版本", en: "Remove unused older versions" },
   "browserHost.projectFolder": { "zh-CN": "项目文件夹完整路径", en: "Full project folder path" },

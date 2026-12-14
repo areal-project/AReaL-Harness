@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { HostBrowser } from "@areal/client";
+import { BrowserRuntime, HostBrowser } from "@areal/client";
 import { connectWebSocket } from "../../packages/client/src/websocket.js";
 
 const project = { projectId: "project", serviceGeneration: "core" };
@@ -43,7 +43,8 @@ function receipt(commandId: string | undefined) {
   };
 }
 
-async function connect(writes: boolean) {
+async function connect(writes: boolean, runtimeOnly = false, origin = "areal-ui://app") {
+  const runtime = new BrowserRuntime();
   const browser = browserClient();
   const sent: Array<{
     method: string;
@@ -68,11 +69,13 @@ async function connect(writes: boolean) {
               connectionId: "connection",
               negotiatedCapabilities: [
                 "gui-read-v1",
-                "browserServiceV1",
+                runtimeOnly ? "browserRuntimeV1" : "browserServiceV1",
                 ...(writes ? ["gui-write-v1"] : []),
               ],
-              methods: ["browser.profile.query", "browser.annotation.query"],
-              writeMethods: [method],
+              methods: runtimeOnly
+                ? ["browser.runtime.status"]
+                : ["browser.profile.query", "browser.annotation.query"],
+              writeMethods: runtimeOnly ? ["browser.runtime.install"] : [method],
               writeLimits: {},
             }
           : request.method === "host.status"
@@ -84,28 +87,39 @@ async function connect(writes: boolean) {
                 projects: [],
                 capabilities: [],
               }
-            : request.method === "browser.profile.query"
-              ? { op: "status", target: profile, profileGeneration: 3, busy: false }
-              : request.method === "browser.annotation.query"
-                ? {
-                    ...request.params,
-                    revision: 1,
-                    cursor: 0,
-                    steps: 0,
-                    canUndo: false,
-                    canRedo: false,
-                    stale: false,
-                  }
-                : receipt(request.commandId);
+            : runtimeOnly
+              ? {
+                  phase: "missing",
+                  received: 0,
+                  bytes: 1,
+                  expandedBytes: 2,
+                  canManage: true,
+                  schedulePreflight: false,
+                  restartRequired: false,
+                  installedVersions: [],
+                }
+              : request.method === "browser.profile.query"
+                ? { op: "status", target: profile, profileGeneration: 3, busy: false }
+                : request.method === "browser.annotation.query"
+                  ? {
+                      ...request.params,
+                      revision: 1,
+                      cursor: 0,
+                      steps: 0,
+                      canUndo: false,
+                      canRedo: false,
+                      stale: false,
+                    }
+                  : receipt(request.commandId);
       queueMicrotask(() =>
         socket.onmessage({ data: JSON.stringify({ version: 1, id: request.id, result }) }),
       );
     },
   };
-  const origin = "areal-ui://app";
   await connectWebSocket(
     {
       browser,
+      browserRuntime: runtimeOnly ? runtime : undefined,
       writes,
       origin,
       bootstrap: async () => ({
@@ -126,7 +140,7 @@ async function connect(writes: boolean) {
       return socket as unknown as WebSocket;
     },
   );
-  return { browser, sent };
+  return { browser, sent, runtime };
 }
 
 test("read-only hello and both browser queries carry scoped context without a command", async () => {
@@ -199,4 +213,28 @@ test.each([
     write: async (_, __, ___, id) => ({ ...receipt(id), ...change }),
   });
   await expect(browser.profileCommand(params, profile)).rejects.toThrow();
+});
+
+test("runtime management needs its own grant and a writable local desktop, independent of page service", async () => {
+  const { runtime, sent } = await connect(true, true);
+  expect((await runtime.request(project, { action: "status" })).canManage).toBe(true);
+  await runtime.request(project, { action: "install" });
+  expect(sent[3]).toMatchObject({
+    method: "browser.runtime.install",
+    params: { userIntent: true },
+    context: { ...project, gatewayGeneration: "generation", grantRevision: 0 },
+    commandId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
+  await expect(runtime.request(project, { action: "prune" })).rejects.toThrow();
+  expect(sent).toHaveLength(4);
+});
+test("runtime write methods cannot enable read-only or web clients", async () => {
+  for (const { runtime, sent } of [
+    await connect(false, true),
+    await connect(true, true, "http://127.0.0.1:12345"),
+  ]) {
+    expect((await runtime.request(project, { action: "status" })).canManage).toBe(false);
+    await expect(runtime.request(project, { action: "install" })).rejects.toThrow("FORBIDDEN");
+    expect(sent).toHaveLength(3);
+  }
 });
