@@ -5502,6 +5502,16 @@ button[aria-label="停止"] {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.turn-failure-notice .conversation-event-content {
+  flex-wrap: wrap;
+}
+.turn-failure-message {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+  text-wrap: balance;
+}
+.turn-failure-message > svg,
 .conversation-event-content > svg {
   flex: none;
 }

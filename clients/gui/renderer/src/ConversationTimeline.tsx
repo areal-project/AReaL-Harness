@@ -9,7 +9,8 @@ import {
 import { Check, CircleAlert, CircleMinus, Layers, Minimize2 } from "lucide-react";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
-import { presentError } from "./errors/errorCopy.js";
+import { turnFailureMessage } from "./conversationPresentation.js";
+import { diagnosticDetail, presentError } from "./errors/errorCopy.js";
 import { useI18n, type Translate } from "./i18n/IntlProvider.js";
 import type { Data } from "./services.js";
 import type { TurnTimelineNotice } from "./conversationEvents.js";
@@ -20,6 +21,7 @@ export type SystemNoticeEntry = {
   id: string;
   kind: "compaction" | "retry" | "interruption" | "continuation" | "status";
   label: string;
+  continuedFromTurnId?: string;
   detail?: string;
   timestampMs?: number;
   status?: string;
@@ -133,12 +135,20 @@ export function SystemNoticeCluster({ entries }: { entries: SystemNoticeEntry[] 
   const allCompletedCompactions = entries.every(
     (entry) => entry.kind === "compaction" && (entry.status ?? "completed") === "completed",
   );
-  const summaryLabel = allCompletedCompactions
-    ? t("chat.timeline.compaction.repeated", { count: entries.length })
-    : t("chat.timeline.noticeGroup.summary", {
-        first: entries[0].label,
-        count: entries.length - 1,
-      });
+  const resumed =
+    entries.length === 2 &&
+    entries[0].kind === "interruption" &&
+    entries[1].kind === "continuation" &&
+    entries[1].continuedFromTurnId &&
+    entries[0].id === `interruption:${entries[1].continuedFromTurnId}`;
+  const summaryLabel = resumed
+    ? t("chat.timeline.resumed", { reason: entries[0].label })
+    : allCompletedCompactions
+      ? t("chat.timeline.compaction.repeated", { count: entries.length })
+      : t("chat.timeline.noticeGroup.summary", {
+          first: entries[0].label,
+          count: entries.length - 1,
+        });
   return (
     <div
       className="execution-row"
@@ -224,7 +234,6 @@ export function TurnTimelineNoticeItem({
     false,
     store,
   );
-  const detailId = useId();
   if (notice.noticeKind === "compaction") {
     const { activity } = notice;
     const label = t(compactionLabelKey(activity.status));
@@ -289,49 +298,114 @@ export function TurnTimelineNoticeItem({
   const presented =
     stoppedOrExhausted && retry.error ? presentError(t, { message: retry.error }) : undefined;
   return (
-    <div className="turn-retry-block" data-retry-state={retry.state}>
-      <TimelineNotice className="turn-retry-notice" data-retry-state={retry.state} role="status">
-        {retry.state === "recovered" ? (
-          <Check size={14} aria-hidden="true" />
-        ) : retry.state === "exhausted" ? (
-          <CircleAlert className="turn-retry-attention" size={14} aria-hidden="true" />
-        ) : (
-          <CircleMinus size={14} aria-hidden="true" />
-        )}
-        <span>
-          {t(`chat.timeline.retry.${retry.state}.label`)}
-          {" · "}
-          {t("chat.timeline.retry.attempts", { attempts: retry.attempts })}
-        </span>
-        {stoppedOrExhausted && onContinue && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="xs"
-            disabled={continueDisabled}
-            data-testid="timeline-continue-button"
-            onClick={onContinue}
-          >
-            {t("chat.timeline.continue")}
-          </Button>
-        )}
-        {presented?.detail && (
+    <TurnNoticeWithDetail
+      retryState={retry.state}
+      summary={presented?.message}
+      detail={presented?.detail}
+      open={detailOpen}
+      onOpenChange={setDetailOpen}
+    >
+      {retry.state === "recovered" ? (
+        <Check size={14} aria-hidden="true" />
+      ) : retry.state === "exhausted" ? (
+        <CircleAlert className="turn-retry-attention" size={14} aria-hidden="true" />
+      ) : (
+        <CircleMinus size={14} aria-hidden="true" />
+      )}
+      <span>
+        {t(`chat.timeline.retry.${retry.state}.label`)}
+        {" · "}
+        {t("chat.timeline.retry.attempts", { attempts: retry.attempts })}
+      </span>
+      {stoppedOrExhausted && onContinue && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="xs"
+          disabled={continueDisabled}
+          data-testid="timeline-continue-button"
+          onClick={onContinue}
+        >
+          {t("chat.timeline.continue")}
+        </Button>
+      )}
+    </TurnNoticeWithDetail>
+  );
+}
+
+export function TurnFailureNotice({ turn }: { turn: Data }) {
+  const { t } = useI18n();
+  const scope = useTurnTranscriptScope();
+  const [open, setOpen] = usePersistedTurnState<boolean>(
+    scope.viewId,
+    scope.ownerKey ?? "timeline-notice",
+    `turn-failure:${turn.id}:detailOpen`,
+    false,
+    scope.uiStateStore ?? turnUiStateStore,
+  );
+  const detail = diagnosticDetail({
+    ...turn.error,
+    code: turn.error?.outcome?.code ?? turn.error?.code,
+  });
+  return (
+    <TurnNoticeWithDetail detail={detail} open={open} onOpenChange={setOpen}>
+      <span className="turn-failure-message">
+        <CircleAlert className="turn-retry-attention" size={14} aria-hidden="true" />
+        <span>{turnFailureMessage(turn, t)}</span>
+      </span>
+    </TurnNoticeWithDetail>
+  );
+}
+
+function TurnNoticeWithDetail({
+  retryState,
+  summary,
+  detail,
+  open,
+  onOpenChange,
+  children,
+}: {
+  retryState?: string;
+  summary?: string;
+  detail?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const { t } = useI18n();
+  const detailId = useId();
+  return (
+    <div className="turn-retry-block">
+      <TimelineNotice
+        className={retryState ? "turn-retry-notice" : "turn-failure-notice"}
+        data-retry-state={retryState}
+        role="status"
+      >
+        {children}
+        {detail && (
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            aria-expanded={detailOpen}
+            aria-expanded={open}
             aria-controls={detailId}
-            onClick={() => setDetailOpen((open) => !open)}
+            onClick={() => onOpenChange(!open)}
           >
-            {t(detailOpen ? "chat.timeline.retry.hideDetail" : "chat.timeline.retry.showDetail")}
+            {retryState
+              ? t(open ? "chat.timeline.retry.hideDetail" : "chat.timeline.retry.showDetail")
+              : t(open ? "chat.timeline.failure.hide" : "recovery.details")}
           </Button>
         )}
       </TimelineNotice>
-      {presented?.detail && detailOpen && (
-        <div id={detailId} className="turn-retry-detail" role="region">
-          <p className="turn-retry-detail-summary">{presented.message}</p>
-          <p className="turn-retry-detail-raw">{presented.detail}</p>
+      {detail && open && (
+        <div
+          id={detailId}
+          className="turn-retry-detail"
+          role="region"
+          aria-label={t("recovery.details")}
+        >
+          {summary && <p className="turn-retry-detail-summary">{summary}</p>}
+          <p className="turn-retry-detail-raw">{detail}</p>
         </div>
       )}
     </div>

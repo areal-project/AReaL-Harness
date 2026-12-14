@@ -987,6 +987,23 @@ try {
           `${state} status does not animate`,
         );
       }
+      await reading.getByLabel("活动状态", { exact: true }).selectOption("modelFailure");
+      await liveTurn.getByText(/模型未能完成回复/).waitFor();
+      {
+        const toggle = liveTurn.getByRole("button", { name: "查看详情", exact: true });
+        assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+        assert.doesNotMatch(await liveTurn.innerText(), /LLM_RESPONSE_FAILED|streaming error/);
+        await toggle.press("Enter");
+        const detail = liveTurn.locator(".turn-retry-detail");
+        await detail.waitFor();
+        assert.match(await detail.innerText(), /LLM_RESPONSE_FAILED/);
+        assert.match(await detail.innerText(), /streaming error/);
+        await liveTurn.getByRole("button", { name: "收起详情", exact: true }).press("Space");
+        await detail.waitFor({ state: "hidden" });
+      }
+      checks.push(
+        "model failure details stay collapsed until opened and close again from the keyboard",
+      );
       await reading.getByLabel("活动状态", { exact: true }).selectOption("running");
       checks.push(
         "one sweeping tail status for tool and model progress; tool rows stay static; input, retry and disconnect retain canonical static labels",

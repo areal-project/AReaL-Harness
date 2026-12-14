@@ -3,6 +3,7 @@ import {
   MessageTime,
   ModelChanges,
   SystemNoticeCluster,
+  TurnFailureNotice,
   TurnTraceSteps,
   TimelineNotice,
   TurnTimelineNoticeItem,
@@ -14,15 +15,12 @@ import { TurnUsage } from "../TurnUsage.js";
 import { UnknownToolInspection } from "../UnknownToolInspection.js";
 import { hasUnknownToolOutcome, showTurnStatus } from "../toolInspection.js";
 import { turnIdentity } from "../conversationTurns.js";
-import {
-  executionOutcome,
-  turnFailureMessage,
-  additionalSettlementMessages,
-} from "../conversationPresentation.js";
+import { executionOutcome, additionalSettlementMessages } from "../conversationPresentation.js";
 import {
   buildCoalescedDisplayGroups,
   collectTurnTailNoticeEntries,
   sameSystemNoticeCluster,
+  turnStatusLabel,
   type GroupEntry,
 } from "./turnNoticeCoalescing.js";
 import { TurnProgress } from "../TurnProgress.js";
@@ -628,18 +626,13 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
           {forkError?.message /* raw-error-ok: 已呈现 */}
         </p>
       )}
-      {!coalesceTailNotices && !tailNoticesAbsorbed && statusNoticeVisible && (
-        <TimelineNotice>
-          {(
-            {
-              completed: t("chat.turn.statusCompleted"),
-              interrupted: t("chat.turn.statusInterrupted"),
-              failed: t("chat.turn.statusFailed"),
-            } as Data
-          )[turn.status] ?? turn.status}
-          {turn.error ? `：${turnFailureMessage(turn)}` : ""}
-        </TimelineNotice>
-      )}
+      {statusNoticeVisible &&
+        (turn.status === "failed" ? (
+          <TurnFailureNotice turn={turn} />
+        ) : (
+          !coalesceTailNotices &&
+          !tailNoticesAbsorbed && <TimelineNotice>{turnStatusLabel(turn, t)}</TimelineNotice>
+        ))}
       <TurnActivity
         turn={turn}
         project={project}
