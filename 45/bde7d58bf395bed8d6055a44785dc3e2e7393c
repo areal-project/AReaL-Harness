@@ -1,0 +1,33 @@
+clients/gui/packages/client/src/node/host-client.ts
+  s_1e596056a01f49::t_171ed4faf48407 95-99,137-172,176,179-184
+clients/gui/renderer/src/SideChatPane.tsx
+  s_1e596056a01f49::t_e76a3623e47cee 15-23,182,358-361,374,379,381,383,388-398,400,413,431,467-468,473-474,582,594-607,679,686-690,762-764,780-781,788-790,800,829,868-871,954,1271-1273,1299
+clients/gui/renderer/src/task-center/ChannelQuestionForm.tsx
+  s_1e596056a01f49::t_b740d07ccc7364 3-11,31-41,43-57,93,101-108,113,120,122,125,127-128,139-145,150,165-168
+clients/gui/renderer/src/task-center/useScheduleCreation.ts
+  s_1e596056a01f49::t_44dfaa2f4d781f 3-10,84,123,132-136,222-226,230-236,248-252,271-278
+clients/gui/scripts/host-client.test.mjs
+  s_1e596056a01f49::t_3176205f2a9026 12,2379-2428
+core/host/src/client.rs
+  s_1e596056a01f49::t_83f8203f495186 101-103,546-588,805-854
+core/host/src/gui_project.rs
+  s_1e596056a01f49::t_56ed821d431686 242-255,274-275,435-538
+core/host/src/workbench_route_tests.rs
+  s_1e596056a01f49::t_b5a7556c8f6ce0 2160-2161,2171-2180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "45bde7d58bf395bed8d6055a44785dc3e2e7393c",
+  "prompts": {},
+  "sessions": {
+    "s_1e596056a01f49": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272be-5fcc-75d2-848c-269959a7ff7b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
