@@ -168,6 +168,8 @@ pub(super) fn find(host: &Host, project: &str, id: &str) -> Result<Option<Value>
 enum Channel<'a> {
     Lease(&'a str),
     Shared,
+    #[cfg(test)]
+    ReadFixture(&'a dyn Fn(&str, &Value) -> Value),
 }
 
 fn pending_read() -> Value {
@@ -182,6 +184,8 @@ async fn rpc(
     params: Value,
 ) -> Result<Value> {
     match channel {
+        #[cfg(test)]
+        Channel::ReadFixture(reply) => Ok(reply(method, &params)),
         Channel::Lease(lease) => {
             host.schedules
                 .connections
@@ -886,6 +890,8 @@ async fn submit_channel(
 ) -> Result<Value> {
     ensure!(METHODS.contains(&method) && params.is_object(), "FORBIDDEN");
     let lease = match channel {
+        #[cfg(test)]
+        Channel::ReadFixture(_) => unreachable!("只读核对不能提交"),
         Channel::Lease(lease) => {
             host.schedules
                 .connections
@@ -936,6 +942,8 @@ async fn submit_channel(
         .workbench_core_admit(host, project, lease, method, &params)
         .await?;
     let scope = match channel {
+        #[cfg(test)]
+        Channel::ReadFixture(_) => unreachable!("只读核对不能提交"),
         Channel::Lease(lease) => host
             .schedules
             .connections
@@ -1005,6 +1013,79 @@ async fn submit_channel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn malformed_creation_proof_leaves_native_pending_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(crate::server::schedules::tests::fixture(root.path()));
+        let id = uuid::Uuid::new_v4().to_string();
+        let method = "areal/thread/start";
+        let original = json!({"identity":"owner","journalEpoch":uuid::Uuid::new_v4(),
+            "coreInstanceId":uuid::Uuid::new_v4()});
+        let params = json!({"requestId":id,"creationAdmission":original});
+        let entry = json!({"method":method,"params":params,"rustOwner":true,
+            "operation":{"method":method,"requestId":id,"target":{"kind":"project"}},
+            "coreScope":{"storeBinding":original}});
+        let journal = || host.journal.native_snapshot("project").unwrap();
+        let (revision, snapshot) = journal();
+        host.journal
+            .native_admit("project", revision, snapshot, entry, true)
+            .unwrap();
+        let before = journal();
+        let mut current = original.clone();
+        current["coreInstanceId"] = json!(uuid::Uuid::new_v4());
+        let mut proof = original.clone();
+        proof["requestId"] = json!(id);
+        proof["method"] = json!(method);
+        proof["status"] = json!("notAdmitted");
+        for fault in [
+            "missing instance",
+            "missing method",
+            "wrong method",
+            "valid",
+        ] {
+            let (mut coverage, mut answer) = (current.clone(), proof.clone());
+            match fault {
+                "missing instance" => {
+                    coverage.as_object_mut().unwrap().remove("coreInstanceId");
+                }
+                "missing method" => {
+                    answer.as_object_mut().unwrap().remove("method");
+                }
+                "wrong method" => answer["method"] = json!("areal/task/create"),
+                _ => {}
+            }
+            let reply = |rpc: &str, request: &Value| match rpc {
+                "areal/capabilities" => json!({"result":{"methodSemantics":{},
+                    "features":{"threadCreationJournal":{"binding":coverage}}}}),
+                "areal/request/read" => {
+                    assert_eq!(request, &params);
+                    json!({"result":{"data":[],"creationAdmission":answer}})
+                }
+                other => panic!("unexpected {other}"),
+            };
+            let read = reconcile_channel(
+                &host,
+                "project",
+                Channel::ReadFixture(&reply),
+                method,
+                json!({"requestId":id}),
+            )
+            .await
+            .unwrap();
+            if fault == "valid" {
+                assert_eq!(read["confirmed"], true);
+                assert_eq!(read["accepted"], false);
+                let (_, settled) = journal();
+                assert_eq!(settled["pending"], json!([]));
+                assert_eq!(settled["outcomes"][&id]["admissionState"], "notAdmitted");
+            } else {
+                assert_eq!(read["confirmed"], false, "{fault}");
+                assert_eq!(read, pending_read(), "{fault}");
+                assert_eq!(journal(), before, "{fault}");
+            }
+        }
+    }
 
     #[test]
     fn lost_steer_rejection_requires_original_identity_params_and_terminal_outcome() {

@@ -73,12 +73,13 @@ fn matches(expected: &ExpectedSubmission, receipt: &Value, scoped: Option<&str>)
             .identity
             .as_ref()
             .is_some_and(|identity| receipt["identity"] != *identity)
-        || (expected.strict && actual.is_none())
     {
         return false;
     }
     if expected.strict
-        && (receipt["requestId"] != operation["requestId"]
+        && (!receipt["operation"]["requestId"].is_string()
+            || !receipt["operation"]["method"].is_string()
+            || receipt["requestId"] != operation["requestId"]
             || receipt["method"] != receipt_method(&expected.method))
     {
         return false;
@@ -132,6 +133,17 @@ fn matches(expected: &ExpectedSubmission, receipt: &Value, scoped: Option<&str>)
     }
 }
 
+// Core 用 UUID 的小写连字符形式发布绑定。只比较规范值，避免把同一实例的不同写法当成换代。
+fn binding_uuid(value: &Value) -> bool {
+    value.as_str().is_some_and(|id| {
+        id.len() == 36
+            && id.bytes().enumerate().all(|(i, byte)| match i {
+                8 | 13 | 18 | 23 => byte == b'-',
+                _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+            })
+    })
+}
+
 /// 只返回唯一且属于原方法、主体、目标与摘要的回执；歧义继续保持 UNKNOWN。
 pub fn reconcile(
     expected: &ExpectedSubmission,
@@ -151,12 +163,30 @@ pub fn reconcile(
         receipt["accepted"] = json!(true);
         return Some(receipt);
     }
+    if !rows.is_empty() || expected.method != "areal/thread/start" {
+        return None;
+    }
     let original = &expected.params["creationAdmission"];
     let proof = &result["creationAdmission"];
-    if expected.method == "areal/thread/start"
-        && original.is_object()
+    let request_id = expected.params["requestId"].as_str()?;
+    let identity = original["identity"].as_str()?;
+    let operation = expected.operation();
+    if request_id.trim().is_empty()
+        || identity.trim().is_empty()
+        || expected
+            .identity
+            .as_deref()
+            .is_some_and(|owner| owner != identity)
+        || operation["requestId"] != request_id
+        || operation["method"] != expected.method
+        || !binding_uuid(&original["journalEpoch"])
+        || !binding_uuid(&original["coreInstanceId"])
+        || !binding_uuid(&coverage["coreInstanceId"])
+    {
+        return None;
+    }
+    if proof["method"] == expected.method
         && proof["status"] == "notAdmitted"
-        && coverage["identity"].is_string()
         && coverage["identity"] == original["identity"]
         && proof["identity"] == original["identity"]
         && coverage["journalEpoch"] == original["journalEpoch"]
@@ -164,11 +194,10 @@ pub fn reconcile(
         && proof["requestId"] == expected.params["requestId"]
         && proof["journalEpoch"] == original["journalEpoch"]
         && proof["coreInstanceId"] == original["coreInstanceId"]
-        && rows.is_empty()
     {
         return Some(
             json!({"method":expected.method,"requestId":expected.params["requestId"],"status":"failed","accepted":false,
-            "operation":expected.operation(),"error":{"message":"原创建请求未受理，可重新提交。","data":{"reason":"NOT_ADMITTED"}}}),
+            "operation":operation,"error":{"message":"原创建请求未受理，可重新提交。","data":{"reason":"NOT_ADMITTED"}}}),
         );
     }
     None
@@ -225,12 +254,15 @@ pub fn remote_control(entry: &Value) -> bool {
 }
 
 #[cfg(test)]
+mod pbt;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    fn expected() -> ExpectedSubmission {
+    pub(super) fn expected() -> ExpectedSubmission {
         serde_json::from_value(json!({"method":"areal/turn/start","params":{"requestId":"r","threadId":"t"},"digest":"digest","identity":"owner"})).unwrap()
     }
-    fn receipt() -> Value {
+    pub(super) fn receipt() -> Value {
         json!({"requestId":"r","method":"areal/turn/start","threadId":"t","digest":"digest","identity":"owner","status":"completed","operation":{"requestId":"r","method":"areal/turn/start","target":{"kind":"thread","threadId":"t"}},"result":{"turn":{"id":"turn"}}})
     }
     #[test]
@@ -283,14 +315,12 @@ mod tests {
     }
     #[test]
     fn negative_creation_proof_requires_original_identity_epoch_and_instance() {
-        let expected:ExpectedSubmission=serde_json::from_value(json!({"method":"areal/thread/start","params":{"requestId":"r","creationAdmission":{"identity":"owner","journalEpoch":"epoch","coreInstanceId":"old"}}})).unwrap();
-        let coverage = json!({"identity":"owner","journalEpoch":"epoch","coreInstanceId":"new"});
-        let mut proof = json!({"data":[],"creationAdmission":{"status":"notAdmitted","requestId":"r","identity":"owner","journalEpoch":"epoch","coreInstanceId":"old"}});
+        let (expected, mut proof, coverage) = pbt::creation_proof(0);
         assert_eq!(
             reconcile(&expected, &proof, &coverage, None).unwrap()["accepted"],
             false
         );
-        proof["creationAdmission"]["coreInstanceId"] = json!("new");
+        proof["creationAdmission"]["coreInstanceId"] = coverage["coreInstanceId"].clone();
         assert!(reconcile(&expected, &proof, &coverage, None).is_none());
     }
 }
