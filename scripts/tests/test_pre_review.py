@@ -11,6 +11,25 @@ SPEC.loader.exec_module(pre_review)
 
 
 class PreReviewRoutingTests(unittest.TestCase):
+    def test_real_manifest_gate_is_scoped_and_propagates_failure(self):
+        for path in (
+            "clients/gui/package.json",
+            "clients/gui/scripts/test-manifest.json",
+            "scripts/ci-scope.py",
+            "scripts/tests/test_ci_contracts.py",
+        ):
+            with self.subTest(path=path):
+                commands = [step["cmd"] for step in pre_review.build_steps(ROOT, [path])]
+                self.assertEqual(commands.count(["make", "gui-manifest-fast"]), 1)
+        with patch.object(
+            pre_review.subprocess,
+            "run",
+            side_effect=lambda cmd, **kw: subprocess.CompletedProcess(
+                cmd, 7 if cmd == ["make", "gui-manifest-fast"] else 0
+            ),
+        ):
+            self.assertEqual(pre_review.main(["--files", "clients/gui/package.json"]), 7)
+
     def test_routes_rust_gui_protocol_python_and_docs(self):
         steps = pre_review.build_steps(
             ROOT,

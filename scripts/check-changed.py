@@ -108,6 +108,7 @@ def select_checks(plan, phase, failures):
         "gui-health",
         "workbench-core-boundary",
         "manifest",
+        "gui-manifest-fast",
         "architecture-boundary",
         "journey-registry",
         "gui-check",
