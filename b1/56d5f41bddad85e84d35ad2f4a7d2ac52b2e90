@@ -1,0 +1,230 @@
+clients/gui/renderer/test-fixtures/sidebar-p0.tsx
+  s_9f0a92131f8d20::t_77026ca70fffa0 291
+  s_9f0a92131f8d20::t_f9917d0a7db28a 305
+clients/gui/renderer/src/bots/BotServicesView.tsx
+  s_9f0a92131f8d20::t_f678969419ba42 2
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_9f0a92131f8d20::t_bc0525d0fe038d 241-252
+  s_9f0a92131f8d20::t_cf3c4458e8437d 167
+clients/gui/scripts/plugin-p0-smoke.mjs
+  s_9f0a92131f8d20::t_3ead6fc08940a4 297,302
+  s_9f0a92131f8d20::t_be8d8d9688860b 245-246,447-448
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_9f0a92131f8d20::t_49344b0e06c88e 47,57-79,83-93
+  s_9f0a92131f8d20::t_261dd72f8e119c 51-56,80,82
+  s_9f0a92131f8d20::t_836f9ae4628dbb 81
+  s_9f0a92131f8d20::t_509486d62a670a 49-50
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_b8a8b38e36b234::t_c6064f7f91df40 2
+  s_9f0a92131f8d20::t_51af3ad1b2166d 48
+  s_9f0a92131f8d20::t_bd1fc45dd3c8fd 7-8,21-22,115,121-122,127,159,161-163,167-169,176-215,217,223,226,228-232,236-243,248-255,262,265-274,284,309,311-313,321,356,394
+  s_9f0a92131f8d20::t_db0da143edebc0 160,164-166,170-175,275-279,283
+  s_9f0a92131f8d20::t_be8d8d9688860b 256-261
+  s_b8a8b38e36b234::t_3b82d9096992fb 233-235,244-247,263-264
+  s_9f0a92131f8d20::t_064bdccfc06b87 9,23
+clients/gui/scripts/plugin-resource-smoke.mjs
+  s_9f0a92131f8d20::t_be8d8d9688860b 43-45
+clients/gui/renderer/src/bots/LazyBotsWorkspace.tsx
+  s_9f0a92131f8d20::t_f678969419ba42 3,29,32,35-39,41
+  s_9f0a92131f8d20::t_d2bf49931dc6df 30-31,33-34
+clients/gui/renderer/src/settings/plugin-center/PluginResourceLists.tsx
+  s_9f0a92131f8d20::t_bd1fc45dd3c8fd 1,14,23,48
+clients/gui/renderer/src/bots/BotAccountView.tsx
+  s_9f0a92131f8d20::t_f678969419ba42 2
+  s_9f0a92131f8d20::t_99007821b3558b 11
+clients/gui/renderer/src/bots/botsWorkspace.test.tsx
+  s_9f0a92131f8d20::t_d16af1a0c820b3 793-794,1782,1797,1819-1820
+  s_9f0a92131f8d20::t_c64830acf7195c 58,992-996,998-1004,1006-1017,1890
+  s_9f0a92131f8d20::t_6d76967fd0b799 54,774,997,1005,1038,1044,1062,1068-1070,1142,1152,1179-1182
+clients/gui/packages/ui/src/workbench/bots-workspace/bots-workspace.css
+  s_9f0a92131f8d20::t_64d429d2cd4541 7-8,435-436,1030,1698,1700
+  s_9f0a92131f8d20::t_d16af1a0c820b3 5,139-158,160,172-175,178-183,187,345-357,414-415,3019-3021,3024-3029,3032-3033,3035,3043-3046,3054,3056,3093,3097-3098
+  s_9f0a92131f8d20::t_bc0525d0fe038d 740,3034,3038-3040
+  s_9f0a92131f8d20::t_cef2f31572f533 6,37,135-138,397-400,410-413,416,719,3017-3018,3047-3050,3055,3057,3084-3092,3094-3096
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_9f0a92131f8d20::t_77026ca70fffa0 80-84
+  s_9f0a92131f8d20::t_bc0525d0fe038d 85-87
+clients/gui/renderer/src/settings/plugin-center/pluginMetadata.test.ts
+  s_9f0a92131f8d20::t_3e7fd784f2dff4 41-48
+clients/gui/scripts/pending-project-smoke.mjs
+  s_9f0a92131f8d20::t_be8d8d9688860b 379-380
+clients/gui/renderer/src/task-center/useScheduleCreation.ts
+  s_9f0a92131f8d20::t_836f9ae4628dbb 22-29,162,246
+clients/gui/scripts/scheduled-workspace-ui-smoke.mjs
+  s_9f0a92131f8d20::t_b4cb59568aef54 14,98-100
+  s_9f0a92131f8d20::t_c64830acf7195c 56,154,168,171
+  s_9f0a92131f8d20::t_aa5158d826b641 108,112,117-129
+  s_9f0a92131f8d20::t_827fcb0a1fbc36 95,97,101-102,109-111,202,232
+clients/gui/renderer/src/bots/BotRoster.tsx
+  s_9f0a92131f8d20::t_d16af1a0c820b3 2,108,171-176,204,212-223,225-227,229
+  s_9f0a92131f8d20::t_f678969419ba42 1,3-107,109-170,177-203,205-211,224,228,230-366,368,370,372,374-396
+  s_9f0a92131f8d20::t_833ec2cb93288c 367,369,371,373
+clients/gui/renderer/test-fixtures/scheduled-workspace.tsx
+  s_9f0a92131f8d20::t_261dd72f8e119c 158
+  s_9f0a92131f8d20::t_aa5158d826b641 4-5,119,136-137,139-140,156,173
+  s_9f0a92131f8d20::t_b4cb59568aef54 8,10,157,159-172
+  s_9f0a92131f8d20::t_c64830acf7195c 77-89
+clients/gui/renderer/src/TaskCenter.tsx
+  s_9f0a92131f8d20::t_6d94227e1237ac 109,134,139-140,142-145,385,389-393,419-420
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_9f0a92131f8d20::t_836f9ae4628dbb 139
+  s_9f0a92131f8d20::t_73cfcac660c192 182-184
+  s_9f0a92131f8d20::t_748630b4f2c20e 149-181,185-199
+  s_9f0a92131f8d20::t_13b624e00dc885 34,41-43,53,55-56
+  s_9f0a92131f8d20::t_509486d62a670a 67
+clients/gui/renderer/src/task-center/types.ts
+  s_9f0a92131f8d20::t_6d94227e1237ac 23
+clients/gui/renderer/src/bots/BotApprovalInbox.tsx
+  s_9f0a92131f8d20::t_f678969419ba42 2
+clients/gui/renderer/src/i18n/messages/bots.ts
+  s_9f0a92131f8d20::t_d16af1a0c820b3 63,67,71,661-664
+  s_9f0a92131f8d20::t_f678969419ba42 27-28,654-660,665-676
+clients/gui/renderer/src/task-center/ScheduleCreationView.tsx
+  s_9f0a92131f8d20::t_6d94227e1237ac 40-94,103-105
+  s_9f0a92131f8d20::t_5efc018d8d9587 39,106-109,111-130
+clients/gui/scripts/plugin-p2-hooks-smoke.mjs
+  s_9f0a92131f8d20::t_be8d8d9688860b 252-253
+clients/gui/renderer/src/settings/plugin-center/PluginCatalogList.tsx
+  s_9f0a92131f8d20::t_3e7fd784f2dff4 1,16-35,128
+  s_9f0a92131f8d20::t_bd1fc45dd3c8fd 5,154,164
+  s_9f0a92131f8d20::t_be8d8d9688860b 103
+clients/gui/renderer/src/StandaloneSurface.tsx
+  s_9f0a92131f8d20::t_f678969419ba42 169-172
+clients/gui/scripts/plugin-p1-auth-smoke.mjs
+  s_9f0a92131f8d20::t_be8d8d9688860b 379-380
+clients/gui/renderer/src/views/TaskWorkspace.tsx
+  s_9f0a92131f8d20::t_6d94227e1237ac 50,132,136-137,139,141
+clients/gui/renderer/src/App.tsx
+  s_9f0a92131f8d20::t_73cfcac660c192 404-408
+  s_9f0a92131f8d20::t_748630b4f2c20e 730,754,783-784
+  s_9f0a92131f8d20::t_9768bc923d343e 133,242,272,295,333,411,426,461-467,469,552,701,703,718
+clients/gui/renderer/src/TaskCenter.css
+  s_9f0a92131f8d20::t_c5063831cd2c95 11,13-15,18-19,26,28-29,32
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_9f0a92131f8d20::t_6d94227e1237ac 11,18,58,101-126,129
+clients/gui/renderer/src/settings/PluginCenter.css
+  s_9f0a92131f8d20::t_db0da143edebc0 433
+  s_9f0a92131f8d20::t_3e7fd784f2dff4 481-483,485-490
+  s_9f0a92131f8d20::t_51af3ad1b2166d 28,48,50-51,54
+  s_b8a8b38e36b234::t_c6064f7f91df40 49
+  s_9f0a92131f8d20::t_8a782882271dcf 16-17,22-23,25-26,29,32-34,36-41,43-46,52-53,418-419,429-431,435-437,439-443,445-454,461-462,464,468-480,491-511
+  s_9f0a92131f8d20::t_3ead6fc08940a4 5,13,20,30,385,402,618,830
+  s_9f0a92131f8d20::t_936f369e3e753b 484
+  s_9f0a92131f8d20::t_c1b13f88f1a675 455-460,463,465-467
+clients/gui/renderer/src/state/useConversationObservation.test.tsx
+  s_9f0a92131f8d20::t_73cfcac660c192 31-37
+  s_9f0a92131f8d20::t_5a0ccf38855cbc 18,58-68
+clients/gui/renderer/src/settings/plugin-center/pluginMetadata.ts
+  s_9f0a92131f8d20::t_3e7fd784f2dff4 15,18-19
+clients/gui/scripts/plugin-concepts-smoke.mjs
+  s_9f0a92131f8d20::t_3ead6fc08940a4 741
+  s_9f0a92131f8d20::t_be8d8d9688860b 567-568,1091,1094-1095,1098
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_9f0a92131f8d20::t_c5063831cd2c95 13-14,31,36,40,49-56,62-63,77-83,90-93,95-98,102-113,196,203-209,211-212
+  s_9f0a92131f8d20::t_61857761585752 210,213-220
+clients/gui/scripts/plugin-detail-ui-smoke.mjs
+  s_9f0a92131f8d20::t_be8d8d9688860b 97,232-237,240,368,374
+  s_9f0a92131f8d20::t_09dbaf3ba74ae2 219-225,229-230,238-239,241-242
+  s_9f0a92131f8d20::t_51af3ad1b2166d 249
+  s_9f0a92131f8d20::t_9e5feab9cfe8b5 381-395
+  s_9f0a92131f8d20::t_27b6f2fd9fdc4c 416-417
+  s_9f0a92131f8d20::t_3ead6fc08940a4 369,375
+  s_9f0a92131f8d20::t_5ac7ee007f2300 226-228,243-245
+  s_9f0a92131f8d20::t_1d9d393db021c9 231
+clients/gui/renderer/src/bots/BotsWorkspace.tsx
+  s_9f0a92131f8d20::t_c64830acf7195c 243-244
+  s_9f0a92131f8d20::t_d16af1a0c820b3 260,262-316,318-374
+  s_9f0a92131f8d20::t_f678969419ba42 27,66,74-80,171,177,215,231-242,245-255,258-259,261,317,375-376,391,415,430,433,543-544,546,876-877,879-880,883,892,901
+  s_9f0a92131f8d20::t_b48a217fd45740 256-257,878
+clients/gui/renderer/src/settings/PluginSkillsPage.tsx
+  s_9f0a92131f8d20::t_bd1fc45dd3c8fd 6,105,119,422,561,565,576
+clients/gui/renderer/src/views/WorkbenchPlugins.tsx
+  s_9f0a92131f8d20::t_748630b4f2c20e 11,18,35
+clients/gui/renderer/src/i18n/messages/botsInspector.ts
+  s_9f0a92131f8d20::t_64d429d2cd4541 203
+clients/gui/renderer/src/design-system/SpecNavigation.tsx
+  s_9f0a92131f8d20::t_73cfcac660c192 243-247
+  s_9f0a92131f8d20::t_748630b4f2c20e 329
+  s_9f0a92131f8d20::t_91aefa699ebfad 140,194,200-205,223,229,235,274,292-300,322
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  s_9f0a92131f8d20::t_1847120e5a5d30 313-314
+clients/gui/renderer/src/design-system/package-controls-examples.tsx
+  s_9f0a92131f8d20::t_26258bc0b139eb 874
+clients/gui/renderer/src/state/useConversationObservation.ts
+  s_9f0a92131f8d20::t_7312ea5906734c 9,87
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  s_9f0a92131f8d20::t_8feb7f82c584a4 44,777-780,783,801,1026-1027,1046
+clients/gui/renderer/src/state/useWorkbenchNavigation.ts
+  s_9f0a92131f8d20::t_68b979bb0a1afb 36-41,54,67,75,92,103,138,152-154,168
+clients/gui/renderer/src/state/useWorkbenchSurfaces.ts
+  s_9f0a92131f8d20::t_c4ea52549622c0 33-37,55,135-136
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_9f0a92131f8d20::t_ec0a9b307f1cf2 125,418,690,849,1009
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  s_9f0a92131f8d20::t_e5976f07ec3728 236,245
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_9f0a92131f8d20::t_3aa031bcbb4a1e 499
+clients/gui/renderer/test-fixtures/sidebar-p2.tsx
+  s_9f0a92131f8d20::t_0ce1553f7d3091 575
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b156d5f41bddad85e84d35ad2f4a7d2ac52b2e90",
+  "prompts": {},
+  "sessions": {
+    "s_9f0a92131f8d20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a248bb-f0f7-7d81-bad9-30bee004adc9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_064bdccfc06b87": 9,
+    "t_09dbaf3ba74ae2": 9,
+    "t_13b624e00dc885": 12,
+    "t_261dd72f8e119c": 15,
+    "t_27b6f2fd9fdc4c": 12,
+    "t_3b82d9096992fb": 4,
+    "t_3e7fd784f2dff4": 9,
+    "t_3ead6fc08940a4": 9,
+    "t_49344b0e06c88e": 12,
+    "t_509486d62a670a": 12,
+    "t_51af3ad1b2166d": 9,
+    "t_5ac7ee007f2300": 9,
+    "t_608dbe2cd0b8a2": 9,
+    "t_64d429d2cd4541": 12,
+    "t_6d94227e1237ac": 9,
+    "t_73cfcac660c192": 12,
+    "t_748630b4f2c20e": 12,
+    "t_77026ca70fffa0": 15,
+    "t_836f9ae4628dbb": 13,
+    "t_8a782882271dcf": 9,
+    "t_936f369e3e753b": 9,
+    "t_9e5feab9cfe8b5": 9,
+    "t_aa5158d826b641": 9,
+    "t_b4cb59568aef54": 9,
+    "t_bc0525d0fe038d": 15,
+    "t_bc14f4abdb67ab": 9,
+    "t_bd1fc45dd3c8fd": 9,
+    "t_be8d8d9688860b": 9,
+    "t_c1b13f88f1a675": 9,
+    "t_c5063831cd2c95": 9,
+    "t_c6064f7f91df40": 4,
+    "t_c64830acf7195c": 9,
+    "t_d16af1a0c820b3": 14,
+    "t_db0da143edebc0": 9,
+    "t_f678969419ba42": 9
+  }
+}
