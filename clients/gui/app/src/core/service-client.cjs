@@ -862,7 +862,8 @@ class SharedCoreBackend {
     }
     if (receipt.state === "completed" || receipt.state === "blocked")
       this.hostStopResources.delete(reference.requestId);
-    this.lifecycleError = null;
+    // 历史回执只能更新自身，顶层错误归当前显示的停止请求。
+    if ([...this.hostReferences.values()].at(-1) === reference) this.lifecycleError = null;
     this.onChange();
     return {
       stopped: receipt.state === "completed",

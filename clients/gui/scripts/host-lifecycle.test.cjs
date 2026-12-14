@@ -462,6 +462,43 @@ test("completed original stop cannot clear successor Main terminal ownership", a
   assert.equal(closed, false);
   assert.equal(f.backend.snapshot().connection.state, "ready");
 });
+test("late completion only updates the original generation's stop, preserving the current error", async (t) => {
+  const f = await fixture(t);
+  const { backend } = f;
+  const old = randomUUID();
+  const current = randomUUID();
+  const completed = f.receipt(old);
+  f.setHandler(async ({ method, params }) => {
+    if (method === "host.stop") return f.receipt(params.requestId, "acceptedPending");
+    assert.equal(method, "host.operation");
+    return {
+      operation: params.requestId === old ? completed : f.receipt(current, "acceptedPending"),
+    };
+  });
+  await backend.requestHostStop({ strategy: "cancel", requestId: old });
+  await f.setGeneration(randomUUID());
+  const { NativeTerminalOwners } = require("../app/src/core/generated/native-host-transport.cjs");
+  backend.terminalConnections = new NativeTerminalOwners({ options: () => ({}) });
+  await backend.requestHostStop({ strategy: "cancel", requestId: current });
+  backend.reportLifecycleError(new Error("current generation unavailable"));
+  const before = backend.lifecycleProjection();
+  assert.equal(before.requestId, current);
+  assert.ok(before.error);
+  assert.notEqual(
+    backend.hostReferences.get(old).generation,
+    backend.hostReferences.get(current).generation,
+  );
+  assert.notEqual(backend.hostStopResources.get(old), backend.terminalConnections);
+  await backend.readHostStop(backend.hostReferences.get(old));
+  assert.deepEqual(backend.lifecycleProjection(), {
+    ...before,
+    operations: [{ ...before.operations[0], phase: "completed" }, before.operations[1]],
+  });
+  assert.equal(backend.terminalConnections.closed, false);
+  await backend.readHostStop(backend.hostReferences.get(current));
+  assert.equal(backend.lifecycleProjection().error, undefined);
+});
+
 for (const state of ["partial", "settlementIncomplete", "completed"]) {
   test(`${state} original stop is queried without a new stop intent`, async (t) => {
     const f = await fixture(t);
