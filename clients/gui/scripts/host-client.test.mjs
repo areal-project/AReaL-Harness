@@ -9,7 +9,7 @@ const buildRequire = createRequire(
   new URL("../packages/browser-data/package.json", import.meta.url),
 );
 const { WebSocketServer } = appRequire("ws");
-const { HostClient: NativeHostClient } = appRequire("@areal/client/node");
+const { HostClient: NativeHostClient, hostEnvironment } = appRequire("@areal/client/node");
 const { outputFiles } = await buildRequire("esbuild").build({
   entryPoints: [fileURLToPath(new URL("../packages/client/src/index.ts", import.meta.url))],
   bundle: true,
@@ -2375,4 +2375,54 @@ test("structured Cloud read failure preserves code, stage, diagnosticId, and det
   assert.equal(reads.session.failure.stage, "cloud_connect");
   assert.equal(reads.session.failure.diagnosticId, "a1b2c3d4");
   assert.equal(reads.session.failure.retryable, false);
+});
+
+test("hostEnvironment forwards non-secret shell, SSH agent and unrestricted runtime vars while stripping secrets", () => {
+  const sourceEnv = {
+    HOME: "/home/dev",
+    PATH: "/usr/local/bin:/usr/bin:/bin",
+    TMPDIR: "/tmp/fixture-tmp",
+    LANG: "en_US.UTF-8",
+    LC_ALL: "en_US.UTF-8",
+    TERM: "xterm-256color",
+    SHELL: "/bin/sh",
+    USER: "dev",
+    LOGNAME: "dev",
+    SSH_AUTH_SOCK: "/tmp/fixture-ssh-agent.sock",
+    RUSTUP_HOME: "/home/dev/.rustup",
+    CARGO_HOME: "/home/dev/.cargo",
+    PYTHONPATH: "/workspace/python",
+    CONDA_PREFIX: "/opt/conda/envs/agent",
+    VIRTUAL_ENV: "",
+    JAVA_HOME: "x".repeat(4097),
+    GOPATH: "/home/dev/go\0bad",
+    OPENAI_API_KEY: "sk-secret-must-not-leak",
+    ANTHROPIC_API_KEY: "sk-ant-secret",
+    GITHUB_TOKEN: "ghp_secret",
+    AREAL_HARNESS_CONFIG: "/tmp/override.toml",
+    AREAL_HARNESS_HOME: "/tmp/ignored-home",
+    AREAL_HARNESS_SERVICE_HOME: "/tmp/ignored-service-home",
+  };
+  const env = hostEnvironment("/home/dev/.areal", sourceEnv);
+
+  assert.equal(env.AREAL_HARNESS_HOME, "/home/dev/.areal");
+  assert.equal(env.AREAL_HARNESS_SERVICE_HOME, "/home/dev/.areal");
+  assert.equal(env.SSH_AUTH_SOCK, "/tmp/fixture-ssh-agent.sock");
+  assert.equal(env.USER, "dev");
+  assert.equal(env.LOGNAME, "dev");
+  assert.equal(env.SHELL, "/bin/sh");
+  assert.equal(env.TERM, "xterm-256color");
+  assert.equal(env.LC_ALL, "en_US.UTF-8");
+  assert.equal(env.RUSTUP_HOME, "/home/dev/.rustup");
+  assert.equal(env.CARGO_HOME, "/home/dev/.cargo");
+  assert.equal(env.PYTHONPATH, "/workspace/python");
+  assert.equal(env.CONDA_PREFIX, "/opt/conda/envs/agent");
+
+  assert.equal("VIRTUAL_ENV" in env, false, "empty runtime vars must be omitted");
+  assert.equal("JAVA_HOME" in env, false, "oversized (>4096) runtime vars must be omitted");
+  assert.equal("GOPATH" in env, false, "NUL-containing vars must be omitted");
+  assert.equal("OPENAI_API_KEY" in env, false, "model secrets must never enter Host process env");
+  assert.equal("ANTHROPIC_API_KEY" in env, false);
+  assert.equal("GITHUB_TOKEN" in env, false, "task credentials must not enter Host process env");
+  assert.equal("AREAL_HARNESS_CONFIG" in env, false);
 });

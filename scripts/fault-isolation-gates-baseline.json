@@ -9,8 +9,6 @@
     "clients/gui/renderer/src/PlanPane.tsx": 2,
     "clients/gui/renderer/src/ProcessesPane.tsx": 5,
     "clients/gui/renderer/src/ProjectlessDraft.tsx": 4,
-    "clients/gui/renderer/src/SideChatPane.tsx": 11,
-    "clients/gui/renderer/src/TaskCenter.tsx": 10,
     "clients/gui/renderer/src/TaskDraft.tsx": 5,
     "clients/gui/renderer/src/UserFeedback.tsx": 1,
     "clients/gui/renderer/src/UserPromptEdit.tsx": 2,

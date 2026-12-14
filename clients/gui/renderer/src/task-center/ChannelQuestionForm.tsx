@@ -1,5 +1,14 @@
 import type { Data, Action } from "../services.js";
 import { useState, useRef } from "react";
+import { useI18n } from "../i18n/IntlProvider.js";
+import {
+  readSubmissionIdentityJson,
+  safeReadPreferenceJson,
+  safeReadString,
+  safeRemoveItem,
+  safeWritePreference,
+  writeSubmissionIdentity,
+} from "../resilience/safeStorage.js";
 import { Button } from "../components/ui/button.js";
 import { Textarea } from "../components/ui/textarea.js";
 import {
@@ -19,22 +28,33 @@ const pendingReplyPrefix = "areal-gui:channel-pending:";
 export function pendingChannelQuestions(projects: Data[]): Data[] {
   const allowed = new Set(projects.map((project) => project.id));
   const rows: Data[] = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key?.startsWith(pendingReplyPrefix)) continue;
-    try {
-      const { row } = JSON.parse(localStorage.getItem(key) ?? "null");
-      if (
-        allowed.has(row?.projectId) &&
-        typeof row.taskId === "string" &&
-        typeof row.message?.id === "string" &&
-        typeof row.message.runId === "string" &&
-        Array.isArray(row.message.questions)
-      )
-        rows.push(row);
-    } catch {
-      /* An unreadable draft cannot become an execution record. */
+  let keys: string[] = [];
+  try {
+    if (
+      typeof globalThis !== "undefined" &&
+      "localStorage" in globalThis &&
+      globalThis.localStorage
+    ) {
+      for (let i = 0; i < globalThis.localStorage.length; i++) {
+        const key = globalThis.localStorage.key(i);
+        if (key?.startsWith(pendingReplyPrefix)) keys.push(key);
+      }
     }
+  } catch {
+    return rows;
+  }
+  for (const key of keys) {
+    const loaded = readSubmissionIdentityJson<{ row?: Data }>(key);
+    if (loaded.status !== "ok") continue;
+    const row = loaded.value.row;
+    if (
+      allowed.has(row?.projectId) &&
+      typeof row?.taskId === "string" &&
+      typeof row.message?.id === "string" &&
+      typeof row.message.runId === "string" &&
+      Array.isArray(row.message.questions)
+    )
+      rows.push(row);
   }
   return rows;
 }
@@ -70,6 +90,7 @@ export function ChannelQuestionForm({
   ) => Promise<void>;
   isReplyUnknown: (cause: unknown) => boolean;
 }) {
+  const { t } = useI18n();
   const message = row.message;
   const owner = `${projectId}:${row.taskId}:${message.runId}:${message.id}`;
   const key = `areal-gui:channel-reply:${owner}`,
@@ -77,32 +98,34 @@ export function ChannelQuestionForm({
   // 过渡：到 0.2.0 删；兼容无 Run 段旧草稿键，首次编辑后迁移并清理。
   const legacyKey = `areal-gui:channel-reply:${projectId}:${row.taskId}:${message.id}`;
   const [answers, setAnswers] = useState<Record<string, string>>(() => {
-    try {
-      // 过渡：到 0.2.0 删；读取无 Run 段旧草稿键。
-      return JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(legacyKey) ?? "{}");
-    } catch {
-      return {};
-    }
+    // 过渡：到 0.2.0 删；读取无 Run 段旧草稿键。
+    const sourceKey = safeReadString(key) !== null ? key : legacyKey;
+    return safeReadPreferenceJson<Record<string, string>>(
+      sourceKey,
+      {},
+      (value): value is Record<string, string> =>
+        !!value && typeof value === "object" && !Array.isArray(value),
+    );
   });
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [submitted, setSubmitted] = useState(false);
-  const [unknown, setUnknown] = useState(() => localStorage.getItem(pendingKey) !== null);
+  const [unknown, setUnknown] = useState(() => safeReadString(pendingKey) !== null);
   const locked = useRef(false);
   const inactive = message.status !== "pending";
   const expired = message.expiresAt != null && message.expiresAt * 1000 <= Date.now();
   const change = (id: string, text: string) => {
     const next = { ...answers, [id]: text };
     setAnswers(next);
-    localStorage.setItem(key, JSON.stringify(next));
+    safeWritePreference(key, JSON.stringify(next));
     // 过渡：到 0.2.0 删；清理无 Run 段旧草稿键。
-    localStorage.removeItem(legacyKey);
+    safeRemoveItem(legacyKey);
   };
   const confirmed = () => {
-    localStorage.removeItem(key);
+    safeRemoveItem(key);
     // 过渡：到 0.2.0 删；确认回复后清理无 Run 段旧草稿键。
-    localStorage.removeItem(legacyKey);
-    localStorage.removeItem(pendingKey);
+    safeRemoveItem(legacyKey);
+    safeRemoveItem(pendingKey);
     setUnknown(false);
     setSubmitted(true);
     onReplied();
@@ -113,12 +136,18 @@ export function ChannelQuestionForm({
     setBusy(true);
     setError("");
     try {
-      localStorage.setItem(pendingKey, JSON.stringify({ row: { ...row, projectId }, answers }));
+      const persisted = writeSubmissionIdentity(
+        pendingKey,
+        JSON.stringify({ row: { ...row, projectId }, answers }),
+      );
+      if (!persisted.ok) {
+        throw new Error(t("chat.composer.sendIdentityUnavailable"));
+      }
       await submitReply(action, row, projectId, answers);
       confirmed();
     } catch (cause) {
       if (isReplyUnknown(cause)) setUnknown(true);
-      else localStorage.removeItem(pendingKey);
+      else safeRemoveItem(pendingKey);
       // raw-error-ok: 保留此处已有的操作失败提示。
       setError((cause as Error).message);
       onReplied();
@@ -133,7 +162,10 @@ export function ChannelQuestionForm({
     setBusy(true);
     setError("");
     try {
-      const pending = JSON.parse(localStorage.getItem(pendingKey) ?? "null");
+      const loaded = readSubmissionIdentityJson<{ row: Data; answers: Record<string, string> }>(
+        pendingKey,
+      );
+      const pending = loaded.status === "ok" ? loaded.value : null;
       if (!pending) throw new Error("待核对记录已变化，请刷新 Inbox。");
       const messages: Data[] = [];
       await readChannel(

@@ -92,6 +92,11 @@ const HOST_PASSTHROUGH_ENV_KEYS = [
   "TMPDIR",
   "LANG",
   "LC_ALL",
+  "TERM",
+  "SHELL",
+  "USER",
+  "LOGNAME",
+  "SSH_AUTH_SOCK",
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "ALL_PROXY",
@@ -129,12 +134,53 @@ const HOST_PASSTHROUGH_ENV_KEYS = [
   "AREAL_SPACES_TEST_ROOT",
 ] as const;
 
-function hostEnvironment(home: string) {
+// 与 runtime/host-tools UNRESTRICTED_RUNTIME_ENVIRONMENT 对齐；仅在 fullAccess 执行下由 Runtime 放行。
+const HOST_UNRESTRICTED_RUNTIME_ENV_KEYS = [
+  "PYTHONPATH",
+  "PYTHONDONTWRITEBYTECODE",
+  "VIRTUAL_ENV",
+  "CONDA_PREFIX",
+  "CONDA_DEFAULT_ENV",
+  "LD_LIBRARY_PATH",
+  "LIBRARY_PATH",
+  "CPATH",
+  "C_INCLUDE_PATH",
+  "CPLUS_INCLUDE_PATH",
+  "PKG_CONFIG_PATH",
+  "CMAKE_PREFIX_PATH",
+  "JAVA_HOME",
+  "GOPATH",
+  "GOROOT",
+  "OPAMROOT",
+  "OPAM_SWITCH_PREFIX",
+  "CAML_LD_LIBRARY_PATH",
+  "OCAML_TOPLEVEL_PATH",
+  "FREECAD_LIB",
+  "MANPATH",
+  "PIP_FIND_LINKS",
+  "PIP_NO_INDEX",
+  "PIP_CERT",
+  "UV_FIND_LINKS",
+  "UV_NO_INDEX",
+  "UV_NATIVE_TLS",
+  "HF_HOME",
+  "HF_HUB_OFFLINE",
+  "TRANSFORMERS_OFFLINE",
+  "TORCH_HOME",
+] as const;
+
+export function hostEnvironment(home: string, sourceEnv: NodeJS.ProcessEnv = process.env) {
   return {
     ...Object.fromEntries(
       HOST_PASSTHROUGH_ENV_KEYS.flatMap((key) =>
-        process.env[key] ? [[key, process.env[key]]] : [],
+        sourceEnv[key] && !sourceEnv[key].includes("\0") ? [[key, sourceEnv[key]]] : [],
       ),
+    ),
+    ...Object.fromEntries(
+      HOST_UNRESTRICTED_RUNTIME_ENV_KEYS.flatMap((key) => {
+        const value = sourceEnv[key];
+        return value && value.length <= 4096 && !value.includes("\0") ? [[key, value]] : [];
+      }),
     ),
     AREAL_HARNESS_HOME: home,
     AREAL_HARNESS_SERVICE_HOME: home,

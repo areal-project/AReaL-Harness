@@ -98,23 +98,9 @@ impl Client {
         let home = storage::prepare_host_home(&home)?;
         let binary = std::env::current_exe()?.canonicalize()?;
         let mut command = TrustedCommand::persistent(&binary)?;
-        command
-            .env_clear()
-            .env("AREAL_HARNESS_HOME", &home)
-            .env("AREAL_HARNESS_SERVICE_HOME", &home);
-        for name in ["HOME", "PATH", "TMPDIR", "LANG", "AREAL_HOST_WEBSOCKET"] {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
-        for (name, value) in std::env::vars_os() {
-            if let Some(key) = name.to_str()
-                && (areal_config::PROXY_ENV_VARS.contains(&key)
-                    || areal_config::TLS_ENV_VARS.contains(&key)
-                    || areal_runtime_host_tools::is_toolchain_discovery_variable(key))
-            {
-                command.env(key, value);
-            }
+        command.env_clear();
+        for (name, value) in host_spawn_environment(&home, std::env::vars_os()) {
+            command.env(name, value);
         }
         command
             .args(["host", "run"])
@@ -557,6 +543,49 @@ fn session_private(project: &ProjectRegistration) -> bool {
         && parts.next().is_some_and(|part| part.as_os_str() == "cli")
 }
 
+fn host_spawn_environment(
+    home: &Path,
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> BTreeMap<std::ffi::OsString, std::ffi::OsString> {
+    const PASSTHROUGH_KEYS: &[&str] = &[
+        "HOME",
+        "PATH",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "SHELL",
+        "USER",
+        "LOGNAME",
+        "SSH_AUTH_SOCK",
+        "AREAL_HOST_WEBSOCKET",
+        "AREAL_SPACES_TEST_ROOT",
+    ];
+    let mut env = BTreeMap::new();
+    for (name, value) in vars {
+        if let Some(key) = name.to_str() {
+            let passthrough = PASSTHROUGH_KEYS.contains(&key)
+                || areal_config::PROXY_ENV_VARS.contains(&key)
+                || areal_config::TLS_ENV_VARS.contains(&key)
+                || areal_runtime_host_tools::is_toolchain_discovery_variable(key);
+            let unrestricted_runtime =
+                areal_runtime_host_tools::is_unrestricted_runtime_variable(key)
+                    && value
+                        .to_str()
+                        .is_some_and(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'));
+            if passthrough || unrestricted_runtime {
+                env.insert(name, value);
+            }
+        }
+    }
+    env.insert("AREAL_HARNESS_HOME".into(), home.as_os_str().to_owned());
+    env.insert(
+        "AREAL_HARNESS_SERVICE_HOME".into(),
+        home.as_os_str().to_owned(),
+    );
+    env
+}
+
 fn select_project<'a>(
     projects: &'a [ProjectRegistration],
     input: &ResolveProject,
@@ -772,5 +801,55 @@ mod tests {
                 .project_id,
             "two"
         );
+    }
+
+    #[test]
+    fn host_spawn_environment_forwards_ssh_shell_and_runtime_vars_while_excluding_secrets() {
+        let oversized = "x".repeat(4097);
+        let vars = [
+            ("HOME", "/home/dev"),
+            ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            ("LC_ALL", "en_US.UTF-8"),
+            ("TERM", "xterm-256color"),
+            ("SHELL", "/bin/sh"),
+            ("USER", "dev"),
+            ("LOGNAME", "dev"),
+            ("SSH_AUTH_SOCK", "/tmp/fixture-ssh-agent.sock"),
+            ("HTTP_PROXY", "http://127.0.0.1:7890"),
+            ("CARGO_HOME", "/home/dev/.cargo"),
+            ("PYTHONPATH", "/workspace/python"),
+            ("CONDA_PREFIX", "/opt/conda/envs/agent"),
+            ("VIRTUAL_ENV", ""),
+            ("JAVA_HOME", oversized.as_str()),
+            ("OPENAI_API_KEY", "sk-secret"),
+            ("GITHUB_TOKEN", "ghp-secret"),
+            ("AREAL_HARNESS_CONFIG", "/tmp/override.toml"),
+            ("AREAL_HARNESS_HOME", "/tmp/caller-home"),
+            ("AREAL_HARNESS_SERVICE_HOME", "/tmp/caller-service-home"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.into(), v.into()));
+
+        let env = host_spawn_environment(Path::new("/home/dev/.areal"), vars);
+        let get = |k: &str| env.get(std::ffi::OsStr::new(k)).and_then(|v| v.to_str());
+
+        assert_eq!(get("AREAL_HARNESS_HOME"), Some("/home/dev/.areal"));
+        assert_eq!(get("AREAL_HARNESS_SERVICE_HOME"), Some("/home/dev/.areal"));
+        assert_eq!(get("SSH_AUTH_SOCK"), Some("/tmp/fixture-ssh-agent.sock"));
+        assert_eq!(get("USER"), Some("dev"));
+        assert_eq!(get("LOGNAME"), Some("dev"));
+        assert_eq!(get("SHELL"), Some("/bin/sh"));
+        assert_eq!(get("TERM"), Some("xterm-256color"));
+        assert_eq!(get("LC_ALL"), Some("en_US.UTF-8"));
+        assert_eq!(get("HTTP_PROXY"), Some("http://127.0.0.1:7890"));
+        assert_eq!(get("CARGO_HOME"), Some("/home/dev/.cargo"));
+        assert_eq!(get("PYTHONPATH"), Some("/workspace/python"));
+        assert_eq!(get("CONDA_PREFIX"), Some("/opt/conda/envs/agent"));
+
+        assert_eq!(get("VIRTUAL_ENV"), None);
+        assert_eq!(get("JAVA_HOME"), None);
+        assert_eq!(get("OPENAI_API_KEY"), None);
+        assert_eq!(get("GITHUB_TOKEN"), None);
+        assert_eq!(get("AREAL_HARNESS_CONFIG"), None);
     }
 }

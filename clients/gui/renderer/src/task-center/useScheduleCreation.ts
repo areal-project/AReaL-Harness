@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { Action, Data } from "../services.js";
-import { useI18n } from "../i18n/IntlProvider.js";
+import { UiMessageError, useI18n } from "../i18n/IntlProvider.js";
+import {
+  readSubmissionIdentityJson,
+  safeReadPreferenceJson,
+  safeReadString,
+  safeRemoveItem,
+  writeSubmissionIdentity,
+} from "../resilience/safeStorage.js";
 import {
   recoveredOutcome,
   recoveryMessage,
@@ -74,7 +81,7 @@ export function useScheduleCreation({
       draft.text,
     );
     if (mounted.current) onOpenThread(draft.projectId, draft.threadId);
-    localStorage.removeItem("areal-gui:ordinary-schedule-creation");
+    safeRemoveItem("areal-gui:ordinary-schedule-creation");
     setCreating(false);
     setCreationError("");
     setCreationChecked(false);
@@ -113,12 +120,7 @@ export function useScheduleCreation({
     setCreationError("");
     setCreationChecked(false);
     const storageKey = "areal-gui:ordinary-schedule-creation";
-    let saved: ScheduleCreation | null;
-    try {
-      saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-    } catch {
-      saved = null;
-    }
+    const saved = safeReadPreferenceJson<ScheduleCreation | null>(storageKey, null);
     if (!saved) {
       creatingRequest.current = false;
       setCreating(false);
@@ -127,7 +129,11 @@ export function useScheduleCreation({
     }
     const draft = saved;
     setCreationRequestId(draft.requestId);
-    const persist = () => localStorage.setItem(storageKey, JSON.stringify(draft));
+    const persist = () => {
+      if (!writeSubmissionIdentity(storageKey, JSON.stringify(draft)).ok) {
+        throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
+      }
+    };
     try {
       persist();
       if (!draft.projectId) {
@@ -213,13 +219,21 @@ export function useScheduleCreation({
   const retainCreation = () => {
     if (!creationChecked || creatingRequest.current) return;
     try {
-      const saved = localStorage.getItem("areal-gui:ordinary-schedule-creation");
-      const draft: ScheduleCreation | null = JSON.parse(saved ?? "null");
+      const saved = safeReadString("areal-gui:ordinary-schedule-creation");
+      const loaded = readSubmissionIdentityJson<ScheduleCreation>(
+        "areal-gui:ordinary-schedule-creation",
+      );
+      const draft = loaded.status === "ok" ? loaded.value : null;
       if (!saved || !draft?.pending || draft.requestId !== creationRequestId)
         throw new Error(t("worktree.recoveryMismatch"));
       if (!window.confirm(t("operations.schedules.retainCreationConfirm"))) return;
-      localStorage.setItem(`areal-gui:retained-schedule-creation:${draft.requestId}`, saved);
-      localStorage.removeItem("areal-gui:ordinary-schedule-creation");
+      if (
+        !writeSubmissionIdentity(`areal-gui:retained-schedule-creation:${draft.requestId}`, saved)
+          .ok
+      ) {
+        throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
+      }
+      safeRemoveItem("areal-gui:ordinary-schedule-creation");
       setCreationError("");
       setCreationChecked(false);
       setCreationRequestId(undefined);
@@ -231,12 +245,11 @@ export function useScheduleCreation({
   };
   useEffect(() => {
     if (!creating || creatingRequest.current) return;
-    let draft: ScheduleCreation | null;
-    try {
-      draft = JSON.parse(localStorage.getItem("areal-gui:ordinary-schedule-creation") ?? "null");
-    } catch {
-      return;
-    }
+    const loaded = readSubmissionIdentityJson<ScheduleCreation>(
+      "areal-gui:ordinary-schedule-creation",
+    );
+    if (loaded.status !== "ok") return;
+    const draft = loaded.value;
     if (!draft?.pending || !draft.projectId) return;
     const owner = projects.find((item) => item.id === draft.projectId);
     if (!owner) return;
@@ -255,11 +268,14 @@ export function useScheduleCreation({
           ? outcome.threadId
           : undefined;
     if (id) {
-      localStorage.setItem(
-        "areal-gui:ordinary-schedule-creation",
-        JSON.stringify({ ...draft, threadId: id, pending: false }),
-      );
-      setCreationError(t("recovery.checkOriginal"));
+      if (
+        writeSubmissionIdentity(
+          "areal-gui:ordinary-schedule-creation",
+          JSON.stringify({ ...draft, threadId: id, pending: false }),
+        ).ok
+      ) {
+        setCreationError(t("recovery.checkOriginal"));
+      }
     }
   }, [projects, creating, creationError]);
   return {

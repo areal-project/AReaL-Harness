@@ -239,6 +239,20 @@ async fn network_environment(
     crate::network::launch_environment(network, launch_path(host, project).parent().unwrap())
 }
 
+fn refresh_host_environment(
+    environment: &mut BTreeMap<String, String>,
+    host_vars: impl IntoIterator<Item = (String, String)>,
+) {
+    let host_env_key = |key: &str| {
+        !areal_config::is_config_environment_name(key)
+            && !areal_config::PROXY_ENV_VARS.contains(&key)
+            && !areal_config::TLS_ENV_VARS.contains(&key)
+            && launch::allowed_environment(key)
+    };
+    environment.retain(|key, _| !host_env_key(key));
+    environment.extend(host_vars.into_iter().filter(|(key, _)| host_env_key(key)));
+}
+
 pub(super) async fn refresh_saved_configuration(
     host: &Host,
     project: &ProjectRegistration,
@@ -257,6 +271,8 @@ pub(super) async fn refresh_saved_configuration(
     let alias = workbench_route::backend_project_alias(host, &source, &project.project_id)?;
     let directory = home.join(alias);
     storage::private_dir(&directory)?;
+    // 唤醒已停止的存量 GUI 项目时同步刷新宿主非机密运行环境与 SSH_AUTH_SOCK，避免停留在旧会话或重启前的过期路径。
+    refresh_host_environment(&mut inputs.environment, std::env::vars());
     prepare_tool_extensions(
         &home,
         &directory,
@@ -264,10 +280,6 @@ pub(super) async fn refresh_saved_configuration(
         &mut inputs.options,
         &mut inputs.environment,
     )?;
-    let network_key = |key: &str| {
-        areal_config::PROXY_ENV_VARS.contains(&key) || areal_config::TLS_ENV_VARS.contains(&key)
-    };
-    inputs.environment.retain(|key, _| !network_key(key));
     match network_environment(host, project, &source).await {
         Ok(network) => inputs.environment.extend(network),
         Err(_) => {
@@ -419,4 +431,108 @@ async fn prepare(
     }
     launch::validate(&inputs, project)?;
     Ok(inputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refresh_host_environment;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn refresh_host_environment_updates_runtime_and_ssh_vars_without_touching_config_or_network() {
+        let mut env = BTreeMap::from([
+            (
+                "AREAL_HARNESS_TOOL_EXTENSIONS".to_string(),
+                "/tmp/project/tool-extensions-abc.json".to_string(),
+            ),
+            ("AREAL_MANAGED_MODEL_PROXY".to_string(), "1".to_string()),
+            (
+                "HTTP_PROXY".to_string(),
+                "http://127.0.0.1:7890".to_string(),
+            ),
+            (
+                "SSL_CERT_FILE".to_string(),
+                "/tmp/project/ca-123.pem".to_string(),
+            ),
+            (
+                "SSH_AUTH_SOCK".to_string(),
+                "/tmp/stale-pre-reboot-agent.sock".to_string(),
+            ),
+            (
+                "CONDA_PREFIX".to_string(),
+                "/tmp/removed-conda-env".to_string(),
+            ),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]);
+
+        let live_host = vec![
+            (
+                "SSH_AUTH_SOCK".to_string(),
+                "/tmp/fixture-live-ssh-agent.sock".to_string(),
+            ),
+            (
+                "PYTHONPATH".to_string(),
+                "/workspace/src:/workspace/lib".to_string(),
+            ),
+            ("USER".to_string(), "developer".to_string()),
+            ("SHELL".to_string(), "/bin/sh".to_string()),
+            (
+                "PATH".to_string(),
+                "/usr/local/bin:/usr/bin:/bin".to_string(),
+            ),
+            (
+                "HTTP_PROXY".to_string(),
+                "http://127.0.0.1:9999".to_string(),
+            ),
+            (
+                "OPENAI_API_KEY".to_string(),
+                "sk-never-persist-in-inputs".to_string(),
+            ),
+            (
+                "GITHUB_TOKEN".to_string(),
+                "ghp-never-persist-in-inputs".to_string(),
+            ),
+            (
+                "AREAL_HARNESS_HOME".to_string(),
+                "/tmp/host-home".to_string(),
+            ),
+        ];
+
+        refresh_host_environment(&mut env, live_host);
+
+        assert_eq!(
+            env.get("SSH_AUTH_SOCK").map(String::as_str),
+            Some("/tmp/fixture-live-ssh-agent.sock")
+        );
+        assert_eq!(
+            env.get("PYTHONPATH").map(String::as_str),
+            Some("/workspace/src:/workspace/lib")
+        );
+        assert_eq!(env.get("USER").map(String::as_str), Some("developer"));
+        assert_eq!(env.get("SHELL").map(String::as_str), Some("/bin/sh"));
+        assert_eq!(
+            env.get("PATH").map(String::as_str),
+            Some("/usr/local/bin:/usr/bin:/bin")
+        );
+        assert!(
+            !env.contains_key("CONDA_PREFIX"),
+            "removed runtime variables must be evicted on project wake-up"
+        );
+        assert_eq!(
+            env.get("AREAL_HARNESS_TOOL_EXTENSIONS").map(String::as_str),
+            Some("/tmp/project/tool-extensions-abc.json")
+        );
+        assert_eq!(
+            env.get("HTTP_PROXY").map(String::as_str),
+            Some("http://127.0.0.1:7890"),
+            "managed proxy settings remain owned by network_environment"
+        );
+        assert_eq!(
+            env.get("SSL_CERT_FILE").map(String::as_str),
+            Some("/tmp/project/ca-123.pem")
+        );
+        assert!(!env.contains_key("OPENAI_API_KEY"));
+        assert!(!env.contains_key("GITHUB_TOKEN"));
+        assert!(!env.contains_key("AREAL_HARNESS_HOME"));
+    }
 }

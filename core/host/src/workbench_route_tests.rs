@@ -2157,6 +2157,8 @@ async fn saved_gui_launch_rebuilds_tool_extensions_from_current_source() {
         let old_bytes = std::fs::read(&obsolete).unwrap();
         assert!(serde_json::from_slice::<areal_engine::tools::ToolExtensions>(&old_bytes).is_err());
         inputs.environment.insert("AREAL_HARNESS_TOOL_EXTENSIONS".into(), obsolete.to_string_lossy().into_owned());
+        inputs.environment.insert("SSH_AUTH_SOCK".into(), "/tmp/areal-stale-pre-reboot-ssh.sock".into());
+        inputs.environment.insert("CONDA_PREFIX".into(), "/tmp/areal-stale-removed-conda".into());
         storage::write(&saved, &inputs).unwrap();
         let saved_bytes = std::fs::read(&saved).unwrap();
         let current = json!({
@@ -2166,6 +2168,16 @@ async fn saved_gui_launch_rebuilds_tool_extensions_from_current_source() {
         storage::write(&root.join("data/tool-extensions.json"), &current).unwrap();
         super::super::gui_project::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
         assert!(!inputs.options.history_only);
+        assert_eq!(
+            inputs.environment.get("SSH_AUTH_SOCK").cloned(),
+            std::env::var("SSH_AUTH_SOCK").ok(),
+            "stopped GUI project wake-up must replace stale pre-reboot SSH_AUTH_SOCK with live Host env"
+        );
+        assert_eq!(
+            inputs.environment.get("CONDA_PREFIX").cloned(),
+            std::env::var("CONDA_PREFIX").ok(),
+            "stopped GUI project wake-up must evict removed runtime variables"
+        );
         let path = &inputs.environment["AREAL_HARNESS_TOOL_EXTENSIONS"];
         assert_ne!(path, obsolete.to_str().unwrap());
         let rebuilt: Value = storage::read(Path::new(path)).unwrap();

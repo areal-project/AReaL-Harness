@@ -12,7 +12,15 @@ import {
 import { ComposerActionButton } from "@areal/ui/compositions";
 import { useComposerPrediction } from "./useComposerPrediction.js";
 import { ContextMeter } from "./ContextMeter.js";
-import { useI18n } from "./i18n/IntlProvider.js";
+import { UiMessageError, useI18n } from "./i18n/IntlProvider.js";
+import {
+  readSubmissionIdentityJson,
+  safeReadPreferenceJson,
+  safeReadString,
+  safeRemoveItem,
+  safeWritePreference,
+  writeSubmissionIdentity,
+} from "./resilience/safeStorage.js";
 import "./SideChat.css";
 import {
   useCallback,
@@ -171,9 +179,7 @@ export function SideChatPane({
                     key={draft.id}
                     onClick={() => choose(workspace.selectDraft(draft.id))}
                   >
-                    {localStorage.getItem(workspace.pendingKey(draft))
-                      ? "待核对的讨论"
-                      : "未发送的草稿"}
+                    {safeReadString(workspace.pendingKey(draft)) ? "待核对的讨论" : "未发送的草稿"}
                   </Button>
                 ))}
             </div>
@@ -349,14 +355,10 @@ function SideChatEditor({
   const reviewComments = attachedReviewComments(reviewDraft.draft);
   const generation = project.core?.connectionGeneration ?? 0;
   const configKey = `${owner}:configuration`;
-  const [draftConfig, setDraftConfig] = useState<Data | null>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(configKey) ?? "null");
-    } catch {
-      return null;
-    }
-  });
-  const [text, setText] = useState(() => localStorage.getItem(draftKey) ?? "");
+  const [draftConfig, setDraftConfig] = useState<Data | null>(() =>
+    safeReadPreferenceJson<Data | null>(configKey, null),
+  );
+  const [text, setText] = useState(() => safeReadString(draftKey) ?? "");
   const pluginContext = {
     projectId: project.id,
     coreInstanceId: project.core?.instanceId,
@@ -369,39 +371,33 @@ function SideChatEditor({
   const plugins = useComposerPlugins({ project, context: pluginContext, draftKey, text, action });
   const workspaceReadAvailable = project.core?.features?.sideWorkspaceRead === true;
   const [workspaceAccess, setWorkspaceAccess] = useState<"none" | "readOnly">(() => {
-    const saved = localStorage.getItem(workspaceAccessKey);
+    const saved = safeReadString(workspaceAccessKey);
     if (saved !== null) return saved === "readOnly" ? "readOnly" : "none";
     return workspaceReadAvailable ? "readOnly" : "none";
   });
   useEffect(() => {
-    if (!sideId) localStorage.setItem(workspaceAccessKey, workspaceAccess);
+    if (!sideId) safeWritePreference(workspaceAccessKey, workspaceAccess);
   }, [sideId, workspaceAccessKey, workspaceAccess]);
-  const [pendingId, setPendingId] = useState(() => localStorage.getItem(pendingKey) ?? "");
+  const [pendingId, setPendingId] = useState(() => safeReadString(pendingKey) ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(() => localStorage.getItem(`${owner}:error`) ?? "");
+  const [error, setError] = useState(() => safeReadString(`${owner}:error`) ?? "");
   const [restoreState, setRestoreState] = useState<SideRestoreState>("idle");
   const restore = useMemo(() => createSideRestore(), [owner, generation]);
   const loading = restoreState === "loading";
   useEffect(() => () => restore.dispose(), [restore]);
-  const [selection, setSelection] = useState<SideSelection | null>(() => {
-    try {
-      const value: unknown = JSON.parse(localStorage.getItem(selectionKey) ?? "null");
-      return sideSelection(value) ? value : null;
-    } catch {
-      return null;
-    }
-  });
-  const [anchor, setAnchor] = useState<SideAnchor | null>(() => {
-    try {
-      const value: unknown = JSON.parse(localStorage.getItem(anchorKey) ?? "null");
-      return sideAnchor(value) ? value : null;
-    } catch {
-      return null;
-    }
-  });
-  const [selectionPreview, setSelectionPreview] = useState(
-    () => localStorage.getItem(previewKey) ?? "",
+  const [selection, setSelection] = useState<SideSelection | null>(() =>
+    safeReadPreferenceJson<SideSelection | null>(
+      selectionKey,
+      null,
+      (value): value is SideSelection => sideSelection(value),
+    ),
   );
+  const [anchor, setAnchor] = useState<SideAnchor | null>(() =>
+    safeReadPreferenceJson<SideAnchor | null>(anchorKey, null, (value): value is SideAnchor =>
+      sideAnchor(value),
+    ),
+  );
+  const [selectionPreview, setSelectionPreview] = useState(() => safeReadString(previewKey) ?? "");
   const [evidence, setEvidence] = useState<Data[]>([]);
   const [evidenceCursor, setEvidenceCursor] = useState<string | null>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -414,7 +410,7 @@ function SideChatEditor({
     updateBringPreview(preview);
   };
   useEffect(() => {
-    localStorage.setItem(`${owner}:error`, error);
+    safeWritePreference(`${owner}:error`, error);
   }, [owner, error]);
   const [bringResult, setBringResult] = useState("");
   const mounted = useRef(true);
@@ -432,7 +428,7 @@ function SideChatEditor({
   const unknownConfigureKey = `${owner}:pending-configure`;
   const unknownConfigureOpKey = `${owner}:pending-configure-op`;
   const [unknownConfigureId, setUnknownConfigureId] = useState(() =>
-    sideId ? (localStorage.getItem(unknownConfigureKey) ?? "") : "",
+    sideId ? (safeReadString(unknownConfigureKey) ?? "") : "",
   );
   const { configuring, pending: pendingUnsettled } = sideId
     ? composerPending(
@@ -468,17 +464,14 @@ function SideChatEditor({
     let operation: RecoveryOperation | undefined =
       configureFlight?.status === "unknown" ? configureFlight.operation : undefined;
     if (!operation) {
-      try {
-        operation = JSON.parse(localStorage.getItem(unknownConfigureOpKey) ?? "null") ?? undefined;
-      } catch {}
+      const loadedOp = readSubmissionIdentityJson<RecoveryOperation>(unknownConfigureOpKey);
+      if (loadedOp.status === "ok") operation = loadedOp.value;
     }
     operation ??= project.outcomes?.[activeUnknownConfigureId]?.operation;
     const outcome = recoveredOutcome(project, activeUnknownConfigureId, sideId, operation);
     if (!outcome) return;
-    try {
-      localStorage.removeItem(unknownConfigureKey);
-      localStorage.removeItem(unknownConfigureOpKey);
-    } catch {}
+    safeRemoveItem(unknownConfigureKey);
+    safeRemoveItem(unknownConfigureOpKey);
     if (
       configureFlightKey &&
       sideConfigureFlights.get(configureFlightKey)?.requestId === activeUnknownConfigureId
@@ -586,7 +579,7 @@ function SideChatEditor({
     const refresh = (event: Event) => {
       const detail = (event as CustomEvent<{ owner: string; text: string }>).detail;
       if (detail?.owner !== owner) return;
-      const next = localStorage.getItem(draftKey) ?? detail.text;
+      const next = safeReadString(draftKey) ?? detail.text;
       setText(next);
       api.current?.setText(next);
       api.current?.focus();
@@ -598,20 +591,20 @@ function SideChatEditor({
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<{ owner: string }>).detail;
       if (detail?.owner !== owner) return;
-      try {
-        const value: unknown = JSON.parse(localStorage.getItem(selectionKey) ?? "null");
-        setSelection(sideSelection(value) ? value : null);
-      } catch {
-        setSelection(null);
-      }
-      try {
-        const value: unknown = JSON.parse(localStorage.getItem(anchorKey) ?? "null");
-        setAnchor(sideAnchor(value) ? value : null);
-      } catch {
-        setAnchor(null);
-      }
-      setSelectionPreview(localStorage.getItem(previewKey) ?? "");
-      const next = localStorage.getItem(draftKey) ?? "";
+      setSelection(
+        safeReadPreferenceJson<SideSelection | null>(
+          selectionKey,
+          null,
+          (value): value is SideSelection => sideSelection(value),
+        ),
+      );
+      setAnchor(
+        safeReadPreferenceJson<SideAnchor | null>(anchorKey, null, (value): value is SideAnchor =>
+          sideAnchor(value),
+        ),
+      );
+      setSelectionPreview(safeReadString(previewKey) ?? "");
+      const next = safeReadString(draftKey) ?? "";
       setText(next);
       api.current?.setText(next);
       api.current?.focus();
@@ -683,18 +676,18 @@ function SideChatEditor({
         return;
       }
       if (result.status === "failed" || result.accepted === false) {
-        localStorage.removeItem(pendingKey);
+        safeRemoveItem(pendingKey);
         setPendingId("");
         setError(result.message || "首问未完成，输入已保留。");
         return;
       }
       if (!result.threadId) return;
       workspace.acceptCreated(token, result.threadId, generation);
-      localStorage.removeItem(selectionKey);
-      localStorage.removeItem(anchorKey);
-      localStorage.removeItem(previewKey);
-      localStorage.removeItem(workspaceAccessKey);
-      localStorage.removeItem(configKey);
+      safeRemoveItem(selectionKey);
+      safeRemoveItem(anchorKey);
+      safeRemoveItem(previewKey);
+      safeRemoveItem(workspaceAccessKey);
+      safeRemoveItem(configKey);
       setSelection(null);
       setAnchor(null);
       setSelectionPreview("");
@@ -766,7 +759,9 @@ function SideChatEditor({
         });
       } else {
         const requestId = crypto.randomUUID();
-        localStorage.setItem(pendingKey, requestId);
+        if (!writeSubmissionIdentity(pendingKey, requestId).ok) {
+          throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
+        }
         setPendingId(requestId);
         const result = await action("side", {
           projectId: project.id,
@@ -782,17 +777,17 @@ function SideChatEditor({
         });
         if (!mounted.current || !workspace.isCurrent(token, generation)) return;
         workspace.acceptCreated(token, result.threadId, generation);
-        localStorage.removeItem(workspaceAccessKey);
-        localStorage.removeItem(configKey);
+        safeRemoveItem(workspaceAccessKey);
+        safeRemoveItem(configKey);
         onSelected({ kind: "side", id: result.threadId });
       }
       if (!mounted.current || !workspace.isCurrent(token, generation)) return;
       plugins.clear();
       consumeReviewComments(reviewKey, reviewComments);
       workspace.clearAfterSend(token, generation);
-      localStorage.removeItem(selectionKey);
-      localStorage.removeItem(anchorKey);
-      localStorage.removeItem(previewKey);
+      safeRemoveItem(selectionKey);
+      safeRemoveItem(anchorKey);
+      safeRemoveItem(previewKey);
       setSelection(null);
       setAnchor(null);
       setSelectionPreview("");
@@ -802,7 +797,7 @@ function SideChatEditor({
       const failure = cause as Error & { submissionUnknown?: boolean };
       if (!mounted.current || !workspace.isCurrent(token, generation)) return;
       if (!failure.submissionUnknown && !sideId) {
-        localStorage.removeItem(pendingKey);
+        safeRemoveItem(pendingKey);
         setPendingId("");
       }
       setError(errorText(t, failure));
@@ -831,7 +826,7 @@ function SideChatEditor({
           : draftConfig?.parameters,
         ...values,
       };
-      localStorage.setItem(configKey, JSON.stringify(next));
+      safeWritePreference(configKey, JSON.stringify(next));
       setDraftConfig(next);
       return;
     }
@@ -870,13 +865,10 @@ function SideChatEditor({
       if (failure.submissionUnknown) {
         const originalId = failure.requestId ?? requestId;
         const operation = failure.outcome?.operation as RecoveryOperation | undefined;
-        try {
-          localStorage.setItem(unknownConfigureKey, originalId);
-          if (operation) {
-            localStorage.setItem(unknownConfigureOpKey, JSON.stringify(operation));
-          }
-        } catch {
-          // 存储配额不足时仍必须经共享 store 转为 UNKNOWN，避免永久停留在 inFlight。
+        // 存储配额不足时仍必须经共享 store 转为 UNKNOWN，避免永久停留在 inFlight。
+        writeSubmissionIdentity(unknownConfigureKey, originalId);
+        if (operation) {
+          writeSubmissionIdentity(unknownConfigureOpKey, JSON.stringify(operation));
         }
         // 在途直接转为 UNKNOWN 并通过共享 store 通知已重挂载的同讨论编辑器，避免切走再切回后提前解锁。
         sideConfigureFlights.set(flightKey, {
@@ -959,7 +951,7 @@ function SideChatEditor({
                 value={workspaceAccess}
                 onValueChange={(value) => {
                   if (value !== "none" && value !== "readOnly") return;
-                  localStorage.setItem(workspaceAccessKey, value);
+                  safeWritePreference(workspaceAccessKey, value);
                   setWorkspaceAccess(value);
                 }}
                 disabled={busy || !!pendingId}
@@ -1276,9 +1268,9 @@ function SideChatEditor({
                     aria-label={t("chat.selection.remove")}
                     disabled={editorDisabled}
                     onClick={() => {
-                      localStorage.removeItem(selectionKey);
-                      localStorage.removeItem(previewKey);
-                      localStorage.removeItem(anchorKey);
+                      safeRemoveItem(selectionKey);
+                      safeRemoveItem(previewKey);
+                      safeRemoveItem(anchorKey);
                       setSelection(null);
                       setSelectionPreview("");
                       setAnchor(null);
@@ -1304,7 +1296,7 @@ function SideChatEditor({
             enableMentionPanel={false}
             onChange={(value) => {
               setText(value);
-              localStorage.setItem(draftKey, value);
+              safeWritePreference(draftKey, value);
             }}
             onSubmit={(value) => {
               void submit(value);
