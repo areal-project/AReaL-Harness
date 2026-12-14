@@ -15,6 +15,8 @@ pub(in crate::server) struct Deployment {
     pub projects: BTreeMap<String, PathBuf>,
     #[serde(skip)]
     pub candidate: bool,
+    #[serde(skip)]
+    pub(super) bundled: Option<super::bundled::Bundled>,
     pub generation: Uuid,
     #[serde(default)]
     pub principal: String,
@@ -51,6 +53,21 @@ impl Deployment {
         let root = host.home.join("host");
         let production = root.join("browser-deployment.json");
         let candidate = !production.try_exists()?;
+        if candidate
+            && !(cfg!(debug_assertions) && root.join("browser-candidate.json").try_exists()?)
+        {
+            let (provider, root, generation) = super::bundled::Bundled::launch(host)?;
+            return Ok(Self {
+                candidate: false,
+                project_id: String::new(),
+                principal: String::new(),
+                projects: Default::default(),
+                generation,
+                socket: identity(&root.join("browser-provider.sock"))?,
+                root,
+                bundled: Some(provider),
+            });
+        }
         ensure!(!candidate || cfg!(debug_assertions), "FORBIDDEN");
         let mut result: Self = serde_json::from_value(private(&if candidate {
             root.join("browser-candidate.json")
@@ -140,9 +157,21 @@ impl Deployment {
         required: &Permissions,
     ) -> Result<Value> {
         if !self.candidate {
-            let workspace = self.projects.get(project).context("FORBIDDEN")?;
             let slots = host.slots.borrow();
             let slot = slots.get(project).context("FORBIDDEN")?;
+            if let Some(provider) = &self.bundled {
+                ensure!(
+                    principal == "local-desktop"
+                        && slot
+                            .service
+                            .as_ref()
+                            .is_some_and(|s| s.identity.generation == target["serviceGeneration"]),
+                    "FORBIDDEN"
+                );
+                provider.bind(project, &slot.registration.workspace)?;
+                return Ok(json!({"view":true,"browse":true,"capture":true,"manage":true}));
+            }
+            let workspace = self.projects.get(project).context("FORBIDDEN")?;
             ensure!(
                 slot.registration.workspace == *workspace
                     && slot
@@ -190,6 +219,17 @@ impl Deployment {
         params: &Value,
         authorize: impl Fn() -> Result<()>,
     ) -> Result<Value> {
+        self.exchange(method, fence, params, &authorize, &authorize)
+            .await
+    }
+    pub(super) async fn exchange(
+        &self,
+        method: &str,
+        fence: &Value,
+        params: &Value,
+        before_send: impl Fn() -> Result<()>,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<Value> {
         let exchange = async {
             let mut stream = UnixStream::connect(self.root.join("browser-provider.sock")).await?;
             self.current()?;
@@ -198,9 +238,13 @@ impl Deployment {
                 "PROVIDER_LOST"
             );
             // 连接监督端可能挂起，实际写入前重查本次授权。
-            authorize()?;
+            before_send()?;
             let request = uuid();
-            crate::wire::write(&mut stream,&json!({"id":request,"method":method,"fence":fence,"params":params,"generation":self.generation})).await?;
+            let mut message = json!({"id":request,"method":method,"fence":fence,"params":params,"generation":self.generation});
+            if let Some(provider) = &self.bundled {
+                provider.scope(&mut message, fence)?;
+            }
+            crate::wire::write(&mut stream, &message).await?;
             authorize()?;
             let reply = crate::wire::read(&mut BufReader::new(stream))
                 .await?
@@ -240,6 +284,7 @@ mod tests {
         let deployment = Deployment {
             projects: Default::default(),
             candidate: true,
+            bundled: None,
             project_id: "project".into(),
             generation: Uuid::new_v4(),
             principal: "owner".into(),

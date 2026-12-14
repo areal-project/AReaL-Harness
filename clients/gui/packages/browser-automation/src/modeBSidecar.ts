@@ -204,6 +204,10 @@ export class ModeBSidecar {
     throw new Error("headedUnavailable");
   }
 
+  async confirmHidden() {
+    if (this.headed) await this.windowState("minimized");
+  }
+
   private async blockHuman() {
     if (!this.headed) return;
     await this.input.send("Input.setIgnoreInputEvents", { ignore: true });
@@ -302,8 +306,20 @@ export class ModeBSidecar {
     });
   }
 
+  async agentInput<T>(send: () => Promise<T>) {
+    const identity = this.control.identity();
+    if (
+      this.snapshot().owner !== "agent" ||
+      (await this.devtoolsActive()) ||
+      !this.control.validateCallback(identity).ok
+    )
+      throw Error("FORBIDDEN");
+    return this.track(() => this.dispatchInput(send));
+  }
   async captureFrame(
     type: "jpeg" | "png" = "jpeg",
+    clip?: ViewportPoint & { width: number; height: number },
+    fullPage = false,
   ): Promise<(Receipt & { buffer: Buffer }) | Rejection> {
     const check = this.control.validateCallback(this.control.identity());
     if (!check.ok) return check;
@@ -316,9 +332,13 @@ export class ModeBSidecar {
           return { ok: false, code: "capture_blocked", reason: "Capture authorization changed" };
         return checkAfter;
       };
-      const buffer = await guardedCapture(this.page, type, () => validate().ok).catch(
-        () => undefined,
-      );
+      const buffer = await guardedCapture(
+        this.page,
+        type,
+        () => validate().ok,
+        clip,
+        fullPage,
+      ).catch(() => undefined);
       const after = validate();
       if (!after.ok || !buffer) {
         buffer?.fill(0);
@@ -405,31 +425,6 @@ export class ModeBSidecar {
     }
   }
 
-  private async metrics() {
-    const { frameTree } = await this.input.send("Page.getFrameTree");
-    const { executionContextId } = await this.input.send("Page.createIsolatedWorld", {
-      frameId: frameTree.frame.id,
-      worldName: "areal-window-metrics",
-    });
-    const { result } = await this.input.send("Runtime.evaluate", {
-      expression: "[innerWidth,innerHeight,devicePixelRatio]",
-      contextId: executionContextId,
-      returnByValue: true,
-    });
-    const [width, height, deviceScaleFactor] = result.value as number[];
-    if (
-      !Number.isInteger(width) ||
-      !Number.isInteger(height) ||
-      width < 1 ||
-      height < 1 ||
-      width > 1920 ||
-      height > 1080 ||
-      !(deviceScaleFactor >= 0.5 && deviceScaleFactor <= 4)
-    )
-      throw Error("Invalid viewport");
-    return { width, height, deviceScaleFactor, mobile: false };
-  }
-
   async pixels(
     type: "jpeg" | "png",
     clip?: { x: number; y: number; width: number; height: number },
@@ -442,43 +437,77 @@ export class ModeBSidecar {
       !this.inspector &&
       this.snapshot().owner === owner &&
       this.snapshot().identity.controlEpoch === identity.controlEpoch;
-    return this.track(async () => {
-      if (!valid()) return;
-      const metrics = await this.metrics();
-      // Playwright 的 CSS 像素路径会重写整个设备模拟参数。非默认 DPR 只调整本次截图的缩放。
-      const screenshot = async () => {
-        const { cssVisualViewport: v } = await this.input.send("Page.getLayoutMetrics");
-        const rect = clip ?? { x: 0, y: 0, width: metrics.width, height: metrics.height };
-        if (!valid()) throw Error("Stale screenshot");
-        const result = await this.input.send("Page.captureScreenshot", {
-          format: type,
-          ...(type === "jpeg" ? { quality: 70 } : {}),
-          clip: {
-            ...rect,
-            x: rect.x + v.pageX,
-            y: rect.y + v.pageY,
-            scale: 1 / metrics.deviceScaleFactor,
-          },
-          captureBeyondViewport: false,
-        });
-        return Buffer.from(result.data, "base64");
-      };
-      const page =
-        metrics.deviceScaleFactor !== 1
-          ? new Proxy(this.page, {
-              get: (target, key) => (key === "screenshot" ? screenshot : Reflect.get(target, key)),
-            })
-          : this.page;
-      return guardedCapture(page, type, valid, clip, true);
-    });
+    return this.track(() => guardedCapture(this.page, type, valid, clip, false, this.input));
   }
 
-  async buttonAt(x: number, y: number) {
+  async submitSearch(frameId: string, backendNodeId: number, valid: () => void) {
+    const { input, page } = this;
+    let nativeGet = false;
+    const requested = (event: { frameId: string; reason: string }) => {
+      if (event.frameId === frameId) nativeGet = event.reason === "formSubmissionGet";
+    };
+    await input.send("Page.enable");
+    input.on("Page.frameRequestedNavigation", requested);
+    try {
+      await input.send("DOM.focus", { backendNodeId });
+      valid();
+      if (this.snapshot().owner !== "agent") throw Error("FORBIDDEN");
+      const [response] = await Promise.all([
+        page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 6000 }),
+        this.dispatchInput(async () => {
+          valid();
+          await page.keyboard.press("Enter");
+        }),
+      ]);
+      if (
+        !nativeGet ||
+        !response ||
+        response.request().method() !== "GET" ||
+        response.request().redirectedFrom() ||
+        this.snapshot().owner !== "agent"
+      )
+        throw Error("FORBIDDEN");
+      return response;
+    } finally {
+      input.off("Page.frameRequestedNavigation", requested);
+    }
+  }
+
+  async refPoint(backendNodeId: number) {
+    const { quads } = await this.input.send("DOM.getContentQuads", { backendNodeId });
+    const { node } = await this.input.send("DOM.describeNode", { backendNodeId });
+    const attrs = node.attributes ?? [];
+    const href = attrs.findIndex((key, i) => i % 2 === 0 && key === "href");
+    let destination: string | undefined;
+    if (node.nodeName === "A") {
+      if (href < 0) throw Error("target_unavailable");
+      const url = new URL(attrs[href + 1], this.page.url());
+      if (
+        !isAllowedBrowserUrl(url.href) ||
+        url.username ||
+        url.password ||
+        !["http:", "https:"].includes(url.protocol)
+      )
+        throw Error("target_unavailable");
+      destination = url.href;
+    }
+    for (const quad of quads.slice(0, 64)) {
+      // 换行链接的包围盒中心可能落在行间。只使用实际可见且仍命中原节点的片段。
+      const x = Math.round((quad[0] + quad[2] + quad[4] + quad[6]) / 4);
+      const y = Math.round((quad[1] + quad[3] + quad[5] + quad[7]) / 4);
+      const hit = await this.buttonAt(x, y, true).catch(() => undefined);
+      if (hit?.backendNodeId === backendNodeId) return { x, y, hit, destination };
+    }
+    throw Error("target_unavailable");
+  }
+
+  async buttonAt(x: number, y: number, links = false) {
     const before = this.snapshot();
     const { frameTree } = await this.input.send("Page.getFrameTree");
     const { nodes } = await this.input.send("Accessibility.getFullAXTree");
-    const hit = await this.hit(x, y);
-    const buttons = buttonOrder(nodes, frameTree.frame.id);
+    const point = await this.documentPoint(x, y);
+    const hit = await this.hit(point.x, point.y);
+    const buttons = buttonOrder(nodes, frameTree.frame.id, links);
     if (
       before.owner !== "agent" ||
       !buttons.includes(hit.backendNodeId) ||
@@ -486,6 +515,12 @@ export class ModeBSidecar {
     )
       throw Error("Unavailable button");
     return hit;
+  }
+
+  async documentPoint(x: number, y: number) {
+    // Chromium 命中测试使用文档坐标，输入和 BoxModel 使用视口 CSS 坐标。
+    const { cssVisualViewport: viewport } = await this.input.send("Page.getLayoutMetrics");
+    return { x: Math.round(x + viewport.pageX), y: Math.round(y + viewport.pageY) };
   }
 
   async hit(x: number, y: number) {

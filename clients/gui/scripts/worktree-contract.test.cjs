@@ -162,35 +162,6 @@ test("conversation images are read from the selected thread checkout by content 
   }
 });
 
-test("browser workspace identity includes the selected thread execution host", () => {
-  const { PreviewWorkspace } = require("../app/src/core/preview-native/workspace.cjs");
-  const hosts = { a: "core-a", b: "core-b" };
-  const pages = [
-    { id: "page-a", projectId: "logical", threadId: "a", coreInstanceId: "core-a" },
-    { id: "page-b", projectId: "logical", threadId: "b", coreInstanceId: "core-b" },
-    { id: "stale", projectId: "logical", threadId: "b", coreInstanceId: "core-a" },
-  ];
-  const view = new PreviewWorkspace(
-    () => true,
-    (projectId, threadId) => hosts[threadId],
-    () => true,
-    () => [],
-    async () => {},
-  );
-  view.unregisterProfileHost();
-  view.pages = new Map(pages.map((page) => [page.id, page]));
-  assert.deepEqual(
-    view.workspacePages("logical", "a").map((page) => page.id),
-    ["page-a"],
-  );
-  assert.deepEqual(
-    view.workspacePages("logical", "b").map((page) => page.id),
-    ["page-b"],
-  );
-  hosts.b = "new-core";
-  assert.deepEqual(view.workspacePages("logical", "b"), []);
-});
-
 test("background review summary stays bounded for a large diff", async (t) => {
   const api = require("../packages/workspace-git");
   const scratch = await realpath(await mkdtemp(join(tmpdir(), "areal-review-summary-")));

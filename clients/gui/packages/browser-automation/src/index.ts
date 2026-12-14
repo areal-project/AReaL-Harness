@@ -1,8 +1,6 @@
 import { z } from "zod";
 import { browserCommandSchema, type BrowserCommand } from "./upstream/schema/index.js";
-export { executeBrowserCommandOnView } from "./upstream/browser/browserCommandExecutor.js";
-export { recordBrowserVideo } from "./upstream/browser/browserVideoRecorder.js";
-export { RecordingScenario, waitForDelay, waitForCondition } from "./recordingScenario.js";
+export { waitForCondition } from "./wait.js";
 export { browserCommandSchema };
 export { browserCommandResultSchema } from "./upstream/schema/result.js";
 export type {
@@ -14,7 +12,6 @@ export type {
 } from "./upstream/schema/result.js";
 export type { BrowserCommand };
 export type BrowserCommandInput = z.input<typeof browserCommandSchema>;
-export type { ControlledView } from "./upstream/browser/browserCommandTypes.js";
 
 export const supportedMethods = Object.freeze([
   "navigate",
@@ -72,7 +69,10 @@ export const unsupportedCapabilities = Object.freeze([
   "playwright.waitForEvent.filechooser",
   "playwright.waitForLoadState.networkidle",
   "playwright.waitForURL.networkidle",
-  "JavaScript prompt dialogs on Electron WebContentsView",
+  "evaluate",
+  "recordingStart",
+  "recordingStatus",
+  "recordingCancel",
   "CLI headless backend",
 ]);
 export function validateBrowserCommand(value: unknown): BrowserCommand {
@@ -93,10 +93,6 @@ export function validateBrowserCommand(value: unknown): BrowserCommand {
   return command;
 }
 
-export {
-  startBrowserScreenshotTransparentWindowBootstrap,
-  TRANSPARENT_WINDOW_PRESENTATION_GRACE_MS,
-} from "./upstream/browser/browserTransparentWindowBootstrap.js";
 export {
   ModeBBrowserControlPlane,
   type BrowserControlOwner,

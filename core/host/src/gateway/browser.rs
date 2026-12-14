@@ -504,6 +504,14 @@ fn validate(method: &str, params: &Value) -> Result<()> {
         }
         "browser.transfer.command" => {
             parse::<protocol::BrowserTransferCommandParams>(params)?;
+            if params["op"] == "registerDocument" {
+                ensure!(
+                    params["relativePath"]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty() && s.len() <= 4096),
+                    "INVALID_PARAMS"
+                );
+            }
         }
         "browser.profile.command" => {
             parse::<protocol::BrowserProfileCommandParams>(params)?;
@@ -927,6 +935,21 @@ impl gateway_owner::LocalSession {
 mod tests {
     use super::*;
     #[test]
+    fn browser_discovery_needs_explicit_human_intent() {
+        let fence = json!({"page":{"target":{"projectId":"p","threadId":"t","serviceGeneration":"s"},"pageId":uuid(),"providerGeneration":uuid(),"sessionId":uuid()},"documentGeneration":1,"pageGeneration":1,"controlEpoch":1});
+        for mut p in [
+            json!({"op":"discoverFrames","fence":fence}),
+            json!({"op":"registerDocument","fence":fence,"relativePath":"file.html","scope":"exactHtml"}),
+        ] {
+            for value in [json!(false), json!("true"), Value::Null] {
+                p["userIntent"] = value;
+                assert!(validate("browser.transfer.command", &p).is_err());
+            }
+            p["userIntent"] = json!(true);
+            assert!(validate("browser.transfer.command", &p).is_ok());
+        }
+    }
+    #[test]
     fn browser_input_rejects_extra_fields_and_resource_overflow() {
         let mut p = json!({"target":{"projectId":"p","threadId":"t","serviceGeneration":"s"},"viewport":{"width":800,"height":600,"scale":1}});
         assert!(validate("browser.session.open", &p).is_ok());
@@ -960,6 +983,17 @@ mod tests {
                 &Permissions::from([Permission::LocalHuman, Permission::Manage])
             )
         );
+        for op in [
+            "allowNextDownload",
+            "fileHandoff",
+            "discoverFrames",
+            "registerDocument",
+        ] {
+            assert!(
+                permissions("browser.transfer.command", op, false)
+                    .contains(&Permission::LocalHuman)
+            );
+        }
         assert!(
             !permissions("browser.profile.query", "status", false).contains(&Permission::Submit)
         );

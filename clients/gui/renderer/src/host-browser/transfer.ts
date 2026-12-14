@@ -111,6 +111,21 @@ export const transfer = {
       result.state.fence.pageGeneration !== fence.pageGeneration ||
       result.state.fence.controlEpoch !== fence.controlEpoch ||
       result.state.fence.documentGeneration !== fence.documentGeneration ||
+      (op === "registerDocument" &&
+        (!("documentRef" in result) || !isHostUuid(result.documentRef))) ||
+      (op === "discoverFrames" &&
+        (!("frames" in result) ||
+          result.frames.length > 64 ||
+          result.frames.some(
+            (frame) =>
+              Object.keys(frame).length !== 4 ||
+              !isHostUuid(frame.frameId) ||
+              !Number.isSafeInteger(frame.revision) ||
+              frame.revision < 0 ||
+              frame.documentGeneration !== fence.documentGeneration ||
+              !/^https?:/.test(frame.origin) ||
+              new URL(frame.origin).origin !== frame.origin,
+          ))) ||
       (op === "allowNextDownload" && (!("intentId" in result) || !isHostUuid(result.intentId))) ||
       (op === "fileHandoff" && (!("downloadId" in result) || !isHostUuid(result.downloadId)))
     )

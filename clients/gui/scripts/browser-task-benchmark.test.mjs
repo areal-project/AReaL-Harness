@@ -430,47 +430,18 @@ test("fixture obtains its first navigation page ID from the real description pro
   }
 });
 
-test("cold-start approval follows the actual discovery plan and exact receipt page", () => {
-  const { BrowserDiscovery } = createRequire(import.meta.url)(
-    "../app/src/core/preview-native/discovery.cjs",
-  );
-  const request = {
-    coreInstanceId: "core",
-    coreGeneration: "generation",
-    projectId: "project",
+test("cold-start approval follows the declared discovery scope and exact receipt page", () => {
+  const plan = {
     threadId: "thread",
     turnId: "turn",
     callId: "describe-call",
+    operation: "describe",
+    pageId: null,
+    url: "about:blank",
+    origin: "about:blank",
+    control: null,
+    alreadyControlled: false,
   };
-  const workspace = {
-    profile: { assertAvailable() {} },
-    owns: () => true,
-    coreIdentity: () => "core",
-    page: () => null,
-    browserHostId: "browser-host",
-    hostGeneration: 1,
-    eventSequences: new Map(),
-  };
-  const discovery = new BrowserDiscovery({}, {}, workspace);
-  const { plan } = discovery.prepareDiscovery(request);
-  assert.deepEqual(
-    {
-      operation: plan.operation,
-      pageId: plan.pageId,
-      url: plan.url,
-      origin: plan.origin,
-      control: plan.control,
-      alreadyControlled: plan.alreadyControlled,
-    },
-    {
-      operation: "describe",
-      pageId: null,
-      url: "about:blank",
-      origin: "about:blank",
-      control: null,
-      alreadyControlled: false,
-    },
-  );
   const scope = {
     threadId: "thread",
     turnId: "turn",

@@ -89,7 +89,6 @@ const bridge: DesktopBridge = {
   setInterfaceLocale: () => {},
   theme: async () => ({ platform: "darwin", dark: false, id: "light" }),
   onTheme: () => () => {},
-  onPreviewEvent: () => () => {},
   onUpdate: () => () => {},
   onQuitProgress: () => () => {},
   onQuitRequested: () => () => {},
@@ -104,7 +103,6 @@ const bridge: DesktopBridge = {
   hostLifecycle: unexpectedShell,
   terminalProcess: unexpectedShell,
   bugReport: unexpectedShell,
-  browserData: unexpectedShell,
   exportDiagnostics: unexpectedShell,
   revealProviderKey: unexpectedShell,
   pluginArchive: unexpectedShell,
@@ -113,7 +111,6 @@ const bridge: DesktopBridge = {
   fileOpen: async () => null,
   installCommandLineTools: async () => ({}),
   presentReady: async () => {},
-  preview: async () => ({}),
   getHostTicket: async () => ({
     version: 1,
     hostId: "history-host",

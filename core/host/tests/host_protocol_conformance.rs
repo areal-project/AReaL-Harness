@@ -192,3 +192,40 @@ fn browser_extensions_are_closed_on_all_three_transports() {
     }
     assert_eq!(count, 18);
 }
+
+#[test]
+fn browser_human_discovery_has_closed_parameters_and_results() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../schemas/areal-host-protocol-v1.json")).unwrap();
+    let original = &schema["$defs"]["BrowserTransferCommandResult"]["examples"][0];
+    for op in ["discoverFrames", "registerDocument"] {
+        let mut params = json!({"op":op,"fence":original["state"]["fence"],"userIntent":true});
+        let mut result = original.clone();
+        result.as_object_mut().unwrap().remove("intentId");
+        result["op"] = json!(op);
+        if op == "discoverFrames" {
+            result["frames"] = json!([{"frameId":original["commandId"],"origin":"https://example.org","revision":1,"documentGeneration":1}]);
+        } else {
+            params["relativePath"] = json!("report.html");
+            params["scope"] = json!("exactHtml");
+            result["documentRef"] = original["commandId"].clone();
+        }
+        let accepts =
+            |v| serde_json::from_value::<generated::BrowserTransferCommandParams>(v).is_ok();
+        let receipt =
+            |v| serde_json::from_value::<generated::BrowserTransferCommandResult>(v).is_ok();
+        assert!(accepts(params.clone()));
+        assert!(receipt(result.clone()));
+        params.as_object_mut().unwrap().remove("userIntent");
+        assert!(!accepts(params.clone()));
+        params["userIntent"] = json!(true);
+        params["path"] = json!("file:///private");
+        assert!(!accepts(params));
+        if op == "discoverFrames" {
+            result["frames"][0]["text"] = json!("private");
+        } else {
+            result["path"] = json!("private");
+        }
+        assert!(!receipt(result));
+    }
+}

@@ -1,18 +1,22 @@
+import { HostSelection, type Selection } from "./host-browser/HostSelection.js";
+import { HumanResources } from "./host-browser/HumanResources.js";
 import { useEffect, useRef, useState } from "react";
 import { browserFeatures } from "./host-browser-preview.js";
 import { browserLabel } from "./browserPreview.js";
-import type { Data, PreviewRequest } from "./services.js";
+import type { Action, Data, PreviewRequest } from "./services.js";
 import { Button, Input } from "@areal/ui";
 import { viewportPoint } from "@areal/client";
 import type { PlatformServices } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 
 export function HostBrowserPanel({
+  action,
   services,
   projectId,
   threadId,
   pageId,
 }: {
+  action?: Action;
   services: PlatformServices;
   projectId: string;
   threadId: string;
@@ -22,6 +26,7 @@ export function HostBrowserPanel({
   const [snapshot, setSnapshot] = useState<Data>();
   const selected = snapshot?.workspace?.selectedPageId ?? pageId;
   const [human, setHuman] = useState(false);
+  const [selection, setSelection] = useState<Selection>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
@@ -32,6 +37,18 @@ export function HostBrowserPanel({
     const update = (value: Data | null) => {
       if (alive) {
         setSnapshot(value ?? undefined);
+        // 试改命令自身也会短暂排空队列。期间隐藏编辑器，只有同一代、同一控制权才能恢复。
+        setSelection((prev) =>
+          prev &&
+          (value?.browser?.control === "human" ||
+            (value?.browser?.control === "transferring" && value.phase === "draining")) &&
+          value.controlEpoch === prev.controlEpoch &&
+          value.pageGeneration === prev.pageGeneration &&
+          value.browser.pageId === prev.pageId &&
+          value.documentGeneration === prev.documentGeneration
+            ? prev
+            : undefined,
+        );
         setHuman(value?.browser?.control === "human");
         if (value?.phase === "failed") setFailed(true);
       }
@@ -109,7 +126,14 @@ export function HostBrowserPanel({
           elementId,
         });
         if (!check.valid) throw Error();
-        await services.preview({ ...owner, operation: "captureElement", elementId });
+        setSelection({
+          ...owner,
+          captureId,
+          elementId,
+          documentGeneration: snapshot?.documentGeneration,
+          controlEpoch: snapshot?.controlEpoch,
+          pageGeneration: snapshot?.pageGeneration,
+        });
       }
     } catch {
       setFailed(true);
@@ -123,7 +147,11 @@ export function HostBrowserPanel({
         className="preview-viewport-toolbar"
         style={{ overflowX: "auto", justifyContent: "flex-start" }}
       >
-        <Button size="sm" disabled={busy || !ready} onClick={() => void act()}>
+        <Button
+          size="sm"
+          disabled={busy || !snapshot?.browser || snapshot.phase !== "ready"}
+          onClick={() => void act()}
+        >
           {t(human ? "browser.candidate.claim" : "browser.candidate.take")}
         </Button>
         {failed && <span role="alert">{t("browser.candidate.failed")}</span>}
@@ -224,13 +252,33 @@ export function HostBrowserPanel({
           ↔
         </Button>
       </form>
+      {human && services.hostBrowser && (
+        <HumanResources
+          key={JSON.stringify([projectId, threadId, selected, snapshot?.documentGeneration])}
+          {...owner}
+          services={services}
+        />
+      )}
       {browserFeatures.map((f) => f.enabled && f.panel({ ...owner, services }))}
+      {selection &&
+        selection.pageId === selected &&
+        selection.documentGeneration === snapshot?.documentGeneration && (
+          <div hidden={!human || snapshot?.phase !== "ready"}>
+            <HostSelection
+              key={selection.captureId}
+              selection={selection}
+              services={services}
+              action={action}
+              done={() => setSelection(undefined)}
+            />
+          </div>
+        )}
       <canvas
         ref={canvas}
         aria-label={t("browser.details.label")}
         style={{ width: "100%", height: "100%", objectFit: "contain", minHeight: 0 }}
         onClick={(event) => {
-          if (!human || !ready) return;
+          if (!human || !ready || selection) return;
           const target = event.currentTarget;
           const point = viewportPoint(
             target.getBoundingClientRect(),

@@ -1,9 +1,12 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { EventEmitter } = require("node:events");
-const { BrowserReads } = require("../app/src/core/preview-native/reads.cjs");
-const { NativePageTargets } = require("../app/src/core/preview-native/native-targets.cjs");
+const { observeAx } = require("../packages/browser-automation/dist/modeBAx.cjs");
+// Linux 的便携合同运行器预装 Chrome，不依赖 Playwright 的用户缓存。
+const executablePath =
+  process.platform === "linux" && require("node:fs").existsSync("/usr/bin/google-chrome")
+    ? "/usr/bin/google-chrome"
+    : undefined;
 const query = "AI Agent";
 function field(id, name, value = query, role = "textbox") {
   return {
@@ -27,6 +30,7 @@ function label(id, name, parentId = "root") {
 async function observe(options = {}) {
   const url = options.url ?? "https://search.example/search?q=AI+Agent";
   const intent = {
+    pageId: "page",
     kind: "public_search",
     method: "GET",
     query,
@@ -68,129 +72,57 @@ async function observe(options = {}) {
     matches: () => false,
     closest: (selector) => (selector === "form" ? form : null),
   }));
-  form.elements = elements;
-  const c = Object.assign(new EventEmitter(), {
-    id: 42,
-    getURL: () => url,
-    getTitle: () => "Search results",
-    getZoomFactor: () => 1,
-    isDestroyed: () => false,
-    isDevToolsOpened: () => false,
-    debugger: Object.assign(new EventEmitter(), {
-      isAttached: () => true,
-      detach: () => {},
-      sendCommand: async (method, params) => {
-        if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
-        if (method === "Runtime.evaluate") {
-          assert.equal(params.contextId, 7);
-          return {
-            result: {
-              value: { width: 800, height: 600, scrollX: 0, scrollY: 0, deviceScaleFactor: 1 },
-            },
-          };
-        }
-        if (options.realClassification) {
-          if (method === "DOM.resolveNode")
-            return { object: { objectId: String(params.backendNodeId) } };
-          if (method === "Runtime.callFunctionOn") {
-            const fn = Function(
-              "document",
-              "return (" + params.functionDeclaration + ")",
-            )({ characterSet: "UTF-8" });
-            return {
-              result: {
-                value: fn.call(
-                  elements.find((e) => e.id === params.objectId),
-                  ...params.arguments.map((a) => a.value),
-                ),
-              },
-            };
-          }
-          if (method === "Runtime.releaseObject") return {};
-        }
-        return method === "Accessibility.getFullAXTree"
-          ? { nodes }
-          : method === "Page.getFrameTree"
-            ? { frameTree: { frame: { id: "main", url } } }
-            : Promise.reject(Error(method));
-      },
-    }),
-  });
-  const page = {
-    id: "page",
-    projectId: "project",
-    threadId: "thread",
-    coreInstanceId: "core",
-    pageGeneration: 1,
-    documentGeneration: 1,
-    controlEpoch: 2,
-    control: "agent",
-    refs: new Map(),
-    nativeControls: new Map(),
-    optionIds: new Map(),
-    plans: new Map(),
-    nextRef: 0,
-    viewportRevision: 0,
-    view: { webContents: c, getBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }) },
-    networkPolicy: { canAuthorize: () => true },
-    approvedActionNavigation: options.noIntent ? null : intent,
-  };
-  let classificationCalls = 0;
-  const workspace = {
-    browserHostId: "host",
-    hostGeneration: 1,
-    page: () => page,
-    owns: () => true,
-    pageStillOwned: () => true,
-  };
-  const targets = {
-    nativeControl: async () => ({ control: null }),
-    publicActionSemantics: async (_page, _c, target, action, requireQueryField) => {
+  form.elements = [elements[0]];
+  const page = { approvedActionNavigation: options.noIntent ? undefined : intent };
+  let classificationCalls = 0,
+    interrupted;
+  const cdp = {
+    async send(method, params) {
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main", url } } };
+      if (method === "Accessibility.getFullAXTree") return { nodes };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+      if (method === "DOM.resolveNode") {
+        assert.equal(params.executionContextId, 7);
+        return { object: { objectId: String(params.backendNodeId) } };
+      }
+      if (method === "Runtime.releaseObject") return {};
+      assert.equal(method, "Runtime.callFunctionOn");
       classificationCalls++;
-      if (options.realClassification)
-        return new NativePageTargets().publicActionSemantics(
-          _page,
-          _c,
-          target,
-          action,
-          requireQueryField,
-        );
       if (options.classificationFailure) throw Error("native unavailable");
-      if (options.classificationRevoke) {
-        page.control = "human";
-        page.controlEpoch++;
-        page.activeRead.cancel();
-        return null;
+      if (options.classificationRevoke) interrupted = "human_control";
+      if (options.classificationNavigate) interrupted = "plan_stale";
+      if (options.realClassification) {
+        const fn = Function(
+          "document",
+          "return (" + params.functionDeclaration + ")",
+        )({ characterSet: "UTF-8" });
+        return {
+          result: { value: fn.call(elements.find((e) => e.id === params.objectId)) },
+        };
       }
-      if (options.classificationNavigate) {
-        page.documentGeneration++;
-        page.activeRead.cancel();
-        return null;
-      }
-      return target.backendNodeId === 1 ? { ...intent, ...options.semantics } : null;
+      const {
+        pageId: _page,
+        pageGeneration: _generation,
+        controlEpoch: _epoch,
+        expiresAt: _expires,
+        ...facts
+      } = intent;
+      return {
+        result: {
+          value: params.objectId === "1" ? { ...facts, ...options.semantics } : undefined,
+        },
+      };
     },
   };
-  const reads = new BrowserReads(
-    targets,
-    { window: { webContents: { getZoomFactor: () => 1 } } },
-    workspace,
+  const { result } = await observeAx(
+    cdp,
+    { pageId: "page", pageGeneration: 1, controlEpoch: 2 },
     () => {
-      throw Error("unexpected diagnostics");
+      if (interrupted) throw Error(interrupted);
     },
+    options.budget ?? { nodes: 1000, textBytes: 64000 },
+    page.approvedActionNavigation,
   );
-  const result = await reads.observe({
-    operation: "observe",
-    parameters: { budget: options.budget ?? { nodes: 1000, textBytes: 64000 } },
-    projectId: "project",
-    threadId: "thread",
-    pageId: "page",
-    coreInstanceId: "core",
-    coreGeneration: "generation",
-    browserHostId: "host",
-    hostGeneration: 1,
-    pageGeneration: 1,
-    controlEpoch: 2,
-  });
   return { result, page, classificationCalls };
 }
 const title = (r) => r.result.nodes.find((n) => n.name === "What Are AI Agents? | IBM");
@@ -210,6 +142,20 @@ test("approved current native GET query does not conceal result titles or their 
 });
 for (const [name, options] of [
   ["unapproved query", { noIntent: true }],
+  ["wrong page", { intent: { pageId: "different" } }],
+  ["extra parameter", { url: "https://search.example/search?q=AI+Agent&next=private" }],
+  [
+    "changed auxiliary field",
+    {
+      intent: {
+        submittedFields: [
+          ["q", query],
+          ["lang", "en"],
+        ],
+      },
+      url: "https://search.example/search?q=AI+Agent&lang=zh",
+    },
+  ],
   ["wrong control epoch", { intent: { controlEpoch: 1 } }],
   ["wrong page generation", { intent: { pageGeneration: 2 } }],
   ["expired intent", { intent: { expiresAt: 1 } }],
@@ -383,7 +329,12 @@ test("projection keeps generic metadata, distinct inline text, and frame identit
       name: { value: "" },
       frameId: "child",
     },
-    { nodeId: "4", parentId: "root", role: { value: "StaticText" }, name: { value: "Full text" } },
+    {
+      nodeId: "4",
+      parentId: "root",
+      role: { value: "StaticText" },
+      name: { value: "Full text" },
+    },
     {
       nodeId: "5",
       parentId: "4",
@@ -400,7 +351,12 @@ test("omitted anonymous parents do not remove private field echo taint", async (
   const r = await observe({
     realClassification: true,
     nodes: [
-      { nodeId: "wrapper", parentId: "root", role: { value: "generic" }, name: { value: "" } },
+      {
+        nodeId: "wrapper",
+        parentId: "root",
+        role: { value: "generic" },
+        name: { value: "" },
+      },
       { ...field("6", "Notes"), parentId: "wrapper" },
     ],
   });
@@ -409,4 +365,111 @@ test("omitted anonymous parents do not remove private field echo taint", async (
     r.result.nodes.some((n) => n.name === query),
     false,
   );
+});
+
+test("real Chromium AX requires exact native GET fields and never grants pixels", async () => {
+  const { ModeBSidecar } = require("../packages/browser-automation/dist/index.cjs");
+  const side = await ModeBSidecar.launch({ headless: true, executablePath });
+  try {
+    const { page, input } = side;
+    const url = "https://search.example/search?q=AI+Agent&lang=en";
+    await page.route("**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<meta charset=utf-8><form method=get role=search action="/search"><input aria-label="Search" type=search name=q value="AI Agent"><input type=hidden name=lang value=en></form><h1>What Are AI Agents? | IBM</h1>',
+      }),
+    );
+    await page.goto(url);
+    const identity = { pageId: "page", pageGeneration: 1, controlEpoch: 2 };
+    const intent = {
+      ...identity,
+      kind: "public_search",
+      method: "GET",
+      query,
+      queryName: "q",
+      targetOrigin: "https://search.example",
+      targetPath: "/search",
+      submittedFields: [
+        ["q", query],
+        ["lang", "en"],
+      ],
+      expiresAt: Date.now() + 30000,
+    };
+    const read = () => observeAx(input, identity, () => {}, undefined, intent);
+    const result = await read();
+    assert.ok(result.refs.has(title(result)?.ref));
+    assert.equal(result.result.url, "https://search.example/search");
+    assert.equal((await side.captureFrame("png")).code, "capture_blocked");
+    for (const change of [
+      () => (document.querySelector("form").method = "post"),
+      () => (document.querySelector("input").autocomplete = "one-time-code"),
+      () => (document.querySelector("[name=lang]").value = "de"),
+      () =>
+        document.body.append(Object.assign(document.createElement("input"), { value: "AI Agent" })),
+    ]) {
+      await page.reload();
+      await page.evaluate(change);
+      hidden(await read());
+    }
+  } finally {
+    await side.closePage();
+  }
+});
+
+test("approved Ref Enter binds one native GET navigation and clears on the next navigation", async () => {
+  const { ModeBSidecar } = require("../packages/browser-automation/dist/index.cjs");
+  const { BrowserTools } = require("../packages/browser-automation/dist/modeBTools.cjs");
+  const side = await ModeBSidecar.launch({ headless: true, executablePath });
+  try {
+    const { page } = side;
+    await page.route("**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<meta charset=utf-8><form action="/search" role=search method=get><input type=search name=q aria-label=Search value="AI Agent"></form><h1>What Are AI Agents? | IBM</h1>',
+      }),
+    );
+    await page.goto("https://search.example/");
+    const tools = new BrowserTools(side);
+    const pageId = crypto.randomUUID();
+    const fence = {
+      page: { pageId, target: { threadId: "thread" } },
+      controlEpoch: 1,
+      pageGeneration: 1,
+      documentGeneration: 1,
+    };
+    const execute = async (operation, params = {}) => {
+      const args = { operation, parameters: { pageId, ...params } };
+      const send = (method, approval) =>
+        tools.dispatch(
+          method,
+          { arguments: args, browserApproval: approval },
+          { ...fence },
+          () => true,
+          async (_url, _create, submitted) => {
+            assert.equal(submitted, true);
+            fence.documentGeneration++;
+          },
+        );
+      const plan = await send("areal/browser/prepare");
+      assert(!JSON.stringify(plan).includes(query));
+      const response = await send("item/tool/call", { plan });
+      assert(response.success);
+      return JSON.parse(response.contentItems[0].text);
+    };
+    const first = await execute("observe");
+    hidden({ result: first });
+    const ref = first.nodes.find((n) => n.role === "searchbox").ref;
+    await execute("act", {
+      snapshotId: first.observationId,
+      action: { kind: "press", ref, key: "Enter" },
+    });
+    const after = await execute("observe");
+    assert(title({ result: after })?.ref);
+    assert.equal(after.url, "https://search.example/search");
+    assert.equal((await side.captureFrame("png")).code, "capture_blocked");
+    await page.reload();
+    hidden({ result: await execute("observe") });
+  } finally {
+    await side.closePage();
+  }
 });

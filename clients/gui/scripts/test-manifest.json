@@ -430,7 +430,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["migration"],
-    "requires": ["electron", "core-binary", "git", "gui-build"],
+    "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"],
     "ciSmoke": "migration",
     "qualificationJourney": "send-stream"
   },
@@ -628,12 +628,12 @@
   },
   {
     "script": "test:browser-feasibility",
+    "testFiles": ["scripts/browser-host-journey.mjs", "scripts/browser-frame-origin-smoke.mjs"],
     "layer": "e2e",
     "platforms": ["darwin"],
     "areas": ["browser"],
-    "requires": ["electron", "git", "desktop-input", "gui-build"],
-    "notes": "Interactive native input acceptance; not an unattended CI test.",
-    "platformReason": "Requires attended native desktop input and macOS fixture acceptance."
+    "requires": ["browser", "core-binary", "native-runtime", "git", "gui-build"],
+    "platformReason": "Runs the supervised Chromium workspace and profile journey on macOS."
   },
   {
     "script": "test:browser-candidate",
@@ -648,21 +648,23 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
-    "requires": ["electron", "browser", "core-binary", "git", "gui-build"]
+    "requires": ["browser", "core-binary", "native-runtime", "git", "gui-build"]
   },
   {
     "script": "test:browser-annotations",
+    "testFiles": ["scripts/browser-evidence-smoke.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
-    "requires": ["electron", "core-binary", "git", "gui-build", "python3"]
+    "requires": ["browser", "core-binary", "native-runtime", "git", "gui-build"]
   },
   {
     "script": "test:browser-loading",
+    "testFiles": ["scripts/browser-host-loading.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
-    "requires": ["electron", "core-binary", "git", "gui-build", "python3"]
+    "requires": ["browser", "core-binary", "native-runtime", "git", "gui-build"]
   },
   {
     "script": "test:image-annotations",
@@ -757,7 +759,8 @@
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
     "ciSmoke": "browser-navigation",
-    "requires": ["electron", "core-binary", "git", "gui-build"]
+    "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"],
+    "notes": "Exercises Host navigation and redirects, then checks the Electron preview and takeover on a fresh Host."
   },
   {
     "script": "test:regressions",
@@ -879,6 +882,7 @@
   },
   {
     "script": "test:automation",
+    "testFiles": ["scripts/browser-command-audit.mjs", "scripts/browser-actions-smoke.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["schedules"],
@@ -962,7 +966,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
-    "requires": ["electron", "core-binary", "gui-build"]
+    "requires": ["browser", "core-binary", "native-runtime", "git", "gui-build"]
   },
   {
     "script": "test:browser-benchmark-summary",
@@ -976,14 +980,14 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
-    "requires": ["electron", "gui-build"]
+    "requires": ["browser", "gui-build"]
   },
   {
     "script": "test:browser-navigation-recovery",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
-    "requires": ["electron", "gui-build"]
+    "requires": ["browser", "gui-build"]
   },
   {
     "script": "test:history-compat",

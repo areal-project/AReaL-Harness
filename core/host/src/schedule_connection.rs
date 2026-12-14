@@ -1642,7 +1642,11 @@ async fn callback(
             .borrow()
             .clone()
             .context("desktop tool host unavailable")?;
-        if params["tool"] == "browser_v1" && host.browsers().owns(&connection.project_id) {
+        if params["tool"] == "browser_v1" || method == "areal/browser/prepare" {
+            ensure!(
+                params["tool"] == "browser_v1" && host.browsers().owns(&connection.project_id),
+                "CAPABILITY_UNAVAILABLE"
+            );
             let result = host
                 .browsers()
                 .tool(host, &connection.project_id, &lease, method, params)

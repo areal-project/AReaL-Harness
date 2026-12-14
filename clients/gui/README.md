@@ -127,7 +127,7 @@ UTF-8 文本卡片可通过“在文本框中显示”追加到正文，展开�
 
 浏览器可读取当前已提交文档，不必等待图片等子资源全部加载完成。批注截图失败会在工具栏附近提示，保留原网页以便继续浏览或重试。`pnpm --dir clients/gui run test:browser-loading` 使用隔离 Electron/Core、本地搜索页和确定性模型，验证单轮打开、搜索、读取仍在加载的结果，以及批注失败后的页面保留；不代表 Google 网络或真实模型验收。
 
-Browser 工具在每次新用户请求中先 `describe`，再重新观察，拒绝跨轮次使用旧 Ref/快照。导航后的 `documentReady` 等待不依赖元素观察，可跨越同一已授权 Origin 的文档加载；页面变化导致的在途观察失效返回 `plan_stale`，人工接管返回 `human_control`。`node clients/gui/scripts/browser-google-smoke.mjs` 从仓库根运行隔离的真实 Electron/Core 与 Google 页面，使用确定性本地模型验证打开、搜索 `AI Agent`、读取结果及旧 Ref/撤权拒绝，并保留 GUI/原生截图与历史；不替代真实供应商或安装包验收。 Google 触发验证码时不算结果读取通过；本地回归可设置 `AREAL_BROWSER_LOCAL_SEARCH=1`，证据明确标为合成搜索页面。
+使用 `AREAL_BROWSER_LOCAL_SEARCH=1 node clients/gui/scripts/browser-google-smoke.mjs` 在本地合成站点验证原生 GET 隐私和引用。真实 Google 搜索需人工验收。
 
 ## SnapShots
 
@@ -345,11 +345,7 @@ GUI Main 与桌面后台的观察连接断开，或首次启动等待超时但�
 
 `pnpm --dir clients/gui run test:mcp-platform` 通过生产 React 组件和注入的 `PlatformServices` 替身，验证 MCP 图标加载、缺少桌面能力时的行为，以及普通重渲染不会重建订阅。脚本使用已安装的 Chrome，或由 `AREAL_GUI_TEST_BROWSER` 指定的 Chromium 可执行文件，并保存截图、源码指纹和报告。该检查不覆盖 Electron IPC、Core 执行或安装包。
 
-原生预览由 Main 按项目/Thread 归属管理，每窗口最多 8 个原生页面、每 Workspace 最多 4 个逻辑页面。空闲 LRU 驱逐排除执行中、控制交接中、可见人工页、准备计划和文件交接页；没有候选时拒绝新页。隐藏面板保留页面；归档任务、隐藏项目和窗口退出释放对应 WebContents，迟到的 show 请求不能复活已失效归属。驱逐保留同一 Page shell 的 URL/标题并报告状态损失，重开提升 pageGeneration；导航历史和页面内存不保证恢复，未知操作不会自动重放。所有项目和聊天共用当前 GUI userData 中的持久 Profile，关闭最后一页不删除登录态；页面控制权和审批仍按聊天隔离。浏览器设置提供显式 Chrome Cookie/localStorage 导入、清缓存和确认后的全部数据清理。上限约束原生页面数量，不是整个 Electron 进程内存配额。预览不暴露 preload、Node 或产品 bridge。
-
-原生页面关闭、待销毁资源归属和 SELECT 清理约束见 [Browser API 的页面生命周期](../../docs/api/browser.md#4-页面上下文与事件)。
-
-`preview-residency.cjs` 根据现有页面记录和 Map 顺序，纯计算 pinned 状态及容量决策。`CorePreview` 继续负责归属校验、原生视图、挂起和释放，不维护第二份 LRU 状态。`test:architecture` 在三个有效会话中验证 4 页拒绝、8 个原生页上限、可见页保护、同一逻辑页的驱逐与崩溃恢复，以及归档和隐藏项目后的资源释放。
+Host BrowserService 管理页面租约和工作区配置。桌面订阅画面并在当前线程内发起操作，关闭会话时等待清理回执。控制交接和截图权限见 [Browser API](../../docs/api/browser.md)。
 
 适配器保留已有凭据加密、订阅转发和手机配对职责，不运行另一套 Agent 循环。订阅转发的本地能力令牌和固定 loopback 端口在私有目录的 0600 文件中持久化；上游账号/API 凭据继续使用系统安全存储。适配器退出会中断当时的转发 HTTP 响应；稳定地址允许后续请求恢复，不保证崩溃中的流继续。GUI 正常退出保留适配器。
 

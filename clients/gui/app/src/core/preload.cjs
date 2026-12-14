@@ -156,19 +156,9 @@ const desktopBridge = {
     onDesktopEvent("areal-core:update-changed", handler);
     return () => ipcRenderer.removeListener("areal-core:update-changed", handler);
   },
-  /** @param {unknown} request @returns {Promise<unknown>} */
-  preview: (request) => invokeDesktop("areal-core:preview", request),
-  /** @param {(value:unknown)=>void} listener */
-  onPreviewEvent: (listener) => {
-    /** @param {import("electron").IpcRendererEvent} _event @param {unknown} value */
-    const handler = (_event, value) => listener(value);
-    onDesktopEvent("areal-core:preview-event", handler);
-    return () => ipcRenderer.removeListener("areal-core:preview-event", handler);
-  },
   /** @returns {Promise<unknown>} */
   chooseProjectDirectory: () => invokeDesktop("areal-core:choose-project-directory"),
   bugReport: (request) => invokeDesktop("areal-core:bug-report", request),
-  browserData: (request) => invokeDesktop("areal-core:browser-data", request),
   exportDiagnostics: (request) => invokeDesktop("areal-core:export-diagnostics", request),
   revealProviderKey: (request) => invokeDesktop("areal-core:reveal-provider-key", request),
   terminalProcess: (request) => invokeDesktop("areal-core:terminal-process", request),
@@ -236,7 +226,7 @@ const desktopBridge = {
     return () => ipcRenderer.removeListener("areal-core:theme-changed", handler);
   },
 };
-contextBridge.exposeInMainWorld("arealDesktop", desktopBridge);
+contextBridge.exposeInMainWorld("arealDesktop", { ...desktopBridge, hostBrowser: true });
 
 /** @param {unknown} value @returns {value is NotificationTarget & {id:number}} */
 function isNotificationTarget(value) {

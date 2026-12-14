@@ -132,6 +132,7 @@ export {
 } from "./browser.js";
 export interface HostClientOptions {
   browser?: import("./browser.js").HostBrowser;
+  browserChannel?: Pick<import("./browser.js").HostBrowser, "connect" | "event" | "frame">;
   bootstrap(): Promise<unknown>;
   origin: string;
   /** 只有桌面外壳签发的票据能协商写入；浏览器传 false 或不传。 */

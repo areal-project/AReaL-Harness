@@ -58490,6 +58490,65 @@
             "intentId"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "discoverFrames"
+            },
+            "fence": {
+              "$ref": "#/$defs/BrowserFence"
+            },
+            "userIntent": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "op",
+            "fence",
+            "userIntent"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "registerDocument"
+            },
+            "fence": {
+              "$ref": "#/$defs/BrowserFence"
+            },
+            "userIntent": {
+              "type": "boolean",
+              "const": true
+            },
+            "relativePath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "x-maxUtf8Bytes": 4096
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "exactHtml",
+                "workspaceDirectory"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "fence",
+            "userIntent",
+            "relativePath",
+            "scope"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -58793,6 +58852,90 @@
         },
         {
           "$ref": "#/$defs/BrowserUnconfirmed"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/BrowserUuid"
+            },
+            "method": {
+              "type": "string",
+              "const": "browser.transfer.command"
+            },
+            "op": {
+              "type": "string",
+              "const": "discoverFrames"
+            },
+            "admissionState": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "submissionUnknown": {
+              "type": "boolean",
+              "const": false
+            },
+            "state": {
+              "$ref": "#/$defs/BrowserState"
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BrowserHumanFrame"
+              },
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "commandId",
+            "method",
+            "op",
+            "admissionState",
+            "submissionUnknown",
+            "state",
+            "frames"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/BrowserUuid"
+            },
+            "method": {
+              "type": "string",
+              "const": "browser.transfer.command"
+            },
+            "op": {
+              "type": "string",
+              "const": "registerDocument"
+            },
+            "admissionState": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "submissionUnknown": {
+              "type": "boolean",
+              "const": false
+            },
+            "state": {
+              "$ref": "#/$defs/BrowserState"
+            },
+            "documentRef": {
+              "$ref": "#/$defs/BrowserUuid"
+            }
+          },
+          "required": [
+            "commandId",
+            "method",
+            "op",
+            "admissionState",
+            "submissionUnknown",
+            "state",
+            "documentRef"
+          ],
+          "additionalProperties": false
         }
       ],
       "examples": [
@@ -59117,6 +59260,81 @@
                 "op",
                 "fence",
                 "intentId",
+                "context",
+                "commandId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "const": "discoverFrames"
+                },
+                "fence": {
+                  "$ref": "#/$defs/BrowserFence"
+                },
+                "userIntent": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "context": {
+                  "$ref": "#/$defs/BrowserContext"
+                },
+                "commandId": {
+                  "$ref": "#/$defs/BrowserUuid"
+                }
+              },
+              "required": [
+                "op",
+                "fence",
+                "userIntent",
+                "context",
+                "commandId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "const": "registerDocument"
+                },
+                "fence": {
+                  "$ref": "#/$defs/BrowserFence"
+                },
+                "userIntent": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "relativePath": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "x-maxUtf8Bytes": 4096
+                },
+                "scope": {
+                  "type": "string",
+                  "enum": [
+                    "exactHtml",
+                    "workspaceDirectory"
+                  ]
+                },
+                "context": {
+                  "$ref": "#/$defs/BrowserContext"
+                },
+                "commandId": {
+                  "$ref": "#/$defs/BrowserUuid"
+                }
+              },
+              "required": [
+                "op",
+                "fence",
+                "userIntent",
+                "relativePath",
+                "scope",
                 "context",
                 "commandId"
               ],
@@ -60224,6 +60442,34 @@
           }
         }
       ]
+    },
+    "BrowserHumanFrame": {
+      "type": "object",
+      "properties": {
+        "frameId": {
+          "$ref": "#/$defs/BrowserUuid"
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "x-maxUtf8Bytes": 2048,
+          "pattern": "^https?://[^/@?#\\s]+$"
+        },
+        "revision": {
+          "$ref": "#/$defs/BrowserCounter"
+        },
+        "documentGeneration": {
+          "$ref": "#/$defs/BrowserCounter"
+        }
+      },
+      "required": [
+        "frameId",
+        "origin",
+        "revision",
+        "documentGeneration"
+      ],
+      "additionalProperties": false
     }
   },
   "x-current": {

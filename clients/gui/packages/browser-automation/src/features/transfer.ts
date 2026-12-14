@@ -16,7 +16,8 @@ import {
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
-import type { Frame, Page, Route } from "playwright-core";
+import { nativeSave } from "./nativeSave.js";
+import type { Download, Frame, Page, Route } from "playwright-core";
 import type { FeatureContext } from "./context.js";
 import { permits } from "../modeBPolicy.js";
 
@@ -64,13 +65,13 @@ function focused(hooks: Hooks) {
   const state = hooks.state();
   return state.selected && state.visible && state.focused;
 }
-function selected(ctx: Context) {
+function selected(ctx: Context, owner: "human" | "agent" = "human") {
   const tab = ctx.pages.tabs.get(ctx.pageId);
   check(
     tab &&
       tab.side.input === ctx.window &&
       !tab.side.page.isClosed() &&
-      tab.side.snapshot().owner === "human",
+      tab.side.snapshot().owner === owner,
   );
   return tab;
 }
@@ -79,11 +80,13 @@ type Outcome = "completed" | "cancelled" | "UNKNOWN";
 type Saving = { id: string; done: Promise<Outcome>; stop: (outcome: Outcome) => void };
 type Permit = {
   id: string;
+  downloadId?: string;
   fence: Fence;
   url: string;
   epoch: number;
   expires: number;
   clear: () => void;
+  consume: (download: Download) => void;
 };
 const watched = new WeakSet<Page>();
 const permitsByPage = new WeakMap<Page, Permit>();
@@ -101,16 +104,16 @@ function allow(ctx: Context, p: Params) {
   const snap = side.snapshot();
   if (hooks?.onDownload && !watched.has(page)) {
     watched.add(page);
-    // 原生保存适配器尚未接入时，拒绝 Chromium 暂存的文件，不能回退到默认保存位置。
+    // 事件只消费当前页仍有效的许可，过期或重复下载立即取消。
     const unsubscribe = hooks.onDownload((_id, download) => {
-      if (!hooks.choosePath || !hooks.source || !permitsByPage.has(page)) {
-        permitsByPage.get(page)?.clear();
-        void download
-          .cancel()
-          .catch(() => {})
-          .then(() => download.delete())
-          .catch(() => {});
-      }
+      const permit = permitsByPage.get(page);
+      if (permit && ctx.side?.headed) return permit.consume(download);
+      permit?.clear();
+      void download
+        .cancel()
+        .catch(() => {})
+        .then(() => download.delete())
+        .catch(() => {});
     });
     page.once("close", unsubscribe);
   }
@@ -131,6 +134,13 @@ function allow(ctx: Context, p: Params) {
     epoch: snap.identity.controlEpoch,
     expires: performance.now() + 30000,
     clear,
+    consume(download) {
+      clear();
+      void handoff(ctx, p, record, download).catch(async () => {
+        await download.cancel().catch(() => {});
+        await download.delete().catch(() => {});
+      });
+    },
   };
   function clear() {
     if (permitsByPage.get(page) !== record) return;
@@ -151,13 +161,14 @@ function allow(ctx: Context, p: Params) {
   return { intentId: record.id };
 }
 
-async function handoff(ctx: Context, p: Params, record: Permit) {
+async function handoff(ctx: Context, p: Params, record: Permit, download?: Download) {
   const tab = selected(ctx);
   const { side } = tab;
   const page = side.page;
   const hooks = ctx.transferHooks;
-  check(hooks?.source);
-  const source = hooks.source();
+  check(hooks);
+  const source = hooks.source?.();
+  check(download || source);
   const valid = () => {
     const snap = side.snapshot();
     return (
@@ -172,21 +183,21 @@ async function handoff(ctx: Context, p: Params, record: Permit) {
   };
   const delta = p.fence.documentGeneration - record.fence.documentGeneration;
   if (
-    !hooks.choosePath ||
+    (!download && !hooks.choosePath) ||
     !valid() ||
     performance.now() >= record.expires ||
     !same({ ...record.fence, documentGeneration: p.fence.documentGeneration }, p.fence) ||
-    !(delta === 0 || (delta === 1 && source.navigationWithoutCommit === true)) ||
-    (source.length !== undefined &&
+    !(delta === 0 || (delta === 1 && source?.navigationWithoutCommit === true)) ||
+    (source?.length !== undefined &&
       (!Number.isSafeInteger(source.length) || source.length < 0 || source.length > maximum))
   ) {
-    await source.cancel();
+    await source?.cancel();
     throw Error("FORBIDDEN");
   }
   const choosePath = hooks.choosePath;
   const controller = new AbortController();
   const { signal } = controller;
-  const id = randomUUID();
+  const id = record.downloadId ?? randomUUID();
   const stop = (outcome: Outcome) => controller.abort(outcome);
   const invalidate = () => stop("UNKNOWN");
   const navigation = (frame: Frame) => {
@@ -216,6 +227,8 @@ async function handoff(ctx: Context, p: Params, record: Permit) {
     let dir: string | undefined, fd: number | undefined;
     try {
       verify();
+      if (download) return await untilCancelled(nativeSave(side.input, download, signal, verify));
+      check(choosePath && source);
       const path = await untilCancelled(choosePath(signal));
       verify();
       if (!path) {
@@ -245,7 +258,7 @@ async function handoff(ctx: Context, p: Params, record: Permit) {
       linkSync(temp, path);
       return "completed";
     } catch {
-      await source.cancel();
+      await source?.cancel();
       return signal.reason === "cancelled" ? "cancelled" : "UNKNOWN";
     } finally {
       clearTimeout(timer);
@@ -342,8 +355,8 @@ const bindings = new WeakMap<Page, { binding: Binding; source: DocumentSource }>
 
 // 仅 Host 能在私有提供方通道发起绑定。单连接串行传输，避免多资源响应串线。
 async function bindDocument(ctx: Context) {
-  const page = selected(ctx).side.page;
-  const binding = ctx.params as Binding;
+  const binding = ctx.params as Binding & { agent?: boolean };
+  const page = selected(ctx, binding.agent ? "agent" : "human").side.page;
   const socket = connect(binding.socket);
   socket.on("error", () => socket.destroy());
   await once(socket, "connect");
@@ -499,13 +512,21 @@ export async function prepareDocument(
 }
 
 const documents = new WeakMap<Page, () => void>();
-async function openDocument(ctx: Context, p: Params) {
-  const tab = selected(ctx);
+export function revokeDocument(page: Page) {
+  documents.get(page)?.();
+}
+export async function openDocument(
+  ctx: Context,
+  p: Pick<Params, "documentRef" | "scope" | "fence">,
+  owner: "human" | "agent" = "human",
+) {
+  const tab = selected(ctx, owner);
   const page = tab.side.page;
   const origin = ephemeralOrigin();
   const file = ctx.transferHooks?.resolveDocument?.(p.documentRef, origin);
   check(file);
   const pending = bindings.get(page);
+  if (owner === "agent") check(pending && p.scope === "exactHtml");
   if (pending) {
     check(
       pending.binding.documentRef === p.documentRef &&
@@ -525,7 +546,9 @@ async function openDocument(ctx: Context, p: Params) {
     throw error;
   });
   try {
-    check(file.valid() && selected(ctx) === tab && tab.generation === p.fence.documentGeneration);
+    check(
+      file.valid() && selected(ctx, owner) === tab && tab.generation === p.fence.documentGeneration,
+    );
   } catch (error) {
     doc.revoke();
     throw error;
@@ -568,7 +591,7 @@ async function openDocument(ctx: Context, p: Params) {
   page.on("framenavigated", changed);
   try {
     await page.route("**/*", route);
-    check(file.valid() && selected(ctx) === tab);
+    check(file.valid() && selected(ctx, owner) === tab);
     const response = await page.goto(doc.entry, { waitUntil: "load", timeout: 6000 });
     loading = false;
     check(response?.ok() && documents.get(page) === revoke && file.valid());
@@ -719,10 +742,15 @@ async function frameCommand(ctx: Context, p: Params) {
   }
   check(p.op === "reloadFrameOrigin" && frameAllowed(frame));
   current.beginReload();
-  const response = await frame.goto(frame.url(), { timeout: 6000, waitUntil: "load" }).catch(() => {
-    current.active = false;
-    throw Error("FORBIDDEN");
-  });
+  // 带片段的同址 goto 会成为同文档跳转，没有网络响应。仅重新加载原请求的网络部分。
+  const address = new URL(frame.url());
+  address.hash = "";
+  const response = await frame
+    .goto(address.href, { timeout: 6000, waitUntil: "load" })
+    .catch(() => {
+      current.active = false;
+      throw Error("FORBIDDEN");
+    });
   check(response?.ok() && current.valid() && frameAllowed(frame));
   return {};
 }
@@ -732,18 +760,63 @@ async function dispatch(ctx: Context, p: Params) {
   const page = tab.side.page;
   check(ctx.pageId === p.fence.page.pageId && tab.generation === p.fence.documentGeneration);
   switch (p.op) {
-    case "allowNextDownload":
+    case "discoverFrames": {
+      const hooks = ctx.transferHooks;
+      check(hooks);
+      const origin = new URL(page.url()).origin;
+      const frames = hooks.frames().flatMap(({ frameId, frame, revision }) => {
+        if (frame.isDetached() || frame.parentFrame() !== page.mainFrame()) return [];
+        const url = new URL(frame.url());
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          url.origin === origin ||
+          url.username ||
+          url.password ||
+          url.origin.length > 2048
+        )
+          return [];
+        return [{ frameId, origin: url.origin, revision, documentGeneration: tab.generation }];
+      });
+      check(frames.length <= 64);
+      return { frames };
+    }
+    case "allowNextDownload": {
+      // 本机授权按钮位于另一个窗口。仅当前仍可见的标签可恢复前台，实际焦点由隔离世界再确认。
+      const activity = ctx.transferHooks?.state();
+      if (ctx.side?.headed && activity?.selected && activity.visible && !activity.focused)
+        await ctx.side.activate();
       return allow(ctx, p);
+    }
     case "cancelFileHandoff":
     case "fileHandoff": {
       const record = permitsByPage.get(page);
       check(record && record.id === p.intentId);
+      if (p.op === "fileHandoff" && ctx.side?.headed) {
+        // 原生下载由同页事件交给系统面板。预留一次取消句柄，不能由调用方指定文件源或路径。
+        check(
+          !record.downloadId &&
+            same(record.fence, p.fence) &&
+            ctx.transferHooks &&
+            focused(ctx.transferHooks) &&
+            page.url() === record.url &&
+            performance.now() < record.expires &&
+            tab.side.snapshot().identity.controlEpoch === record.epoch,
+        );
+        record.downloadId = randomUUID();
+        return { downloadId: record.downloadId };
+      }
       if (p.op === "cancelFileHandoff") check(same(record.fence, p.fence));
       record.clear();
       if (p.op === "fileHandoff") return handoff(ctx, p, record);
       return {};
     }
     case "cancelDownload": {
+      const record = permitsByPage.get(page);
+      if (record?.downloadId && record.downloadId === p.downloadId) {
+        check(same(record.fence, p.fence));
+        record.clear();
+        return {};
+      }
       const saving = saves.get(page);
       check(saving && saving.id === p.downloadId);
       saving.stop("cancelled");

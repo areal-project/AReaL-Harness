@@ -15,10 +15,9 @@ const { HostClient } = createRequire(new URL("../clients/gui/app/package.json", 
 );
 const repository = await realpath(new URL("..", import.meta.url).pathname);
 let root, home, user, configPath, evidence;
-const binary = join(
-  resolve(process.env.AREAL_TEST_BIN_DIR ?? join(repository, ".local/shared-host-bin")),
-  "areal",
-);
+const binary = process.env.AREAL_TEST_BIN_DIR
+  ? resolve(process.env.AREAL_TEST_BIN_DIR, "areal")
+  : process.env.AREAL_CORE_BIN || join(repository, ".local/shared-host-bin/areal");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const host = new HostClient();
 const coreClients = [];
@@ -89,12 +88,11 @@ const model = createServer(async (request, response) => {
     ) {
       assert(body.tools.some((tool) => tool.function?.name === "browser_v1"));
       browserModel.ready = true;
-      const pageId = await until(() => browserModel.pageId, "open before scheduled click", 20000);
-      browserModel.sent = true;
-      skillTool = {
-        name: "browser_v1",
-        args: { operation: "act", parameters: { pageId, action: "click", x: 20, y: 20 } },
-      };
+      // 模型等待的总时限要覆盖 Host 打开页面（30 秒）、恢复回执、订阅和首帧。
+      const pageId = await until(() => browserModel.pageId, "open before scheduled click", 45000);
+      const next = browserModel.audit.shift();
+      browserModel.sent = !browserModel.audit.length;
+      skillTool = { name: "browser_v1", args: next(pageId) };
     }
     const tool =
       skillTool ??
@@ -140,7 +138,7 @@ const model = createServer(async (request, response) => {
     response.destroy(error);
   }
 });
-async function setup() {
+async function setup(electronCandidate) {
   root = await realpath(await mkdtemp("/tmp/ah-host-schedules-"));
   home = join(root, "host");
   user = join(root, "user");
@@ -153,13 +151,15 @@ async function setup() {
       cwd: repository,
       encoding: "utf8",
     }).trim(),
-    diffSha256: hash(execFileSync("git", ["diff"], { cwd: repository })),
+    diffSha256: hash(
+      execFileSync("git", ["diff", "HEAD"], { cwd: repository, maxBuffer: 16 * 1024 * 1024 }),
+    ),
     checks: [],
     hosts: [],
     modelRequests: [],
     cleanup: [],
     excluded: [
-      ...(process.argv.includes("--electron-candidate") ? [] : ["Electron UI"]),
+      ...(electronCandidate ? [] : ["Electron UI"]),
       "Keychain",
       "external model",
       "physical phone",
@@ -235,7 +235,10 @@ async function readTask(project) {
 }
 async function seed(id, at, paused = false, managed = false) {
   const workspace = join(root, id);
-  const dataDir = join(root, `${id}-state`);
+  const dataDir =
+    id === "candidate" && paused
+      ? join(root, "core", "aaaaaaaaaaaaaaaaaaaaaaaa", "state")
+      : join(root, `${id}-state`);
   const scratch = join(root, `${id}-scratch`);
   await mkdir(workspace);
   await mkdir(scratch);
@@ -341,7 +344,116 @@ async function seed(id, at, paused = false, managed = false) {
   return { registration, launchInputs, task, service: ensured.service };
 }
 let browserModel;
-async function browserCandidate({ capabilities = [], run } = {}) {
+async function browserInputs(core, headed) {
+  const { chmod, access, constants } = await import("node:fs/promises");
+  const automation = join(repository, "clients/gui/packages/browser-automation");
+  const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));
+  const library = await realpath(join(automation, "node_modules/playwright-core"));
+  const { registry } = require(join(library, "lib/server/registry/index.js"));
+  const pin = async (file) => ({ path: await realpath(file), sha256: hash(await readFile(file)) });
+  const worker = await pin(join(automation, "dist/modeBWorker.cjs"));
+  await chmod(worker.path, 0o700);
+  // 便携构建只携带 Core 和通用运行时。缺少测试专用二进制时使用同一检出的锁文件构建。
+  const chromePath = registry
+    .findExecutable(headed ? "chromium" : "chromium-headless-shell")
+    .executablePath();
+  const runtimePath = resolve(core, "../areal-browser-worker");
+  async function ensureInput(path, program, args) {
+    try {
+      await access(path, constants.X_OK);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      execFileSync(program, args, { cwd: repository, stdio: ["ignore", "inherit", "inherit"] });
+      await access(path, constants.X_OK);
+    }
+  }
+  await ensureInput(chromePath, process.execPath, [
+    join(library, "cli.js"),
+    "install",
+    "chromium",
+    headed ? "--no-shell" : "--only-shell",
+  ]);
+  if (runtimePath === join(repository, "target/debug/areal-browser-worker"))
+    await ensureInput(runtimePath, "cargo", [
+      "build",
+      "--locked",
+      "-p",
+      "areal-runtime-exec-native",
+      "--bin",
+      "areal-browser-worker",
+    ]);
+  const chromium = await pin(chromePath);
+  const runtime = await pin(runtimePath);
+  return { serveModeB, worker, node: await pin(process.execPath), runtime, library, chromium };
+}
+
+// 源码版 Electron 没有打包资源。仅在本次隔离目录按已登记项目部署真实监督端。
+export async function serveSmokeBrowser({ core, home, registration }) {
+  const { readFileSync } = await import("node:fs");
+  const { rm, rmdir } = await import("node:fs/promises");
+  const { serveModeB, runtime, ...pins } = await browserInputs(core, false);
+  const { projectId, workspace } = registration;
+  const directory = join(home, "host");
+  const generation = randomUUID();
+  const scratch = await realpath(await mkdtemp("/tmp/ab-"));
+  const deployment = join(directory, "browser-deployment.json");
+  const permissions = join(directory, "browser-permissions.json");
+  const principal = "local-desktop";
+  const read = (name) => JSON.parse(readFileSync(join(directory, name), "utf8"));
+  const stop = await serveModeB(join(directory, "browser-provider.sock"), {
+    ...pins,
+    runtime: runtime.path,
+    generation,
+    hostGeneration: () => read("host.json").generation,
+    controlPorts: () => [read("web-bind.json").port],
+    principal,
+    projectId,
+    workspace,
+    scratch,
+  });
+  const files = [];
+  async function save(path, data) {
+    await writeFile(path, JSON.stringify(data), { mode: 0o600, flag: "wx" });
+    files.push(path);
+  }
+  async function cleanup() {
+    try {
+      for (const path of files) await rm(path);
+    } finally {
+      assert(await stop());
+      await rmdir(scratch);
+    }
+  }
+  try {
+    await save(permissions, {
+      providerGeneration: generation,
+      projects: { [projectId]: { [principal]: { view: true, browse: true, capture: true } } },
+    });
+    await save(deployment, { generation, projects: { [projectId]: workspace } });
+    return cleanup;
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+async function browserCandidate({
+  capabilities = [],
+  fixture,
+  electronCandidate,
+  run,
+  headed = false,
+  persistent = false,
+  audit = false,
+  attach,
+} = {}) {
+  const interactive = !!attach || process.argv.includes("--ask-preset");
+  const group = process.argv.includes("--commands")
+    ? process.argv[process.argv.indexOf("--commands") + 1]
+    : undefined;
+  const traces = [];
+  let snapshotId, button, latestFence;
+  evidence.browserTools = traces;
   const { connect: connectLocal, createServer: listen } = await import("node:net");
   const { once } = await import("node:events");
   const { rename } = await import("node:fs/promises");
@@ -352,17 +464,13 @@ async function browserCandidate({ capabilities = [], run } = {}) {
   const projectId = "candidate";
   const principal = "local-desktop";
   const rect = { x: 0, y: 0, width: 100, height: 80 };
-  const { chmod, readdir } = await import("node:fs/promises");
-  const automation = join(repository, "clients/gui/packages/browser-automation");
-  const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));
-  const library = await realpath(join(automation, "node_modules/playwright-core"));
-  const { registry } = require(join(library, "lib/server/registry/index.js"));
-  const pin = async (file) => ({ path: await realpath(file), sha256: hash(await readFile(file)) });
-  const worker = await pin(join(automation, "dist/modeBWorker.cjs"));
-  await chmod(worker.path, 0o700);
-  const chromium = await pin(registry.findExecutable("chromium-headless-shell").executablePath());
-  const runtime = await pin(resolve(binary, "../areal-browser-worker"));
+  const { readdir } = await import("node:fs/promises");
+  const { serveModeB, worker, node, runtime, library, chromium } = await browserInputs(
+    binary,
+    headed,
+  );
   evidence.browserArtifacts = {
+    headed,
     worker: worker.sha256,
     chromium: chromium.sha256,
     runtime: runtime.sha256,
@@ -386,6 +494,10 @@ async function browserCandidate({ capabilities = [], run } = {}) {
   const blocked = "http://127.0.0.1:" + control.address().port;
   const second = createServer((req, res) => {
     secondHits++;
+    if (req.url.startsWith("/public?")) {
+      res.setHeader("Content-Type", "text/html");
+      return res.end("<h1>DO_NOT_EXPOSE</h1>");
+    }
     if (req.url === "/redirect") {
       res.writeHead(302, { Location: blocked + "/control" });
       return res.end();
@@ -405,6 +517,15 @@ async function browserCandidate({ capabilities = [], run } = {}) {
   await once(second, "listening");
   const secondOrigin = "http://127.0.0.1:" + second.address().port;
   const site = createServer((req, res) => {
+    if (attach) return attach.site(req, res);
+    if (fixture?.(req, res)) return;
+    if (nested?.site(req, res)) return;
+    if (req.url === "/frame-parent") {
+      res.setHeader("Content-Type", "text/html");
+      return res.end(
+        `<iframe src="${secondOrigin}/public?secret=DO_NOT_EXPOSE#fragment"></iframe>`,
+      );
+    }
     if (req.url === "/cross") {
       res.writeHead(302, { Location: secondOrigin + "/" });
       return res.end();
@@ -425,14 +546,31 @@ async function browserCandidate({ capabilities = [], run } = {}) {
   site.listen(0, "127.0.0.1");
   await once(site, "listening");
   const origin = "http://127.0.0.1:" + site.address().port;
+  const nested = group
+    ? (await import("../clients/gui/scripts/browser-command-audit.mjs")).commandAudit(group, origin)
+    : undefined;
   const pipe = join(dir, "worker.sock");
   let ticketUrl;
   const stop = await serveModeB(pipe, {
     hostGeneration: () => host.generation,
     runtime: runtime.path,
+    ...(headed
+      ? {
+          headed: true,
+          ephemeral: !persistent,
+          displaySession: {
+            AREAL_BROWSER_TEST_KEYCHAIN: "1",
+            ...Object.fromEntries(
+              ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"]
+                .filter((key) => process.env[key])
+                .map((key) => [key, process.env[key]]),
+            ),
+          },
+        }
+      : {}),
     worker,
     chromium,
-    node: await pin(process.execPath),
+    node,
     library,
     scratch,
     workspace: join(root, projectId),
@@ -443,7 +581,7 @@ async function browserCandidate({ capabilities = [], run } = {}) {
   });
   let blockedFrames = 0;
   const calls = [];
-  let releaseClick, releaseOpen;
+  let releaseClick, releaseOpen, prepared;
   const provider = listen((socket) => {
     let bytes = "";
     socket.on("error", () => {});
@@ -458,24 +596,99 @@ async function browserCandidate({ capabilities = [], run } = {}) {
       upstream.write(bytes);
       let response = "";
       upstream.on("data", (part) => (response += part));
-      upstream.on("end", () => {
+      upstream.on("end", async () => {
         // 关闭页面时在途帧可能只收到 EOF，保持传输失败语义，交由 Host 处理。
         if (!response) return socket.destroy();
         const { result } = JSON.parse(response);
-        if (method === "frame" && result.blocked) blockedFrames++;
-        const reply = () => socket.end(response);
-        if (method === "browser.session.open" && calls.filter((m) => m === method).length === 1)
-          releaseOpen = reply;
-        else if (method === "item/tool/call") {
-          assert.equal(result.success, true);
-          releaseClick = reply;
-        } else reply();
+        try {
+          if (method === "areal/browser/prepare") {
+            assert(!prepared);
+            if (audit)
+              console.log(
+                "prepare",
+                params.arguments.parameters.command?.method ?? params.arguments.operation,
+                result.error ?? "ok",
+              );
+            assert(result.fingerprint && result.preparedActionId);
+            assert(params.turnId && params.callId && params.hostGeneration && params.threadId);
+            prepared = { params, fence, plan: result };
+          }
+          if (method === "item/tool/call") {
+            const { browserApproval, ...original } = params;
+            if (audit)
+              console.log(
+                "execute",
+                params.arguments.parameters.command?.method ?? params.arguments.operation,
+                result.error ?? "ok",
+              );
+            assert(!result.error, JSON.stringify([params.arguments.operation, result.error]));
+            const command = params.arguments.parameters.command;
+            const refused = command && nested?.inspect(command, result);
+            if (!refused && result.success === false)
+              assert.fail(result.contentItems?.[0]?.text ?? "Browser operation failed");
+            latestFence = fence;
+            if (audit && result.tabs?.next) browserModel.pageId = result.tabs.next.page.pageId;
+            if (params.arguments.operation === "observe") {
+              const observation = JSON.parse(result.contentItems[0].text);
+              snapshotId = observation.observationId;
+              button = observation.nodes.find(
+                (n) => n.role === "button" && n.name === "Count",
+              )?.ref;
+              assert(snapshotId && button);
+            }
+            if (audit && params.arguments.operation === "capture")
+              assert(result.bytes && result.captureId);
+            if (audit && params.arguments.operation === "describe" && !browserApproval) {
+              assert(!interactive);
+              assert(result.success);
+              traces.push({ operation: "describe", discoveryOnly: true });
+              return socket.end(response);
+            }
+            assert.deepEqual({ params: original, fence, plan: browserApproval.plan }, prepared);
+            prepared = undefined;
+            if (audit) {
+              const replay = connectLocal(pipe);
+              replay.write(bytes);
+              let repeated = "";
+              for await (const chunk of replay) repeated += chunk;
+              assert.deepEqual(JSON.parse(repeated).result, { error: "blocked" });
+            }
+            traces.push({
+              operation: params.arguments.operation,
+              command: command?.method,
+              refused,
+              turnId: params.turnId,
+              callId: params.callId,
+              hostGeneration: params.hostGeneration,
+              fence,
+              fingerprint: browserApproval.plan.fingerprint,
+              replayRejected: audit || undefined,
+            });
+          }
+          if (method === "frame" && result.blocked) blockedFrames++;
+          const reply = () => socket.end(response);
+          if (method === "browser.session.open" && calls.filter((m) => m === method).length === 1)
+            releaseOpen = reply;
+          else if (
+            !attach &&
+            method === "item/tool/call" &&
+            (group === "tabs"
+              ? params.arguments.parameters.command?.method === "closeSession"
+              : params.arguments.operation === "act")
+          ) {
+            assert.equal(result.success, true);
+            releaseClick = reply;
+          } else reply();
+        } catch (e) {
+          modelFailure = e;
+          socket.destroy();
+        }
       });
     });
   });
   provider.listen(join(dir, "browser-provider.sock"));
   await once(provider, "listening");
-  let ws;
+  let ws, source;
   try {
     await writeFile(
       join(dir, "browser-candidate.json"),
@@ -505,7 +718,15 @@ async function browserCandidate({ capabilities = [], run } = {}) {
     async function request(method, params, context, commandId) {
       const id = randomUUID();
       ws.send(JSON.stringify({ version: 1, id, method, params, context, commandId }));
-      return until(() => replies.get(id), method, 15000);
+      // 首次启动和重新建页都包括监督进程的 30 秒启动预算。先等 Host 的权威回执。
+      return until(
+        () => {
+          assert.equal(ws.readyState, WS.OPEN, method + " disconnected");
+          return replies.get(id);
+        },
+        method,
+        method === "browser.session.open" ? 35000 : 15000,
+      );
     }
     const hello = await request("hello", {
       protocolVersions: [1],
@@ -523,20 +744,147 @@ async function browserCandidate({ capabilities = [], run } = {}) {
     const shell = new HostClient();
     await shell.connect(home);
     shell.close();
-    browserModel = {};
-    const project = await seed(projectId, Math.floor(Date.now() / 1000) + 5);
-    await until(() => browserModel.ready, "scheduled browser model");
-    const { threadId } = await until(
-      async () => (await readTask(project)).runs[0],
-      "scheduled browser thread",
+    browserModel = audit
+      ? {
+          audit: [
+            () => ({ operation: "describe", parameters: {} }),
+            (pageId) => ({
+              operation: "openDocument",
+              parameters: { pageId, path: join(root, projectId, "fixture.html") },
+            }),
+            (pageId) => ({ operation: "navigate", parameters: { pageId, url: origin + "/" } }),
+            (pageId) => ({ operation: "newPage", parameters: { pageId, url: origin + "/" } }),
+            (pageId) => ({ operation: "observe", parameters: { pageId } }),
+            (pageId) => ({
+              operation: "wait",
+              parameters: {
+                pageId,
+                timeoutMs: 1000,
+                condition: { kind: "documentReady", state: "complete" },
+              },
+            }),
+            (pageId) => ({ operation: "diagnostics", parameters: { pageId, kind: "network" } }),
+            (pageId) => ({
+              operation: "command",
+              parameters: { pageId, command: { method: "getState" } },
+            }),
+            (pageId) => ({ operation: "capture", parameters: { pageId, scope: "viewport" } }),
+            (pageId) => ({
+              operation: "runBatch",
+              parameters: { pageId, snapshotId, steps: [{ operation: "wait", timeoutMs: 10 }] },
+            }),
+            (pageId) => ({
+              operation: "act",
+              parameters: { pageId, snapshotId, action: { kind: "click", ref: button } },
+            }),
+          ],
+        }
+      : {
+          audit: [
+            (pageId) => ({ operation: "observe", parameters: { pageId } }),
+            (pageId) => ({
+              operation: "act",
+              parameters: { pageId, snapshotId, action: { kind: "click", ref: button } },
+            }),
+          ],
+        };
+    if (nested) {
+      browserModel.audit = [...nested.tasks, ...browserModel.audit.slice(-1)];
+      browserModel.audit.splice(-1, 0, (pageId) => ({
+        operation: "observe",
+        parameters: { pageId },
+      }));
+      if (group === "tabs")
+        browserModel.audit.push((pageId) => ({
+          operation: "command",
+          parameters: { pageId, command: { method: "closeSession" } },
+        }));
+    }
+    const expectedCalls = browserModel.audit.length;
+    if (attach) browserModel = { sent: true };
+    const project = await seed(
+      projectId,
+      Math.floor(Date.now() / 1000) + (interactive ? 600 : 5),
+      interactive,
     );
-    const target = { projectId, serviceGeneration: project.service.generation, threadId };
+    if (audit) await writeFile(join(root, projectId, "fixture.html"), "<h1>Bound document</h1>");
     const context = {
       projectId,
-      serviceGeneration: target.serviceGeneration,
+      serviceGeneration: project.service.generation,
       gatewayGeneration: host.generation,
       grantRevision: 0,
     };
+    let threadId;
+    if (interactive) {
+      const { GuiSourceSession, GuiSourceAdapter, requestIdFor } = createRequire(
+        new URL("../clients/gui/app/package.json", import.meta.url),
+      )("@areal/client/gui-source");
+      const paths = {
+        coreHome: join(root, "core"),
+        profile: join(root, "profile"),
+        legacyServiceHome: join(root, "prior"),
+      };
+      for (const path of Object.values(paths)) await mkdir(path, { recursive: true, mode: 0o700 });
+      await writeFile(
+        join(paths.coreHome, "projects.json"),
+        JSON.stringify([{ id: "aaaaaaaaaaaaaaaaaaaaaaaa", root: project.registration.workspace }]),
+        { mode: 0o600 },
+      );
+      await new GuiSourceAdapter({ source: paths, hostHome: home, singletonHeld: true }).import(
+        requestIdFor(JSON.stringify(paths)),
+        { publishOnly: true },
+      );
+      source = new GuiSourceSession({ binary, home, source: paths, singletonHeld: true });
+      await source.init({ deferCredentials: true });
+      const launch = await source.prepareNative(
+        {
+          binary,
+          home: paths.coreHome,
+          guiProfile: paths.profile,
+          hostHome: home,
+          harnessHome: paths.legacyServiceHome,
+          config: configPath,
+          configHome: user,
+          userHome: user,
+          sandboxProfile: "native",
+        },
+        {},
+      );
+      source.client.desktopCoreEvent = () => {};
+      await source.client.request("desktop.core.subscribe", {
+        sourceId: source.sourceId,
+        options: launch.options,
+        environmentCredentials: launch.environmentCredentials,
+      });
+      const createId = randomUUID();
+      const created = await request(
+        "session.create",
+        {
+          requestId: createId,
+          browserEnabled: true,
+          options: { permissionPreset: "ask", maxModelRounds: 40 },
+          model: { providerId: "fixture", modelId: "fixture" },
+        },
+        context,
+        createId,
+      );
+      assert(!created.error, JSON.stringify(created.error));
+      threadId = created.result.threadId;
+      assert(threadId, JSON.stringify(Object.keys(created.result)));
+      const sent = await request(
+        "session.send",
+        { threadId, expectedConfigRevision: 1, text: "HOST_SCHEDULE_candidate" },
+        context,
+        randomUUID(),
+      );
+      assert(!sent.error, JSON.stringify(sent.error));
+    } else {
+      await until(() => browserModel.ready, "scheduled browser model");
+      threadId = (
+        await until(async () => (await readTask(project)).runs[0], "scheduled browser thread")
+      ).threadId;
+    }
+    const target = { projectId, serviceGeneration: project.service.generation, threadId };
     async function grant(intent, capture = true, overrides = {}) {
       const path = join(dir, "browser-grant.json");
       await writeFile(
@@ -560,11 +908,20 @@ async function browserCandidate({ capabilities = [], run } = {}) {
       await grant({ method, params, commandId }, true, overrides);
       const response = await request(method, params, context, commandId);
       assert(!response.error, method + " " + JSON.stringify(response.error));
+      (evidence.browserCommands ??= []).push({
+        method,
+        commandId,
+        op: params.op,
+        fence: params.fence,
+        admission: response.result.admissionState,
+        cleanup: response.result.state?.cleanupConfirmed,
+        refusal: response.result.error?.code,
+      });
       return response.result;
     }
     const open = {
       target,
-      initialUrl: origin + "/",
+      initialUrl: origin + (attach?.url ?? "/"),
       viewport: { width: 800, height: 600, scale: 1 },
     };
     const commandId = randomUUID();
@@ -617,7 +974,7 @@ async function browserCandidate({ capabilities = [], run } = {}) {
       ).error.code,
       "ID_CONFLICT",
     );
-    const fence = opened.state.fence;
+    let fence = opened.state.fence;
     const sub = { page: fence.page, frames: true };
     await grant(null, false);
     assert.equal(
@@ -658,38 +1015,173 @@ async function browserCandidate({ capabilities = [], run } = {}) {
     assert.deepEqual(header.fence, fence);
     const observer = await connect(project.service.endpoint, project.service.authFile);
     coreClients.push(observer);
+    if (attach) {
+      const [profile] = await readdir(scratch);
+      const flag = "--user-data-dir=" + join(scratch, profile, "profile/data");
+      const owned = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
+        .split("\n")
+        .filter(
+          (line) =>
+            line.includes(flag) &&
+            line.includes("--remote-debugging-pipe") &&
+            !line.includes("--type="),
+        );
+      assert.equal(owned.length, 1);
+      const inspect = async () => {
+        browserModel = {
+          pageId: fence.page.pageId,
+          audit: [
+            () => ({ operation: "describe", parameters: {} }),
+            (pageId) => ({ operation: "observe", parameters: { pageId } }),
+            (pageId) => ({
+              operation: "act",
+              parameters: { pageId, snapshotId, action: { kind: "click", ref: button } },
+            }),
+          ],
+        };
+        const sent = await request(
+          "session.send",
+          {
+            threadId,
+            expectedConfigRevision: 1,
+            text: "HOST_SCHEDULE_candidate inspect current page",
+          },
+          context,
+          randomUUID(),
+        );
+        assert(!sent.error, JSON.stringify(sent.error));
+      };
+      evidence.attach = await run({
+        observer,
+        threadId,
+        inspect,
+        until,
+        events,
+        write,
+        fence,
+        pid: Number.parseInt(owned[0], 10),
+      });
+      assert.equal(traces.length, 3);
+      await observer.close();
+      evidence.checks.push(
+        "Headed attach, human draft and scroll, same target Core describe and observe",
+      );
+      return;
+    }
     browserModel.pageId = fence.page.pageId;
-    let responded = false;
+    const responded = new Set();
+    let approvedPlans = 0;
+    let denied;
     await until(
       async () => {
+        if (modelFailure) throw modelFailure;
         if (releaseClick) return true;
         const { data } = await observer.call("areal/interaction/list", { threadId });
         const approval = data.find((v) => v.kind === "approval" && v.status === "pending");
-        if (approval && !responded) {
-          responded = true;
+        if (approval && !responded.has(approval.requestId)) {
+          responded.add(approval.requestId);
+          const command = prepared?.params.arguments.parameters.command;
+          const deny =
+            (group === "input" &&
+              command?.method === "playwright" &&
+              command.action.selector === "#press") ||
+            (group === "privacy" && command?.method === "handleDialog" && !denied);
+          if (prepared) {
+            assert.equal(approval.turnId, prepared.params.turnId);
+            if (deny) {
+              denied = {
+                turnId: approval.turnId,
+                callId: prepared.params.callId,
+                command: command.method,
+                position: traces.length,
+              };
+              evidence.denied = denied;
+              prepared = undefined;
+            } else approvedPlans++;
+          }
           await observer.call("areal/interaction/respond", {
             threadId,
             turnId: approval.turnId,
             requestId: approval.requestId,
-            decision: "allowOnce",
+            decision: deny ? "deny" : "allowOnce",
             argumentsDigest: approval.argumentsDigest,
           });
         }
         return false;
       },
       "provider received approved click",
-      12000,
+      nested ? 90000 : audit ? 30000 : 12000,
     );
-    assert(responded, "Core requested explicit approval");
+    assert(responded.size, "Core requested explicit approval");
     await until(() => clicks === 1, "real DOM click", 5000);
-    assert.equal(calls.filter((m) => m === "areal/browser/prepare").length, 1);
+    assert.equal(
+      calls.filter((m) => m === "areal/browser/prepare").length,
+      audit ? traces.filter((t) => !t.discoveryOnly).length + Number(!!denied) : 2,
+    );
+    assert.equal(approvedPlans, traces.filter((t) => !t.discoveryOnly).length);
+    assert.equal(traces.filter((t) => t.operation === "act").length, 1);
+    if (audit) {
+      fence = latestFence;
+      releaseClick();
+      const settled = await until(
+        async () => {
+          const { thread } = await observer.call("thread/read", { threadId, includeTurns: true });
+          const last = thread.turns.at(-1);
+          if (last?.status === "failed")
+            throw Error(
+              JSON.stringify([last.error, last.items.map((i) => [i.type, i.execution?.outcome])]),
+            );
+          return last?.status === "completed" && last;
+        },
+        "Core completed audit turn",
+        15000,
+      );
+      const items = settled.items.filter(
+        (i) => i.type === "dynamicToolCall" && i.tool === "browser_v1",
+      );
+      if (group === "input" || group === "privacy") {
+        assert(denied && !traces.some((t) => t.callId === denied.callId));
+        const [refused] = items.splice(denied.position, 1);
+        assert.notEqual(refused.execution?.outcome, "succeeded");
+      }
+      assert.equal(items.length, traces.length);
+      assert.deepEqual(
+        items.map((i) => i.execution?.outcome),
+        traces.map((t) => (t.refused ? "failed" : "succeeded")),
+      );
+      evidence.approvals = { approvedPlans, total: responded.size };
+    }
+    if (nested) {
+      evidence.commands = nested.verify();
+      const { access } = await import("node:fs/promises");
+      await assert.rejects(access(join(root, projectId, "automation", "refused.webm")), {
+        code: "ENOENT",
+      });
+    }
+    if (group === "tabs") {
+      const receipt = await until(
+        () => events.findLast((e) => e.params.state?.owner === "human")?.params.state,
+        "closeSession hands control to human",
+        5000,
+      );
+      assert.equal(
+        (await write("browser.close", { fence: receipt.fence, userIntent: true, scope: "session" }))
+          .state.cleanupConfirmed,
+        true,
+      );
+      await observer.close();
+      evidence.checks.push("Core approved tab and workspace commands");
+      return;
+    }
     const take = randomUUID();
     assert.equal(
       (await write("browser.control.take", { fence, userIntent: true }, take)).admissionState,
-      "pending",
+      audit ? "accepted" : "pending",
     );
-    assert(!calls.includes("browser.control.take"));
-    releaseClick();
+    if (!audit) {
+      assert(!calls.includes("browser.control.take"));
+      releaseClick();
+    }
     const human = await until(
       async () => {
         const receipt = (await request("command.read", { commandId: take }, context)).result;
@@ -699,6 +1191,28 @@ async function browserCandidate({ capabilities = [], run } = {}) {
       5000,
     );
     assert.equal(human.owner, "human");
+    assert.equal(clicks, 1);
+    assert.equal(
+      calls.filter((method) => method === "item/tool/call").length,
+      expectedCalls - Number(!!denied),
+    );
+    if (audit) {
+      assert.equal(
+        new Set(traces.filter((t) => !t.discoveryOnly).map((t) => t.callId)).size,
+        traces.filter((t) => !t.discoveryOnly).length,
+      );
+      assert.equal(
+        (await write("browser.close", { fence: human.fence, userIntent: true, scope: "session" }))
+          .state.cleanupConfirmed,
+        true,
+      );
+      await observer.close();
+      evidence.checks.push("Core browser tool audit");
+      return;
+    }
+    evidence.checks.push(
+      `${headed ? "headed Chromium" : "headless shell"}: same Core turn, call, host generation, plan and fence, exactly one site click`,
+    );
     if (run) {
       const revoke = async () => {
         const { rm } = await import("node:fs/promises");
@@ -769,6 +1283,26 @@ async function browserCandidate({ capabilities = [], run } = {}) {
       fence: human.fence,
       userIntent: true,
     });
+    // 重试原接管只能读取旧回执，不能再次派发，也不能让旧纪元恢复截图权限。
+    const duplicate = await request(
+      "browser.control.take",
+      { fence, userIntent: true },
+      context,
+      take,
+    );
+    assert.deepEqual(duplicate.result?.state, human);
+    assert.equal(calls.filter((m) => m === "browser.control.take").length, 1);
+    const stale = await request(
+      "browser.capture",
+      { fence: human.fence, mode: "viewport" },
+      context,
+      randomUUID(),
+    );
+    assert.equal(stale.error?.code, "STALE_EPOCH");
+    assert(!stale.result);
+    evidence.checks.push(
+      "Duplicate takeover returned its original receipt once and stale capture was refused",
+    );
     const closed = await write("browser.close", {
       fence: release.state.fence,
       userIntent: true,
@@ -779,7 +1313,11 @@ async function browserCandidate({ capabilities = [], run } = {}) {
       () => events.some((event) => event.params.state?.cleanupConfirmed),
       "confirmed close notification",
     );
-    assert.equal(calls.filter((m) => m === "item/tool/call").length, 1);
+    assert.equal(calls.filter((m) => m === "item/tool/call").length, 2);
+    assert.deepEqual(
+      traces.map((t) => t.operation),
+      ["observe", "act"],
+    );
     assert.equal(clicks, 1);
     assert.deepEqual(await readdir(scratch), []);
     await observer.close();
@@ -810,9 +1348,7 @@ async function browserCandidate({ capabilities = [], run } = {}) {
       async () => (await readTask(project)).runs[0].status === "completed",
       "candidate run settles",
     );
-    if (process.argv.includes("--electron-candidate")) {
-      const { electronCandidate } =
-        await import("../clients/gui/scripts/browser-candidate-electron.test.mjs");
+    if (electronCandidate) {
       const isolated = join(root, "electron");
       await mkdir(isolated);
       await electronCandidate({
@@ -913,6 +1449,7 @@ async function browserCandidate({ capabilities = [], run } = {}) {
   } finally {
     releaseClick?.();
     ws?.terminate();
+    source?.close();
     const { rm } = await import("node:fs/promises");
     await rm(join(dir, "browser-candidate.json"), { force: true });
     await rm(join(dir, "browser-grant.json"), { force: true });
@@ -924,7 +1461,16 @@ async function browserCandidate({ capabilities = [], run } = {}) {
     }
     site.closeAllConnections();
     site.close();
-    await (await import("node:fs/promises")).rmdir(scratch);
+    if (persistent) {
+      assert(
+        !execFileSync("ps", ["-axo", "command="], { encoding: "utf8" })
+          .split("\n")
+          .some((line) => line.includes("--user-data-dir=" + scratch + "/")),
+      );
+      await rm(scratch, { recursive: true });
+    } else await (await import("node:fs/promises")).rmdir(scratch);
+    const remaining = await readdir(dir);
+    assert(!remaining.includes("browser-provider.sock") && !remaining.includes("worker.sock"));
   }
 }
 async function otherSchedules() {
@@ -1119,12 +1665,12 @@ async function otherSchedules() {
   assert(evidence.modelRequests.length > 0, "real Core used local deterministic model");
 }
 async function execute(options) {
-  await setup();
+  await setup(options?.electronCandidate);
   let failure;
   try {
     await browserCandidate(options);
     browserModel = undefined;
-    if (!options && !process.argv.includes("--electron-candidate")) await otherSchedules();
+    if (!options) await otherSchedules();
   } catch (error) {
     failure = error;
     evidence.error = { message: error.message, stack: error.stack };
@@ -1177,7 +1723,7 @@ async function execute(options) {
 // 夹具包含独立的 Host、调度模型和原生浏览器，调用方在排空并接管后执行检查。
 let active = false;
 export async function withBrowserCandidate(options) {
-  assert.equal(typeof options.run, "function");
+  assert.equal(typeof (options.electronCandidate ?? options.run), "function");
   assert(!active, "Only one candidate per process");
   active = true;
   try {
@@ -1189,4 +1735,12 @@ export async function withBrowserCandidate(options) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await execute();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.includes("--tool-audit")) await execute({ audit: true });
+  else if (process.argv.includes("--headed")) await execute({ headed: true });
+  else {
+    // 每次启动独立 Host、项目、模型及站点，避免跨用例复用调度或审批。
+    execFileSync(process.execPath, [process.argv[1], "--headed"], { stdio: "inherit" });
+    await execute();
+  }
+}

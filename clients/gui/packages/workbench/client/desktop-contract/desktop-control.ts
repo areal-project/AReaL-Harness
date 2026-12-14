@@ -5,7 +5,6 @@ import type {
   Canceled,
   LifecycleResult,
   ServiceStatus,
-  BrowserImportResult,
   NetworkInspection,
   RelayRoomsListResult,
   RelayRoomRevokeResult,
@@ -45,12 +44,6 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
       ) && only(value, ["operation"])
     );
   }
-  if (name === "browserData")
-    return (
-      ["status", "importChrome", "clearCache", "clearAll"].some(
-        (entry) => value.operation === entry,
-      ) && only(value, ["operation"])
-    );
   return name === "remoteControl" && isRemoteRequest(value);
 }
 function isRemoteRequest(value: unknown): value is RemoteRequest {
@@ -175,23 +168,6 @@ function isRemoteRequest(value: unknown): value is RemoteRequest {
       );
   }
   return false;
-}
-function browserImport(value: unknown): value is BrowserImportResult {
-  return (
-    modelRecord(value) &&
-    typeof value.success === "boolean" &&
-    modelRecord(value.cookies) &&
-    ["imported", "skipped", "failed"].every(
-      (key) => modelRecord(value.cookies) && count(value.cookies[key]),
-    ) &&
-    modelRecord(value.localStorage) &&
-    ["originsImported", "entriesImported", "originsSkipped", "originsFailed"].every(
-      (key) => modelRecord(value.localStorage) && count(value.localStorage[key]),
-    ) &&
-    (value.localStorage.error === undefined || typeof value.localStorage.error === "string") &&
-    (value.error === undefined || typeof value.error === "string") &&
-    (value.issues === undefined || strings(value.issues))
-  );
 }
 function networkInspection(value: unknown): value is NetworkInspection {
   return (
@@ -442,12 +418,6 @@ function response(name: Name, request: Record<string, unknown>, value: unknown) 
     );
   }
   if (!modelRecord(value)) return false;
-  if (name === "browserData")
-    return request.operation === "status"
-      ? value.persistent === true && value.shared === true && typeof value.busy === "boolean"
-      : request.operation === "importChrome"
-        ? browserImport(value)
-        : value.success === true;
   if (name === "remoteControl") {
     if (request.operation === "pair")
       return (

@@ -264,6 +264,34 @@ for (const failure of ["hang", "reject", "close"]) {
     assert.ok(page.isClosed());
   });
 }
+scenario("a stalled frame times out and erases its late pixels", async (s, page) => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const shot = page.screenshot.bind(page);
+  const late = Buffer.from([1, 2, 3]);
+  page.screenshot = async () => {
+    started.resolve();
+    await release.promise;
+    return late;
+  };
+  try {
+    const result = s.pixels("jpeg");
+    await started.promise;
+    assert.equal(await result, undefined);
+  } finally {
+    release.resolve();
+    page.screenshot = shot;
+  }
+  assert.equal(
+    await waitForCondition(
+      () => late.every((byte) => byte === 0),
+      5000,
+      new AbortController().signal,
+    ),
+    "matched",
+  );
+  assert.ok((await s.pixels("jpeg"))?.length);
+});
 scenario("sensitive inputs, shadow DOM and unreadable frames deny capture", async (s, page) => {
   for (const html of [
     '<input autocomplete="one-time-code">',
@@ -470,10 +498,14 @@ test("real multi-page session stops in-flight resources without closing a tab", 
   await pages.command("first", { op: "stop" });
   await end.promise;
   assert(!first.loading && !first.side.page.isClosed());
+  await first.side.page.setContent(
+    "<style>html{scrollbar-gutter:stable}body{height:1000px}</style>",
+  );
   await pages.resize(first, { width: 500, height: 400, scale: 2 });
+  assert.deepEqual(first.viewport, { width: 500, height: 400, scale: 2 });
   await first.side.userTakeover();
   assert.equal(await first.side.page.evaluate(() => devicePixelRatio), 2);
-  assert.ok(await first.side.pixels("png"));
+  assert.equal((await first.side.pixels("png")).readUInt32BE(16), first.viewport.width);
   assert.equal(await first.side.page.evaluate(() => devicePixelRatio), 2);
   await first.side.returnControlToAgent();
   const second = await pages.command("first", { op: "createTab" });

@@ -2,13 +2,13 @@ import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compo
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { Button } from "../components/ui/button.js";
-import type { Action } from "../services.js";
+export type ProfileAction = (operation: "clearCache" | "clearAll") => Promise<unknown>;
 
 export function BrowserDataSettings({
   action,
   connected,
 }: {
-  action?: Action;
+  action?: ProfileAction;
   connected: boolean;
 }) {
   const { t } = useI18n();
@@ -17,29 +17,15 @@ export function BrowserDataSettings({
     [confirmClear, setConfirmClear] = useState(false);
   const [message, setMessage] = useState(""),
     [error, setError] = useState("");
-  const run = async (operation: "importChrome" | "clearCache" | "clearAll") => {
+  const run = async (operation: "clearCache" | "clearAll") => {
     if (!action || !connected || pending.current) return;
     pending.current = true;
     setBusy(true);
     setMessage("");
     setError("");
     try {
-      if (operation === "importChrome") {
-        const value = await action("browserData", { operation });
-        if (!value.success) throw Error(value.error ?? "browser_data_failed");
-        setMessage(
-          t("settings.browserData.imported", {
-            cookies: value.cookies.imported,
-            origins: value.localStorage.originsImported,
-            skipped: value.cookies.skipped + value.localStorage.originsSkipped,
-            failed: value.cookies.failed + value.localStorage.originsFailed,
-          }),
-        );
-        if (value.issues?.length) setError(value.issues.join(", "));
-      } else {
-        await action("browserData", { operation });
-        setMessage(t("settings.browserData.cleared"));
-      }
+      await action(operation);
+      setMessage(t("settings.browserData.cleared"));
       setConfirmClear(false);
     } catch (cause) {
       setError((cause as Error).message);
@@ -61,15 +47,6 @@ export function BrowserDataSettings({
       )}
       {message && <p role="status">{message}</p>}
       <SettingsGroupCard>
-        <SettingsRow
-          label={t("settings.browserData.import")}
-          description={t("settings.browserData.importDescription")}
-          control={
-            <Button variant="outline" disabled={disabled} onClick={() => void run("importChrome")}>
-              {t("settings.browserData.import")}
-            </Button>
-          }
-        />
         <SettingsRow
           label={t("settings.browserData.clearCache")}
           description={t("settings.browserData.cacheDescription")}

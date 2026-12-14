@@ -1,18 +1,20 @@
 import { readLibraryRequest } from "../services.js";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
-import { BrowserDataSettings } from "./BrowserDataSettings.js";
+import { BrowserDataSettings, type ProfileAction } from "./BrowserDataSettings.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsSwitch, SettingsSelect } from "./SettingsPageParts.js";
 import { useRef, useState } from "react";
 import type { Action, Data } from "../services.js";
 
-/** Only settings wired to the current native preview are editable. */
+/** Only settings wired to the current browser are editable. */
 export function BrowserSettings({
   settings = {},
+  profile,
   action,
   connected = false,
 }: {
   settings?: Data;
+  profile?: ProfileAction;
   action?: Action;
   connected?: boolean;
 }) {
@@ -85,7 +87,7 @@ export function BrowserSettings({
           />
         </SettingsGroupCard>
       </SettingsSection>
-      <BrowserDataSettings action={action} connected={connected} />
+      <BrowserDataSettings action={profile} connected={connected} />
     </div>
   );
 }

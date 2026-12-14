@@ -233,7 +233,7 @@ export type PickBrowserProject = (
   register: (root: string) => Promise<string>,
 ) => Promise<string | null>;
 
-export type NativeServices = Omit<PlatformServices, "chooseProject" | "command">;
+export type NativeServices = Omit<PlatformServices, "chooseProject" | "command" | "preview">;
 
 export interface PlatformServices {
   pickProjectDirectory?: PickBrowserProject;
@@ -267,6 +267,7 @@ export interface PlatformServices {
   bots?: import("./host-bots.js").BotServices;
   /** 默认桌面的受阻历史视图；null 关闭视图，不能恢复执行或重放原请求。 */
   recoverPersistedHistory?(target: { projectId: string; threadId: string } | null): Promise<void>;
+  hostBrowser?: boolean;
   getHostTicket?(): Promise<unknown>;
   snapShots?: SnapShotServices;
   /** The themed initial window has painted; desktop may reveal before backend or history restoration. */
@@ -304,7 +305,11 @@ export interface PlatformServices {
   onTheme(listener: (theme: { platform?: string; dark: boolean; id: string }) => void): () => void;
   preview(params: Exclude<PreviewRequest, { operation: "show" }>): Promise<Data>;
   preview(params: PreviewRequest): Promise<Data | null>;
-  browserData?(params: Data): Promise<Data>;
+  browserProfile?(params: {
+    projectId: string;
+    threadId: string;
+    operation: "clearCache" | "clearAll" | "status";
+  }): Promise<Data>;
   browserFrames?(listener: (image?: ImageBitmap) => void): () => void;
   onPreviewEvent?(listener: (event: Data) => void): () => void;
 }
@@ -386,12 +391,7 @@ async function executeCall<N extends CommandName, P extends CommandParams<N>>(
   params: P,
 ): Promise<CommandResponse<N, P>> {
   const contract: typeof import("./desktop-services.js") = await import("./desktop-services.js");
-  if (services.browserFrames && name === "browserData") {
-    if (!services.browserData)
-      throw Object.assign(Error("Browser profile unavailable"), { code: "CAPABILITY_UNAVAILABLE" });
-    return (await services.browserData(params)) as CommandResponse<N, P>;
-  }
-  const shell = contract.shellOperation(name, params, Boolean(services.browserFrames));
+  const shell = contract.shellOperation(name, params);
   if (shell) {
     if (!services.shell)
       throw Object.assign(new Error("此功能需要桌面应用"), { code: "CAPABILITY_UNAVAILABLE" });
