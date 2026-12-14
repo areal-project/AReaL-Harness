@@ -115,3 +115,42 @@ export async function signCoreTools({ directory, manifest, identity, run, timest
   manifest.signing = "Developer ID; verify enclosing app notarization";
   return signed;
 }
+
+// 浏览器包位于 Resources，不能依靠 Electron 扫描或外层深签覆盖。先签叶子，再封内层 bundle。
+export async function signNativeBrowser({ directory, identity, run, timestamp = true }, initial) {
+  const targets = [];
+  const sign = (path, identifier, jit = false) => {
+    run("/usr/bin/codesign", [
+      "--force",
+      "--sign",
+      identity,
+      ...(identifier ? ["--identifier", identifier] : []),
+      ...(identity === "-"
+        ? []
+        : [
+            "--options",
+            "runtime",
+            timestamp ? "--timestamp" : "--timestamp=none",
+            ...(jit ? ["--entitlements", join(import.meta.dirname, "browser-jit.plist")] : []),
+          ]),
+      path,
+    ]);
+    run("/usr/bin/codesign", ["--verify", "--strict", path]);
+    targets.push(path);
+  };
+  sign(join(directory, initial.runtime.path), "org.areal.harness.browser.worker");
+  sign(join(directory, initial.node.path), "org.areal.harness.browser.node", true);
+  const browser = join(directory, "Browser.app");
+  const ignore = createSigningFilter({ app: browser, protectedPaths: [] });
+  async function visit(dir) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await visit(path);
+      else if (entry.isFile() && !ignore(path)) sign(path);
+    }
+    if (/\.(app|framework|xpc)$/.test(dir)) sign(dir, undefined, dir.endsWith(" (Renderer).app"));
+  }
+  await visit(browser);
+  run("/usr/bin/codesign", ["--verify", "--deep", "--strict", browser]);
+  return targets;
+}

@@ -1,4 +1,5 @@
 import {
+  componentSizes,
   cachedBuild,
   checkPackageSources,
   ensureRelayDependencies,
@@ -10,11 +11,18 @@ import {
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { join, resolve, relative } from "node:path";
-import { cp, chmod, realpath, lstat, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { stageCoreApp } from "./stage-app.mjs";
+import {
+  verifyBrowserPins,
+  signBrowserTools,
+  stageBrowser,
+  readRuntimeContract,
+  localRuntime,
+} from "./browser-runtime.mts";
+import { stageCoreApp, verifyMainArchive } from "./stage-app.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
 import { parseArgs } from "node:util";
 import { buildRelayResources } from "./relay-resources.mts";
@@ -23,77 +31,12 @@ import { checkIcon } from "./macos-icon.mjs";
 const gui = fileURLToPath(new URL("..", import.meta.url));
 const root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
-async function stageBrowser(resources) {
-  const automation = join(gui, "packages/browser-automation");
-  const library = await realpath(join(automation, "node_modules/playwright-core"));
-  const { registry } = require(join(library, "lib/server/registry/index.js"));
-  const chrome = await realpath(registry.findExecutable("chromium").executablePath());
-  const app = resolve(chrome, "../../..");
-  assert(app.endsWith(".app"));
-  const destination = join(resources, "areal-browser");
-  const runtime = "areal-browser-worker";
-  const profile = coreProfile === "debug" ? "dev" : coreProfile;
-  const deploy = execFileSync(
-    "cargo",
-    [
-      "build",
-      "--locked",
-      "--profile",
-      profile,
-      "-p",
-      "areal-runtime-exec-native",
-      "--bin",
-      runtime,
-      "--message-format=json",
-    ],
-    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-  );
-  const artifact = deploy
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .find((item) => item.target?.name === runtime && item.executable);
-  assert(artifact);
-  await mkdir(join(destination, "dist"), { recursive: true });
-  await cp(artifact.executable, join(destination, runtime));
-  await cp(await realpath(process.execPath), join(destination, "node"));
-  await cp(join(automation, "package.json"), join(destination, "package.json"));
-  await cp(library, join(destination, "playwright-core"), {
-    recursive: true,
-    verbatimSymlinks: true,
-  });
-  for (const file of ["modeBWorker.cjs", "modeBProvider.cjs"]) {
-    await cp(join(automation, "dist", file), join(destination, "dist", file));
-  }
-  // 保留 Chromium 内嵌的框架链接和原签名，避免展开多个相同的版本目录。
-  execFileSync("/usr/bin/ditto", [app, join(destination, "Browser.app")]);
-  const files = {
-    runtime,
-    node: "node",
-    chromium: join("Browser.app", relative(app, chrome)),
-    worker: "dist/modeBWorker.cjs",
-    provider: "dist/modeBProvider.cjs",
-  };
-  const manifest = {};
-  for (const [key, path] of Object.entries(files)) {
-    const target = join(destination, path);
-    await chmod(target, 0o755);
-    manifest[key] = {
-      path,
-      sha256: createHash("sha256")
-        .update(await readFile(target))
-        .digest("hex"),
-    };
-  }
-  await writeFile(join(destination, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-  return manifest;
-}
-
 const timings = createTimings();
 const started = performance.now();
 const { values: options } = parseArgs({
   options: {
     help: { type: "boolean" },
+    slim: { type: "boolean" },
     build: { type: "boolean" },
     platform: { type: "string", default: "mac" },
     arch: { type: "string", default: "arm64" },
@@ -112,7 +55,7 @@ const { values: options } = parseArgs({
 });
 if (options.help) {
   console.log(
-    "Usage: pnpm --dir clients/gui run dist --platform mac --arch arm64 --formats app|dmg,zip --signing adhoc|developer-id|notarized|none [--core-profile release-local|release|debug] [--output NEW_DIRECTORY] [--replace-installed APP [--installed-evidence PACKAGE_EVIDENCE]] [--require-ref REF]... [--identity ID --keychain-profile PROFILE] [--skip-tests]\n" +
+    "Usage: pnpm --dir clients/gui run dist [--slim] --platform mac --arch arm64 --formats app|dmg,zip --signing adhoc|developer-id|notarized|none [--core-profile release-local|release|debug] [--output NEW_DIRECTORY] [--replace-installed APP [--installed-evidence PACKAGE_EVIDENCE]] [--require-ref REF]... [--identity ID --keychain-profile PROFILE] [--skip-tests]\n" +
       "dist builds Core and GUI. Only native macOS arm64 is supported. none preserves input signatures; no launch trust is implied. Defaults to adhoc. developer-id signs without notarization (supports --formats app to skip DMG for local replacement); notarized performs Apple acceptance (functional tests may be explicitly skipped). Replacement builds compare the installed GUI source and required refs with HEAD before building. Never publishes. Resume pending Apple work with sign:mac --resume --output OUTPUT/signed.",
   );
   process.exit(0);
@@ -164,6 +107,11 @@ if (developerId) {
 if (process.platform !== "darwin" || process.arch !== "arm64")
   throw new Error("Local package acceptance currently targets macOS arm64");
 const release = notarized || process.env.AREAL_GUI_RELEASE === "1";
+const slim = options.slim || process.env.AREAL_GUI_BUNDLE_BROWSER_RUNTIME === "0";
+const runtimeDirectory = process.env.AREAL_BROWSER_RUNTIME_DIR;
+const fixture = !release && signing === "adhoc" && appOnly;
+if (slim && !fixture)
+  assert.ok(runtimeDirectory, "Slim distribution requires AREAL_BROWSER_RUNTIME_DIR");
 const unsignedLocal = signing === "none";
 const coreProfile =
   options["core-profile"] ||
@@ -400,11 +348,25 @@ try {
       const app = join(output, "package/mac-arm64/AReaL Harness GUI.app");
       // 与实际封装的字节绑定，签名前写入；安装路径和后续原生签名不参与内容身份。
       const resources = join(app, "Contents/Resources");
-      const browserManifest = await timings.measure("stage-browser", () => stageBrowser(resources));
+      const browserRuntimeMode = slim ? "external" : "bundled";
+      const browserRuntime = slim
+        ? await timings.measure("verify-runtime", () =>
+            runtimeDirectory
+              ? readRuntimeContract(
+                  resolve(runtimeDirectory),
+                  fixture && !process.env.AREAL_BROWSER_PUBLIC_KEY_FILE,
+                )
+              : localRuntime(join(output, "local-runtime"), coreProfile),
+          )
+        : undefined;
+      const browserManifest = slim
+        ? undefined
+        : await timings.measure("stage-browser", () => stageBrowser(resources, coreProfile));
       const asar = await readFile(join(resources, "app.asar"));
+      verifyMainArchive(asar);
       const desktopIdentity = createHash("sha256")
         .update(asar)
-        .update(JSON.stringify(browserManifest))
+        .update(JSON.stringify(browserManifest ?? { browserRuntimeMode, browserRuntime }))
         .update(await treeHash([join(resources, "areal-gui")]))
         .digest("hex");
       const packagedSource = checkoutSource();
@@ -417,6 +379,8 @@ try {
         JSON.stringify({
           version: 1,
           identity: desktopIdentity,
+          browserRuntimeMode,
+          browserRuntime,
           source,
           files: { "app.asar": createHash("sha256").update(asar).digest("hex") },
         }) + "\n",
@@ -436,6 +400,15 @@ try {
       if (developerId) {
         signatureVerification = { valid: true, delegatedTo: signing };
       } else if (!unsignedLocal) {
+        if (!slim)
+          await timings.measure("sign-browser", () =>
+            signBrowserTools({
+              directory: join(resources, "areal-browser"),
+              identity: "-",
+              run: execFileSync,
+              timestamp: false,
+            }),
+          );
         await timings.measure("sign-adhoc", () =>
           signLocalMacOSApp(app, (command, args) =>
             timings.measureSync("sign-adhoc:" + args[0] + ":" + relative(app, args.at(-1)), () =>
@@ -458,7 +431,13 @@ try {
           };
         }
       }
+      if (!slim) await verifyBrowserPins(join(resources, "areal-browser"));
       verifyCoreBundle(join(app, "Contents/Resources"), { hashes: true });
+      const sizes = await timings.measure("component-sizes", () => componentSizes(app));
+      if (sizes.exceedsDmgBudget)
+        console.warn(
+          "Compressed payload proxy exceeds 250 MiB. Final DMG size gate still applies.",
+        );
       const archive =
         formats.includes("zip") && !developerId
           ? join(output, "AReaL-Harness-GUI-mac-arm64.zip")
@@ -510,6 +489,9 @@ try {
             archive,
             dmg,
             dependencies,
+            sizes,
+            browserRuntimeMode,
+            browserRuntime,
             builder: {
               node: process.version,
               executable: process.execPath,

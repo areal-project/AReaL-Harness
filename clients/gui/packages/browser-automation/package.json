@@ -17,6 +17,18 @@
       "types": "./src/host-tool-types.ts"
     }
   },
+  "desktopValidation": {
+    "files": [
+      "dist/host-tool.cjs",
+      "dist/index.cjs",
+      "LICENSE-ZCODE",
+      "NOTICE",
+      "UPSTREAM.json"
+    ],
+    "dependencies": [
+      "zod"
+    ]
+  },
   "files": [
     "dist",
     "src",

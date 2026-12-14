@@ -1,3 +1,7 @@
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { createDeflateRaw } from "node:zlib";
+import { DMG_MAX_BYTES } from "./dmg-size.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
@@ -258,4 +262,44 @@ export async function ensureRelayDependencies(
   if (ready) return { reused: true };
   await install(relayDir);
   return { reused: false };
+}
+
+// 按文件独立压缩，只对普通文件计数，不沿 Framework 别名重复读取。代理值不代替最终 ULFO 上限。
+export async function componentSizes(app) {
+  const components = {};
+  async function visit(path, name) {
+    const stat = await lstat(path);
+    if (stat.isSymbolicLink()) return;
+    if (stat.isDirectory()) {
+      for (const entry of await readdir(path)) {
+        const key = [app, join(app, "Contents"), join(app, "Contents/Resources")].includes(path)
+          ? entry
+          : name;
+        await visit(join(path, entry), key);
+      }
+      return;
+    }
+    if (!stat.isFile()) return;
+    const component = (components[name] ??= {
+      logicalBytes: 0,
+      allocatedBytes: 0,
+      deflateBytes: 0,
+    });
+    component.logicalBytes += stat.size;
+    component.allocatedBytes += stat.blocks * 512;
+    await pipeline(createReadStream(path), createDeflateRaw({ level: 6 }), async (compressed) => {
+      for await (const chunk of compressed) component.deflateBytes += chunk.length;
+    });
+  }
+  await visit(app, "app");
+  const sum = (key) => Object.values(components).reduce((total, item) => total + item[key], 0);
+  const deflateBytes = sum("deflateBytes");
+  return {
+    components,
+    logicalBytes: sum("logicalBytes"),
+    deflateBytes,
+    diskKiB: Number.parseInt(execFileSync("/usr/bin/du", ["-sk", app], { encoding: "utf8" }), 10),
+    dmgMaxBytes: DMG_MAX_BYTES,
+    exceedsDmgBudget: deflateBytes > DMG_MAX_BYTES,
+  };
 }
