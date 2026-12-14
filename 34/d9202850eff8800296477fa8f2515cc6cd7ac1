@@ -1,0 +1,78 @@
+clients/gui/renderer/test-fixtures/sidebar-p0.tsx
+  s_52543ea7f9fcf2::t_9f772dfcec3bf9 11-15,26,37,40-52,57,86,114,118-119,205-208,248-254,287-292,311-338
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_52543ea7f9fcf2::t_9f772dfcec3bf9 70-150,292-293,301-302
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.css
+  s_52543ea7f9fcf2::t_088b1a41df1ad8 14,36-39
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.md
+  s_52543ea7f9fcf2::t_ee99c86d442026 50,52-54
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.test.tsx
+  s_52543ea7f9fcf2::t_c5b3f6925d1f15 28,38,70,87,164-165,180-181,185,204-205,210-233,254-255,260,292,319,324,327,335,343,348,364,367-368,372,395,397-398,418
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.tsx
+  s_52543ea7f9fcf2::t_c0b5fd98c6d3af 4-6,145,161-174,193,198,229-237,239-251,253-274,351-356
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  s_52543ea7f9fcf2::t_794e3132619d0c 88,101-112,127,130,620-622,638,641,646-650,798
+clients/gui/renderer/src/App.tsx
+  s_52543ea7f9fcf2::t_6150f871d4a40e 58,548,704-711
+clients/gui/renderer/src/TaskListItem.tsx
+  s_52543ea7f9fcf2::t_bd8cf36f49ecf2 142
+clients/gui/renderer/src/UpdateIndicator.tsx
+  s_52543ea7f9fcf2::t_f46dcbd53c62b4 19-22
+clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx
+  s_52543ea7f9fcf2::t_fd4972de3f01e5 21,26,33-36,40-42,45,47,53,72,76,83
+clients/gui/renderer/src/design-system/SpecNavigation.tsx
+  s_52543ea7f9fcf2::t_77c7f41b930361 13,18,200-208,211,217,226,235,241-242,288
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_52543ea7f9fcf2::t_40f3cc56c41b95 434-437,439
+clients/gui/renderer/src/sidebarDrag.tsx
+  s_52543ea7f9fcf2::t_8bd8683c5e923f 10,253,262-263,316-317
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  s_52543ea7f9fcf2::t_6404249a33dac4 3,213,275,322-352
+clients/gui/renderer/src/state/conversationCatalog.ts
+  s_52543ea7f9fcf2::t_eae45999a50a54 37-39,59-99,114,120,157,165
+clients/gui/renderer/src/state/conversationStage.test.tsx
+  s_52543ea7f9fcf2::t_d52800a83e59be 368-369
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  s_52543ea7f9fcf2::t_24e2b54352eb5d 152
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_52543ea7f9fcf2::t_f358fbeb2caa3c 169-181,329,338,566-570,572,584,593,905,952
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  s_52543ea7f9fcf2::t_c7aeded1592d31 1-5,23,30,32-33,125-145,185-186,191-192,199-207,220-221,236-237,245,255,259-260,262-276
+clients/gui/renderer/src/views/SidebarCustomSection.tsx
+  s_52543ea7f9fcf2::t_27ef1931d336b1 2,114,145-149
+clients/gui/renderer/src/views/SidebarOrganizeMenu.tsx
+  s_52543ea7f9fcf2::t_8ebda0b670c884 16,72,74
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_52543ea7f9fcf2::t_5b3b5c43a52021 2,240,321,352-356
+clients/gui/renderer/src/views/SidebarScrollTree.tsx
+  s_52543ea7f9fcf2::t_8a7fc498e86fea 287
+clients/gui/renderer/src/views/WorkbenchChrome.test.tsx
+  s_52543ea7f9fcf2::t_6ee1289256c847 128-130,146
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_52543ea7f9fcf2::t_df2afca7c6fb68 50-52,54,64,69,76,88,110,144,157,172,183,194-195,201-246
+clients/gui/renderer/src/views/sidebarRows.ts
+  s_52543ea7f9fcf2::t_e412233332463a 8,48
+clients/gui/scripts/sidebar-p2-ui-smoke.mjs
+  s_52543ea7f9fcf2::t_77146713d63325 110
+clients/gui/scripts/web-journeys.mjs
+  s_52543ea7f9fcf2::t_0f993bfdc13ebf 736-746,748,753-754,756
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "34d9202850eff8800296477fa8f2515cc6cd7ac1",
+  "prompts": {},
+  "sessions": {
+    "s_52543ea7f9fcf2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9f772dfcec3bf9": 5
+  }
+}
