@@ -6,6 +6,7 @@ import {
   type WorkspacePreparationState,
 } from "./WorkspacePreparationStatus.js";
 import { isProjectHibernated } from "./state/userStates.js";
+import { waitForProjectCapabilities } from "./state/projectExecution.js";
 import { DraftComposer } from "./DraftComposer.js";
 import type { Action, Data, PlatformServices, Snapshot } from "./services.js";
 import { call } from "./services.js";
@@ -54,8 +55,9 @@ export function ProjectlessDraft({
       setOwnerId(result.projectId);
       const project = (await services.snapshot()).projects.find((p) => p.id === result.projectId);
       if (!project?.state?.connected) throw new Error("项目外任务目录尚未准备好，请重试");
-      setPrepared(project);
-      return project;
+      const preparedOwner = await waitForProjectCapabilities(services, project);
+      setPrepared(preparedOwner);
+      return preparedOwner;
     } catch (cause) {
       setError(currentErrorText(cause));
       throw cause;

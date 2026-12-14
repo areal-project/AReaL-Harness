@@ -568,6 +568,8 @@ try {
     .fill("IMAGE_PENDING_NAVIGATION");
   await selectConversation(page, otherId);
   await button("新会话").click();
+  // 编辑器挂载后才恢复草稿，不能把输入框存在当成恢复完成。
+  await input().filter({ hasText: "IMAGE_ORIGINAL_DRAFT" }).waitFor();
   assert.equal(await input().textContent(), "IMAGE_ORIGINAL_DRAFT");
   if (!(await region().isVisible())) await openImage();
   assert.equal(

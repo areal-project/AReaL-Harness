@@ -7,6 +7,8 @@ use model::ToolCall;
 use serde::Deserialize;
 use std::path::PathBuf;
 
+pub(crate) const BACKGROUND_CLEANUP_WARNING: &str = "Runtime sent a cleanup signal to background descendants after the command leader exited. Inspect partial outputs before restarting. For long-running work, start the executable directly with yieldMs and poll its processId with read_process within this Turn.";
+
 pub(crate) const MAX_RESULT: usize = 16 * 1024;
 
 fn result_limit(name: &str) -> usize {
@@ -2454,9 +2456,7 @@ async fn process_output(
         "nextAction":if !closed { "Process or collection remains unfinished. Continue the same process within the remaining budget when necessary; omit after to resume." } else { "Retained output has been read to its end. Evaluate the actual checks; exit zero alone does not prove correctness." }});
     if info.background_descendants_signalled {
         result["backgroundDescendantsSignalled"] = json!(true);
-        result["warning"] = json!(
-            "Runtime sent a cleanup signal to background descendants after the command leader exited. Inspect partial outputs before restarting. For long-running work, start the executable directly with yieldMs and poll its processId with read_process within this Turn."
-        );
+        result["warning"] = json!(BACKGROUND_CLEANUP_WARNING);
     }
     if let Some(error) = info.cleanup_error {
         result["cleanupError"] = json!(error);
