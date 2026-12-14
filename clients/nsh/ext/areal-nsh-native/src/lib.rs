@@ -11,6 +11,7 @@ use nsh_base::text_view::{Document, MarkdownStream, Parser};
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 mod auth;
+mod browser;
 mod uploads;
 fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
     serde_json::from_str(raw).map_err(|_| "Invalid bridge input".into())
@@ -254,6 +255,11 @@ impl SessionBridge {
             return Err("Invalid Host ticket".into());
         }
         Ok(raw)
+    }
+
+    /// 后台核验本代 JPEG，像素由调用方按订阅生命周期持有。
+    pub async fn browser_frame(bytes: Vec<u8>, subscription: String, last: f64) -> Option<String> {
+        browser::frame(bytes, subscription, last).await
     }
 
     /// 发现同用户 Host，返回待批准请求或本次连接的单次票据。

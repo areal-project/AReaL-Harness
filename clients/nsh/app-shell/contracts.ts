@@ -13,6 +13,10 @@ export type ChatActions = {
 
 type Rpc = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 export type WorkbenchHost = ShellHostAdapter & {
+  browser?(
+    project: string,
+    thread: string,
+  ): import("../features/browser/viewport").Viewport | undefined;
   httpOrigin?(): string | null;
   request?: Rpc;
   command?: Rpc;

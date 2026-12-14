@@ -37,6 +37,30 @@ fn main() -> Result<(), String> {
         fs::write(&marker, "connected").map_err(|e| e.to_string())?;
         app.wait_for_gone(&expected, Duration::from_secs(45))?;
     }
+    if expected == "Browser verified" {
+        for stage in ["Revoke pixels", "Pixels cleared", &expected] {
+            app.wait_until(stage, Duration::from_secs(30), |screen| {
+                screen
+                    .texts()
+                    .iter()
+                    .any(|line| line == &stage || line.starts_with("Browser failed"))
+            })?;
+            if app
+                .screen()
+                .texts()
+                .iter()
+                .any(|line| line.starts_with("Browser failed"))
+            {
+                break;
+            }
+            println!("{stage}");
+        }
+        for line in app.screen().texts() {
+            if line.starts_with("Browser failed") {
+                return Err(line.to_string());
+            }
+        }
+    }
     app.wait_for_within(&expected, Duration::from_secs(40))?;
     println!("NSH headless observed {expected}");
     Ok(())

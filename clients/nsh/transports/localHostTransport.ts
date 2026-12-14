@@ -1,3 +1,4 @@
+import { Viewport, type Request } from "../features/browser/viewport";
 import { SessionBridge } from "areal-nsh-native";
 import { sessionActions } from "../features/chat/actions";
 import { connect } from "websocket";
@@ -27,7 +28,27 @@ type OpenResult = OpenSessionResult["identity"] & {
 export function createOrdinaryHostWsAdapter(
   bootstrap: () => LocalTicket | Promise<LocalTicket>,
   openSocket: OpenSocket = connect,
-): ShellHostAdapter {
+): ShellHostAdapter & { browser(project: string, thread: string): Viewport | undefined } {
+  let browser: Viewport | undefined;
+  // 仅保留同一主体、代际下的页面标识和控制状态，不保留图像或命令。
+  const pages = new Map<string, Pick<Viewport["view"], "state" | "pages">>();
+  let browserKey = "";
+  function remember() {
+    if (browser?.view.state) {
+      const { state, pages: tabs } = browser.view;
+      pages.set(browserKey, { state, pages: tabs });
+      if (pages.size > 32) pages.delete(pages.keys().next().value!);
+    } else if (browser) pages.delete(browserKey);
+  }
+  function detach() {
+    remember();
+    const old = browser;
+    browser = undefined;
+    if (old) {
+      void old.hide().catch(() => {});
+      old.disconnect();
+    }
+  }
   const listeners = new Set<(event: string) => void>();
   const disconnectListeners = new Set<() => void>();
   let shellListener: ((frame: ShellFrame) => void) | undefined;
@@ -111,7 +132,11 @@ export function createOrdinaryHostWsAdapter(
         for (;;) {
           const raw = await ws.read();
           if (closed || socket !== ws) break;
-          if (typeof raw !== "string") break;
+          if (raw === null) break;
+          if (typeof raw !== "string") {
+            browser?.frame(raw);
+            continue;
+          }
           const frame = JSON.parse(raw);
           if (frame.version !== 1) break;
           if (frame.id) {
@@ -127,6 +152,11 @@ export function createOrdinaryHostWsAdapter(
             else waiter?.resolve(frame.result);
           } else if (frame.params?.event === frame.method) {
             const event = frame.params;
+            // 浏览器通知的身份由当前 socket 与独立订阅共同确定。
+            if (frame.method === "browser.updated" || frame.method === "browser.invalidated") {
+              browser?.event(event);
+              continue;
+            }
             if (
               !shell ||
               event.connectionId !== shell.connectionId ||
@@ -155,6 +185,9 @@ export function createOrdinaryHostWsAdapter(
       } finally {
         for (const waiter of pending.values()) waiter.reject(Error("Host disconnected"));
         if (socket === ws) {
+          remember();
+          browser?.disconnect();
+          browser = undefined;
           current = undefined;
           socket = undefined;
           selected = live = shell = authority = undefined;
@@ -172,6 +205,10 @@ export function createOrdinaryHostWsAdapter(
         "gui-write-v1",
         "sessionOpenAutoV1",
         "conversationTextAppendV1",
+        "browserServiceV1",
+        "browserFramesV1",
+        "browserPageV1",
+        "browserAnnotationV1",
       ];
       const hello = await rpc<{
         version: number;
@@ -359,6 +396,11 @@ export function createOrdinaryHostWsAdapter(
     return result;
   }
   return {
+    browser(project, thread) {
+      return browser?.target.projectId === project && browser.target.threadId === thread
+        ? browser
+        : undefined;
+    },
     httpOrigin: () => origin,
     request: (method, params) => scoped(false, method, params),
     command: (method, params) => scoped(true, method, params),
@@ -375,8 +417,9 @@ export function createOrdinaryHostWsAdapter(
     },
     async openThread(projectId, threadId) {
       const token = ++selection;
-      const { rpc, writable, generation, connectionId, ws } = await ready();
+      const { rpc, writable, generation, connectionId, ws, permitted, methods } = await ready();
       if (token !== selection) throw Error("Session changed");
+      detach();
       const previous = selected;
       selected = live = undefined;
       if (previous) {
@@ -412,6 +455,47 @@ export function createOrdinaryHostWsAdapter(
         throw Error("Foreign session snapshot");
       selected = identity;
       live = access && access.kind !== "live" ? undefined : identity;
+      if (
+        live &&
+        methods.includes("browser.session.subscribe") &&
+        permitted("browser.session.open")
+      ) {
+        const context = { projectId, serviceGeneration: identity.serviceGeneration };
+        const request: Request = async <T>(method: string, params: Fields, commandId?: string) => {
+          const close = method === "subscription.close",
+            receipt = method === "command.read";
+          if (closed || socket !== ws || (!close && live !== identity))
+            throw Error("Browser disconnected");
+          if (!close && method !== "browser.session.subscribe" && !permitted(method))
+            throw Error("Permission required");
+          const result = await rpc<T>(method, params, {
+            commandId,
+            context: close
+              ? context
+              : receipt
+                ? { projectId }
+                : { ...context, gatewayGeneration: generation, grantRevision: 0 },
+          });
+          if (!close && (closed || socket !== ws || live !== identity)) {
+            if (method === "browser.session.subscribe" && ws === socket && !closed)
+              await rpc(
+                "subscription.close",
+                { subscriptionId: (result as Fields).subscriptionId },
+                { context },
+              );
+            throw Error("Browser disconnected");
+          }
+          return result;
+        };
+        browserKey = JSON.stringify([
+          owner,
+          generation,
+          projectId,
+          identity.serviceGeneration,
+          threadId,
+        ]);
+        browser = new Viewport({ ...context, threadId }, request, undefined, pages.get(browserKey));
+      }
       return { snapshot, writable, access: access ?? { kind: "live" }, identity };
     },
     async sendTurn({
@@ -512,6 +596,7 @@ export function createOrdinaryHostWsAdapter(
     },
     close() {
       if (closed) return;
+      detach();
       if (socket && shell) {
         const release = (method: string, subscriptionId: string, context?: Fields) =>
           void socket

@@ -61,12 +61,27 @@ if cores != [("0.9.0","registry+https://github.com/rust-lang/crates.io-index")]:
     fi
     grep -E 'does not (contain|have).*feature.*ui-probe' "$work/rejected"
     ;;
-  host)
+  host|browser)
     : "${AREAL_TEST_BIN_DIR:?set the absolute directory of the matching areal build}"
     scripts/nsh.sh build . -o .nsh/live-app
     scripts/nsh.sh build verification/LiveProbe.tsx -o .nsh/live-probe
-    node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
-      verification/target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
+    set -- "$1" .nsh/live-app .nsh/live-probe
+    if [[ "$1" == browser ]]; then
+      scripts/nsh.sh build verification/BrowserProbe.tsx -o .nsh/browser-probe
+      set -- "$@" .nsh/browser-probe
+    fi
+    shift
+    # 构建缓存可能在不同工作区间回收。最后一次构建后立即固定本次运行的副本。
+    cargo build --locked --manifest-path verification/Cargo.toml
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    cp verification/target/debug/nsh-host-verification "$work/runner"
+    if [[ -n "${NSH_HELPER_IDENTITY:-}" ]]; then
+      [[ "$NSH_HELPER_IDENTITY" =~ ^[0-9a-fA-F]{40}$ ]]
+      codesign --force --timestamp=none --sign "$NSH_HELPER_IDENTITY" "$work/runner"
+      codesign --verify --strict "$work/runner"
+    fi
+    node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" "$work/runner" "$@"
     ;;
   target)
     scripts/nsh.sh test --target macos tests/Window.test.tsx
@@ -96,5 +111,5 @@ PY
     pnpm --dir ../gui audit:video -- --media-manifest "$out/media-manifest.json" \
       --question-id R-FLOW-015 --task 'Check chat continuity during sidebar resize' --out "$out/qa" --dry-run
     ;;
-  *) echo "expected all, cold-start, release, rust, host, target, attach or media" >&2; exit 2 ;;
+  *) echo "expected all, cold-start, release, rust, host, browser, target, attach or media" >&2; exit 2 ;;
 esac
