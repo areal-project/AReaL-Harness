@@ -1,0 +1,74 @@
+clients/gui/packages/workbench/client/desktop-contract/workspace.ts
+  s_714915910d15c9::t_172232bb80514f 117,246-248
+clients/gui/renderer/src/terminal/TerminalSession.tsx
+  s_714915910d15c9::t_6ce6288043f30c 536,580
+  s_714915910d15c9::t_50f5a7a5896816 34,349
+core/host/src/workspace_ops.rs
+  s_714915910d15c9::t_842a327eb2927d 3165,3221,3404,3696,4126,4184-4189,4195-4201,4203-4235
+  s_714915910d15c9::t_0f77f92a87922d 2207-2210,2212-2216,2847,2850,2860-2869,4202
+clients/gui/renderer/src/terminal/TerminalPane.tsx
+  s_714915910d15c9::t_6ce6288043f30c 29-30,42,51,59,136,143-144,149,151-152,159,187,209-210,227,236,262,283,292,305,310,312
+  s_714915910d15c9::t_736702462ea8c3 150
+clients/gui/renderer/src/GitPaneStatusView.tsx
+  s_714915910d15c9::t_172232bb80514f 12,44-50,93-103
+  s_714915910d15c9::t_4cf286012853fc 104-106
+clients/gui/renderer/src/terminal/terminalWorkspace.ts
+  s_714915910d15c9::t_6ce6288043f30c 2-5,82-93,96-98,100-114,116-134,139,144-153,160,177,179-193,208
+  s_714915910d15c9::t_ec70ffe482977c 94-95,99,115
+clients/gui/renderer/src/terminal/coreTerminalService.ts
+  s_714915910d15c9::t_6ce6288043f30c 15-17,80
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_714915910d15c9::t_172232bb80514f 504-509
+  s_714915910d15c9::t_6ce6288043f30c 1076-1077,1079-1083,1085-1087,1089-1091,1093-1095,1097-1099,1101-1104,1106-1111,1113
+  s_714915910d15c9::t_89a48912273317 1078,1084,1088,1092,1096,1100,1105,1112
+clients/gui/renderer/src/GitPane.tsx
+  s_714915910d15c9::t_172232bb80514f 462
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_714915910d15c9::t_6ce6288043f30c 420
+  s_714915910d15c9::t_172232bb80514f 11,22,188
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_714915910d15c9::t_6ce6288043f30c 273
+clients/gui/renderer/src/GitPaneStatusView.test.tsx
+  s_714915910d15c9::t_172232bb80514f 4,10-33,35-47
+  s_714915910d15c9::t_b45a1d1034505c 34
+clients/gui/renderer/src/gitReviewState.ts
+  s_714915910d15c9::t_172232bb80514f 1-4
+clients/gui/renderer/src/terminal/sidePaneTerminalSessionRegistry.ts
+  s_714915910d15c9::t_6ce6288043f30c 32
+  s_714915910d15c9::t_7932de627f970e 85
+clients/gui/renderer/src/App.tsx
+  s_714915910d15c9::t_e9edc3a2391e2f 8,479
+clients/gui/renderer/src/composerPending.ts
+  s_714915910d15c9::t_5b2236e884d165 3-6
+clients/gui/renderer/src/state/usePanelNavigation.ts
+  s_714915910d15c9::t_a0079cc7c4011e 142
+clients/gui/renderer/src/terminal/TerminalPane.test.tsx
+  s_714915910d15c9::t_604fe0719fe562 1-206
+clients/gui/scripts/desktop-settings-smoke.mjs
+  s_714915910d15c9::t_fd15f4bcdf4b4f 179,186
+docs/api/host.en.md
+  s_714915910d15c9::t_3d3697338ebf1e 17-18,169-170
+docs/api/host.md
+  s_714915910d15c9::t_ea1f392d5ab174 17-18,169-170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "026012d5be3c9b4e60ea6d05c4182fb769657848",
+  "prompts": {},
+  "sessions": {
+    "s_714915910d15c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2735b-dee1-7492-850a-0c3a88b55cc0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_172232bb80514f": 2,
+    "t_6ce6288043f30c": 2,
+    "t_842a327eb2927d": 2
+  }
+}

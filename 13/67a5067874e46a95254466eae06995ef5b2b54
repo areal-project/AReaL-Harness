@@ -1,0 +1,30 @@
+clients/gui/renderer/src/TaskListItem.test.tsx
+  s_b8a8b38e36b234::t_8ce6ce3be3534f 32,40-42,45-51
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  s_b8a8b38e36b234::t_d1f927f170db21 718-722
+clients/gui/renderer/src/ConversationTimeline.layout.css
+  s_b8a8b38e36b234::t_95267205edd782 1-12
+clients/gui/renderer/src/ConversationTimeline.tsx
+  s_b8a8b38e36b234::t_120655a7140f4d 1
+clients/gui/scripts/web-journeys.mjs
+  s_b8a8b38e36b234::t_b0ff4fa155df8d 734-735
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1367a5067874e46a95254466eae06995ef5b2b54",
+  "prompts": {},
+  "sessions": {
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8ce6ce3be3534f": 2
+  }
+}

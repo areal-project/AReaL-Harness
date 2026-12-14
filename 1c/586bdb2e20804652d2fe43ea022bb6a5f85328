@@ -1,0 +1,146 @@
+clients/gui/renderer/src/MessagesRender.test.tsx
+  s_85c8dfa1d153f9::t_e0becfc4f428a6 60-69,72-78,80-88,90-98,101-105,107-112
+  s_85c8dfa1d153f9::t_cfcb872a68f7cd 70-71,79,89,99-100,106
+clients/gui/renderer/src/useConversationEscape.test.ts
+  s_85c8dfa1d153f9::t_e0becfc4f428a6 57-59
+clients/gui/renderer/src/TurnExecution.test.tsx
+  s_85c8dfa1d153f9::t_e0becfc4f428a6 128-135,137-140
+  s_85c8dfa1d153f9::t_feb6c4421644fa 136
+clients/gui/scripts/stop-turn-smoke.mjs
+  s_85c8dfa1d153f9::t_34aafd85c37bb8 1
+  s_85c8dfa1d153f9::t_581c317e9004b2 126-132,178-183
+  s_85c8dfa1d153f9::t_fcb286e68ea67a 2,31-40,42-47,49,51-54,56-59,61-65,67-73,75-82,85-86,88-95,98-103,105-108,110-111,113-115,117-119,121,135-142,144-150,152,154-157,159-164,168-171,173-174,176,188-203,656-659,670-676,678-679
+  s_85c8dfa1d153f9::t_af1e94baf8011a 48,74,122-125,133-134,177,184-187
+  s_85c8dfa1d153f9::t_27572200ed5313 109,112,165-167
+  s_85c8dfa1d153f9::t_53f72e24f79f8a 41,50,55,60,66,83-84,87,96-97,104,116,120,143,151,153,158,172,175,677
+clients/gui/renderer/src/messages/turnPresentation.test.ts
+  s_85c8dfa1d153f9::t_b1c04d8c56ad4b 7-16,18-25
+  s_85c8dfa1d153f9::t_5fd09cdc645b6e 17,33,58,74,107,129
+clients/gui/renderer/src/conversationPresentation.test.ts
+  s_85c8dfa1d153f9::t_e0becfc4f428a6 26,63-69,72-73,75
+  s_85c8dfa1d153f9::t_bb3d487527e4b6 70-71,74,76
+clients/gui/renderer/src/conversationStop.ts
+  s_85c8dfa1d153f9::t_29123ef83804e7 8-10,12,16-20,26-33,45,55-71
+  s_85c8dfa1d153f9::t_e0becfc4f428a6 53
+  s_85c8dfa1d153f9::t_127bfae5eb62da 1,6,24-25,34-37,44
+  s_85c8dfa1d153f9::t_34aafd85c37bb8 5,7,11,21,23,73
+  s_85c8dfa1d153f9::t_54ec4a7f9fcfef 38-43
+clients/gui/renderer/src/messages/renderTranscriptTurn.test.tsx
+  s_85c8dfa1d153f9::t_2266f3b292c0a5 192-194,283-285
+  s_85c8dfa1d153f9::t_329bf49dd83409 287
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  s_85c8dfa1d153f9::t_b1c04d8c56ad4b 20,66,68-77,268-271
+  s_85c8dfa1d153f9::t_d76f5bfaa15866 67
+clients/gui/scripts/test-manifest.json
+  s_85c8dfa1d153f9::t_b1c04d8c56ad4b 195
+clients/gui/scripts/conversation-flow-smoke.mjs
+  s_85c8dfa1d153f9::t_e53e1867edee51 280,299
+  s_85c8dfa1d153f9::t_35c0a41e352db3 220,232,267,367
+  s_85c8dfa1d153f9::t_29123ef83804e7 221-231,233-236,241-247,253
+  s_85c8dfa1d153f9::t_a3e484e6c002d3 248-252,254
+clients/gui/renderer/src/TurnElapsed.tsx
+  s_85c8dfa1d153f9::t_581c317e9004b2 112-116
+  s_85c8dfa1d153f9::t_732f2aa9bee7bf 13-18,101-103,111,117-118
+clients/gui/renderer/src/Messages.tsx
+  s_85c8dfa1d153f9::t_127bfae5eb62da 1,334,1338
+  s_85c8dfa1d153f9::t_2266f3b292c0a5 25-27,29-30,1234,1239-1240,1248,1277,1294
+  s_85c8dfa1d153f9::t_b1c04d8c56ad4b 57-59,61,1333-1337,1339-1341,1478-1483
+  s_85c8dfa1d153f9::t_b9eb22e4bdd52f 28,60,1138
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_85c8dfa1d153f9::t_af1e94baf8011a 19,363-364,372
+  s_85c8dfa1d153f9::t_2266f3b292c0a5 18,204,220,247-248,344,374-375,377,482,540,558,568,584-588,595,605
+  s_85c8dfa1d153f9::t_581c317e9004b2 365-371,452-455
+  s_85c8dfa1d153f9::t_1152618d5a96c8 376
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_85c8dfa1d153f9::t_54ec4a7f9fcfef 6
+  s_85c8dfa1d153f9::t_127bfae5eb62da 88
+  s_85c8dfa1d153f9::t_e0becfc4f428a6 290
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_85c8dfa1d153f9::t_29123ef83804e7 51
+  s_85c8dfa1d153f9::t_34aafd85c37bb8 49-50,52
+  s_85c8dfa1d153f9::t_b1c04d8c56ad4b 91,102,133,144-160
+  s_85c8dfa1d153f9::t_e0becfc4f428a6 104,161-171,174-176
+  s_85c8dfa1d153f9::t_6e7508b8b8a7b3 172-173
+clients/gui/scripts/conversation-continue-smoke.mjs
+  s_85c8dfa1d153f9::t_54ec4a7f9fcfef 328-331,333,339,1308-1311
+  s_85c8dfa1d153f9::t_34aafd85c37bb8 29,344-345
+  s_85c8dfa1d153f9::t_27572200ed5313 342-343,603,648,650,672-675,682,690,1216,1379,1383-1384,1501,1503
+  s_85c8dfa1d153f9::t_e9e9828d710ae0 332
+  s_85c8dfa1d153f9::t_e53e1867edee51 334-338
+clients/gui/renderer/src/TurnActivity.test.tsx
+  s_85c8dfa1d153f9::t_2266f3b292c0a5 353,369-370
+clients/gui/scripts/support/reading-frame-probe.mjs
+  s_85c8dfa1d153f9::t_54ec4a7f9fcfef 332-333,787
+  s_85c8dfa1d153f9::t_34aafd85c37bb8 774-786,788-797
+  s_85c8dfa1d153f9::t_e09e4ce0b71fb9 335-338
+clients/gui/scripts/quit-progress-smoke.mjs
+  s_85c8dfa1d153f9::t_54ec4a7f9fcfef 286-291,299
+  s_85c8dfa1d153f9::t_127bfae5eb62da 1,298,300
+clients/gui/renderer/src/TurnProgress.test.tsx
+  s_85c8dfa1d153f9::t_2266f3b292c0a5 267-270
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_85c8dfa1d153f9::t_e0becfc4f428a6 7,106-130,151,154
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_85c8dfa1d153f9::t_b1c04d8c56ad4b 15,17,24-27,29-31,33-34,36-44,47-58,60-69,71,86-92,321-326,407,421-426,428,430,432-445,454-457
+  s_85c8dfa1d153f9::t_69c64b92b3c7c1 59,73-79
+  s_85c8dfa1d153f9::t_54ec4a7f9fcfef 72
+  s_85c8dfa1d153f9::t_127bfae5eb62da 28,32,35,45-46,80-85
+  s_85c8dfa1d153f9::t_20b99038313310 70
+clients/gui/design-system/rule-registry.json
+  s_85c8dfa1d153f9::t_121176ade3a0be 1763,1812,1827,1855,1890
+clients/gui/renderer/src/Composer.tsx
+  s_85c8dfa1d153f9::t_1f33f3ad458e8b 80,308-309,333
+clients/gui/renderer/src/ConversationTimeline.tsx
+  s_85c8dfa1d153f9::t_7f20dcef2dc2ab 419
+clients/gui/renderer/src/Messages.md
+  s_85c8dfa1d153f9::t_57830bbd6ffec9 19,46,65,73,87
+clients/gui/renderer/src/composer/types.ts
+  s_85c8dfa1d153f9::t_085c86e43fcd00 26
+clients/gui/renderer/src/conversationPresentation.ts
+  s_85c8dfa1d153f9::t_e7c620cdba357e 1551-1559
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_85c8dfa1d153f9::t_c3e78d036684bd 235
+clients/gui/renderer/src/messages/renderTurnItem.tsx
+  s_85c8dfa1d153f9::t_f687ee08fba1ef 51,57,140
+clients/gui/renderer/src/messages/turnContext.ts
+  s_85c8dfa1d153f9::t_ff685c3fc6e6fd 23,77
+clients/gui/renderer/src/messages/turnNoticeCoalescing.ts
+  s_85c8dfa1d153f9::t_b3fd602cd67dad 10,43,123,224,232,242,272,287,327
+clients/gui/scripts/conversation-journey.mjs
+  s_85c8dfa1d153f9::t_bee01165a0b907 258-260,262-267,269-279,288-289,291,948-965,1072
+clients/gui/scripts/reading-long-active-turn-replay.test.mjs
+  s_85c8dfa1d153f9::t_fea71346d312d4 532
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1c586bdb2e20804652d2fe43ea022bb6a5f85328",
+  "prompts": {},
+  "sessions": {
+    "s_85c8dfa1d153f9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27374-1640-70b2-bf71-1b8dfed7f984",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_127bfae5eb62da": 2,
+    "t_2266f3b292c0a5": 2,
+    "t_27572200ed5313": 2,
+    "t_29123ef83804e7": 2,
+    "t_34aafd85c37bb8": 2,
+    "t_35c0a41e352db3": 2,
+    "t_54ec4a7f9fcfef": 2,
+    "t_581c317e9004b2": 2,
+    "t_69c64b92b3c7c1": 2,
+    "t_af1e94baf8011a": 2,
+    "t_b1c04d8c56ad4b": 2,
+    "t_e0becfc4f428a6": 2,
+    "t_e53e1867edee51": 2,
+    "t_e9e9828d710ae0": 2,
+    "t_fcb286e68ea67a": 2
+  }
+}

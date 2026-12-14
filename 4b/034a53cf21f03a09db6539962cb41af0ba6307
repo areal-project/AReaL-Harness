@@ -1,0 +1,45 @@
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_9f0a92131f8d20::t_8a785d384fcbc1 79,92,96-119,121-124,197,203-205,378-391,403
+  s_9f0a92131f8d20::t_569212a0024f1d 120,200-202
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_9f0a92131f8d20::t_1446d5cc08794c 2,112,129
+  s_9f0a92131f8d20::t_c849d4f8534f10 106-110,145,164
+clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.css
+  s_9f0a92131f8d20::t_1446d5cc08794c 91-94
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.css
+  s_9f0a92131f8d20::t_8fd60e56b144c2 3
+clients/gui/renderer/src/design-system/SpecNavigation.tsx
+  s_9f0a92131f8d20::t_8fd60e56b144c2 235
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_9f0a92131f8d20::t_8fd60e56b144c2 174
+  s_9f0a92131f8d20::t_23b9d7fa100e4a 157-159
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_9f0a92131f8d20::t_2dc510cd431bed 5,90-91,103-104,113-151,153-158,340,362-378
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4b034a53cf21f03a09db6539962cb41af0ba6307",
+  "prompts": {},
+  "sessions": {
+    "s_9f0a92131f8d20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a248bb-f0f7-7d81-bad9-30bee004adc9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1446d5cc08794c": 5,
+    "t_23b9d7fa100e4a": 9,
+    "t_89cb6f0d9eac3b": 3,
+    "t_8a785d384fcbc1": 5,
+    "t_8fd60e56b144c2": 9,
+    "t_bd9bebd32678d1": 3,
+    "t_c849d4f8534f10": 9,
+    "t_e2e4bcbb4943ba": 3,
+    "t_e7f4838a6fda3c": 3
+  }
+}

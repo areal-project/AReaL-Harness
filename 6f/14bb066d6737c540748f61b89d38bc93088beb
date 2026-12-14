@@ -1,0 +1,21 @@
+clients/gui/renderer/src/workbench.css
+  s_a7a2264bc51cf1::t_89cb6f0d9eac3b 315-318
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_a7a2264bc51cf1::t_bd9bebd32678d1 80-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6f14bb066d6737c540748f61b89d38bc93088beb",
+  "prompts": {},
+  "sessions": {
+    "s_a7a2264bc51cf1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2736b-aff4-7de1-8517-a7b037ab4dc6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

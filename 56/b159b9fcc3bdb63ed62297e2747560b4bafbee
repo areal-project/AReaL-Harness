@@ -1,0 +1,22 @@
+clients/gui/scripts/conversation-flow-smoke.mjs
+  s_b8a8b38e36b234::t_590c8eccd0658e 238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "56b159b9fcc3bdb63ed62297e2747560b4bafbee",
+  "prompts": {},
+  "sessions": {
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_590c8eccd0658e": 2
+  }
+}

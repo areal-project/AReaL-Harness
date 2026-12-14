@@ -1,0 +1,48 @@
+clients/gui/oxlint-plugin-areal/rules/no-disabled-test.ts
+  s_48bf1efaf2f593::t_cb07ed6d49db1f 1-126
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_48bf1efaf2f593::t_cb07ed6d49db1f 729-786
+scripts/pre-review.py
+  s_48bf1efaf2f593::t_cb07ed6d49db1f 16,53-54,86-88,96-98,160-177,204,294
+scripts/check-gate-delta.py
+  s_48bf1efaf2f593::t_cb07ed6d49db1f 1-172
+scripts/tests/test_gate_delta.py
+  s_48bf1efaf2f593::t_cb07ed6d49db1f 1-143
+Makefile
+  s_48bf1efaf2f593::t_684ade01208ebf 24,153-155
+clients/gui/oxlint-plugin-areal/index.ts
+  s_48bf1efaf2f593::t_5fe54e5ad487e9 2,24
+clients/gui/vite.config.mts
+  s_48bf1efaf2f593::t_d0de046bbaf7ac 21-25
+docs/development/guardrails.en.md
+  s_48bf1efaf2f593::t_aa5a6d60769d28 19-20
+docs/development/guardrails.md
+  s_48bf1efaf2f593::t_99e97ecc84ffac 19-20
+scripts/check-changed.py
+  s_48bf1efaf2f593::t_ae04380f64c593 114
+scripts/ci-scope.py
+  s_48bf1efaf2f593::t_ef93442f4f9a99 412-423,925-932
+scripts/tests/test_check_changed.py
+  s_48bf1efaf2f593::t_b12e106748067a 500-527
+scripts/tests/test_pre_review.py
+  s_48bf1efaf2f593::t_59beaec212f046 49,70-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "669f1952002477f9c3796e4069a2f674ec5cb876",
+  "prompts": {},
+  "sessions": {
+    "s_48bf1efaf2f593": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273b6-98fb-7820-ad25-1563cb4c6b40",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_cb07ed6d49db1f": 2
+  }
+}

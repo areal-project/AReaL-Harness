@@ -1,0 +1,64 @@
+scripts/runtime-smoke.py
+  s_574f931eb54e32::t_d9324a797f5e35 151-194
+  s_574f931eb54e32::t_1a7b70fa779700 432,450,464,479
+core/host/src/library_service.rs
+  s_574f931eb54e32::t_28243fb18829d5 70
+  s_574f931eb54e32::t_b1abbe2f63437f 11-38,260
+docs/development/guardrails.md
+  s_574f931eb54e32::t_fa987a5a4b3209 27
+core/host/src/workbench_route_receipt_tests.rs
+  s_574f931eb54e32::t_4dba19293773f7 227-230,253,263,269-272,280-292,297-303,307-310,314-315
+  s_574f931eb54e32::t_8e7bf7c53d633a 231-252,254-262,264-268,304-306,311-313
+  s_574f931eb54e32::t_28243fb18829d5 273-274,278-279,296
+  s_574f931eb54e32::t_22168d6274d250 275-277
+  s_574f931eb54e32::t_b1abbe2f63437f 293-295
+docs/development/guardrails.en.md
+  s_574f931eb54e32::t_fa987a5a4b3209 27
+scripts/pre-review.py
+  s_574f931eb54e32::t_ff52ac83205d10 11,16-18,184-185
+  s_574f931eb54e32::t_5c5a4b45247dfa 186
+scripts/tests/test_pre_review.py
+  s_574f931eb54e32::t_ad05ba61faf9c8 14-18,20-28,30-32
+  s_574f931eb54e32::t_575cc4b24affdd 19,29
+Makefile
+  s_574f931eb54e32::t_ff52ac83205d10 156-162
+scripts/tests/test_runtime_smoke.py
+  s_574f931eb54e32::t_2669ea655547de 1-63
+scripts/tests/test_check_changed.py
+  s_574f931eb54e32::t_8fb8e891676c60 500-515,519-529,539
+  s_574f931eb54e32::t_ad05ba61faf9c8 516-518
+scripts/check-changed.py
+  s_574f931eb54e32::t_ff52ac83205d10 111
+scripts/ci-scope.py
+  s_574f931eb54e32::t_ff52ac83205d10 412-426,993-1000
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d82d8faa67a92f620458d368a0ce8d717d2564c8",
+  "prompts": {},
+  "sessions": {
+    "s_574f931eb54e32": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27313-b7d1-73e1-b77c-522a52ec7b2f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1a7b70fa779700": 2,
+    "t_22168d6274d250": 2,
+    "t_2669ea655547de": 2,
+    "t_28243fb18829d5": 2,
+    "t_4dba19293773f7": 2,
+    "t_8e7bf7c53d633a": 2,
+    "t_8fb8e891676c60": 2,
+    "t_ad05ba61faf9c8": 2,
+    "t_b1abbe2f63437f": 2,
+    "t_d9324a797f5e35": 2,
+    "t_fa987a5a4b3209": 2,
+    "t_ff52ac83205d10": 2
+  }
+}
