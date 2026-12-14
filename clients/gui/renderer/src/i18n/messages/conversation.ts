@@ -232,6 +232,7 @@ export const conversationMessages = {
     "zh-CN": "本轮过程",
     en: "Turn activity",
   },
+  "chat.turn.interruptedProgress": { "zh-CN": "执行过程", en: "Execution" },
   "chat.turn.completedProgress": {
     "zh-CN": "执行过程",
     en: "Completed activity",

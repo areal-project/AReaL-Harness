@@ -217,17 +217,42 @@ try {
     const user = reading.locator(".user-message");
     await user.waitFor();
     await page.waitForTimeout(200);
-    const inset = await user.evaluate((element) => {
-      const viewport = element.closest(".messages");
-      return element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-    });
-    assert.ok(inset >= -1 && inset < 80, `accepted user starts near top: ${inset}`);
+    // 该场景已有历史，续发应贴自然尾部。首轮靠上由 first-turn-reading-preview 单独验证。
+    const geometry = () =>
+      user.evaluate((element) => {
+        const viewport = element.closest(".messages");
+        const rect = element.getBoundingClientRect();
+        const box = viewport.getBoundingClientRect();
+        return {
+          top: rect.top - box.top,
+          bottom: box.bottom - rect.bottom,
+          remaining: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+        };
+      });
+    const accepted = await geometry();
+    assert.ok(
+      accepted.top >= -1 && accepted.bottom >= -1 && accepted.remaining < 2,
+      JSON.stringify(accepted),
+    );
     const time = user.getByRole("button", { name: /消息时间/ });
     await time.focus();
     assert.equal(await time.evaluate((element) => getComputedStyle(element).opacity), "1");
     assert.ok((await time.getAttribute("aria-label")).includes("2026"));
+    await reading.getByLabel("活动状态", { exact: true }).selectOption("paused");
+    const paused = reading.locator('section[data-turn-status="interrupted"]');
+    await paused.waitFor();
+    assert.ok(
+      Math.abs((await geometry()).top - accepted.top) <= 2,
+      "pause preserves the accepted user position",
+    );
+    assert.equal(
+      await paused
+        .locator(".turn-stop-heading, .turn-elapsed, .turn-activity, .message-branch-meta")
+        .count(),
+      0,
+    );
+    assert.equal(await paused.locator(".user-message").count(), 1);
     for (const [state, expected] of [
-      ["paused", "本轮执行已暂停"],
       ["recovery", "服务恢复后，无法确认上次执行结果"],
       ["waiting", "正在等待重试"],
       ["recovered", "重试后已恢复"],
@@ -239,7 +264,7 @@ try {
       if (state !== "exhausted")
         assert.equal(await reading.locator('[data-retry-state="exhausted"]').count(), 0);
       if (["recovered", "exhausted", "otherFailure"].includes(state)) {
-        const notice = reading.locator("[data-retry-state]");
+        const notice = reading.locator('[role="status"][data-retry-state]');
         assert.equal(await notice.count(), 1);
         assert.equal(await notice.getAttribute("role"), "status");
         assert.equal(await notice.locator("button, details").count(), 0);
@@ -252,6 +277,7 @@ try {
               lineHeight: parseFloat(style.lineHeight),
               paddingTop: parseFloat(style.paddingTop),
               paddingBottom: parseFloat(style.paddingBottom),
+              fieldSpacing: parseFloat(style.getPropertyValue("--spacing-field")),
               marginTop: parseFloat(style.marginTop),
               marginBottom: parseFloat(style.marginBottom),
               scrollWidth: el.scrollWidth,
@@ -270,7 +296,7 @@ try {
               dimensions.marginTop,
               dimensions.marginBottom,
             ],
-            [0, 0, 0, 0],
+            [0, 0, dimensions.fieldSpacing, dimensions.fieldSpacing],
           );
           assert.ok(dimensions.scrollWidth <= dimensions.clientWidth, JSON.stringify(dimensions));
         };
@@ -338,7 +364,7 @@ try {
     const page = await open("?conversation");
     const timeline = page.locator("#conversation-timeline");
     const turn = timeline.locator('[data-turn-id="timeline-turn"]');
-    const summary = turn.locator(".turn-progress-summary").first();
+    const summary = turn.locator(".turn-progress-heading button[aria-expanded]").first();
     await summary.waitFor();
     if ((await summary.getAttribute("aria-expanded")) !== "true") await summary.click();
     const failedGroup = turn.getByRole("button", {

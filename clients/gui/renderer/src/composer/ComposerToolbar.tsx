@@ -5,6 +5,7 @@ import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { permissionOptions, planModeOptions } from "../permissions.js";
 import { ComposerGoalMode, ComposerPlanMode } from "../ComposerPlanMode.js";
 import { ControlHintTooltip } from "../ControlHintTooltip.js";
+import { Spinner } from "../components/ui/spinner.js";
 import { Button } from "../components/ui/button.js";
 import { SendMessageIcon, StopIcon, ContinueExecutionIcon } from "../interfaceIcons.js";
 import type { Data } from "../services.js";
@@ -103,10 +104,36 @@ export function composerSubmitControl(
 ) {
   const { executionBlocked, submitTestId = "chat-send-button" } = context;
   const { queueEditor, ordinary, running, desktopUnsupported, t, draft } = session;
-  const interruptIcon = ordinary ? (
-    <Pause className="size-4" fill="currentColor" />
-  ) : (
-    <StopIcon className="size-4" />
+  const stopLabel = session.stopping
+    ? t(ordinary ? "chat.turn.pauseRequested" : "chat.turn.stopRequested")
+    : ordinary
+      ? "暂停执行"
+      : "停止";
+  const stopControl = running && (
+    <ControlHintTooltip title={stopLabel} shortcut="Esc">
+      <ComposerActionButton
+        type="button"
+        variant="secondary"
+        size="icon"
+        mode="stop"
+        emphasis={session.activePendingRequest || !session.emptyDraft ? "secondary" : "primary"}
+        aria-label={stopLabel}
+        aria-busy={session.stopping || undefined}
+        disabled={executionBlocked || session.stopping}
+        onClick={() => {
+          session.stop();
+          draft.api.current?.focus();
+        }}
+      >
+        {session.stopping ? (
+          <Spinner className="size-4" />
+        ) : ordinary ? (
+          <Pause className="size-4" fill="currentColor" />
+        ) : (
+          <StopIcon className="size-4" />
+        )}
+      </ComposerActionButton>
+    </ControlHintTooltip>
   );
   return queueEditor.edit ? (
     <ComposerActionButton
@@ -128,42 +155,10 @@ export function composerSubmitControl(
       <SendMessageIcon className="size-5" />
     </ComposerActionButton>
   ) : running && session.emptyDraft ? (
-    <ControlHintTooltip title={ordinary ? "暂停执行" : "停止"} shortcut="Esc">
-      <ComposerActionButton
-        type="button"
-        variant="secondary"
-        size="icon"
-        mode="stop"
-        emphasis={session.activePendingRequest ? "secondary" : "primary"}
-        aria-label={ordinary ? "暂停执行" : "停止"}
-        disabled={executionBlocked}
-        onClick={() => {
-          session.stop();
-          draft.api.current?.focus();
-        }}
-      >
-        {interruptIcon}
-      </ComposerActionButton>
-    </ControlHintTooltip>
+    stopControl
   ) : running ? (
     <div className="flex items-center gap-[calc(var(--spacing-inline)/2)]">
-      <ControlHintTooltip title={ordinary ? "暂停执行" : "停止"} shortcut="Esc">
-        <ComposerActionButton
-          type="button"
-          variant="secondary"
-          size="icon"
-          mode="stop"
-          emphasis="secondary"
-          aria-label={ordinary ? "暂停执行" : "停止"}
-          disabled={executionBlocked}
-          onClick={() => {
-            session.stop();
-            draft.api.current?.focus();
-          }}
-        >
-          {interruptIcon}
-        </ComposerActionButton>
-      </ControlHintTooltip>
+      {stopControl}
       <ControlHintTooltip
         title={desktopUnsupported ? t("backend.updateRequired") : "发送"}
         shortcut={session.prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}

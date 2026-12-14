@@ -255,30 +255,28 @@ export function conversationJourney(
         })),
       }));
       if (id === "e1-pause") {
-        const layout = await latest()
-          .locator(".turn-stop-heading")
-          .evaluate((el) => {
-            const rect = (e) => {
-              const r = e.getBoundingClientRect();
-              return {
-                top: r.top,
-                bottom: r.bottom,
-                height: r.height,
-                scrollTop: e.scrollTop,
-                scrollHeight: e.scrollHeight,
-                overflow: getComputedStyle(e).overflowY,
-              };
-            };
-            const ancestors = [];
-            for (let p = el.parentElement; p; p = p.parentElement)
-              ancestors.push({ tag: p.tagName, class: p.className, ...rect(p) });
+        const layout = await latest().evaluate((el) => {
+          const rect = (e) => {
+            const r = e.getBoundingClientRect();
             return {
-              heading: rect(el),
-              composer: rect(document.querySelector(".composer-dock")),
-              ancestors,
-              windowScrollY: scrollY,
+              top: r.top,
+              bottom: r.bottom,
+              height: r.height,
+              scrollTop: e.scrollTop,
+              scrollHeight: e.scrollHeight,
+              overflow: getComputedStyle(e).overflowY,
             };
-          });
+          };
+          const ancestors = [];
+          for (let p = el.parentElement; p; p = p.parentElement)
+            ancestors.push({ tag: p.tagName, class: p.className, ...rect(p) });
+          return {
+            turn: rect(el),
+            composer: rect(document.querySelector(".composer-dock")),
+            ancestors,
+            windowScrollY: scrollY,
+          };
+        });
         mark("pause-layout", layout);
         const native = await getApp().evaluate(async ({ BrowserWindow }) =>
           (await BrowserWindow.getAllWindows()[0].webContents.capturePage())
@@ -287,10 +285,10 @@ export function conversationJourney(
         );
         await writeFile(join(scratch, "e1-pause-native.png"), Buffer.from(native, "base64"));
         assert.ok(
-          layout.heading.bottom > 44 &&
-            layout.heading.top < layout.composer.bottom &&
+          layout.turn.bottom > 44 &&
+            layout.turn.top < layout.composer.bottom &&
             layout.composer.bottom <= 949,
-          "pause cause and composer stay inside the actual window",
+          "paused turn and composer stay inside the actual window",
         );
       }
       await page.screenshot({
@@ -947,10 +945,24 @@ export function conversationJourney(
         return turn.interruption === "userPause" && ["interrupted", "failed"].includes(turn.status);
       }, "Core pause terminal receipt");
       const pausedTurn = projectOf(pausedState).state.threads[mainId].turns.at(-1);
-      await latest()
-        .locator(".turn-stop-heading")
-        .getByText(/执行已暂停/)
-        .waitFor();
+      const assertPause = async () => {
+        const section = page.locator(
+          'section[data-turn-id="' +
+            pausedTurn.id +
+            '"][data-turn-status="' +
+            pausedTurn.status +
+            '"]',
+        );
+        await section.waitFor();
+        if (pausedTurn.status === "interrupted") {
+          assert.equal(
+            await section.locator(".turn-stop-heading, .message-branch-meta").count(),
+            0,
+          );
+          await page.getByTestId("chat-continue-button").waitFor();
+        }
+      };
+      await assertPause();
       await capture(
         "e1-pause",
         "separate variant: authoritative userPause cause; inspect UNKNOWN only when Core reports it",
@@ -1057,10 +1069,7 @@ export function conversationJourney(
           (s) => projectOf(s)?.state?.threads[mainId]?.turns.length === turnsBeforeReload,
           "production history restored",
         );
-        await latest()
-          .locator(".turn-stop-heading")
-          .getByText(/执行已暂停/)
-          .waitFor();
+        await assertPause();
         assert.equal(
           received.length,
           beforeReload,

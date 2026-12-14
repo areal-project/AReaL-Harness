@@ -32,10 +32,6 @@ export const timelineMessages = {
     "zh-CN": "计划等待 {seconds} 秒。",
     en: "Scheduled wait {seconds} seconds.",
   },
-  "chat.timeline.continue": {
-    "zh-CN": "继续执行",
-    en: "Continue",
-  },
   "chat.timeline.retry.showDetail": {
     "zh-CN": "查看报错",
     en: "View error",

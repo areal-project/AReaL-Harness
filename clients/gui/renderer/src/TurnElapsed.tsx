@@ -10,7 +10,12 @@ export function completedTimeLabel(
   turn: Data,
   t: ReturnType<typeof useI18n>["t"],
 ): string | undefined {
-  if (turn.status === "inProgress" || !Number.isSafeInteger(turn.durationMs) || turn.durationMs < 0)
+  if (
+    turn.status === "inProgress" ||
+    turn.status === "interrupted" ||
+    !Number.isSafeInteger(turn.durationMs) ||
+    turn.durationMs < 0
+  )
     return undefined;
   return t("chat.progress.worked", { duration: durationText(turn.durationMs, t) });
 }
@@ -93,7 +98,9 @@ export function TurnElapsed({
   }
   const fallbackLabel = running
     ? t("chat.progress.defaultLabel")
-    : t("chat.turn.completedProgress");
+    : turn.status === "interrupted"
+      ? t("chat.turn.interruptedProgress")
+      : t("chat.turn.completedProgress");
   const baseLabel = label ?? fallbackLabel;
   // 过程区折叠时将轮内上下文整理次数收口到标题摘要，避免外层再出现全宽压缩分隔线。
   const showCompactionSummary = compactionCount > 0 && (!disclosure || !disclosure.expanded);
@@ -101,7 +108,14 @@ export function TurnElapsed({
     ? `${baseLabel} · ${t("chat.progress.compactionCount", { count: compactionCount })}`
     : baseLabel;
   return (
-    <div className="turn-elapsed turn-progress-heading" data-testid="turn-elapsed">
+    <div
+      className={
+        turn.status === "interrupted"
+          ? "turn-progress-heading"
+          : "turn-elapsed turn-progress-heading"
+      }
+      data-testid={turn.status === "interrupted" ? undefined : "turn-elapsed"}
+    >
       <div className="turn-progress-label">
         {disclosure ? (
           <Button

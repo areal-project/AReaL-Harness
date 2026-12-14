@@ -12,14 +12,83 @@ import {
 import { observeResize } from "@areal/ui/observe-resize";
 import { readingViews, cancelTurnStart, saveReadingViews } from "../readingViews.js";
 import type { useConversationHistory } from "../ConversationHistory.js";
-import { goalContinuationLabel } from "../conversationPresentation.js";
+import { goalContinuationLabel, isManualPause } from "../conversationPresentation.js";
 import { progressAutoCollapse } from "../TurnProgress.js";
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { Component, useLayoutEffect, useRef, type RefObject } from "react";
 import type { Data } from "../services.js";
 import type { ReadingPosition } from "./useReadingPosition.js";
 import type { ConversationVirtualizerController } from "./useConversationVirtualizer.js";
 import { measureExactProseWidthPx, type WidthReflowController } from "./preserveReadingPosition.js";
 import { evaluateResidualHold } from "./virtualSpacerMath.js";
+
+type PauseSnapshotProps = {
+  owner: string;
+  generation: string;
+  turn?: Data;
+  stopping: boolean;
+  position: ReadingPosition;
+};
+
+// 停下时队列提示可能先于终态改变视口。首次请求或直接收到手动终态时，在提交前读取一次旧 DOM。
+export class PauseReadingSnapshot extends Component<PauseSnapshotProps> {
+  getSnapshotBeforeUpdate(previous: PauseSnapshotProps) {
+    const { owner, generation, turn, stopping, position } = this.props;
+    const element = position.container.current;
+    const state = position.reading.current;
+    if (
+      !element ||
+      !turn ||
+      previous.owner !== owner ||
+      previous.generation !== generation ||
+      previous.turn?.id !== turn.id ||
+      previous.turn?.status !== "inProgress" ||
+      previous.stopping ||
+      (!stopping && !isManualPause(turn)) ||
+      state.owner !== owner ||
+      state.generation !== generation ||
+      position.isSmoothNavigating() ||
+      (state.kind !== "following" && state.kind !== "holding")
+    )
+      return null;
+    return {
+      turnId: turn.id,
+      height: 0,
+      contentHeight: 0,
+      pause: {
+        generation,
+        anchor: readingDom.readingAnchor(element),
+        top: element.scrollTop,
+        width: element.clientWidth,
+        firstTurn: position.reservation.current?.turnId === turn.id,
+      },
+    };
+  }
+
+  componentDidUpdate(
+    _prev: PauseSnapshotProps,
+    _state: unknown,
+    snapshot: ReturnType<PauseReadingSnapshot["getSnapshotBeforeUpdate"]>,
+  ) {
+    const { position, turn, stopping } = this.props;
+    if (snapshot) {
+      position.reservation.current = snapshot;
+      // 最近一次人工折叠的标题可能卸载。保留其展开选择，阅读位置改用折叠后实测的正文。
+      if (position.reading.current.kind === "holding" && snapshot.pause.anchor) {
+        position.reading.current = detachToHolding(position.reading.current, snapshot.pause.anchor);
+      }
+    }
+    const reserved = position.reservation.current;
+    // 明确拒绝、正常完成或异常终态仍走原阅读策略。
+    if (reserved?.pause && !stopping && turn && !isManualPause(turn)) {
+      if (reserved.pause.firstTurn) delete reserved.pause;
+      else position.releaseResponseSpace();
+    }
+  }
+
+  render() {
+    return null;
+  }
+}
 
 export type ReadingHeightBridge = {
   beforeLayout: (element: HTMLElement) => boolean;
@@ -249,7 +318,12 @@ export function useReadingLayout(
     } else if (!switched && previous.id !== latestTurnId) reservation.current = undefined;
     // 自然流布局由父容器滚动；自身高度包含占位，
     // 用它计算预留空间会在下一次尺寸变化时形成反馈增长。
-    if (!reserveResponseSpace) reservation.current = undefined;
+    if (
+      !reserveResponseSpace ||
+      (reservation.current?.pause &&
+        reservation.current.pause.generation !== reading.current.generation)
+    )
+      reservation.current = undefined;
     activeOwner.current = owner;
     seenTurn.current = { owner, id: latestTurnId };
     let reconciledState: typeof reading.current | undefined;
@@ -330,6 +404,7 @@ export function useReadingLayout(
       virtualOptionsRef.current?.virtualizer?.emitLogicalOffset(nextTop, false);
     };
     position.onGenuineScrollRef.current = () => {
+      if (reservation.current?.pause) releaseResponseSpace();
       virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
     };
     const reconcileGeometryTransaction = (fromCommit = false) => {
@@ -343,16 +418,31 @@ export function useReadingLayout(
       }
       // 宽度变化或几何失效时，先在锚点恢复之前同步更新/临时桥接离屏轮次固有高度，避免先恢复后偏移。
       heightBridgeRef.current?.beforeLayout(element);
+      const pause = reservation.current?.pause;
+      if (
+        pause &&
+        (pause.width !== element.clientWidth || pause.generation !== reading.current.generation)
+      )
+        releaseResponseSpace();
       const space = reservation.current;
+      let pauseTop: number | undefined;
       const reserved = space && readingDom.responseSection(element, space.turnId, latestTurnId);
-      if (space && reserved?.querySelector(".user-message")) {
+      if (space && reserved && (space.pause || reserved.querySelector(".user-message"))) {
         const contentHeight = reserved.getBoundingClientRect().height;
-        // Recompute from the live track: both response growth and input-area
-        // collapse change layout. Neither first-paint size becomes history.
-        space.height = Math.max(
-          0,
-          readingDom.responseTrackHeight(element, reserved) - contentHeight,
-        );
+        const firstTurnHeight =
+          !space.pause || space.pause.firstTurn
+            ? readingDom.responseTrackHeight(element, reserved) - contentHeight
+            : 0;
+        let deficit = 0;
+        if (space.pause) {
+          const { anchor, top } = space.pause;
+          const measured = anchor && readingDom.measureReadingAnchorTop(element, anchor);
+          // 读取时浏览器可能已夹紧 scrollTop，按存活段落反推其文档坐标。
+          pauseTop = anchor && measured ? element.scrollTop + measured.top - anchor.offset : top;
+          const naturalHeight = element.scrollHeight - spacer.offsetHeight;
+          deficit = pauseTop + element.clientHeight - naturalHeight;
+        }
+        space.height = Math.max(0, firstTurnHeight, deficit);
         space.contentHeight = contentHeight;
         const nextHeight = `${space.height}px`;
         if (spacer.style.height !== nextHeight) spacer.style.height = nextHeight;
@@ -361,7 +451,10 @@ export function useReadingLayout(
       }
       const state = reading.current;
       // 单一几何事务：每帧仅执行唯一最高优先级分支，杜绝两个滚动修正同帧竞争。
-      if (state.kind === "following" && state.target?.kind === "turnStart") {
+      if (pauseTop !== undefined && state.kind === "following") {
+        // 暂停时原文优先；后续重测也走同一分支，避免下一帧重新强制贴尾。
+        if (Math.abs(element.scrollTop - pauseTop) > 0.5) writeScrollTop(element, pauseTop);
+      } else if (state.kind === "following" && state.target?.kind === "turnStart") {
         // 优先级 1：首轮 turnStart / responseSpace 落位。
         flushActiveHold(element, { forceFlush: true });
         const placed = readingDom.positionTurnStart(

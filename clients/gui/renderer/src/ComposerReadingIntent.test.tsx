@@ -46,7 +46,10 @@ vi.mock("./components/ui/button.js", () => ({
     return null;
   },
 }));
-vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
+vi.mock("./i18n/IntlProvider.js", () => ({
+  useI18n: () => ({ t: (id: string) => id }),
+  useZCodeIntl: () => ({ intl: { formatMessage: ({ id }: { id: string }) => id } }),
+}));
 
 function fixture(
   plan = false,
@@ -85,6 +88,8 @@ function fixture(
       requestId: "original-request",
     }),
   );
+  const pending: { method: string; params: { threadId: string; turnId: string } }[] = [];
+  const queues: Record<string, { paused: boolean; pauseReason: string }> = {};
   const render = () => {
     observed.approve = undefined;
     const composer = createElement(Composer, {
@@ -95,14 +100,15 @@ function fixture(
         ...(suppressed ? { scheduling: { suppressed: true } } : {}),
         ...(web ? { desktopCapabilities: { currentCommands: false } } : {}),
         models: [],
-        pending: [],
+        pending,
         configurations: { thread: config },
+        core: { features: { ordinaryTurnSubmit: true } },
         state: {
           connected: !persisted && !disconnected,
           ...(hostState ? { hostState } : {}),
           threads: { thread },
           interactions: {},
-          queues: {},
+          queues,
         },
       },
       thread,
@@ -125,6 +131,8 @@ function fixture(
   return {
     key,
     owner,
+    queues,
+    pending,
     action,
     render,
     thread,
@@ -135,6 +143,42 @@ function fixture(
 }
 
 describe("Composer reading intent across unknown boundaries", () => {
+  it("marks only the current turn's stop control as busy while awaiting a receipt", () => {
+    const f = fixture(false, false, true);
+    const markup = () => {
+      f.render();
+      return renderToStaticMarkup(createElement("div", null, observed.composer?.submitControl));
+    };
+    f.queues.thread = { paused: true, pauseReason: "stopped" };
+    expect(markup()).toContain('aria-label="暂停执行"');
+    expect(markup()).not.toContain('disabled=""');
+    f.pending.push({ method: "turn/interrupt", params: { threadId: "thread", turnId: "other" } });
+    expect(markup()).not.toContain('aria-busy="true"');
+    f.pending[0].params.turnId = "old";
+    const busy = markup();
+    expect(busy).toContain("chat.turn.pauseRequested");
+    expect(busy).toContain('aria-busy="true"');
+    expect(busy).toContain('disabled=""');
+    expect(f.action).not.toHaveBeenCalled();
+    readingViews.delete(f.owner);
+  });
+
+  it("continues exactly the stopped turn only on explicit empty submission", async () => {
+    const f = fixture();
+    f.thread.turns[0].status = "interrupted";
+    f.action.mockResolvedValue({ ok: true });
+    f.render();
+    expect(f.action).not.toHaveBeenCalled();
+    expect(observed.composer?.allowSubmitWhenEmpty).toBe(true);
+    observed.submit!("");
+    await vi.waitFor(() =>
+      expect(f.action).toHaveBeenCalledExactlyOnceWith(
+        "continue",
+        expect.objectContaining({ expectedTurnId: "old", expectedConfigRevision: 1 }),
+      ),
+    );
+    readingViews.delete(f.owner);
+  });
   it.each([false, true])(
     "allows editing an unknown draft with disconnected=%s",
     async (disconnected) => {

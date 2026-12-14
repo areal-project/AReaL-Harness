@@ -1,3 +1,4 @@
+import { useTurnStopping } from "./conversationStop.js";
 import { ConversationDiagramDialog } from "./ConversationDiagramDialog.js";
 import { scheduledRunTask } from "./scheduleText.js";
 import {
@@ -21,8 +22,12 @@ import { FeedbackNotice } from "./FeedbackNotice.js";
 import { useConversationHistory } from "./ConversationHistory.js";
 import { dataItems, recordItems } from "./data-shapes.js";
 import { TurnNavigation } from "./TurnNavigation.js";
-import { hasForkPreTurnCompaction, goalContinuationLabel } from "./conversationPresentation.js";
-import { interruptedConversationTurn, isOrdinaryConversation } from "./ordinaryConversation.js";
+import {
+  hasForkPreTurnCompaction,
+  goalContinuationLabel,
+  isManualPause,
+} from "./conversationPresentation.js";
+import { isOrdinaryConversation } from "./ordinaryConversation.js";
 import {
   MemoTurn,
   precedingTurnIssues,
@@ -49,7 +54,11 @@ import { latestScheduleItems } from "./ScheduledTasks.js";
 import type { Data, Action, PlatformServices } from "./services.js";
 import { useReadingPosition } from "./messages/useReadingPosition.js";
 import { revealCollapsedInChat } from "./CollapsibleText.js";
-import { useReadingLayout, type ReadingHeightBridge } from "./messages/useReadingLayout.js";
+import {
+  PauseReadingSnapshot,
+  useReadingLayout,
+  type ReadingHeightBridge,
+} from "./messages/useReadingLayout.js";
 import { useOlderHistory } from "./messages/useOlderHistory.js";
 import { renderTranscriptTurn } from "./messages/renderTranscriptTurn.js";
 import {
@@ -220,8 +229,6 @@ export type MessagesProps = {
   beforeTurns?: ReactNode;
   onAgent?: (id: string) => void;
   onFork?: (turnId: string, anchor?: HTMLElement) => Promise<void>;
-  /** 复用当前会话 Composer 的唯一继续执行所有者，在最新停止分隔线处就地续跑。 */
-  onContinue?: () => void;
   responseActions?: (message: Data) => ReactNode;
   onSideSelection?: (
     selection: Data,
@@ -261,7 +268,6 @@ export function Messages({
   beforeTurns,
   onAgent,
   onFork,
-  onContinue,
   onSideSelection,
   onAddSelection,
   responseActions,
@@ -307,10 +313,6 @@ export function Messages({
   const creationAnchor =
     localThread.displayHistory?.complete === false ? undefined : localThread.turns?.[0]?.id;
   const ordinary = isOrdinaryConversation(localThread, project.configurations?.[localThread.id]);
-  const continuableTurnId =
-    !readOnly && !!onContinue && ordinary && project.core?.features?.ordinaryTurnSubmit === true
-      ? interruptedConversationTurn(localThread)?.id
-      : undefined;
   const editable = useMemo(
     () =>
       ordinary && !readOnly
@@ -329,6 +331,7 @@ export function Messages({
 
   const owner = JSON.stringify([project.id, thread.id, embedded]);
   const latestTurnId = turns.at(-1)?.id;
+  const stopping = useTurnStopping(project, thread.id, turns.at(-1));
   const position = useReadingPosition(owner, history, latestTurnId);
   const {
     container,
@@ -1122,7 +1125,6 @@ export function Messages({
     onRevealCollapsed,
     loadHistory: history.load,
     onFork,
-    onContinue,
     onFile,
     onAgent,
     readTurnReview,
@@ -1133,18 +1135,7 @@ export function Messages({
   const turnStamp = turnContextStamp(
     project,
     localThread,
-    [
-      owner,
-      dark,
-      readOnly,
-      decisionShown,
-      embedded,
-      canFork,
-      forking,
-      ordinary,
-      editable,
-      continuableTurnId,
-    ],
+    [owner, dark, readOnly, decisionShown, embedded, canFork, forking, ordinary, editable],
     live,
   ).concat(
     JSON.stringify([
@@ -1188,7 +1179,6 @@ export function Messages({
     dark,
     readOnly,
     decisionShown,
-    ordinary,
     owner,
     viewId,
     pinRegistry: virtualEnabled ? pinRegistry : undefined,
@@ -1202,7 +1192,6 @@ export function Messages({
     latestSchedules,
     editable,
     creationAnchor,
-    continuableTurnId,
     history,
     matchesFailedGap,
     retryHistory,
@@ -1242,11 +1231,13 @@ export function Messages({
     const nextTurn = turns[turnIndex + 1];
     const tailNoticesAbsorbed =
       !!nextTurn &&
-      turn.id !== continuableTurnId &&
+      !(nextTurn.continuedFromTurnId === turn.id && isManualPause(turn)) &&
       !hasModelChangeAfter(turn.id) &&
       turnStartsWithContinuationNotice(nextTurn) &&
       absorbableTurnTailNotices(turn, t, forkPreTurnCompaction).length > 0;
     const prevTurn = turnIndex > 0 ? turns[turnIndex - 1] : undefined;
+    const hideContinuation =
+      !!prevTurn && turn.continuedFromTurnId === prevTurn.id && isManualPause(prevTurn);
     const prevInherited = prevTurn ? inheritedIds.has(prevTurn.id) : false;
     const prevForkPreTurnCompaction =
       prevInherited &&
@@ -1254,7 +1245,7 @@ export function Messages({
       hasForkPreTurnCompaction(localThread);
     const leadingExternalNotices =
       prevTurn &&
-      prevTurn.id !== continuableTurnId &&
+      !hideContinuation &&
       !hasModelChangeAfter(prevTurn.id) &&
       turnStartsWithContinuationNotice(turn)
         ? absorbableTurnTailNotices(prevTurn, t, prevForkPreTurnCompaction)
@@ -1283,7 +1274,7 @@ export function Messages({
       <TurnTranscriptProvider key={JSON.stringify([owner, turn.id])} value={{ turnId: turn.id }}>
         <MemoTurn
           turn={turn}
-          stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message, tailNoticesAbsorbed, leadingNoticesKey])}`} // raw-error-ok: 渲染缓存键
+          stamp={`${turnStamp}${JSON.stringify([inspectTurn, isInherited, forkPreTurnCompaction, turnStartIncomplete, turn.id === latestTurnId, eagerVisibility, measuredHeight ?? 0, forkError?.turnId === turn.id && forkError?.message, tailNoticesAbsorbed, hideContinuation, leadingNoticesKey])}`} // raw-error-ok: 渲染缓存键
           render={() =>
             renderTranscriptTurn(turnContext, {
               turn,
@@ -1300,6 +1291,7 @@ export function Messages({
                 ? leadingExternalNotices
                 : undefined,
               tailNoticesAbsorbed,
+              hideContinuation,
             })
           }
         />
@@ -1338,6 +1330,15 @@ export function Messages({
     <TurnTranscriptProvider value={transcriptScope}>
       <PinTurnProvider registry={virtualEnabled ? pinRegistry : null}>
         <div className={embedded ? "messages-embedded" : "messages-shell"}>
+          {!embedded && reserveResponseSpace && (
+            <PauseReadingSnapshot
+              owner={owner}
+              generation={history.generation}
+              turn={turns.at(-1)}
+              stopping={stopping}
+              position={position}
+            />
+          )}
           <ConversationDiagramDialog
             diagram={diagram?.owner === owner ? diagram : null}
             dark={dark}
@@ -1474,7 +1475,12 @@ export function Messages({
                     ref={setBottomSpacerRef}
                     data-virtual-spacer="bottom"
                     aria-hidden="true"
-                    style={{ height: `${virtualMounted.spacers.layoutBottomSpacerPx}px` }}
+                    style={{
+                      height: `${virtualMounted.spacers.layoutBottomSpacerPx}px`,
+                      // 虚拟占位隔开了相邻 section，待发消息也需与受理后的轮次保持同一间距。
+                      marginBottom:
+                        outgoingVisible && turns.length ? "var(--spacing-section)" : undefined,
+                    }}
                   />
                 </>
               ) : (

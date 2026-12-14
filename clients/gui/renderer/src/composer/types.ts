@@ -18,14 +18,12 @@ export interface ComposerProps {
   onSide?: (draft: string) => Promise<void>;
   conversationReferences?: readonly ConversationReference[];
   onAnnotate?: (target: ImageAnnotationTarget) => void;
-  /** 供同会话对话流上的就地“继续执行”按钮复用唯一提交与 UNKNOWN 回执守卫。 */
-  continueRef?: { current: (() => void) | null };
 }
 export type ComposerContext = ComposerProps & { readAction: Action };
 
 export interface ComposerActions {
   submit: (value: string, invert?: boolean, approvePlan?: boolean) => Promise<void>;
-  continueExecution: (ignoreDraft?: boolean) => Promise<void>;
+  continueExecution: () => Promise<void>;
   configure: (values: Data) => Promise<void>;
   runManualCompaction: () => Promise<void>;
 }

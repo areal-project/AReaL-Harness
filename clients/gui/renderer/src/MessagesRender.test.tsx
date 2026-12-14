@@ -57,6 +57,59 @@ function renderMessages(turns: Data[]) {
 }
 
 describe("Messages failed turn actions and commentary presentation", () => {
+  const paused = {
+    id: "paused",
+    status: "interrupted",
+    interruption: "userPause",
+    durationMs: 2000,
+    items: [
+      {
+        id: "u",
+        type: "userMessage",
+        createdAt: 1760000000,
+        content: [{ type: "text", text: "original prompt" }],
+      },
+    ],
+  };
+  it("leaves only the original prompt and its timestamp after a manual stop", () => {
+    const markup = renderMessages([paused]);
+    expect(markup).toContain("original prompt");
+    expect(markup).toContain("message-time");
+    expect(markup).not.toMatch(
+      /turn-progress|turn-elapsed|turn-stop-heading|message-branch-meta|data-fork-trigger|继续执行|已停止|已暂停/,
+    );
+    expect(markup).not.toMatch(/<div class="message-actions"><\/div>/);
+  });
+  it("keeps a partial reply without terminal chrome and suppresses only the matching synthetic continuation", () => {
+    const text = {
+      id: "a",
+      type: "agentMessage",
+      phase: "commentary",
+      text: "partial reply",
+      createdAt: 1760000002,
+    };
+    const next = {
+      id: "next",
+      status: "inProgress",
+      continuedFromTurnId: paused.id,
+      items: [
+        {
+          id: "resume",
+          type: "userMessage",
+          content: [{ type: "text", text: "synthetic prompt" }],
+        },
+      ],
+    };
+    const markup = renderMessages([{ ...paused, items: [...paused.items, text] }, next]);
+    expect(markup).toContain("partial reply");
+    expect(markup).not.toMatch(
+      /工作了|执行过程|message-branch-meta|data-fork-trigger|turn-stop-heading|system-notice-cluster|继续执行|synthetic prompt/,
+    );
+    const recovery = renderMessages([{ ...paused, interruption: "coreRecovery" }, next]);
+    expect(recovery).toContain("服务恢复");
+    expect(recovery).toContain("system-notice-cluster");
+    expect(recovery).not.toContain("timeline-continue-button");
+  });
   it("hides fork button and timestamp on failed turns while keeping them on completed turns", () => {
     const createdAt = 1_760_000_000;
     const failedMarkup = renderMessages([

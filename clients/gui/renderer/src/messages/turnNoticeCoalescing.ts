@@ -7,6 +7,7 @@ import { isTurnTimelineNotice, type TurnTimelineNotice } from "../conversationEv
 import {
   additionalSettlementMessages,
   goalContinuationLabel,
+  isManualPause,
   hasVisibleProgressEntries,
   turnSettlementMessage,
 } from "../conversationPresentation.js";
@@ -39,8 +40,7 @@ export function sameSystemNoticeCluster(a: Data, b: Data): boolean {
       ae[i].continuedFromTurnId !== be[i].continuedFromTurnId ||
       ae[i].detail !== be[i].detail ||
       ae[i].timestampMs !== be[i].timestampMs ||
-      ae[i].status !== be[i].status ||
-      Boolean(ae[i].onContinue) !== Boolean(be[i].onContinue)
+      ae[i].status !== be[i].status
     ) {
       return false;
     }
@@ -53,8 +53,6 @@ export function noticeEntryFromTurnItem(
   turn: Data,
   t: Translate,
   firstUserId: string | undefined,
-  inlineContinueRetryId: string | undefined,
-  onContinue: (() => void) | undefined,
 ): SystemNoticeEntry | null {
   if (isTurnTimelineNotice(item)) {
     if (item.noticeKind === "compaction") {
@@ -80,7 +78,6 @@ export function noticeEntryFromTurnItem(
       kind: "retry",
       label: `${t(`chat.timeline.retry.${retry.state}.label`)} · ${t("chat.timeline.retry.attempts", { attempts: retry.attempts })}`,
       status: retry.state,
-      onContinue: item.id === inlineContinueRetryId ? onContinue : undefined,
     };
   }
   if (item.type === "userMessage" && item.id === firstUserId) {
@@ -104,8 +101,6 @@ function coalesceAdjacentNoticeEntries(
   turn: Data,
   t: Translate,
   firstUserId: string | undefined,
-  inlineContinueRetryId: string | undefined,
-  onContinue: (() => void) | undefined,
 ): GroupEntry[] {
   const result: GroupEntry[] = [];
   let pendingRaw: GroupEntry[] = [];
@@ -126,14 +121,7 @@ function coalesceAdjacentNoticeEntries(
     pendingNotices = [];
   };
   for (const entry of entries) {
-    const mapped = noticeEntryFromTurnItem(
-      entry.item,
-      turn,
-      t,
-      firstUserId,
-      inlineContinueRetryId,
-      onContinue,
-    );
+    const mapped = noticeEntryFromTurnItem(entry.item, turn, t, firstUserId);
     if (mapped) {
       pendingRaw.push(entry);
       pendingNotices.push(mapped);
@@ -155,8 +143,6 @@ export function buildCoalescedDisplayGroups({
   initialUser,
   t,
   firstUserId,
-  inlineContinueRetryId,
-  onContinue,
 }: {
   groups: { id: string; progress: boolean; entries: GroupEntry[] }[];
   leadingExternalNotices?: SystemNoticeEntry[];
@@ -165,8 +151,6 @@ export function buildCoalescedDisplayGroups({
   initialUser: Data | undefined;
   t: Translate;
   firstUserId: string | undefined;
-  inlineContinueRetryId: string | undefined;
-  onContinue: (() => void) | undefined;
 }): DisplayTurnGroup[] {
   const displayGroups: DisplayTurnGroup[] = [];
   let pendingOuterNotices: SystemNoticeEntry[] = leadingExternalNotices
@@ -238,14 +222,7 @@ export function buildCoalescedDisplayGroups({
       displayGroups.push({
         id: group.id,
         progress: true,
-        entries: coalesceAdjacentNoticeEntries(
-          group.entries,
-          turn,
-          t,
-          firstUserId,
-          inlineContinueRetryId,
-          onContinue,
-        ),
+        entries: coalesceAdjacentNoticeEntries(group.entries, turn, t, firstUserId),
         hasInitialUser: group.entries.some(({ item }) => !threadCloud && item === initialUser),
         compactionCount,
       });
@@ -253,7 +230,7 @@ export function buildCoalescedDisplayGroups({
     }
     const singleItem = group.entries.length === 1 ? group.entries[0].item : undefined;
     const mappedOuter = singleItem
-      ? noticeEntryFromTurnItem(singleItem, turn, t, firstUserId, inlineContinueRetryId, onContinue)
+      ? noticeEntryFromTurnItem(singleItem, turn, t, firstUserId)
       : null;
     if (mappedOuter) {
       pendingOuterNotices.push(mappedOuter);
@@ -263,14 +240,7 @@ export function buildCoalescedDisplayGroups({
       displayGroups.push({
         id: group.id,
         progress: false,
-        entries: coalesceAdjacentNoticeEntries(
-          group.entries,
-          turn,
-          t,
-          firstUserId,
-          inlineContinueRetryId,
-          onContinue,
-        ),
+        entries: coalesceAdjacentNoticeEntries(group.entries, turn, t, firstUserId),
         hasInitialUser: group.entries.some(({ item }) => !threadCloud && item === initialUser),
         compactionCount: 0,
       });
@@ -290,36 +260,27 @@ export function collectTurnTailNoticeEntries({
   turn,
   t,
   firstUserId,
-  hasInterruption,
   settlementMessage,
-  canContinueHere,
   additionalMessages,
   trailingNotices,
-  inlineContinueRetryId,
   forkPreTurnCompaction,
   statusNoticeVisible,
-  onContinue,
 }: {
   turn: Data;
   t: Translate;
   firstUserId: string | undefined;
-  hasInterruption: boolean;
   settlementMessage: Parameters<Translate>[0] | null | undefined;
-  canContinueHere: boolean;
   additionalMessages: Parameters<Translate>[0][];
   trailingNotices: TurnTimelineNotice[];
-  inlineContinueRetryId: string | undefined;
   forkPreTurnCompaction: boolean;
   statusNoticeVisible: boolean;
-  onContinue: (() => void) | undefined;
 }): SystemNoticeEntry[] {
   const entries: SystemNoticeEntry[] = [];
-  if (hasInterruption && settlementMessage) {
+  if (settlementMessage && !isManualPause(turn)) {
     entries.push({
       id: `interruption:${turn.id}`,
       kind: "interruption",
       label: t(settlementMessage),
-      onContinue: canContinueHere ? onContinue : undefined,
     });
   }
   for (const notice of additionalMessages) {
@@ -330,14 +291,7 @@ export function collectTurnTailNoticeEntries({
     });
   }
   for (const notice of trailingNotices) {
-    const mapped = noticeEntryFromTurnItem(
-      notice,
-      turn,
-      t,
-      firstUserId,
-      inlineContinueRetryId,
-      onContinue,
-    );
+    const mapped = noticeEntryFromTurnItem(notice, turn, t, firstUserId);
     if (mapped) entries.push(mapped);
   }
   if (forkPreTurnCompaction) {
@@ -370,7 +324,7 @@ export function absorbableTurnTailNotices(
   const settlementMessage = turnSettlementMessage(turn);
   const additional = additionalSettlementMessages(turn);
   const entries: SystemNoticeEntry[] = [];
-  if (settlementMessage) {
+  if (settlementMessage && !isManualPause(turn)) {
     entries.push({
       id: `interruption:${turn.id}`,
       kind: "interruption",

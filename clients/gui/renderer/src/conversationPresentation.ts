@@ -1548,6 +1548,15 @@ export function turnSettlementMessage(turn: Data): MessageId | undefined {
   return "chat.timeline.interruption.other";
 }
 
+/** 以终态回执为准，意外恢复、排空与结果不明仍在时间线展示。 */
+export function isManualPause(turn: Data): boolean {
+  const reason = turnSettlementMessage(turn);
+  return (
+    reason === "chat.timeline.interruption.stop" ||
+    reason === "chat.timeline.interruption.userPause"
+  );
+}
+
 const unconfirmedCleanupReasons = new Set([
   "managed_process_cleanup_unconfirmed",
   "workgroup_cleanup_unconfirmed",
