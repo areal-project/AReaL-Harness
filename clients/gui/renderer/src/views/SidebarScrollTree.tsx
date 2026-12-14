@@ -27,7 +27,6 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   hasAnyUnknownCatalog,
   projectId,
   threadId,
-  taskCenterOpen,
   collapsedProjects,
   projectVisibleCounts,
   toggleSidebarGroup,
@@ -57,7 +56,6 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   hasAnyUnknownCatalog: boolean;
   projectId: string | undefined;
   threadId: string;
-  taskCenterOpen: boolean;
   collapsedProjects: Record<string, boolean>;
   projectVisibleCounts: Record<string, number>;
   toggleSidebarGroup: (id: string) => void;
@@ -105,7 +103,6 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
     sortedGroups,
     collapsedProjects,
     projectVisibleCounts,
-    taskCenterOpen,
     projectId,
     threadId,
     search,

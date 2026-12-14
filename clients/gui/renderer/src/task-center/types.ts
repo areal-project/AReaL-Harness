@@ -20,6 +20,7 @@ export type TaskCenterProps = {
   renderConversation: TaskConversationRenderer;
   renderResources: (project: Data, thread: Data, task: Data, revealKey?: string) => ReactNode;
   target?: TaskTarget;
+  catalogRequest?: object;
 };
 
 export type ChannelOwner = { projectId: string; taskId: string; executionProjectId?: string };

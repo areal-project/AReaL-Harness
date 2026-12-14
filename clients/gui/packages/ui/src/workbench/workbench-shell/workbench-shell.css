@@ -310,7 +310,8 @@
   .areal-workbench:has(.sidebar[data-collapsed="true"]) .workspace-header {
     padding-left: max(var(--spacing-field), var(--window-inset));
   }
-  .areal-workbench:has(.sidebar:not(.settings-sidebar):not([data-collapsed="true"])) > .work-area {
+  .areal-workbench:has(.sidebar:not(.settings-sidebar):not([data-collapsed="true"]))
+    > :is(.work-area, .bots-workspace-root) {
     display: none;
   }
   .sidebar-resize {

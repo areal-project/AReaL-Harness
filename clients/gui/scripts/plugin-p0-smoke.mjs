@@ -242,10 +242,8 @@ async function settings() {
     .getByRole("navigation", { name: "应用导航", exact: true })
     .getByRole("button", { name: "插件", exact: true })
     .click();
-  await page
-    .getByRole("tablist", { name: "市场范围", exact: true })
-    .getByRole("tab", { name: "个人", exact: true })
-    .click();
+  await page.getByRole("button", { name: "市场范围", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "个人", exact: true }).click();
   await page.getByRole("button", { name: "查看插件 hello@gui-p0", exact: true }).click();
 }
 try {
@@ -296,12 +294,12 @@ try {
   };
   await assertNoInternalBanners();
   await page
-    .getByRole("complementary", { name: "插件导航" })
+    .getByRole("navigation", { name: "插件导航" })
     .getByRole("button", { name: "Skills", exact: true })
     .click();
   await assertNoInternalBanners();
   await page
-    .getByRole("complementary", { name: "插件导航" })
+    .getByRole("navigation", { name: "插件导航" })
     .getByRole("button", { name: "插件市场", exact: true })
     .click();
   const offline = await call("manage", { operation: "pluginStoreSnapshot" });
@@ -446,10 +444,8 @@ try {
         .click();
       const back = button("返回插件列表");
       if (await back.isVisible()) await back.click();
-      await page
-        .getByRole("tablist", { name: "市场范围", exact: true })
-        .getByRole("tab", { name: "个人", exact: true })
-        .click();
+      await page.getByRole("button", { name: "市场范围", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: "个人", exact: true }).click();
       await button("查看插件 hello@gui-p0").click();
       await page.getByTestId("plugin-detail-page").waitFor();
       await button("返回原任务").waitFor();

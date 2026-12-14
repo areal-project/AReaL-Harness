@@ -53,7 +53,6 @@ export const ConversationNavigation = memo(function ConversationNavigation(
       hasAnyUnknownCatalog: model.hasAnyUnknownCatalog,
       projectId: model.projectId,
       threadId: model.threadId,
-      taskCenterOpen: model.taskCenterOpen,
       collapsedProjects: model.collapsedProjects,
       projectVisibleCounts: model.projectVisibleCounts,
       toggleSidebarGroup: model.toggleSidebarGroup,
@@ -84,7 +83,6 @@ export const ConversationNavigation = memo(function ConversationNavigation(
       model.hasAnyUnknownCatalog,
       model.projectId,
       model.threadId,
-      model.taskCenterOpen,
       model.collapsedProjects,
       model.projectVisibleCounts,
       model.toggleSidebarGroup,
@@ -112,12 +110,9 @@ export const ConversationNavigation = memo(function ConversationNavigation(
   );
   return (
     <SidebarScope model={model} confirmArchive={archive.confirm}>
-      {/* 切到 Bots / 设置等自有侧栏视图时 visible 为 false，必须卸载对话侧栏，不能挂成悬停浮层盖住目标侧栏。 */}
       {props.visible && (
         <SidebarContent
           sidebar={model.sidebar}
-          taskCenterOpen={model.taskCenterOpen}
-          pluginsOpen={model.pluginsOpen}
           sidebarWidth={model.sidebarWidth}
           setSidebarWidth={model.setSidebarWidth}
           workspaceNavigation={model.workspaceNavigation}
@@ -211,8 +206,6 @@ const SidebarHeaderAndTools = memo(function SidebarHeaderAndTools({
 
 const SidebarContent = memo(function SidebarContent({
   sidebar,
-  taskCenterOpen,
-  pluginsOpen,
   sidebarWidth,
   setSidebarWidth,
   workspaceNavigation,
@@ -227,8 +220,6 @@ const SidebarContent = memo(function SidebarContent({
   treeProps,
 }: {
   sidebar: boolean;
-  taskCenterOpen: boolean;
-  pluginsOpen: boolean;
   sidebarWidth: number;
   setSidebarWidth: (width: number) => void;
   workspaceNavigation: ReactNode;
@@ -242,7 +233,7 @@ const SidebarContent = memo(function SidebarContent({
   dragTitle: string;
   treeProps: Parameters<typeof SidebarScrollTree>[0];
 }) {
-  const railOnly = taskCenterOpen || pluginsOpen || !sidebar;
+  const railOnly = !sidebar;
   const conversationCreateReadOnly = useConversationCreateReadOnly();
   const handleSearch = useCallback(() => setSearchOpen(true), [setSearchOpen]);
   const handleCreateTask = useCallback(() => void newTask(), [newTask]);
@@ -251,7 +242,7 @@ const SidebarContent = memo(function SidebarContent({
     <NavigationSidebar
       id="areal-sidebar"
       data-testid="areal-sidebar"
-      data-collapsed={pluginsOpen || !sidebar}
+      data-collapsed={railOnly}
       railOnly={railOnly}
       width={sidebarWidth}
       onWidthChange={setSidebarWidth}

@@ -564,10 +564,8 @@ async function pluginWorkspace() {
   await button("插件市场").waitFor();
 }
 async function marketAudience(name) {
-  await page
-    .getByRole("tablist", { name: "市场范围", exact: true })
-    .getByRole("tab", { name, exact: true })
-    .click();
+  await button("市场范围").click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
 }
 async function addMenu() {
   await button("添加资源").click();
@@ -740,7 +738,7 @@ async function closeDetail() {
 async function skillWorkspace() {
   await pluginWorkspace();
   await page
-    .getByRole("complementary", { name: "插件导航", exact: true })
+    .getByRole("navigation", { name: "插件导航", exact: true })
     .getByRole("button", { name: "Skills", exact: true })
     .click();
   await button("创建 Skill").waitFor();
@@ -1090,13 +1088,14 @@ try {
       "Concept",
       "plugin detail back preserves market search",
     );
+    await button("市场范围").click();
     assert.equal(
       await page
-        .getByRole("tablist", { name: "市场范围", exact: true })
-        .getByRole("tab", { name: "个人", exact: true })
-        .getAttribute("aria-selected"),
+        .getByRole("menuitemradio", { name: "个人", exact: true })
+        .getAttribute("aria-checked"),
       "true",
     );
+    await page.keyboard.press("Escape");
     await skillWorkspace();
     const installedPreview = page.getByRole("region", { name: "已安装 Skills", exact: true });
     const personalPreview = page.getByRole("region", { name: "个人的 Skills", exact: true });

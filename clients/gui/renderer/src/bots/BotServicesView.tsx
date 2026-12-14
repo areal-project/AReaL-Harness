@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, ChevronLeft, Copy, Laptop, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, Laptop, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
 import { Badge, Callout, ConfirmDialog } from "@areal/ui";
 import { SettingsSegmentedTabs } from "@areal/ui/compositions";
 import { Button } from "../components/ui/button.js";
@@ -33,14 +33,12 @@ export function BotServicesView({
   model,
   focusProvider,
   onClearFocusProvider,
-  onMobileBack,
   onSelectBot,
   onOpenExternal,
 }: {
   model: BotsWorkspaceModel;
   focusProvider?: PlatformConnectorProvider | null;
   onClearFocusProvider?: () => void;
-  onMobileBack?: () => void;
   onSelectBot: (botId: string) => void;
   onOpenExternal?: (url: string) => Promise<void> | void;
 }) {
@@ -144,21 +142,6 @@ export function BotServicesView({
       <div className="bot-subpage-body bot-svc-col">
         <header className="bot-svc-head">
           <div className="bot-subpage-header-copy">
-            {onMobileBack && (
-              <span className="bot-mobile-back-btn">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t("bots.mobile.backToList")}
-                  onClick={onMobileBack}
-                  data-testid="bot-mobile-back-services"
-                >
-                  <ChevronLeft size={15} />
-                  <span>{t("bots.mobile.backToList")}</span>
-                </Button>
-              </span>
-            )}
             <h1>{t("bots.services.title")}</h1>
             <p>{t("bots.services.quietSubtitle")}</p>
           </div>

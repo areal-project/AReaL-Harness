@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { PluginSession } from "./usePluginSession.js";
 import { useI18n } from "../../i18n/IntlProvider.js";
 import { Store } from "lucide-react";
@@ -10,6 +11,7 @@ import type { PluginDrafts } from "./usePluginDrafts.js";
 import type { PluginCenterProps } from "../PluginCenter.js";
 
 export function PluginResourceLists({
+  workspaceNav,
   session,
   operations,
   catalogView,
@@ -18,6 +20,7 @@ export function PluginResourceLists({
   openSkill,
   isDetail,
 }: {
+  workspaceNav: ReactNode;
   session: Pick<PluginSession, "navigation" | "host" | "reads" | "operationState">;
   operations: PluginOperations;
   catalogView: PluginCatalogView;
@@ -42,6 +45,7 @@ export function PluginResourceLists({
         (route.kind === "installed" && route.tab === "skills") ||
         route.kind === "skill") && (
         <PluginSkillsPage
+          workspaceNav={workspaceNav}
           active={panelActive}
           action={action}
           projects={projects}

@@ -449,7 +449,6 @@ export function renderProjectGroups(
     sortedGroups: ReadonlyMap<string, readonly CatalogRow[]>;
     collapsedProjects: Record<string, boolean>;
     projectVisibleCounts: Record<string, number>;
-    taskCenterOpen: boolean;
     projectId: string | undefined;
     threadId: string;
     search: string;
@@ -497,7 +496,7 @@ export function renderProjectGroups(
         moveDownBefore={index + 2 < owners.length ? (owners[index + 2].id as string) : null}
         collapsed={ctx.collapsedProjects[ownerId] ?? false}
         visibleCount={ctx.projectVisibleCounts[ownerId] ?? 5}
-        isCurrentProjectPage={!ctx.taskCenterOpen && ctx.projectId === ownerId && !ctx.threadId}
+        isCurrentProjectPage={ctx.projectId === ownerId && !ctx.threadId}
         activeThreadId={ctx.projectId === ownerId ? ctx.threadId : undefined}
         search={ctx.search}
         archived={ctx.archived}

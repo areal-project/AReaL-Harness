@@ -77,6 +77,14 @@ try {
     0,
   );
   assert.equal(await sidebar.locator(".sidebar-footer").innerText(), "设置");
+  const settings = sidebar.locator(".sidebar-footer button").filter({ hasText: "设置" });
+  const buttonBox = await settings.boundingBox();
+  const dotBox = await settings.locator('span[role="img"]').boundingBox();
+  assert.ok(buttonBox && dotBox);
+  assert.ok(Math.abs(dotBox.y + dotBox.height / 2 - (buttonBox.y + buttonBox.height / 2)) < 1);
+  const statusBox = await sidebar.getByTestId("task-status-slot").first().boundingBox();
+  assert.ok(statusBox);
+  assert.ok(Math.abs(dotBox.x + dotBox.width / 2 - (statusBox.x + statusBox.width / 2)) < 1);
   // 按住整行按钮时检查图标位置，松开后再测会错过按压缩放。
   const projectToggle = sidebar.locator('button[aria-controls="project-threads-p-active"]');
   const folder = projectToggle.locator("svg");

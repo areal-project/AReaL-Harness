@@ -12,8 +12,11 @@ export function pluginInterface(value: unknown) {
       ? entry.filter((item): item is string => typeof item === "string")
       : [];
   };
+  const brandColor = text("brandColor");
   return {
     category: text("category"),
+    shortDescription: text("shortDescription"),
+    brandColor: brandColor && /^#[0-9a-f]{6}$/i.test(brandColor) ? brandColor : undefined,
     developerName: text("developerName"),
     longDescription: text("longDescription"),
     websiteUrl: text("websiteUrl"),

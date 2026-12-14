@@ -15,6 +15,7 @@ function observe(input: {
   completionId: string;
   action: Action;
   resourceAction: Action;
+  conversationActive?: boolean;
 }) {
   let result!: ReturnType<typeof useConversationObservation>;
   function Harness() {
@@ -27,7 +28,13 @@ function observe(input: {
       library: { threads: { [`p1:${input.threadId}`]: { completionId: input.completionId } } },
       resourceAction: input.resourceAction,
     } as unknown as ReturnType<typeof useSessionNavigation>;
-    result = useConversationObservation(session, input.action, true, true, false, false);
+    result = useConversationObservation(
+      session,
+      input.action,
+      true,
+      true,
+      input.conversationActive ?? true,
+    );
     return null;
   }
   renderToStaticMarkup(createElement(Harness));
@@ -47,6 +54,17 @@ it("debounces foreground readThread via resourceAction without invoking notice a
     resourceActionSpy(name, params);
     return Promise.resolve(undefined);
   }) as Action;
+
+  const background = observe({
+    threadId: "t1",
+    completionId: "c1",
+    action,
+    resourceAction,
+    conversationActive: false,
+  });
+  expect(background.markForegroundCompletionRead()).toBeUndefined();
+  vi.advanceTimersByTime(200);
+  expect(resourceActionSpy).not.toHaveBeenCalled();
 
   const first = observe({
     threadId: "t1",

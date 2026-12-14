@@ -122,8 +122,7 @@ function renderSidebar({
       summaries,
       projectId: projects[0]?.id,
       threadId: summaries[0]?.summary.id ?? "",
-      taskCenterOpen: false,
-      pluginsOpen: false,
+      conversationActive: true,
       sidebar: true,
       visible: true,
       appearance: {
@@ -416,8 +415,7 @@ describe("PR-S1 collapsed DOM unmount, archive honesty, empty states, and restor
           summaries: [],
           projectId: undefined,
           threadId: "",
-          taskCenterOpen: false,
-          pluginsOpen: false,
+          conversationActive: true,
           sidebar: true,
           visible: true,
           appearance: {
@@ -689,8 +687,7 @@ describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ord
           summaries: rows,
           projectId: "p1",
           threadId: "1",
-          taskCenterOpen: false,
-          pluginsOpen: false,
+          conversationActive: true,
           sidebar: true,
           visible: true,
           appearance: {
@@ -849,8 +846,7 @@ describe("PR-S2 collapsed folder rollup, 5-item exemption, and Round 3 B3/N6 ord
           summaries: mixedRows,
           projectId: "p1",
           threadId: "1",
-          taskCenterOpen: false,
-          pluginsOpen: false,
+          conversationActive: true,
           sidebar: true,
           visible: true,
           appearance: {
@@ -1010,8 +1006,7 @@ describe("PR-S3 custom sections, exact dropSidebar payloads, dangling sectionId 
           summaries: [],
           projectId: "p1",
           threadId: "",
-          taskCenterOpen: false,
-          pluginsOpen: false,
+          conversationActive: true,
           sidebar: true,
           visible: true,
           appearance: {

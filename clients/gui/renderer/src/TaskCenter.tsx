@@ -106,7 +106,7 @@ export function ChannelQuestion(props: ChannelQuestionProps) {
 }
 
 export function TaskCenter(props: TaskCenterProps) {
-  const { projects, connected, action, onOpenThread, target } = props;
+  const { projects, connected, action, onOpenThread, target, catalogRequest } = props;
   const { t } = useI18n();
   const [allRunsShown, setAllRunsShown] = useState(false);
   const [catalog, setCatalog] = useState<Record<string, OwnerRead>>(() =>
@@ -131,19 +131,18 @@ export function TaskCenter(props: TaskCenterProps) {
       catalogTrace("owner_committed", read.identity, projectId, ownerRows(read)?.data.length ?? 0);
     }
   }, [catalog]);
-  const [selected, setSelected] = useState(
-      () => sessionStorage.getItem("areal-gui:selected-global-task") ?? "",
-    ),
+  const [selected, setSelected] = useState(""),
     [creating, setCreating] = useState(false);
   const selection = useRef({ selected, projects, target });
   selection.current = { selected, projects, target };
   const [error, setError] = useState("");
-  useEffect(() => {
-    if (!target) return;
+  // 在详情中再次点击侧栏的定时入口，也应回到目录。
+  useLayoutEffect(() => {
     setCreating(false);
-    setSelected(`${target.projectId}:${target.taskId}`);
-    setAllRunsShown(true);
-  }, [target]);
+    setSelected(target ? `${target.projectId}:${target.taskId}` : "");
+    setAllRunsShown(!!target);
+    setError("");
+  }, [target, catalogRequest]);
   const sequence = useRef(0),
     mutation = useRef(false);
   const refreshRead = useRef<
@@ -159,9 +158,6 @@ export function TaskCenter(props: TaskCenterProps) {
   );
   const projection = projectCatalog(projects, catalog, connected, selected, pages.current);
   const { catalogSupported, listedTask, failedProjects } = projection;
-  useEffect(() => {
-    sessionStorage.setItem("areal-gui:selected-global-task", selected);
-  }, [selected]);
   const projectIds = projects.map((project) => project.id).join(":");
   const directoryRevision = projects
     .map((project) => project.core?.taskDirectoryRevision ?? 0)
@@ -386,10 +382,15 @@ export function TaskCenter(props: TaskCenterProps) {
   const { runs } = details;
   const revealKey = useNotificationFocus(target, selected, runs.targetRead?.status);
   const newTaskButton = useRef<HTMLButtonElement>(null);
+  const lastTaskButton = useRef<HTMLButtonElement>(null);
   const closeDetails = () => {
     setCreating(false);
     setSelected("");
-    requestAnimationFrame(() => newTaskButton.current?.focus());
+    setError("");
+    requestAnimationFrame(() => {
+      const button = lastTaskButton.current;
+      (button?.isConnected ? button : newTaskButton.current)?.focus();
+    });
   };
   const selectTask = (key: string) => {
     setSelected(key);
@@ -415,7 +416,8 @@ export function TaskCenter(props: TaskCenterProps) {
       creating={creating}
       setCreating={setCreating}
       selected={selected}
-      onSelect={(key) => {
+      onSelect={(key, button) => {
+        lastTaskButton.current = button;
         setCreating(false);
         selectTask(key);
       }}

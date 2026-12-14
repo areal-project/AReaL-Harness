@@ -2,7 +2,10 @@
 
 .bots-workspace-root {
   display: flex;
-  width: 100%;
+  flex: 1;
+  container: bots / inline-size;
+  border-radius: var(--page-radius);
+  overflow: hidden;
   height: 100%;
   min-width: 0;
   min-height: 0;
@@ -31,6 +34,7 @@
 }
 
 .bots-chat-column {
+  container: bot-chat / inline-size;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -128,9 +132,32 @@
   }
 }
 
-/* Sidebar */
+/* 顶部 Bot 切换器。名单独立滚动，账号和连接服务固定在底部。 */
+.bot-roster-panel {
+  display: flex;
+  flex-direction: column;
+  container: bot-roster / inline-size;
+  width: min(calc(var(--spacing-inline) * 46), var(--available-width));
+  max-height: min(70dvh, var(--available-height));
+  min-height: 0;
+}
+
+.bot-roster-panel[data-expanded="true"] {
+  width: min(calc(var(--spacing-inline) * 78), var(--available-width));
+}
+
+.bot-roster-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-4);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
 .bot-sidebar-body {
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -142,18 +169,22 @@
   flex-shrink: 0;
 }
 
-.bot-sidebar-header-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1);
+.bot-sidebar-search {
+  flex: 1;
+  max-width: calc(var(--spacing-inline) * 30);
+  margin-inline-start: auto;
 }
 
-.bot-sidebar-search {
-  padding: 0 var(--spacing-2) var(--spacing-2);
+@container bot-roster (width < 480px) {
+  .bot-sidebar-search {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+  }
 }
 
 .bot-list {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
@@ -311,6 +342,19 @@
   gap: var(--spacing-1);
 }
 
+@container bot-roster (width >= 540px) {
+  .bot-roster-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--spacing-3);
+  }
+
+  .bot-roster-group-label,
+  .bot-list-empty {
+    grid-column: 1 / -1;
+  }
+}
+
 .bot-roster-group-label {
   display: flex;
   align-items: center;
@@ -350,6 +394,10 @@
 }
 
 .bot-sidebar-footer {
+  container: bot-footer / inline-size;
+  flex-shrink: 0;
+  border-top: 1px solid var(--color-border-hairline);
+  padding: var(--spacing-2);
   width: 100%;
   min-width: 0;
   overflow: hidden;
@@ -357,6 +405,13 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-1);
+}
+
+@container bot-footer (width < 19rem) {
+  .bot-sidebar-account-gear,
+  .bot-service-label {
+    display: none;
+  }
 }
 
 .bot-sidebar-account-slot {
@@ -377,8 +432,8 @@
 }
 
 .bot-sidebar-avatar {
-  width: var(--spacing-5);
-  height: var(--spacing-5);
+  width: calc(var(--spacing-4) + var(--spacing-1));
+  height: calc(var(--spacing-4) + var(--spacing-1));
   border-radius: var(--radius-pill);
   background: var(--color-primary);
   color: var(--color-primary-foreground);
@@ -661,23 +716,11 @@
 }
 
 /* Header & Unified Progress Strip（极净单行顶栏 + 按需弹出双组浮层） */
-.bot-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-3);
-  padding: var(--spacing-3) var(--spacing-6);
+.bot-workspace-chrome {
   flex-shrink: 0;
 }
 
 .bot-header-identity {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  min-width: 0;
-}
-
-.bot-header-titles {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -694,6 +737,7 @@
 }
 
 .bot-header-actions {
+  margin-inline-start: auto;
   display: flex;
   align-items: center;
   gap: var(--spacing-1);
@@ -715,34 +759,6 @@
   gap: var(--spacing-1);
   width: 100%;
   min-width: 0;
-}
-
-.bot-account-popover {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
-  min-width: 224px;
-}
-
-.bot-account-popover-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--spacing-2);
-  padding: var(--spacing-1) var(--spacing-2) var(--spacing-2);
-  border-bottom: 1px solid var(--color-border-hairline);
-  margin-bottom: var(--spacing-1);
-}
-
-.bot-account-popover-head strong {
-  font-size: var(--text-ui-caption);
-  font-weight: 600;
-  color: var(--color-foreground);
-}
-
-.bot-account-popover-head span {
-  font-size: var(--text-ui-xs);
-  color: var(--color-foreground-subtlest);
 }
 
 .bot-header-popover-label {
@@ -1011,7 +1027,7 @@
   overscroll-behavior: contain;
   overflow-anchor: none;
   scrollbar-width: thin;
-  padding: var(--spacing-5) var(--spacing-6) var(--spacing-8);
+  padding: calc(var(--spacing-4) + var(--spacing-1)) var(--spacing-6) var(--spacing-8);
 }
 
 /* 对话流底部羽化遮罩：消息滚入 Composer 后方时柔和渐隐，消除硬裁切感。 */
@@ -1679,9 +1695,9 @@
 /* Composer */
 .bot-composer-wrap {
   width: 100%;
-  max-width: var(--reading-width);
+  max-width: calc(var(--reading-width) + var(--spacing-6) * 2);
   margin: 0 auto;
-  padding: var(--spacing-2) var(--spacing-6) var(--spacing-5);
+  padding: var(--spacing-2) var(--spacing-6) var(--spacing-4);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -2998,46 +3014,52 @@
   color: var(--color-destructive);
 }
 
-.bot-mobile-back-btn {
-  display: none;
+/* 右侧检查器和工作台侧栏都会改变实际可用宽度。 */
+@container bot-chat (width < 640px) {
+  .bot-cap-device-name {
+    display: none;
+  }
 }
 
-/* C2 & C3 窄屏 / 移动端响应适配（外出 3 秒单手拍板与轻盈对话） */
-@media (max-width: 640px) {
-  .bot-mobile-back-btn {
-    display: inline-flex;
-    align-items: center;
+@container bot-chat (width < 520px) {
+  .bot-header {
+    height: auto;
+    min-height: var(--shell-bar-height);
+    flex-wrap: wrap;
+    padding-block: var(--spacing-1);
   }
 
-  .bots-workspace-root[data-mobile-pane="list"] > .bots-main {
+  .bot-header-identity {
+    order: 1;
+    flex: 1 0 100%;
+    justify-content: space-between;
+  }
+
+  /* 第二行在窗口控制按钮下方，可用完整宽度展示收件人。 */
+  .bot-header:has(.workspace-navigation) .bot-header-identity {
+    margin-inline-start: min(0px, calc(var(--spacing-field) - var(--window-inset)));
+  }
+
+  .bot-cap-device-name {
+    display: inline;
+  }
+}
+
+@container bots (width < 640px) {
+  .bot-workspace-chrome .workspace-history-controls {
     display: none;
-  }
-
-  .bots-workspace-root[data-mobile-pane="detail"] > .bot-sidebar {
-    display: none;
-  }
-
-  .bots-workspace-root[data-mobile-pane="detail"] > .bots-main {
-    width: 100%;
-    flex: 1 1 100%;
-    min-width: 0;
   }
 
   .bot-header,
+  .bot-header-identity {
+    gap: var(--spacing-1);
+  }
+
   .bot-messages-scroll,
   .bot-composer-wrap,
   .bot-subpage-body,
   .bot-inbound-toast-wrap {
     padding-inline: var(--spacing-4);
-  }
-
-  .bot-inspector-pane {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    z-index: var(--layer-popover);
   }
 
   .bot-approval-footer-btns {
@@ -3057,5 +3079,20 @@
 
   .bot-ceremony-tpl-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container bots (width < 820px) {
+  .bot-inspector-pane {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    z-index: var(--layer-popover);
+  }
+
+  .bots-stage:has(.bot-inspector-pane) .bots-chat-column {
+    visibility: hidden;
   }
 }

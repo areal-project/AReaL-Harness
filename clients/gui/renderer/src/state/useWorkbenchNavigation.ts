@@ -33,8 +33,12 @@ export function useWorkbenchNavigation(
     workspaceHistory,
   } = session;
   const chooseProject = useChooseProject();
-  const { settingsOpen } = surfaces;
-  const choose = async () => {
+  const { settingsOpen, leaveWorkspacePages } = surfaces;
+  const showConversation = useCallback(() => {
+    leaveWorkspacePages();
+    if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
+  }, [leaveWorkspacePages, setSidebar]);
+  const choose = async (destination: "current" | "conversation" = "current") => {
     if (!initialReleased || services.capabilities?.mutations === false) return;
     try {
       const id = await chooseProject();
@@ -47,7 +51,7 @@ export function useWorkbenchNavigation(
             id === project?.id ? "" : (localStorage.getItem(`areal-gui:thread:${id}`) ?? ""),
         });
         session.beginChosenProject(id);
-        if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
+        if (destination === "conversation") showConversation();
         setSnapshot(await services.snapshot());
       }
     } catch (e) {
@@ -60,9 +64,7 @@ export function useWorkbenchNavigation(
       onResetDraftEnvironment?.();
       if (navigation !== "restore")
         recordWorkspaceLocation({ projectId: pid, threadId: id }, navigation === "replace");
-      surfaces.leavePlugins();
-      tasks.close();
-      if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
+      showConversation();
       await session.selectConversation(pid, id, { waitForReady: navigation === "replace" });
     },
     [
@@ -70,6 +72,7 @@ export function useWorkbenchNavigation(
       snapshot.projects,
       restoreConversation,
       recordWorkspaceLocation,
+      showConversation,
       onResetDraftEnvironment,
     ],
   );
@@ -86,12 +89,10 @@ export function useWorkbenchNavigation(
     requestNavigation(() => {
       onResetDraftEnvironment?.();
       if (record) recordWorkspaceLocation({ projectId: pid, threadId: "" });
-      surfaces.leavePlugins();
-      tasks.close();
+      showConversation();
       session.selectDraft(pid);
       workspacePanels.selectPanel("");
       surfaces.leaveSettings();
-      if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
     });
   };
   const leaveProject = (record = true) => {
@@ -99,8 +100,7 @@ export function useWorkbenchNavigation(
     requestNavigation(() => {
       onResetDraftEnvironment?.();
       if (record) recordWorkspaceLocation({ projectId: "", threadId: "" });
-      surfaces.leavePlugins();
-      tasks.close();
+      showConversation();
       surfaces.leaveSettings();
       session.selectDraft(undefined);
       workspacePanels.selectPanel("");
@@ -135,9 +135,8 @@ export function useWorkbenchNavigation(
       setSnapshot,
     );
     requestNavigation(() => {
-      surfaces.leavePlugins();
+      showConversation();
       surfaces.leaveSettings();
-      tasks.close();
       workspacePanels.selectPanel("");
       session.selectDraft(owner?.id);
       window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
@@ -150,6 +149,9 @@ export function useWorkbenchNavigation(
         surfaces.leaveSettings();
         navigation.hideSearch();
         if (target.taskId !== undefined) {
+          surfaces.leaveBots();
+          surfaces.leavePlugins();
+          if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
           tasks.openTarget({
             projectId: target.projectId,
             taskId: target.taskId,
@@ -163,6 +165,7 @@ export function useWorkbenchNavigation(
   };
   return {
     choose,
+    chooseWorkspace: () => choose("conversation"),
     open,
     newTask,
     leaveProject,

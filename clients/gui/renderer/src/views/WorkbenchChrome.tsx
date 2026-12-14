@@ -164,6 +164,7 @@ export function WorkbenchRail({
               surfaces.leaveSettings();
               tasks.close();
               surfaces.openMarketplace();
+              if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
             }),
         },
         {
@@ -237,9 +238,18 @@ export function WorkbenchRailFooter({
         {expanded && <span className="truncate">{t("settings.title")}</span>}
         {trajectoryAttention && (
           <span
-            aria-label={t("settings.trajectory.attention")}
-            className="absolute top-1 right-1 size-2 rounded-full bg-[var(--color-settings-attention-indicator)]"
-          />
+            className={
+              expanded
+                ? "ml-auto -mr-px flex w-(--icon-size-control) shrink-0 justify-center"
+                : "absolute top-1 right-1"
+            }
+          >
+            <span
+              aria-label={t("settings.trajectory.attention")}
+              role="img"
+              className="block size-2 rounded-full bg-[var(--color-settings-attention-indicator)]"
+            />
+          </span>
         )}
       </Button>
       {expanded && update}

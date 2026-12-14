@@ -249,10 +249,8 @@ async function settings() {
     .getByRole("navigation", { name: "应用导航", exact: true })
     .getByRole("button", { name: "插件", exact: true })
     .click();
-  await page
-    .getByRole("tablist", { name: "市场范围", exact: true })
-    .getByRole("tab", { name: "个人", exact: true })
-    .click();
+  await page.getByRole("button", { name: "市场范围", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "个人", exact: true }).click();
   await button("查看插件 hello@gui-p0").click();
 }
 console.log("Plugin hooks evidence:", scratch);

@@ -3,7 +3,6 @@ import { Button } from "../components/ui/button.js";
 import { Composer } from "../Composer.js";
 import { SidebarToggleIcon } from "../homeChromeIcons.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { NavigationBackIcon } from "../interfaceIcons.js";
 import { Messages } from "../Messages.js";
 import type { Action, Snapshot, PlatformServices } from "../services.js";
 import { projectExecutionBlocked } from "../state/projectExecution.js";
@@ -48,6 +47,7 @@ export function TaskWorkspace({
   return (
     <TaskCenter
       target={view.target}
+      catalogRequest={view.target ? undefined : view}
       projects={snapshot.projects.map((p) => ({
         ...p,
         name:
@@ -128,30 +128,17 @@ export function TaskWorkspace({
           }}
         />
       )}
-
       navigation={
-        <>
-          {!sidebar && (
-            <Button
-              variant="ghost-subtle"
-              size="icon"
-              aria-label={t("common.navigation.expandSidebar")}
-              onClick={() => onShowSidebar()}
-            >
-              <SidebarToggleIcon />
-            </Button>
-          )}
+        !sidebar && (
           <Button
             variant="ghost-subtle"
             size="icon"
-            aria-label={t("common.navigation.backToChat")}
-            onClick={() => {
-              workspace.returnToConversation();
-            }}
+            aria-label={t("common.navigation.expandSidebar")}
+            onClick={onShowSidebar}
           >
-            <NavigationBackIcon />
+            <SidebarToggleIcon />
           </Button>
-        </>
+        )
       }
     />
   );

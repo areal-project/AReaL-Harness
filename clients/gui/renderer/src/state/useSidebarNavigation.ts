@@ -41,8 +41,7 @@ export type SidebarNavigationProps = {
   summaries: ReturnType<typeof conversationCatalog>;
   projectId: string | undefined;
   threadId: string;
-  taskCenterOpen: boolean;
-  pluginsOpen: boolean;
+  conversationActive: boolean;
   sidebar: boolean;
   visible: boolean;
   appearance: Pick<
@@ -775,9 +774,13 @@ export function useSidebarNavigation(
     [snapshot.projects, sortedGroups, library, pinnedProjects, projects, existingSectionIds],
   );
 
+  const open = async (projectId: string, threadId: string) => {
+    await props.requestNavigation(() => void props.open(projectId, threadId));
+  };
+
   // 通过 ref 保持叶子行与项目分组动作上下文引用永恒稳定，避免任意流式帧导致未变项目或兄弟行重渲染。
   const latestRef = useRef({
-    open: props.open,
+    open,
     newTask: props.newTask,
     services: props.services,
     setError: props.setError,
@@ -795,7 +798,7 @@ export function useSidebarNavigation(
     setProjectVisibleCounts,
   });
   latestRef.current = {
-    open: props.open,
+    open,
     newTask: props.newTask,
     services: props.services,
     setError: props.setError,
@@ -1020,10 +1023,8 @@ export function useSidebarNavigation(
     hiddenProjects,
     hasAnyUnknownCatalog,
     summaries,
-    projectId: props.projectId,
-    threadId: props.threadId,
-    taskCenterOpen: props.taskCenterOpen,
-    pluginsOpen: props.pluginsOpen,
+    projectId: props.conversationActive ? props.projectId : undefined,
+    threadId: props.conversationActive ? props.threadId : "",
     sidebar: props.sidebar,
     sidebarWidth: props.appearance.sidebarWidth,
     setSidebarWidth: props.appearance.setSidebarWidth,
@@ -1042,7 +1043,7 @@ export function useSidebarNavigation(
     requestNavigation: props.requestNavigation,
     choose: props.choose,
     newTask: props.newTask,
-    open: props.open,
+    open,
     action,
     sidebarKey,
     sidebarGroup,

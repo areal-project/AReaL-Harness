@@ -288,7 +288,7 @@ function SidebarP0Harness() {
     settingsOpen: false,
     pluginsOpen: false,
     botsOpen: false,
-    trajectoryAttention: false,
+    trajectoryAttention: true,
   };
   return (
     <IntlProvider locale={locale} defaultLocale={locale} messages={catalogs[locale]}>
@@ -302,8 +302,7 @@ function SidebarP0Harness() {
             summaries={summaries}
             projectId="p-active"
             threadId="t-0"
-            taskCenterOpen={false}
-            pluginsOpen={false}
+            conversationActive
             sidebar={sidebar}
             visible
             appearance={appearance}

@@ -24,8 +24,8 @@ export const botMessages = {
     en: "Pick a template below or name a new personal assistant to get started.",
   },
   "bots.selectPrompt": {
-    "zh-CN": "从左侧选择一个 Bot 开始对话，或新建一个 Bot。",
-    en: "Select a bot from the sidebar to chat, or create a new bot.",
+    "zh-CN": "从顶部列表选择一个 Bot 开始对话，或新建一个 Bot。",
+    en: "Select a bot from the list above to chat, or create a new bot.",
   },
   "bots.unavailable": {
     "zh-CN": "当前连接暂不支持 Bot 服务，请确保本机服务正在运行并已更新到最新版本。",
@@ -60,15 +60,15 @@ export const botMessages = {
     en: "{count} active",
   },
   "bots.sidebar.groupPending": {
-    "zh-CN": "待拍板",
+    "zh-CN": "需要审批",
     en: "Needs OK",
   },
   "bots.sidebar.groupActive": {
-    "zh-CN": "值班运行中",
+    "zh-CN": "运行中",
     en: "On duty",
   },
   "bots.sidebar.groupStandby": {
-    "zh-CN": "静默待命",
+    "zh-CN": "空闲",
     en: "Standby",
   },
   "bots.inbox.navLabel": {
@@ -350,22 +350,6 @@ export const botMessages = {
   "bots.account.logoutCancelAction": {
     "zh-CN": "继续使用",
     en: "Stay signed in",
-  },
-  "bots.account.popoverGateway": {
-    "zh-CN": "网关连接",
-    en: "Gateway",
-  },
-  "bots.account.popoverQuietHours": {
-    "zh-CN": "静默勿扰时段",
-    en: "Quiet hours",
-  },
-  "bots.account.popoverQuietUnset": {
-    "zh-CN": "未设置",
-    en: "Off",
-  },
-  "bots.account.popoverSettings": {
-    "zh-CN": "账号与服务设置",
-    en: "Account & settings",
   },
   "bots.create.title": {
     "zh-CN": "请一位新的数字同事上岗",
@@ -667,9 +651,29 @@ export const botMessages = {
     "zh-CN": "待发送草稿为空，请补充内容或还原原文后再批准。",
     en: "Draft is empty. Enter content or restore the original before approving.",
   },
-  "bots.mobile.backToList": {
-    "zh-CN": "返回列表",
-    en: "Back to list",
+  "bots.switchBot": {
+    "zh-CN": "切换 Bot，当前为 {name}",
+    en: "Switch bot, currently {name}",
+  },
+  "bots.noMatches": {
+    "zh-CN": "没有匹配的 Bot",
+    en: "No matching bots",
+  },
+  "bots.unreadCount": {
+    "zh-CN": "{count} 条未读",
+    en: "{count} unread",
+  },
+  "bots.pendingCount": {
+    "zh-CN": "{count} 项待你拍板",
+    en: "{count, plural, one {# pending approval} other {# pending approvals}}",
+  },
+  "bots.sidebar.servicesConnected": {
+    "zh-CN": "连接服务 · 已连接 {count} 项服务",
+    en: "Services · {count} connected",
+  },
+  "bots.sidebar.servicesAttention": {
+    "zh-CN": "连接服务 · 有待确认授权",
+    en: "Services · Authorization required",
   },
   "bots.create.loadingDevices": {
     "zh-CN": "正在加载已绑定电脑…",
@@ -806,18 +810,6 @@ export const botMessages = {
   "bots.services.sync": {
     "zh-CN": "同步",
     en: "Sync",
-  },
-  "bots.stream.connectedShort": {
-    "zh-CN": "已连",
-    en: "Connected",
-  },
-  "bots.stream.connectingShort": {
-    "zh-CN": "连接中",
-    en: "Connecting",
-  },
-  "bots.stream.disconnectedShort": {
-    "zh-CN": "未连接",
-    en: "Offline",
   },
   "bots.header.silentPatrol": {
     "zh-CN": "静默巡检",

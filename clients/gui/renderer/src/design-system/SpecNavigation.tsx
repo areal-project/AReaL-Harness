@@ -137,7 +137,7 @@ export function SpecNavigation({
     setWorkspaceView("split");
     setPanel("");
   };
-  const panelOpen = Boolean(panel) && !settingsTab;
+  const panelOpen = Boolean(panel) && !settingsTab && !surface;
   const [titles, setTitles] = useState<Record<string, string>>({});
   const currentTitle =
     titles[current.threadId] ??
@@ -191,13 +191,18 @@ export function SpecNavigation({
   const workspaceNavigation = (
     <WorkspaceNavigation
       workspaceHistory={{ index: 0, entries: [{}] } as never}
-      taskCenterOpen={false}
+      taskCenterOpen={surface === "tasks"}
       sidebar={sidebar}
       setSidebar={setSidebar}
       traverseWorkspaceHistory={() => {}}
     />
   );
-  const expanded = sidebar && !settingsTab && !surface;
+  const expanded = sidebar && !settingsTab;
+  const openSurface = (next: typeof surface) => {
+    setSettingsTab(undefined);
+    setSurface(next);
+    if (matchMedia("(max-width: 640px)").matches) setSidebar(false);
+  };
   const applicationFooter = (
     <WorkbenchRailFooter
       expanded={expanded}
@@ -215,28 +220,19 @@ export function SpecNavigation({
           id: "home",
           label: t("common.navigation.home"),
           icon: <RailHomeIcon filled={!settingsTab && !surface} />,
-          onSelect: () => {
-            setSettingsTab(undefined);
-            setSurface(undefined);
-          },
+          onSelect: () => openSurface(undefined),
         },
         {
           id: "tasks",
           label: t("operations.schedules.title"),
           icon: <RailTasksIcon size={expanded ? 16 : undefined} />,
-          onSelect: () => {
-            setSettingsTab(undefined);
-            setSurface("tasks");
-          },
+          onSelect: () => openSurface("tasks"),
         },
         {
           id: "plugins",
           label: t("settings.plugins.title"),
           icon: <RailPluginsIcon className={expanded ? "scale-115" : undefined} />,
-          onSelect: () => {
-            setSettingsTab(undefined);
-            setSurface("plugins");
-          },
+          onSelect: () => openSurface("plugins"),
         },
       ].filter((item) => !expanded || item.id !== "home")}
       footer={expanded ? null : applicationFooter}
@@ -244,7 +240,11 @@ export function SpecNavigation({
   );
   return (
     <UnsavedChangesProvider>
-      <WorkbenchShell data-spec-fixture data-view="workspace" style={{ height: "100dvh" }}>
+      <WorkbenchShell
+        data-spec-fixture
+        data-view={settingsTab ? "settings" : (surface ?? "workspace")}
+        style={{ height: "100dvh" }}
+      >
         {settingsTab && (
           <SettingsNavigation
             width={sidebarWidth}
@@ -271,8 +271,7 @@ export function SpecNavigation({
           summaries={summaries}
           projectId={current.projectId}
           threadId={current.threadId}
-          taskCenterOpen={surface === "tasks"}
-          pluginsOpen={surface === "plugins"}
+          conversationActive={!surface && !settingsTab}
           sidebar={sidebar}
           visible={!settingsTab}
           appearance={{
@@ -290,9 +289,15 @@ export function SpecNavigation({
           action={navigationAction}
           requestNavigation={((run: () => void) => run()) as never}
           choose={async () => {}}
-          newTask={() => {}}
-          open={async (projectId, threadId) => setCurrent({ projectId, threadId })}
-          onOpenProjectTasks={() => {}}
+          newTask={(projectId) => {
+            openSurface(undefined);
+            setCurrent({ projectId: projectId ?? "", threadId: "" });
+          }}
+          open={async (projectId, threadId) => {
+            openSurface(undefined);
+            setCurrent({ projectId, threadId });
+          }}
+          onOpenProjectTasks={() => openSurface("tasks")}
           closePanels={() => {}}
         />
         <main
@@ -314,14 +319,14 @@ export function SpecNavigation({
                 action={action}
                 onOpenThread={() => {}}
                 onOpenModelSettings={() => {}}
-                navigation={null}
+                navigation={!sidebar && workspaceNavigation}
                 renderConversation={() => null}
                 renderResources={() => null}
               />
             ) : surface === "plugins" && !settingsTab ? (
               <>
-                <WorkspaceHeader>{null}</WorkspaceHeader>
                 <PluginCenter
+                  chrome={sidebar ? undefined : workspaceNavigation}
                   active
                   surface="workspace"
                   marketRequest={0}
