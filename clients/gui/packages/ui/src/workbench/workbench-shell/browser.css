@@ -1,14 +1,30 @@
+.side-pane-tabs-root[data-left] {
+  --fade-left: calc(var(--spacing-section) * 2);
+}
+.side-pane-tabs-root[data-right] {
+  --fade-right: calc(var(--spacing-section) * 2);
+}
+.side-pane-tabs-root:is([data-left], [data-right]) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    currentColor var(--fade-left, 0%),
+    currentColor calc(100% - var(--fade-right, 0%)),
+    transparent
+  );
+}
 .side-pane-tabbar[data-browser] {
   height: calc(var(--spacing-control-lg) + var(--spacing-1));
   background: var(--color-shell);
 }
 .side-pane-tabbar[data-browser] [data-side-pane-tab-id] {
   height: calc(var(--spacing-control-sm) + var(--spacing-1) / 2);
-  min-width: min(100%, 8em);
+  min-width: min(100%, 10em);
   max-width: 14em;
   font-size: var(--text-ui-sm);
 }
 .side-pane-tabbar[data-browser] [data-side-pane-tab-id][data-active] {
+  min-width: min(100%, 11.25em);
   background: var(--color-background);
   box-shadow: inset 0 0 0 var(--border-width-default) var(--color-border);
 }

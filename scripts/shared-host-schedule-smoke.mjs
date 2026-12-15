@@ -549,14 +549,11 @@ async function browserCandidate({
       ? {
           headed: true,
           ephemeral: !persistent,
-          displaySession: {
-            AREAL_BROWSER_TEST_KEYCHAIN: "1",
-            ...Object.fromEntries(
-              ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"]
-                .filter((key) => process.env[key])
-                .map((key) => [key, process.env[key]]),
-            ),
-          },
+          displaySession: Object.fromEntries(
+            ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"]
+              .filter((key) => process.env[key])
+              .map((key) => [key, process.env[key]]),
+          ),
         }
       : {}),
     worker,

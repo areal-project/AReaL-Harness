@@ -53,7 +53,9 @@ export function dispatchWorkbenchShortcut(
   }
   const target = event.target;
   const targetElement = typeof Element !== "undefined" && target instanceof Element ? target : null;
-  const inEditable = isEditableShortcutEventTarget(target);
+  // 浏览器画布借用隐藏编辑器接收输入法，工作台快捷键由画布主动放行。
+  const inEditable =
+    isEditableShortcutEventTarget(target) && !targetElement?.closest(".browser-view");
   const inTerminal = Boolean(targetElement?.closest(TERMINAL_SELECTOR));
   const inBrowserGuest = Boolean(targetElement?.closest(BROWSER_GUEST_SELECTOR));
   const inModal =

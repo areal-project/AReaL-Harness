@@ -101,6 +101,26 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
   const verifying =
     installing &&
     (status.phase !== "installing" || (status.bytes > 0 && status.received >= status.bytes));
+  const readOnly = (missing || status?.phase === "installing") && !status.canManage && !unavailable;
+  const openButton = ready && launch && !opening && (
+    <Button variant="default" disabled={busy} onClick={() => launch.queue()}>
+      {t("browser.open")}
+    </Button>
+  );
+  if (launch && !failed && !unconfirmed && (!status || opening || ready)) {
+    return (
+      <section className="browser-center browser-preparing">
+        <strong role="status">
+          {!status
+            ? t("browserRuntime.checking")
+            : opening
+              ? t("browserRuntime.opening")
+              : t("browserRuntime.ready", { version: status.version ?? "" })}
+        </strong>
+        {openButton}
+      </section>
+    );
+  }
   if (launch && installing && !failed) {
     const host = displayHost(launch.targetUrl);
     const percent = status.bytes
@@ -137,7 +157,7 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
                 })}
             {host && <p>{t("browser.chrome.target", { host })}</p>}
           </div>
-          {!status.canManage && <p>{t("browserRuntime.readOnly")}</p>}
+          {readOnly && <p>{t("browserRuntime.readOnly")}</p>}
           {status.canManage && status.operationId && (
             <Button
               variant="outline"
@@ -186,7 +206,7 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
                     ? t("browserRuntime.restart")
                     : t("browserRuntime.checking")}
       </p>
-      {status && !status.canManage && !unavailable && <p>{t("browserRuntime.readOnly")}</p>}
+      {readOnly && <p>{t("browserRuntime.readOnly")}</p>}
       {missing && status.canManage && !offline && status.reason === "blocked" && (
         <Input
           aria-label={t("browserRuntime.mirror")}
@@ -255,11 +275,7 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
             {t("browserRuntime.cancel")}
           </Button>
         )}
-        {ready && launch && !opening && (
-          <Button variant="default" disabled={busy} onClick={() => launch.queue()}>
-            {t("browser.open")}
-          </Button>
-        )}
+        {openButton}
         {(failed || !installing) && (
           <Button variant="ghost" disabled={busy} onClick={() => void run({ action: "status" })}>
             {t("browserRuntime.refresh")}

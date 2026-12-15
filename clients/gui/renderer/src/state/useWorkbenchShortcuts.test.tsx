@@ -120,6 +120,28 @@ describe("dispatchWorkbenchShortcut focus & ownership matrix", () => {
     expect(handlers.calls.toggleSidebar).toHaveBeenCalledOnce();
   });
 
+  it("handles sidebar shortcuts from the canvas IME editor on both platforms", () => {
+    vi.stubGlobal("Element", FakeElement);
+    vi.stubGlobal("HTMLElement", FakeElement);
+    vi.stubGlobal("document", { querySelector: () => null });
+    const target = new FakeElement("SPAN", {
+      editable: true,
+      matches: [".browser-view"],
+    }) as unknown as EventTarget;
+    for (const platformInfo of [MAC, LINUX]) {
+      const handlers = makeHandlers({ platformInfo });
+      const event = makeKeyEvent({
+        key: "b",
+        code: "KeyB",
+        metaKey: platformInfo === MAC,
+        ctrlKey: platformInfo === LINUX,
+        target,
+      });
+      expect(dispatchWorkbenchShortcut(event, handlers)).toBe("toggleSidebar");
+      expect(handlers.calls.toggleSidebar).toHaveBeenCalledOnce();
+    }
+  });
+
   it("suppresses Ctrl+B and brackets inside terminal surfaces (.xterm / data-terminal-surface)", () => {
     vi.stubGlobal("Element", FakeElement);
     vi.stubGlobal("HTMLElement", FakeElement);

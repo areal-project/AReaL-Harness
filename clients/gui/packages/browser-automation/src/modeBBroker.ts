@@ -77,17 +77,8 @@ function argumentsFor(config: Deployment, mode: string) {
     persistent(config) ? "--persistent" : "--ephemeral",
   ];
 }
-export function workerEnvironment(config: Deployment, platform = process.platform) {
-  if (!config.headed) {
-    // 仅隔离测试使用临时 headless shell，原生 worker 只在调试构建中读取该标记。
-    if (
-      platform === "darwin" &&
-      (config.displaySession?.AREAL_BROWSER_TEST_KEYCHAIN === "1" ||
-        (testShell(config) && !persistent(config)))
-    )
-      return { AREAL_BROWSER_TEST_KEYCHAIN: "1" };
-    return {};
-  }
+export function workerEnvironment(config: Deployment) {
+  if (!config.headed) return {};
   return Object.fromEntries(
     Object.entries(config.displaySession ?? {}).filter(([key]) =>
       [
@@ -96,7 +87,6 @@ export function workerEnvironment(config: Deployment, platform = process.platfor
         "WAYLAND_DISPLAY",
         "DISPLAY",
         "XAUTHORITY",
-        "AREAL_BROWSER_TEST_KEYCHAIN",
       ].includes(key),
     ),
   );

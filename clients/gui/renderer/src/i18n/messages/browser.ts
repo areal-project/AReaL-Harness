@@ -42,7 +42,7 @@ export const browserMessages = {
   "browser.chrome.back": { "zh-CN": "后退", en: "Back" },
   "browser.chrome.forward": { "zh-CN": "前进", en: "Forward" },
   "browser.chrome.reload": { "zh-CN": "刷新页面", en: "Reload page" },
-  "browser.chrome.new": { "zh-CN": "新建标签页", en: "New tab" },
+  "browser.chrome.new": { "zh-CN": "新建浏览器标签页", en: "New browser tab" },
   "browser.chrome.tab": { "zh-CN": "新标签页", en: "New tab" },
   "browser.chrome.tabs": { "zh-CN": "侧边面板标签", en: "Panel tabs" },
   "browser.chrome.close": { "zh-CN": "关闭 {title} 标签", en: "Close {title} tab" },
