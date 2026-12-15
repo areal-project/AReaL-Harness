@@ -173,15 +173,13 @@ export function useReadingPosition(
     return gesture.direction;
   };
 
-  const hasUnconsumedUserUpwardInput = () => {
+  const unconsumedUserInput = () => {
+    const direction = activeUserGesture();
     const gesture = recentUserGesture.current;
-    if (!gesture) return false;
-    if (Date.now() > gesture.expiresAt) {
-      recentUserGesture.current = undefined;
-      return false;
-    }
-    return gesture.direction === "up" && gesture.inputSeq > gesture.consumedSeq;
+    return gesture && gesture.inputSeq > gesture.consumedSeq ? direction : undefined;
   };
+
+  const hasUnconsumedUserUpwardInput = () => unconsumedUserInput() === "up";
 
   const consumeUserGesture = () => {
     const gesture = recentUserGesture.current;
@@ -703,6 +701,13 @@ export function useReadingPosition(
     },
     hasActiveUserUpwardGesture: () => activeUserGesture() === "up",
     hasUnconsumedUserUpwardInput,
+    hasUnconsumedWheelMovement: (top: number) => {
+      if (!isWheelMomentumActive()) return false;
+      const direction = unconsumedUserInput();
+      const previous = readingViews.get(activeOwner.current ?? owner);
+      if (!direction || !previous) return false;
+      return direction === "up" ? top < previous.top - 0.5 : top > previous.top + 0.5;
+    },
     consumeUserGesture,
     markWheelMomentumActive,
     clearWheelMomentum,
