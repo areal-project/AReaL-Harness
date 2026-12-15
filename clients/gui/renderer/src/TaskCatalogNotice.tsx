@@ -49,7 +49,7 @@ export function TaskCatalogNotice({
         )}
       </div>
     );
-  // 缓存行在各自的行尾标“上次记录”；这里只在读取失败时出现，避免列表顶部随读取状态跳动。
+  // 缓存标记留在行尾，避免列表顶部跳动。
   if (!error) return null;
   return (
     <div className="task-catalog-error">
