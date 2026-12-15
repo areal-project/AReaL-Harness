@@ -8,6 +8,7 @@ export const browserMessages = {
   "browser.trial.after": { "zh-CN": "截取试改结果", en: "Capture result" },
   "browser.trial.element": { "zh-CN": "截取元素", en: "Capture element" },
   "browser.trial.saved": { "zh-CN": "已截取", en: "Captured" },
+  "browser.candidate.pick": { "zh-CN": "选取元素", en: "Pick element" },
   "browser.candidate.take": { "zh-CN": "接管页面", en: "Take control" },
   "browser.candidate.claim": { "zh-CN": "交还控制权", en: "Return control" },
   "browser.candidate.failed": {

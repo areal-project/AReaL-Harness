@@ -46,6 +46,7 @@ export function candidatePreview(
     });
     const page = pages.find((p) => p.pageId === pageId);
     return {
+      interactive: browser.interactive,
       url: page?.url,
       browser: page,
       phase: current.phase,
@@ -60,6 +61,26 @@ export function candidatePreview(
       },
     };
   }
+  let taking: ReturnType<typeof browser.takeover> | undefined;
+  async function humanFence() {
+    if (!current) throw Error("Browser page unavailable");
+    if (current.owner === "human") return current.fence;
+    if (!browser.interactive || (!taking && current.owner !== "agent"))
+      throw Error("Browser takeover required");
+    const previous = current.fence;
+    const pending = (taking ??= browser.takeover(previous));
+    const ack = await pending.finally(() => {
+      if (taking === pending) taking = undefined;
+    });
+    if (
+      !ack.state ||
+      current.fence.controlEpoch !== ack.state.fence.controlEpoch ||
+      current.fence.page.pageId !== previous.page.pageId ||
+      current.fence.documentGeneration !== previous.documentGeneration
+    )
+      throw Error("Stale browser page");
+    return ack.state.fence;
+  }
   const preview = async (request: PreviewRequest): Promise<Data> => {
     if (request.projectId !== projectId || request.threadId !== threadId)
       throw Error("Wrong browser owner");
@@ -70,10 +91,10 @@ export function candidatePreview(
       try {
         const url = operation === "openLink" ? request.url : "about:blank";
         if (current) {
-          if (current.owner !== "human") throw Error("Browser takeover required");
+          const fence = await humanFence();
           const result = await browser.command("browser.page.command", {
             op: "createTab",
-            fence: current.fence,
+            fence,
           });
           if (!("state" in result)) throw Error("Missing tab");
           if (operation === "openLink")
@@ -92,7 +113,7 @@ export function candidatePreview(
         opening = false;
       }
     }
-    const fence = current?.fence;
+    let fence = current?.fence;
     if (
       operation !== "selectPage" &&
       operation !== "release" &&
@@ -112,6 +133,25 @@ export function candidatePreview(
       return {};
     }
     if (!fence || !current) throw Error("Browser page unavailable");
+    if (operation === "input") {
+      if (
+        !browser.interactive ||
+        request.pageId !== fence.page.pageId ||
+        request.documentGeneration !== fence.documentGeneration ||
+        request.pageGeneration !== fence.pageGeneration
+      )
+        throw Error("Stale browser page");
+      const event = request.event;
+      if (event.kind !== "resize") fence = await humanFence();
+      await browser.command("browser.page.command", { op: "input", fence, event });
+      return snapshot();
+    }
+    if (
+      browser.interactive &&
+      (operation === "external" || operation === "devtools" || operation === "release") &&
+      request.userIntent
+    )
+      fence = await humanFence();
     const feature = browserFeatures.find((f) => f.handles(request));
     if (feature) return feature.run(browser, fence, request);
     switch (request.operation) {
@@ -125,7 +165,7 @@ export function candidatePreview(
       case "forward":
       case "stop":
       case "setViewport": {
-        if (current.owner !== "human") throw Error("Browser takeover required");
+        fence = await humanFence();
         const op = request.operation;
         const h = history(fence.page.pageId);
         const result = await browser.command(
@@ -146,7 +186,7 @@ export function candidatePreview(
                       request.viewport.mode === "device"
                         ? request.viewport.height
                         : (request.bounds?.height ?? innerHeight),
-                    scale: Number(request.scale ?? 1),
+                    scale: Number(request.scale ?? (browser.interactive ? 2 : 1)),
                   }
                 : { op, fence },
         );

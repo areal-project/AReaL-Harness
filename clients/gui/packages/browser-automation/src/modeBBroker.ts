@@ -35,10 +35,15 @@ type Request = {
   method: string;
   params: {
     op?: string;
+    initialUrl?: string;
+    inspect?: boolean;
     expectedProfileGeneration?: number;
     viewport?: { width: number; height: number; scale: number };
   };
   fence: {
+    pageGeneration: number;
+    documentGeneration: number;
+    controlEpoch: number;
     workspaceId?: string;
     providerGeneration?: string;
     page: {
@@ -75,7 +80,11 @@ function argumentsFor(config: Deployment, mode: string) {
 export function workerEnvironment(config: Deployment, platform = process.platform) {
   if (!config.headed) {
     // 仅隔离测试使用临时 headless shell，原生 worker 只在调试构建中读取该标记。
-    if (platform === "darwin" && testShell(config) && !persistent(config))
+    if (
+      platform === "darwin" &&
+      (config.displaySession?.AREAL_BROWSER_TEST_KEYCHAIN === "1" ||
+        (testShell(config) && !persistent(config)))
+    )
       return { AREAL_BROWSER_TEST_KEYCHAIN: "1" };
     return {};
   }
@@ -104,7 +113,6 @@ function launch(config: Deployment) {
     },
   );
   let generation = 1;
-  let simulated = false;
   const lines = createInterface({ input: child.stdout });
   const pending = new Map<string, (result: Result) => void>();
   let clean = false,
@@ -125,7 +133,6 @@ function launch(config: Deployment) {
         return;
       }
       if (line === "READY" || line === "READY TEST") {
-        simulated = line === "READY TEST" && testShell(config);
         ready = true;
         resolve(true);
         return;
@@ -159,8 +166,6 @@ function launch(config: Deployment) {
     },
     async send(request: Request): Promise<Result> {
       if (!(await started) || !ready || !child.stdin.writable || pending.size >= 8) throw Error();
-      if (request.method === "browser.control.take" && !config.headed && !simulated)
-        return { rejected: true, reason: "headedUnavailable" };
       return new Promise((resolve) => {
         pending.set(request.id, resolve);
         child.stdin.write(JSON.stringify(request) + "\n");
@@ -188,7 +193,12 @@ export async function serveModeB(path: string, config: Deployment) {
   }
   const sessions = new Map<
     string,
-    { worker: ReturnType<typeof launch>; target: Request["fence"]["page"]["target"] }
+    {
+      headed: boolean;
+      switching?: boolean;
+      worker: ReturnType<typeof launch>;
+      target: Request["fence"]["page"]["target"];
+    }
   >();
   function workspaceConfig(project: string) {
     if (project !== config.projectId && !config.workspaces?.has(project)) throw Error();
@@ -278,10 +288,11 @@ export async function serveModeB(path: string, config: Deployment) {
         return { rejected: true, reason: "CONTROL_BUSY", cleanupConfirmed: true };
       }
       const worker = launch(deployment);
-      sessions.set(key, { worker, target: page.target });
+      sessions.set(key, { headed: !!deployment.headed, worker, target: page.target });
     }
     const session = sessions.get(key);
     if (!session || !isDeepStrictEqual(session.target, page.target)) throw Error();
+    if (session.switching) throw Error();
     const { worker } = session;
     if (method === "browser.close") {
       const cleanupConfirmed = await worker.stop();
@@ -291,8 +302,54 @@ export async function serveModeB(path: string, config: Deployment) {
       }
       return { confirmed: cleanupConfirmed, cleanupConfirmed };
     }
-    if (method === "browser.profile.command" && request.params.op === "devtools" && !config.headed)
-      return { confirmed: true, rejected: true, reason: "CAPABILITY_UNAVAILABLE" };
+    if (
+      method === "browser.profile.command" &&
+      request.params.op === "devtools" &&
+      !session.headed
+    ) {
+      const deployment = workspaceConfig(page.target.projectId);
+      if (!persistent(deployment))
+        return { confirmed: true, rejected: true, reason: "CAPABILITY_UNAVAILABLE" };
+      session.switching = true;
+      try {
+        // 原目标只提供可重开的地址。等原进程确认退出及释放资料锁后，才允许打开同一资料目录。
+        const prepare = await worker.send({ ...request, method: "prepareInspector" });
+        if (!prepare.confirmed || typeof prepare.initialUrl !== "string" || !prepare.viewport)
+          return { confirmed: true, rejected: true, reason: "CONTROL_BUSY" };
+        if (!(await worker.stop())) throw Error();
+        const next = {
+          ...request.fence,
+          pageGeneration: request.fence.pageGeneration + 1,
+          documentGeneration: request.fence.documentGeneration + 1,
+          controlEpoch: request.fence.controlEpoch + 1,
+        };
+        const replacement = launch({ ...deployment, headed: true });
+        session.worker = replacement;
+        session.headed = true;
+        const opened = await replacement
+          .send({
+            ...request,
+            method: "browser.session.open",
+            fence: next,
+            params: {
+              viewport: prepare.viewport as Request["params"]["viewport"],
+              initialUrl: prepare.initialUrl,
+              inspect: true,
+            },
+          })
+          .catch(() => undefined);
+        if (!opened?.confirmed || !opened.devtools) {
+          if (await replacement.stop()) {
+            sessions.delete(key);
+            rememberClosed(page);
+          }
+          return { crashed: true };
+        }
+        return { confirmed: true, devtools: true, next };
+      } finally {
+        session.switching = false;
+      }
+    }
     const result = await worker.send(request).catch(() => ({ crashed: true }) as Result);
     if (
       result.closed ||

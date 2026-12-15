@@ -1,6 +1,7 @@
 export type PreviewViewport = { mode: "auto" } | { mode: "device"; width: number; height: number };
 
 export type OwnedPreviewOperation =
+  | "input"
   | "setViewport"
   | "show"
   | "navigate"
@@ -76,6 +77,13 @@ export type OwnedPreviewRequest = PreviewOwner &
           | "newPage"
           | "subscribe"
           | "unsubscribe";
+      }
+    | {
+        operation: "input";
+        pageId: string;
+        event: import("@areal/client/protocol").BrowserDesktopInput;
+        documentGeneration: number;
+        pageGeneration: number;
       }
     | { operation: "setViewport"; pageId: string; viewport: PreviewViewport }
     | { operation: "navigate" | "openLink"; url: string }

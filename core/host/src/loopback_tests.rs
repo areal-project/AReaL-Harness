@@ -2626,7 +2626,9 @@ async fn browser_socket(ticket: &LocalWebTicketResult) -> ClientSocket {
         "gui-write-v1",
         "browserRuntimeV1",
         "browserServiceV1",
-        "browserFramesV1"
+        "browserFramesV1",
+        "browserPageV1",
+        "browserInteractiveV1"
     ]);
     write(&mut socket, request).await;
     let negotiated = read(&mut socket).await;
@@ -2663,8 +2665,12 @@ async fn assert_non_desktop_denied(fixture: &Fixture, open: &Value) {
     ] {
         let mut socket = browser_socket(&ticket).await;
         let mut other = open.clone();
-        other["commandId"] = json!(uuid::Uuid::new_v4());
-        other["params"]["target"]["threadId"] = json!("other");
+        if other.get("commandId").is_some() {
+            other["commandId"] = json!(uuid::Uuid::new_v4());
+        }
+        if other["method"] == "browser.session.open" {
+            other["params"]["target"]["threadId"] = json!("other");
+        }
         write(&mut socket, other).await;
         assert_eq!(read(&mut socket).await["error"]["code"], "FORBIDDEN");
     }
@@ -2739,12 +2745,65 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     assert!(!host.home.join("host/browser-permissions.json").exists());
     let target = json!({"projectId":"project","threadId":"thread","serviceGeneration":"service"});
     let open = json!({"version":1,"id":"open","method":"browser.session.open","commandId":uuid::Uuid::new_v4(),"context":context,
-        "params":{"target":target,"initialUrl":"about:blank","viewport":{"width":800,"height":600,"scale":1}}});
+        "params":{"target":target,"initialUrl":"about:blank","viewport":{"width":800,"height":600,"scale":2}}});
     write(&mut socket, open.clone()).await;
     let opened = read(&mut socket).await;
     assert_eq!(opened["result"]["admissionState"], "accepted", "{opened}");
     let state = &opened["result"]["state"];
     assert_eq!(state["phase"], "ready");
+    let resize = json!({"version":1,"id":"resize","method":"browser.page.command","commandId":uuid::Uuid::new_v4(),"context":context,
+        "params":{"op":"input","event":{"kind":"resize","width":800,"height":600},"fence":state["fence"]}});
+    // Unix 会话不持有桌面票据。即使远端声称相同主体、代际和权限也不得使用人工通道。
+    use super::super::browser_service::Authority;
+    use super::super::gateway_owner::TransportKind;
+    let local = "local-desktop";
+    let mut authority = Authority::default();
+    assert!(!authority.interactive(host, local));
+    authority.desktop = Some(DesktopTicket("stale".into()));
+    assert!(!authority.interactive(host, local));
+    authority.desktop = Some(DesktopTicket(ticket.generation.clone()));
+    assert!(authority.interactive(host, local));
+    assert!(!authority.interactive(host, "other"));
+    for kind in [TransportKind::Relay, TransportKind::Direct] {
+        authority.remote = Some((ticket.generation.clone(), json!(0), kind, "remote".into()));
+        assert!(!authority.interactive(host, local));
+    }
+    authority.remote = None;
+    authority.device = Some("paired".into());
+    assert!(!authority.interactive(host, local));
+    let hybrid = json!({"version":1,"id":"hybrid","method":"browser.session.subscribe","context":context,
+        "params":{"page":state["fence"]["page"],"frames":true,"codec":"hybrid","maxFps":60}});
+    {
+        let connection = uuid::Uuid::new_v4().to_string();
+        let _client = host.browsers().connect(
+            &connection,
+            false,
+            vec!["browser.page.command", "browser.session.subscribe"],
+        );
+        let mut unix =
+            super::super::gateway_owner::LocalSession::new(host.clone(), connection).unwrap();
+        for denied in [&resize, &hybrid] {
+            let mut body = denied["params"].clone();
+            body["context"] = context.clone();
+            if let Some(command) = denied.get("commandId") {
+                body["commandId"] = command.clone();
+            }
+            let request = serde_json::from_value(
+                json!({"version":1,"id":"unix","method":denied["method"],"params":body}),
+            )
+            .unwrap();
+            let reply = Box::pin(unix.unix_browser(request)).await;
+            assert_eq!(reply["error"]["code"], "FORBIDDEN", "{reply}");
+        }
+    }
+    assert_non_desktop_denied(&fixture, &hybrid).await;
+    assert_non_desktop_denied(&fixture, &resize).await;
+    write(&mut socket, resize.clone()).await;
+    let resized = read(&mut socket).await;
+    assert_eq!(resized["result"]["admissionState"], "accepted", "{resized}");
+    assert_eq!(resized["result"]["state"], *state);
+    write(&mut socket, resize).await;
+    assert_eq!(read(&mut socket).await, resized);
     assert_eq!(state["fence"]["page"]["target"], target);
     if install.is_none() {
         assert_non_desktop_denied(&fixture, &open).await;

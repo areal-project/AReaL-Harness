@@ -168,21 +168,45 @@ fn dimensions(jpeg: &[u8]) -> Option<(u64, u64)> {
     }
     None
 }
-fn encode(header: Value, jpeg: &[u8]) -> Result<Vec<u8>> {
+fn encode(header: Value, data: &[u8]) -> Result<Vec<u8>> {
     let bytes = serde_json::to_vec(&header)?;
+    let hybrid = header.get("viewport").is_some();
+    let (width, height, limit) = if hybrid {
+        (3840, 2160, 8388608)
+    } else {
+        (1920, 1080, 524288)
+    };
+    let size = if hybrid && header["codec"] == "png" {
+        ensure!(
+            data.len() >= 33
+                && data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+                && data.ends_with(b"IEND\xaeB\x60\x82"),
+            "LIMIT_EXCEEDED"
+        );
+        Some((
+            u32::from_be_bytes(data[16..20].try_into()?) as u64,
+            u32::from_be_bytes(data[20..24].try_into()?) as u64,
+        ))
+    } else {
+        ensure!(
+            header.get("codec").is_none_or(|v| v == "jpeg") && data.ends_with(&[255, 217]),
+            "LIMIT_EXCEEDED"
+        );
+        dimensions(data)
+    };
     ensure!(
         bytes.len() <= 2048
-            && jpeg.len() <= 524288
-            && dimensions(jpeg).is_some_and(|(w, h)| header["width"] == w && header["height"] == h)
-            && jpeg.ends_with(&[255, 217])
-            && header["payloadBytes"] == jpeg.len()
-            && (1..=1920).contains(&header["width"].as_u64().unwrap_or_default())
-            && (1..=1080).contains(&header["height"].as_u64().unwrap_or_default()),
+            && data.len() <= limit
+            && size.is_some_and(|(w, h)| header["width"] == w
+                && header["height"] == h
+                && (1..=width).contains(&w)
+                && (1..=height).contains(&h))
+            && header["payloadBytes"] == data.len(),
         "LIMIT_EXCEEDED"
     );
     let mut frame = (bytes.len() as u32).to_be_bytes().to_vec();
     frame.extend(bytes);
-    frame.extend(jpeg);
+    frame.extend(data);
     Ok(frame)
 }
 // 拉取式背压：上一帧写完才拉下一帧，慢端不积压历史像素。
@@ -219,13 +243,19 @@ impl Streams {
                 let fence=state["fence"].clone();
                 let reply=host.browsers().deployment()?.request_checked("frame",&fence,&stream,||{page.current(&host,true)?;page.validate(&fence)}).await?;
                 if reply["changed"]==true{
+                    ensure!(!page.input_pending.get(),"CONTROL_BUSY");
                     page.refresh(&host,&fence,&reply).await?;
                     anyhow::bail!("STALE_GENERATION")
                 }
                 if reply["crashed"]==true{page.fail();anyhow::bail!("PROVIDER_LOST")}
-                let jpeg=STANDARD.decode(id_bytes(&reply)?)?;
-                let header=json!({"v":1,"streamId":stream["streamId"],"subscriptionId":subscription,"fence":fence,"seq":seq,"ptsMs":chrono::Utc::now().timestamp_millis(),"width":reply["width"],"height":reply["height"],"codec":"jpeg","payloadBytes":jpeg.len()});
-                Ok(Frame{bytes:encode(header,&jpeg)?,page,fence,subscription})
+                let data=STANDARD.decode(id_bytes(&reply)?)?;
+                let mut header=json!({"v":1,"streamId":stream["streamId"],"subscriptionId":subscription,"fence":fence,"seq":seq,"ptsMs":chrono::Utc::now().timestamp_millis(),"width":reply["width"],"height":reply["height"],"codec":"jpeg","payloadBytes":data.len()});
+                if stream["codec"]=="hybrid"{
+                    ensure!(reply["viewport"]==*page.viewport.borrow(),"STALE_GENERATION");
+                    header["viewport"]=reply["viewport"].clone();
+                    header["codec"]=reply["codec"].clone();
+                }
+                Ok(Frame{bytes:encode(header,&data)?,page,fence,subscription})
             });
         }
     }
@@ -239,6 +269,17 @@ impl Streams {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_png_needs_a_matching_bounded_header() {
+        let data = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x0f\0\0\0\x08\x70\0\0\0\0IEND\xaeB\x60\x82";
+        let mut header =
+            json!({"width":3840,"height":2160,"codec":"png","payloadBytes":data.len()});
+        assert!(encode(header.clone(), data).is_err());
+        header["viewport"] = json!({"width":1920,"height":1080,"scale":2});
+        assert!(encode(header.clone(), data).is_ok());
+        header["height"] = json!(2159);
+        assert!(encode(header, data).is_err());
+    }
     #[test]
     fn browser_frame_budget() {
         let data = [255, 216, 255, 192, 0, 7, 8, 4, 56, 7, 128, 255, 217];

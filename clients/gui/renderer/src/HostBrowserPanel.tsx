@@ -1,3 +1,4 @@
+import { desktopInput } from "./host-browser/desktopInput.js";
 import { HostSelection, type Selection } from "./host-browser/HostSelection.js";
 import { HumanResources } from "./host-browser/HumanResources.js";
 import { PanelExiting } from "./app-shell/PanelPresence.js";
@@ -24,6 +25,9 @@ export function HostBrowserPanel({
   pageId: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const editor = useRef<HTMLSpanElement>(null);
+  const viewport = useRef<{ width: number; height: number } | undefined>(undefined);
+  const [picking, setPicking] = useState(false);
   const [snapshot, setSnapshot] = useState<Data>();
   const selected = snapshot?.workspace?.selectedPageId ?? pageId;
   const [human, setHuman] = useState(false);
@@ -37,6 +41,7 @@ export function HostBrowserPanel({
     if (exiting) return;
     const owner = { projectId, threadId, pageId };
     let alive = true;
+    setFailed(false);
     const update = (value: Data | null) => {
       if (alive) {
         setSnapshot(value ?? undefined);
@@ -64,9 +69,10 @@ export function HostBrowserPanel({
           if (alive) setFailed(true);
         });
     });
-    const off = services.browserFrames?.((image) => {
+    const off = services.browserFrames?.((image, size) => {
       const target = canvas.current;
       if (!alive || !target) return;
+      viewport.current = size ?? image;
       target.width = image?.width ?? 0;
       target.height = image?.height ?? 0;
       const context = image && target.getContext("2d");
@@ -75,9 +81,7 @@ export function HostBrowserPanel({
     });
     void services
       .preview({ ...owner, operation: "show" })
-      .then((value) => {
-        update(value);
-      })
+      .then(update)
       .catch(() => {
         if (alive) setFailed(true);
       });
@@ -89,6 +93,40 @@ export function HostBrowserPanel({
     };
   }, [services, projectId, threadId, pageId, exiting]);
   const owner = { projectId, threadId, pageId: selected };
+  const interactive = snapshot?.interactive === true;
+  const canBrowse = human || interactive;
+  const documentGeneration = snapshot?.documentGeneration,
+    pageGeneration = snapshot?.pageGeneration;
+  useEffect(() => {
+    if (!interactive || picking || selection || !canvas.current || !editor.current) return;
+    return desktopInput(
+      canvas.current,
+      editor.current,
+      () => viewport.current,
+      async (event) => {
+        await services.preview({
+          projectId,
+          threadId,
+          pageId: selected,
+          operation: "input",
+          documentGeneration,
+          pageGeneration,
+          event,
+        });
+      },
+      () => setFailed(true),
+    );
+  }, [
+    interactive,
+    services,
+    projectId,
+    threadId,
+    selected,
+    picking,
+    selection,
+    documentGeneration,
+    pageGeneration,
+  ]);
   async function run(request: PreviewRequest) {
     if (busy) return;
     setBusy(true);
@@ -158,6 +196,20 @@ export function HostBrowserPanel({
         >
           {t(human ? "browser.candidate.claim" : "browser.candidate.take")}
         </Button>
+        {interactive && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={picking}
+            disabled={busy || !!selection}
+            onClick={async () => {
+              if (!human && !picking) await act();
+              setPicking(!picking);
+            }}
+          >
+            {t("browser.candidate.pick")}
+          </Button>
+        )}
         {failed && <span role="alert">{t("browser.candidate.failed")}</span>}
         {!failed && (
           <span role="status">
@@ -171,7 +223,7 @@ export function HostBrowserPanel({
             variant="ghost"
             key={tab.pageId}
             title={tab.title}
-            disabled={busy || !human}
+            disabled={busy || !canBrowse}
             aria-pressed={selected === tab.pageId}
             onClick={() => void run({ ...owner, operation: "selectPage", pageId: tab.pageId })}
           >
@@ -183,7 +235,7 @@ export function HostBrowserPanel({
         <Button
           size="sm"
           variant="ghost"
-          disabled={busy || !human}
+          disabled={busy || !canBrowse}
           aria-label={t("browser.open")}
           onClick={() => void run({ ...owner, operation: "newPage" })}
         >
@@ -192,7 +244,7 @@ export function HostBrowserPanel({
         <Button
           size="sm"
           variant="ghost"
-          disabled={busy || !human}
+          disabled={busy || !canBrowse}
           aria-label={t("browser.details.close")}
           onClick={() => void run({ ...owner, operation: "release", userIntent: true })}
         >
@@ -219,7 +271,7 @@ export function HostBrowserPanel({
             aria-label={browserLabel({ id: "browser." + operation })}
             disabled={
               busy ||
-              !human ||
+              !canBrowse ||
               (i === 0 && !snapshot?.browser?.canGoBack) ||
               (i === 1 && !snapshot?.browser?.canGoForward)
             }
@@ -233,7 +285,7 @@ export function HostBrowserPanel({
             key={selected + snapshot?.url}
             name="url"
             defaultValue={snapshot?.url}
-            disabled={busy || !human}
+            disabled={busy || !canBrowse}
             aria-label={browserLabel({ id: "browser.addressPlaceholder" })}
           />
         </div>
@@ -241,7 +293,7 @@ export function HostBrowserPanel({
           size="sm"
           variant="ghost"
           type="button"
-          disabled={busy || !human}
+          disabled={busy || !canBrowse}
           aria-label={browserLabel({ id: "browser.responsive.enter" })}
           onClick={() => {
             const rect = canvas.current?.getBoundingClientRect();
@@ -281,21 +333,33 @@ export function HostBrowserPanel({
             />
           </div>
         )}
+      {interactive && (
+        <span
+          ref={editor}
+          contentEditable
+          role="textbox"
+          aria-label={t("browser.details.label")}
+          className="sr-only"
+        />
+      )}
       <canvas
         ref={canvas}
         aria-label={t("browser.details.label")}
         style={{ width: "100%", height: "100%", objectFit: "contain", minHeight: 0 }}
         onClick={(event) => {
-          if (!human || !ready || selection) return;
+          if (!human || !ready || selection || (interactive && !picking)) return;
           const target = event.currentTarget;
           const point = viewportPoint(
             target.getBoundingClientRect(),
             target,
-            target,
+            viewport.current ?? target,
             event.clientX,
             event.clientY,
           );
-          if (point) void act(point);
+          if (point) {
+            setPicking(false);
+            void act(point);
+          }
         }}
       />
     </section>
