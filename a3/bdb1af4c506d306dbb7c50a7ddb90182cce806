@@ -1,17 +1,15 @@
 clients/gui/scripts/schedule-reliability-lifecycle-smoke.mjs
-  s_b8a8b38e36b234::t_d9c2cc0b399cec 1,492
+  s_b8a8b38e36b234::t_34152069dfaa30 1,492
 clients/gui/scripts/schedule-reliability-smoke.mjs
-  s_b8a8b38e36b234::t_d9c2cc0b399cec 1,446,1149
+  s_b8a8b38e36b234::t_492bb50ac2e784 1,446,1149
 clients/gui/scripts/smoke-navigation.mjs
-  s_b8a8b38e36b234::t_4e9b9fcb02556e 11-20
+  s_b8a8b38e36b234::t_98af60cedb73f7 11-20
 clients/gui/scripts/task-conversation-smoke.mjs
-  s_b8a8b38e36b234::t_377efa83455cc3 609
-  s_b8a8b38e36b234::t_d9c2cc0b399cec 1,572
-  s_b8a8b38e36b234::t_7553eb41c37e1f 606-608,610
+  s_b8a8b38e36b234::t_b82ef4795aa214 1,572,606-610
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "a3bdb1af4c506d306dbb7c50a7ddb90182cce806",
   "prompts": {},
   "sessions": {
@@ -23,11 +21,5 @@ clients/gui/scripts/task-conversation-smoke.mjs
       },
       "human_author": "成易 <chengyi.zc@antgroup.com>"
     }
-  },
-  "trace_turns": {
-    "t_377efa83455cc3": 5,
-    "t_4e9b9fcb02556e": 5,
-    "t_7553eb41c37e1f": 5,
-    "t_d9c2cc0b399cec": 5
   }
 }
