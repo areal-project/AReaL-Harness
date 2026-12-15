@@ -1,0 +1,39 @@
+clients/gui/AGENTS.md
+  s_7b018f642805e6::t_eaca241d6d0791 10-11
+clients/gui/package.json
+  s_7b018f642805e6::t_af546a6c8112dc 20,89
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_7b018f642805e6::t_592328dcb8a989 163-172
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_7b018f642805e6::t_c8815973c11430 1,21,32,50,106,120-141,144,601
+clients/gui/scripts/support/composer-pointer.mjs
+  s_7b018f642805e6::t_1a5b25aecc989e 61,71-79,95-97,170-183,246-271,352-405
+clients/gui/scripts/support/workspace-frames.mjs
+  s_7b018f642805e6::t_1ef3f80c23fa73 1-242
+clients/gui/scripts/support/workspace-frames.test.mjs
+  s_7b018f642805e6::t_b9587dd4dbd2b5 1-54
+clients/gui/scripts/test-manifest.json
+  s_7b018f642805e6::t_ec0ceac83e2cb0 412-421
+docs/development/guardrails.en.md
+  s_7b018f642805e6::t_5651af7176e3fa 24
+docs/development/guardrails.md
+  s_7b018f642805e6::t_f178fbea959684 24
+scripts/tests/test_architecture_journeys.py
+  s_7b018f642805e6::t_c0e4a15d57c23c 125-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "587786dae4ebc2807d9bda8babc6b0cf2137f093",
+  "prompts": {},
+  "sessions": {
+    "s_7b018f642805e6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27976-433a-7d21-bed4-88093d3ba61c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
