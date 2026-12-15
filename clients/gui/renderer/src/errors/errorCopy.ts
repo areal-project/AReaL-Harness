@@ -172,12 +172,17 @@ function field(value: unknown, key: string): unknown {
     : undefined;
 }
 
+function receiptErrorCode(cause: unknown, commandKind?: unknown) {
+  if (field(cause, "submissionUnknown") === true || commandKind === "unknown")
+    return "SUBMISSION_UNKNOWN";
+}
+
 export function errorCode(cause: unknown): string | undefined {
   for (const candidate of [cause, field(cause, "error")]) {
     const code = field(candidate, "code") ?? field(candidate, "clientCode");
     if (typeof code === "string" && code) return code;
   }
-  if (field(cause, "submissionUnknown") === true) return "SUBMISSION_UNKNOWN";
+  return receiptErrorCode(cause);
 }
 
 function registered(code: string | undefined): Entry | undefined {
@@ -248,13 +253,13 @@ export function presentError(t: Translate, cause: unknown): PresentedError {
 
 export function presentBrowserError(t: Translate, cause: unknown): PresentedError {
   // 清理未确认时，内部的 PROVIDER_LOST 只作诊断，不能把未知结果说成已经关闭。
-  const code = errorCode(cause);
+  const code = receiptErrorCode(cause, field(cause, "kind")) ?? errorCode(cause);
   const shown = presentError(
     t,
-    field(cause, "kind") === "unknown" || field(cause, "submissionUnknown") === true
-      ? { code: "SUBMISSION_UNKNOWN" }
-      : code === "STALE_GENERATION" || code === "STALE_EPOCH"
-        ? { code: "PROVIDER_LOST" }
+    code === "STALE_GENERATION" || code === "STALE_EPOCH"
+      ? { code: "PROVIDER_LOST" }
+      : code
+        ? { code }
         : cause,
   );
   return { ...shown, detail: diagnosticDetail(cause) };

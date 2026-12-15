@@ -144,7 +144,7 @@ export function HostBrowserPanel({
   }
   const notice = failure ? presentBrowserError(t, failure) : undefined;
   const message =
-    snapshot?.phase === "failed" && notice?.code !== "SUBMISSION_UNKNOWN"
+    snapshot?.phase === "failed" && (!notice || notice.code === "CONTROL_BUSY")
       ? t("errors.PROVIDER_LOST")
       : notice?.message;
   const featureProps = { ...owner, services, onError: setFailure };

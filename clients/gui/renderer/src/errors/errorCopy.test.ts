@@ -99,5 +99,8 @@ test("browser errors distinguish busy, failed and unknown outcomes in both local
     const unknown = presentBrowserError(t, { kind: "unknown", error: { code: "PROVIDER_LOST" } });
     expect(unknown.message).toBe(t("errors.SUBMISSION_UNKNOWN"));
     expect(unknown.retryable).toBe(false);
+    expect(unknown.detail).toContain("PROVIDER_LOST");
+    const receipt = presentBrowserError(t, { submissionUnknown: true, code: "PROVIDER_LOST" });
+    expect(receipt.message).toBe(unknown.message);
   }
 });
