@@ -418,6 +418,28 @@ describe("useReadingLayout async 3-step wheel/scroll interleaving & G8 shrink-cl
     };
   }
 
+  it("holds the reading anchor across 820px before the resize observer runs", () => {
+    const view = new EventTarget();
+    const scroller = createMockScroller({ clientWidth: 780, anchorDocTop: 2900 });
+    Object.assign(scroller, { ownerDocument: { defaultView: view } });
+    const harness = mountReadingPair(scroller, "owner-window-resize");
+    scroller.setRawScrollTop(2800);
+    harness.getPosition().updateReading();
+    for (const [width, delta] of [
+      [920, -100],
+      [780, 100],
+    ]) {
+      scroller.clientWidth = width;
+      scroller.anchorDocTop += delta;
+      scroller.scrollHeight += delta;
+      view.dispatchEvent(new Event("resize"));
+      expect(scroller.anchorDocTop - scroller.scrollTop).toBe(100);
+      hooks.triggerResizeObservers();
+      expect(scroller.anchorDocTop - scroller.scrollTop).toBe(100);
+    }
+    expect(scroller.writes.slice(-2).map((write) => write.delta)).toEqual([-100, 100]);
+  });
+
   it("exhaustively preserves upward user scroll across every 3-step (WheelCapture -> BrowserAppliesScrollTop -> AsyncScrollEvent) interleaving with StreamingCommit, ResizeObserver, and PrependCommit", () => {
     const browserSteps: readonly BrowserStep[] = [
       "WheelCapture",

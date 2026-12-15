@@ -1057,6 +1057,9 @@ export function useReadingLayout(
       }
       layout();
     };
+    // 窗口 resize 早于 rAF，ResizeObserver 晚于 rAF。先对账，避免上一轮收尾在新宽度上重采已经偏移的锚点。
+    const view = element.ownerDocument?.defaultView;
+    view?.addEventListener("resize", onResize);
     const stopObserving = observeResize(column ? [element, column] : element, onResize);
     return () => {
       effectActive = false;
@@ -1070,6 +1073,7 @@ export function useReadingLayout(
       layoutReading.current = () => {};
       layoutAfterCommit.current = () => {};
       contentChanges.disconnect();
+      view?.removeEventListener("resize", onResize);
       stopObserving();
       element.removeEventListener(progressAutoCollapse, autoCollapse);
       element.removeEventListener(readingDom.messageResponseSettled, onMessageResponseSettled);

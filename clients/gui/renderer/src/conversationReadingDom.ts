@@ -75,7 +75,7 @@ export function positionTurnStart(
   return "placed";
 }
 function readingBlocks(item: HTMLElement) {
-  // 懒加载 Markdown 尚未准入时只渲染单段占位文本，不按段落索引锚定，避免解析拆段后跳回段首。
+  // 占位文本只按空行分段，不能用它的索引定位解析后的 Markdown 块。
   if (item.querySelector("[data-reading-pending]")) return [];
   const root = item.querySelector<HTMLElement>(".conversation-markdown");
   if (!root) return [];

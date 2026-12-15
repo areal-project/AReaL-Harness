@@ -756,7 +756,13 @@ function AppContent({ services }: { services: PlatformServices }) {
                   panelOpen={Boolean(
                     (annotationVisible || (panel && project)) && !pluginsOpen && !taskCenterOpen,
                   )}
-                  split={workspaceView === "split" && !pluginsOpen && !taskCenterOpen}
+                  // 切换会话时，面板在下一次布局提交才恢复。两次提交之间禁止沿用旧宽度。
+                  split={
+                    workspaceView === "split" &&
+                    !pluginsOpen &&
+                    !taskCenterOpen &&
+                    workspacePanels.isActiveOwner(panelOwner)
+                  }
                 >
                   {!taskCenterOpen && !pluginsOpen && (
                     <ConversationHeader
