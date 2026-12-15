@@ -53,7 +53,11 @@ export function useBrowserLaunch(
       if (opening.current !== intent) return;
       const url = intent.targetUrl;
       if (intent.kind === "create" || !value.workspace?.selectedPageId) {
-        value = await request(url ? { operation: "openLink", url } : { operation: "newPage" });
+        value = await request(
+          url
+            ? { operation: "openLink", url }
+            : { operation: "newPage", userIntent: intent.kind === "create" },
+        );
       } else if (url && value.browser?.pageId) {
         value = await request({ operation: "navigate", pageId: value.browser.pageId, url });
       }

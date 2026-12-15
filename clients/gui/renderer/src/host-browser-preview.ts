@@ -12,11 +12,14 @@ export function candidatePreview(
 ): Pick<PlatformServices, "preview" | "onPreviewEvent" | "browserFrames"> {
   const { projectId, threadId } = browser.config.target;
   let current: BrowserState | undefined,
+    focusIntent: { pageId?: string } | undefined,
     opening = false;
   const listeners = new Set<(event: Data) => void>();
   browser.onState = (state, navigation) => {
     if (!state || state.cleanupConfirmed) addresses.clear();
     current = state?.cleanupConfirmed ? undefined : state;
+    if (focusIntent?.pageId && current?.fence.page.pageId !== focusIntent.pageId)
+      focusIntent = undefined;
     if (current && navigation) {
       const entry = history(current.fence.page.pageId);
       entry.navigation = navigation;
@@ -48,7 +51,9 @@ export function candidatePreview(
     const pages = browser.pages.map(({ pageId: id }) => {
       const { items, index, blankDocument, navigation, document } = history(id);
       // 新标签的空态只覆盖已确认的空文档，不能挡住其他入口打开的页面。
-      const pending = id === pageId && navigation && document !== current?.fence.documentGeneration;
+      const selected = id === pageId;
+      const pending = selected && document !== current?.fence.documentGeneration && !!navigation;
+      const projected = pending ? undefined : navigation;
       const url =
         pending ||
         (items[index] === "about:blank" &&
@@ -62,9 +67,12 @@ export function candidatePreview(
         title: url,
         resource: "page",
         control: id === pageId ? current?.owner : "agent",
-        canGoBack: !pending && index > 0,
-        canGoForward: !pending && index < items.length - 1,
-        ...(!pending && navigation),
+        // 元数据可能被拒绝。允许向 Chromium 请求历史操作，但不显示上一文档的地址。
+        canGoBack: pending || index > 0,
+        canGoForward: pending || index < items.length - 1,
+        ...projected,
+        canReload: pending || (projected?.url ?? url) !== "about:blank",
+        inspecting: selected && current?.phase === "ready" && projected?.inspecting === true,
       };
     });
     const page = pages.find((p) => p.pageId === pageId);
@@ -111,8 +119,12 @@ export function candidatePreview(
     if (operation === "openLink" || operation === "newPage") {
       if (opening) throw Error("Page already opening");
       opening = true;
+      const intent: { pageId?: string } | undefined =
+        operation === "newPage" && request.userIntent === true ? {} : undefined;
+      focusIntent = intent;
       try {
         const url = operation === "openLink" ? request.url : "about:blank";
+        let created: BrowserState | undefined;
         if (current) {
           const fence = await humanFence();
           const result = await browser.command("browser.page.command", {
@@ -126,16 +138,15 @@ export function candidatePreview(
               url,
               fence: result.state.fence,
             });
-          const tab = history(result.state.fence.page.pageId);
-          tab.items = [url];
-          if (operation === "newPage") tab.blankDocument = result.state.fence.documentGeneration;
+          created = result.state;
         } else {
-          const result = await browser.open(url);
-          if (result.state) {
-            const tab = history(result.state.fence.page.pageId);
-            tab.items = [url];
-            if (operation === "newPage") tab.blankDocument = result.state.fence.documentGeneration;
-          }
+          created = (await browser.open(url)).state;
+        }
+        if (created) {
+          const tab = history(created.fence.page.pageId);
+          tab.items = [url];
+          if (operation === "newPage") tab.blankDocument = created.fence.documentGeneration;
+          if (intent) intent.pageId = created.fence.page.pageId;
         }
         for (const listener of listeners) listener({ projectId, threadId });
         return { ...snapshot(), destination: "internal" };
@@ -159,6 +170,8 @@ export function candidatePreview(
       return snapshot();
     }
     if (operation === "unsubscribe" || operation === "hide") {
+      if (operation === "unsubscribe" || (request.pageId && request.pageId === focusIntent?.pageId))
+        focusIntent = undefined;
       await browser.hide();
       return {};
     }
@@ -188,9 +201,18 @@ export function candidatePreview(
     const feature = browserFeatures.find((f) => f.handles(request));
     if (feature) return feature.run(browser, fence, request);
     switch (request.operation) {
-      case "show":
+      case "show": {
+        // 只在创建后的第一次显示时消费焦点请求，不把它写入可重放的工作区快照。
+        const focusAddress = !!request.pageId && focusIntent?.pageId === request.pageId;
+        focusIntent = undefined;
         await browser.show(fence);
-        break;
+        const view = snapshot();
+        return {
+          ...view,
+          focusAddress:
+            focusAddress && view.browser?.pageId === request.pageId && view.url === "about:blank",
+        };
+      }
       case "selectPage":
       case "navigate":
       case "reload":

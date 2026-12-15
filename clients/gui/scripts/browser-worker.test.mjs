@@ -49,12 +49,13 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   await stageBrowser(resources, "debug");
   await signBrowserTools({ directory: bundle, identity: "-", run: execFileSync, timestamp: false });
   const original = await verifyBrowserPins(bundle);
+  const longTitle = "x".repeat(511) + "🌍";
   const hits = new Map();
   const site = createServer((req, res) => {
     hits.set(req.url, req.headers["user-agent"]);
     if (req.url === "/article") {
-      res.setHeader("content-type", "text/html");
-      return res.end("<title>Article B</title>");
+      res.setHeader("content-type", "text/html;charset=utf-8");
+      return res.end("<title>" + longTitle + "end</title>");
     }
     if (req.url === "/desktop") {
       res.setHeader("content-type", "text/html;charset=utf-8");
@@ -218,9 +219,16 @@ test("sealed browser worker confines Playwright artifacts to one session", async
         if (op)
           navigation.next = (await call("browser.page.command", { op }, navigation.next)).next;
         const article = op !== "back";
-        const metadata = await until(async () => (await frame()).navigation);
+        const metadata = await until(async () => {
+          const nav = (await frame()).navigation;
+          return nav?.title && nav;
+        });
         assert.equal(new URL(metadata.url).pathname, article ? "/article" : "/desktop");
-        assert.equal(metadata.title, article ? "Article B" : "Article A");
+        assert.equal(metadata.title, article ? longTitle : "Article A");
+        if (!standalone && article) {
+          await new Promise((resolve) => setTimeout(resolve, 320));
+          assert.equal((await frame()).navigation, undefined);
+        }
         assert.equal(metadata.canGoBack, true);
         assert.equal(metadata.canGoForward, !article);
       }
@@ -245,7 +253,13 @@ test("sealed browser worker confines Playwright artifacts to one session", async
         const blocked = await call("frame", stream, inspector.next);
         assert.equal(blocked.blocked, true);
         assert.equal(blocked.navigation.inspecting, true);
-        navigation.next = inspector.next;
+        navigation.next = { ...inspector.next, controlEpoch: inspector.next.controlEpoch + 1 };
+        await call("browser.control.release", {}, navigation.next);
+        navigation.next = { ...navigation.next, controlEpoch: navigation.next.controlEpoch + 1 };
+        await call("browser.control.take", {}, navigation.next);
+        const resumed = await frame();
+        assert.equal(resumed.navigation.inspecting, false);
+        assert.ok(resumed.bytes || (await until(async () => (await frame()).bytes)));
       }
     }
     const close = await call("browser.close", {}, navigation.next);

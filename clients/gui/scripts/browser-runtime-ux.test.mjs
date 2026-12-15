@@ -67,6 +67,7 @@ function Fixture(){
   return <input aria-label="Draft" autoFocus/>;
 }
 function Panel(){
+  const [surface,setSurface]=useState("browser");
   const [tool,selectTool]=useState("");
   const [multi,setMulti]=useState(false);
   const [mode,setMode]=useState("page");
@@ -78,7 +79,7 @@ function Panel(){
     browser:{pageId:"page",control:ai?"agent":"human",canGoBack:true},workspace:{selectedPageId:"page",pages:[{pageId:"page",title:"Example",url}]}};
   const api={
     ...services,
-    onPreviewEvent: listener => {window.projectPage=(url,fields)=>{
+    onPreviewEvent: listener => {window.phase=phase=>{snapshot.phase=phase;listener({})};window.projectPage=(url,fields)=>{
       snapshot.url=url;
       Object.assign(snapshot.browser,fields);
       listener({});
@@ -87,7 +88,7 @@ function Panel(){
     browserProfile:async input=>{window.calls.push(input.operation);return {completed:true,busy:false}},
     preview:async input=>{
       window.calls.push(input.operation);
-      if(input.operation==="standalone" && multi)throw {code:"CONTROL_BUSY"};
+      if(input.operation==="standalone" && (multi || window.busyHandoff))throw {code:"CONTROL_BUSY"};
       if(input.operation==="external")return {webUrl:url};
       if(input.operation==="navigate")window.navigation=input.url;
       if(input.operation==="captureRegion")return {captureId:"capture"};
@@ -95,19 +96,24 @@ function Panel(){
       if(input.operation==="checkElement")return {valid:true};
       if(ai&&(input.operation==="takeover"||input.operation==="input"&&input.event.kind!=="resize")) setMode("page");
       if(window.fail&&input.operation==="reload")throw Error("Browser takeover required");
-      return {...snapshot,workspace:{...snapshot.workspace,pages:multi?[...snapshot.workspace.pages,{pageId:"other"}]:snapshot.workspace.pages}};
+      if(input.operation==="show" && window.deferShow)await new Promise(resolve=>{window.finishShow=resolve});
+      const focusAddress=input.operation==="show" && window.newBlank;
+      if(input.operation==="show") window.newBlank=false;
+      return {...snapshot,focusAddress,workspace:{...snapshot.workspace,pages:multi?[...snapshot.workspace.pages,{pageId:"other"}]:snapshot.workspace.pages}};
     }
   };
   const thread={turns:[{status:"inProgress",items:ai?[{tool:"browser_v1",status:"inProgress"}]:[]}]};
-  window.controls={setMode,setMulti,setApplicationPreferences,refs:()=>readConversationSelections(conversationSelectionScope("p","t"))};
+  window.controls={setMode,setMulti,setSurface,setApplicationPreferences,refs:()=>readConversationSelections(conversationSelectionScope("p","t"))};
   const active=tool || (mode==="prep"?"preview":"browser:page");
   const titles={"browser:a":"google.com","browser:b":"新标签页","browser:c":"新标签页","browser:d":"google.com"};
   const names=multi?[...Object.keys(titles),"browser:page"]:["browser:page"];
-  return <SidePane active={active} workspaceKey="p" ownerTaskId="t" names={mode==="prep"?[active]:tool?[...names,tool]:names} onNewSide={()=>{}} dirtyFiles={{}}
-    onChange={()=>{}} onHide={()=>{}} canClose={()=>true} onSelect={name=>{if(name==="preview")setMode("empty");else selectTool(name.startsWith("browser:")?"":name)}}
+  return <><input style={{position:"fixed",left:"-1000px"}} data-testid="chat-input"/>
+    {surface==="settings"?<dialog open onKeyDown={event=>{if(event.key==="Escape")setSurface("browser")}}><input autoFocus/></dialog>:
+    surface==="other"?<div>Other thread</div>:<SidePane active={active} workspaceKey="p" ownerTaskId="t" names={mode==="prep"?[active]:tool?[...names,tool]:names} onNewSide={()=>{}} dirtyFiles={{}}
+    onChange={()=>{}} onHide={()=>{}} canClose={()=>true} onSelect={name=>{if(name==="preview"){window.newBlank=true;setMode("empty");}else selectTool(name.startsWith("browser:")?"":name)}}
     titleFor={name=>titles[name]??(name==="browser:page"?(mode==="empty"?"新标签页":"Example"):undefined)} workspaceView={{mode:layout,title:"Chat",onChange:setLayout}}
     render={()=>tool?<div>{tool}</div>:mode==="prep"?<RuntimePanel {...owner} request={async()=>({...window.statusData,phase:"installing",operationId:"op",received:124*1048576,bytes:193*1048576})} launch={{targetUrl:url}}/>:
-      <HostBrowserPanel key={mode} {...owner} services={api} thread={thread}/>}/>;
+      <HostBrowserPanel key={mode} {...owner} services={api} thread={thread}/>}/>}</>;
 }
 createRoot(document.getElementById("root")).render(<ApplicationIntlProvider>{location.search ? <Panel/> : <Fixture/>}</ApplicationIntlProvider>);
 `,
@@ -247,7 +253,17 @@ try {
     window.projectPage("https://www.example.org/publicB", { inspecting: false }),
   );
   await label("关闭开发者工具即可恢复预览").waitFor({ state: "hidden" });
-  await page.evaluate(() => window.controls.setMulti(true));
+  await page.evaluate(() => {
+    window.busyHandoff = true;
+  });
+  await more.click();
+  await page.getByRole("menuitem", { name: "在独立窗口中打开（兜底登录）" }).click();
+  await label("浏览器正忙，请稍后再试").waitFor();
+  assert.equal(await label("关闭其他浏览器标签页后重试").count(), 0);
+  await page.evaluate(() => {
+    window.busyHandoff = false;
+    window.controls.setMulti(true);
+  });
   await page.getByRole("tab", { name: "google.com" }).first().waitFor();
   await frame();
   await more.click();
@@ -334,6 +350,50 @@ try {
   await item("新建浏览器标签页").click();
   await label("准备就绪，开始浏览").waitFor();
   assert(await address.evaluate((el) => el === document.activeElement));
+  const chat = page.getByTestId("chat-input");
+  const chatFocused = async () => {
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    return chat.evaluate((el) => el === document.activeElement);
+  };
+  await chat.focus();
+  await page.evaluate(() => window.phase("draining"));
+  await page.waitForFunction(() => document.querySelector('input[name="url"]').disabled);
+  await page.evaluate(() => window.phase("ready"));
+  await page.waitForFunction(() => !document.querySelector('input[name="url"]').disabled);
+  const keptFocus = [await chatFocused()];
+  for (const [surface, create] of [
+    ["settings", false],
+    ["other", false],
+    ["other", true],
+  ]) {
+    await page.evaluate(
+      ([s, focus]) => {
+        window.newBlank = focus;
+        window.deferShow = true;
+        window.finishShow = undefined;
+        window.controls.setSurface(s);
+      },
+      [surface, create],
+    );
+    await address.waitFor({ state: "detached" });
+    if (surface === "settings") await page.locator("dialog input").press("Escape");
+    else await page.evaluate(() => window.controls.setSurface("browser"));
+    await chat.focus();
+    await page.waitForFunction(() => !!window.finishShow);
+    await page.evaluate(() => {
+      window.deferShow = false;
+      window.finishShow();
+    });
+    await label("准备就绪，开始浏览").waitFor();
+    keptFocus.push(await chatFocused());
+  }
+  assert.deepEqual(
+    keptFocus,
+    [true, true, true, true],
+    "chat focus through draining, settings, thread switch and late creation",
+  );
   await button("输入网址").click();
   assert(await address.evaluate((el) => el === document.activeElement));
   await page.evaluate(() => window.controls.setApplicationPreferences({ locale: "en" }));

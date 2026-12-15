@@ -382,7 +382,7 @@ export function HostBrowserPanel({
             if (point) void perform(() => pick(point));
           }}
         />
-        {snapshot?.browser?.inspecting ? (
+        {snapshot?.phase === "ready" && snapshot.browser?.inspecting ? (
           <span role="status" className="browser-center">
             {t("browser.chrome.inspecting")}
           </span>

@@ -573,11 +573,65 @@ test("a stale input rejection after createTab never selects the old page", async
     event: { kind: "insertText", text: "a" },
   });
   await started.promise;
-  const receipt = await view.preview({ ...target, operation: "newPage" });
+  const receipt = await view.preview({ ...target, operation: "newPage", userIntent: true });
   expect(receipt.workspace.selectedPageId).toBe("new");
   stale.resolve();
   await expect(input).rejects.toThrow("STALE_GENERATION");
   const result = await view.preview({ ...target, operation: "state" });
   expect(result.browser.pageId).toBe("new");
   expect(result.url).toBe("about:blank");
+  const show = () => view.preview({ ...target, operation: "show", pageId: "new" });
+  expect((await show()).focusAddress).toBe(true);
+  expect((await show()).focusAddress).toBeFalsy();
 });
+
+test("a committed document without metadata keeps history and reload available without the old URL", async () => {
+  const { browser, state, read, update } = liveDesktop();
+  await browser.show(fence);
+  update({
+    navigation: {
+      title: "A",
+      url: "https://example.org/a",
+      canGoBack: false,
+      canGoForward: false,
+      inspecting: false,
+    },
+  });
+  update({ state: { ...state, revision: 2, fence: { ...fence, documentGeneration: 2 } } });
+  expect((await read()).browser).toMatchObject({
+    url: "",
+    canGoBack: true,
+    canGoForward: true,
+    canReload: true,
+  });
+  update({
+    state: { ...state, revision: 2, fence: { ...fence, documentGeneration: 2 } },
+    navigation: { title: "", url: "", canGoBack: true, canGoForward: false, inspecting: false },
+  });
+  expect((await read()).browser).toMatchObject({
+    url: "",
+    canGoBack: true,
+    canGoForward: false,
+    canReload: true,
+  });
+});
+
+test.each(["failed", "closing", "closed", "draining"] as const)(
+  "inspector status disappears during %s",
+  async (phase) => {
+    const { browser, state, read, update } = liveDesktop();
+    await browser.show(fence);
+    update({
+      navigation: {
+        title: "A",
+        url: "https://example.org/a",
+        canGoBack: false,
+        canGoForward: false,
+        inspecting: true,
+      },
+    });
+    expect((await read()).browser.inspecting).toBe(true);
+    update({ state: { ...state, revision: 2, phase } });
+    expect((await read()).browser.inspecting).toBeFalsy();
+  },
+);

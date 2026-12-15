@@ -95,7 +95,9 @@ export function useWorkspacePreview(
         let value = await request({ operation: "state" });
         if (previewOwner.current !== owner) return;
         if (create || !value.workspace?.selectedPageId) {
-          value = await request(url ? { operation: "openLink", url } : { operation: "newPage" });
+          value = await request(
+            url ? { operation: "openLink", url } : { operation: "newPage", userIntent: create },
+          );
         } else if (url && value.browser?.pageId) {
           value = await request({ operation: "navigate", pageId: value.browser.pageId, url });
         }
