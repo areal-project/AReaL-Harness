@@ -1,0 +1,22 @@
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_fd003b27c3a0eb::t_d0aedec19d5211 75-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f938610bdb592ac167297a7a084076425a0e2004",
+  "prompts": {},
+  "sessions": {
+    "s_fd003b27c3a0eb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278cc-f202-7752-b02a-6b25d653242a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d0aedec19d5211": 2
+  }
+}
