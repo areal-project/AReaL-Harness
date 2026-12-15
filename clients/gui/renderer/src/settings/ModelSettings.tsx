@@ -2,6 +2,7 @@ import { DelayedVisible, EmptyState } from "@areal/ui";
 import { withDefaultModelCapabilities } from "@areal/provider-config";
 import { formatUiMessage, useI18n, UiMessageError } from "../i18n/IntlProvider.js";
 import { outcomeUnknown } from "../host-workbench.js";
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { errorCode } from "../errors/errorCopy.js";
 import { isHostUuid } from "@areal/client/host-uuid";
 import {
@@ -95,6 +96,7 @@ export function ModelSettings({
   const state = useResource(
     () => api({ operation: "list" }),
     `application:${connectionState}:${providerRevision ?? ""}`,
+    currentErrorText,
   );
   const [loadedSubscription, setLoadedSubscription] = useState<Data>();
   const account = subscription ?? loadedSubscription;
@@ -467,7 +469,7 @@ export function ModelSettings({
     ) : null;
   const configurationStatusContent = busy
     ? t("settings.modelSettings.saving")
-    : !state.value
+    : state.loading && !state.value
       ? t("settings.modelSettings.loading")
       : applicationMessage;
   const refreshCatalog = () =>
@@ -507,11 +509,8 @@ export function ModelSettings({
     />
   );
   const feedbackError =
-    state.error ||
-    error ||
-    reveal.error ||
-    (application?.kind === "failed" ? application.message : "");
-  const feedbackDetail = !state.error && error ? errorDetail : undefined;
+    error || reveal.error || (application?.kind === "failed" ? application.message : "");
+  const feedbackDetail = error ? errorDetail : undefined;
   return (
     <div className="model-settings">
       {pendingReset.status === "corrupt" && (
@@ -533,7 +532,17 @@ export function ModelSettings({
           }
         />
       )}
-      {feedbackError && feedbackDetail ? (
+      {state.error ? (
+        <FeedbackNotice
+          tone="error"
+          message={state.error}
+          actions={
+            <Button variant="outline" size="sm" disabled={busy} onClick={refreshCatalog}>
+              {t("errors.action.retry")}
+            </Button>
+          }
+        />
+      ) : feedbackError && feedbackDetail ? (
         <FeedbackNotice
           tone="error"
           message={formatUiMessage(t, feedbackError)}

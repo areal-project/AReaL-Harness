@@ -62,15 +62,17 @@ export type ScheduledTaskValues = {
   reasoningEffort: string | null;
 };
 
-/** 定时页新建、编辑任务共用的弹框：默认只露指令、重复、时间，其余收进“高级”。 */
+/** 定时页新建、编辑任务共用的弹框：模型与工作区始终可见，推理强度与投递方式收进“高级”。 */
 export function ScheduledTaskDialog({
   task,
+  project,
   initialObjective = "",
   action,
   onClose,
   onSubmit,
 }: {
   task?: Data;
+  project?: Data;
   initialObjective?: string;
   action: Action;
   onClose: () => void;
@@ -85,6 +87,7 @@ export function ScheduledTaskDialog({
   );
   const [advanced, setAdvanced] = useState(false);
   const [models, setModels] = useState<CatalogModel[] | null>(null);
+  const [catalogFailed, setCatalogFailed] = useState(false);
   const [model, setModel] = useState<string>(() => (task?.model ? modelKey(task.model) : ""));
   const [effort, setEffort] = useState<string>(task?.parameters?.reasoningEffort ?? "default");
   const [newThread, setNewThread] = useState(editing && task.delivery !== "thread");
@@ -92,6 +95,8 @@ export function ScheduledTaskDialog({
     [error, setError] = useState("");
   useEffect(() => {
     let live = true;
+    setModels(null);
+    setCatalogFailed(false);
     void action("projectless", { operation: "catalog" })
       .then((value) => {
         if (!live) return;
@@ -120,7 +125,11 @@ export function ScheduledTaskDialog({
           }
         }
       })
-      .catch(() => live && setModels([]));
+      .catch(() => {
+        if (!live) return;
+        setCatalogFailed(true);
+        setModels([]);
+      });
     return () => {
       live = false;
     };
@@ -175,6 +184,9 @@ export function ScheduledTaskDialog({
           <DialogTitle>
             {t(editing ? "operations.schedules.editTitle" : "operations.schedules.newLabel")}
           </DialogTitle>
+          <div className="text-ui-sm text-foreground-subtle break-words">
+            {project && !project.projectless ? project.root : t("operations.schedules.projectless")}
+          </div>
           <Textarea
             id="scheduled-edit-objective"
             aria-label={t("operations.schedules.objective")}
@@ -185,6 +197,45 @@ export function ScheduledTaskDialog({
             onChange={(event) => set({ objective: event.target.value })}
           />
           <div className="scheduled-edit-group">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+              <span id="scheduled-edit-model">{t("operations.schedules.model")}</span>
+              <Select
+                value={model}
+                disabled={!models?.length || saving}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  setModel(value);
+                  setEffort("default");
+                }}
+              >
+                <SelectTrigger aria-labelledby="scheduled-edit-model">
+                  <SelectValue>
+                    {(value: string) =>
+                      models?.find((entry) => modelKey(entry) === value)?.displayName ||
+                      t("operations.schedules.chooseModel")
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {(models ?? []).map((entry) => (
+                    <SelectItem key={modelKey(entry)} value={modelKey(entry)}>
+                      {entry.displayName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {!selected && (
+              <div role="status" className="text-ui-sm">
+                {models === null
+                  ? t("operations.schedules.reading")
+                  : catalogFailed
+                    ? t("operations.schedules.catalogFailed")
+                    : models.length
+                      ? t("operations.schedules.modelRequired")
+                      : t("chat.composer.noModelsGuidance")}
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
               <span id="scheduled-edit-repeat">{t("operations.schedules.repeat")}</span>
               <Select
@@ -321,34 +372,6 @@ export function ScheduledTaskDialog({
           </div>
           {advanced && (
             <div id="scheduled-edit-advanced" className="scheduled-edit-group">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-                <span id="scheduled-edit-model">{t("operations.schedules.model")}</span>
-                <Select
-                  value={model}
-                  disabled={models === null}
-                  onValueChange={(value) => {
-                    if (!value) return;
-                    setModel(value);
-                    setEffort("default");
-                  }}
-                >
-                  <SelectTrigger aria-labelledby="scheduled-edit-model">
-                    <SelectValue>
-                      {(value: string) =>
-                        models?.find((entry) => modelKey(entry) === value)?.displayName ??
-                        t("operations.schedules.chooseModel")
-                      }
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(models ?? []).map((entry) => (
-                      <SelectItem key={modelKey(entry)} value={modelKey(entry)}>
-                        {entry.displayName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
               {!!selected?.reasoningEffortOptions.length && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
                   <span id="scheduled-edit-effort">{t("operations.schedules.effort")}</span>
@@ -386,7 +409,8 @@ export function ScheduledTaskDialog({
             </Button>
             <Button
               shape="pill"
-              disabled={saving || !form.objective.trim()}
+              variant="default"
+              disabled={saving || !form.objective.trim() || !selected?.providerId}
               onClick={() => void save()}
             >
               {saving
@@ -420,6 +444,7 @@ export function ScheduledTaskEditDialog({
     <ScheduledTaskDialog
       key={base.revision}
       task={base}
+      project={project}
       action={action}
       onClose={onClose}
       onSubmit={async (values) => {

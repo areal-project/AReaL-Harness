@@ -63,9 +63,15 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   localStorage.setItem(key + ":efforts", JSON.stringify({ ["test/" + longModel]: "high" }));
   localStorage.setItem(key + ":permission", "ask");
   const mode = new URLSearchParams(location.search).get("composer");
+  const projectless = mode === "first-launch";
+  const empty =
+    projectless || mode === "empty-project" || mode === "no-model" || mode === "schedule-empty";
+  if (projectless) localStorage.removeItem("areal-gui:project");
   const projects = [["A", "B", "N"], ["C", "D"], ["H"]].map((ids, index) => ({
     id: "p" + index,
     root: "/fixture/p" + index,
+    projectless,
+    modelCatalogReady: mode !== "empty-project",
     state: {
       connected: index !== 2,
       hostState: index === 2 ? "stopped" : "ready",
@@ -89,7 +95,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
     configurations: {},
     outcomes: {},
     profiles: [],
-    models: (mode === "no-model" ? [] : [longModel, shortModel]).map((modelId) => ({
+    models: (empty ? [] : [longModel, shortModel]).map((modelId) => ({
       providerId: "test",
       modelId,
       isDefault: modelId === longModel,
@@ -100,7 +106,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   }));
   let snapshot: Snapshot = {
     revision: 1,
-    projects,
+    projects: projectless ? [{ ...projects[0], summaries: [] }] : projects,
     connection: { state: "ready" },
     library: { projects: {}, threads: {}, projectOrder: projects.map((p) => p.id), settings: {} },
   };
@@ -165,6 +171,14 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   Object.assign(window, {
     composerProbe: {
       events,
+      confirmCatalog() {
+        snapshot = {
+          ...snapshot,
+          revision: (snapshot.revision ?? 0) + 1,
+          projects: snapshot.projects.map((p) => ({ ...p, modelCatalogReady: true })),
+        };
+        for (const listener of listeners) listener(snapshot);
+      },
       holdNextMeter() {
         lateMeter = true;
       },
@@ -278,6 +292,78 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       },
     },
     async command(name, params) {
+      if (name === "chatgpt" && "operation" in params && params.operation === "status") {
+        return {
+          ok: true,
+          value: {
+            authenticated: false,
+            state: "signed_out",
+            email: null,
+            planType: null,
+            modelError: null,
+            error: null,
+            diagnostic: null,
+            login: null,
+            models: [],
+            billing: "subscription",
+            catalog: null,
+          },
+        };
+      }
+      if (name === "projectless" && "operation" in params) {
+        if (params.operation === "prepare")
+          return { ok: true, value: { projectId: "p0", cwd: "/fixture/p0" } };
+        if (params.operation === "catalog") {
+          events.push("catalog");
+          return {
+            ok: true,
+            value: {
+              models: projects[0].models.map((item) => ({
+                ...item,
+                displayName: item.modelId,
+                parameters: {},
+              })),
+              lastAcceptedModel: empty
+                ? null
+                : {
+                    model: { providerId: "test", modelId: shortModel },
+                    modelId: shortModel,
+                    reasoningEffort: null,
+                    acceptedAt: 1,
+                  },
+            },
+          };
+        }
+      }
+      if (
+        mode === "degraded" &&
+        name === "providers" &&
+        "operation" in params &&
+        params.operation === "list"
+      ) {
+        events.push("providers.read");
+        if (events.filter((n) => n === "providers.read").length === 1)
+          return {
+            ok: false,
+            error: { code: "CAPABILITY_UNAVAILABLE", message: "Host command failed" },
+          };
+        return {
+          ok: true,
+          value: {
+            path: "/fixture/config.toml",
+            revision: "r1",
+            data: [],
+            defaultModel: null,
+            credentialStates: {},
+            credentialSources: {},
+            effective: {},
+            projects: [],
+            pendingApply: false,
+            application: { kind: "applied", revision: "r1" },
+            definitions: [],
+          },
+        };
+      }
       if (
         name === "workspace" &&
         "operation" in params &&

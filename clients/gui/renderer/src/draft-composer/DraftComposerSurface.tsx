@@ -263,6 +263,11 @@ export function renderDraftComposerSurface(
                 !comments.length &&
                 !skills.selected.length)
           }
+          blockedSubmitMessage={
+            modelReady && project.modelCatalogReady && !project.models.length && !desktopUnsupported
+              ? t("chat.composer.connectBeforeSending")
+              : undefined
+          }
           submitDisabledReason={
             desktopUnsupported && !goalMode ? t("backend.updateRequired") : undefined
           }

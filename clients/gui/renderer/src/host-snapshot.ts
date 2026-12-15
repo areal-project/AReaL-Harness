@@ -93,6 +93,7 @@ export type ReadProject = Record<string, unknown> & {
   logicalProjectId?: string;
   root: string;
   projectless: boolean;
+  modelCatalogReady?: boolean;
   models: readonly unknown[];
   profiles: readonly unknown[];
   configurations: Record<string, unknown>;
@@ -720,6 +721,7 @@ export function createHostSnapshotProjector(
         threadTargets.set(`${logicalId}:${threadId}`, project.projectId);
       const value: ReadProject = {
         ...auxiliary,
+        modelCatalogReady: Array.isArray(auxiliary?.models),
         models: Array.isArray(auxiliary?.models) ? auxiliary.models : [],
         profiles: Array.isArray(auxiliary?.profiles) ? auxiliary.profiles : [],
         id,

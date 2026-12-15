@@ -353,8 +353,8 @@ export const commonMessages = {
   "common.navigation.organize": { "zh-CN": "侧栏整理", en: "Organize sidebar" },
   "common.navigation.markAllRead": { "zh-CN": "全部标为已读", en: "Mark all as read" },
   "common.navigation.openProject": {
-    "zh-CN": "打开项目以开始",
-    en: "Open a project to get started",
+    "zh-CN": "打开项目（可选）",
+    en: "Open a project (optional)",
   },
   "common.navigation.tasks": { "zh-CN": "任务", en: "Tasks" },
   "common.navigation.taskSection": { "zh-CN": "独立任务分类", en: "Independent tasks section" },
@@ -675,7 +675,7 @@ export const commonMessages = {
   "chat.context.changesRegion": { "zh-CN": "工作区改动", en: "Workspace changes" },
   "chat.context.sources": { "zh-CN": "来源", en: "Sources" },
   "chat.context.addSource": { "zh-CN": "添加来源", en: "Add source" },
-  "chat.context.addSchedule": { "zh-CN": "添加定时任务", en: "Add schedule" },
+  "chat.context.addSchedule": { "zh-CN": "让助手帮我安排", en: "Ask the assistant to schedule" },
   "chat.context.changeScope": {
     "zh-CN": "工作区未暂存 · {count} 个文件",
     en: "Unstaged workspace changes · {count} files",
@@ -957,6 +957,11 @@ export const commonMessages = {
     en: "{model} does not support reasoning effort {effort}. Choose another in the model menu.",
   },
   "chat.composer.effortUnspecified": { "zh-CN": "默认", en: "Default" },
+  "chat.composer.connectModel": { "zh-CN": "连接模型", en: "Connect a model" },
+  "chat.composer.connectBeforeSending": {
+    "zh-CN": "请先连接模型再发送，草稿已保留。",
+    en: "Connect a model before sending. Your draft is still here.",
+  },
   "chat.composer.noModels": { "zh-CN": "暂无可用模型", en: "No models available" },
   "chat.composer.noModelsReason": {
     "zh-CN": "还没有可用的模型，先在右下角配置一个模型再发送",

@@ -3,6 +3,7 @@ import { $getRoot, $getSelection, $isRangeSelection, createEditor } from "lexica
 import { PromptMentionNode, $isPromptMentionNode } from "./nodes/PromptMentionNode.js";
 import { $createPromptParagraph, $getPromptMarkdown } from "./promptSerialization.js";
 import { buildPluginMentionMarkdown } from "./mentionMarkdown.js";
+import { PROGRAMMATIC_UPDATE_TAG } from "../lib/editorUpdateTags.js";
 import { registerPluginMentionMetadata } from "./pluginMentionMetadata.js";
 
 const mention = (name: string) => ({
@@ -15,6 +16,27 @@ const mention = (name: string) => ({
 });
 
 describe("plugin reference metadata", () => {
+  it("keeps a catalog refresh out of the next input after a plain-text selection change", async () => {
+    const editor = createEditor({ nodes: [PromptMentionNode] });
+    editor.update(() => $getRoot().append($createPromptParagraph("before")), { discrete: true });
+    // 关闭技能菜单会先恢复选区，同一轮刷新目录时草稿里还没有引用节点。
+    editor.update(() => $getRoot().selectEnd());
+    const stop = registerPluginMentionMetadata(editor, [mention("Current name")]);
+    await Promise.resolve();
+    const tags = new Set<string>();
+    const listen = editor.registerUpdateListener((update) => {
+      for (const tag of update.tags) tags.add(tag);
+    });
+    editor.update(() => $getRoot().getAllTextNodes()[0]!.setTextContent("before $fixture"), {
+      discrete: true,
+      tag: "user-input",
+    });
+    listen();
+    stop();
+    expect(tags.has("user-input")).toBe(true);
+    expect(tags.has(PROGRAMMATIC_UPDATE_TAG)).toBe(false);
+  });
+
   it.each([true, false])("normalizes pasted references with a catalog loaded first=%s", (first) => {
     const editor = createEditor({
       nodes: [PromptMentionNode],

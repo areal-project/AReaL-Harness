@@ -58,6 +58,7 @@ export type HostReadState =
       connection: "ready";
       freshness: "fresh" | "unavailable";
       value?: HostStatus;
+      degraded?: boolean;
       identity: ReadConnectionIdentity;
     };
 export type ReadConnectionIdentity = {
@@ -211,6 +212,10 @@ function uploadFailure(cause: unknown, submissionUnknown: boolean) {
 
 export class HostClient {
   #state: HostReadState = { connection: "offline", freshness: "unavailable" };
+  // 命令回执用 snapshot 对象身份判断是否换代。能力变化只更新展示，不替换连接身份。
+  #degradedStatus?: HostReadState;
+  #unavailable = new Set<string>();
+  #capabilityRequests = new Map<string, symbol>();
   #reads: ReadSnapshot = { shell: { state: "loading" }, session: { state: "unavailable" } };
   #listeners = new Set<() => void>();
   #readListeners = new Set<() => void>();
@@ -269,6 +274,7 @@ export class HostClient {
     options.events?.addEventListener("pageshow", this.#restore);
   }
   snapshot = () => this.#state;
+  serviceStatus = () => this.#degradedStatus ?? this.#state;
   readsSnapshot = () => this.#reads;
   watchedSnapshot = () => this.#watched.view;
   subscribe = (listener: () => void) => {
@@ -290,6 +296,9 @@ export class HostClient {
     };
   };
   #publish(state: HostReadState) {
+    this.#unavailable.clear();
+    this.#capabilityRequests.clear();
+    this.#degradedStatus = undefined;
     this.#state = state;
     for (const listener of this.#listeners) listener();
   }
@@ -868,7 +877,34 @@ export class HostClient {
   async workbench(method: string, params: JsonObject = {}, commandId?: string) {
     const transport = this.#transport;
     if (!transport?.write || !this.writable(method)) throw new Error("Host writes unavailable");
-    return transport.write(method, params, null, commandId);
+    const capability = method === "desktop.command" ? String(params.command) : method;
+    const request = Symbol();
+    this.#capabilityRequests.set(capability, request);
+    const report = (unavailable: boolean) => {
+      if (
+        this.#capabilityRequests.get(capability) !== request ||
+        this.#state.connection !== "ready" ||
+        this.#closed
+      )
+        return;
+      if (unavailable) this.#unavailable.add(capability);
+      else this.#unavailable.delete(capability);
+      const degraded = this.#unavailable.size > 0;
+      if (Boolean(this.#degradedStatus) === degraded) return;
+      this.#degradedStatus = degraded ? { ...this.#state, degraded: true } : undefined;
+      for (const listener of this.#listeners) listener();
+    };
+    try {
+      const result = await transport.write(method, params, null, commandId);
+      report(false);
+      return result;
+    } catch (error) {
+      if (record(error) && error.code === "CAPABILITY_UNAVAILABLE") report(true);
+      throw error;
+    } finally {
+      if (this.#capabilityRequests.get(capability) === request)
+        this.#capabilityRequests.delete(capability);
+    }
   }
   commandStatus(projectId: string, commandId: string) {
     return this.query("command.read", projectId, { commandId });

@@ -101,6 +101,10 @@ export const browserHostMessages = {
     en: "Service status: {status}",
   },
   "hostRead.state.ready": { "zh-CN": "已连接", en: "Connected" },
+  "hostRead.state.degraded": {
+    "zh-CN": "已连接，部分功能暂不可用，请检查配置后重试",
+    en: "Connected, but some features are unavailable. Check your configuration and try again.",
+  },
   "hostRead.state.running": { "zh-CN": "运行中", en: "Running" },
   "hostRead.state.connecting": { "zh-CN": "连接中", en: "Connecting" },
   "hostRead.state.reconnecting": { "zh-CN": "重新连接中", en: "Reconnecting" },

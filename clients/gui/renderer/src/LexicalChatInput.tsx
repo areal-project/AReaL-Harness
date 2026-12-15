@@ -417,6 +417,7 @@ function selectAfterPromptMentionById(mentionId: string): boolean {
  */
 function KeyboardPlugin({
   onSubmit,
+  onBlockedSubmit,
   onModifiedSubmit,
   disabled,
   submitDisabled,
@@ -424,6 +425,7 @@ function KeyboardPlugin({
   enterSubmits,
 }: {
   onSubmit: (text: string) => LexicalSubmitResult;
+  onBlockedSubmit?: () => void;
   onModifiedSubmit?: (text: string) => LexicalSubmitResult;
   disabled?: boolean;
   submitDisabled?: boolean;
@@ -468,15 +470,20 @@ function KeyboardPlugin({
         if (scopedAction === "newline") {
           return false;
         }
+        const explainBlockedSubmit = () => {
+          if (!onBlockedSubmit || !text.trim()) return false;
+          event.preventDefault();
+          onBlockedSubmit();
+          return true;
+        };
         if (scopedAction === "send") {
           const modifiedScopedEnter = event.shiftKey || event.ctrlKey || event.metaKey;
           // 反转投递开启时带修饰组合让位主链（Ctrl+Enter = 反向 delivery，交付语义比键位更具体）
           if (!(modifiedScopedEnter && onModifiedSubmit)) {
             // 与主链裸 Enter 等价的门禁：无修饰组合受 submitDisabled / 手机视口 enterSubmits；
             // 带修饰组合不受视口门禁（与主链 onModifiedSubmit 路径一致）。
-            if (submitDisabled || (!modifiedScopedEnter && !enterSubmits)) {
-              return false;
-            }
+            if (!modifiedScopedEnter && !enterSubmits) return false;
+            if (submitDisabled) return explainBlockedSubmit();
             event.preventDefault();
             if (
               shouldSubmitLexicalEnter({
@@ -533,9 +540,8 @@ function KeyboardPlugin({
         // 当前请求进行中时，输入框仍允许继续编辑草稿，但此时不能再次提交。
         // 之前把状态直接映射成 disabled，导致输入和联想面板一起失效；如果只去掉 disabled，
         // Enter 又会误触发 submit 并清空草稿。这里在 submitDisabled 时把 Enter 退回给 Lexical 处理换行。
-        if (submitDisabled || !enterSubmits) {
-          return false;
-        }
+        if (!enterSubmits) return false;
+        if (submitDisabled) return explainBlockedSubmit();
 
         event.preventDefault();
 
@@ -704,6 +710,7 @@ function KeyboardPlugin({
     editor,
     enterSubmits,
     onModifiedSubmit,
+    onBlockedSubmit,
     onSubmit,
     submitDisabled,
   ]);
@@ -1302,6 +1309,7 @@ function PromptPredictionPlugin({ text, disabled }: { text?: string; disabled: b
 }
 
 interface LexicalChatInputProps {
+  onBlockedSubmit?: () => void;
   nextPrompt?: string;
   placeholder?: string;
   hidePlaceholder?: boolean;
@@ -1346,6 +1354,7 @@ export function LexicalChatInput({
   nextPrompt,
   disabled = false,
   submitDisabled = false,
+  onBlockedSubmit,
   allowSubmitWhenEmpty = false,
   enterSubmits = true,
   onSubmit,
@@ -1446,6 +1455,7 @@ export function LexicalChatInput({
           <TextContentPlugin onChange={onChange} touchInput={touchInput} />
           <KeyboardPlugin
             onSubmit={handleSubmit}
+            onBlockedSubmit={onBlockedSubmit}
             onModifiedSubmit={onModifiedSubmit}
             disabled={disabled}
             submitDisabled={submitDisabled}

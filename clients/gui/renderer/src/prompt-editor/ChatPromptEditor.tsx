@@ -70,6 +70,7 @@ export function ChatPromptEditor({
   submitDisabled = false,
   submitPending = false,
   submitDisabledReason,
+  blockedSubmitMessage,
   allowSubmitWhenEmpty = false,
   enterSubmits = true,
   submitLabel,
@@ -137,6 +138,7 @@ export function ChatPromptEditor({
   /** 仅阻止键盘提交并向辅助技术标示忙碌，不给发送按钮套原生 disabled 避免配置保存时闪烁。 */
   submitPending?: boolean;
   submitDisabledReason?: string;
+  blockedSubmitMessage?: string;
   allowSubmitWhenEmpty?: boolean;
   enterSubmits?: boolean;
   submitLabel: string;
@@ -199,7 +201,13 @@ export function ChatPromptEditor({
 }) {
   const { intl } = useZCodeIntl();
   const submitDescriptionId = useId();
-  const submitBlockedReason = submitDisabled ? submitDisabledReason : undefined;
+  const [blockedAttempt, setBlockedAttempt] = useState(false);
+  useEffect(() => {
+    if (!blockedSubmitMessage) setBlockedAttempt(false);
+  }, [blockedSubmitMessage]);
+  const submitBlockedReason = submitDisabled
+    ? (submitDisabledReason ?? (blockedAttempt ? blockedSubmitMessage : undefined))
+    : undefined;
   // 本地提交通常在数十毫秒内完成；延迟 150ms 显示旋转态，避免发送按钮短闪加载圈后再切停止图标。
   const [showSpinner, setShowSpinner] = useState(false);
   useEffect(() => {
@@ -600,7 +608,15 @@ export function ChatPromptEditor({
           <>
             {topContent}
             {submitBlockedReason && (
-              <p id={submitDescriptionId} className="composer-submit-feedback" role="status">
+              <p
+                id={submitDescriptionId}
+                className={
+                  blockedSubmitMessage
+                    ? "text-ui-sm text-foreground-subtle"
+                    : "composer-submit-feedback"
+                }
+                role="status"
+              >
                 {submitBlockedReason}
               </p>
             )}
@@ -620,6 +636,11 @@ export function ChatPromptEditor({
             allowSubmitWhenEmpty={allowSubmitWhenEmpty}
             enterSubmits={enterSubmits}
             onSubmit={handleEditorSubmit}
+            onBlockedSubmit={
+              blockedSubmitMessage && !submitPending && !pendingReferences && !submitting
+                ? () => setBlockedAttempt(true)
+                : undefined
+            }
             onModifiedSubmit={
               onModifiedSubmit
                 ? (value) => (submissionBlocked() ? false : onModifiedSubmit(value))
