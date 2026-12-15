@@ -1376,11 +1376,21 @@ async function browserCandidate({
       );
     }
     await withLocal(async (sendLocal, receive) => {
+      // 崩溃注入只允许命中本次打开的浏览器。先确认上一轮已释放，再核对原命令回执。
+      assert.deepEqual(await readdir(scratch), [], "previous browser profile released");
       const commandId = randomUUID();
       await grant({ method: "browser.session.open", params: open, commandId });
       sendLocal("browser.session.open", { ...open, context, commandId });
-      const { result } = await receive();
-      const [profile] = await readdir(scratch);
+      const { result, error } = await receive();
+      assert(!error, "browser.session.open: " + error?.code);
+      assert.equal(result.commandId, commandId);
+      assert.equal(result.admissionState, "accepted", result.error?.code);
+      assert.equal(result.state.phase, "ready");
+      assert.deepEqual(result.state.fence.page.target, target);
+      assert.equal(result.state.fence.page.providerGeneration, generation);
+      const profiles = await readdir(scratch);
+      assert.equal(profiles.length, 1, "one live browser profile for the accepted command");
+      const [profile] = profiles;
       const flag = "--user-data-dir=" + join(scratch, profile, "profile/data");
       const owned = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
         .split("\n")
