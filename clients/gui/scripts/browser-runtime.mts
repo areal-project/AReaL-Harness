@@ -64,6 +64,29 @@ export const runtimeName = "AReaL Browser Runtime.app";
 export const runtimeRoot = "Contents/Resources/areal-browser";
 export const descriptorName = "areal-browser-runtime-v1.json";
 export const runtimeArchive = "AReaL-Browser-Runtime-macos-arm64.dmg";
+
+export function runtimeDownloadSources(env: NodeJS.ProcessEnv, required: boolean) {
+  const mirror = env.AREAL_BROWSER_RUNTIME_MIRROR;
+  const descriptor = env.AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL;
+  const archive = env.AREAL_BROWSER_RUNTIME_ARCHIVE_URL;
+  if (descriptor === undefined && archive === undefined && mirror === undefined && !required)
+    return [];
+  const sources = mirror === undefined ? [descriptor, archive] : [mirror];
+  assert.ok(
+    mirror === undefined || (descriptor === undefined && archive === undefined),
+    "Choose either a browser runtime mirror or a descriptor and archive URL pair",
+  );
+  return sources.map((source) => {
+    assert.ok(source, "Missing browser runtime download source");
+    const url = URL.parse(source);
+    assert.ok(
+      url && url.protocol === "https:" && !url.username && !url.password && !/[?#]/.test(source),
+      "Direct HTTPS browser runtime sources are required",
+    );
+    return source;
+  });
+}
+
 const fixtureDigest = "0".repeat(64);
 const paths = Object.fromEntries(
   Object.entries<{ properties: { path: { const: string } } }>(
@@ -356,6 +379,13 @@ export async function readRuntimeContract(directory: string, fixture = false) {
   return contract;
 }
 
+export function verifyRuntimeRequirement(path: string, requirement: string) {
+  // 没有等号时 codesign 会将表达式当作文件路径。
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", "-R", "=" + requirement, path], {
+    stdio: "pipe",
+  });
+}
+
 export async function exportRuntimeDescriptor(directory: string, teamId?: string) {
   const app = join(directory, runtimeName);
   const base = join(app, runtimeRoot);
@@ -375,14 +405,7 @@ export async function exportRuntimeDescriptor(directory: string, teamId?: string
         ? "sealed-resource"
         : `identifier "${id}" and anchor apple generic and certificate leaf[subject.OU] = "${teamId}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
     pins[name] = { ...pin, expectedCodeRequirements };
-    if (id && !fixture)
-      execFileSync("/usr/bin/codesign", [
-        "--verify",
-        "--strict",
-        "-R",
-        expectedCodeRequirements,
-        join(base, pin.path),
-      ]);
+    if (id && !fixture) verifyRuntimeRequirement(join(base, pin.path), expectedCodeRequirements);
   }
   const { inventory, bytes } = await runtimeInventory(app);
   const archive = join(directory, runtimeArchive);
