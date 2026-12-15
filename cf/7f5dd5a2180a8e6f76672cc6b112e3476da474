@@ -1,0 +1,42 @@
+clients/gui/renderer/src/messages/useReadingLayout.interleaving.test.ts
+  s_ae628ab3024671::t_6487fe0e6f5f4e 421-442
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_ae628ab3024671::t_6487fe0e6f5f4e 1060-1062,1076
+clients/gui/renderer/src/conversationReadingDom.ts
+  s_ae628ab3024671::t_6487fe0e6f5f4e 78
+clients/gui/renderer/src/messages/preserveReadingPosition.ts
+  s_ae628ab3024671::t_6487fe0e6f5f4e 237-246
+clients/gui/renderer/src/App.tsx
+  s_ae628ab3024671::t_6487fe0e6f5f4e 759-765
+clients/gui/packages/ui/src/workbench/workbench-shell/panel-motion.ts
+  s_ae628ab3024671::t_6487fe0e6f5f4e 38
+clients/gui/renderer/src/components/ai-elements/message-loading.test.tsx
+  s_ae628ab3024671::t_6487fe0e6f5f4e 9-22
+clients/gui/scripts/support/composer-pointer.mjs
+  s_ae628ab3024671::t_6487fe0e6f5f4e 146-154
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_ae628ab3024671::t_6487fe0e6f5f4e 582-611
+clients/gui/renderer/src/components/ai-elements/message.tsx
+  s_ae628ab3024671::t_6487fe0e6f5f4e 95-103,116
+clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx
+  s_ae628ab3024671::t_6487fe0e6f5f4e 675-686
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "cf7f5dd5a2180a8e6f76672cc6b112e3476da474",
+  "prompts": {},
+  "sessions": {
+    "s_ae628ab3024671": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27921-8a70-73e0-8498-bc912c0a29e5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6487fe0e6f5f4e": 1
+  }
+}
