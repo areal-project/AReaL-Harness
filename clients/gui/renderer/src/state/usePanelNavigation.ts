@@ -47,7 +47,17 @@ export function usePanelNavigation(
     setTerminalOpen(false);
     workspacePanels.selectPanel(create ? addTerminal(owner) : ensureTerminal(owner));
   };
+  const focusFrame = React.useRef<number | undefined>(undefined);
+  const cancelFocusReturn = () => {
+    if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = undefined;
+  };
+  React.useLayoutEffect(() => {
+    if (panel) cancelFocusReturn();
+  }, [panel]);
+  React.useLayoutEffect(() => cancelFocusReturn, [projectId, threadId]);
   const hidePanel = () => {
+    cancelFocusReturn();
     const returning =
       panel === "side-chat" ||
       panel === "side-chat-history" ||
@@ -63,11 +73,11 @@ export function usePanelNavigation(
     if (contextReturn.current && (panel === "subagents" || panel.startsWith("agent:"))) {
       const restore = contextReturn.current;
       contextReturn.current = null;
-      requestAnimationFrame(restore);
+      focusFrame.current = requestAnimationFrame(restore);
       return;
     }
     if (returning)
-      requestAnimationFrame(() => {
+      focusFrame.current = requestAnimationFrame(() => {
         if (previewOwner.current !== owner) return;
         if (
           trigger?.route === owner &&

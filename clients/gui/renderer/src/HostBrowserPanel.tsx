@@ -1,6 +1,7 @@
 import { HostSelection, type Selection } from "./host-browser/HostSelection.js";
 import { HumanResources } from "./host-browser/HumanResources.js";
-import { useEffect, useRef, useState } from "react";
+import { PanelExiting } from "./app-shell/PanelPresence.js";
+import { useContext, useEffect, useRef, useState } from "react";
 import { browserFeatures } from "./host-browser-preview.js";
 import { browserLabel } from "./browserPreview.js";
 import type { Action, Data, PreviewRequest } from "./services.js";
@@ -31,7 +32,9 @@ export function HostBrowserPanel({
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const { t } = useI18n();
+  const exiting = useContext(PanelExiting);
   useEffect(() => {
+    if (exiting) return;
     const owner = { projectId, threadId, pageId };
     let alive = true;
     const update = (value: Data | null) => {
@@ -84,7 +87,7 @@ export function HostBrowserPanel({
       off?.();
       void services.preview({ ...owner, operation: "hide" }).catch(() => {});
     };
-  }, [services, projectId, threadId, pageId]);
+  }, [services, projectId, threadId, pageId, exiting]);
   const owner = { projectId, threadId, pageId: selected };
   async function run(request: PreviewRequest) {
     if (busy) return;

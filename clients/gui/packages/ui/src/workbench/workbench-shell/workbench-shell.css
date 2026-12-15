@@ -351,10 +351,16 @@
   background: transparent;
   box-shadow: var(--shadow-overlay);
 }
-.work-area:has(> .work-surface[data-panel-transition]) > .workspace-side-panel {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: var(--panel-transition-width);
+/* 面板始终保留首选宽度，由中栏推动，超出工作区的部分裁掉。 */
+.work-area:has(> .work-surface[data-panel-transition]) {
+  overflow: clip;
+}
+.workspace-side-panel[data-exiting] {
+  display: none;
+  pointer-events: none;
+}
+.work-area:has(> .work-surface[data-panel-transition]) > .workspace-side-panel[data-exiting] {
+  display: flex;
 }
 .workspace-side-panel > .panel-resource-layout {
   background: var(--color-background);
