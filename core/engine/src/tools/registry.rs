@@ -615,6 +615,14 @@ impl Registry {
                         fields.remove("permissionRequest");
                     }
                 }
+                if !can_request
+                    && matches!(tool.backend, Backend::Core)
+                    && tool.definition.name == "edit_files"
+                    && let Some(fields) =
+                        parameters["properties"]["files"]["items"]["properties"].as_object_mut()
+                {
+                    fields.remove("permissionRequest");
+                }
                 json!({"type":"function","function":{"name":tool.definition.name,"description":description,"parameters":parameters}})
             })
             .collect()

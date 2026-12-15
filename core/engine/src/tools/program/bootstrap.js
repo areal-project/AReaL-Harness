@@ -15,6 +15,48 @@
     nativeResults.add(result);
     nativeIds.set(result, result.itemId);
     originalViews.set(result, stringify({ itemId: result.itemId, data: result.data }));
+    // 非枚举只读视图对齐模型对 read_file/read_tool_result 的常用字段访问，不改变 JSON 序列化与原始收据。
+    if (result && result.data && typeof result.data === "object") {
+      const data = result.data;
+      if (Array.isArray(data.lines)) {
+        if (!("source" in data)) {
+          Object.defineProperty(data, "source", {
+            configurable: true,
+            get() {
+              return Array.isArray(this.lines)
+                ? this.lines.map((line) => (typeof line?.text === "string" ? line.text : "")).join("")
+                : undefined;
+            },
+          });
+        }
+        if (!("firstLine" in data)) {
+          Object.defineProperty(data, "firstLine", {
+            configurable: true,
+            get() {
+              return Array.isArray(this.lines) && this.lines.length > 0
+                ? this.lines[0]?.number
+                : this.offset;
+            },
+          });
+        }
+        if (!("lineCount" in data)) {
+          Object.defineProperty(data, "lineCount", {
+            configurable: true,
+            get() {
+              return Array.isArray(this.lines) ? this.lines.length : undefined;
+            },
+          });
+        }
+      }
+      if (typeof data.text === "string" && !("content" in data)) {
+        Object.defineProperty(data, "content", {
+          configurable: true,
+          get() {
+            return this.text;
+          },
+        });
+      }
+    }
     return result;
   }
   function readBatch(calls) {

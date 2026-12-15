@@ -570,8 +570,8 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
     fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
         json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
     }
-    let path = json!({"type":"string","description":"Workspace path: src/main.py, . or workspace://repo/…; no parent traversal. External absolute paths need host access; approval may apply."});
-    let process_id = json!({"type":"string","description":"Copy the complete returned processId; never reconstruct it or substitute a cursor."});
+    let path = json!({"type":"string","description":"Workspace path (e.g. src/main.py, ., workspace://repo/...); no '..'; external paths need host access."});
+    let process_id = json!({"type":"string","description":"Exact returned processId; never reconstruct or use a cursor."});
     let mut definitions = vec![
         tool(
             "task_state",
@@ -593,7 +593,7 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         ),
         tool(
             "image_read",
-            "Read PNG/JPEG/WebP or GIF from the workspace or workspace://scratch as visual content. GIF defaults to sampled first/middle/last composited frames with frame count and timestamps; use zero-based frameIndex or timeMs to inspect omitted intervals. Crop uses original pixels. maxDimension defaults to 2048; each PNG view is reduced to at most 1 MiB. Runtime crops/resizes before transfer: source bytes are not sent to Core. maxViewBytes (4096..1048576, default 1 MiB) bounds each derived PNG. Source limits remain 8 MiB/32 megapixels; decoding time, memory, permissions and actual derived-output bytes retain Runtime budgets. No external image dependency or automatic command recovery. GIF decoding is bounded.",
+            "Read PNG/JPEG/WebP/GIF from workspace or workspace://scratch as visual content (source limit 8 MiB/32 MP). GIF samples first/middle/last frames with count/timestamps; use 0-based frameIndex or timeMs for specific frames. Crop uses original pixels; Runtime resizes views to maxDimension (default 2048) and maxViewBytes (default 1 MiB).",
             json!({"path":path,"frameIndex":{"type":"integer","minimum":0,"maximum":4095},"timeMs":{"type":"number","minimum":0},"maxDimension":{"type":"integer","minimum":64,"maximum":4096},"maxViewBytes":{"type":"integer","minimum":4096,"maximum":1048576},"crop":{"type":"object","properties":{"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1}},"required":["x","y","width","height"],"additionalProperties":false}}),
             &["path"],
         ),
@@ -635,20 +635,20 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         ),
         tool(
             "environment_info",
-            "Inspect public project/test declarations and available interpreters: PATH, active/project environments and public conda inventory; at most four probes. Explicit executables override discovery (empty skips probes). Reports actual paths, pytest availability, omitted candidates and source fingerprints. Reuse unchanged observations; recheck after relevant changes. No activation, recursive scan, install or test execution; observations never certify a test pass.",
+            "Inspect public project/test declarations and interpreters (PATH, active/project envs, conda; up to 4 probes; explicit executables override, [] skips probes). Reports paths, pytest availability and fingerprints; reuse while unchanged. Read-only probe only, never certifies tests.",
             json!({"cwd":path,"executables":{"type":"array","maxItems":4,"items":{"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":1024},"kind":{"enum":["python","node"]}},"required":["name","kind"],"additionalProperties":false}}}),
             &[],
         ),
         tool(
             "verify_command",
-            "Run an already-selected test/build executable directly; use run_command for shell pipelines. Saves full output and a source/command/environment-bound receipt. In tool_program use await collect(await tools.verify_command(input.check)). Inspect exitCode and verification.outputTail; changed conditions invalidate reuse. Blender Python checks require nonzero --python-exit-code before the script/expression. Exit zero does not certify assertion coverage.",
+            "Run a selected test/build executable directly (use run_command for shell pipelines) and record a source/environment-bound receipt. In tool_program use await collect(await tools.verify_command(input.check)). Check exitCode and verification.outputTail (Blender Python requires --python-exit-code 1 before script); exit 0 does not certify assertion coverage.",
             json!({"argv":{"type":"array","items":{"type":"string"},"minItems":1},"cwd":path,"timeoutMs":{"type":"integer","minimum":1},"yieldMs":{"type":"integer","minimum":0}}),
             &["argv"],
         ),
         tool(
             "run_command",
             &format!(
-                "Run command text with bash -o pipefail -c, or pass argv for a direct executable. Supply exactly one of command/argv; argv does not interpret shell operators. Collects output until completion or the wait budget, up to yieldMs (default {}, or {} for PTY). If only waiting/collection follows, use collect(await tools.run_command(...)) inside tool_program. Early yield outside collect is for independent work or interactive judgment. Inspect commandStatus and outputReadComplete. Non-PTY stdin is closed by default (legacy configurations may keep it open); stdinOpen explicitly selects open/closed. Use stdinOpen=true only when intending to write input, then write_process(close=true) to send EOF. Shell redirection still works. A running silent process is not proof it needs input; inspect its command and input contract before waiting or terminating. Shell-backgrounded processes (& or nohup) are reclaimed when the shell exits unless detach=true. For long-running work, start the executable directly with yieldMs, then poll its processId with read_process in this Turn. Turn completion reclaims ordinary commands (detach=false). Set detach=true (unrestricted full-access only, incompatible with tty/stdinOpen) only when the user task explicitly requires starting a persistent background daemon or server that must remain running after this command and session exit; launch the daemon in the background with trailing '&' and stdio redirected to a persistent path outside scratchPath/TMPDIR (e.g. 'nohup cmd >/tmp/service.log 2>&1 </dev/null &') so the shell exits immediately while the daemon stays alive, then verify readiness in a subsequent check.",
+                "Run command via bash -o pipefail -c, or argv directly without shell parsing (supply exactly one of command/argv). Waits up to yieldMs (default {}, PTY {}); inside tool_program use collect(await tools.run_command(...)) unless yielding early for independent/interactive work. Check commandStatus and outputReadComplete. Non-PTY stdin defaults to closed; set stdinOpen=true only to write via write_process(close=true for EOF), and inspect input contracts before terminating silent processes. Ordinary commands (detach=false) and shell '&'/nohup children are reclaimed when the shell or Turn exits; use yieldMs + read_process for long in-Turn work. Set detach=true (unrestricted full-access only, no tty/stdinOpen) only when the task explicitly requires a persistent daemon surviving session exit: background with trailing '&' and redirect stdio outside scratchPath/TMPDIR (e.g. 'nohup cmd >/tmp/service.log 2>&1 </dev/null &'), then verify readiness.",
                 policy.command_wait_ms, policy.pty_wait_ms
             ),
             json!({"command":{"type":"string","minLength":1},"argv":{"type":"array","items":{"type":"string"},"minItems":1},"cwd":path,"timeoutMs":{"type":"integer","minimum":1},"yieldMs":{"type":"integer","minimum":0},"tty":{"type":"boolean","default":false},"stdinOpen":{"type":"boolean","default":false},"detach":{"type":"boolean","default":false}}),
@@ -657,7 +657,7 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         tool(
             "read_process",
             &format!(
-                "Collect output until completion or waitMs (default {}; 0 drains retained output without waiting). Auto collects up to 1 MiB/512 Runtime pages per call; the model preview is bounded to {} bytes. Collected output may be omitted from the preview, with a rawResult reference. Process completion, outputReadComplete and evidence sufficiency are distinct. No fixed wait ceiling; Turn deadline and cancellation still apply. Omit after to resume this Turn's last returned cursor. Explicit null starts at the earliest retained output. Set view=raw to disable folding and inspect original output, including on every continuation. Check state, exitCode and stopReason; gap means older output was lost.",
+                "Collect process output until completion or waitMs (default {}; 0 drains without waiting; subject to Turn deadline). Auto collects up to 1 MiB/512 pages with a {}-byte preview (omitted sections expose rawResult). Omit after to resume cursor, or pass null for earliest retained output; pass view=raw on every call to disable folding. Check state, exitCode, outputReadComplete and stopReason; gap means older output was lost.",
                 policy.read_wait_ms, policy.output_page_bytes
             ),
             json!({"processId":process_id,"after":{"type":["string","null"]},"waitMs":{"type":"integer","minimum":0,"default":policy.read_wait_ms},"view":{"type":"string","enum":["auto","raw"],"default":"auto"}}),
@@ -1655,7 +1655,11 @@ impl Engine {
                 );
             }
         }
-        if parent_call_id.is_none() && matches!(call.name.as_str(), "run_command" | "read_process")
+        if parent_call_id.is_none()
+            && matches!(
+                call.name.as_str(),
+                "run_command" | "read_process" | "verify_command"
+            )
         {
             compact_settled_command_metadata(&mut result);
         }
@@ -2510,7 +2514,7 @@ fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
     }
 }
 
-fn compact_settled_command_metadata(result: &mut Value) {
+pub(super) fn compact_settled_command_metadata(result: &mut Value) {
     let clean_settled = result["state"] == "exited"
         && result["outputClosed"] == true
         && result["outputReadComplete"] == true

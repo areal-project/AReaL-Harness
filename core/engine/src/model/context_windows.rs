@@ -1,5 +1,6 @@
 // API 总窗口；输入预算仍需扣除输出预留。来源见 docs/guides/configuration.md。
 const CONTEXT_WINDOWS: &[(&str, usize)] = &[
+    ("gpt-6.3-astra", 272_000),
     ("gpt-6.2-sol", 1_050_000),
     ("gpt-6.2-terra", 1_050_000),
     ("gpt-6.2-astra", 450_000),
@@ -70,8 +71,10 @@ pub(crate) fn subscription_context_window(model_id: &str) -> Option<usize> {
     match model_id {
         "gpt-6.2-sol" | "gpt-6.2-terra" | "gpt-6.2-astra" | "gpt-6.2-luna" | "gpt-6.1-sol"
         | "gpt-6.1-terra" => Some(500_000),
-        "gpt-6-astra" | "gpt-6-sol" | "gpt-6-luna" | "gpt-5.6-sol" | "gpt-5.6-terra"
-        | "gpt-5.6-luna" | "gpt-5.5" | "gpt-5.4" | "gpt-5.4-mini" => Some(272_000),
+        "gpt-6.3-astra" | "gpt-6-astra" | "gpt-6-sol" | "gpt-6-luna" | "gpt-5.6-sol"
+        | "gpt-5.6-terra" | "gpt-5.6-luna" | "gpt-5.5" | "gpt-5.4" | "gpt-5.4-mini" => {
+            Some(272_000)
+        }
         "gpt-5.3-codex-spark" => Some(128_000),
         _ => None,
     }

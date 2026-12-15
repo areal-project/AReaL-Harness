@@ -170,6 +170,7 @@ impl Engine {
                                 apply_output_view(&mut data, argv);
                             }
                             verification_view(&mut data);
+                            super::compact_settled_command_metadata(&mut data);
                             (data != selected["data"]).then_some(data)
                         })
                         .flatten();
@@ -2363,6 +2364,116 @@ mod repeated_projection_tests {
                 .get("unchangedObservation")
                 .is_none()
         );
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn tool_program_selected_settled_command_compacts_boilerplate_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(PendingModel(entered.clone())),
+            Limits::default(),
+        )
+        .unwrap();
+        let thread = engine.create("/fixture".into()).await.unwrap();
+        engine
+            .start(&thread.id, vec![Input::text("observe")])
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), entered.notified())
+            .await
+            .unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let settled_data = json!({
+            "processId": "p-settled",
+            "state": "exited",
+            "returnReason": "completed",
+            "exitCode": 0,
+            "signal": null,
+            "sandboxDenied": false,
+            "stopReason": null,
+            "stdout": "all passed\n",
+            "stderr": "",
+            "stdoutBytes": 11,
+            "stderrBytes": 0,
+            "outputPageBytes": 8192,
+            "nextCursor": "c1",
+            "outputClosed": true,
+            "gap": false,
+            "truncated": false,
+            "commandStatus": "succeeded",
+            "cleanupConfirmed": true,
+            "processComplete": true,
+            "outputReadComplete": true,
+            "collectedFromCursor": null,
+            "collectionLimitBytes": 1048576,
+            "collectionPages": 1,
+            "evidenceStatus": "collected",
+            "outputIntegrity": "retained",
+            "nextAction": "Retained output has been read to its end.",
+            "requestedOutputView": "auto",
+            "effectiveTimeoutMs": 600000,
+            "stdinMode": "closed"
+        });
+        let raw = json!({
+            "completed": true,
+            "children": [{"itemId": "child-1", "tool": "run_command", "status": "completed", "success": true}],
+            "contentItems": [{
+                "type": "inputText",
+                "nativeTool": "run_command",
+                "text": json!({"itemId": "child-1", "data": settled_data}).to_string()
+            }]
+        });
+        let prepared = engine
+            .prepare_program_result(&cell, "prog-1", &raw)
+            .await
+            .unwrap();
+        let selected: Value =
+            serde_json::from_str(prepared.value["contentItems"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(selected["data"]["stdout"], "all passed\n");
+        assert_eq!(selected["data"]["exitCode"], 0);
+        assert!(selected["data"].get("collectionLimitBytes").is_none());
+        assert!(selected["data"].get("nextAction").is_none());
+        assert!(selected["data"].get("effectiveTimeoutMs").is_none());
+        assert!(selected["data"].get("stdoutBytes").is_none());
+        let item: Item = serde_json::from_value(json!({
+            "type": "dynamicToolCall",
+            "id": "prog-1",
+            "tool": "tool_program",
+            "callId": "prog-1",
+            "arguments": {},
+            "status": "completed",
+            "success": true,
+            "contentItems": [{"type": "inputText", "text": prepared.value.to_string()}],
+            "execution": {
+                "runtimeEpoch": "epoch",
+                "scopeId": "scope",
+                "operationId": "operation",
+                "outcome": "succeeded",
+                "resultSnapshot": prepared.snapshot
+            }
+        }))
+        .unwrap();
+        cell.state
+            .lock()
+            .await
+            .thread
+            .turns
+            .last_mut()
+            .unwrap()
+            .items
+            .push(item);
+        let page = engine
+            .read_tool_result(&cell, &json!({"resultId": "prog-1"}))
+            .await
+            .unwrap();
+        let saved: Value = serde_json::from_str(page["text"].as_str().unwrap()).unwrap();
+        let saved_selected: Value =
+            serde_json::from_str(saved["contentItems"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(saved_selected["data"]["collectionLimitBytes"], 1048576);
         engine.shutdown().await;
     }
 }

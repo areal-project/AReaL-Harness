@@ -209,6 +209,7 @@ Optional model catalog field `reportedContextWindowTokens` (per-model `reported_
 
 | Exact model | Built-in API window (tokens) | GPT subscription without a report |
 | --- | ---: | ---: |
+| `gpt-6.3-astra` | 272000 | 272000 |
 | `gpt-6.2-sol`, `gpt-6.2-terra`, `gpt-6.2-luna` | 1050000 | 500000 |
 | `gpt-6.2-astra` | 450000 | 500000 |
 | `gpt-6.1-sol`, `gpt-6.1-terra` | 1050000 | 500000 |

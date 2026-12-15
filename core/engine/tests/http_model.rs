@@ -1383,6 +1383,7 @@ async fn prefix_summary_preserves_http_input_and_schema_but_rejects_tool_emissio
 fn known_context_capacities_preserve_explicit_overrides_and_unknown_models() {
     use areal_engine::model::{Model, ModelOptions};
     for (name, expected) in [
+        ("gpt-6.3-astra", Some(272_000)),
         ("gpt-6.2-sol", Some(1_050_000)),
         ("gpt-6.2-terra", Some(1_050_000)),
         ("gpt-6.2-astra", Some(450_000)),

@@ -702,7 +702,9 @@ impl Engine {
         if self.extensions.policy.execution_focus {
             prefix.push(Message::text("system", agents::EXECUTION_FOCUS));
         }
-        if self.extensions.agents.is_none()
+        let inline_delegation = instructions.is_some_and(|text| text != model::CHAT_RUNTIME_STATUS);
+        if !inline_delegation
+            && self.extensions.agents.is_none()
             && !cell.research
             && self.limits.max_children_per_turn > 0
             && self.limits.max_agent_depth > 0
@@ -809,7 +811,14 @@ impl Engine {
             }
             .to_owned(),
         );
-        let (configuration, base_network_policy, can_request, active_model) = {
+        let (
+            configuration,
+            base_network_policy,
+            can_request,
+            active_model,
+            native_child_instructions,
+            native_parent_instructions,
+        ) = {
             let state = cell.state.lock().await;
             let active_model = state.active.as_ref().map_or_else(
                 || self.model.name().to_owned(),
@@ -837,20 +846,97 @@ impl Engine {
                 &state.thread,
                 cell.research,
             );
-            (configuration, network, can_request, active_model)
+            let native_enabled = self.extensions.agents.is_none()
+                && !cell.research
+                && self.limits.max_children_per_turn > 0
+                && self.limits.max_agent_depth > 0;
+            let allowed = |name: &str| {
+                policy_configuration
+                    .and_then(|c| c.tool_allowlist.as_ref())
+                    .is_none_or(|names| names.iter().any(|n| n == name))
+            };
+            let policy_read_only = policy_configuration.is_some_and(|c| c.read_only);
+            let child_inst = native_enabled && cell.depth > 0 && allowed("agent_report");
+            let parent_inst = native_enabled
+                && cell.depth < self.limits.max_agent_depth
+                && allowed("agent_spawn")
+                && !policy_read_only;
+            (
+                configuration,
+                network,
+                can_request,
+                active_model,
+                child_inst,
+                parent_inst,
+            )
         };
         let task_read_only = configuration.as_ref().is_some_and(|c| c.read_only);
         let chat_permissions = configuration.as_ref().and_then(|c| c.permissions.clone());
         let permission_preset = configuration
             .as_ref()
             .and_then(|c| c.options.permission_preset);
-        if let Some(config) = configuration {
+        let mut dynamic_skill_refs = Vec::new();
+        if let Some(config) = &configuration {
             if let Some(prompt) = &config.options.system_prompt {
                 instructions = InstructionText::new(prompt.clone());
             }
             if let Some(profile) = &config.profile {
                 instructions.push(Kind::Rules, &profile.display_name, "\n\nProduct mode instructions (subject to user instructions and deployment permissions):\n");
                 instructions.push(Kind::Rules, &profile.display_name, &profile.instructions);
+            }
+            let skill_refs = self.effective_skill_refs(config, true);
+            // 先排列纯静态规则段，避免每沙箱/每线程动态路径截断跨任务 KV Cache 前缀。
+            if skill_refs.is_empty() && !self.extensions.policy.compact_tools {
+                instructions.push(
+                    Kind::Skills,
+                    "技能目录",
+                    "\nAvailable skills: []\nBefore applying a selected skill, use skill_load to load its complete SKILL.md. Read required supporting instructions before acting on them; skill_resource_read pages are for resource inspection, not complete skill activation. If loading fails, state the limitation; never assume a partial page contains all rules.",
+                );
+            } else {
+                dynamic_skill_refs = skill_refs;
+            }
+            instructions.push(Kind::Rules, "会话规则", &config.instructions);
+            instructions.push(Kind::Rules, "附加规则", "\nClient appended instructions:\n");
+            instructions.push(Kind::Rules, "附加规则", &config.options.append_instructions);
+        }
+        if can_request {
+            instructions.push(Kind::Other, "运行上下文", "\nWhen a read_file, search_files, image_read, fs_read, fs_stat or fs_list operation needs access outside its current scope, request only the required readRoots through that tool's permissionRequest with a concrete justification. run_command.permissionRequest additionally supports writeRoots and network. Both file tools and run_command start confined to the workspace and the task temporary directory with network disabled, even when runtime reports dangerFullAccess as the deployment ceiling, and run_command sets $HOME and $TMPDIR to the private task temporary directory rather than the host user home (~ resolves to that scratch directory). An approved permissionRequest applies only to that single call (operation scope) and never persists to subsequent calls. Requested readRoots and writeRoots must be existing directories (request an existing parent directory when creating or checking a new child path). When referencing an external read-only directory that lacks installed packages or build artifacts, stage dependencies or auxiliary environments inside the workspace or $TMPDIR (requesting network: true when package fetches or local loopback listeners are needed) instead of writing into the read-only external directory. A request does not grant access.\n");
+        }
+        if permission_preset.is_some() {
+            instructions.push(Kind::Other, "运行上下文", "\nPath errors vary by OS; the message or sandboxDenied=false alone cannot identify the cause. For files needed by later calls use the supplied temporaryDirectory or temporaryDirectoryUri (in the shell: $TMPDIR). Do not assume /tmp is shared across calls; workspace://scratch is not the private task directory. Do not retry a partially executed command automatically after a permission failure. Reviewer denial requires a materially safer alternative or user resolution, not a workaround.\n");
+        }
+        if !cell.research && self.extensions.agents.is_some() {
+            instructions.push(Kind::Other, "运行上下文", "\n");
+            instructions.push(
+                Kind::Other,
+                "运行上下文",
+                include_str!("agent-instructions.md"),
+            );
+        }
+        if native_child_instructions {
+            instructions.push(
+                Kind::Other,
+                "运行上下文",
+                &format!("\n\n{}", agents::CHILD_INSTRUCTIONS),
+            );
+        }
+        if native_parent_instructions {
+            instructions.push(
+                Kind::Other,
+                "运行上下文",
+                &format!("\n\n{}", agents::INSTRUCTIONS),
+            );
+        }
+        if configuration.is_some() {
+            if !dynamic_skill_refs.is_empty() {
+                instructions.push(
+                    Kind::Skills,
+                    "技能目录",
+                    &format!(
+                        "\nAvailable skills: {}\nBefore applying a selected skill, use skill_load to load its complete SKILL.md. Read required supporting instructions before acting on them; skill_resource_read pages are for resource inspection, not complete skill activation. If loading fails, state the limitation; never assume a partial page contains all rules.",
+                        serde_json::to_string(&self.skill_summaries(&dynamic_skill_refs))?
+                    ),
+                );
             }
             if !task_read_only
                 && !cell.research
@@ -862,20 +948,6 @@ impl Engine {
                     &format!("\nStandalone Skill installation roots: {roots}. When asked to install or create a Skill, default to project; use user for a personal installation. Put <name>/SKILL.md and its supporting files under that root without asking for a destination. Honor an explicit destination and normal write permissions.\n"),
                 );
             }
-            let skill_refs = self.effective_skill_refs(&config, true);
-            if !self.extensions.policy.compact_tools || !skill_refs.is_empty() {
-                instructions.push(
-                    Kind::Skills,
-                    "技能目录",
-                    &format!(
-                        "\nAvailable skills: {}\nBefore applying a selected skill, use skill_load to load its complete SKILL.md. Read required supporting instructions before acting on them; skill_resource_read pages are for resource inspection, not complete skill activation. If loading fails, state the limitation; never assume a partial page contains all rules.",
-                        serde_json::to_string(&self.skill_summaries(&skill_refs))?
-                    ),
-                );
-            }
-            instructions.push(Kind::Rules, "会话规则", &config.instructions);
-            instructions.push(Kind::Rules, "附加规则", "\nClient appended instructions:\n");
-            instructions.push(Kind::Rules, "附加规则", &config.options.append_instructions);
         }
         let mcp_instructions = self.plugin_mcp_instructions(cell).await;
         if !mcp_instructions.is_empty() {
@@ -891,21 +963,8 @@ impl Engine {
             "Runtime reports the deployment ceiling; chatPermissions, taskReadOnly and baseNetworkPolicy restrict this task. Network denial includes local listeners and connections; current shared source visibility is not a network grant. Tool approvals use the product dialog; do not ask the user to repeat approval in chat.".to_owned()
         };
         instructions.push(Kind::Other, "运行上下文", &format!("\nExecution settings supplied by Core: {}. {settings_policy}\n", json!({"model":active_model,"deploymentPermissionMode":self.permission_config().mode,"permissionPreset":permission_preset,"chatPermissions":chat_permissions,"runtime":self.sandbox(),"taskReadOnly":task_read_only || cell.research,"baseNetworkPolicy":base_network_policy,"temporaryDirectory":self.command_scratch(cell),"temporaryDirectoryUri":self.command_scratch(cell).map(|_| self.scratch_uri(cell))})));
-        if can_request {
-            instructions.push(Kind::Other, "运行上下文", "\nWhen a read_file, search_files, image_read, fs_read, fs_stat or fs_list operation needs access outside its current scope, request only the required readRoots through that tool's permissionRequest with a concrete justification. run_command.permissionRequest additionally supports writeRoots and network. Both file tools and run_command start confined to the workspace and the task temporary directory with network disabled, even when runtime reports dangerFullAccess as the deployment ceiling, and run_command sets $HOME and $TMPDIR to the private task temporary directory rather than the host user home (~ resolves to that scratch directory). An approved permissionRequest applies only to that single call (operation scope) and never persists to subsequent calls. Requested readRoots and writeRoots must be existing directories (request an existing parent directory when creating or checking a new child path). When referencing an external read-only directory that lacks installed packages or build artifacts, stage dependencies or auxiliary environments inside the workspace or $TMPDIR (requesting network: true when package fetches or local loopback listeners are needed) instead of writing into the read-only external directory. A request does not grant access.\n");
-        }
-        if permission_preset.is_some() {
-            instructions.push(Kind::Other, "运行上下文", "\nPath errors vary by OS; the message or sandboxDenied=false alone cannot identify the cause. For files needed by later calls use the supplied temporaryDirectory or temporaryDirectoryUri (in the shell: $TMPDIR). Do not assume /tmp is shared across calls; workspace://scratch is not the private task directory. Do not retry a partially executed command automatically after a permission failure. Reviewer denial requires a materially safer alternative or user resolution, not a workaround.\n");
-        }
         if cell.research {
             instructions.push(Kind::Other, "运行上下文", &format!("\nYou are a bounded research worker. Your deliverable is an answer to the assigned subquestion, not a complete solution of the original issue. The repository is read-only. Write reproductions, logs and test output only under {} (also TMPDIR). Do not edit source or tests, install dependencies, delegate further, or leave background work. Inspect the assigned question and run focused checks when useful. Once you have enough evidence, report it instead of expanding into additional investigations or broad test suites. If a check needs repository writes, report that limitation or run a focused reproduction in your scratch. Return concise evidence within 2500 UTF-8 bytes with file paths/lines, observed commands/results, uncertainties and a recommended change. Reserve enough of your request budget to write this report; incomplete evidence with explicit limitations is useful. Parent performs integration and final verification; your conclusions are advisory.", self.command_scratch(cell).context("research scratch missing")?.display()));
-        } else if self.extensions.agents.is_some() {
-            instructions.push(Kind::Other, "运行上下文", "\n");
-            instructions.push(
-                Kind::Other,
-                "运行上下文",
-                include_str!("agent-instructions.md"),
-            );
         }
         let Some(runtime) = &self.runtime else {
             return Ok(Some(instructions));

@@ -1294,6 +1294,7 @@ impl Engine {
                 return false;
             }
             (name != "mcp_tool_search" || self.extensions.policy.lazy_mcp_schemas)
+                && (name != "side_context_read" || thread.is_side())
                 && (!name.starts_with("scheduled_task_") || schedules_available)
                 && (!matches!(name, "task_spawn" | "task_wait" | "task_channel_read") || goal_enabled)
                 && (!matches!(name, "task_spawn" | "task_wait")

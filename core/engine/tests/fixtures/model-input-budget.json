@@ -5,54 +5,54 @@
   "systemInstructionsUtf8Bytes": 16963,
   "tools": {
     "agent_artifact": {
-      "descriptionUtf8Bytes": 391,
+      "descriptionUtf8Bytes": 215,
       "nameUtf8Bytes": 14,
       "parametersJsonUtf8Bytes": 215
     },
     "agent_cancel": {
-      "descriptionUtf8Bytes": 383,
+      "descriptionUtf8Bytes": 217,
       "nameUtf8Bytes": 12,
       "parametersJsonUtf8Bytes": 203
     },
     "agent_read": {
-      "descriptionUtf8Bytes": 422,
+      "descriptionUtf8Bytes": 217,
       "nameUtf8Bytes": 10,
       "parametersJsonUtf8Bytes": 190
     },
     "agent_send_input": {
-      "descriptionUtf8Bytes": 557,
+      "descriptionUtf8Bytes": 221,
       "nameUtf8Bytes": 16,
       "parametersJsonUtf8Bytes": 218
     },
     "agent_spawn": {
-      "descriptionUtf8Bytes": 696,
+      "descriptionUtf8Bytes": 365,
       "nameUtf8Bytes": 11,
-      "parametersJsonUtf8Bytes": 1200
+      "parametersJsonUtf8Bytes": 1042
     },
     "agent_wait": {
-      "descriptionUtf8Bytes": 254,
+      "descriptionUtf8Bytes": 176,
       "nameUtf8Bytes": 10,
       "parametersJsonUtf8Bytes": 209
     },
     "agent_wait_any": {
-      "descriptionUtf8Bytes": 372,
+      "descriptionUtf8Bytes": 215,
       "nameUtf8Bytes": 14,
       "parametersJsonUtf8Bytes": 398
     },
     "ask_user_question": {
-      "descriptionUtf8Bytes": 310,
+      "descriptionUtf8Bytes": 194,
       "nameUtf8Bytes": 17,
       "parametersJsonUtf8Bytes": 510
     },
     "development_service_inspect": {
-      "descriptionUtf8Bytes": 402,
+      "descriptionUtf8Bytes": 294,
       "nameUtf8Bytes": 27,
       "parametersJsonUtf8Bytes": 179
     },
     "development_service_start": {
-      "descriptionUtf8Bytes": 431,
+      "descriptionUtf8Bytes": 287,
       "nameUtf8Bytes": 25,
-      "parametersJsonUtf8Bytes": 468
+      "parametersJsonUtf8Bytes": 409
     },
     "plan_read": {
       "descriptionUtf8Bytes": 57,
@@ -65,24 +65,19 @@
       "parametersJsonUtf8Bytes": 409
     },
     "read_conversation_context": {
-      "descriptionUtf8Bytes": 403,
+      "descriptionUtf8Bytes": 286,
       "nameUtf8Bytes": 25,
       "parametersJsonUtf8Bytes": 258
     },
     "read_history": {
-      "descriptionUtf8Bytes": 409,
+      "descriptionUtf8Bytes": 321,
       "nameUtf8Bytes": 12,
       "parametersJsonUtf8Bytes": 344
     },
     "read_tool_result": {
-      "descriptionUtf8Bytes": 258,
+      "descriptionUtf8Bytes": 198,
       "nameUtf8Bytes": 16,
       "parametersJsonUtf8Bytes": 252
-    },
-    "side_context_read": {
-      "descriptionUtf8Bytes": 144,
-      "nameUtf8Bytes": 17,
-      "parametersJsonUtf8Bytes": 178
     },
     "skill_list": {
       "descriptionUtf8Bytes": 110,
@@ -90,15 +85,15 @@
       "parametersJsonUtf8Bytes": 76
     },
     "skill_load": {
-      "descriptionUtf8Bytes": 264,
+      "descriptionUtf8Bytes": 166,
       "nameUtf8Bytes": 10,
       "parametersJsonUtf8Bytes": 233
     },
     "skill_resource_read": {
-      "descriptionUtf8Bytes": 329,
+      "descriptionUtf8Bytes": 185,
       "nameUtf8Bytes": 19,
       "parametersJsonUtf8Bytes": 467
     }
   },
-  "toolsJsonUtf8Bytes": 13522
+  "toolsJsonUtf8Bytes": 10599
 }

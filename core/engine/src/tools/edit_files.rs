@@ -46,7 +46,7 @@ pub(super) fn definition(definitions: &[Value]) -> areal_protocol::ToolDefinitio
     });
     areal_protocol::ToolDefinition {
         name: "edit_files".into(),
-        description: "Create or modify 1..16 distinct files in order. Supply {path,text} for an absent file, {path,text,replace:true} to replace an observed file, or {path,patches:[{oldText,newText}]} to patch an observed file; optional fileVersion/expectedSha256. Existing parents are required. Each oldText must match once; file versions, permissions and hooks are checked per file. Stops at first failure with APPLIED/FAILED/NOT_RUN/UNKNOWN receipts; prior writes remain, so never replay the whole batch. Use this direct entry for large file bodies. For small patches or short helper files plus a selected check, use tool_program's JSON input example and await collect(await tools.verify_command(input.check)) only when e.success && e.data.allApplied.".into(),
+        description: "Create or modify 1..16 distinct files in order (existing parents required): {path,text} creates an absent file, {path,text,replace:true} replaces an observed file, and {path,patches:[{oldText,newText}]} applies unique ordered replacements; optional fileVersion/expectedSha256. Stops at first failure with APPLIED/FAILED/NOT_RUN/UNKNOWN receipts without rolling back prior writes; never replay the whole batch. Prefer direct edit_files for large bodies; in tool_program run checks only when e.success && e.data.allApplied.".into(),
         input_schema: json!({"type":"object","properties":{"files":{"type":"array","minItems":1,"maxItems":MAX_FILES,"items":item_schema}},"required":["files"],"additionalProperties":false}),
         output_schema: None,
     }

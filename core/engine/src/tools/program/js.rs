@@ -594,4 +594,81 @@ mod tests {
         );
         assert!(rx.blocking_recv().is_none());
     }
+
+    #[test]
+    fn native_result_read_aliases_remain_non_enumerable_and_preserve_serialized_receipts() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = std::thread::spawn(move || {
+            run(
+                r#"
+                const f = await tools.read_file({ path: "a.py" });
+                const r = await tools.read_tool_result({ resultId: "item-1" });
+                const summary = {
+                    source: f.data.source,
+                    firstLine: f.data.firstLine,
+                    lineCount: f.data.lineCount,
+                    content: r.data.content,
+                    keysFile: Object.keys(f.data),
+                    keysRaw: Object.keys(r.data),
+                };
+                text(f);
+                text(summary);
+                "#
+                .into(),
+                vec!["read_file".into(), "read_tool_result".into()],
+                tx,
+                CancellationToken::new(),
+                Instant::now() + std::time::Duration::from_secs(3),
+            )
+        });
+        let first = rx.blocking_recv().unwrap();
+        assert_eq!(first.name, "read_file");
+        first
+            .reply
+            .send(Ok(serde_json::json!({
+                "itemId": "item-file",
+                "success": true,
+                "data": {
+                    "path": "workspace://repo/a.py",
+                    "offset": 10,
+                    "lines": [
+                        {"number": 10, "text": "alpha\n"},
+                        {"number": 11, "text": "beta"}
+                    ]
+                }
+            })))
+            .unwrap();
+        let second = rx.blocking_recv().unwrap();
+        assert_eq!(second.name, "read_tool_result");
+        second
+            .reply
+            .send(Ok(serde_json::json!({
+                "itemId": "item-raw",
+                "success": true,
+                "data": {
+                    "resultId": "item-1",
+                    "text": "raw-page"
+                }
+            })))
+            .unwrap();
+        let output = worker.join().unwrap();
+        assert_eq!(output.error, None);
+        assert_eq!(output.parts.len(), 2);
+        let emitted_file: Json =
+            serde_json::from_str(output.parts[0]["text"].as_str().unwrap()).unwrap();
+        assert!(emitted_file["data"].get("source").is_none());
+        assert!(emitted_file["data"].get("firstLine").is_none());
+        assert!(emitted_file["data"].get("lineCount").is_none());
+        let summary: Json =
+            serde_json::from_str(output.parts[1]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(summary["source"], "alpha\nbeta");
+        assert_eq!(summary["firstLine"], 10);
+        assert_eq!(summary["lineCount"], 2);
+        assert_eq!(summary["content"], "raw-page");
+        assert_eq!(
+            summary["keysFile"],
+            serde_json::json!(["lines", "offset", "path"])
+        );
+        assert_eq!(summary["keysRaw"], serde_json::json!(["resultId", "text"]));
+    }
 }

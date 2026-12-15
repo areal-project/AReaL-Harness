@@ -48,7 +48,7 @@
   "core/engine/src/task_mode/ledger.rs": 2,
   "core/engine/src/task_mode/scheduler.rs": 3,
   "core/engine/src/tests.rs": 1,
-  "core/engine/src/tools.rs": 2,
+  "core/engine/src/tools.rs": 1,
   "core/engine/src/tools/registry.rs": 3,
   "core/engine/src/tools/tests.rs": 5,
   "core/engine/src/workgroup/delivery.rs": 4,

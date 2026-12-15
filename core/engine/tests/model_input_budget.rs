@@ -208,6 +208,23 @@ async fn default_desktop_model_input_matches_reviewed_static_byte_budget() {
     )
     .await;
     let measured = measure(&first);
+    let system_prompt = first["messages"][0]["content"].as_str().unwrap();
+    let skills_pos = system_prompt
+        .find("Available skills: []")
+        .expect("static empty skills header must be present");
+    let delegation_pos = system_prompt
+        .find("Delegation is optional;")
+        .expect("static delegation guidance must be present");
+    let env_pos = system_prompt
+        .find("Execution settings supplied by Core: ")
+        .expect("dynamic execution settings must be present");
+    assert!(
+        skills_pos < delegation_pos && delegation_pos < env_pos,
+        "all static instruction blocks must precede per-sandbox/per-thread dynamic blocks"
+    );
+    if let Some(roots_pos) = system_prompt.find("Standalone Skill installation roots:") {
+        assert!(delegation_pos < roots_pos && roots_pos < env_pos);
+    }
     assert_eq!(
         measured,
         measure(&second),

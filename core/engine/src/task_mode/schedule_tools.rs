@@ -47,6 +47,35 @@ struct Control {
     expected_run_id: Option<String>,
 }
 
+fn compact_schemars(mut value: Value) -> Value {
+    fn clean(node: &mut Value) {
+        match node {
+            Value::Object(map) => {
+                map.remove("$schema");
+                map.remove("title");
+                if map
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .is_some_and(|fmt| fmt.starts_with("uint") || fmt.starts_with("int"))
+                {
+                    map.remove("format");
+                }
+                for child in map.values_mut() {
+                    clean(child);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    clean(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    clean(&mut value);
+    value
+}
+
 pub(crate) fn definitions() -> Vec<ToolDefinition> {
     let definition = |name: &str, description: &str, input_schema: Value| ToolDefinition {
         name: name.into(),
@@ -57,27 +86,27 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
     vec![
         definition(
             "scheduled_task_list",
-            "Read schedules created in this ordinary conversation, including deleted history. Pass taskId to refresh one exact task and its current revision before changing it. Do not infer creation or current state from assistant prose. Schedule controls affect future triggers separately from the current Run. Execution requires Core and the registered schedule Host to be online.",
+            "List schedules created in this conversation (including deleted history), or pass taskId to refresh one task and its current revision before updating/controlling it. Execution requires Core and the schedule Host online.",
             json!({"type":"object","properties":{"taskId":{"type":"string"}},"additionalProperties":false}),
         ),
         definition(
             "scheduled_task_create",
-            "Save a scheduled task from this ordinary conversation through Core. Write a complete standalone objective with the method, necessary references and output requirements; future Runs do not reread this conversation. Uses this project's workspace and current default model, with an independent execution conversation per Run. Provide a ScheduleIntent in scheduleV2 with an explicit IANA time zone for civil time, version 1, misfire and overlap. Ask about material ambiguity before saving. Creation does not run immediately. A successful result contains the authoritative task and receipt. If outcome is unknown, call scheduled_task_receipt with the returned requestId; never retry creation with a new tool call.",
-            json!(schemars::schema_for!(Create)),
+            "Create a scheduled task in this workspace using the current default model (each Run gets an independent conversation and does not reread this chat, so write a self-contained objective; confirm ambiguity first). Pass scheduleV2 (ScheduleIntent v1 with explicit IANA timeZone, misfire and overlap). Does not run immediately; on unknown outcome inspect requestId via scheduled_task_receipt instead of retrying.",
+            compact_schemars(json!(schemars::schema_for!(Create))),
         ),
         definition(
             "scheduled_task_update",
-            "Change only the requested objective or schedule of a task created in this conversation. Read the task first and supply its current expectedRevision. Omitted fields remain unchanged; accepted Runs keep their snapshot. A revision conflict requires refreshing and reconciling the user's intent, never silently overwriting. If outcome is unknown, inspect the returned requestId with scheduled_task_receipt before doing anything else.",
-            json!(schemars::schema_for!(Update)),
+            "Update objective and/or scheduleV2 of a task created in this conversation at expectedRevision (refresh first; omitted fields stay unchanged; reconcile conflicts). On unknown outcome inspect requestId via scheduled_task_receipt before retrying.",
+            compact_schemars(json!(schemars::schema_for!(Update))),
         ),
         definition(
             "scheduled_task_control",
-            "Control a task created in this conversation using its current expectedRevision. pause stops future triggers but lets the current Run continue; resume enables the schedule; runNow admits one Run without enabling a paused schedule; stopRun requires expectedRunId; delete retains history, disables future triggers and requests unsettled Runs to stop. Deleted tasks cannot be restored. A delete response with a nonterminal Run is still stopping. Unknown outcomes require scheduled_task_receipt with the returned requestId, never a new write.",
-            json!(schemars::schema_for!(Control)),
+            "Control a task created in this conversation at expectedRevision: pause, resume, runNow (one Run without enabling a paused schedule), stopRun (requires expectedRunId), or delete (permanent, stops unsettled Runs). On unknown outcome inspect requestId via scheduled_task_receipt instead of repeating.",
+            json!({"type":"object","properties":{"taskId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"action":{"type":"string","enum":["pause","resume","runNow","delete","stopRun"]},"expectedRunId":{"type":["string","null"]}},"required":["taskId","expectedRevision","action"],"additionalProperties":false}),
         ),
         definition(
             "scheduled_task_receipt",
-            "Inspect a previous schedule write's durable receipt using its returned requestId. Reads only receipts under the current desktop identity and source conversation. An empty result does not prove an uncertain write was rejected and is not permission to repeat it. Refresh the returned task for its current state.",
+            "Read a prior schedule write receipt by requestId under this identity and conversation. Empty does not prove rejection or authorize a blind retry; refresh the task for current state.",
             json!({"type":"object","properties":{"requestId":{"type":"string","minLength":1,"maxLength":128}},"required":["requestId"],"additionalProperties":false}),
         ),
     ]
