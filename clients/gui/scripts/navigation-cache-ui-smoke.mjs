@@ -310,6 +310,71 @@ try {
   console.log(JSON.stringify({ ...report, evidence }));
 }
 
+async function checkNotice(page, notice, layout, label, evidence) {
+  assert.equal(await notice.getAttribute("data-layout"), layout);
+  const toggle = notice.getByRole("button", { name: "详情", exact: true });
+  const measure = () =>
+    notice.evaluate((root) => {
+      const text = root.querySelector(".feedback-statement");
+      return {
+        fits: [root, text, ...root.querySelectorAll("button, .feedback-detail")].every(
+          (item) =>
+            item.scrollWidth <= item.clientWidth &&
+            getComputedStyle(item).textOverflow !== "ellipsis",
+        ),
+        height: root.getBoundingClientRect().height,
+        font: getComputedStyle(text).fontSize,
+      };
+    });
+  const before = await measure();
+  assert.ok(before.fits, label);
+  await toggle.scrollIntoViewIfNeeded();
+  await page.keyboard.press("Tab");
+  await toggle.focus();
+  assertFocusRing(await toggle.evaluate(measureFocusRing));
+  await toggle.press("Enter");
+  const copy = notice.getByRole("button", { name: "复制诊断" });
+  await copy.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  await copy.scrollIntoViewIfNeeded();
+  await copy.focus();
+  assertFocusRing(await copy.evaluate(measureFocusRing));
+  assert.ok((await measure()).fits, label);
+  const diagnostic = await notice.locator(".feedback-detail").innerText();
+  assert.match(diagnostic, layout === "inline" ? /workspaceMissing/ : /admissionUnknown/);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value) => {
+          window.copiedDiagnostic = value;
+        },
+      },
+    });
+  });
+  await copy.press("Enter");
+  await notice.getByRole("button", { name: "已复制" }).waitFor();
+  assert.equal(await page.evaluate(() => window.copiedDiagnostic), diagnostic);
+  await page.keyboard.press("Escape");
+  await notice.locator(".feedback-detail").waitFor({ state: "hidden" });
+  assert.ok(await toggle.evaluate((el) => el === document.activeElement));
+  assert.deepEqual(await measure(), before);
+  await toggle.press("Space");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  await copy.click();
+  await notice.getByText("请手动复制已选文字").waitFor();
+  assert.equal(await page.evaluate(() => getSelection().toString()), diagnostic);
+  await page.screenshot({
+    path: join(evidence, layout + "-" + label + ".png"),
+    animations: "disabled",
+  });
+  await page.keyboard.press("Escape");
+  await notice.locator(".feedback-detail").waitFor({ state: "hidden" });
+  assert.ok(await toggle.evaluate((el) => el === document.activeElement));
+  assert.deepEqual(await measure(), before);
+  return before;
+}
+
 async function checkBlockers(browser, url, evidence) {
   const boxes = [];
   const page = await browser.newPage();
@@ -318,8 +383,16 @@ async function checkBlockers(browser, url, evidence) {
   await page.goto(url + "?blockers");
   const toast = page.getByTestId("toast");
   try {
-    const banner = page.getByTestId("feedback-notice").filter({ hasText: "重新连接项目" });
+    const banner = page.getByTestId("feedback-notice").filter({ hasText: "找不到项目文件夹" });
     await banner.waitFor();
+    assert.equal(await banner.getAttribute("data-layout"), "inline");
+    assert.equal(await page.getByText("重新连接项目").count(), 0);
+    await page.setViewportSize({ width: 980, height: 620 });
+    await page.evaluate(() => window.navigationFixture.switchTheme(true));
+    await page.waitForFunction(() => document.documentElement.classList.contains("dark"));
+    assert.equal(await toast.count(), 0);
+    assert.equal(await page.getByTestId("feedback-notice").count(), 1);
+    await page.screenshot({ path: join(evidence, "missing-folder.png"), animations: "disabled" });
     const blocker = {
       projectId: "13572468-1111-4111-8111-222222222222",
       projectName: "book-demo",
@@ -337,66 +410,74 @@ async function checkBlockers(browser, url, evidence) {
     ]) {
       await page.setViewportSize({ width, height });
       for (const dark of [true, false]) {
-        const requestId = crypto.randomUUID();
-        await page.evaluate(
-          ({ dark, requestId, blocker }) => {
-            window.navigationFixture.switchTheme(dark);
-            window.navigationFixture.update({
-              lifecycle: {
-                supported: true,
-                operations: [],
-                kind: "stopHost",
-                phase: "blocked",
-                requestId,
-                error: "admissionUnknown",
-                blocker,
-              },
-            });
-          },
-          { dark, requestId, blocker },
-        );
-        await toast.waitFor();
-        await toast.evaluate(async (el) => {
-          await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished));
-        });
-        const first = await toast.boundingBox();
-        const second = await banner.boundingBox();
-        const label = `${width}x${height}-${dark ? "dark" : "light"}`;
-        await page.screenshot({
-          path: join(evidence, `blocker-${label}.png`),
-          animations: "disabled",
-        });
-        assert.equal(
-          await page.evaluate(() => document.documentElement.classList.contains("dark")),
-          dark,
-        );
-        boxes.push({ label, first, second });
-        assert.ok(
-          first.y >= second.y + second.height ||
-            second.y >= first.y + first.height ||
-            first.x >= second.x + second.width ||
-            second.x >= first.x + first.width,
-          `${label} no intersection ${JSON.stringify({ first, second })}`,
-        );
-        assert.ok(
-          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-          `${label} no horizontal overflow`,
-        );
-        await page.evaluate(() => new Promise(requestAnimationFrame));
-        assert.deepEqual(await toast.boundingBox(), first);
-        assert.deepEqual(await banner.boundingBox(), second);
-        await page.keyboard.press("Tab");
-        const details = toast.getByRole("button", { name: "查看详情", exact: true });
-        await details.focus();
-        assertFocusRing(await details.evaluate(measureFocusRing));
-        const resume = banner.getByRole("button", { name: "重新连接项目" });
-        await resume.focus();
-        assertFocusRing(await resume.evaluate(measureFocusRing));
-        assert.match(await toast.innerText(), /book-demo/);
-        assert.doesNotMatch(await toast.innerText(), /admissionUnknown|12345678/);
-        if (width === 980 || dark) {
-          await page.evaluate(() => window.navigationFixture.update({ lifecycle: null }));
-          await toast.waitFor({ state: "hidden" });
+        for (const font of [14, 18]) {
+          await page.evaluate(
+            (size) => document.documentElement.style.setProperty("--ui-font-size", size + "px"),
+            font,
+          );
+          const requestId = crypto.randomUUID();
+          await page.evaluate(
+            ({ dark, requestId, blocker }) => {
+              window.navigationFixture.switchTheme(dark);
+              window.navigationFixture.update({
+                lifecycle: {
+                  supported: true,
+                  operations: [],
+                  kind: "stopHost",
+                  phase: "blocked",
+                  requestId,
+                  error: "admissionUnknown",
+                  blocker,
+                },
+              });
+            },
+            { dark, requestId, blocker },
+          );
+          await toast.waitFor();
+          await toast.evaluate(async (el) => {
+            await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished));
+          });
+          const first = await toast.boundingBox();
+          const second = await banner.boundingBox();
+          const label = `${width}x${height}-${dark ? "dark" : "light"}-${font}`;
+          await page.screenshot({
+            path: join(evidence, `blocker-${label}.png`),
+            animations: "disabled",
+          });
+          assert.equal(
+            await page.evaluate(() => document.documentElement.classList.contains("dark")),
+            dark,
+          );
+          const notice = await checkNotice(page, banner, "inline", label, evidence);
+          assert.equal(notice.font, font + "px");
+          boxes.push({ label, first, second, notice });
+          assert.ok(
+            first.y >= second.y + second.height ||
+              second.y >= first.y + first.height ||
+              first.x >= second.x + second.width ||
+              second.x >= first.x + first.width,
+            `${label} no intersection ${JSON.stringify({ first, second })}`,
+          );
+          assert.ok(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+            `${label} no horizontal overflow`,
+          );
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+          assert.deepEqual(await toast.boundingBox(), first);
+          assert.deepEqual(await banner.boundingBox(), second);
+          await page.keyboard.press("Tab");
+          const details = toast.getByRole("button", { name: "查看详情", exact: true });
+          await details.focus();
+          assertFocusRing(await details.evaluate(measureFocusRing));
+          const retry = banner.getByRole("button", { name: "重试加载对话" });
+          await retry.focus();
+          assertFocusRing(await retry.evaluate(measureFocusRing));
+          assert.match(await toast.innerText(), /book-demo/);
+          assert.doesNotMatch(await toast.innerText(), /admissionUnknown|12345678/);
+          if (width === 980 || dark || font === 14) {
+            await page.evaluate(() => window.navigationFixture.update({ lifecycle: null }));
+            await toast.waitFor({ state: "hidden" });
+          }
         }
       }
     }
@@ -405,10 +486,38 @@ async function checkBlockers(browser, url, evidence) {
     await status.waitFor();
     assert.match(await status.innerText(), /book-demo/);
     assert.doesNotMatch(await status.innerText(), /admissionUnknown|12345678|重试|重新发送/);
+    for (const item of boxes) {
+      const [size, theme, font] = item.label.split("-");
+      const [width, height] = size.split("x").map(Number);
+      await page.setViewportSize({ width, height });
+      await page.evaluate(
+        ({ theme, font }) => {
+          window.navigationFixture.switchTheme(theme === "dark");
+          document.documentElement.style.setProperty("--ui-font-size", font + "px");
+        },
+        { theme, font },
+      );
+      await page.waitForFunction(
+        (dark) => document.documentElement.classList.contains("dark") === dark,
+        theme === "dark",
+      );
+      item.diagnostics = await checkNotice(
+        page,
+        status.getByTestId("feedback-notice"),
+        "stacked",
+        item.label,
+        evidence,
+      );
+      assert.equal(item.diagnostics.font, font + "px");
+    }
     await status.locator("summary").filter({ hasText: "查看工作区" }).click();
     assert.match(await status.innerText(), /此项目已隐藏/);
     assert.match(await status.innerText(), /\/isolated\/book-demo/);
-    await status.locator("summary").filter({ hasText: "查看详情" }).click();
+    assert.equal(
+      await status.getByTestId("feedback-notice").getAttribute("data-layout"),
+      "stacked",
+    );
+    await status.getByRole("button", { name: "详情", exact: true }).click();
     assert.match(await status.innerText(), /12345678/);
     await status.getByRole("button", { name: "查看操作状态" }).click();
     await page.waitForFunction(() => window.navigationFixture.inspections.length >= 1);

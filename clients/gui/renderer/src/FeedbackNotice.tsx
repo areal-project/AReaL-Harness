@@ -51,7 +51,10 @@ export function FeedbackNotice({
   return (
     <View
       dismissLabel={t("recovery.dismiss")}
-      detailsLabel={t("recovery.details")}
+      detailsLabel={t(props.layout ? "recovery.noticeDetails" : "recovery.details")}
+      copyLabel={t("recovery.copy")}
+      copiedLabel={t("recovery.copied")}
+      manualCopyLabel={t("recovery.manualCopy")}
       expandLabel={t("settings.settingsDisclosure.expand")}
       collapseLabel={t("settings.settingsDisclosure.collapse")}
       {...props}

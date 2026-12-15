@@ -126,18 +126,23 @@ for (const side of [true, false]) {
     await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
     expect(f.action.mock.calls.filter(([name]) => name === "connect")).toHaveLength(1);
   });
-  it(`${surface}: ignores another thread, waits for this thread and respects manual stop`, async () => {
+  it(`${surface}: ignores another thread, waits for this thread and separates schedule pause`, async () => {
     const f = fixture(side);
     f.project.scheduling.suppressed = true;
-    expect(f.render()).toContain(currentTranslate("terminal.projectStopped"));
-    f.project.scheduling.suppressed = false;
+    expect(f.render()).toContain(currentTranslate("terminal.waking"));
+    expect(f.action).toHaveBeenCalledExactlyOnceWith("connect", {
+      projectId: f.project.id,
+      threadId: "thread",
+    });
+    // 调度保持暂停，已就绪项目仍可使用终端。
     f.project.state.hostState = "unavailable";
     expect(f.render()).toContain(currentTranslate("terminal.projectUnavailable"));
     await f.ready();
     expect(f.render(true)).toContain(currentTranslate("terminal.waitSubmission"));
     f.project.pending = [{ params: { threadId: "thread" } }];
     expect(f.render()).toContain(currentTranslate("terminal.waitSubmission"));
-    expect(f.action).not.toHaveBeenCalled();
+    expect(f.action).toHaveBeenCalledOnce();
+    expect(f.starts()).toHaveLength(0);
     f.project.pending = [{ params: { threadId: "other" } }];
     expect(f.render()).toContain("PTY");
     await vi.waitFor(() => expect(f.starts()).toHaveLength(1));

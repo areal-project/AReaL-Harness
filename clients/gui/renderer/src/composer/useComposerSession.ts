@@ -20,7 +20,7 @@ import { useComposerConfiguration } from "../useComposerConfiguration.js";
 import { useComposerPlugins } from "../ComposerPlugins.js";
 import { useComposerSkills } from "../ComposerSkills.js";
 import type { Data } from "../services.js";
-import { isProjectHibernated } from "../state/userStates.js";
+import { canWakeForChat } from "../state/userStates.js";
 import { useSilentHibernatePrewarm } from "../state/useSilentHibernatePrewarm.js";
 import { recoveryMessage, type RecoveryFailure } from "../recoveryPresentation.js";
 import { attachmentDrafts, sending } from "../composerDraftAttachments.js";
@@ -113,7 +113,7 @@ export function useComposerSession({
     if (hadQuestion.current && !questions.length) api.current?.focus();
     hadQuestion.current = questions.length > 0;
   }, [questions.length]);
-  const hibernated = isProjectHibernated(project);
+  const wakeable = canWakeForChat(project);
   const silentWarming = useSilentHibernatePrewarm({
     project,
     threadId: thread.id,
@@ -123,7 +123,7 @@ export function useComposerSession({
   });
   const connectionUnavailable =
     (!project.state?.connected &&
-      !hibernated &&
+      !wakeable &&
       !silentWarming &&
       !("persistedHistory" in thread && thread.persistedHistory === true)) ||
     !!project.observationErrors?.[thread.id];
@@ -151,7 +151,7 @@ export function useComposerSession({
   const editorDisabled = draftDisabled || connectionUnavailable || pending || !!unknown;
   const localExecutionBlocked =
     (thread.executionLocalReady ?? project.localExecutionReady) === false &&
-    !hibernated &&
+    !wakeable &&
     !silentWarming;
   // 配置写入只阻断提交与重复配置，不把权限/发送/继续按钮整排置灰闪烁。
   const controlsDisabled =

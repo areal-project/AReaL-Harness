@@ -253,15 +253,15 @@ it("hides the composer project bar on non-empty threads during idle hibernation,
     expect(html).not.toContain('data-testid="workspace-context"');
   }
 
-  // 用户主动停止（scheduling.suppressed === true）：显示重连条。
+  // 调度暂停不在对话显示重连条。
   const suppressedHtml = renderThread({
     id: "p1",
     root: "/tmp/AReaL-Harness",
     scheduling: { suppressed: true },
     state: { connected: false, hostState: "stopped", threads: {} },
   });
-  expect(suppressedHtml).toContain("composer-project-bar");
-  expect(suppressedHtml).toContain('data-testid="workspace-context"');
+  expect(suppressedHtml).not.toContain("composer-project-bar");
+  expect(suppressedHtml).not.toContain('data-testid="workspace-context"');
 
   // 真实异常（project.error 或 hostState === "unavailable"）：显示重连条。
   const erroredHtml = renderThread({
@@ -282,7 +282,7 @@ it("hides the composer project bar on non-empty threads during idle hibernation,
   expect(unavailableHtml).toContain('data-testid="workspace-context"');
 });
 
-it("prepareProject does not pass resumeScheduling: true and respects another window's explicit stop", async () => {
+it("prepareProject does not pass resumeScheduling: true and wakes independently of scheduling", async () => {
   const resourceAction = vi.fn(async () => ({}));
   let latestProjects: Record<string, unknown>[] = [
     { id: "p1", root: "/tmp/LoopMe", state: { connected: false, hostState: "stopped" } },
@@ -366,7 +366,7 @@ it("prepareProject does not pass resumeScheduling: true and respects another win
       ),
     );
 
-  // 场景 1：另一窗口显式停止了项目，普通发送必须拒绝且不能调用 connect 解除停止。
+  // 场景 1：另一窗口暂停了调度，普通发送只唤醒交互连接。
   latestProjects = [
     {
       id: "p1",
@@ -375,9 +375,16 @@ it("prepareProject does not pass resumeScheduling: true and respects another win
       state: { connected: false, hostState: "stopped" },
     },
   ];
+  resourceAction.mockImplementationOnce(async () => {
+    latestProjects = [{ ...latestProjects[0], state: { connected: true, hostState: "ready" } }];
+    return {};
+  });
   renderDraft();
-  await expect(capturedPrepareProject?.()).rejects.toThrow(/手动停止/);
-  expect(resourceAction).not.toHaveBeenCalled();
+  await expect(capturedPrepareProject?.()).resolves.toMatchObject({
+    scheduling: { suppressed: true },
+  });
+  expect(resourceAction).toHaveBeenCalledExactlyOnceWith("connect", { projectId: "p1" });
+  resourceAction.mockClear();
 
   // 场景 2：空闲休眠项目的普通发送按需唤醒，不带 resumeScheduling: true。
   latestProjects = [

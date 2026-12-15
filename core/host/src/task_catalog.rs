@@ -189,19 +189,16 @@ pub(super) async fn rpc(host: &Host, id: &str, method: &str, params: Value) -> R
         .await
 }
 async fn ensure_project(host: &Rc<Host>, id: &str) -> Result<()> {
+    ensure!(
+        !host.schedules.suppressed(id),
+        crate::wire::error("schedulingSuppressed", "project scheduling was stopped")
+    );
     if host.schedules.connections.shared_identity(host, id).is_ok() {
         return Ok(());
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     match host.activate_project_normal(id, deadline).await? {
         super::ActivationOutcome::Ready { .. } => Ok(()),
-        super::ActivationOutcome::Blocked {
-            reason: "explicitlyStopped",
-            ..
-        } => Err(crate::wire::error(
-            "schedulingSuppressed",
-            "project scheduling was stopped",
-        )),
         super::ActivationOutcome::Pending { .. } | super::ActivationOutcome::Blocked { .. } => {
             Err(crate::wire::error(
                 "scheduleHostUnavailable",

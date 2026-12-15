@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "./components/ui/button.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -12,17 +13,43 @@ export function formatTaskCatalogErrors(
 
 export function TaskCatalogNotice({
   projectName,
+  paused,
+  onResume,
   error,
   disabled,
   onUpdate,
 }: {
   projectName: string;
+  paused?: boolean;
+  onResume?: () => Promise<void>;
   error?: string;
   disabled: boolean;
   onUpdate: () => void;
 }) {
   const { t } = useI18n();
-  // 缓存行在各自的行尾标“上次记录”；这里只在读取失败时出现，避免列表顶部随读取状态跳动。
+  const [resuming, setResuming] = useState(false);
+  if (paused)
+    return (
+      <div className="task-plan-note">
+        <span role="status">
+          {projectName} · {t("operations.schedules.reasonSuppressed")}
+        </span>
+        {onResume && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled || resuming}
+            onClick={() => {
+              setResuming(true);
+              void onResume().finally(() => setResuming(false));
+            }}
+          >
+            {t("recovery.resumeScheduling")}
+          </Button>
+        )}
+      </div>
+    );
+  // 缓存标记留在行尾，避免列表顶部跳动。
   if (!error) return null;
   return (
     <div className="task-catalog-error">

@@ -130,6 +130,8 @@ export function blockedActivationMessage(
   t: Translate = currentTranslate,
 ) {
   switch (causeCode) {
+    case "workspaceMissing":
+      return t("recovery.workspaceMissing");
     case "credentialHostRestartRequired":
     case "storageLocked":
     case "storageAuthorizationRequired":
@@ -166,10 +168,8 @@ export function recoveryMessage(
     return "服务需要更新才能继续打开对话。历史和草稿已保留，请重新连接以完成更新。";
   if (failure.code === "LIFECYCLE_INCOMPLETE")
     return "连接恢复尚未完成，历史和草稿已保留。请查看连接详情，确认恢复进度。";
-  if (failure.code === "ACTIVATION_BLOCKED" && failure.activationReason === "explicitlyStopped")
-    return context === "view"
-      ? "项目已手动停止，当前仅显示已保存记录。需要继续执行时请重新连接项目。"
-      : "项目已停止，请先恢复项目。";
+  if (failure.code === "workspaceMissing")
+    return (t ?? currentTranslate)("recovery.workspaceMissing");
   if (failure.code === "ACTIVATION_BLOCKED")
     return blockedActivationMessage(
       failure.causeCode,

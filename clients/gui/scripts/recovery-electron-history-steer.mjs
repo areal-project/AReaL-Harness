@@ -296,21 +296,16 @@ try {
     connected: beforeResumeProjection?.state?.connected,
     error: beforeResumeProjection?.error,
   });
-  if (
-    mode === "intent" &&
-    (serviceState.scheduleActivationSuppressed || !beforeResumeProjection?.state?.connected)
-  ) {
-    const reconnect = page.getByRole("button", { name: "重新连接项目", exact: true });
-    await reconnect.waitFor({ state: "visible", timeout: 15000 });
-    await reconnect.click();
-    mark("user-reconnect-clicked", {});
-  }
   const current = await wait(async () => {
     const value = (await host.request("host.status", {})).projects.find(
       (entry) => entry.registration.projectId === hostProject,
     );
     return value?.state === "ready" && value.service?.generation !== desc.generation && value;
   }, "new Host Core generation");
+  if (mode === "intent") {
+    assert.equal(current.scheduleActivationSuppressed, true);
+    assert.equal(await page.getByRole("button", { name: "重新连接项目", exact: true }).count(), 0);
+  }
   const projected = (await state()).projects.find((entry) => entry.id === project.id);
   const activeThread = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
   mark("new-generation", {

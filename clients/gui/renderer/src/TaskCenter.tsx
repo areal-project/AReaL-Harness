@@ -231,7 +231,6 @@ export function TaskCenter(props: TaskCenterProps) {
               if (retryProjectId)
                 await action("connect", {
                   projectId: executionTarget ?? owner.id,
-                  resumeScheduling: true,
                 });
               const result = explicit
                 ? await action("tasks", {

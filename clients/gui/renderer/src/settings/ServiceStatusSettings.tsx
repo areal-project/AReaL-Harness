@@ -228,6 +228,7 @@ export function ServiceStatusSettings({
         )}
         {actionError && !blocker && !backendStatus?.lifecycle?.error && (
           <FeedbackNotice
+            layout="stacked"
             tone="error"
             message={t("backend.operationFailed")}
             detail={actionError}

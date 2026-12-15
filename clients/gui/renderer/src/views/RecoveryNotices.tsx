@@ -129,7 +129,8 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
       {showBanner && (
         <FeedbackNotice
           id={bannerId}
-          tone="error"
+          layout="inline"
+          tone={viewFailure?.code === "ACTIVATION_PENDING" ? "warning" : "error"}
           message={restorationError}
           detail={
             viewFailure && diagnosticDetail(viewFailure) !== restorationError
@@ -156,16 +157,6 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
               <Button variant="ghost" size="sm" onClick={() => void retryRestoration()}>
                 {startup.isCloudSession ? t("cloud.reconnect") : t("recovery.retryView")}
               </Button>
-              {(session.project?.scheduling?.suppressed === true ||
-                viewFailure?.activationReason === "explicitlyStopped") && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void retryRestoration({ resumeScheduling: true })}
-                >
-                  {t("recovery.reconnectProject")}
-                </Button>
-              )}
             </>
           }
         />

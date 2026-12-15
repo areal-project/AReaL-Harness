@@ -8,7 +8,7 @@ export type WorkspacePreparationState =
   | { kind: "unavailable"; detail: string }
   | { kind: "ready" };
 
-export type WorkspacePreparationScope = "connection" | "workspace" | "schedulingPaused";
+export type WorkspacePreparationScope = "connection" | "workspace";
 
 const SCOPE_COPY = {
   connection: {
@@ -18,10 +18,6 @@ const SCOPE_COPY = {
   workspace: {
     statusId: "workspace.preparationUnavailable",
     actionId: "recovery.retryPrepare",
-  },
-  schedulingPaused: {
-    statusId: "workspace.schedulingPaused",
-    actionId: "recovery.resumeScheduling",
   },
 } as const;
 

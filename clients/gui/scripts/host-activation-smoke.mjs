@@ -149,14 +149,14 @@ try {
     (await host.stopProject(randomUUID(), projectId, resumed.service.generation, "ifIdle")).state,
     "completed",
   );
-  const blocked = await rpc("project.activate", {}, { projectId });
-  assert.equal(blocked.state, "blocked");
-  assert.equal(blocked.reason, "explicitlyStopped");
-  assert.equal(
-    (await host.status()).projects.find((p) => p.registration.projectId === projectId).state,
-    "stopped",
-  );
-  evidence.reached.push("explicit stop remains suppressed and cannot be implicitly resumed");
+  const paused = await rpc("project.activate", {}, { projectId });
+  assert.equal(paused.state, "ready");
+  assert.notEqual(paused.serviceGeneration, activated.serviceGeneration);
+  const online = (await host.status()).projects.find((p) => p.registration.projectId === projectId);
+  assert.equal(online.state, "ready");
+  assert.equal(online.service.generation, paused.serviceGeneration);
+  assert.equal(online.scheduleActivationSuppressed, true);
+  evidence.reached.push("interactive wake starts a new generation without resuming schedules");
   evidence.passed = true;
 } catch (error) {
   evidence.firstFailure = error.message;

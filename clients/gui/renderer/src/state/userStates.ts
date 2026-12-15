@@ -13,13 +13,22 @@ export type ProjectUserState = {
   canAct: boolean;
 };
 
-/** 项目处于后台空闲休眠（或正在进入休眠）：既非用户显式停止，也无真实错误，下次交互按需唤醒即可。 */
+/** 停止状态可按需唤醒，调度暂停只约束后台任务。 */
 export function isProjectHibernated(project: Data | undefined): boolean {
   if (!project || project.state?.connected === true) return false;
-  if (project.scheduling?.suppressed === true) return false;
   if (project.error || project.state?.error) return false;
   const hostState = project.state?.hostState;
   return hostState === "stopped" || hostState === "stopping";
+}
+
+export function canWakeForChat(project: Data): boolean {
+  return (
+    isProjectHibernated(project) ||
+    (project.state?.hostState === "starting" &&
+      !project.state.connected &&
+      !project.error &&
+      !project.state.error)
+  );
 }
 
 export function projectUserState(project: Data | undefined): ProjectUserState {

@@ -130,6 +130,15 @@ export function TaskCenterWorkspace({
           newTaskButton={newTaskButton}
           connected={connected}
           beginCreate={beginCreate}
+          resumeScheduling={async (projectId) => {
+            setError("");
+            try {
+              await action("connect", { projectId, resumeScheduling: true });
+              await refresh();
+            } catch (cause) {
+              setError(errorText(t, cause));
+            }
+          }}
           projects={projects}
           projection={projection}
           catalog={catalog}

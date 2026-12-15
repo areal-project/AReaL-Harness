@@ -221,34 +221,40 @@ describe("Composer reading intent across unknown boundaries", () => {
     expect(f.action.mock.calls[0][0]).toBe("send");
     readingViews.delete(f.owner);
   });
-  it("allows on-demand submit during idle hibernation even while localExecutionReady is false, but blocks when explicitly stopped", async () => {
-    const hibernated = fixture(false, false, false, false, false, true, false, false, "stopped");
-    expect(observed.composer?.disabled).toBe(false);
-    observed.submit!("wake on send");
-    await vi.waitFor(() => expect(hibernated.action).toHaveBeenCalledOnce());
-    expect(hibernated.action.mock.calls[0][0]).toBe("send");
-    await vi.waitFor(() => expect(sending.has(hibernated.key)).toBe(false));
-    readingViews.delete(hibernated.owner);
+  it.each(["stopped", "starting", "stopping"])(
+    "allows on-demand submit while %s, including paused schedules",
+    async (hostState) => {
+      const hibernated = fixture(false, false, false, false, false, true, false, false, hostState);
+      expect(observed.composer?.disabled).toBe(false);
+      observed.submit!("wake on send");
+      await vi.waitFor(() => expect(hibernated.action).toHaveBeenCalledOnce());
+      expect(hibernated.action.mock.calls[0][0]).toBe("send");
+      await vi.waitFor(() => expect(sending.has(hibernated.key)).toBe(false));
+      readingViews.delete(hibernated.owner);
 
-    const suppressed = fixture(
-      false,
-      false,
-      false,
-      false,
-      false,
-      true,
-      false,
-      false,
-      "stopped",
-      true,
-    );
-    expect(observed.composer?.disabled).toBe(false);
-    expect(observed.composer?.submitDisabled).toBe(true);
-    observed.submit!("blocked while suppressed");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(suppressed.action).not.toHaveBeenCalled();
-    readingViews.delete(suppressed.owner);
-  });
+      const suppressed = fixture(
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        hostState,
+        true,
+      );
+      expect(observed.composer?.disabled).toBe(false);
+      localStorage.setItem(suppressed.key, "wake while schedules are paused");
+      suppressed.render();
+      expect(observed.composer?.submitDisabled).toBe(false);
+      observed.submit!("wake while schedules are paused");
+      await vi.waitFor(() => expect(suppressed.action).toHaveBeenCalledOnce());
+      expect(suppressed.action.mock.calls[0][0]).toBe("send");
+      await vi.waitFor(() => expect(sending.has(suppressed.key)).toBe(false));
+      readingViews.delete(suppressed.owner);
+    },
+  );
   it("keeps the editable draft after a definitive activation block", async () => {
     const f = fixture(false, false, false, false, false, true);
     const text = "continue after unlocking";

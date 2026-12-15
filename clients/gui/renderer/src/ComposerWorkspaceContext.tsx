@@ -26,13 +26,10 @@ export function ComposerWorkspaceContext({
   cloud?: boolean;
 }) {
   const { t } = useI18n();
-  const suppressed = project.scheduling?.suppressed === true;
   const error = project.error || project.state?.error;
   const hostState = project.state?.hostState;
-  const unavailable =
-    !cloud && backendReady && (suppressed || Boolean(error) || hostState === "unavailable");
-  const schedulingPaused = hostState === "ready" && suppressed && !error;
-  const connected = !cloud && backendReady && !!project.state?.connected && !suppressed;
+  const unavailable = !cloud && backendReady && (Boolean(error) || hostState === "unavailable");
+  const connected = !cloud && backendReady && !!project.state?.connected;
   const targetOwner = JSON.stringify([project.id, threadId, project.root, cloud]);
   const fetchOwner = JSON.stringify([project.id, threadId, project.root, connected, cloud]);
   const connectRequest = useRef(action);
@@ -74,12 +71,11 @@ export function ComposerWorkspaceContext({
         <WorkspacePreparationStatus
           key={fetchOwner}
           state={preparation}
-          scope={schedulingPaused ? "schedulingPaused" : "connection"}
+          scope="connection"
           onRetry={() =>
             connectRequest.current("connect", {
               projectId: project.id,
               ...(threadId ? { threadId } : {}),
-              resumeScheduling: true,
             })
           }
         />

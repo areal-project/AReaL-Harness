@@ -1181,13 +1181,11 @@ export function createHostReadServices(
           : undefined;
       throw Object.assign(
         new Error(
-          activation.reason === "explicitlyStopped"
-            ? "项目已停止，请先恢复项目。"
-            : activation.state === "blocked"
-              ? blockedActivationMessage(causeCode, intent)
-              : intent === "submit"
-                ? "项目启动尚未完成，消息尚未提交，草稿已保留。"
-                : "项目仍在启动中，请稍后重试。",
+          activation.state === "blocked"
+            ? blockedActivationMessage(causeCode, intent)
+            : intent === "submit"
+              ? "项目启动尚未完成，消息尚未提交，草稿已保留。"
+              : "项目仍在启动中，请稍后重试。",
         ),
         {
           code: activation.state === "pending" ? "ACTIVATION_PENDING" : "ACTIVATION_BLOCKED",
@@ -1447,8 +1445,14 @@ export function createHostReadServices(
         project &&
         persistedThreadId !== undefined &&
         (project.state.threads[persistedThreadId]?.persistedHistory === true ||
-          (!project.state.connected &&
-            (project.state.hostState === "stopped" || project.state.hostState === "stopping"))) &&
+          (!(
+            project.state.threads[persistedThreadId]?.executionConnected ?? project.state.connected
+          ) &&
+            ["stopped", "stopping", "starting"].includes(
+              project.state.threads[persistedThreadId]?.executionHostState ??
+                project.state.hostState ??
+                "",
+            ))) &&
         shouldActivatePersisted(name, params)
       ) {
         const original = readingWindow?.session;

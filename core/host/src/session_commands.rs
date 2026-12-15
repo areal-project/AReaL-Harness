@@ -86,23 +86,12 @@ fn map_worktree_error(error: anyhow::Error) -> anyhow::Error {
 }
 
 pub(super) async fn ensure_project(host: &Rc<Host>, id: &str) -> Result<()> {
-    ensure!(
-        !host.schedules.suppressed(id),
-        crate::wire::error("CORE_STOPPED", "项目已停止，请明确恢复调度")
-    );
     if host.schedules.connections.shared_identity(host, id).is_ok() {
         return Ok(());
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     match host.activate_project_normal(id, deadline).await? {
         super::ActivationOutcome::Ready { .. } => Ok(()),
-        super::ActivationOutcome::Blocked {
-            reason: "explicitlyStopped",
-            ..
-        } => Err(crate::wire::error(
-            "CORE_STOPPED",
-            "项目已停止，请明确恢复调度",
-        )),
         super::ActivationOutcome::Blocked {
             error_code: Some(code),
             ..
@@ -115,22 +104,12 @@ pub(super) async fn ensure_project(host: &Rc<Host>, id: &str) -> Result<()> {
 
 /// 只读查询等待已在运行或启动中的项目就绪，绝不唤醒已停止或正在空闲回收的项目。
 pub(super) async fn wait_running_project(host: &Rc<Host>, id: &str) -> Result<()> {
-    ensure!(
-        !host.schedules.suppressed(id),
-        crate::wire::error("CORE_STOPPED", "项目已停止，请明确恢复调度")
-    );
     if host.schedules.connections.shared_identity(host, id).is_ok() {
         return Ok(());
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     if host.wait_running_project(id, deadline).await? {
         return Ok(());
-    }
-    if host.schedules.suppressed(id) {
-        return Err(crate::wire::error(
-            "CORE_STOPPED",
-            "项目已停止，请明确恢复调度",
-        ));
     }
     bail!("RESOURCE_UNAVAILABLE")
 }
@@ -560,21 +539,10 @@ pub(super) async fn connect(
     };
     let scope = resolve_project_scope(host, source, request, true, false).await?;
     let id = &scope.canonical_id;
-    ensure!(
-        resume || !host.schedules.suppressed(id),
-        crate::wire::error("CORE_STOPPED", "项目已停止，请明确恢复调度")
-    );
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     if !resume {
         let outcome = host.activate_project_normal(id, deadline).await?;
-        let response = outcome.response(id, activation_errors);
-        if response["state"] == "blocked" && response["reason"] == "explicitlyStopped" {
-            return Err(crate::wire::error(
-                "CORE_STOPPED",
-                "项目已停止，请明确恢复调度",
-            ));
-        }
-        return Ok(response);
+        return Ok(outcome.response(id, activation_errors));
     }
     if let Some((original, finished, admitted)) = host.wait_live_ensure_if_any(id, deadline).await?
     {
@@ -1726,15 +1694,11 @@ mod tests {
     use tokio_tungstenite::tungstenite::Message;
 
     #[tokio::test(flavor = "current_thread")]
-    async fn native_commands_do_not_wake_explicitly_stopped_projects() {
+    async fn passive_read_does_not_wake_a_paused_project() {
         let root = tempfile::tempdir().unwrap();
         let host = Rc::new(crate::server::schedules::tests::fixture(root.path()));
         host.schedules.suppress("project", true).unwrap();
-        let error = ensure_project(&host, "project").await.unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<crate::wire::Error>().unwrap().code,
-            "CORE_STOPPED"
-        );
+        assert!(wait_running_project(&host, "project").await.is_err());
         assert!(host.schedules.suppressed("project"));
         assert!(
             storage::json_records(&host.home.join("host/operations"), false)

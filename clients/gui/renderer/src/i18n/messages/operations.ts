@@ -642,8 +642,8 @@ export const operationMessages = {
     en: "A run is waiting for your answer",
   },
   "operations.schedules.reasonSuppressed": {
-    "zh-CN": "这个项目的后台已停止，任务不会执行",
-    en: "This project's backend is stopped; the task will not run",
+    "zh-CN": "项目调度已暂停，定时任务不会执行",
+    en: "Project scheduling is paused. Scheduled tasks will not run.",
   },
   "operations.schedules.reasonActivation": {
     "zh-CN": "后台没能启动：{error}",

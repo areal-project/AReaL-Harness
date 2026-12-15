@@ -25,6 +25,17 @@ const render = (props: Partial<ComponentProps<typeof TaskCatalogNotice>> = {}) =
   );
 
 describe("TaskCenter catalog diagnosis", () => {
+  it("offers a separate schedule resume action only when allowed", () => {
+    const onResume = vi.fn(async () => {});
+    const status = render({ paused: true, onResume });
+    expect(status).toContain('role="status"');
+    expect(status).toContain("Project scheduling is paused");
+    expect(status).toContain("Resume scheduling");
+    expect(render({ paused: true, onResume, disabled: true })).toContain('disabled=""');
+    expect(render({ paused: true })).not.toContain("<button");
+    expect(onResume).not.toHaveBeenCalled();
+  });
+
   it("leaves published snapshots to the row marker instead of a list banner", () => {
     // 缓存行在各自的行尾标“上次记录”，列表顶部不随读取状态出现或消失。
     expect(render()).toBe("");

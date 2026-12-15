@@ -52,7 +52,11 @@ function render(
 it.each(["published", "already available"])(
   "prepares the first send with the allocated owner's capabilities (%s)",
   async (order) => {
-    const owner = { ...readyProject, core: { serviceGeneration: "current" } };
+    const owner = {
+      ...readyProject,
+      scheduling: { suppressed: true },
+      core: { serviceGeneration: "current" },
+    };
     const ready = {
       ...owner,
       core: { ...owner.core, features: { permissionPresets: true, permissionFullAccess: false } },
@@ -86,11 +90,11 @@ it.each(["published", "already available"])(
   },
 );
 
-it("does not borrow permissions from a replacement Core or a stopped owner", async () => {
+it("does not borrow permissions from a replacement Core or a disconnected owner", async () => {
   const owner = { ...readyProject, core: { serviceGeneration: "original" } };
   for (const replacement of [
     { ...owner, core: { serviceGeneration: "replacement" } },
-    { ...owner, scheduling: { suppressed: true } },
+    { ...owner, state: { connected: false }, core: { serviceGeneration: "retired" } },
   ]) {
     const unsubscribe = vi.fn();
     const services = {
