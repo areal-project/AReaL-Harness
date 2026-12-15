@@ -372,6 +372,14 @@ fn sibling_is_specific_to_desktop_and_never_follows_symlinks() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn codesign_enforces_inline_requirements() {
+    let path = Path::new("/usr/bin/true");
+    tree::verify_requirement(path, "anchor apple").unwrap();
+    assert!(tree::verify_requirement(path, r#"identifier "org.example.mismatch""#).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn offline_dmg_is_copied_and_detached_even_on_inventory_failure() {
     let mut f = Fixture::new();
     let source = f.root.join("image");

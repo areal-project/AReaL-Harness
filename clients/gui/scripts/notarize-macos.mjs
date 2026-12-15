@@ -469,9 +469,22 @@ async function main() {
   }
 
   async function notarize(kind, archive) {
-    const sha256 = hash(archive);
     const receiptPath = join(output, kind + "-submission.json");
     const previous = state.notarization[kind];
+    // 旧的运行时导出会在写描述符前删除临时 ZIP。仅在两个提交均已通过时，
+    // 用原始提交回执与 Apple 日志核对已删除的 ZIP，最终 DMG 仍须完整复验。
+    const removedZip =
+      kind === "zip" &&
+      state.runtime &&
+      state.phase === "finalizing" &&
+      state.notarization.dmg?.status === "Accepted" &&
+      !existsSync(archive);
+    if (removedZip) {
+      assert.equal(previous?.status, "Accepted");
+      assert.match(previous.sha256, /^[a-f0-9]{64}$/);
+      assert.equal(readJSON(receiptPath).id, previous.id, "Original ZIP submission mismatch");
+    }
+    const sha256 = removedZip ? previous.sha256 : hash(archive);
     if (previous) assert.equal(previous.sha256, sha256, "Submitted archive bytes changed: " + kind);
     else {
       state.notarization[kind] = { sha256, status: "Prepared" };
@@ -714,7 +727,6 @@ async function main() {
     }
   }
   if (failure) throw failure;
-  if (dmgOnly) rmSync(join(output, "app-submission.zip"), { force: true });
   const artifactPaths = dmgOnly ? [dmg] : [zip, dmg];
   if (state.runtime) {
     state.browserRuntime = await exportRuntimeDescriptor(output, state.teamId);
@@ -732,6 +744,7 @@ async function main() {
   state.phase = "complete";
   state.completedAt = new Date().toISOString();
   save();
+  if (dmgOnly) rmSync(join(output, "app-submission.zip"), { force: true });
   console.log(JSON.stringify(summary(), null, 2));
 }
 

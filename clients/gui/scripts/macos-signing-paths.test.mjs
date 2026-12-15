@@ -481,6 +481,33 @@ Module.registerHooks({ load(url, context, next) {
               .map((command) => command[3].split("/").at(-1)),
             ["app-submission.zip", "runtime.dmg"],
           );
+          // 模拟在临时 ZIP 已移除、描述符尚未完成时恢复。禁止重传或接受错配的回执。
+          const resume = () =>
+            spawnSync(
+              process.execPath,
+              [
+                "--require",
+                preload,
+                new URL("./notarize-macos.mjs", import.meta.url).pathname,
+                "--resume",
+                "--output",
+                output,
+              ],
+              { encoding: "utf8", env: { ...process.env, RUNTIME_MODE: "1", MODE_CALLS: calls } },
+            );
+          const statePath = join(output, "notarization.json");
+          state.phase = "finalizing";
+          const digest = state.notarization.zip.sha256;
+          state.notarization.zip.sha256 = "0".repeat(64);
+          await writeFile(statePath, JSON.stringify(state));
+          assert.match(resume().stderr, /Apple log archive digest mismatch/);
+          state.notarization.zip.sha256 = digest;
+          await writeFile(statePath, JSON.stringify(state));
+          const recovered = resume();
+          assert.equal(recovered.status, 0, recovered.stderr);
+          assert.equal(JSON.parse(await readFile(statePath, "utf8")).phase, "complete");
+          const all = (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse);
+          assert.equal(all.filter((args) => args[2] === "submit").length, 2);
         }
         assert.ok(commands.some(([bin, action]) => bin.endsWith("/xcrun") && action === "stapler"));
         assert.ok(commands.some(([bin]) => bin.endsWith("/spctl")));

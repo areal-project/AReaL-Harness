@@ -18,6 +18,7 @@ import {
   writeBrowserPins,
   runtimeInventory,
   verifyRuntimeTree,
+  verifyRuntimeRequirement,
   signDescriptor,
   verifyDescriptor,
 } from "./browser-runtime.mts";
@@ -58,6 +59,14 @@ test("runtime downloads use one mirror or two complete, direct HTTPS URLs", () =
     }
   }
 });
+
+if (process.platform === "darwin")
+  test("codesign evaluates the inline requirement and rejects a mismatched signer", () => {
+    verifyRuntimeRequirement("/usr/bin/true", "anchor apple");
+    assert.throws(() =>
+      verifyRuntimeRequirement("/usr/bin/true", 'identifier "org.example.mismatch"'),
+    );
+  });
 
 // 公开、可重复的单测密钥，不作为生产信任根。
 const key = createPrivateKey({

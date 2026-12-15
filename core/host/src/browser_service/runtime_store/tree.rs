@@ -48,6 +48,14 @@ pub(super) fn run(cmd: &mut Command) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn verify_requirement(path: &Path, requirement: &str) -> Result<()> {
+    // codesign 将不带等号的要求解释为文件路径。描述符只保存原始表达式。
+    run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "-R"])
+        .arg(format!("={requirement}"))
+        .arg(path))
+}
+
 pub(super) fn verify(app: &Path, d: &Descriptor, fixture: bool, mounted: bool) -> Result<()> {
     let mut expected = BTreeMap::new();
     let mut dirs = BTreeSet::new();
@@ -121,14 +129,7 @@ pub(super) fn verify(app: &Path, d: &Descriptor, fixture: bool, mounted: bool) -
         );
         if !fixture && pin.expected_code_requirements != "sealed-resource" {
             let path = base.join(&pin.path);
-            run(Command::new("/usr/bin/codesign")
-                .args([
-                    "--verify",
-                    "--strict",
-                    "-R",
-                    &pin.expected_code_requirements,
-                ])
-                .arg(&path))?;
+            verify_requirement(&path, &pin.expected_code_requirements)?;
             run(Command::new("/usr/bin/lipo")
                 .arg(path)
                 .args(["-verify_arch", "arm64"]))?;

@@ -379,6 +379,13 @@ export async function readRuntimeContract(directory: string, fixture = false) {
   return contract;
 }
 
+export function verifyRuntimeRequirement(path: string, requirement: string) {
+  // 没有等号时 codesign 会将表达式当作文件路径。
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", "-R", "=" + requirement, path], {
+    stdio: "pipe",
+  });
+}
+
 export async function exportRuntimeDescriptor(directory: string, teamId?: string) {
   const app = join(directory, runtimeName);
   const base = join(app, runtimeRoot);
@@ -398,14 +405,7 @@ export async function exportRuntimeDescriptor(directory: string, teamId?: string
         ? "sealed-resource"
         : `identifier "${id}" and anchor apple generic and certificate leaf[subject.OU] = "${teamId}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
     pins[name] = { ...pin, expectedCodeRequirements };
-    if (id && !fixture)
-      execFileSync("/usr/bin/codesign", [
-        "--verify",
-        "--strict",
-        "-R",
-        expectedCodeRequirements,
-        join(base, pin.path),
-      ]);
+    if (id && !fixture) verifyRuntimeRequirement(join(base, pin.path), expectedCodeRequirements);
   }
   const { inventory, bytes } = await runtimeInventory(app);
   const archive = join(directory, runtimeArchive);
