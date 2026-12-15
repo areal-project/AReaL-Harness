@@ -277,3 +277,21 @@ test("state subscriber cannot supersede a pending live viewport on blank open", 
   await browser.hide();
   expect(close).toContain("sub");
 });
+
+test("a later document replaces the new-tab empty state even without an address event", async () => {
+  const browser = new HostBrowser({ target });
+  const state = structuredClone(sub.state);
+  browser.connect({
+    close() {},
+    request: async () => ({}),
+    write: async (_method, _params, _ctx, commandId) => ({
+      commandId,
+      admissionState: "accepted",
+      state,
+    }),
+  });
+  const { preview } = candidatePreview(browser);
+  expect((await preview({ ...target, operation: "newPage" })).url).toBe("about:blank");
+  browser.onState?.({ ...state, fence: { ...state.fence, documentGeneration: 2 } });
+  expect((await preview({ ...target, operation: "state" })).url).not.toBe("about:blank");
+});

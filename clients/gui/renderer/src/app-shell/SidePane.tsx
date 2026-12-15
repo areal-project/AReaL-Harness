@@ -1,3 +1,4 @@
+import { Plus, Maximize2, Minimize2 } from "lucide-react";
 import { PanelPresence } from "./PanelPresence.js";
 import { SidePaneFrame } from "@areal/ui/compositions";
 import { observeResize } from "@areal/ui/observe-resize";
@@ -117,6 +118,8 @@ export function SidePane({
   const { t } = useI18n();
   const fullView = !!workspaceView && workspaceView.mode !== "split";
   const conversationActive = workspaceView?.mode === "conversation";
+  const browserChrome =
+    !conversationActive && (isBrowserTab(active) || active === "preview") && !transient;
   const panel = useRef<HTMLElement>(null);
   const mounted = useRef(true);
   useLayoutEffect(() => {
@@ -345,7 +348,7 @@ export function SidePane({
           localStorage.setItem("areal-gui:side-width", String(next));
         }}
       />
-      <div className="side-pane-tabbar">
+      <div className="side-pane-tabbar" data-browser={browserChrome || undefined}>
         {fullView && workspaceView.navigation}
         {transient ? (
           <strong className="flex-1 px-3 text-ui-sm">
@@ -354,7 +357,12 @@ export function SidePane({
         ) : (
           <div
             className="side-pane-tabs-root"
-            style={{ width: Math.max(0, tabs.length * 240 - 2 + (fullView ? 220 : 0)) }}
+            style={{
+              width: Math.max(
+                0,
+                tabs.length * (browserChrome ? 170 : 240) - 2 + (fullView ? 220 : 0),
+              ),
+            }}
           >
             <Tabs
               value={conversationActive ? "__conversation" : active}
@@ -382,7 +390,7 @@ export function SidePane({
                     ref={tabList}
                     variant="strip"
                     className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
-                    aria-label="侧边面板标签"
+                    aria-label={t("browser.chrome.tabs")}
                   >
                     {fullView && (
                       <TabsTrigger
@@ -399,10 +407,10 @@ export function SidePane({
                         key={tab.id}
                         tab={tab}
                         title={tab.title}
-                        closeTabLabel={`关闭 ${tab.title} 标签`}
-                        closeTabMenuLabel="关闭标签页"
-                        closeOtherTabsLabel="关闭其他标签页"
-                        closeAllTabsLabel="关闭所有标签页"
+                        closeTabLabel={t("browser.chrome.close", { title: tab.title })}
+                        closeTabMenuLabel={t("browser.chrome.closeTab")}
+                        closeOtherTabsLabel={t("browser.chrome.others")}
+                        closeAllTabsLabel={t("browser.chrome.all")}
                         diffBadgeLabel="改动"
                         isActive={!conversationActive && active === tab.id}
                         isPreview={tab.id === previewTabId}
@@ -425,7 +433,7 @@ export function SidePane({
         )}
         {/* 任务操作菜单按钮放在 .side-pane-tabbar 同行内且在 role="tablist" 之外，避免换行与 ARIA 违规。 */}
         {!transient && fullView && workspaceView.actions}
-        {!transient && tabs.length > 0 && (
+        {!browserChrome && !transient && tabs.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -457,7 +465,7 @@ export function SidePane({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {!transient && tabs.length > 0 && (
+        {!browserChrome && !transient && tabs.length > 0 && (
           <SidePaneTabOverview
             tabs={tabs}
             activeTabId={active}
@@ -487,7 +495,29 @@ export function SidePane({
             }}
           />
         )}
-        {workspaceView && (
+        {browserChrome && (
+          <>
+            <SidePaneFrame.BrowserButton
+              title={t("browser.chrome.new")}
+              aria-label={t("browser.chrome.new")}
+              onClick={() => onSelect("preview")}
+            >
+              <Plus />
+            </SidePaneFrame.BrowserButton>
+            {workspaceView && (
+              <SidePaneFrame.BrowserButton
+                className="ml-auto"
+                title={t(fullView ? "browser.chrome.collapse" : "browser.chrome.expand")}
+                aria-label={t(fullView ? "browser.chrome.collapse" : "browser.chrome.expand")}
+                aria-pressed={fullView}
+                onClick={() => workspaceView.onChange(fullView ? "split" : "panel")}
+              >
+                {fullView ? <Minimize2 /> : <Maximize2 />}
+              </SidePaneFrame.BrowserButton>
+            )}
+          </>
+        )}
+        {!browserChrome && workspaceView && (
           <Button
             size="icon"
             variant="ghost"
@@ -499,16 +529,18 @@ export function SidePane({
             <FullViewPanelIcon expanded={fullView} />
           </Button>
         )}
-        <Button
-          className={workspaceView ? undefined : "ml-auto"}
-          size="icon"
-          variant="ghost"
-          disabled={hideDisabled}
-          aria-label={fullView ? "进入分屏视图" : "关闭面板"}
-          onClick={() => (fullView ? workspaceView.onChange("split") : onHide())}
-        >
-          <SidePanelIcon />
-        </Button>
+        {(!browserChrome || !workspaceView) && (
+          <Button
+            className={workspaceView ? undefined : "ml-auto"}
+            size="icon"
+            variant="ghost"
+            disabled={hideDisabled}
+            aria-label={fullView ? "进入分屏视图" : "关闭面板"}
+            onClick={() => (fullView ? workspaceView.onChange("split") : onHide())}
+          >
+            <SidePanelIcon />
+          </Button>
+        )}
       </div>
       <SidePaneFrame.Layout data-file-preview={active.startsWith("file:") || undefined}>
         <SidePaneFrame.Content

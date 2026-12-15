@@ -65,5 +65,5 @@ export function useBrowserLaunch(
       if (opening.current === intent) opening.current = null;
     }
   }
-  return { queue, ready, clear, sequence };
+  return { queue, ready, clear, sequence, targetUrl: pending.current?.targetUrl };
 }

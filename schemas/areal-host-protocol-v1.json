@@ -59798,6 +59798,23 @@
             "fence"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "standalone"
+            },
+            "fence": {
+              "$ref": "#/$defs/BrowserFence"
+            }
+          },
+          "required": [
+            "op",
+            "fence"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -60027,6 +60044,42 @@
           "additionalProperties": false
         },
         {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/BrowserUuid"
+            },
+            "method": {
+              "type": "string",
+              "const": "browser.profile.command"
+            },
+            "op": {
+              "type": "string",
+              "const": "standalone"
+            },
+            "admissionState": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "submissionUnknown": {
+              "type": "boolean",
+              "const": false
+            },
+            "state": {
+              "$ref": "#/$defs/BrowserState"
+            }
+          },
+          "required": [
+            "commandId",
+            "method",
+            "op",
+            "admissionState",
+            "submissionUnknown",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        {
           "$ref": "#/$defs/BrowserUnconfirmed"
         }
       ],
@@ -60207,6 +60260,31 @@
                 "op": {
                   "type": "string",
                   "const": "devtools"
+                },
+                "fence": {
+                  "$ref": "#/$defs/BrowserFence"
+                },
+                "context": {
+                  "$ref": "#/$defs/BrowserContext"
+                },
+                "commandId": {
+                  "$ref": "#/$defs/BrowserUuid"
+                }
+              },
+              "required": [
+                "op",
+                "fence",
+                "context",
+                "commandId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "const": "standalone"
                 },
                 "fence": {
                   "$ref": "#/$defs/BrowserFence"

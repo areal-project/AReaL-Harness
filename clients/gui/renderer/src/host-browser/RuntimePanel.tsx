@@ -1,3 +1,6 @@
+import { BrowserToolbar } from "./BrowserToolbar.js";
+import { Download } from "lucide-react";
+import { displayHost } from "./address.js";
 import { useEffect, useRef, useState } from "react";
 import type { RuntimeAction, RuntimeRequest } from "@areal/client";
 import type { BrowserRuntimeStatus } from "@areal/client/protocol";
@@ -27,6 +30,7 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
   const [mirror, setMirror] = useState("");
   const [archive, setArchive] = useState("");
   const [descriptor, setDescriptor] = useState("");
+  const address = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
   const [opening, setOpening] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -97,6 +101,57 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
   const verifying =
     installing &&
     (status.phase !== "installing" || (status.bytes > 0 && status.received >= status.bytes));
+  if (launch && installing && !failed) {
+    const host = displayHost(launch.targetUrl);
+    const percent = status.bytes
+      ? Math.min(100, Math.floor((status.received * 100) / status.bytes))
+      : 0;
+    return (
+      <div className="browser-surface">
+        <BrowserToolbar
+          address={address}
+          snapshot={{ url: launch.targetUrl }}
+          busy
+          picking={false}
+          run={() => {}}
+          canClear={false}
+          canOpen={false}
+        />
+        <section className="browser-center browser-preparing">
+          <div className="browser-orb">
+            <Download />
+          </div>
+          <strong>{t("browser.chrome.preparing")}</strong>
+          <progress
+            max={100}
+            value={status.bytes ? percent : undefined}
+            aria-label={t("browser.chrome.preparing")}
+          />
+          <div role="status">
+            {verifying
+              ? t("browserRuntime.verifying")
+              : t("browser.chrome.progress", {
+                  received: mib(status.received),
+                  total: mib(status.bytes) || 193,
+                  percent,
+                })}
+            {host && <p>{t("browser.chrome.target", { host })}</p>}
+          </div>
+          {!status.canManage && <p>{t("browserRuntime.readOnly")}</p>}
+          {status.canManage && status.operationId && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void run({ action: "cancel", operationId: status.operationId! })}
+            >
+              {t("browser.chrome.cancel")}
+            </Button>
+          )}
+        </section>
+      </div>
+    );
+  }
   return (
     <section className="flex min-w-0 flex-col gap-3 p-3">
       <h3>{t("browserRuntime.title")}</h3>

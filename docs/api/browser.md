@@ -16,8 +16,10 @@
 | `browser.annotation.command` | endRegion、beginStyleTrial、applyStyleTrial、undoStyleTrial、redoStyleTrial、captureStyleTrialAfter、clearStyleTrial |
 | `browser.annotation.query` | styleTrialState（fence、trialId） |
 | `browser.transfer.command` | discoverFrames、registerDocument、allowNextDownload、cancelFileHandoff、cancelDownload、authorizeFrameOrigin、reloadFrameOrigin、revokeFrameOrigin、openDocument、fileHandoff |
-| `browser.profile.command` | clearCache、clearAll、importChrome、external、devtools |
+| `browser.profile.command` | clearCache、clearAll、importChrome、external、devtools、standalone |
 | `browser.profile.query` | status（projectId、serviceGeneration） |
+
+本机桌面可显式调用 `standalone` 打开独立登录窗口，权限与 `devtools` 一致。隐藏模式只支持单标签，确认旧进程退出后用同一资料目录重新打开地址，页面、文档和控制代次各增加一，未提交的表单不会保留。已显示的窗口直接激活。
 
 Host 从已校验请求推导 op、权限和目标身份，与语义摘要、准入授权版本一起写入日志。读取要求 observe 和 view，写入另需 submit 和 browse，帧、截图和试改截图另需 capture。清理另需 manage。DevTools 仅限本机人工控制并要求 manage。重复请求与恢复均按原目标合并准入和当前权限要求，撤权后不返回敏感结果。缺乏证据时保留 UNKNOWN，不重复派发。
 

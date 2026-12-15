@@ -19,7 +19,7 @@ export function candidatePreview(
     current = state?.cleanupConfirmed ? undefined : state;
     for (const listener of listeners) listener({ projectId, threadId });
   };
-  const addresses = new Map<string, { items: string[]; index: number }>();
+  const addresses = new Map<string, { items: string[]; index: number; blankDocument?: number }>();
   function history(id: string) {
     let entry = addresses.get(id);
     if (!entry) {
@@ -32,8 +32,14 @@ export function candidatePreview(
     if (!current) return { browser: null };
     const { pageId, sessionId } = current.fence.page;
     const pages = browser.pages.map(({ pageId: id }) => {
-      const { items, index } = history(id);
-      const url = items[index];
+      const { items, index, blankDocument } = history(id);
+      // 新标签的空态只覆盖已确认的空文档，不能挡住其他入口打开的页面。
+      const url =
+        items[index] === "about:blank" &&
+        id === pageId &&
+        blankDocument !== current?.fence.documentGeneration
+          ? ""
+          : items[index];
       return {
         pageId: id,
         url,
@@ -103,11 +109,18 @@ export function candidatePreview(
               url,
               fence: result.state.fence,
             });
-          history(result.state.fence.page.pageId).items = [url];
+          const tab = history(result.state.fence.page.pageId);
+          tab.items = [url];
+          if (operation === "newPage") tab.blankDocument = result.state.fence.documentGeneration;
         } else {
           const result = await browser.open(url);
-          if (result.state) history(result.state.fence.page.pageId).items = [url];
+          if (result.state) {
+            const tab = history(result.state.fence.page.pageId);
+            tab.items = [url];
+            if (operation === "newPage") tab.blankDocument = result.state.fence.documentGeneration;
+          }
         }
+        for (const listener of listeners) listener({ projectId, threadId });
         return { ...snapshot(), destination: "internal" };
       } finally {
         opening = false;
@@ -148,7 +161,10 @@ export function candidatePreview(
     }
     if (
       browser.interactive &&
-      (operation === "external" || operation === "devtools" || operation === "release") &&
+      (operation === "external" ||
+        operation === "devtools" ||
+        operation === "standalone" ||
+        operation === "release") &&
       request.userIntent
     )
       fence = await humanFence();
@@ -195,6 +211,8 @@ export function candidatePreview(
         }
         if (op === "back") h.index = Math.max(0, h.index - 1);
         if (op === "forward") h.index = Math.min(h.items.length - 1, h.index + 1);
+        if (op === "back" && h.items[h.index] === "about:blank" && "state" in result)
+          h.blankDocument = result.state.fence.documentGeneration;
         for (const listener of listeners) listener({ projectId, threadId });
         return { ...snapshot(), ...("viewport" in result ? { viewport: result.viewport } : {}) };
       }

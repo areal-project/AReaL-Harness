@@ -95,13 +95,17 @@ pub(super) fn permissions(method: &str, op: &str, frames: bool) -> Permissions {
     if frames || method == "browser.capture" || op == "captureStyleTrialAfter" {
         required.insert(Capture);
     }
-    if matches!(op, "clearCache" | "clearAll" | "importChrome" | "devtools") {
+    if matches!(
+        op,
+        "clearCache" | "clearAll" | "importChrome" | "devtools" | "standalone"
+    ) {
         required.insert(Manage);
     }
     if matches!(
         op,
         "external"
             | "devtools"
+            | "standalone"
             | "allowNextDownload"
             | "fileHandoff"
             | "importChrome"
