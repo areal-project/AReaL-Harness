@@ -96,7 +96,15 @@ pnpm --dir clients/gui test:unit renderer/src/readingViews.test.ts
 pnpm --dir clients/gui test:conversation-reading
 ```
 
-PR 工作流按 PR 编号取消旧运行；Verify/GUI 的 main 与手动运行按 run ID 独立分组，避免共享并发组替换等待中的 main 提交。纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
+PR 工作流按 PR 编号取消旧运行。Verify 和 GUI 的合并组、main 推送与手动运行按 run ID 独立分组，避免共享并发组替换等待中的 main 提交。纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
+
+**合并队列与原生门禁。** 默认使用 `full-native`。保留 `ENABLE_MERGE_QUEUE_TIERING=true` 的 `pr-fast-renderer` 白名单。扩展开关 `ENABLE_MERGE_QUEUE_ALL_MACOS=true` 独立生效，两者同时开启时优先按扩展策略判定。只有目标为 `main` 且符合条件的 `pull_request` 才由 Verify 和 GUI 推迟 `native`、`gui-build`、`core-contracts`、`gui-native-checks` 和 `smoke`。适用的 Linux 检查含选中的容器分支仍须全部通过。PR 门禁可以在明确延期后通过。摘要与验证证据逐 ID 标记 `deferred-to-merge-queue`，原生结果由合并候选补齐。
+
+两套计划在检出前读取 [main 当前生效的规则](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)。同一仓库规则集须要求 PR、禁止删除与强推、强制全绿队列，并将 `GUI gate`、`Linux checks and container Runtime`、`Release gate`、`Validate workflow definitions` 绑定到 GitHub Actions。缺少证明、差异不可信、出现未知路径、走回退或修改工作流、计划与门禁定义时，保留原生检查。最终门禁再次读取生效规则并重算计划。已延期后证明失效会阻断本轮，需完整重跑工作流。
+
+`merge_group: checks_requested` 忽略两项延期设置。干净检出必须匹配 `head_sha`，`base_sha` 须为严格祖先。对整个候选差异重算所有适用的 Linux 和 macOS 检查，未知路径按全量执行并包含 Alpine。新候选必须重新取证。`clocks.csv` 按 PR 与候选分别计时，通过实际记录的分层和 macOS 机器分钟区分主动延期与未执行。
+
+分三步上线。第一步保持两个开关关闭，合并工作流改动。第二步启用精确匹配 `main` 的规则集，由管理员核实无绕过者，用一个完整 PR 通过合并队列，确认候选 SHA 的四个检查、原生证据和清理结果。第三步设置 `ENABLE_MERGE_QUEUE_ALL_MACOS=true`。只读工作流令牌无法审计[完整绕过名单](https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset)。回滚先关闭两个开关，保持队列强制生效，直至所有仍有延期的 PR head 都完成完整验证或通过各自的合并候选检查。
 
 GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（已移除与 Linux workspace 测试重复的 `rpc-routes`、`rust-types` 以及 `verify-suite` 与 `gui-portable` 之间的重复执行）。每个 macOS 消费分片只安装一次锁定依赖，分别校验一次 portable JS 与 macOS Core 清单。计划取 30 个 PR 首轮成功脚本的中位时长，按耗时从长到短分给当前最轻的分片。原生合同合计按 53 秒分配到同一片。仅有合同时也生成一片。Ubuntu 上的 `macOS Core contracts` 汇总要求共享矩阵成功。不依赖 Electron 和 Core 二进制的纯 Chromium 前端验收（`test:conversation-reading`、`test:ui-audit`、`test:design`、`design-conversation`、`design-popups`）归入 `gui-browser` 组在 Linux 分片并行执行，消费 `gui-portable` 构建出的 Renderer 与设计系统产物，不再占用 macOS 配额。桌面模块、截图模块和既有 Core/renderer/原生 helper 产物一起冻结，消费者不再重复 `build:desktop`。零 Electron 的 Web+Core 套件在 `main` 完成 10/10 准入后才能迁入 Linux `gui-web-core` 必选门禁。取得资格前，命中的 `test:conversation-continue` 仍在 macOS 执行。
 
