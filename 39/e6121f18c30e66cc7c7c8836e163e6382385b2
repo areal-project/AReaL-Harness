@@ -1,0 +1,54 @@
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_85c37d0d33b567::t_7d3d1eb7a505e0 196-203
+clients/gui/renderer/src/HostBrowserPanel.test.tsx
+  s_85c37d0d33b567::t_c746448a5e3c63 32-34
+  s_85c37d0d33b567::t_4ef2ebe400ad47 1-31,35-86
+core/host/src/loopback_tests.rs
+  s_85c37d0d33b567::t_ebec0ed0c0c4f8 2673,2721-2726,2787-2932
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_85c37d0d33b567::t_7d3d1eb7a505e0 3-4,62,114-124
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_85c37d0d33b567::t_c746448a5e3c63 8,146-149,165-167
+  s_85c37d0d33b567::t_ebec0ed0c0c4f8 5,32,60-61,78-79,92,97-98,106,139-140,150,169,277
+  s_85c37d0d33b567::t_a1fa6ab91bbe61 145,164,168
+clients/gui/renderer/src/state/useRecoveryNotices.ts
+  s_85c37d0d33b567::t_7d3d1eb7a505e0 47,56
+clients/gui/packages/client/src/websocket.ts
+  s_85c37d0d33b567::t_7d3d1eb7a505e0 39-40
+clients/gui/renderer/src/host-browser/profile.ts
+  s_85c37d0d33b567::t_c746448a5e3c63 48
+  s_85c37d0d33b567::t_e7a97126abac16 39-41,43,47,51-52,54,68,130
+clients/gui/renderer/src/errors/errorCopy.test.ts
+  s_85c37d0d33b567::t_3e46d2181fdbcb 4,85-103
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_85c37d0d33b567::t_523b49924db326 18,20,249-262
+clients/gui/renderer/src/host-browser-preview.test.ts
+  s_85c37d0d33b567::t_4bfc3ef49c58e8 163-199
+clients/gui/scripts/host-client.test.mjs
+  s_85c37d0d33b567::t_d04faf68468b9f 2429-2475
+core/host/src/browser_service/control.rs
+  s_85c37d0d33b567::t_35f2240fc97049 111-116,129-133
+core/host/src/gateway/browser.rs
+  s_85c37d0d33b567::t_8dcb3cf105c11c 796-800
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "39e6121f18c30e66cc7c7c8836e163e6382385b2",
+  "prompts": {},
+  "sessions": {
+    "s_85c37d0d33b567": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278cf-f888-77b3-869c-746170670a31",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7d3d1eb7a505e0": 2,
+    "t_c746448a5e3c63": 2,
+    "t_ebec0ed0c0c4f8": 2
+  }
+}
