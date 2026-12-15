@@ -1,0 +1,105 @@
+clients/gui/app/src/core/preload.cjs
+  s_276ff20ae1b0ff::t_0f5945b50f2118 90
+clients/gui/app/src/core/window-controller.ts
+  s_276ff20ae1b0ff::t_8e5f0663dd74a0 17-26,416
+clients/gui/package.json
+  s_276ff20ae1b0ff::t_9020dae793402e 116
+clients/gui/packages/client/src/browser/runtime.ts
+  s_276ff20ae1b0ff::t_54ea11c5bb9ce3 7,33-36,50
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_276ff20ae1b0ff::t_251c7e70f29770 2,99,401
+clients/gui/packages/workbench/client/desktop-contract.ts
+  s_276ff20ae1b0ff::t_e01ebf74861705 116
+clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts
+  s_276ff20ae1b0ff::t_2b8e3b017c4c9f 24
+clients/gui/renderer/src/App.tsx
+  s_276ff20ae1b0ff::t_57bad9cfecd5be 70,189-204
+clients/gui/renderer/src/ExecutableSideChatPane.tsx
+  s_276ff20ae1b0ff::t_81c95f4a5220d4 1-2,227-234,236-241,250,254-257,265,372-382
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_276ff20ae1b0ff::t_be4e7fb71780b5 66,69-71,159-163
+clients/gui/renderer/src/browser-contract.test.ts
+  s_276ff20ae1b0ff::t_b42d23e201d0c9 269-275
+clients/gui/renderer/src/desktop-services.ts
+  s_276ff20ae1b0ff::t_6e5f95a4d5c9cc 293
+clients/gui/renderer/src/host-browser/RuntimePanel.tsx
+  s_276ff20ae1b0ff::t_390ccc02ba3bd5 5-6,14,21,31-34,38-39,47-52,54-62,82-85,96-99,106-107,109-118,120-132,181,203-204,214
+clients/gui/renderer/src/host-browser/useBrowserLaunch.ts
+  s_276ff20ae1b0ff::t_ef3ca508a88287 1-69
+clients/gui/renderer/src/host-browser/useBrowserPrefetch.test.ts
+  s_276ff20ae1b0ff::t_a6b81691fad708 1-69
+clients/gui/renderer/src/host-browser/useBrowserPrefetch.ts
+  s_276ff20ae1b0ff::t_64420d45a6778e 1-73
+clients/gui/renderer/src/host-services.ts
+  s_276ff20ae1b0ff::t_0820dc92140beb 120,133-139,141,1838,1844
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_276ff20ae1b0ff::t_93e988e27864ef 17-24
+clients/gui/renderer/src/i18n/messages/browserHost.ts
+  s_276ff20ae1b0ff::t_2ece20be8c3fb8 6-23,25,51-52
+clients/gui/renderer/src/services.ts
+  s_276ff20ae1b0ff::t_081abd7d787e2c 275
+clients/gui/renderer/src/settings/BrowserSettings.tsx
+  s_276ff20ae1b0ff::t_cae34a1ccb85d1 2,14,21,28,69-86
+clients/gui/renderer/src/settings/applicationSettings.test.ts
+  s_276ff20ae1b0ff::t_905c163d776592 67-72
+clients/gui/renderer/src/settings/applicationSettings.ts
+  s_276ff20ae1b0ff::t_528e36a9b612db 51,68,87
+clients/gui/renderer/src/state/useWorkspacePreview.ts
+  s_276ff20ae1b0ff::t_c44ee3c09bffb3 1,19,32-39,89-93,118-119,144-147,177
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_276ff20ae1b0ff::t_12c9134faf6293 149
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_276ff20ae1b0ff::t_b31fa15a397d32 234,238
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_276ff20ae1b0ff::t_df99db5d94fb75 1-224
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_276ff20ae1b0ff::t_67b838511cc649 589-604
+clients/gui/scripts/host-quit.test.cjs
+  s_276ff20ae1b0ff::t_5589c26ee24917 894-907
+clients/gui/scripts/test-manifest.json
+  s_276ff20ae1b0ff::t_280c0735387c38 649-655
+core/host/src/browser_service/lifecycle.rs
+  s_276ff20ae1b0ff::t_fe5ff6372ee073 1,76-81,84,205-206,215,217,219,225-239,247-256,258,262-267,289-293,396-397
+core/host/src/browser_service/runtime_store/media.rs
+  s_276ff20ae1b0ff::t_4017f39233f522 63-73,85
+core/host/src/gateway/control.rs
+  s_276ff20ae1b0ff::t_de0e9b2c84069c 3-8,1169,1200,1205-1206,1261,1270-1279,1344-1348
+core/host/src/loopback.rs
+  s_276ff20ae1b0ff::t_3e722d7ec04d45 661-662,668,895
+core/host/src/loopback_tests.rs
+  s_276ff20ae1b0ff::t_004fba7a0ccf6f 2480-2500,2519-2599,2611,2616,2673,2726,2729,2749
+core/host/src/schedule_connection_tests.rs
+  s_276ff20ae1b0ff::t_93fc250b9488a9 1695-1699,1720
+core/protocol/generated/host_protocol.rs
+  s_276ff20ae1b0ff::t_9ad3a81ecfb8ed 2,2339-2345,14213-14219,14222,14234-14246
+docs/api/browser.en.md
+  s_276ff20ae1b0ff::t_97adf81818906c 114-115
+docs/api/browser.md
+  s_276ff20ae1b0ff::t_2c9741eabfa933 114-115
+docs/api/host.en.md
+  s_276ff20ae1b0ff::t_88d7294f0de7b2 526-528
+docs/api/host.md
+  s_276ff20ae1b0ff::t_55ccecf0fbe898 526-528
+docs/design/browser.en.md
+  s_276ff20ae1b0ff::t_d91301d999163d 70-74
+docs/design/browser.md
+  s_276ff20ae1b0ff::t_b46eeb66a6bc10 70-74
+schemas/areal-host-protocol-v1.json
+  s_276ff20ae1b0ff::t_9f7bb6957f9e25 60635-60637,60884-60902,60904-60915,60917
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "adf20bd94fc58217d09882ded17aedba1775f014",
+  "prompts": {},
+  "sessions": {
+    "s_276ff20ae1b0ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278a0-4fa5-7ad1-be9a-7763ba02d109",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
