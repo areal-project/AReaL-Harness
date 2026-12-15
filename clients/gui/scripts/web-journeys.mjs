@@ -541,6 +541,10 @@ try {
   await input.fill("触发可取消的长任务");
   await sendReady(page);
   await input.press("Enter");
+  await page
+    .locator('[data-turn-status="inProgress"][data-latest-turn="true"]')
+    .filter({ hasText: "正在处理长任务…" })
+    .waitFor({ timeout: 60_000 });
   const stopButton = page.getByRole("button", { name: "暂停执行", exact: true });
   await stopButton.waitFor({ timeout: 60_000 });
   await stopButton.click();
