@@ -413,6 +413,16 @@ FAST_RENDERER_EXACT_PATHS = frozenset(
         "clients/gui/design-system-baseline.json",
     }
 )
+# 只豁免与导航及 Electron Preview 无关的精确路径。新增文件、混合改动默认运行。
+NAVIGATION_UNRELATED = frozenset(
+    {
+        "clients/gui/renderer/src/messages/useReadingLayout.ts",
+        "clients/gui/renderer/src/messages/useReadingLayout.test.ts",
+        "clients/gui/renderer/src/messages/useReadingLayout.interleaving.test.ts",
+        "clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx",
+        "clients/gui/renderer/src/prompt-editor/ChatPromptEditor.test.tsx",
+    }
+)
 _UNSET = object()
 
 
@@ -425,11 +435,36 @@ def _normalize_posix_path(path):
     return normalized
 
 
+def requires_immediate_navigation(path):
+    # 两种可选队列策略都不能推迟浏览器链路依赖。
+    return (
+        path.startswith(
+            (
+                "core/host/",
+                "runtime/",
+                "clients/gui/app/",
+                "clients/gui/packages/client/",
+                "clients/gui/packages/workbench/",
+                "clients/gui/renderer/src/host-",
+            )
+        )
+        or Path(path).name in {"Cargo.lock", "pnpm-lock.yaml", "App.tsx", "workbench.css"}
+        or (
+            path.startswith(("clients/gui/renderer/", "clients/gui/packages/"))
+            and any(
+                name in path.lower() for name in ("browser", "preview", "shell", "workspacepanel")
+            )
+        )
+    )
+
+
 def is_fast_renderer_path(path):
     normalized = _normalize_posix_path(path)
     if not normalized or normalized.startswith("/") or ".." in Path(normalized).parts:
         return False
-    return normalized in FAST_RENDERER_EXACT_PATHS or normalized.startswith(FAST_RENDERER_PREFIXES)
+    return not requires_immediate_navigation(normalized) and (
+        normalized in FAST_RENDERER_EXACT_PATHS or normalized.startswith(FAST_RENDERER_PREFIXES)
+    )
 
 
 BUNDLE_BUDGET = "clients/gui/bundle-budget.json"
@@ -747,13 +782,12 @@ def queue_ruleset(repository, raw):
     return None
 
 
-def queue_proof(root, pr, comparison, revision):
+def trusted_main_pr(root, pr, comparison, revision):
     repository = os.environ.get("GITHUB_REPOSITORY")
-    ruleset = queue_ruleset(repository, os.environ.get("MERGE_QUEUE_RULES"))
     base = pr.get("base") or {}
     head = (pr.get("head") or {}).get("sha")
     if (
-        not ruleset
+        not repository
         or base.get("ref") != "main"
         or (base.get("repo") or {}).get("full_name") != repository
         or base.get("sha") != comparison
@@ -763,12 +797,20 @@ def queue_proof(root, pr, comparison, revision):
         or head == comparison
         or changed_paths(root, revision)
     ):
-        return None
+        return False
     # 常规 pull_request checkout 是 GitHub 的测试合并提交，两个父提交必须对应事件。
     if head != revision and git(root, "show", "-s", "--format=%P", revision).decode().split() != [
         comparison,
         head,
     ]:
+        return False
+    return True
+
+
+def queue_proof():
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    ruleset = queue_ruleset(repository, os.environ.get("MERGE_QUEUE_RULES"))
+    if not ruleset:
         return None
     return {"repository": repository, "baseRef": "main", "rulesetId": ruleset}
 
@@ -778,7 +820,8 @@ def eligible_for_all_macos(paths, affected):
         bool(affected["code"])
         and not affected["unknown"]
         and not any(
-            path.startswith(GATE_PREFIXES)
+            requires_immediate_navigation(path)
+            or path.startswith(GATE_PREFIXES)
             or path in GATE_FILES
             or _normalize_posix_path(path) != path
             or path.startswith("/")
@@ -907,11 +950,8 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_a
         and selection_mode == "diff"
         and not fallback
     )
-    governance = (
-        queue_proof(root, pr, comparison, revision)
-        if merge_queue_all_macos and pr_diff and not base
-        else None
-    )
+    trusted_pr = pr_diff and not base and trusted_main_pr(root, pr, comparison, revision)
+    governance = queue_proof() if merge_queue_all_macos and trusted_pr else None
     plan = build_plan(
         sorted(set(paths)),
         source,
@@ -920,6 +960,7 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_a
         comparison_base=comparison_base,
         merge_queue_tiering=merge_queue_tiering and pr_diff and not merge_queue_all_macos,
         queue_governance=governance,
+        trusted_pr=trusted_pr,
     )
     if fallback:
         plan["selectionFallback"] = "comparison unavailable; every tracked input selected"
@@ -936,6 +977,7 @@ def build_plan(
     comparison_base=_UNSET,
     merge_queue_tiering=False,
     queue_governance=None,
+    trusted_pr=False,
 ):
     """计划不接收环境能力；缺少前提只能产生 blocked，不能删项。"""
     if comparison_base is _UNSET:
@@ -1624,6 +1666,15 @@ def build_plan(
             )
         for entry in manifest:
             if entry.get("ciSmoke") or "smoke:" + entry["script"] in required_journey_checks:
+                if (
+                    entry["script"] == "test:browser-navigation"
+                    and trusted_pr
+                    and selection_mode == "diff"
+                    and paths
+                    and NAVIGATION_UNRELATED.issuperset(paths)
+                    and "smoke:test:browser-navigation" not in required_journey_checks
+                ):
+                    continue
                 reqs = set(entry["requires"])
                 browser_only = (
                     "browser" in reqs and "electron" not in reqs and "core-binary" not in reqs

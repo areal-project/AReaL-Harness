@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile, realpath } from "node:fs/promises";
+import { access, constants, lstat, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 export async function resolveAcceptanceBinary(root, explicitBinary) {
@@ -24,4 +24,32 @@ export async function resolveAcceptanceBinary(root, explicitBinary) {
     `Core ${version} does not match GUI ${expected}; run make build and remove stale AREAL_CORE_BIN overrides`,
   );
   return binary;
+}
+
+export async function resolveBrowserWorker(root, core, build = execFileSync) {
+  const name = "areal-browser-worker";
+  let worker = resolve(core, "..", name);
+  let info;
+  try {
+    info = await lstat(worker);
+    console.log("Using prebuilt browser worker:", worker);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    // 自定义 Core 目录可能没有测试工具。仅在本地构建目录补齐，不写入外部目录。
+    build("cargo", ["build", "--locked", "-p", "areal-runtime-exec-native", "--bin", name], {
+      cwd: root,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    worker = join(root, "target/debug", name);
+    info = await lstat(worker);
+  }
+  assert.ok(info.isFile(), `Expected regular browser worker: ${worker}`);
+  await access(worker, constants.X_OK);
+  if (process.platform === "darwin")
+    execFileSync("/usr/bin/lipo", [
+      worker,
+      "-verify_arch",
+      process.arch === "x64" ? "x86_64" : process.arch,
+    ]);
+  return worker;
 }
