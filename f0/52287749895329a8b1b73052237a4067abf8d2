@@ -1,0 +1,54 @@
+core/host/src/gateway/session.rs
+  s_e54400dd52aaed::t_cfe754368b03bc 740-744
+core/host/src/browser_service/mod.rs
+  s_e54400dd52aaed::t_cfe754368b03bc 26
+core/host/src/browser_service/bundled.rs
+  s_e54400dd52aaed::t_cfe754368b03bc 32,114-116,120-133,153,161,196-199
+clients/gui/scripts/web-journeys.mjs
+  s_e54400dd52aaed::t_bd90b2c1255706 199
+core/host/src/loopback_tests.rs
+  s_e54400dd52aaed::t_cfe754368b03bc 2851-2892,2897-2908,2914,2937-2938,2943-2945,2973-3022,3029-3031,3033-3043,3049-3090,3102-3113,3115
+  s_e54400dd52aaed::t_38d918ce0ffb39 2847-2850
+core/host/src/loopback.rs
+  s_e54400dd52aaed::t_cfe754368b03bc 945
+core/host/src/lib.rs
+  s_e54400dd52aaed::t_cfe754368b03bc 2-13
+core/host/src/browser_service/runtime_store/tests.rs
+  s_e54400dd52aaed::t_96fbc56748b54d 52-59,63,749-751,768-769,781,788,794-795
+  s_e54400dd52aaed::t_cfe754368b03bc 79,752-767,770-780,782-787,789-793,796-840
+core/host/src/browser_service/crash_tail.rs
+  s_e54400dd52aaed::t_cfe754368b03bc 12-26,29-32,37-38,48-51,53-55,57,60-61,64-66,74-86,88-90,96-105
+  s_e54400dd52aaed::t_1c402609a3fff1 1-11,27-28,33-36,39-47,52,56,58-59,62-63,67-73,87,91-95,106-108
+clients/gui/packages/browser-automation/acceptance/crash-tail.test.cjs
+  s_e54400dd52aaed::t_fceb69e62fd977 9-86,89
+  s_e54400dd52aaed::t_3e5b6f044ba767 1-8,87-88,90-91
+core/host/src/diagnostics.rs
+  s_e54400dd52aaed::t_cfe754368b03bc 436-440
+clients/gui/packages/browser-automation/package.json
+  s_e54400dd52aaed::t_be9fb3d6ff996a 41
+clients/gui/packages/browser-automation/src/modeBBroker.ts
+  s_e54400dd52aaed::t_a9be15faaecb63 105-134,142,145-148,157-159,173,208-217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f052287749895329a8b1b73052237a4067abf8d2",
+  "prompts": {},
+  "sessions": {
+    "s_e54400dd52aaed": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27981-7536-7852-bb86-00c825c2bd55",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1c402609a3fff1": 1,
+    "t_96fbc56748b54d": 1,
+    "t_bd90b2c1255706": 1,
+    "t_cfe754368b03bc": 1,
+    "t_fceb69e62fd977": 1
+  }
+}
