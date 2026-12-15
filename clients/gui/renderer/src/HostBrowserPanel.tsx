@@ -69,7 +69,8 @@ export function HostBrowserPanel({
     const off = services.browserFrames?.((image, size) => {
       const target = canvas.current;
       if (!alive || !target) return;
-      viewport.current = size ?? image;
+      // 回调结束后 ImageBitmap 会被关闭。普通 JPEG 没有独立的 CSS 视口，拾取时用画布尺寸。
+      viewport.current = size;
       target.width = image?.width ?? 0;
       target.height = image?.height ?? 0;
       const context = image && target.getContext("2d");
