@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -311,6 +312,190 @@ class LifetimeFixture:
                 require(self.evidence["cleanupComplete"], "owned generation cleanup is incomplete")
 
 
+def space_quit(binary, root):
+    # 独立的真实 Space 让工作区保护逻辑与安装版走同一条路径。
+    space = root / "s"
+    space.mkdir(mode=0o700)
+    marker = space / ".areal-test-space-root.json"
+    marker.write_text(json.dumps({"version": 1, "testOnly": True}))
+    marker.chmod(0o600)
+    for name in ["profile", "core", "old", "healthy", "deleted"]:
+        (root / name).mkdir(mode=0o700)
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(root),
+        "AREAL_SPACES_TEST_ROOT": str(space),
+        "AREAL_HARNESS_HOME": str(root / "old"),
+        "OTEL_SDK_DISABLED": "true",
+    }
+
+    def cli(*args):
+        run = subprocess.run(
+            [str(binary), *map(str, args)],
+            env=env,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        require(run.returncode == 0, f"{args[:2]} failed: {run.stderr}")
+        return json.loads(run.stdout)
+
+    space_id = str(uuid.uuid4())
+    cli(
+        "space",
+        "prepare",
+        "--request-id",
+        space_id,
+        "--source-profile",
+        root / "profile",
+        "--source-core-home",
+        root / "core",
+        "--source-host-home",
+        root / "old",
+    )
+    manifest = cli("space", "resolve", "--space-id", space_id)
+    home = Path(manifest["hostHome"])
+    env.update(AREAL_HARNESS_HOME=str(home), AREAL_HARNESS_SERVICE_HOME=str(home))
+    config = root / "healthy.toml"
+    config.write_text(
+        'schema_version = 1\n[model]\nname = "fixture"\n'
+        '[model.providers.default]\nprotocol = "chat-completions"\nendpoint = "http://127.0.0.1:9"\n'
+    )
+    log = root / "space-host.log"
+    with log.open("wb") as output:
+        host = subprocess.Popen(
+            [str(binary), "host", "run"], env=env, cwd=root, stdout=output, stderr=output
+        )
+    try:
+        descriptor = home / "host/host.json"
+        wait_for(lambda: descriptor.is_file() or host.poll() is not None, "isolated Host")
+        identity = json.loads(descriptor.read_text())
+        require(identity["pid"] == host.pid, "foreign Host")
+        generation = identity["generation"]
+
+        def call(method, **params):
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(60)
+                client.connect(identity["socketPath"])
+                with client.makefile("rb") as reader:
+
+                    def send(name, args):
+                        frame = {
+                            "version": 1,
+                            "id": str(uuid.uuid4()),
+                            "method": name,
+                            "params": args,
+                        }
+                        client.sendall(json.dumps(frame).encode() + b"\n")
+                        return json.loads(reader.readline())
+
+                    hello = send(
+                        "hello",
+                        {
+                            "protocolVersions": [1],
+                            "capabilities": ["projects", "stopOperations"],
+                            "authToken": json.loads(Path(identity["authFile"]).read_text()),
+                        },
+                    )
+                    require(hello["result"]["generation"] == generation, "Host generation changed")
+                    return send(method, dict(params, expectedGeneration=generation))
+
+        deleted = root / "deleted"
+        registration = {
+            "projectId": "deleted",
+            "workspace": str(deleted),
+            "dataDir": str(root / "bad-data"),
+            "source": {"kind": "cli"},
+            "defaultBinding": False,
+        }
+        require(
+            "result"
+            in call("projects.register", requestId=str(uuid.uuid4()), registration=registration),
+            "registration failed",
+        )
+        deleted.rmdir()
+        request = str(uuid.uuid4())
+        for _ in range(2):
+            failure = call("project.ensure", requestId=request, projectId="deleted")
+            require(failure["error"]["code"] == "workspaceMissing", "missing pre-dispatch error")
+        original = cli("host", "operation", request, "--json")["operation"]
+        require(original["state"] == "blocked", "pre-dispatch error did not settle")
+
+        data = root / "healthy-data"
+        ready = cli(
+            "host",
+            "ensure",
+            "--json",
+            "--project-id",
+            "healthy",
+            "--workspace",
+            root / "healthy",
+            "--data-dir",
+            data,
+            "--config",
+            config,
+        )
+        for maintenance, paused in [(True, False), (False, True), (True, True)]:
+            service = ready["service"]
+            receipt = cli(
+                "service",
+                "stop",
+                "--json",
+                "--instance",
+                service["serviceId"],
+                "--expected-generation",
+                service["generation"],
+                "--request-id",
+                str(uuid.uuid4()),
+                *(["--maintenance"] if maintenance else []),
+            )
+            require(receipt["state"] == "completed", "service did not stop")
+            ready = call("project.ensure", projectId="healthy", requestId=str(uuid.uuid4()))[
+                "result"
+            ]
+            require(
+                ready["project"]["scheduleActivationSuppressed"] == paused,
+                "maintenance or ordinary reconnect changed user intent",
+            )
+        resumed = call(
+            "project.ensure",
+            projectId="healthy",
+            requestId=str(uuid.uuid4()),
+            resumeScheduling=True,
+        )["result"]
+        require(not resumed["project"]["scheduleActivationSuppressed"], "explicit resume failed")
+        require(not lock_available(data / "owner.lock"), "healthy Core must own its store")
+        quit_id = str(uuid.uuid4())
+        stopped = cli(
+            "host", "stop", "--json", "--expected-generation", generation, "--request-id", quit_id
+        )
+        require(
+            stopped["requestId"] == quit_id
+            and stopped["state"] == "completed"
+            and stopped["strategy"] == "ifIdle",
+            "global quit did not complete",
+        )
+        require(
+            [target["projectId"] for target in stopped["projects"]] == ["healthy"]
+            and stopped["projects"][0]["serviceGeneration"] == resumed["service"]["generation"]
+            and stopped["projects"][0]["receipt"]["state"] == "completed",
+            "wrong quit targets",
+        )
+        require(
+            host.wait(timeout=30) == 0
+            and lock_available(home / "host.lock")
+            and lock_available(data / "service.lock")
+            and lock_available(data / "owner.lock"),
+            "Host or project still owns a lock",
+        )
+        return {"generation": generation, "deleted": request, "quit": quit_id, "released": True}
+    finally:
+        if host.poll() is None:
+            host.terminate()
+            host.wait(timeout=30)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, default=os.environ.get("AREAL_TEST_EVIDENCE"))
@@ -354,6 +539,7 @@ def main():
             timeout=10,
         ).stdout
         processes()
+        evidence["spaceQuit"] = space_quit(binary, root)
         for kind in ["host", "gui"]:
             fixture = {}
             evidence["fixtures"].append(fixture)

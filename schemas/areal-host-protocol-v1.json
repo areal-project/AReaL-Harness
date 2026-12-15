@@ -13559,6 +13559,37 @@
           ],
           "additionalProperties": false
         },
+        "hostBlocked": {
+          "type": "boolean"
+        },
+        "blocker": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string"
+            },
+            "blockerRequestId": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "string"
+            },
+            "stage": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "method",
+            "blockerRequestId",
+            "generation",
+            "stage"
+          ],
+          "additionalProperties": false
+        },
         "message": {
           "type": "string"
         }

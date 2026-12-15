@@ -132,6 +132,14 @@ impl Schedules {
         }
         Ok(())
     }
+    pub(super) fn pending_request(&self, project: &str, id: &str) -> bool {
+        self.state
+            .borrow()
+            .projects
+            .get(project)
+            .and_then(|p| p.request_id.as_deref())
+            == Some(id)
+    }
     fn request(&self, id: &str) -> Result<String> {
         if let Some(request) = self
             .state

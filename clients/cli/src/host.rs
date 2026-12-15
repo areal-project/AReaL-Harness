@@ -307,6 +307,7 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             let generation =
                 expected_generation.unwrap_or_else(|| client.identity().generation.clone());
             client
+                .with_stop_blockers()
                 .stop(
                     &request,
                     &generation,
@@ -320,7 +321,7 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         }
         HostCommand::Operation { request_id, .. } => {
             let operation = match Client::connect().await {
-                Ok(client) => client.operation(&request_id).await?,
+                Ok(client) => client.with_stop_blockers().operation(&request_id).await?,
                 Err(_) => {
                     areal_host::operation_offline(&areal_local_service::home()?, &request_id)?
                 }

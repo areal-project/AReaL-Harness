@@ -306,6 +306,7 @@ dependencies = [
  "libp2p-identity",
  "libp2p-noise",
  "percent-encoding",
+ "proptest",
  "rcgen",
  "reqwest 0.12.28",
  "ring",

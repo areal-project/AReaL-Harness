@@ -96,6 +96,8 @@ areal service operation --instance INSTANCE --expected-generation GENERATION --r
 
 `service stop` 按已发现的服务 owner 分流，不以调用进程是否携带 GUI 环境判断。GUI-owned 及无 owner 的旧服务使用原本地控制与回执存储，不启动或登记另一个共享 Host；Host-owned 服务要求认证的既有 Host 身份和原项目登记，由 Host 保存项目停止意图。旧 Host generation 不能授权新控制，应按原 ID 核查。`service restart` 在连接 Host 前拒绝已解析的 GUI-owned 目标。`service operation` 不启动服务，并在当前 owner 换代后继续读取原回执；仅将具备版本、原 service/generation 和停止策略的项目停止回执转换为 CLI stop 形状，ensure 回执不能冒充停止。Host 查询失败或对应其他操作时，精确匹配的原本地回执仍可读取。
 
+对共享 Host 持有的项目，`areal service stop --maintenance` 发送 `suppressScheduling:false`，维护停机保留用户先前的调度状态。普通 `service stop` 默认抑制定时唤醒。普通重连保留暂停，只有显式 `project.ensure` 携带 `resumeScheduling:true` 才解除暂停。
+
 Host 在 drain 前原子保存并 fsync 回执，目录位于私有 registry 的 `operations/`，不随 generation 清理。状态为 `acceptedPending`、`blocked`、`admissionUnknown`、`settlementIncomplete` 或 `completed`。已知忙碌拒绝与已受理但未结算分开；查询不重新 drain 或 cancel，null 不证明原请求未受理。显式新意图可以在已知拒绝或结算不完整后重新观察并使用新 ID；受理未知必须先核对。
 
 `completed` 来自公共 operation 查询：Host 已确认 launcher/Runtime 清理且原实例的服务锁和 Store 锁释放，或锁保护的新代际已接管。Core PID 消失、socket 断开或清理登记缺失都不够。Host 在确认清理前崩溃保留未知状态。私有 socket 的重复请求返回原持久快照，物理退出状态由公共 operation 投影核验。

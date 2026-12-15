@@ -72,15 +72,24 @@ pub fn is_drain_busy_rejection(error: &anyhow::Error) -> bool {
 }
 
 pub async fn ensure(spec: &LaunchSpec) -> Result<Service> {
-    ensure_inner(spec, None, false, true, None, || Ok(())).await
+    ensure_inner(spec, None, false, true, None, |_, _| Ok(()), || Ok(())).await
 }
 
 pub async fn ensure_without_restart(spec: &LaunchSpec) -> Result<Service> {
-    ensure_inner(spec, None, false, false, None, || Ok(())).await
+    ensure_inner(spec, None, false, false, None, |_, _| Ok(()), || Ok(())).await
 }
 
 pub async fn restart(spec: &LaunchSpec, cancel: bool) -> Result<Service> {
-    ensure_inner(spec, Some(cancel), false, true, None, || Ok(())).await
+    ensure_inner(
+        spec,
+        Some(cancel),
+        false,
+        true,
+        None,
+        |_, _| Ok(()),
+        || Ok(()),
+    )
+    .await
 }
 
 pub async fn ensure_with_lifetime(
@@ -89,17 +98,24 @@ pub async fn ensure_with_lifetime(
     no_auto_restart: bool,
 ) -> Result<Service> {
     ensure!(spec.owner.is_some(), "service lifetime requires an owner");
-    ensure_inner(spec, None, false, !no_auto_restart, Some(lifetime), || {
-        Ok(())
-    })
+    ensure_inner(
+        spec,
+        None,
+        false,
+        !no_auto_restart,
+        Some(lifetime),
+        |_, _| Ok(()),
+        || Ok(()),
+    )
     .await
 }
 
-/// 在既有启动门内核对外部接管依据；回调只在需要新启动时执行。
+/// 在启动门内分别围住自动重启的停止派发与新代启动，拒绝配置不触发回调。
 pub async fn ensure_with_lifetime_checked(
     spec: &LaunchSpec,
     lifetime: &OwnerLifetime,
     no_auto_restart: bool,
+    before_restart: impl Fn(&Service, &str) -> Result<()>,
     before_launch: impl Fn() -> Result<()>,
 ) -> Result<Service> {
     ensure!(spec.owner.is_some(), "service lifetime requires an owner");
@@ -109,6 +125,7 @@ pub async fn ensure_with_lifetime_checked(
         false,
         !no_auto_restart,
         Some(lifetime),
+        before_restart,
         before_launch,
     )
     .await
@@ -120,6 +137,7 @@ async fn ensure_inner(
     reconnect: bool,
     allow_automatic_restart: bool,
     lifetime: Option<&OwnerLifetime>,
+    before_restart: impl Fn(&Service, &str) -> Result<()>,
     before_launch: impl Fn() -> Result<()>,
 ) -> Result<Service> {
     ensure!(
@@ -228,7 +246,9 @@ async fn ensure_inner(
             restart.is_some() || allow_automatic_restart,
             "service requires explicit lifecycle restart; the running instance is unchanged"
         );
-        stop_unlocked(&spec.home, &spec.service_id, restart.unwrap_or(false), None).await
+        let request = uuid::Uuid::new_v4().to_string();
+        before_restart(&service, &request)?;
+        stop_unlocked(&spec.home, &spec.service_id, restart.unwrap_or(false), Some(&service.identity.generation), Some(request)).await
             .with_context(|| format!("configuration requires a restart; wait for background work to finish, or run `{} --cancel` to explicitly cancel it", spec.restart_command()))?;
         if !reconnect {
             eprintln!("Restarting local service with the updated configuration");
@@ -560,7 +580,7 @@ async fn startup_guard(directory: &Path, shared: bool) -> Result<std::fs::File> 
 }
 
 pub async fn reconnect(spec: &LaunchSpec) -> Result<Service> {
-    ensure_inner(spec, None, true, true, None, || Ok(())).await
+    ensure_inner(spec, None, true, true, None, |_, _| Ok(()), || Ok(())).await
 }
 
 /// 运行中的服务与本次启动参数不一致时的报错前缀；独占会话的客户端据此改走显式重启。
@@ -991,7 +1011,7 @@ pub async fn list(root: &Path) -> Result<Vec<Service>> {
 pub async fn stop(root: &Path, id: &str, cancel: bool) -> Result<Service> {
     let directory = storage::registry(root, id)?;
     let _startup = startup_lock(&directory).await?;
-    stop_unlocked(root, id, cancel, None).await
+    stop_unlocked(root, id, cancel, None, None).await
 }
 
 /// 在同一启动锁内校验已确认实例，不能取消换代后的服务。
@@ -1003,7 +1023,7 @@ pub async fn stop_with_generation(
 ) -> Result<Service> {
     let directory = storage::registry(root, id)?;
     let _startup = startup_lock(&directory).await?;
-    stop_unlocked(root, id, cancel, Some(generation)).await
+    stop_unlocked(root, id, cancel, Some(generation), None).await
 }
 
 async fn stop_unlocked(
@@ -1011,6 +1031,7 @@ async fn stop_unlocked(
     id: &str,
     cancel: bool,
     expected_generation: Option<&str>,
+    request_id: Option<String>,
 ) -> Result<Service> {
     let mut service = status_unlocked(root, id).await?;
     if let Some(expected) = expected_generation {
@@ -1023,7 +1044,7 @@ async fn stop_unlocked(
         return Ok(service);
     }
     let generation = service.identity.generation.clone();
-    let request_id = uuid::Uuid::new_v4().to_string();
+    let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let outcome: Result<Service> = async {
         let directory = storage::registry(root, id)?;
         let mut operation =
