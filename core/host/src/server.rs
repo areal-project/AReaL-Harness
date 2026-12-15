@@ -3821,6 +3821,38 @@ impl Host {
             service: Some(service),
         })?)
     }
+    // 迁移沿用原停机子请求，只有监督进程的同代回执可以结束排空。
+    async fn reconcile_migration_locked(&self, id: &str, record: &mut Operation) -> Result<()> {
+        if let Some(migration) = record.receipt.get("migration").cloned()
+            && migration["phase"] == "draining"
+            && let Some(operation) = areal_local_service::operation(
+                &self.home,
+                migration["serviceId"]
+                    .as_str()
+                    .context("migration serviceId")?,
+                migration["generation"]
+                    .as_str()
+                    .context("migration generation")?,
+                migration["requestId"]
+                    .as_str()
+                    .context("migration requestId")?,
+            )
+            .await?
+        {
+            record.receipt["migration"]["receipt"] = serde_json::to_value(&operation)?;
+            if operation.state == StopOperationState::Completed {
+                record.receipt["migration"]["phase"] = json!("oldStopped");
+                record.receipt["state"] = json!(ReceiptState::Blocked);
+            }
+            if operation.state == StopOperationState::Blocked {
+                record.receipt["migration"]["phase"] = json!("legacyPending");
+                record.receipt["state"] = json!(ReceiptState::Blocked);
+            }
+            self.save(id, &record.digest, &record.receipt)?;
+        }
+        Ok(())
+    }
+
     async fn cleanup_proof(&self, service: &Service) -> Result<()> {
         // 历史操作仍须精确回执才能结算，独占锁仅证明下一代可以启动。
         ensure!(service.state == State::Stopped, "service is still draining");

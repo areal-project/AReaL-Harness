@@ -318,34 +318,7 @@ impl Host {
                 }
             }
         }
-        if let Some(migration) = record.receipt.get("migration").cloned()
-            && migration["phase"] == "draining"
-            && let Some(operation) = areal_local_service::operation(
-                &self.home,
-                migration["serviceId"]
-                    .as_str()
-                    .context("migration serviceId")?,
-                migration["generation"]
-                    .as_str()
-                    .context("migration generation")?,
-                migration["requestId"]
-                    .as_str()
-                    .context("migration requestId")?,
-            )
-            .await?
-        {
-            record.receipt["migration"]["receipt"] = serde_json::to_value(&operation)?;
-            if operation.state == StopOperationState::Completed {
-                record.receipt["migration"]["phase"] = json!("oldStopped");
-                record.receipt["state"] = json!(ReceiptState::Blocked);
-            }
-            if operation.state == StopOperationState::Blocked {
-                record.receipt["migration"]["phase"] = json!("legacyPending");
-                record.receipt["state"] = json!(ReceiptState::Blocked);
-            }
-            self.save(id, &record.digest, &record.receipt)?;
-        }
-        Ok(())
+        self.reconcile_migration_locked(id, record).await
     }
 
     // 跳过的是本次退出目标，不给历史请求补造成功或拒绝。无目标证据的未知启动不能走这条路径。
