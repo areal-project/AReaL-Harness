@@ -1,0 +1,59 @@
+clients/gui/packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.tsx
+  s_bf08c3e977728e::t_4dff24f9fdaa22 25,41,48,78
+clients/gui/renderer/src/TurnNavigation.test.ts
+  s_bf08c3e977728e::t_6f9ddf801afb8f 1-37
+clients/gui/renderer/src/TurnNavigation.tsx
+  s_bf08c3e977728e::t_4a69541d57bc0a 1,5,21-41,53,344,357,414-415,418,424,507,509-511,520-522,524
+clients/gui/renderer/src/app-shell/SidePane.tsx
+  s_bf08c3e977728e::t_2558331e6d7ba8 2,127-142,386
+clients/gui/renderer/src/app-shell/SidePaneTabTrigger.tsx
+  s_bf08c3e977728e::t_d866f4304825ac 127
+clients/gui/renderer/src/bots/BotAuthGate.test.tsx
+  s_bf08c3e977728e::t_c4cd7fa009ed58 1-23
+clients/gui/renderer/src/bots/BotAuthGate.tsx
+  s_bf08c3e977728e::t_2eae029ced74f6 177,292-298,300-311
+clients/gui/renderer/src/i18n/messages/bots.ts
+  s_bf08c3e977728e::t_e8b57fda7e6d41 187-188,259-260
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_bf08c3e977728e::t_1e11bfd662c435 2-7
+clients/gui/renderer/src/i18n/messages/general.ts
+  s_bf08c3e977728e::t_7503284a6705f2 959-964,1868-1869
+clients/gui/renderer/src/i18n/messages/plugins.ts
+  s_bf08c3e977728e::t_afd6deb136f55c 583-584,599,607-608,614-624,2261-2262
+clients/gui/renderer/src/i18n/messages/remote.ts
+  s_bf08c3e977728e::t_4e2858306cb6eb 1158-1161,1163-1164
+clients/gui/renderer/src/i18n/messages/timeline.ts
+  s_bf08c3e977728e::t_bdccc13d3b104b 2-12
+clients/gui/renderer/src/settings/ModelSettings.test.tsx
+  s_bf08c3e977728e::t_8b7990383ce27a 21-22,26-37,43-44,164-165,400-436
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_bf08c3e977728e::t_8a8948d39010e2 15,104-105,224,226,240,282-283,395-400,413,415,778-780
+clients/gui/renderer/src/settings/PluginSkillsPage.tsx
+  s_bf08c3e977728e::t_a9be184193373a 116,131,567,581-617
+clients/gui/renderer/src/settings/ServiceStatusSettings.tsx
+  s_bf08c3e977728e::t_13d34285aabcf7 1-2,36-39,253-292
+clients/gui/renderer/src/settings/plugin-center/PluginResourceLists.tsx
+  s_bf08c3e977728e::t_11b8c2ff0d8cba 60
+clients/gui/renderer/src/settings/plugin-center/PluginSourceDialogs.tsx
+  s_bf08c3e977728e::t_d49653202d7f94 4,61,137-159,172-175
+clients/gui/renderer/src/task-center/ScheduleCreationView.tsx
+  s_bf08c3e977728e::t_2f5c4eac3cc1c6 132
+clients/gui/scripts/design-system-smoke.mjs
+  s_bf08c3e977728e::t_dcab81ff3b5f64 99-139,1775-1778
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "808f2ae914e9db39bc9bea2c739b0787076cb848",
+  "prompts": {},
+  "sessions": {
+    "s_bf08c3e977728e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2756c-e882-7da0-8296-dfe52a080c16",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
