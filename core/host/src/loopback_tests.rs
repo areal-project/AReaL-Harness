@@ -2513,3 +2513,182 @@ async fn runtime_clients() {
     assert_eq!(host.browsers().deployment().unwrap().generation, generation);
     host.browsers().stop_provider().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_browser_opens_after_hot_install_and_cold_start_without_grant_file() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = Rc::new(tempfile::tempdir().unwrap());
+            let first = Fixture::start_in(root.clone()).await;
+            let (_media, restore_trust) = first.host.browsers().isolated_download();
+            let original = first.host.identity.generation.clone();
+            desktop_browser_open(first, true).await;
+            let second = Fixture::start_in(root).await;
+            assert_ne!(second.host.identity.generation, original);
+            restore_trust(second.host.browsers());
+            second.host.browsers().init(&second.host);
+            desktop_browser_open(second, false).await;
+        })
+        .await;
+}
+
+async fn browser_socket(ticket: &LocalWebTicketResult) -> ClientSocket {
+    let mut socket = connect(ticket, &ticket.origin).await;
+    let mut request = hello(ticket);
+    request["params"]["capabilities"] = json!([
+        "gui-read-v1",
+        "gui-write-v1",
+        "browserRuntimeV1",
+        "browserServiceV1",
+        "browserFramesV1"
+    ]);
+    write(&mut socket, request).await;
+    let negotiated = read(&mut socket).await;
+    assert!(
+        negotiated["result"]["writeMethods"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("browser.session.open"))
+    );
+    socket
+}
+
+async fn assert_non_desktop_denied(fixture: &Fixture, open: &Value) {
+    let cli = fixture.client().await;
+    let endpoint = fixture.host.loopback.endpoint().unwrap();
+    let key = browser_key();
+    let (_, pending) = browser_post(
+        &endpoint,
+        &endpoint.origin,
+        "challenge",
+        browser_params(&key),
+    )
+    .await;
+    cli.approve_browser_with_scopes(
+        pending["requestId"].as_str().unwrap(),
+        &["observe", "submit", "manage"],
+    )
+    .await
+    .unwrap();
+    // 非设备 HTTP 票据即使和桌面共享本机主体，也不能获得 Electron 的页面授权。
+    for ticket in [
+        cli.web_ticket(&endpoint.origin).await.unwrap(),
+        browser_ticket(fixture, &key).await,
+    ] {
+        let mut socket = browser_socket(&ticket).await;
+        let mut other = open.clone();
+        other["commandId"] = json!(uuid::Uuid::new_v4());
+        other["params"]["target"]["threadId"] = json!("other");
+        write(&mut socket, other).await;
+        assert_eq!(read(&mut socket).await["error"]["code"], "FORBIDDEN");
+    }
+}
+
+async fn desktop_browser_open(mut fixture: Fixture, install: bool) {
+    let host = &fixture.host;
+    let workspace = host.home.join("workspace");
+    storage::private_dir(&workspace).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut slot = super::super::Slot::imported(crate::ProjectRegistration {
+        project_id: "project".into(),
+        workspace: workspace.clone(),
+        data_dir: host.home.join("data"),
+        source: crate::ProjectSource::Cli,
+        default_binding: false,
+    });
+    let (writer, lifetime) = areal_local_service::OwnerLifetime::pair().unwrap();
+    slot.writer = Some(writer);
+    slot.lifetime = Some(Rc::new(lifetime));
+    slot.state = "ready".into();
+    storage::write(
+        &host.home.join("auth"),
+        &json!({"principals":[{"id":"desktop-owner","token":"fixture-owner-token"}]}),
+    )
+    .unwrap();
+    slot.service=Some(serde_json::from_value(json!({
+        "protocolVersion":1,"serviceId":"fixture","generation":"service","workspace":workspace,
+        "dataDir":host.home.join("data"),"configFingerprint":"fixture","owner":host.owner(),
+        "endpoint":format!("ws://{}/",listener.local_addr().unwrap()),"webUrl":"","authFile":host.home.join("auth"),"logFile":host.home.join("log"),
+        "hostPid":1,"corePid":2,"state":"ready"
+    })).unwrap());
+    host.slots.borrow_mut().insert("project".into(), slot);
+    fixture.tasks.spawn_local(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut core = tokio_tungstenite::accept_async(stream).await.unwrap();
+        while let Some(Ok(Message::Text(text))) = core.next().await {
+            let req: Value = serde_json::from_str(&text).unwrap();
+            if req.get("id").is_none() {
+                continue;
+            }
+            let result = match req["method"].as_str().unwrap() {
+                "initialize" | "areal/capabilities" => json!({}),
+                "thread/read" => json!({"thread":{"id":req["params"]["threadId"]}}),
+                method => panic!("unexpected Core method {method}"),
+            };
+            core.send(Message::Text(
+                json!({"id":req["id"],"result":result}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        }
+    });
+    let cli = fixture.client().await;
+    let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+    let mut socket = browser_socket(&ticket).await;
+    let context = json!({"projectId":"project","gatewayGeneration":ticket.generation,"serviceGeneration":"service","grantRevision":0});
+    let status = json!({"version":1,"id":"status","method":"browser.runtime.status","params":{},"context":context});
+    if install {
+        write(&mut socket, status.clone()).await;
+        assert_eq!(read(&mut socket).await["result"]["phase"], "missing");
+        write(&mut socket,json!({"version":1,"id":"install","method":"browser.runtime.install","commandId":uuid::Uuid::new_v4(),"params":{"userIntent":true},"context":context})).await;
+        let installing = read(&mut socket).await;
+        assert_eq!(installing["result"]["phase"], "installing", "{installing}");
+        host.browsers().wait_for_activation().await;
+    }
+    write(&mut socket, status).await;
+    let ready = read(&mut socket).await["result"].clone();
+    assert_eq!(ready["phase"], "ready", "{ready}");
+    assert_eq!(ready["restartRequired"], false);
+    assert_eq!(ready["version"], "147.0.7727.15");
+    assert!(!host.home.join("host/browser-permissions.json").exists());
+    let target = json!({"projectId":"project","threadId":"thread","serviceGeneration":"service"});
+    let open = json!({"version":1,"id":"open","method":"browser.session.open","commandId":uuid::Uuid::new_v4(),"context":context,
+        "params":{"target":target,"initialUrl":"about:blank","viewport":{"width":800,"height":600,"scale":1}}});
+    write(&mut socket, open.clone()).await;
+    let opened = read(&mut socket).await;
+    assert_eq!(opened["result"]["admissionState"], "accepted", "{opened}");
+    let state = &opened["result"]["state"];
+    assert_eq!(state["phase"], "ready");
+    assert_eq!(state["fence"]["page"]["target"], target);
+    if !install {
+        assert_non_desktop_denied(&fixture, &open).await;
+        // 同一操作的回执也要重查当前策略，拒绝后不能重放。
+        let path = host.home.join("host/browser-permissions.json");
+        storage::write(
+            &path,
+            &json!({"hostGeneration":ticket.generation,"projects":{"project":{"local-desktop":{
+                "workspace":workspace,"serviceGeneration":"service","view":true,"browse":false
+            }}}}),
+        )
+        .unwrap();
+        write(&mut socket, open.clone()).await;
+        assert_eq!(read(&mut socket).await["error"]["code"], "FORBIDDEN");
+        std::fs::remove_file(path).unwrap();
+        write(&mut socket, open).await;
+        assert_eq!(read(&mut socket).await, opened);
+    }
+    write(&mut socket,json!({"version":1,"id":"show","method":"browser.session.subscribe","context":context,"params":{"page":state["fence"]["page"],"frames":true}})).await;
+    let shown = read(&mut socket).await;
+    assert!(shown["result"]["stream"]["streamId"].is_string(), "{shown}");
+    let frame = tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_data();
+    let size = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
+    let header: Value = serde_json::from_slice(&frame[4..4 + size]).unwrap();
+    assert_eq!(header["streamId"], shown["result"]["stream"]["streamId"]);
+    assert_eq!(header["fence"], state["fence"]);
+    host.browsers().stop_provider().unwrap();
+}

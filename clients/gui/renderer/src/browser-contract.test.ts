@@ -61,6 +61,17 @@ async function connect(writes: boolean, runtimeOnly = false, origin = "areal-ui:
     send(data: string) {
       const request = JSON.parse(data);
       sent.push(request);
+      if (request.method === "browser.session.open" || request.method === "session.open") {
+        const error = {
+          code: "FORBIDDEN",
+          message: "Host command failed",
+          submissionUnknown: false,
+        };
+        queueMicrotask(() =>
+          socket.onmessage({ data: JSON.stringify({ version: 1, id: request.id, error }) }),
+        );
+        return;
+      }
       const result =
         request.method === "hello"
           ? {
@@ -75,7 +86,9 @@ async function connect(writes: boolean, runtimeOnly = false, origin = "areal-ui:
               methods: runtimeOnly
                 ? ["browser.runtime.status"]
                 : ["browser.profile.query", "browser.annotation.query"],
-              writeMethods: runtimeOnly ? ["browser.runtime.install"] : [method],
+              writeMethods: runtimeOnly
+                ? ["browser.runtime.install"]
+                : [method, "browser.session.open"],
               writeLimits: {},
             }
           : request.method === "host.status"
@@ -116,7 +129,7 @@ async function connect(writes: boolean, runtimeOnly = false, origin = "areal-ui:
       );
     },
   };
-  await connectWebSocket(
+  const { transport } = await connectWebSocket(
     {
       browser,
       browserRuntime: runtimeOnly ? runtime : undefined,
@@ -140,7 +153,7 @@ async function connect(writes: boolean, runtimeOnly = false, origin = "areal-ui:
       return socket as unknown as WebSocket;
     },
   );
-  return { browser, sent, runtime };
+  return { browser, sent, runtime, transport };
 }
 
 test("read-only hello and both browser queries carry scoped context without a command", async () => {
@@ -237,4 +250,19 @@ test("runtime write methods cannot enable read-only or web clients", async () =>
     await expect(runtime.request(project, { action: "install" })).rejects.toThrow("FORBIDDEN");
     expect(sent).toHaveLength(3);
   }
+});
+
+test("desktop browser denials explain local permissions and only paired web suggests reapproval", async () => {
+  const desktop = await connect(true);
+  await expect(desktop.browser.open("about:blank")).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "没有权限执行此操作。请检查当前项目的访问权限和本机策略。",
+    submissionUnknown: false,
+  });
+  const web = await connect(true, false, "http://127.0.0.1:12345");
+  await expect(web.transport.request("session.open", {}, project)).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "没有权限执行此操作。请在桌面应用的手机与网页设置里重新批准这个浏览器。",
+    submissionUnknown: false,
+  });
 });

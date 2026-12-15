@@ -46,13 +46,27 @@ impl Fixture {
         for (name, path, _) in descriptor::PINS {
             let content = if name == "node" {
                 r#"#!/usr/bin/python3 -I
-import json, os, socket, sys
+import base64, json, os, select, socket, sys
 assert not any(k.startswith("NODE_") for k in os.environ)
 m=json.loads(sys.stdin.readline())
 s=socket.socket(socket.AF_UNIX)
 s.bind(m["socket"])
 s.listen(64)
-sys.stdin.read()
+while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
+    with s.accept()[0] as client:
+        line = client.makefile("rb").readline()
+        if not line: continue
+        request = json.loads(line)
+        assert request["authority"] == m["authority"]
+        assert request["generation"] == m["generation"]
+        reply = {key: request[key] for key in ("generation", "id", "fence")}
+        if request["method"] == "frame":
+            frame = bytes.fromhex("ff d8 ff c0 00 07 08 02 58 03 20 ff d9")
+            reply["result"] = {"bytes": base64.b64encode(frame).decode(), "width": 800, "height": 600}
+        else:
+            assert request["method"] == "browser.session.open"
+            reply["result"] = {"confirmed": True}
+        client.sendall((json.dumps(reply) + "\n").encode())
 "#
             } else {
                 "fixture"
@@ -691,6 +705,28 @@ async fn real_browser() {
 }
 
 impl super::super::BrowserService {
+    pub(in crate::server) async fn wait_for_activation(&self) {
+        let mut changes = self.lifecycle.status.subscribe();
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            changes.wait_for(|s| matches!(s.phase, Phase::Ready | Phase::Missing)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
+
+    pub(in crate::server) fn isolated_download(
+        &self,
+    ) -> (tempfile::TempDir, impl FnOnce(&Self) + use<>) {
+        let (root, media) = self.isolated_runtime_media();
+        self.lifecycle.download.replace(Some(media));
+        let trust = self.lifecycle.trust.borrow().clone();
+        (root, move |next| {
+            next.lifecycle.trust.replace(trust);
+        })
+    }
+
     pub(in crate::server) fn isolated_runtime_media(&self) -> (tempfile::TempDir, Value) {
         let fixture = Fixture::new();
         *self.lifecycle.trust.borrow_mut() = Some(fixture.store().trust);

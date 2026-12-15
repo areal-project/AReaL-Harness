@@ -160,6 +160,14 @@ struct Ticket {
     generation: String,
     deadline: Instant,
 }
+// 只在一次性票据通过来源和代际校验后签发，不保存票据秘密。
+#[derive(Clone)]
+pub(super) struct DesktopTicket(String);
+impl DesktopTicket {
+    pub(super) fn current(&self, host: &Host) -> bool {
+        self.0 == host.identity.generation
+    }
+}
 struct ClientConnection {
     host: Rc<Host>,
     connection: String,
@@ -651,10 +659,13 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         writer.is_some() && permits("submit"),
     );
     let browser = browser_enabled.then(|| {
-        host.browsers().connect(
+        let desktop = (origin == ELECTRON_ORIGIN && device_id.is_none() && writer.is_some())
+            .then(|| DesktopTicket(hello.expected_generation.clone()));
+        host.browsers().connect_with_ticket(
             &connection_id,
             hello.capabilities.iter().any(|v| v == "browserFramesV1"),
             methods.clone(),
+            desktop,
         )
     });
     let mut streams = super::browser_service::Streams::default();

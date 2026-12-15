@@ -218,7 +218,7 @@ mod tests {
         let grant = |manage: bool| {
             storage::write(&dir.join("browser-grant.json"),&json!({"principal":"local-desktop","hostGeneration":generation,"providerGeneration":provider,"target":target,"view":true,"browse":true,"manage":manage,"intent":{"commandId":command,"method":method,"params":params}})).unwrap();
         };
-        let page=host.browsers().reserve("local-desktop","project","lease".into(),Authority{device:None,remote:None},&json!({"target":{"projectId":"project","serviceGeneration":"service","threadId":"thread"}})).unwrap();
+        let page=host.browsers().reserve("local-desktop","project","lease".into(),Authority::default(),&json!({"target":{"projectId":"project","serviceGeneration":"service","threadId":"thread"}})).unwrap();
         grant(false);
         assert!(session.request(&request).await.is_err());
         storage::write(&dir.join("browser-grant.json"),&json!({"principal":"local-desktop","hostGeneration":generation,"providerGeneration":provider,"target":{"projectId":"project","serviceGeneration":"service"},"view":true})).unwrap();
