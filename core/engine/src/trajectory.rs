@@ -1202,15 +1202,71 @@ mod capture_budget_tests {
         );
         operation.finish(None);
         assert_eq!(budget.used.load(Ordering::Acquire), 0);
+        {
+            let events = capture.0.lock().unwrap();
+            let output: Value = serde_json::from_str(&events[0]["gen_ai.output.messages"]).unwrap();
+            let parts = output[0]["parts"].as_array().unwrap();
+            assert_eq!(parts.len(), 2);
+            assert_eq!(parts[0]["type"], "reasoning");
+            assert_eq!(parts[0]["source"]["kind"], "text");
+            assert_eq!(parts[0]["content"], expected_first);
+            assert_eq!(parts[1]["source"]["kind"], "summary");
+            assert_eq!(parts[1]["source"]["index"], 1);
+            assert_eq!(parts[1]["content"], "摘要段");
+        }
+
+        // 模拟真实 Arena 70k token（65k thinking + 5k text + tool_call）在默认 4 MiB 预算下的训练轨迹完整性。
+        capture.0.lock().unwrap().clear();
+        let prod_budget = Arc::new(Budget::new(4 * 1024 * 1024));
+        let mut long_op = Operation::with_budget(span(), "details", prod_budget.clone());
+        let mut expected_70k_reasoning = String::with_capacity(65_000 * 4);
+        for i in 0..65_000 {
+            let tok = match i % 8 {
+                0 => "思",
+                1 => "考",
+                2 => "🦀",
+                3 => "\n",
+                4 => "\"q\"",
+                5 => "\\p",
+                6 => "\t",
+                _ => "x",
+            };
+            expected_70k_reasoning.push_str(tok);
+            long_op.observe(&ModelEvent::ReasoningDelta {
+                item_id: String::new(),
+                kind: ReasoningKind::Text,
+                index: 0,
+                delta: tok.into(),
+            });
+        }
+        let mut expected_5k_text = String::with_capacity(5_000 * 3);
+        for i in 0..5_000usize {
+            let tok = if i.is_multiple_of(10) { "答\n" } else { "ok " };
+            expected_5k_text.push_str(tok);
+            long_op.observe(&ModelEvent::TextDelta(tok.into()));
+        }
+        long_op.observe(&ModelEvent::ToolCall(super::super::model::ToolCall {
+            id: "call_70k".into(),
+            name: "verify_patch".into(),
+            arguments: "{\"ok\":true}".into(),
+        }));
+        assert!(
+            !long_op.truncated,
+            "70k single-token rollout must never trigger areal.capture.truncated under 4 MiB budget"
+        );
+        long_op.finish(None);
+        assert_eq!(prod_budget.used.load(Ordering::Acquire), 0);
         let events = capture.0.lock().unwrap();
-        let output: Value = serde_json::from_str(&events[0]["gen_ai.output.messages"]).unwrap();
-        let parts = output[0]["parts"].as_array().unwrap();
-        assert_eq!(parts.len(), 2);
-        assert_eq!(parts[0]["type"], "reasoning");
-        assert_eq!(parts[0]["source"]["kind"], "text");
-        assert_eq!(parts[0]["content"], expected_first);
-        assert_eq!(parts[1]["source"]["kind"], "summary");
-        assert_eq!(parts[1]["source"]["index"], 1);
-        assert_eq!(parts[1]["content"], "摘要段");
+        assert!(!events[0].contains_key("areal.capture.truncated"));
+        let parsed: Value = serde_json::from_str(&events[0]["gen_ai.output.messages"]).unwrap();
+        let long_parts = parsed[0]["parts"].as_array().unwrap();
+        assert_eq!(long_parts.len(), 3);
+        assert_eq!(long_parts[0]["type"], "reasoning");
+        assert_eq!(long_parts[0]["source"]["kind"], "text");
+        assert_eq!(long_parts[0]["content"], expected_70k_reasoning);
+        assert_eq!(long_parts[1]["type"], "text");
+        assert_eq!(long_parts[1]["content"], expected_5k_text);
+        assert_eq!(long_parts[2]["type"], "tool_call");
+        assert_eq!(long_parts[2]["arguments_json"], "{\"ok\":true}");
     }
 }

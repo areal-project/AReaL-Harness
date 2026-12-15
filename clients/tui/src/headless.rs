@@ -4,7 +4,7 @@ use areal_protocol::Input;
 use areal_protocol::desktop::{MAX_HISTORY_PAGE_BYTES, VersionRef};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     future::Future,
     pin::Pin,
     time::Duration,
@@ -134,25 +134,39 @@ fn turn_failure(turn: &Value) -> String {
     message
 }
 
+fn collect_agent_delta(
+    item_id: Option<&str>,
+    delta: &str,
+    printed: &mut HashMap<String, usize>,
+) -> String {
+    if let Some(id) = item_id.filter(|id| !id.is_empty()) {
+        *printed.entry(id.to_owned()).or_default() += delta.len();
+    }
+    if delta.is_empty() {
+        String::new()
+    } else {
+        safe_text(delta)
+    }
+}
+
 fn print_agent_delta(
     item_id: Option<&str>,
     delta: &str,
     printed: &mut HashMap<String, usize>,
 ) -> Result<()> {
-    if let Some(id) = item_id.filter(|id| !id.is_empty()) {
-        *printed.entry(id.to_owned()).or_default() += delta.len();
-    }
-    if !delta.is_empty() {
+    let chunk = collect_agent_delta(item_id, delta, printed);
+    if !chunk.is_empty() {
         use std::io::Write;
-        print!("{}", safe_text(delta));
+        print!("{chunk}");
         std::io::stdout().flush()?;
     }
     Ok(())
 }
 
-fn flush_snapshot_turn_messages(turn: &Value, printed: &mut HashMap<String, usize>) -> Result<()> {
+fn collect_snapshot_turn_messages(turn: &Value, printed: &mut HashMap<String, usize>) -> String {
+    let mut out = String::new();
     let Some(items) = turn["items"].as_array() else {
-        return Ok(());
+        return out;
     };
     for item in items {
         if item["type"] != "agentMessage" {
@@ -162,19 +176,32 @@ fn flush_snapshot_turn_messages(turn: &Value, printed: &mut HashMap<String, usiz
             continue;
         };
         let item_id = item["id"].as_str().unwrap_or("");
-        let already = if item_id.is_empty() {
+        let mut already = if item_id.is_empty() {
             0
         } else {
             printed.get(item_id).copied().unwrap_or(0)
         };
-        if text.len() > already && text.is_char_boundary(already) {
-            use std::io::Write;
-            print!("{}", safe_text(&text[already..]));
-            std::io::stdout().flush()?;
+        if text.len() > already {
+            while already < text.len() && !text.is_char_boundary(already) {
+                already += 1;
+            }
+            if already < text.len() {
+                out.push_str(&safe_text(&text[already..]));
+            }
         }
         if !item_id.is_empty() {
             printed.insert(item_id.to_owned(), text.len().max(already));
         }
+    }
+    out
+}
+
+fn flush_snapshot_turn_messages(turn: &Value, printed: &mut HashMap<String, usize>) -> Result<()> {
+    let missed = collect_snapshot_turn_messages(turn, printed);
+    if !missed.is_empty() {
+        use std::io::Write;
+        print!("{missed}");
+        std::io::stdout().flush()?;
     }
     Ok(())
 }
@@ -207,22 +234,27 @@ async fn observe_thread_for_recovery(
     buffered: &mut VecDeque<Value>,
     thread_id: &str,
 ) -> Result<Option<Value>> {
+    // 优先使用无分页原子 observe（客户端与 Core 均支持 64 MiB 响应上限），确保快照与实时 delta 严格无缝衔接，
+    // 避免有界分页截断 70k+ token 长 Turn 正文；仅在历史超过 64 MiB 返回 RESPONSE_TOO_LARGE 时降级到 bounded。
     match recovery_rpc(
         client,
         buffered,
         "areal/thread/observe",
-        json!({"threadId":thread_id,"mode":"bounded","maxBytes":MAX_HISTORY_PAGE_BYTES}),
+        json!({"threadId":thread_id}),
     )
     .await?
     {
         Ok(snapshot) => Ok(Some(snapshot)),
-        Err(error) if error["code"].as_i64() == Some(-32602) => {
+        Err(error)
+            if error["code"].as_i64() == Some(-32001)
+                && error["data"]["reason"].as_str() == Some("RESPONSE_TOO_LARGE") =>
+        {
             buffered.clear();
             match recovery_rpc(
                 client,
                 buffered,
                 "areal/thread/observe",
-                json!({"threadId":thread_id}),
+                json!({"threadId":thread_id,"mode":"bounded","maxBytes":MAX_HISTORY_PAGE_BYTES}),
             )
             .await?
             {
@@ -325,6 +357,8 @@ async fn recover_turn_observation(
             )
             .await
         {
+            // thread/read 响应返回前到达的流式增量已包含在 full 快照内，剔除以防二次重印。
+            next_buffered.retain(|ev| ev["method"] != "item/agentMessage/delta");
             matched_turn = full["thread"]["turns"]
                 .as_array()
                 .and_then(|turns| turns.iter().find(|t| t["id"].as_str() == Some(&turn_id)))
@@ -334,7 +368,10 @@ async fn recover_turn_observation(
             next.close().await;
             return false;
         };
-        let _ = flush_snapshot_turn_messages(&turn, printed);
+        if flush_snapshot_turn_messages(&turn, printed).is_err() {
+            next.close().await;
+            return false;
+        }
         *target_turn = Some(turn_id.clone());
         interactions.lookup = None;
         match turn["status"].as_str() {
@@ -613,7 +650,11 @@ async fn recover_goal_observation(
     (thread_id, create_request_id): (&str, &str),
     goal_id: &mut Option<String>,
     get_id: &mut Option<u64>,
-    interactions: &mut HeadlessInteractions,
+    (interactions, baseline_turns, printed): (
+        &mut HeadlessInteractions,
+        &HashSet<String>,
+        &mut HashMap<String, usize>,
+    ),
     buffered: &mut VecDeque<Value>,
 ) -> bool {
     for delay_ms in RECONNECT_BACKOFF_MS {
@@ -668,8 +709,10 @@ async fn recover_goal_observation(
             return false;
         };
         next_buffered.clear();
-        match observe_thread_for_recovery(&mut next, &mut next_buffered, thread_id).await {
-            Ok(Some(snapshot)) if snapshot["thread"]["id"].as_str() == Some(thread_id) => {}
+        let snapshot = match observe_thread_for_recovery(&mut next, &mut next_buffered, thread_id)
+            .await
+        {
+            Ok(Some(snapshot)) if snapshot["thread"]["id"].as_str() == Some(thread_id) => snapshot,
             Ok(_) => {
                 next.close().await;
                 return false;
@@ -677,6 +720,18 @@ async fn recover_goal_observation(
             Err(_) => {
                 next.close().await;
                 continue;
+            }
+        };
+        if let Some(turns) = snapshot["thread"]["turns"].as_array() {
+            for turn in turns {
+                if turn["id"]
+                    .as_str()
+                    .is_some_and(|id| !baseline_turns.contains(id))
+                    && flush_snapshot_turn_messages(turn, printed).is_err()
+                {
+                    next.close().await;
+                    return false;
+                }
             }
         }
         let goal_view = match recovery_rpc(
@@ -767,6 +822,8 @@ pub(crate) async fn goal_with_profile_and_reconnect(
     let mut active_turn = None;
     let mut sequence = 0;
     let mut interactions = HeadlessInteractions::default();
+    let mut baseline_turns = HashSet::<String>::new();
+    let mut printed_bytes = HashMap::<String, usize>::new();
     let mut buffered = VecDeque::<Value>::new();
     let mut total_reconnects = 0usize;
     loop {
@@ -788,7 +845,7 @@ pub(crate) async fn goal_with_profile_and_reconnect(
                             (tid, req_id),
                             &mut goal_id,
                             &mut get,
-                            &mut interactions,
+                            (&mut interactions, &baseline_turns, &mut printed_bytes),
                             &mut buffered,
                         )
                         .await
@@ -809,6 +866,13 @@ pub(crate) async fn goal_with_profile_and_reconnect(
         if start.is_some() && event["id"].as_u64() == start {
             start = None;
             let thread = &event["result"]["thread"];
+            if let Some(turns) = thread["turns"].as_array() {
+                for turn in turns {
+                    if let Some(tid) = turn["id"].as_str() {
+                        baseline_turns.insert(tid.to_owned());
+                    }
+                }
+            }
             let id = thread["id"]
                 .as_str()
                 .context("missing thread id")?
@@ -866,9 +930,11 @@ pub(crate) async fn goal_with_profile_and_reconnect(
             bail!("goal was cleared by another client");
         }
         if event["method"] == "item/agentMessage/delta" {
-            use std::io::Write;
-            print!("{}", safe_text(view["delta"].as_str().unwrap_or("")));
-            std::io::stdout().flush()?;
+            print_agent_delta(
+                view["itemId"].as_str(),
+                view["delta"].as_str().unwrap_or(""),
+                &mut printed_bytes,
+            )?;
         }
         if is_goal_view
             && view["goal"]["status"] != "active"

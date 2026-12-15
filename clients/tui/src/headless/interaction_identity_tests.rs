@@ -164,7 +164,7 @@ async fn headless_recovers_from_lagged_disconnect_without_replaying_turn_start()
     let peer2 = tokio::spawn(async move {
         let observe = req2.recv().await.unwrap();
         assert_eq!(observe["method"], "areal/thread/observe");
-        assert_eq!(observe["params"]["mode"], "bounded");
+        assert!(observe["params"].get("mode").is_none());
         ev2.send(json!({
             "id": observe["id"],
             "result": {
@@ -365,4 +365,122 @@ async fn headless_goal_recovers_from_disconnect_via_observe_and_goal_get() {
     .unwrap();
     drop(client);
     peer.await.unwrap();
+}
+
+#[test]
+fn reconnect_concatenation_preserves_exact_multibyte_utf8_without_gaps_or_duplicates() {
+    let mut printed = HashMap::new();
+    let mut rendered = String::new();
+    // 断连前收到多字节 UTF-8 增量。
+    rendered.push_str(&collect_agent_delta(
+        Some("msg-utf8"),
+        "思考🦀第一段\n",
+        &mut printed,
+    ));
+    rendered.push_str(&collect_agent_delta(Some("msg-utf8"), "", &mut printed));
+    // 模拟断连期间 Core 又生成了 "第二段\t\"引号\"✨"，重连原子快照包含前两段全量。
+    let snapshot_turn = json!({
+        "id": "turn-1",
+        "status": "inProgress",
+        "items": [
+            {"id": "rs-1", "type": "reasoning", "content": ["ignored reasoning"]},
+            {"id": "msg-utf8", "type": "agentMessage", "text": "思考🦀第一段\n第二段\t\"引号\"✨"}
+        ]
+    });
+    rendered.push_str(&collect_snapshot_turn_messages(
+        &snapshot_turn,
+        &mut printed,
+    ));
+    // 同一快照再次对账必须幂等零输出。
+    assert_eq!(
+        collect_snapshot_turn_messages(&snapshot_turn, &mut printed),
+        ""
+    );
+    // 重连后继续收到实时流式增量，再经历第二次断连并在终态快照包含第四段。
+    rendered.push_str(&collect_agent_delta(
+        Some("msg-utf8"),
+        " + 第三段",
+        &mut printed,
+    ));
+    let final_turn = json!({
+        "id": "turn-1",
+        "status": "completed",
+        "items": [
+            {"id": "msg-utf8", "type": "agentMessage", "text": "思考🦀第一段\n第二段\t\"引号\"✨ + 第三段✅终态"}
+        ]
+    });
+    rendered.push_str(&collect_snapshot_turn_messages(&final_turn, &mut printed));
+    assert_eq!(rendered, "思考🦀第一段\n第二段\t\"引号\"✨ + 第三段✅终态");
+}
+
+#[tokio::test]
+async fn headless_recovery_falls_back_to_bounded_observe_when_response_too_large() {
+    let (tx1, mut req1) = mpsc::channel(16);
+    let (ev1, rx1) = mpsc::channel(16);
+    let mut client = Client::for_test(tx1, rx1);
+
+    let (tx2, mut req2) = mpsc::channel(16);
+    let (ev2, rx2) = mpsc::channel(16);
+    let mut next_client = Some(Client::for_test(tx2, rx2));
+    let mut reconnect = || -> ReconnectFuture<'_> {
+        let taken = next_client.take().context("exhausted mock reconnects");
+        Box::pin(async move { taken })
+    };
+
+    let peer1 = tokio::spawn(async move {
+        let start_thread = req1.recv().await.unwrap();
+        ev1.send(json!({"id":start_thread["id"],"result":{"thread":{"id":"t-huge"}}}))
+            .await
+            .unwrap();
+        let start_turn = req1.recv().await.unwrap();
+        ev1.send(json!({"id":start_turn["id"],"result":{"turn":{"id":"turn-huge"}}}))
+            .await
+            .unwrap();
+        drop(ev1);
+    });
+
+    let peer2 = tokio::spawn(async move {
+        let full_observe = req2.recv().await.unwrap();
+        assert_eq!(full_observe["method"], "areal/thread/observe");
+        assert!(full_observe["params"].get("mode").is_none());
+        ev2.send(json!({
+            "id": full_observe["id"],
+            "error": {
+                "code": -32001,
+                "message": "Core response exceeds the supported loading size",
+                "data": {"reason": "RESPONSE_TOO_LARGE"}
+            }
+        }))
+        .await
+        .unwrap();
+
+        let bounded_observe = req2.recv().await.unwrap();
+        assert_eq!(bounded_observe["method"], "areal/thread/observe");
+        assert_eq!(bounded_observe["params"]["mode"], "bounded");
+        ev2.send(json!({
+            "id": bounded_observe["id"],
+            "result": {
+                "thread": {
+                    "id": "t-huge",
+                    "turns": [{"id": "turn-huge", "status": "completed", "items": []}]
+                }
+            }
+        }))
+        .await
+        .unwrap();
+    });
+
+    run_with_profile_and_reconnect(
+        &mut client,
+        None,
+        vec![Input::text("fixture")],
+        None,
+        false,
+        Some(&mut reconnect),
+    )
+    .await
+    .unwrap();
+    drop(client);
+    peer1.await.unwrap();
+    peer2.await.unwrap();
 }

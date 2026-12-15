@@ -1881,3 +1881,380 @@ async fn high_frequency_chat_sse_reasoning_burst_survives_slow_and_headless_webs
     mock_sglang.await.unwrap();
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn seventy_thousand_token_chat_sse_stream_preserves_exact_output_usage_and_latency() {
+    use axum::{
+        Router,
+        body::Body,
+        http::{Response, header::CONTENT_TYPE},
+        routing::post,
+    };
+
+    // 真实复刻反馈场景规模：单条轨迹 70,000 个单 token SSE 帧（65,000 thinking + 5,000 content，stream_interval=1），
+    // 包含多字节 UTF-8、转义字符与逐帧累计 usage，验证：
+    // 1) 最终模型返回与持久化的 reasoning + content 逐字符 100% 一致，无乱序、无截断、无重印；
+    // 2) ModelUsage 累计精确等于 (2048, 70000)，无重复计费或漏记；
+    // 3) Headless 与慢速交互双观察者全程零断连，且 70k 帧全链路流式处理耗时保持亚秒到数秒级高性能。
+    let reasoning_tokens = 65_000u64;
+    let answer_tokens = 5_000u64;
+    let total_tokens = reasoning_tokens + answer_tokens;
+
+    let mut expected_reasoning = String::with_capacity(220_000);
+    for step in 1..=reasoning_tokens {
+        let tok = match step % 7 {
+            0 => "思",
+            1 => "🦀",
+            2 => "\"",
+            3 => "\\",
+            4 => "\n",
+            5 => "a",
+            _ => " ",
+        };
+        expected_reasoning.push_str(tok);
+    }
+    let mut expected_answer = String::with_capacity(20_000);
+    for step in 1..=answer_tokens {
+        let tok = match step % 5 {
+            0 => "答",
+            1 => "✅",
+            2 => "\n",
+            3 => "ok",
+            _ => " ",
+        };
+        expected_answer.push_str(tok);
+    }
+
+    let sse_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sse_addr = sse_listener.local_addr().unwrap();
+    let sse_stop = CancellationToken::new();
+    let sse_stop_server = sse_stop.clone();
+    let mock_sglang = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |_: axum::body::Bytes| async move {
+                // 模拟真实 SGLang 高频分批网络块（每 64 个单 token SSE 帧组成一个 TCP 块流式刷出）。
+                let stream = futures_util::stream::unfold(1u64, move |cursor| async move {
+                    if cursor > total_tokens + 1 {
+                        return None;
+                    }
+                    if cursor == total_tokens + 1 {
+                        return Some((
+                            Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(
+                                b"data: [DONE]\n\n",
+                            )),
+                            cursor + 1,
+                        ));
+                    }
+                    let mut chunk = String::with_capacity(12 * 1024);
+                    let end = if cursor <= reasoning_tokens {
+                        (cursor + 63).min(reasoning_tokens)
+                    } else {
+                        (cursor + 63).min(total_tokens)
+                    };
+                    for step in cursor..=end {
+                        if step <= reasoning_tokens {
+                            let tok = match step % 7 {
+                                0 => "思",
+                                1 => "🦀",
+                                2 => "\"",
+                                3 => "\\",
+                                4 => "\n",
+                                5 => "a",
+                                _ => " ",
+                            };
+                            chunk.push_str(&format!(
+                                "data: {}\n\n",
+                                json!({
+                                    "id": "chatcmpl-70k",
+                                    "choices": [{"index": 0, "delta": {"reasoning_content": tok}, "finish_reason": Value::Null}],
+                                    "usage": {"prompt_tokens": 2048, "completion_tokens": step}
+                                })
+                            ));
+                        } else {
+                            let a_step = step - reasoning_tokens;
+                            let tok = match a_step % 5 {
+                                0 => "答",
+                                1 => "✅",
+                                2 => "\n",
+                                3 => "ok",
+                                _ => " ",
+                            };
+                            let finish = if a_step == answer_tokens {
+                                json!("stop")
+                            } else {
+                                Value::Null
+                            };
+                            chunk.push_str(&format!(
+                                "data: {}\n\n",
+                                json!({
+                                    "id": "chatcmpl-70k",
+                                    "choices": [{"index": 0, "delta": {"content": tok}, "finish_reason": finish}],
+                                    "usage": {"prompt_tokens": 2048, "completion_tokens": step}
+                                })
+                            ));
+                        }
+                    }
+                    Some((
+                        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(chunk)),
+                        end + 1,
+                    ))
+                });
+                Response::builder()
+                    .header(CONTENT_TYPE, "text/event-stream")
+                    .body(Body::from_stream(stream))
+                    .unwrap()
+            }),
+        );
+        axum::serve(sse_listener, app)
+            .with_graceful_shutdown(sse_stop_server.cancelled_owned())
+            .await
+            .unwrap();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(
+        areal_engine::model::ChatModel::new(
+            format!("http://{sse_addr}/v1/chat/completions"),
+            "qwen-3.8-27b-mtp".into(),
+            None,
+        )
+        .unwrap(),
+    );
+    let engine = Engine::open(dir.path(), model, Limits::default()).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_addr = listener.local_addr().unwrap();
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(areal_app_server::serve(
+        listener,
+        engine.clone(),
+        stop.clone(),
+    ));
+
+    let ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(areal_protocol::MAX_RESPONSE_BYTES))
+        .max_frame_size(Some(areal_protocol::MAX_RESPONSE_BYTES));
+
+    let (mut headless_ws, _) = tokio_tungstenite::connect_async_with_config(
+        format!("ws://{ws_addr}"),
+        Some(ws_cfg),
+        false,
+    )
+    .await
+    .unwrap();
+    let (init_reply, _) = call(
+        &mut headless_ws,
+        1,
+        "initialize",
+        json!({
+            "clientInfo": {"name": "areal_tui", "version": "0.1.28"},
+            "capabilities": {
+                "optOutNotificationMethods": [
+                    "item/reasoning/textDelta",
+                    "item/reasoning/summaryTextDelta"
+                ]
+            }
+        }),
+    )
+    .await;
+    assert!(init_reply["error"].is_null(), "{init_reply}");
+    headless_ws
+        .send(Wire::Text(
+            json!({"method": "initialized"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+
+    let (mut ui_ws, _) = tokio_tungstenite::connect_async_with_config(
+        format!("ws://{ws_addr}"),
+        Some(ws_cfg),
+        false,
+    )
+    .await
+    .unwrap();
+    let (ui_init, _) = call(
+        &mut ui_ws,
+        1,
+        "initialize",
+        json!({"clientInfo": {"name": "areal_tui_interactive", "version": "0.1.28"}}),
+    )
+    .await;
+    assert!(ui_init["error"].is_null(), "{ui_init}");
+    ui_ws
+        .send(Wire::Text(
+            json!({"method": "initialized"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+
+    let (started_thread, _) = call(&mut headless_ws, 2, "thread/start", json!({})).await;
+    let thread_id = started_thread["result"]["thread"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (observed, _) = call(
+        &mut ui_ws,
+        2,
+        "areal/thread/observe",
+        json!({"threadId": thread_id}),
+    )
+    .await;
+    assert!(observed["error"].is_null(), "{observed}");
+
+    let started_at = std::time::Instant::now();
+    let (turn_started, pre_events) = call(
+        &mut headless_ws,
+        3,
+        "areal/turn/start",
+        json!({
+            "requestId": "burst-70k-1",
+            "threadId": thread_id,
+            "input": [{"type": "text", "text": "70k token deep reasoning benchmark"}],
+            "interactionMode": "headless"
+        }),
+    )
+    .await;
+    assert!(turn_started["error"].is_null(), "{turn_started}");
+
+    // 并发在两侧消费（模拟 UI 端偶发重绘停顿，同时验证两端拼接结果 100% 精确一致）。
+    let headless_task = tokio::spawn(async move {
+        let mut reasoning_frames = 0usize;
+        let mut answer = String::new();
+        let mut terminal_turn = Value::Null;
+        for ev in pre_events {
+            if matches!(
+                ev["method"].as_str(),
+                Some("item/reasoning/textDelta" | "item/reasoning/summaryTextDelta")
+            ) {
+                reasoning_frames += 1;
+            }
+            if ev["method"] == "item/agentMessage/delta" {
+                answer.push_str(ev["params"]["delta"].as_str().unwrap_or(""));
+            }
+            if ev["method"] == "turn/completed" {
+                terminal_turn = ev["params"]["turn"].clone();
+            }
+        }
+        while terminal_turn.is_null() {
+            let frame = tokio::time::timeout(Duration::from_secs(30), headless_ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let Wire::Text(text) = frame else {
+                panic!("unexpected frame on headless_ws: {frame:?}");
+            };
+            let ev: Value = serde_json::from_str(&text).unwrap();
+            if matches!(
+                ev["method"].as_str(),
+                Some("item/reasoning/textDelta" | "item/reasoning/summaryTextDelta")
+            ) {
+                reasoning_frames += 1;
+            }
+            if ev["method"] == "item/agentMessage/delta" {
+                answer.push_str(ev["params"]["delta"].as_str().unwrap_or(""));
+            }
+            if ev["method"] == "turn/completed" {
+                terminal_turn = ev["params"]["turn"].clone();
+            }
+        }
+        (reasoning_frames, answer, terminal_turn, headless_ws)
+    });
+
+    let ui_task = tokio::spawn(async move {
+        let mut reasoning = String::new();
+        let mut answer = String::new();
+        let mut phase = 0u8; // 0: start/reasoning, 1: answer
+        let mut count = 0usize;
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(30), ui_ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let Wire::Text(text) = frame else {
+                panic!("unexpected frame on ui_ws: {frame:?}");
+            };
+            let ev: Value = serde_json::from_str(&text).unwrap();
+            match ev["method"].as_str() {
+                Some("item/reasoning/textDelta") => {
+                    assert_eq!(
+                        phase, 0,
+                        "reasoning delta must never arrive after text delta"
+                    );
+                    reasoning.push_str(ev["params"]["delta"].as_str().unwrap());
+                    count += 1;
+                    if count.is_multiple_of(32) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                }
+                Some("item/agentMessage/delta") => {
+                    phase = 1;
+                    answer.push_str(ev["params"]["delta"].as_str().unwrap());
+                }
+                Some("turn/completed") => {
+                    assert_eq!(ev["params"]["turn"]["status"], "completed", "{ev}");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        (reasoning, answer, ui_ws)
+    });
+
+    let (headless_res, ui_res) = tokio::join!(headless_task, ui_task);
+    let elapsed = started_at.elapsed();
+    let (headless_reasoning_frames, headless_answer, terminal_turn, headless_ws) =
+        headless_res.unwrap();
+    let (ui_reasoning, ui_answer, ui_ws) = ui_res.unwrap();
+
+    assert_eq!(headless_reasoning_frames, 0);
+    assert_eq!(headless_answer, expected_answer);
+    assert_eq!(ui_reasoning, expected_reasoning);
+    assert_eq!(ui_answer, expected_answer);
+    assert_eq!(terminal_turn["status"], "completed");
+    assert_eq!(terminal_turn["usage"]["inputTokens"], 2048);
+    assert_eq!(terminal_turn["usage"]["outputTokens"], total_tokens);
+
+    // 核对 Engine 权威落盘快照与流式拼接结果逐字完全一致。
+    let persisted = engine.read(&thread_id, true).await.unwrap();
+    assert_eq!(persisted.turns.len(), 1);
+    let turn = &persisted.turns[0];
+    let persisted_usage = turn.usage.as_ref().unwrap();
+    assert_eq!(persisted_usage.input_tokens, 2048);
+    assert_eq!(persisted_usage.output_tokens, total_tokens);
+    let trace_usage = turn.trace.activities[0].usage.as_ref().unwrap();
+    assert_eq!(trace_usage.input_tokens, 2048);
+    assert_eq!(trace_usage.output_tokens, total_tokens);
+
+    let persisted_reasoning = turn
+        .items
+        .iter()
+        .find_map(|item| match item {
+            areal_protocol::Item::Reasoning { content, .. } => Some(content.join("")),
+            _ => None,
+        })
+        .unwrap();
+    let persisted_answer = turn
+        .items
+        .iter()
+        .find_map(|item| match item {
+            areal_protocol::Item::AgentMessage { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(persisted_reasoning, expected_reasoning);
+    assert_eq!(persisted_answer, expected_answer);
+    assert!(
+        elapsed < Duration::from_secs(15),
+        "70k token SSE stream took unexpectedly long: {elapsed:?}"
+    );
+
+    drop(headless_ws);
+    drop(ui_ws);
+    stop.cancel();
+    sse_stop.cancel();
+    server.await.unwrap().unwrap();
+    mock_sglang.await.unwrap();
+    engine.shutdown().await;
+}

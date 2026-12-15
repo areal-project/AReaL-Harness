@@ -172,6 +172,8 @@ impl UsageDetails {
     }
 }
 
+const MAX_COALESCED_DELTA_BYTES: usize = 256 * 1024;
+
 fn coalesce_batch(events: Vec<ModelEvent>) -> Vec<ModelEvent> {
     if events.len() <= 1 {
         return events;
@@ -206,6 +208,7 @@ fn coalesce_batch(events: Vec<ModelEvent>) -> Vec<ModelEvent> {
                     && *prev_id == item_id
                     && *prev_kind == kind
                     && *prev_index == index
+                    && prev_delta.len().saturating_add(delta.len()) <= MAX_COALESCED_DELTA_BYTES
                 {
                     prev_delta.push_str(&delta);
                 } else {
@@ -218,7 +221,9 @@ fn coalesce_batch(events: Vec<ModelEvent>) -> Vec<ModelEvent> {
                 }
             }
             ModelEvent::TextDelta(text) => {
-                if let Some(ModelEvent::TextDelta(prev)) = out.last_mut() {
+                if let Some(ModelEvent::TextDelta(prev)) = out.last_mut()
+                    && prev.len().saturating_add(text.len()) <= MAX_COALESCED_DELTA_BYTES
+                {
                     prev.push_str(&text);
                 } else {
                     out.push(ModelEvent::TextDelta(text));

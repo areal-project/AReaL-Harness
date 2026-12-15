@@ -465,5 +465,29 @@ mod tool_call_tests {
             &events[2],
             ModelEvent::TextDelta(text) if text == &expected_text
         ));
+
+        // 超过 256 KiB 的超大网络读块应按上限自动切块，同时保持完整拼接零丢字、零乱序。
+        let mut large_decoder = Decoder::Chat(ChatDecoder::new(ToolCallLimits::default()));
+        let chunk_piece = "思考🦀A".repeat(256); // 2560 bytes per SSE frame
+        let mut large_wire = String::new();
+        let mut expected_large = String::new();
+        for _ in 0..120 {
+            expected_large.push_str(&chunk_piece);
+            large_wire.push_str(&format!(
+                "data: {}\n\n",
+                json!({"choices": [{"index": 0, "delta": {"reasoning_content": chunk_piece}}]})
+            ));
+        }
+        let split_events = large_decoder.feed(large_wire.as_bytes()).unwrap();
+        assert_eq!(split_events.len(), 2);
+        let mut reconstructed = String::new();
+        for ev in split_events {
+            let ModelEvent::ReasoningDelta { delta, .. } = ev else {
+                panic!("expected ReasoningDelta, got {ev:?}");
+            };
+            assert!(delta.len() <= 256 * 1024);
+            reconstructed.push_str(&delta);
+        }
+        assert_eq!(reconstructed, expected_large);
     }
 }
