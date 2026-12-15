@@ -1,3 +1,4 @@
+import { PanelPresence } from "./PanelPresence.js";
 import { SidePaneFrame } from "@areal/ui/compositions";
 import { observeResize } from "@areal/ui/observe-resize";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -314,12 +315,7 @@ export function SidePane({
       !names.includes(item.panel),
   );
   return (
-    <SidePaneFrame
-      ref={panel}
-      data-open={Boolean(active)}
-      open={Boolean(active)}
-      widthPercent={width}
-    >
+    <PanelPresence panel={panel} owner={owner} open={Boolean(active)} widthPercent={width}>
       <div
         className="side-pane-resize"
         hidden={fullView}
@@ -557,6 +553,6 @@ export function SidePane({
           <SidePaneFrame.Auxiliary aria-label="文件列表">{auxiliary}</SidePaneFrame.Auxiliary>
         )}
       </SidePaneFrame.Layout>
-    </SidePaneFrame>
+    </PanelPresence>
   );
 }
