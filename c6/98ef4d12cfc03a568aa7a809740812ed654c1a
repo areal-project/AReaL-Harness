@@ -1,0 +1,48 @@
+clients/gui/renderer/src/app-shell/PanelPresence.tsx
+  s_325e0d3f74a487::t_447558c495d1c6 7-48
+  s_325e0d3f74a487::t_106c42e7d42381 1-6,49-54
+clients/gui/renderer/src/app-shell/SidePane.tsx
+  s_325e0d3f74a487::t_447558c495d1c6 318
+  s_325e0d3f74a487::t_60a7ab3fe40800 1,556
+clients/gui/packages/ui/src/workbench/workbench-shell/panel-motion.ts
+  s_325e0d3f74a487::t_447558c495d1c6 7-138
+  s_325e0d3f74a487::t_01b7c4474d2b6f 1-6,139-144
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_325e0d3f74a487::t_447558c495d1c6 287,561-651
+  s_325e0d3f74a487::t_c7568b362ca505 652-654
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  s_a3a0492b144ca4::t_0e0a2002935f16 354-363
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.tsx
+  s_a3a0492b144ca4::t_d3021bef53209d 10,51
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_a3a0492b144ca4::t_b50b1e46dd41ba 3-4,35,37,90
+clients/gui/renderer/src/state/usePanelNavigation.ts
+  s_325e0d3f74a487::t_6f976000a5c9cc 50-58,60,76,80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c698ef4d12cfc03a568aa7a809740812ed654c1a",
+  "prompts": {},
+  "sessions": {
+    "s_325e0d3f74a487": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278e0-ab48-7583-8960-bfc51ec9c3b9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_a3a0492b144ca4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278e0-4ca2-7831-871c-2e7dd45ce1ab",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_447558c495d1c6": 1
+  }
+}
