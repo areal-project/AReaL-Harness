@@ -107,6 +107,17 @@ try {
   };
   assert.equal(await page.getByRole("button", { name: "加载更早的消息", exact: true }).count(), 0);
   await historyReady();
+  // 首次历史回执早于异步 Markdown 排版。占位内容换成正文时会再次贴底，
+  // 必须等到可锚定的段落和字体就绪，再开始用户的第一次向上滚动。
+  await page.waitForFunction(() => {
+    const reader = document.querySelector(".messages");
+    return (
+      reader &&
+      !reader.querySelector("[data-reading-pending]") &&
+      reader.querySelector('[data-side-item-id="answer-base"] .conversation-markdown p') !== null
+    );
+  });
+  await frames();
   await page.waitForFunction(() => {
     const reader = document.querySelector(".messages");
     const saved = JSON.parse(sessionStorage.getItem("areal-gui:reading-views:v1") ?? "null");
