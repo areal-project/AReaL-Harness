@@ -468,7 +468,7 @@ mod tests {
             auth::permission("areal/task/subscribe"),
             auth::Permission::Observe
         );
-        let (tx, mut rx) = mpsc::channel(32);
+        let (tx, mut rx) = connection_transport::outbound_channel(32);
         let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,

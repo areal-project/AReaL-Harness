@@ -1367,12 +1367,15 @@ async fn connect_authorized(
             }
             anyhow::bail!("WebSocket connect timed out");
         }
+        let ws_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(areal_protocol::MAX_RESPONSE_BYTES))
+            .max_frame_size(Some(areal_protocol::MAX_RESPONSE_BYTES));
         let attempt = tokio::time::timeout(
             remaining,
             // 握手状态不能嵌入每层打开会话的 future；本机 Host 也在小栈上运行。
             Box::pin(tokio_tungstenite::connect_async_tls_with_config(
                 request,
-                None,
+                Some(ws_config),
                 false,
                 connector.clone(),
             )),

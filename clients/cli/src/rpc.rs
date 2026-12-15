@@ -2,16 +2,16 @@ use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
+        Arc, Mutex as StdMutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::{Mutex, mpsc, oneshot},
+    sync::{Mutex, Notify, mpsc, oneshot},
 };
 use tokio_tungstenite::{
     WebSocketStream,
@@ -19,6 +19,188 @@ use tokio_tungstenite::{
 };
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_COALESCED_DELTA_BYTES: usize = 256 * 1024;
+
+fn non_empty_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+fn try_coalesce_delta_event(tail: &mut Value, incoming: &Value) -> bool {
+    let Some(method) = tail.get("method").and_then(Value::as_str) else {
+        return false;
+    };
+    if incoming.get("method").and_then(Value::as_str) != Some(method) {
+        return false;
+    }
+    let (Some(tail_params), Some(in_params)) = (tail.get("params"), incoming.get("params")) else {
+        return false;
+    };
+    let same_item = match (
+        non_empty_str(tail_params, "threadId"),
+        non_empty_str(tail_params, "turnId"),
+        non_empty_str(tail_params, "itemId"),
+    ) {
+        (Some(t1), Some(u1), Some(i1)) => {
+            non_empty_str(in_params, "threadId") == Some(t1)
+                && non_empty_str(in_params, "turnId") == Some(u1)
+                && non_empty_str(in_params, "itemId") == Some(i1)
+        }
+        _ => false,
+    };
+    if !same_item {
+        return false;
+    }
+    let index_matches = match method {
+        "item/agentMessage/delta" => true,
+        "item/reasoning/textDelta" => match tail_params.get("contentIndex").and_then(Value::as_u64)
+        {
+            Some(idx) => in_params.get("contentIndex").and_then(Value::as_u64) == Some(idx),
+            None => false,
+        },
+        "item/reasoning/summaryTextDelta" => {
+            match tail_params.get("summaryIndex").and_then(Value::as_u64) {
+                Some(idx) => in_params.get("summaryIndex").and_then(Value::as_u64) == Some(idx),
+                None => false,
+            }
+        }
+        _ => return false,
+    };
+    if !index_matches {
+        return false;
+    }
+    let Some(incoming_delta) = in_params.get("delta").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(tail_len) = tail_params
+        .get("delta")
+        .and_then(Value::as_str)
+        .map(str::len)
+    else {
+        return false;
+    };
+    if tail_len.saturating_add(incoming_delta.len()) > MAX_COALESCED_DELTA_BYTES {
+        return false;
+    }
+    if let Some(Value::String(existing)) = tail
+        .get_mut("params")
+        .and_then(Value::as_object_mut)
+        .and_then(|map| map.get_mut("delta"))
+    {
+        existing.push_str(incoming_delta);
+        return true;
+    }
+    false
+}
+
+struct EventInner {
+    capacity: usize,
+    sender_alive: AtomicBool,
+    state: StdMutex<(VecDeque<Value>, bool)>,
+    item_ready: Notify,
+    space_ready: Notify,
+}
+
+struct EventSender {
+    inner: Arc<EventInner>,
+}
+
+impl Drop for EventSender {
+    fn drop(&mut self) {
+        self.inner.sender_alive.store(false, Ordering::Release);
+        let _guard = self.inner.state.lock().unwrap();
+        self.inner.item_ready.notify_waiters();
+    }
+}
+
+impl EventSender {
+    fn try_send(&self, value: Value) -> Result<(), mpsc::error::TrySendError<Value>> {
+        let mut state = self.inner.state.lock().unwrap();
+        if !state.1 {
+            return Err(mpsc::error::TrySendError::Closed(value));
+        }
+        if let Some(tail) = state.0.back_mut()
+            && try_coalesce_delta_event(tail, &value)
+        {
+            return Ok(());
+        }
+        if state.0.len() >= self.inner.capacity {
+            return Err(mpsc::error::TrySendError::Full(value));
+        }
+        state.0.push_back(value);
+        drop(state);
+        self.inner.item_ready.notify_one();
+        Ok(())
+    }
+
+    async fn send(&self, mut value: Value) -> Result<(), Value> {
+        loop {
+            let notified = self.inner.space_ready.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            match self.try_send(value) {
+                Ok(()) => return Ok(()),
+                Err(mpsc::error::TrySendError::Closed(v)) => return Err(v),
+                Err(mpsc::error::TrySendError::Full(v)) => value = v,
+            }
+            notified.await;
+        }
+    }
+}
+
+pub struct EventReceiver {
+    inner: Arc<EventInner>,
+}
+
+impl Drop for EventReceiver {
+    fn drop(&mut self) {
+        let mut state = self.inner.state.lock().unwrap();
+        state.1 = false;
+        state.0.clear();
+        drop(state);
+        self.inner.space_ready.notify_waiters();
+    }
+}
+
+impl EventReceiver {
+    pub async fn recv(&mut self) -> Option<Value> {
+        loop {
+            let notified = self.inner.item_ready.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let mut state = self.inner.state.lock().unwrap();
+                if let Some(item) = state.0.pop_front() {
+                    drop(state);
+                    self.inner.space_ready.notify_one();
+                    return Some(item);
+                }
+                if !self.inner.sender_alive.load(Ordering::Acquire) {
+                    return None;
+                }
+            }
+            notified.await;
+        }
+    }
+}
+
+fn event_channel(capacity: usize) -> (EventSender, EventReceiver) {
+    let inner = Arc::new(EventInner {
+        capacity,
+        sender_alive: AtomicBool::new(true),
+        state: StdMutex::new((VecDeque::with_capacity(capacity.min(64)), true)),
+        item_ready: Notify::new(),
+        space_ready: Notify::new(),
+    });
+    (
+        EventSender {
+            inner: inner.clone(),
+        },
+        EventReceiver { inner },
+    )
+}
 
 #[derive(Default)]
 struct Pending {
@@ -30,7 +212,7 @@ pub struct Rpc {
     out: mpsc::Sender<Value>,
     pending: Arc<Mutex<Pending>>,
     sequence: AtomicU64,
-    pub events: mpsc::Receiver<Value>,
+    pub events: EventReceiver,
 }
 
 impl Rpc {
@@ -39,9 +221,12 @@ impl Rpc {
         request
             .headers_mut()
             .insert("Authorization", format!("Bearer {token}").parse()?);
+        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(areal_protocol::MAX_RESPONSE_BYTES))
+            .max_frame_size(Some(areal_protocol::MAX_RESPONSE_BYTES));
         let (socket, _) = tokio::time::timeout(
             Duration::from_secs(180),
-            tokio_tungstenite::connect_async(request),
+            tokio_tungstenite::connect_async_with_config(request, Some(config), false),
         )
         .await??;
         Ok(Self::from_socket(socket))
@@ -52,7 +237,7 @@ impl Rpc {
     ) -> Self {
         let (mut writer, mut reader) = socket.split();
         let (out, mut messages) = mpsc::channel::<Value>(32);
-        let (events_tx, events) = mpsc::channel(512);
+        let (events_tx, events) = event_channel(512);
         let pending = Arc::new(Mutex::new(Pending::default()));
         let p = pending.clone();
         tokio::spawn(async move {

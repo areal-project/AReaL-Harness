@@ -1,8 +1,27 @@
 use crate::{client::Client, safe_text};
 use anyhow::{Context, Result, bail};
 use areal_protocol::Input;
-use areal_protocol::desktop::VersionRef;
+use areal_protocol::desktop::{MAX_HISTORY_PAGE_BYTES, VersionRef};
 use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, VecDeque},
+    future::Future,
+    pin::Pin,
+    time::Duration,
+};
+
+pub(crate) const OPT_OUT_NOTIFICATIONS: &[&str] = &[
+    "item/reasoning/textDelta",
+    "item/reasoning/summaryTextDelta",
+];
+
+pub(crate) type ReconnectFuture<'a> = Pin<Box<dyn Future<Output = Result<Client>> + Send + 'a>>;
+pub(crate) type ReconnectFn<'a> = dyn FnMut() -> ReconnectFuture<'a> + Send + 'a;
+
+const MAX_RECONNECT_ATTEMPTS_PER_DROP: usize = 5;
+const MAX_TOTAL_RECONNECTS: usize = 32;
+const RECONNECT_BACKOFF_MS: [u64; MAX_RECONNECT_ATTEMPTS_PER_DROP] = [100, 250, 500, 1000, 2000];
+const RECOVERY_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 
 // 恢复后可能先收到同一 Thread 的其他 Turn 的交互。只暂存“需要重读”的标记，
 // 不凭通知猜归属，也不缓存问题正文；由 Core 的 pending 列表和本次回执共同确定目标。
@@ -115,6 +134,247 @@ fn turn_failure(turn: &Value) -> String {
     message
 }
 
+fn print_agent_delta(
+    item_id: Option<&str>,
+    delta: &str,
+    printed: &mut HashMap<String, usize>,
+) -> Result<()> {
+    if let Some(id) = item_id.filter(|id| !id.is_empty()) {
+        *printed.entry(id.to_owned()).or_default() += delta.len();
+    }
+    if !delta.is_empty() {
+        use std::io::Write;
+        print!("{}", safe_text(delta));
+        std::io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+fn flush_snapshot_turn_messages(turn: &Value, printed: &mut HashMap<String, usize>) -> Result<()> {
+    let Some(items) = turn["items"].as_array() else {
+        return Ok(());
+    };
+    for item in items {
+        if item["type"] != "agentMessage" {
+            continue;
+        }
+        let Some(text) = item["text"].as_str() else {
+            continue;
+        };
+        let item_id = item["id"].as_str().unwrap_or("");
+        let already = if item_id.is_empty() {
+            0
+        } else {
+            printed.get(item_id).copied().unwrap_or(0)
+        };
+        if text.len() > already && text.is_char_boundary(already) {
+            use std::io::Write;
+            print!("{}", safe_text(&text[already..]));
+            std::io::stdout().flush()?;
+        }
+        if !item_id.is_empty() {
+            printed.insert(item_id.to_owned(), text.len().max(already));
+        }
+    }
+    Ok(())
+}
+
+async fn recovery_rpc(
+    client: &mut Client,
+    buffered: &mut VecDeque<Value>,
+    method: &str,
+    params: Value,
+) -> Result<std::result::Result<Value, Value>> {
+    let id = client.send(method, params)?;
+    tokio::time::timeout(RECOVERY_RPC_TIMEOUT, async {
+        loop {
+            let event = client.recv().await?;
+            if event.get("method").is_none() && event["id"].as_u64() == Some(id) {
+                if let Some(error) = event.get("error") {
+                    return Ok::<_, anyhow::Error>(Err(error.clone()));
+                }
+                return Ok(Ok(event["result"].clone()));
+            }
+            buffered.push_back(event);
+        }
+    })
+    .await
+    .with_context(|| format!("timed out waiting for {method} during stream recovery"))?
+}
+
+async fn observe_thread_for_recovery(
+    client: &mut Client,
+    buffered: &mut VecDeque<Value>,
+    thread_id: &str,
+) -> Result<Option<Value>> {
+    match recovery_rpc(
+        client,
+        buffered,
+        "areal/thread/observe",
+        json!({"threadId":thread_id,"mode":"bounded","maxBytes":MAX_HISTORY_PAGE_BYTES}),
+    )
+    .await?
+    {
+        Ok(snapshot) => Ok(Some(snapshot)),
+        Err(error) if error["code"].as_i64() == Some(-32602) => {
+            buffered.clear();
+            match recovery_rpc(
+                client,
+                buffered,
+                "areal/thread/observe",
+                json!({"threadId":thread_id}),
+            )
+            .await?
+            {
+                Ok(snapshot) => Ok(Some(snapshot)),
+                Err(_) => Ok(None),
+            }
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+async fn recover_turn_observation(
+    client: &mut Client,
+    reconnect: &mut ReconnectFn<'_>,
+    (thread_id, turn_request_id): (&str, &str),
+    target_turn: &mut Option<String>,
+    interactions: &mut HeadlessInteractions,
+    printed: &mut HashMap<String, usize>,
+    buffered: &mut VecDeque<Value>,
+) -> bool {
+    // 观察连接掉线绝不重放写请求；只通过原 requestId 准入回执与原子 observe 快照恢复本轮监听。
+    for delay_ms in RECONNECT_BACKOFF_MS {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        let Ok(mut next) = reconnect().await else {
+            continue;
+        };
+        let mut next_buffered = VecDeque::new();
+        let resolved_turn = if let Some(turn_id) = target_turn.clone() {
+            Some(turn_id)
+        } else {
+            match recovery_rpc(
+                &mut next,
+                &mut next_buffered,
+                "areal/request/read",
+                json!({"threadId":thread_id,"requestId":turn_request_id}),
+            )
+            .await
+            {
+                Ok(Ok(receipts)) => {
+                    let found = receipts["data"].as_array().and_then(|rows| {
+                        rows.iter().find_map(|row| {
+                            (row["method"] == "areal/turn/start"
+                                && row["requestId"].as_str() == Some(turn_request_id))
+                            .then(|| {
+                                row["result"]["turnId"]
+                                    .as_str()
+                                    .or_else(|| row["result"]["turn"]["id"].as_str())
+                                    .map(str::to_owned)
+                            })
+                            .flatten()
+                        })
+                    });
+                    if found.is_none() {
+                        next.close().await;
+                        return false;
+                    }
+                    found
+                }
+                Ok(Err(_)) => {
+                    next.close().await;
+                    return false;
+                }
+                Err(_) => {
+                    next.close().await;
+                    continue;
+                }
+            }
+        };
+        let Some(turn_id) = resolved_turn else {
+            next.close().await;
+            return false;
+        };
+        next_buffered.clear();
+        let snapshot =
+            match observe_thread_for_recovery(&mut next, &mut next_buffered, thread_id).await {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => {
+                    next.close().await;
+                    return false;
+                }
+                Err(_) => {
+                    next.close().await;
+                    continue;
+                }
+            };
+        if snapshot["thread"]["id"].as_str() != Some(thread_id) {
+            next.close().await;
+            return false;
+        }
+        let mut matched_turn = snapshot["thread"]["turns"]
+            .as_array()
+            .and_then(|turns| turns.iter().find(|t| t["id"].as_str() == Some(&turn_id)))
+            .cloned();
+        if matched_turn.is_none()
+            && let Ok(Ok(full)) = recovery_rpc(
+                &mut next,
+                &mut next_buffered,
+                "thread/read",
+                json!({"threadId":thread_id,"includeTurns":true}),
+            )
+            .await
+        {
+            matched_turn = full["thread"]["turns"]
+                .as_array()
+                .and_then(|turns| turns.iter().find(|t| t["id"].as_str() == Some(&turn_id)))
+                .cloned();
+        }
+        let Some(turn) = matched_turn else {
+            next.close().await;
+            return false;
+        };
+        let _ = flush_snapshot_turn_messages(&turn, printed);
+        *target_turn = Some(turn_id.clone());
+        interactions.lookup = None;
+        match turn["status"].as_str() {
+            Some("completed" | "failed" | "interrupted") => {
+                next_buffered.push_front(json!({
+                    "method":"turn/completed",
+                    "params":{"threadId":thread_id,"turn":turn}
+                }));
+            }
+            Some("inProgress") => {
+                let has_pending = snapshot["thread"]["desktop"]["interactions"]
+                    .as_array()
+                    .is_some_and(|items| {
+                        items.iter().any(|item| {
+                            item["threadId"].as_str() == Some(thread_id)
+                                && item["turnId"].as_str() == Some(&turn_id)
+                                && item["status"] == "pending"
+                        })
+                    });
+                if has_pending {
+                    next_buffered.push_front(json!({
+                        "method":"areal/interaction/requested",
+                        "params":{"interaction":{"threadId":thread_id,"turnId":turn_id,"status":"pending"}}
+                    }));
+                } else {
+                    interactions.early = true;
+                }
+            }
+            _ => {
+                next.close().await;
+                return false;
+            }
+        }
+        *buffered = next_buffered;
+        std::mem::replace(client, next).close().await;
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 pub(crate) async fn run(
     client: &mut Client,
@@ -124,12 +384,25 @@ pub(crate) async fn run(
     run_with_profile(client, resume, input, None, false).await
 }
 
+#[cfg(test)]
 pub(crate) async fn run_with_profile(
     client: &mut Client,
     resume: Option<String>,
     input: Vec<Input>,
     agent_profile: Option<VersionRef>,
     no_session_name: bool,
+) -> Result<()> {
+    run_with_profile_and_reconnect(client, resume, input, agent_profile, no_session_name, None)
+        .await
+}
+
+pub(crate) async fn run_with_profile_and_reconnect(
+    client: &mut Client,
+    resume: Option<String>,
+    input: Vec<Input>,
+    agent_profile: Option<VersionRef>,
+    no_session_name: bool,
+    mut reconnect: Option<&mut ReconnectFn<'_>>,
 ) -> Result<()> {
     anyhow::ensure!(
         resume.is_none() || agent_profile.is_none(),
@@ -153,7 +426,7 @@ pub(crate) async fn run_with_profile(
         .await
         .context("timed out checking automatic session naming support")??;
     }
-    let id = match resume {
+    let mut open_id = Some(match resume {
         Some(id) => client.send("areal/thread/observe", json!({"threadId":id}))?,
         None => match agent_profile {
             Some(profile) => client.send(
@@ -162,26 +435,60 @@ pub(crate) async fn run_with_profile(
             )?,
             None => client.send("thread/start", json!({}))?,
         },
-    };
+    });
     let mut target_thread = None;
     let mut start_id = None;
+    let mut turn_submitted = false;
+    let mut start_request_id = None::<String>;
     let mut configure_id = None;
     let mut config_revision = None;
     let mut target_turn = None;
     let mut interactions = HeadlessInteractions::default();
+    let mut printed_bytes = HashMap::<String, usize>::new();
+    let mut buffered = VecDeque::<Value>::new();
+    let mut total_reconnects = 0usize;
     loop {
         // Core owns the configured Turn and stream deadlines, including long tasks.
-        let event = match client.recv().await {
-            Err(error) if start_id.is_some() => {
-                bail!("{error}; turn outcome unknown; inspect the session before retrying")
+        let event = if let Some(queued) = buffered.pop_front() {
+            queued
+        } else {
+            match client.recv().await {
+                Ok(event) => event,
+                Err(error) if turn_submitted => {
+                    if total_reconnects < MAX_TOTAL_RECONNECTS
+                        && let (Some(reconnect_fn), Some(thread_id), Some(req_id)) = (
+                            reconnect.as_deref_mut(),
+                            target_thread.as_deref(),
+                            start_request_id.as_deref(),
+                        )
+                        && recover_turn_observation(
+                            client,
+                            reconnect_fn,
+                            (thread_id, req_id),
+                            &mut target_turn,
+                            &mut interactions,
+                            &mut printed_bytes,
+                            &mut buffered,
+                        )
+                        .await
+                    {
+                        total_reconnects += 1;
+                        open_id = None;
+                        configure_id = None;
+                        start_id = None;
+                        continue;
+                    }
+                    bail!("{error}; turn outcome unknown; inspect the session before retrying")
+                }
+                Err(error) => return Err(error.into()),
             }
-            other => other?,
         };
         if let Some(error) = event.get("error") {
             bail!("{}", error["message"]);
         }
         let mut ready_to_start = false;
-        if event["id"] == id {
+        if open_id.is_some() && event["id"].as_u64() == open_id {
+            open_id = None;
             let thread = &event["result"]["thread"];
             let thread_id = thread["id"]
                 .as_str()
@@ -219,6 +526,7 @@ pub(crate) async fn run_with_profile(
             target_thread = Some(thread_id);
         }
         if configure_id.is_some() && event["id"].as_u64() == configure_id {
+            configure_id = None;
             config_revision = Some(
                 event["result"]["revision"]
                     .as_u64()
@@ -227,14 +535,18 @@ pub(crate) async fn run_with_profile(
             ready_to_start = true;
         }
         if ready_to_start {
-            let mut params = json!({"requestId":crate::goal_request_id(),"threadId":target_thread,"input":input,"interactionMode":"headless"});
+            let req_id = crate::goal_request_id();
+            let mut params = json!({"requestId":req_id,"threadId":target_thread,"input":input,"interactionMode":"headless"});
             if let Some(revision) = config_revision {
                 // 配置被其他客户端改动时由 Core 拒绝本次提交，不自行重试。
                 params["expectedConfigRevision"] = json!(revision);
             }
+            start_request_id = Some(req_id);
             start_id = Some(client.send("areal/turn/start", params)?);
+            turn_submitted = true;
         }
         if start_id.is_some() && event["id"].as_u64() == start_id {
+            start_id = None;
             target_turn = Some(
                 event["result"]["turn"]["id"]
                     .as_str()
@@ -242,7 +554,7 @@ pub(crate) async fn run_with_profile(
                     .to_owned(),
             );
         }
-        if start_id.is_some() {
+        if turn_submitted {
             interactions.receive(
                 client,
                 &event,
@@ -261,12 +573,11 @@ pub(crate) async fn run_with_profile(
             continue;
         }
         if event["method"] == "item/agentMessage/delta" {
-            use std::io::Write;
-            print!(
-                "{}",
-                safe_text(event["params"]["delta"].as_str().unwrap_or(""))
-            );
-            std::io::stdout().flush()?;
+            print_agent_delta(
+                event["params"]["itemId"].as_str(),
+                event["params"]["delta"].as_str().unwrap_or(""),
+                &mut printed_bytes,
+            )?;
         }
         if event["method"] == "areal/item/agentMedia/available" {
             println!(
@@ -296,6 +607,124 @@ pub(crate) async fn run_with_profile(
     }
 }
 
+async fn recover_goal_observation(
+    client: &mut Client,
+    reconnect: &mut ReconnectFn<'_>,
+    (thread_id, create_request_id): (&str, &str),
+    goal_id: &mut Option<String>,
+    get_id: &mut Option<u64>,
+    interactions: &mut HeadlessInteractions,
+    buffered: &mut VecDeque<Value>,
+) -> bool {
+    for delay_ms in RECONNECT_BACKOFF_MS {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        let Ok(mut next) = reconnect().await else {
+            continue;
+        };
+        let mut next_buffered = VecDeque::new();
+        let resolved_goal = if let Some(id) = goal_id.clone() {
+            Some(id)
+        } else {
+            match recovery_rpc(
+                &mut next,
+                &mut next_buffered,
+                "areal/request/read",
+                json!({"threadId":thread_id,"requestId":create_request_id}),
+            )
+            .await
+            {
+                Ok(Ok(receipts)) => {
+                    let found = receipts["data"].as_array().and_then(|rows| {
+                        rows.iter().find_map(|row| {
+                            (row["method"] == "areal/goal/create"
+                                && row["requestId"].as_str() == Some(create_request_id))
+                            .then(|| {
+                                row["result"]["goal"]["id"]
+                                    .as_str()
+                                    .or_else(|| row["result"]["goalId"].as_str())
+                                    .map(str::to_owned)
+                            })
+                            .flatten()
+                        })
+                    });
+                    if found.is_none() {
+                        next.close().await;
+                        return false;
+                    }
+                    found
+                }
+                Ok(Err(_)) => {
+                    next.close().await;
+                    return false;
+                }
+                Err(_) => {
+                    next.close().await;
+                    continue;
+                }
+            }
+        };
+        let Some(expected_goal_id) = resolved_goal else {
+            next.close().await;
+            return false;
+        };
+        next_buffered.clear();
+        match observe_thread_for_recovery(&mut next, &mut next_buffered, thread_id).await {
+            Ok(Some(snapshot)) if snapshot["thread"]["id"].as_str() == Some(thread_id) => {}
+            Ok(_) => {
+                next.close().await;
+                return false;
+            }
+            Err(_) => {
+                next.close().await;
+                continue;
+            }
+        }
+        let goal_view = match recovery_rpc(
+            &mut next,
+            &mut next_buffered,
+            "areal/goal/get",
+            json!({"threadId":thread_id}),
+        )
+        .await
+        {
+            Ok(Ok(view)) => view,
+            Ok(Err(_)) => {
+                next.close().await;
+                return false;
+            }
+            Err(_) => {
+                next.close().await;
+                continue;
+            }
+        };
+        *goal_id = Some(expected_goal_id.clone());
+        *get_id = None;
+        interactions.lookup = None;
+        if goal_view["goal"].is_null() {
+            next_buffered.push_front(json!({
+                "method":"areal/goal/cleared",
+                "params":{"threadId":thread_id,"goalId":expected_goal_id}
+            }));
+        } else if goal_view["goal"]["id"].as_str() == Some(&expected_goal_id) {
+            if goal_view["goal"]["activeTurnId"].is_string() {
+                interactions.early = true;
+            }
+            next_buffered.push_front(json!({
+                "method":"areal/goal/updated",
+                "params":goal_view
+            }));
+        } else {
+            next.close().await;
+            return false;
+        }
+        *buffered = next_buffered;
+        std::mem::replace(client, next).close().await;
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
 pub(crate) async fn goal_with_profile(
     client: &mut Client,
     resume: Option<String>,
@@ -303,11 +732,23 @@ pub(crate) async fn goal_with_profile(
     token_budget: Option<u64>,
     agent_profile: Option<VersionRef>,
 ) -> Result<()> {
+    goal_with_profile_and_reconnect(client, resume, objective, token_budget, agent_profile, None)
+        .await
+}
+
+pub(crate) async fn goal_with_profile_and_reconnect(
+    client: &mut Client,
+    resume: Option<String>,
+    objective: String,
+    token_budget: Option<u64>,
+    agent_profile: Option<VersionRef>,
+    mut reconnect: Option<&mut ReconnectFn<'_>>,
+) -> Result<()> {
     anyhow::ensure!(
         resume.is_none() || agent_profile.is_none(),
         "--agent cannot be used when resuming a thread"
     );
-    let start = match resume {
+    let mut start = Some(match resume {
         Some(id) => client.send("areal/thread/observe", json!({"threadId":id}))?,
         None => match agent_profile {
             Some(profile) => client.send(
@@ -316,36 +757,72 @@ pub(crate) async fn goal_with_profile(
             )?,
             None => client.send("thread/start", json!({}))?,
         },
-    };
+    });
     let mut thread_id = None;
     let mut create = None;
+    let mut goal_submitted = false;
+    let mut create_request_id = None::<String>;
     let mut get = None;
     let mut goal_id = None;
     let mut active_turn = None;
     let mut sequence = 0;
     let mut interactions = HeadlessInteractions::default();
+    let mut buffered = VecDeque::<Value>::new();
+    let mut total_reconnects = 0usize;
     loop {
-        let event = match client.recv().await {
-            Err(error) if create.is_some() => {
-                bail!("{error}; goal outcome unknown; inspect the Goal before retrying")
+        let event = if let Some(queued) = buffered.pop_front() {
+            queued
+        } else {
+            match client.recv().await {
+                Ok(event) => event,
+                Err(error) if goal_submitted => {
+                    if total_reconnects < MAX_TOTAL_RECONNECTS
+                        && let (Some(reconnect_fn), Some(tid), Some(req_id)) = (
+                            reconnect.as_deref_mut(),
+                            thread_id.as_deref(),
+                            create_request_id.as_deref(),
+                        )
+                        && recover_goal_observation(
+                            client,
+                            reconnect_fn,
+                            (tid, req_id),
+                            &mut goal_id,
+                            &mut get,
+                            &mut interactions,
+                            &mut buffered,
+                        )
+                        .await
+                    {
+                        total_reconnects += 1;
+                        start = None;
+                        create = None;
+                        continue;
+                    }
+                    bail!("{error}; goal outcome unknown; inspect the Goal before retrying")
+                }
+                Err(error) => return Err(error.into()),
             }
-            other => other?,
         };
         if let Some(error) = event.get("error") {
             bail!("{}", error["message"]);
         }
-        if event["id"] == start {
+        if start.is_some() && event["id"].as_u64() == start {
+            start = None;
             let thread = &event["result"]["thread"];
             let id = thread["id"]
                 .as_str()
                 .context("missing thread id")?
                 .to_owned();
             eprintln!("Thread: {id}");
-            create = Some(client.send("areal/goal/create",json!({"threadId":id,"requestId":crate::goal_request_id(),"expectedRevision":thread["goals"]["revision"].as_u64().unwrap_or(0),"objective":objective,"tokenBudget":token_budget,"interactionMode":"headless"}))?);
+            let req_id = crate::goal_request_id();
+            create_request_id = Some(req_id.clone());
+            create = Some(client.send("areal/goal/create",json!({"threadId":id,"requestId":req_id,"expectedRevision":thread["goals"]["revision"].as_u64().unwrap_or(0),"objective":objective.clone(),"tokenBudget":token_budget,"interactionMode":"headless"}))?);
+            goal_submitted = true;
             thread_id = Some(id);
         }
         let created = create.is_some() && event["id"].as_u64() == create;
         if created {
+            create = None;
             goal_id = Some(
                 event["result"]["goal"]["id"]
                     .as_str()
@@ -355,6 +832,9 @@ pub(crate) async fn goal_with_profile(
             get = client.send_if_open("areal/goal/get", json!({"threadId":thread_id}))?;
         }
         let fetched = get.is_some() && event["id"].as_u64() == get;
+        if fetched {
+            get = None;
+        }
         let view = if fetched || created {
             &event["result"]
         } else {
@@ -373,7 +853,7 @@ pub(crate) async fn goal_with_profile(
             sequence = next;
             active_turn = view["goal"]["activeTurnId"].as_str().map(str::to_owned);
         }
-        if create.is_some()
+        if goal_submitted
             && interactions.receive(client, &event, thread_id.as_deref(), active_turn.as_deref())?
         {
             eprintln!("Interaction required; interrupting. Resume with interactive TUI/Web.");
@@ -419,413 +899,6 @@ pub(crate) async fn goal_with_profile(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use areal_protocol::notification;
-    use std::time::Duration;
-    use tokio::sync::mpsc;
-
-    #[tokio::test]
-    async fn naming_opt_out_rejects_old_core_before_creating_a_thread() {
-        let (tx, mut requests) = mpsc::channel(8);
-        let (events, rx) = mpsc::channel(8);
-        let mut client = Client::for_test(tx, rx);
-        let task = tokio::spawn(async move {
-            run_with_profile(&mut client, None, vec![Input::text("fixture")], None, true).await
-        });
-        let capability = requests.recv().await.unwrap();
-        assert_eq!(capability["method"], "areal/capabilities");
-        events
-            .send(json!({"id":capability["id"],"result":{"features":{}}}))
-            .await
-            .unwrap();
-        assert!(
-            task.await
-                .unwrap()
-                .unwrap_err()
-                .to_string()
-                .contains("does not support")
-        );
-        assert!(requests.recv().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn naming_opt_out_preserves_creation_and_existing_options_before_submission() {
-        for resume in [false, true] {
-            let (tx, mut requests) = mpsc::channel(8);
-            let (events, rx) = mpsc::channel(8);
-            let mut client = Client::for_test(tx, rx);
-            let task = tokio::spawn(async move {
-                run_with_profile(
-                    &mut client,
-                    resume.then(|| "thread".into()),
-                    vec![Input::text("fixture")],
-                    None,
-                    true,
-                )
-                .await
-            });
-            let capability = requests.recv().await.unwrap();
-            events.send(json!({"id":capability["id"],"result":{"features":{"automaticSessionName":true}}})).await.unwrap();
-            let create = requests.recv().await.unwrap();
-            assert_eq!(
-                create["method"],
-                if resume {
-                    "areal/thread/observe"
-                } else {
-                    "thread/start"
-                }
-            );
-            let original_options = json!({"readOnly":true,"toolAllowlist":["fs_read"],"appendInstructions":"preserve context"});
-            let mut thread = json!({"id":"thread"});
-            if resume {
-                thread["desktop"] =
-                    json!({"configuration":{"revision":7,"options":original_options}});
-            }
-            events
-                .send(json!({"id":create["id"],"result":{"thread":thread}}))
-                .await
-                .unwrap();
-            let configure = requests.recv().await.unwrap();
-            assert_eq!(configure["method"], "areal/thread/configure");
-            assert_eq!(
-                configure["params"]["expectedRevision"],
-                if resume { 7 } else { 1 }
-            );
-            let mut expected_options = if resume { original_options } else { json!({}) };
-            expected_options["automaticSessionName"] = json!(false);
-            assert_eq!(configure["params"]["options"], expected_options);
-            assert!(
-                requests.try_recv().is_err(),
-                "task must wait for configuration acceptance"
-            );
-            events
-                .send(json!({"id":configure["id"],"result":{"revision":8}}))
-                .await
-                .unwrap();
-            let start = requests.recv().await.unwrap();
-            assert_eq!(start["method"], "areal/turn/start");
-            assert_eq!(start["params"]["expectedConfigRevision"], 8);
-            events
-                .send(json!({"id":start["id"],"result":{"turn":{"id":"turn"}}}))
-                .await
-                .unwrap();
-            events
-                .send(notification(
-                    "turn/completed",
-                    json!({"threadId":"thread","turn":{"id":"turn","status":"completed"}}),
-                ))
-                .await
-                .unwrap();
-            task.await.unwrap().unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn naming_opt_out_keeps_configuration_conflicts_terminal() {
-        let (tx, mut requests) = mpsc::channel(8);
-        let (events, rx) = mpsc::channel(8);
-        let mut client = Client::for_test(tx, rx);
-        let task = tokio::spawn(async move {
-            run_with_profile(
-                &mut client,
-                Some("thread".into()),
-                vec![Input::text("fixture")],
-                None,
-                true,
-            )
-            .await
-        });
-        let capability = requests.recv().await.unwrap();
-        events
-            .send(
-                json!({"id":capability["id"],"result":{"features":{"automaticSessionName":true}}}),
-            )
-            .await
-            .unwrap();
-        let observe = requests.recv().await.unwrap();
-        events.send(json!({"id":observe["id"],"result":{"thread":{"id":"thread","desktop":{"configuration":{"revision":9,"options":{"automaticSessionName":false}}}}}})).await.unwrap();
-        let start = requests.recv().await.unwrap();
-        assert_eq!(start["method"], "areal/turn/start");
-        assert_eq!(start["params"]["expectedConfigRevision"], 9);
-        events
-            .send(json!({"id":start["id"],"error":{"message":"configuration conflict"}}))
-            .await
-            .unwrap();
-        assert!(
-            task.await
-                .unwrap()
-                .unwrap_err()
-                .to_string()
-                .contains("configuration conflict")
-        );
-        assert!(requests.recv().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn headless_requests_a_stop_for_approval_but_reports_the_actual_terminal_cause() {
-        let (tx, mut requests) = mpsc::channel(8);
-        let (events, rx) = mpsc::channel(8);
-        let mut client = Client::for_test(tx, rx);
-        let task =
-            tokio::spawn(async move { run(&mut client, None, vec![Input::text("fixture")]).await });
-        let create = requests.recv().await.unwrap();
-        events
-            .send(json!({"id":create["id"],"result":{"thread":{"id":"thread"}}}))
-            .await
-            .unwrap();
-        let start = requests.recv().await.unwrap();
-        events
-            .send(json!({"id":start["id"],"result":{"turn":{"id":"turn"}}}))
-            .await
-            .unwrap();
-        events
-            .send(notification(
-                "areal/interaction/requested",
-                json!({"interaction":{"threadId":"thread","turnId":"turn","kind":"approval"}}),
-            ))
-            .await
-            .unwrap();
-        let interrupt = requests.recv().await.unwrap();
-        assert_eq!(interrupt["method"], "turn/interrupt");
-        assert!(!task.is_finished());
-        events
-            .send(notification(
-                "turn/completed",
-                json!({"threadId":"thread","turn":{"id":"turn","status":"interrupted","error":{
-                    "outcome":{"code":"HARNESS_INTERRUPTED","class":"interrupted","source":"core",
-                    "details":{"reason":"core_shutdown_observed"}}}}}),
-            ))
-            .await
-            .unwrap();
-        let error = task.await.unwrap().unwrap_err().to_string();
-        assert!(error.contains("outcome=HARNESS_INTERRUPTED; reason=core_shutdown_observed"));
-        assert!(error.contains("this client requested a stop"));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn headless_waits_for_core_beyond_six_minutes() {
-        let (tx, mut requests) = mpsc::channel(8);
-        let (events, rx) = mpsc::channel(8);
-        let mut client = Client::for_test(tx, rx);
-        let run = tokio::spawn(async move {
-            run(
-                &mut client,
-                None,
-                vec![
-                    Input::text("long task"),
-                    Input::LocalImage {
-                        path: "/problem_assets/screenshot.png".into(),
-                        detail: None,
-                    },
-                ],
-            )
-            .await
-        });
-        let create = requests.recv().await.unwrap();
-        events
-            .send(json!({"id":create["id"],"result":{"thread":{"id":"thread"}}}))
-            .await
-            .unwrap();
-        let start = requests.recv().await.unwrap();
-        assert_eq!(start["params"]["input"][1]["type"], "localImage");
-        assert_eq!(
-            start["params"]["input"][1]["path"],
-            "/problem_assets/screenshot.png"
-        );
-        events
-            .send(json!({"id":start["id"],"result":{"turn":{"id":"turn"}}}))
-            .await
-            .unwrap();
-        tokio::time::advance(Duration::from_secs(361)).await;
-        tokio::task::yield_now().await;
-        assert!(
-            !run.is_finished(),
-            "client must respect Core's Turn deadline"
-        );
-        events
-            .send(notification(
-                "turn/completed",
-                json!({"threadId":"thread","turn":{"id":"turn","status":"completed"}}),
-            ))
-            .await
-            .unwrap();
-        run.await.unwrap().unwrap();
-    }
-
-    #[tokio::test]
-    async fn headless_resume_waits_for_its_own_turn_completion() {
-        let (tx, mut requests) = mpsc::channel(8);
-        let (events, rx) = mpsc::channel(8);
-        let mut client = Client::for_test(tx, rx);
-        let run = tokio::spawn(async move {
-            run(
-                &mut client,
-                Some("thread-fixture".into()),
-                vec![Input::text("new request")],
-            )
-            .await
-        });
-        let resume = requests.recv().await.unwrap();
-        events
-            .send(json!({"id":resume["id"],"result":{"thread":{"id":"thread-fixture"}}}))
-            .await
-            .unwrap();
-        let start = requests.recv().await.unwrap();
-        assert_eq!(start["method"], "areal/turn/start");
-        // 恢复基线之后的旧 Turn 事件可以先于本次 turn/start 响应到达。
-        events
-            .send(notification(
-                "turn/completed",
-                json!({"threadId":"thread-fixture","turn":{"id":"old-turn","status":"completed"}}),
-            ))
-            .await
-            .unwrap();
-        let _ = events
-            .send(json!({"id":start["id"],"result":{"turn":{"id":"new-turn"}}}))
-            .await;
-        let _ = events
-            .send(notification(
-                "turn/completed",
-                json!({"threadId":"thread-fixture","turn":{"id":"new-turn","status":"failed"}}),
-            ))
-            .await;
-        let result = tokio::time::timeout(Duration::from_secs(2), run)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            result
-                .unwrap_err()
-                .to_string()
-                .contains("turn ended: failed")
-        );
-    }
-}
-
+mod interaction_identity_tests;
 #[cfg(test)]
-mod interaction_identity_tests {
-    use super::*;
-    use tokio::sync::mpsc;
-
-    async fn early_interactions(goal: bool, own: bool) {
-        let (tx, mut requests) = mpsc::channel(16);
-        let (events, rx) = mpsc::channel(16);
-        let mut client = Client::for_test(tx, rx);
-        let peer = tokio::spawn(async move {
-            let observe = requests.recv().await.unwrap();
-            events
-                .send(json!({"id":observe["id"],"result":{"thread":{"id":"shared"}}}))
-                .await
-                .unwrap();
-            let start = requests.recv().await.unwrap();
-            let method = if goal {
-                "areal/goal/create"
-            } else {
-                "areal/turn/start"
-            };
-            assert_eq!(start["method"], method);
-            let pending = |id| json!({"threadId":"shared","turnId":id,"status":"pending"});
-            for &id in if own {
-                &["other", "own"][..]
-            } else {
-                &["other"][..]
-            } {
-                events.send(json!({"method":"areal/interaction/requested","params":{"interaction":pending(id)}})).await.unwrap();
-            }
-            let view = |seq, turn: Option<&str>, status| json!({"threadId":"shared","eventSequence":seq,"goal":{"id":"g","activeTurnId":turn,"status":status}});
-            let result = if goal {
-                view(2, Some("own"), "active")
-            } else {
-                json!({"turn":{"id":"own"}})
-            };
-            events
-                .send(json!({"id":start["id"],"result":result}))
-                .await
-                .unwrap();
-            if goal {
-                let get = requests.recv().await.unwrap();
-                assert_eq!(get["method"], "areal/goal/get");
-                // 旧快照里的活动 Turn 不得覆盖该 Goal 较新的所有者。
-                events
-                    .send(json!({"id":get["id"],"result":view(1,Some("other"),"active")}))
-                    .await
-                    .unwrap();
-            }
-            let lookup = requests.recv().await.unwrap();
-            assert_eq!(
-                lookup["method"], "areal/interaction/list",
-                "cannot interrupt before binding the submitted operation"
-            );
-            let mut list = vec![pending("other")];
-            if own {
-                list.push(pending("own"));
-            }
-            events
-                .send(json!({"id":lookup["id"],"result":{"revision":1,"data":list}}))
-                .await
-                .unwrap();
-            if own {
-                let stop = requests.recv().await.unwrap();
-                assert_eq!(stop["method"], "turn/interrupt");
-                assert_eq!(stop["params"], json!({"threadId":"shared","turnId":"own"}));
-            }
-            let terminal = if goal {
-                json!({"method":"areal/goal/updated","params":view(3,None,"completed")})
-            } else {
-                json!({"method":"turn/completed","params":{"threadId":"shared","turn":{"id":"own","status":"completed"}}})
-            };
-            events.send(terminal).await.unwrap();
-            assert!(requests.recv().await.is_none());
-        });
-        let result = if goal {
-            goal_with_profile(
-                &mut client,
-                Some("shared".into()),
-                "fixture".into(),
-                None,
-                None,
-            )
-            .await
-        } else {
-            run(
-                &mut client,
-                Some("shared".into()),
-                vec![Input::text("fixture")],
-            )
-            .await
-        };
-        drop(client);
-        peer.await.unwrap();
-        result.unwrap();
-    }
-
-    #[tokio::test]
-    async fn resumed_turn_checks_pending_owner_before_interrupting_early_approvals() {
-        for own in [false, true] {
-            early_interactions(false, own).await;
-        }
-    }
-
-    #[tokio::test]
-    async fn resumed_goal_never_interrupts_another_turn_of_the_thread() {
-        for own in [false, true] {
-            early_interactions(true, own).await;
-        }
-    }
-
-    #[test]
-    fn failed_turn_reports_classified_cause_without_projecting_turn_contents() {
-        let turn = json!({"id":"private-id","status":"interrupted","items":[{"text":"private prompt and model output"}],
-            "error":{"message":"private path","outcome":{"code":"HARNESS_INTERRUPTED","details":{"reason":"core_shutdown_observed","other":"private detail"}}}});
-        assert_eq!(
-            turn_failure(&turn),
-            "turn ended: interrupted; outcome=HARNESS_INTERRUPTED; reason=core_shutdown_observed"
-        );
-        let turn = json!({"status":"failed","error":{"outcome":{"code":"PRIVATE_TOKEN","details":{"reason":"private data","httpStatus":429}}}});
-        assert_eq!(
-            turn_failure(&turn),
-            "turn ended: failed; outcome=unknown; HTTP 429"
-        );
-    }
-}
+mod tests;

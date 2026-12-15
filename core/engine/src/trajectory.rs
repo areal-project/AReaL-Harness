@@ -196,6 +196,16 @@ pub(crate) fn capture_prompt(span: &Span, items: &[areal_protocol::Item]) -> Cap
     capture_json(span, &Prompt(items), budget())
 }
 
+#[derive(PartialEq, Eq)]
+enum StreamTail {
+    Text,
+    Reasoning {
+        item_id: String,
+        kind: ReasoningKind,
+        index: usize,
+    },
+}
+
 pub(crate) struct Operation {
     pub span: Span,
     started: Instant,
@@ -205,7 +215,7 @@ pub(crate) struct Operation {
     response_observed: bool,
     output: Option<Buffer>,
     has_parts: bool,
-    last_text: bool,
+    last_stream: Option<StreamTail>,
     truncated: bool,
     budget: Arc<Budget>,
     usage: areal_protocol::ModelUsage,
@@ -226,7 +236,7 @@ impl Operation {
             response_observed: false,
             output: None,
             has_parts: false,
-            last_text: false,
+            last_stream: None,
             truncated: false,
             budget,
             usage: Default::default(),
@@ -273,15 +283,33 @@ impl Operation {
             }
         }
         let output = self.output.as_mut().unwrap();
-        let result = if self.last_text && matches!(event, ModelEvent::TextDelta(_)) {
-            // 直接追加转义后的片段，不复制已有响应，也不为每个 token 建立 JSON 节点。
+        let append_fragment = match (&self.last_stream, event) {
+            (Some(StreamTail::Text), ModelEvent::TextDelta(text)) => Some(text.as_str()),
+            (
+                Some(StreamTail::Reasoning {
+                    item_id: prev_id,
+                    kind: prev_kind,
+                    index: prev_index,
+                }),
+                ModelEvent::ReasoningDelta {
+                    item_id,
+                    kind,
+                    index,
+                    delta,
+                },
+            ) if prev_id == item_id && prev_kind == kind && prev_index == index => {
+                Some(delta.as_str())
+            }
+            _ => None,
+        };
+        let appended = append_fragment.is_some() && output.value.ends_with(b"\"}");
+        let result = if let Some(fragment) = append_fragment.filter(|_| appended) {
+            // 直接追加转义后的文本或同源思考片段，不复制已有响应，也不为每个 token 建立 JSON 节点。
             output.value.truncate(output.value.len() - 2);
-            let ModelEvent::TextDelta(text) = event else {
-                unreachable!()
-            };
             let mut serializer =
                 serde_json::Serializer::with_formatter(&mut *output, FragmentFormatter);
-            text.serialize(&mut serializer)
+            fragment
+                .serialize(&mut serializer)
                 .map_err(io::Error::other)
                 .and_then(|_| output.write_all(b"\"}"))
         } else {
@@ -299,7 +327,22 @@ impl Operation {
             return;
         }
         self.has_parts = true;
-        self.last_text = matches!(event, ModelEvent::TextDelta(_));
+        if !appended {
+            self.last_stream = match event {
+                ModelEvent::TextDelta(_) => Some(StreamTail::Text),
+                ModelEvent::ReasoningDelta {
+                    item_id,
+                    kind,
+                    index,
+                    ..
+                } => Some(StreamTail::Reasoning {
+                    item_id: item_id.clone(),
+                    kind: *kind,
+                    index: *index,
+                }),
+                _ => None,
+            };
+        }
     }
     fn truncate(&mut self) {
         // 丢弃整字段而不是伪造半截 JSON；已收到业务输出不受影响，后续增量不再分配。
@@ -1126,5 +1169,48 @@ mod capture_budget_tests {
             serde_json::to_value(Prompt(&items)).unwrap(),
             serde_json::to_value(Messages(&[message])).unwrap()
         );
+    }
+
+    #[test]
+    fn streamed_reasoning_deltas_coalesce_in_place_without_exhausting_capture_budget() {
+        let capture = Capture::default();
+        let _subscriber =
+            super::test_support::capture(tracing_subscriber::registry().with(capture.clone()));
+        // 32 KiB 预算覆盖 9 KiB 文本的瞬时双缓冲重分配（~18 KiB），但远不足以容纳 3000 个独立 JSON 节点（>250 KiB）。
+        let budget = Arc::new(Budget::new(32 * 1024));
+        let mut operation = Operation::with_budget(span(), "details", budget.clone());
+        let mut expected_first = String::new();
+        for i in 0..3000 {
+            let token = if i % 97 == 0 { "\"\n\\" } else { "思" };
+            expected_first.push_str(token);
+            operation.observe(&ModelEvent::ReasoningDelta {
+                item_id: "chat".into(),
+                kind: ReasoningKind::Text,
+                index: 0,
+                delta: token.into(),
+            });
+        }
+        operation.observe(&ModelEvent::ReasoningDelta {
+            item_id: "chat".into(),
+            kind: ReasoningKind::Summary,
+            index: 1,
+            delta: "摘要段".into(),
+        });
+        assert!(
+            !operation.truncated,
+            "coalesced reasoning must stay within budget"
+        );
+        operation.finish(None);
+        assert_eq!(budget.used.load(Ordering::Acquire), 0);
+        let events = capture.0.lock().unwrap();
+        let output: Value = serde_json::from_str(&events[0]["gen_ai.output.messages"]).unwrap();
+        let parts = output[0]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["type"], "reasoning");
+        assert_eq!(parts[0]["source"]["kind"], "text");
+        assert_eq!(parts[0]["content"], expected_first);
+        assert_eq!(parts[1]["source"]["kind"], "summary");
+        assert_eq!(parts[1]["source"]["index"], 1);
+        assert_eq!(parts[1]["content"], "摘要段");
     }
 }

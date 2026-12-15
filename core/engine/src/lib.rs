@@ -10,6 +10,7 @@ pub mod delegation;
 pub mod desktop;
 pub mod diagnostics;
 mod dormant;
+pub use dormant::THREAD_EVENT_WINDOW;
 mod generation;
 pub mod goals;
 mod history;

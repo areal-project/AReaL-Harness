@@ -327,3 +327,136 @@ async fn closed_request_channel_cannot_hide_a_queued_terminal_after_interaction(
     .unwrap();
     peer.await.unwrap();
 }
+
+#[tokio::test]
+async fn coalescing_event_queue_absorbs_thousand_token_reasoning_burst_without_overflow() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("transport.jsonl");
+    let (mut client, mut peer) = fixture(512 * 1024, None, Some(&path)).await;
+    let mut expected_reasoning = String::new();
+    for idx in 0..1200 {
+        let token = format!("r{idx} ");
+        expected_reasoning.push_str(&token);
+        send_json(
+            &mut peer,
+            json!({
+                "method": "item/reasoning/textDelta",
+                "params": {
+                    "threadId": "t1",
+                    "turnId": "u1",
+                    "itemId": "r1",
+                    "contentIndex": 0,
+                    "delta": token,
+                }
+            }),
+        )
+        .await;
+    }
+    let mut expected_text = String::new();
+    for idx in 0..300 {
+        let token = format!("m{idx} ");
+        expected_text.push_str(&token);
+        send_json(
+            &mut peer,
+            json!({
+                "method": "item/agentMessage/delta",
+                "params": {
+                    "threadId": "t1",
+                    "turnId": "u1",
+                    "itemId": "a1",
+                    "delta": token,
+                }
+            }),
+        )
+        .await;
+    }
+    send_json(
+        &mut peer,
+        json!({
+            "method": "turn/completed",
+            "params": {"threadId": "t1", "turn": {"id": "u1", "status": "completed"}}
+        }),
+    )
+    .await;
+    // 给后台 socket 读协程排空帧并执行队尾合并的机会。
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut got_reasoning = String::new();
+    let mut got_text = String::new();
+    loop {
+        let event = client.recv().await.unwrap();
+        match event["method"].as_str() {
+            Some("item/reasoning/textDelta") => {
+                got_reasoning.push_str(event["params"]["delta"].as_str().unwrap());
+            }
+            Some("item/agentMessage/delta") => {
+                got_text.push_str(event["params"]["delta"].as_str().unwrap());
+            }
+            Some("turn/completed") => break,
+            other => panic!("unexpected method {other:?}"),
+        }
+    }
+    assert_eq!(got_reasoning, expected_reasoning);
+    assert_eq!(got_text, expected_text);
+    assert!(!path.exists(), "burst must not trigger event_queue_full");
+}
+
+#[tokio::test]
+async fn connect_with_opt_out_declares_suppressed_methods_and_accepts_large_responses_over_4mib() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+    let large_payload = "x".repeat(5 * 1024 * 1024);
+    let expected_payload = large_payload.clone();
+    let server = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(areal_protocol::MAX_RESPONSE_BYTES))
+            .max_frame_size(Some(areal_protocol::MAX_RESPONSE_BYTES));
+        let mut ws = tokio_tungstenite::accept_async_with_config(tcp, Some(config))
+            .await
+            .unwrap();
+        let init: Value =
+            serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(init["method"], "initialize");
+        assert_eq!(
+            init["params"]["capabilities"]["optOutNotificationMethods"],
+            json!([
+                "item/reasoning/textDelta",
+                "item/reasoning/summaryTextDelta"
+            ])
+        );
+        ws.send(Message::Text(
+            json!({"id": init["id"], "result": {"userAgent": "fixture"}})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let initialized: Value =
+            serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(initialized["method"], "initialized");
+        ws.send(Message::Text(
+            json!({
+                "method": "turn/completed",
+                "params": {
+                    "threadId": "t1",
+                    "turn": {"id": "u1", "status": "completed", "large": large_payload}
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    });
+    let mut client =
+        Client::connect_with_opt_out(&endpoint, None, crate::headless::OPT_OUT_NOTIFICATIONS)
+            .await
+            .unwrap();
+    let completed = client.recv().await.unwrap();
+    assert_eq!(completed["method"], "turn/completed");
+    assert_eq!(
+        completed["params"]["turn"]["large"].as_str().unwrap().len(),
+        expected_payload.len()
+    );
+    server.await.unwrap();
+}

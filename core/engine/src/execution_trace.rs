@@ -217,10 +217,28 @@ impl Engine {
         } else {
             None
         };
-        if (!content || measured.first_content) && usage.is_none() {
+        let first_content = content && !measured.first_content;
+        if !first_content && usage.is_none() {
             return Ok(());
         }
         let mut state = cell.state.lock().await;
+        if !first_content {
+            // 中间流式累计用量仅更新内存态，避免逐帧克隆整棵会话写盘，统一由 trace_finish 持久化。
+            if let Some(usage) = usage
+                && let Some(activity) = state
+                    .thread
+                    .turns
+                    .iter_mut()
+                    .find(|t| t.id == measured.turn_id)
+                    .and_then(|t| t.trace.activities.iter_mut().find(|a| a.id == measured.id))
+            {
+                activity
+                    .usage
+                    .get_or_insert_with(Default::default)
+                    .add_assign(usage);
+            }
+            return Ok(());
+        }
         let mut candidate = state.thread.clone();
         if let Some(activity) = candidate
             .turns

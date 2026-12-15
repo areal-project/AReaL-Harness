@@ -1628,3 +1628,256 @@ async fn goal_control_conflict_returns_rejected_outcome() {
     server.await.unwrap().unwrap();
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn high_frequency_chat_sse_reasoning_burst_survives_slow_and_headless_websocket_observers() {
+    use axum::{Router, routing::post};
+    let mut expected_reasoning = String::new();
+    let mut sse_payload = String::new();
+    for idx in 1..=3000usize {
+        let token = format!("k{idx} ");
+        expected_reasoning.push_str(&token);
+        sse_payload.push_str(&format!(
+            "data: {}\n\n",
+            json!({
+                "id": "chatcmpl-stream-interval-1",
+                "choices": [{"index": 0, "delta": {"reasoning_content": token}}]
+            })
+        ));
+    }
+    let expected_answer = "final answer after 3000 reasoning tokens";
+    sse_payload.push_str(&format!(
+        "data: {}\n\ndata: [DONE]\n\n",
+        json!({
+            "id": "chatcmpl-stream-interval-1",
+            "choices": [{
+                "index": 0,
+                "delta": {"content": expected_answer},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 3010}
+        })
+    ));
+
+    let sse_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sse_addr = sse_listener.local_addr().unwrap();
+    let sse_stop = CancellationToken::new();
+    let sse_signal = sse_stop.clone();
+    let body = Arc::new(sse_payload);
+    let mock_sglang = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post({
+                let body = body.clone();
+                move |_: axum::body::Bytes| {
+                    let body = body.clone();
+                    async move {
+                        let chunks: Vec<_> = body
+                            .as_bytes()
+                            .chunks(4096)
+                            .map(|c| {
+                                Ok::<_, std::convert::Infallible>(
+                                    axum::body::Bytes::copy_from_slice(c),
+                                )
+                            })
+                            .collect();
+                        axum::http::Response::builder()
+                            .header(axum::http::header::CONTENT_TYPE, "text/event-stream")
+                            .body(axum::body::Body::from_stream(futures_util::stream::iter(
+                                chunks,
+                            )))
+                            .unwrap()
+                    }
+                }
+            }),
+        );
+        axum::serve(sse_listener, app)
+            .with_graceful_shutdown(sse_signal.cancelled_owned())
+            .await
+            .unwrap();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let model = areal_engine::model::ChatModel::new(
+        format!("http://{sse_addr}/v1/chat/completions"),
+        "qwen38-mtp-fixture".into(),
+        None,
+    )
+    .unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(model), Limits::default()).unwrap();
+    let ws_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_addr = ws_listener.local_addr().unwrap();
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(areal_app_server::serve(
+        ws_listener,
+        engine.clone(),
+        stop.clone(),
+    ));
+
+    let (mut headless_ws, _) = tokio_tungstenite::connect_async(format!("ws://{ws_addr}"))
+        .await
+        .unwrap();
+    let (init_reply, _) = call(
+        &mut headless_ws,
+        1,
+        "initialize",
+        json!({
+            "clientInfo": {"name": "areal_tui", "version": "0.1.28"},
+            "capabilities": {
+                "optOutNotificationMethods": [
+                    "item/reasoning/textDelta",
+                    "item/reasoning/summaryTextDelta"
+                ]
+            }
+        }),
+    )
+    .await;
+    assert!(init_reply["error"].is_null(), "{init_reply}");
+    headless_ws
+        .send(Wire::Text(
+            json!({"method": "initialized"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+
+    let (mut slow_ui_ws, _) = tokio_tungstenite::connect_async(format!("ws://{ws_addr}"))
+        .await
+        .unwrap();
+    let (ui_init, _) = call(
+        &mut slow_ui_ws,
+        1,
+        "initialize",
+        json!({"clientInfo": {"name": "areal_tui_interactive", "version": "0.1.28"}}),
+    )
+    .await;
+    assert!(ui_init["error"].is_null(), "{ui_init}");
+    slow_ui_ws
+        .send(Wire::Text(
+            json!({"method": "initialized"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+
+    let (started_thread, _) = call(&mut headless_ws, 2, "thread/start", json!({})).await;
+    let thread_id = started_thread["result"]["thread"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (observed, _) = call(
+        &mut slow_ui_ws,
+        2,
+        "areal/thread/observe",
+        json!({"threadId": thread_id, "mode": "bounded"}),
+    )
+    .await;
+    assert!(observed["error"].is_null(), "{observed}");
+
+    let (turn_started, pre_events) = call(
+        &mut headless_ws,
+        3,
+        "areal/turn/start",
+        json!({
+            "requestId": "burst-turn-1",
+            "threadId": thread_id,
+            "input": [{"type": "text", "text": "solve hard problem"}],
+            "interactionMode": "headless"
+        }),
+    )
+    .await;
+    assert!(turn_started["error"].is_null(), "{turn_started}");
+
+    // 模拟高并发沙箱 CPU 抖动导致客户端延迟消费，验证两端均不会因 3000 帧思考洪峰被踢断连。
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let mut headless_reasoning_frames = 0usize;
+    let mut headless_text = String::new();
+    let mut headless_done = false;
+    for ev in pre_events {
+        if matches!(
+            ev["method"].as_str(),
+            Some("item/reasoning/textDelta" | "item/reasoning/summaryTextDelta")
+        ) {
+            headless_reasoning_frames += 1;
+        }
+        if ev["method"] == "item/agentMessage/delta" {
+            headless_text.push_str(ev["params"]["delta"].as_str().unwrap_or(""));
+        }
+        if ev["method"] == "turn/completed" {
+            assert_eq!(ev["params"]["turn"]["status"], "completed", "{ev}");
+            headless_done = true;
+        }
+    }
+    while !headless_done {
+        let frame = tokio::time::timeout(Duration::from_secs(5), headless_ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let Wire::Text(text) = frame else {
+            panic!("unexpected frame on headless_ws: {frame:?}");
+        };
+        let ev: Value = serde_json::from_str(&text).unwrap();
+        if matches!(
+            ev["method"].as_str(),
+            Some("item/reasoning/textDelta" | "item/reasoning/summaryTextDelta")
+        ) {
+            headless_reasoning_frames += 1;
+        }
+        if ev["method"] == "item/agentMessage/delta" {
+            headless_text.push_str(ev["params"]["delta"].as_str().unwrap_or(""));
+        }
+        if ev["method"] == "turn/completed" {
+            assert_eq!(ev["params"]["turn"]["status"], "completed", "{ev}");
+            headless_done = true;
+        }
+    }
+    assert_eq!(
+        headless_reasoning_frames, 0,
+        "headless opt-out must suppress all reasoning deltas"
+    );
+    assert_eq!(headless_text, expected_answer);
+
+    let mut ui_reasoning = String::new();
+    let mut ui_reasoning_frames = 0usize;
+    let mut ui_text = String::new();
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), slow_ui_ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let Wire::Text(text) = frame else {
+            panic!("slow interactive observer disconnected or got non-text frame: {frame:?}");
+        };
+        let ev: Value = serde_json::from_str(&text).unwrap();
+        match ev["method"].as_str() {
+            Some("item/reasoning/textDelta") => {
+                ui_reasoning_frames += 1;
+                ui_reasoning.push_str(ev["params"]["delta"].as_str().unwrap());
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            Some("item/agentMessage/delta") => {
+                ui_text.push_str(ev["params"]["delta"].as_str().unwrap());
+            }
+            Some("turn/completed") => {
+                assert_eq!(ev["params"]["turn"]["status"], "completed", "{ev}");
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(ui_reasoning, expected_reasoning);
+    assert_eq!(ui_text, expected_answer);
+    assert!(
+        ui_reasoning_frames < 256,
+        "3000 single-token deltas must coalesce well below queue limits, got {ui_reasoning_frames} frames"
+    );
+
+    drop(headless_ws);
+    drop(slow_ui_ws);
+    stop.cancel();
+    sse_stop.cancel();
+    server.await.unwrap().unwrap();
+    mock_sglang.await.unwrap();
+    engine.shutdown().await;
+}

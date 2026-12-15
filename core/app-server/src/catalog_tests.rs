@@ -4,7 +4,7 @@ use areal_protocol::Thread;
 use std::time::Instant;
 
 pub(super) fn connection(principal: Arc<auth::Principal>) -> Connection {
-    let (tx, _rx) = mpsc::channel(1);
+    let (tx, _rx) = connection_transport::outbound_channel(1);
     let stop = ConnectionStop::new();
     Connection {
         configuration: None,

@@ -1150,7 +1150,11 @@ pub async fn rpc(service: &Service, method: &str, params: Value) -> Result<Value
         format!("Bearer {}", token(service)?).parse()?,
     );
     timeout(Duration::from_secs(62), async {
-        let (mut socket, _) = tokio_tungstenite::connect_async(request).await?;
+        let ws_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(areal_protocol::MAX_RESPONSE_BYTES))
+            .max_frame_size(Some(areal_protocol::MAX_RESPONSE_BYTES));
+        let (mut socket, _) =
+            tokio_tungstenite::connect_async_with_config(request, Some(ws_config), false).await?;
         socket.send(Message::Text(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"areal_service_host","version":env!("CARGO_PKG_VERSION")}}}).to_string().into())).await?;
         loop {
             let message = socket.next().await.context("Core disconnected during initialize")??;

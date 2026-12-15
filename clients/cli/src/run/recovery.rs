@@ -3,13 +3,22 @@ use std::collections::VecDeque;
 
 mod history;
 
-pub(super) async fn connect(local: &local::Local) -> Result<Rpc> {
+pub(super) async fn connect(local: &local::Local, include_native_events: bool) -> Result<Rpc> {
     let rpc = Rpc::connect(&local.endpoint, &local.token).await?;
-    rpc.call(
-        "initialize",
-        json!({"clientInfo":{"name":"areal-claude-cli","version":env!("CARGO_PKG_VERSION")}}),
-    )
-    .await?;
+    let init = if include_native_events {
+        json!({"clientInfo":{"name":"areal-claude-cli","version":env!("CARGO_PKG_VERSION")}})
+    } else {
+        json!({
+            "clientInfo":{"name":"areal-claude-cli","version":env!("CARGO_PKG_VERSION")},
+            "capabilities":{
+                "optOutNotificationMethods":[
+                    "item/reasoning/textDelta",
+                    "item/reasoning/summaryTextDelta"
+                ]
+            }
+        })
+    };
+    rpc.call("initialize", init).await?;
     rpc.send(json!({"method":"initialized","params":{}}))
         .await?;
     Ok(rpc)
@@ -167,8 +176,9 @@ pub(super) async fn observe(
     local: &local::Local,
     session: &str,
     bounded: bool,
+    include_native_events: bool,
 ) -> Result<(Rpc, Value)> {
-    let rpc = connect(local).await?;
+    let rpc = connect(local, include_native_events).await?;
     // 订阅与基线在 Core 内原子建立；不接管工具宿主。
     let snapshot = rpc
         .call(

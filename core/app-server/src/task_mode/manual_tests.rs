@@ -43,8 +43,10 @@ impl Model for Complete {
         ])))
     }
 }
-fn connect(principal: Arc<auth::Principal>) -> (Connection, mpsc::Receiver<Outbound>) {
-    let (tx, rx) = mpsc::channel(128);
+fn connect(
+    principal: Arc<auth::Principal>,
+) -> (Connection, connection_transport::OutboundReceiver) {
+    let (tx, rx) = connection_transport::outbound_channel(128);
     let stop = ConnectionStop::new();
     let tool_host =
         dynamic_tools::ToolHost::authenticated(tx.clone(), stop.clone(), principal.id.clone());
@@ -128,7 +130,7 @@ async fn status(
         Err(_) => panic!("waiting for {expected}: {}", read(engine, conn, task).await),
     }
 }
-async fn prepare(rx: &mut mpsc::Receiver<Outbound>) -> Value {
+async fn prepare(rx: &mut connection_transport::OutboundReceiver) -> Value {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let Outbound::Message(value) = rx.recv().await.unwrap() else {
@@ -285,7 +287,7 @@ impl Model for DesktopCalls {
 async fn callback(
     engine: &Arc<Engine>,
     task: &Value,
-    rx: &mut mpsc::Receiver<Outbound>,
+    rx: &mut connection_transport::OutboundReceiver,
     method: &str,
 ) -> Value {
     let result = tokio::time::timeout(Duration::from_secs(10), async {

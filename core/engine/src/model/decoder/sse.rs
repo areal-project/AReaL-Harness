@@ -25,16 +25,21 @@ impl SseFrames {
             bail!("model SSE frame exceeds 24 MiB");
         }
         let mut output = Vec::new();
-        while let Some(end) = self.bytes.iter().position(|b| *b == b'\n') {
-            let line: Vec<_> = self.bytes.drain(..=end).collect();
-            let line = std::str::from_utf8(&line)
-                .map_err(|_| {
-                    anyhow::Error::new(ProviderProtocolError {
+        let mut cursor = 0;
+        while let Some(offset) = self.bytes[cursor..].iter().position(|b| *b == b'\n') {
+            let end = cursor + offset;
+            let raw = &self.bytes[cursor..=end];
+            cursor = end + 1;
+            let line = match std::str::from_utf8(raw) {
+                Ok(line) => line.trim_end_matches(['\r', '\n']),
+                Err(_) => {
+                    self.bytes.drain(..cursor);
+                    return Err(anyhow::Error::new(ProviderProtocolError {
                         message: "invalid SSE UTF-8",
                         reason: "invalid_sse_utf8",
-                    })
-                })?
-                .trim_end_matches(['\r', '\n']);
+                    }));
+                }
+            };
             if line.is_empty() {
                 let event = self.event.take();
                 if !self.data.is_empty() {
@@ -54,10 +59,16 @@ impl SseFrames {
                 let data = data.strip_prefix(' ').unwrap_or(data);
                 self.data_bytes = self.data_bytes.saturating_add(data.len() + 1);
                 if self.data_bytes > MAX_SSE_BYTES {
+                    self.bytes.drain(..cursor);
                     bail!("model SSE event exceeds 24 MiB");
                 }
                 self.data.push(data.to_owned());
             }
+        }
+        if cursor == self.bytes.len() {
+            self.bytes.clear();
+        } else if cursor > 0 {
+            self.bytes.drain(..cursor);
         }
         Ok(output)
     }

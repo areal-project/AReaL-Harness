@@ -62,7 +62,7 @@ This limit bounds JSON encoding output. Earlier full-history hydration and JSON 
 | `areal/thread/prediction` | `{threadId,sourceTurnId,operation:"request"|"cancel"}` |
 | `turn/interrupt` | `{threadId,turnId,admissionGuard?}` |
 
-Core owns stable Thread/Turn/Item IDs and history. read does not subscribe; resume atomically snapshots and subscribes, returning the baseline before subsequent events. Each connection permits 128 subscriptions, a 256-item send queue and 128-event Thread windows. Lag disconnects consumers; reconnect and resume again. Observer disconnection does not cancel tasks.
+Core owns stable Thread/Turn/Item IDs and history. read does not subscribe; resume atomically snapshots and subscribes, returning the baseline before subsequent events. Each connection permits 128 subscriptions, a 256-item send queue (coalescing unsent streaming text/reasoning deltas for the same item in order) and 1024-event Thread windows. Lag disconnects consumers; reconnect and resume again. Observer disconnection does not cancel tasks.
 
 Directory reads preserve the existing `Thread` metadata fields, with empty `turns` and no checkpoint or cold-history manifest. `thread/read(includeTurns:false)` uses the same metadata projection. `thread/list` and `areal/agent/list` use ascending UUID order; the latter accepts `parentThreadId` filtering. The [desktop conversation directory](desktop.en.md#side-chat), `areal/conversation/list`, uses ascending `(createdAt,id)` order. Authorization, conversation-kind and archive filters run before page sizing. `nextCursor` is returned only when another matching conversation exists. Existing cursor formats, default page sizes and parameters remain compatible.
 

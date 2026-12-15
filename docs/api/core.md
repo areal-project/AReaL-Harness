@@ -57,7 +57,7 @@ GUI 默认开启，可在“预测下一条提示词”设置中关闭。关闭�
 | `areal/thread/prediction` | `{threadId,sourceTurnId,operation:"request"|"cancel"}` |
 | `turn/interrupt` | `{threadId,turnId,admissionGuard?}` |
 
-Core 拥有 Thread/Turn/Item 的稳定 ID 与历史。read 不订阅，resume 原子读取快照并建立增量边界，先返回基线再发事件。每连接最多 128 订阅，发送队列 256、Thread 事件窗口 128；落后时断连，重连后重新 resume。普通观察断连不取消任务。
+Core 拥有 Thread/Turn/Item 的稳定 ID 与历史。read 不订阅，resume 原子读取快照并建立增量边界，先返回基线再发事件。每连接最多 128 订阅，发送队列 256（未发出的同条目流式文本/思考增量在队尾保序合并）、Thread 事件窗口 1024；落后时断连，重连后重新 resume。普通观察断连不取消任务。
 
 目录读取保留原有 `Thread` 元数据字段，`turns` 为空且不包含 checkpoint、冷历史清单；`thread/read(includeTurns:false)` 使用相同的元数据投影。`thread/list` 与 `areal/agent/list` 按 UUID 升序，后者可按 `parentThreadId` 过滤；[桌面会话目录](desktop.md#side-chat)的 `areal/conversation/list` 按 `(createdAt,id)` 升序。权限、会话类型及归档过滤先于页大小计算，`nextCursor` 仅在还有符合条件的会话时返回。既有游标格式、默认页大小与参数保持兼容。
 

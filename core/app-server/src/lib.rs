@@ -38,7 +38,7 @@ use std::{
 };
 use tokio::{
     net::TcpListener,
-    sync::{Mutex, broadcast, mpsc},
+    sync::{Mutex, broadcast},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tracing::{Instrument, info_span};
@@ -343,7 +343,7 @@ struct Connection {
     subscriptions: HashMap<String, Subscription>,
     owner_subscription: Option<CancellationToken>,
     suppressed: HashSet<String>,
-    tx: mpsc::Sender<Outbound>,
+    tx: connection_transport::OutboundSender,
     stop: ConnectionStop,
     process_connection: areal_engine::desktop::ProcessConnection,
     tasks: TaskTracker,
@@ -351,10 +351,16 @@ struct Connection {
     rpc_permits: Arc<tokio::sync::Semaphore>,
 }
 
+fn next_delivery_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Clone)]
 struct Subscription {
     receiver: CancellationToken,
     delivery: CancellationToken,
+    delivery_id: u64,
 }
 impl Subscription {
     fn cancel(&self) {
@@ -372,6 +378,7 @@ enum Outbound {
     Event {
         value: Value,
         subscription: CancellationToken,
+        delivery_id: u64,
     },
 }
 
@@ -415,7 +422,7 @@ async fn connection(
     stop: CancellationToken,
 ) {
     let (sink, mut stream) = socket.split();
-    let (tx, rx) = mpsc::channel::<Outbound>(256);
+    let (tx, rx) = connection_transport::outbound_channel(256);
     let stop = ConnectionStop::with_parent(stop);
     let writer = tokio::spawn(connection_transport::write_connection(
         sink,
@@ -989,17 +996,18 @@ impl Connection {
         let task_filter = id.strip_prefix("task:").map(str::to_owned);
         let principal = self.principal.clone();
         let subscription = self.stop.token.child_token();
-        let queued_delivery = self
+        let (queued_delivery, delivery_id) = self
             .subscriptions
             .get(id)
             .filter(|old| !old.delivery.is_cancelled())
-            .map(|old| old.delivery.clone())
-            .unwrap_or_else(|| self.stop.token.child_token());
+            .map(|old| (old.delivery.clone(), old.delivery_id))
+            .unwrap_or_else(|| (self.stop.token.child_token(), next_delivery_id()));
         if let Some(old) = self.subscriptions.insert(
             id.to_owned(),
             Subscription {
                 receiver: subscription.clone(),
                 delivery: queued_delivery.clone(),
+                delivery_id,
             },
         ) {
             // 已入发送FIFO的旧事件先于新快照；替换只停止接收，显式remove才撤销交付。
@@ -1022,7 +1030,7 @@ impl Connection {
                         if event["method"].as_str().is_some_and(|m| suppressed.contains(m)) { continue; }
                         let _delivery = delivery.lock().await;
                         if subscription.is_cancelled() { break; }
-                        if !stop.enqueue(&tx, Outbound::Event { value: event, subscription: queued_delivery.clone() }) { break; }
+                        if !stop.enqueue(&tx, Outbound::Event { value: event, subscription: queued_delivery.clone(), delivery_id }) { break; }
                     }
                     Err(e) => { stop.end(e.into()); break; }
                 }
@@ -1035,6 +1043,7 @@ impl Connection {
         mut events: broadcast::Receiver<Arc<areal_protocol::tasks::OwnerInvalidation>>,
     ) {
         let subscription = self.stop.token.child_token();
+        let delivery_id = next_delivery_id();
         if let Some(old) = self.owner_subscription.replace(subscription.clone()) {
             old.cancel();
         }
@@ -1054,7 +1063,7 @@ impl Connection {
                         break;
                     }
                 };
-                if !stop.enqueue(&tx, Outbound::Event { value, subscription: subscription.clone() }) { break; }
+                if !stop.enqueue(&tx, Outbound::Event { value, subscription: subscription.clone(), delivery_id }) { break; }
             }
         });
     }
@@ -1428,7 +1437,7 @@ impl Connection {
                         "definition":areal_protocol::desktop::browser_v1_tool()}])} else {json!([])},
                     "features":json!({"operationOutcomes":true,"taskRequestReceipts":true,"atomicConfigureReceipt":true,"conversationDerivationV1":json!({"preview":false,"methods":["areal/thread/fork","areal/side/start","areal/conversation/list","areal/conversation/history","areal/conversation/unarchive","areal/side/context/read"],"limits":engine.conversation_derivation_limits(),"forkBoundaries":["after","before"],"workspaceModes":["sharedCurrent"],"sideWorkspaceAccess":if engine.side_workspace_read_available() {json!(["none","readOnly"])} else {json!(["none"])},"historyBytes":engine.fork_snapshot_limit()}),"subscriptionRemoval":true,"atomicResume":true,"atomicObserve":true,"atomicObserveOwnership":true,"browserToolAttachment":can_attach_browser,
                         "ordinaryTurnSubmit":true,"editLastMessage":true,"turnStartAdmissionGuard":true,"turnEnqueueAdmissionGuard":true,"turnInterruptAdmissionGuard":true,"threadStartAdmissionGuard":true,"taskPauseRunGuard":true,"taskModes":true,"taskChannels":true,"asyncQuestions":true,"headlessInteractions":true,"goals":true,"dynamicTools":true,"mediaOutput":true,"durableSubmissionDeduplication":true,"profiles":true,"skills":true,"plans":true,"interactions":true,"queue":true,"providerConfiguration":true,"modelReset":true,"toolMedia":true,"blobUpload":true}),
-                    "limits":{"frameBytes":MAX_FRAME_BYTES,"responseBytes":MAX_RESPONSE_BYTES,"subscriptions":128,"sendQueue":256,"threadEventWindow":128},
+                    "limits":{"frameBytes":MAX_FRAME_BYTES,"responseBytes":MAX_RESPONSE_BYTES,"subscriptions":128,"sendQueue":256,"threadEventWindow":areal_engine::THREAD_EVENT_WINDOW},
                     "runtime":engine.runtime_capabilities()});
                 capabilities["features"]["submissionReceiptReconciliation"] = json!(true);
                 capabilities["features"]["taskDirectoryPreparation"] = json!(true);
@@ -1845,7 +1854,7 @@ mod tests {
                 .unwrap();
         let engine =
             Engine::open(dir.path(), Arc::new(model), areal_engine::Limits::default()).unwrap();
-        let (tx, _rx) = mpsc::channel(1);
+        let (tx, _rx) = connection_transport::outbound_channel(1);
         let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
@@ -1961,7 +1970,7 @@ mod tests {
 
     #[tokio::test]
     async fn replacing_observation_preserves_already_queued_terminal_until_explicit_remove() {
-        let (tx, mut queued) = mpsc::channel(8);
+        let (tx, mut queued) = connection_transport::outbound_channel(8);
         let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
@@ -1990,6 +1999,7 @@ mod tests {
         let Outbound::Event {
             value,
             subscription,
+            ..
         } = terminal
         else {
             panic!("expected queued event");
@@ -2013,7 +2023,7 @@ mod tests {
 
     #[tokio::test]
     async fn slow_subscription_closes_connection_instead_of_dropping_events() {
-        let (tx, _unread) = mpsc::channel(1);
+        let (tx, _unread) = connection_transport::outbound_channel(1);
         let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
@@ -2086,7 +2096,7 @@ mod tests {
                 .unwrap();
         let engine =
             Engine::open(dir.path(), Arc::new(model), areal_engine::Limits::default()).unwrap();
-        let (tx, _rx) = mpsc::channel(1);
+        let (tx, _rx) = connection_transport::outbound_channel(1);
         let stop = ConnectionStop::new();
         let mut conn = Connection {
             configuration: None,
@@ -2103,6 +2113,7 @@ mod tests {
                         Subscription {
                             receiver: CancellationToken::new(),
                             delivery: CancellationToken::new(),
+                            delivery_id: n as u64 + 1,
                         },
                     )
                 })

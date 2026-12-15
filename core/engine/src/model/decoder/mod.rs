@@ -51,10 +51,11 @@ impl Decoder {
         value
     }
     pub(super) fn feed(&mut self, bytes: &[u8]) -> Result<Vec<ModelEvent>> {
-        match self {
-            Self::Chat(decoder) => decoder.feed(bytes),
-            Self::Responses(decoder) => decoder.feed(bytes),
-        }
+        let events = match self {
+            Self::Chat(decoder) => decoder.feed(bytes)?,
+            Self::Responses(decoder) => decoder.feed(bytes)?,
+        };
+        Ok(coalesce_batch(events))
     }
     pub(super) fn finish(&mut self) -> Result<Vec<ModelEvent>> {
         if let Some(error) = self.take_pending_error() {
@@ -169,6 +170,67 @@ impl UsageDetails {
         }
         self.seen = true;
     }
+}
+
+fn coalesce_batch(events: Vec<ModelEvent>) -> Vec<ModelEvent> {
+    if events.len() <= 1 {
+        return events;
+    }
+    // 单次网络读块内合并同源流式增量与累计用量增量，降低高并发下广播队列突发压力且不改变跨事件边界。
+    let mut out: Vec<ModelEvent> = Vec::with_capacity(events.len());
+    let mut usage_index: Option<usize> = None;
+    for event in events {
+        match event {
+            ModelEvent::Usage(usage) => {
+                if let Some(idx) = usage_index
+                    && let Some(ModelEvent::Usage(existing)) = out.get_mut(idx)
+                {
+                    existing.add_assign(&usage);
+                } else {
+                    usage_index = Some(out.len());
+                    out.push(ModelEvent::Usage(usage));
+                }
+            }
+            ModelEvent::ReasoningDelta {
+                item_id,
+                kind,
+                index,
+                delta,
+            } => {
+                if let Some(ModelEvent::ReasoningDelta {
+                    item_id: prev_id,
+                    kind: prev_kind,
+                    index: prev_index,
+                    delta: prev_delta,
+                }) = out.last_mut()
+                    && *prev_id == item_id
+                    && *prev_kind == kind
+                    && *prev_index == index
+                {
+                    prev_delta.push_str(&delta);
+                } else {
+                    out.push(ModelEvent::ReasoningDelta {
+                        item_id,
+                        kind,
+                        index,
+                        delta,
+                    });
+                }
+            }
+            ModelEvent::TextDelta(text) => {
+                if let Some(ModelEvent::TextDelta(prev)) = out.last_mut() {
+                    prev.push_str(&text);
+                } else {
+                    out.push(ModelEvent::TextDelta(text));
+                }
+            }
+            other => {
+                usage_index = None;
+                out.push(other);
+            }
+        }
+    }
+    out
 }
 
 fn parse_usage(value: Option<&Value>) -> Option<ModelUsage> {

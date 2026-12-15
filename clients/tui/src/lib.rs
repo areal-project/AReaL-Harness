@@ -186,9 +186,16 @@ pub async fn run_with_notices(
         });
     }
     let endpoint = args.endpoint.as_ref().unwrap();
-    let mut client = Client::connect(endpoint, args.auth_file.as_deref()).await.context(
-        "Cannot connect to Core. Start the server first, or omit --endpoint to start a local Harness."
-    )?;
+    let opt_out = if args.is_headless() {
+        headless::OPT_OUT_NOTIFICATIONS
+    } else {
+        &[]
+    };
+    let mut client = Client::connect_with_opt_out(endpoint, args.auth_file.as_deref(), opt_out)
+        .await
+        .context(
+            "Cannot connect to Core. Start the server first, or omit --endpoint to start a local Harness.",
+        )?;
     let result = run_connected(
         &mut client,
         args,
@@ -215,23 +222,51 @@ async fn run_connected(
     if agent_profile.is_none() && args.resume.is_none() && selects_default_profile {
         agent_profile = client.default_profile().await?;
     }
+    let reconnect_endpoint = args.endpoint.clone();
+    let reconnect_auth = args.auth_file.clone();
+    let reconnect_project = args.host_project.clone();
+    let mut headless_reconnect = move || -> headless::ReconnectFuture<'static> {
+        let endpoint = reconnect_endpoint.clone().unwrap();
+        let auth_file = reconnect_auth.clone();
+        let host_project = reconnect_project.clone();
+        Box::pin(async move {
+            if let Some(project) = host_project {
+                let service = project.observe_service().await?;
+                Client::connect_with_opt_out(
+                    &service.endpoint,
+                    Some(&service.auth_file),
+                    headless::OPT_OUT_NOTIFICATIONS,
+                )
+                .await
+            } else {
+                Client::connect_with_opt_out(
+                    &endpoint,
+                    auth_file.as_deref(),
+                    headless::OPT_OUT_NOTIFICATIONS,
+                )
+                .await
+            }
+        })
+    };
     if let Some(goal) = args.goal {
-        return headless::goal_with_profile(
+        return headless::goal_with_profile_and_reconnect(
             client,
             args.resume,
             goal,
             args.goal_token_budget,
             agent_profile,
+            Some(&mut headless_reconnect),
         )
         .await;
     }
     if let Some(prompt) = args.prompt {
-        return headless::run_with_profile(
+        return headless::run_with_profile_and_reconnect(
             client,
             args.resume,
             vec![Input::text(prompt)],
             agent_profile,
             args.no_session_name,
+            Some(&mut headless_reconnect),
         )
         .await;
     }
@@ -239,12 +274,13 @@ async fn run_connected(
         let bytes = input_file::read(&path, args.input_error_file.as_deref())?;
         let input: Vec<Input> = serde_json::from_slice(&bytes).context("parse turn input array")?;
         anyhow::ensure!(!input.is_empty(), "turn input must not be empty");
-        return headless::run_with_profile(
+        return headless::run_with_profile_and_reconnect(
             client,
             args.resume,
             input,
             agent_profile,
             args.no_session_name,
+            Some(&mut headless_reconnect),
         )
         .await;
     }

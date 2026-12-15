@@ -190,17 +190,21 @@ impl Drop for Guard<'_> {
     }
 }
 
+pub const THREAD_EVENT_WINDOW: usize = 1024;
+
 pub(crate) struct Events(std::sync::OnceLock<broadcast::Sender<Value>>);
 impl Events {
     pub(crate) fn new(deferred: bool) -> Self {
         let events = Self(std::sync::OnceLock::new());
         if !deferred {
-            let _ = events.0.set(broadcast::channel(128).0);
+            let _ = events.0.set(broadcast::channel(THREAD_EVENT_WINDOW).0);
         }
         events
     }
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<Value> {
-        self.0.get_or_init(|| broadcast::channel(128).0).subscribe()
+        self.0
+            .get_or_init(|| broadcast::channel(THREAD_EVENT_WINDOW).0)
+            .subscribe()
     }
     pub(crate) fn send(
         &self,

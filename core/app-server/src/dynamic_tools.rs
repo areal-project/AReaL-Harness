@@ -20,17 +20,17 @@ pub(super) struct ToolHost {
     identity: String,
     callback_item_id: AtomicBool,
     next: AtomicU64,
-    tx: mpsc::Sender<Outbound>,
+    tx: connection_transport::OutboundSender,
     stop: ConnectionStop,
     pending: StdMutex<HashMap<String, PendingReply>>,
 }
 impl ToolHost {
     #[cfg(test)]
-    pub fn new(tx: mpsc::Sender<Outbound>, stop: ConnectionStop) -> Arc<Self> {
+    pub fn new(tx: connection_transport::OutboundSender, stop: ConnectionStop) -> Arc<Self> {
         Self::authenticated(tx, stop, "trusted-embedded-host".into())
     }
     pub fn authenticated(
-        tx: mpsc::Sender<Outbound>,
+        tx: connection_transport::OutboundSender,
         stop: ConnectionStop,
         identity: String,
     ) -> Arc<Self> {

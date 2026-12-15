@@ -276,7 +276,7 @@ fn output_result(args: &Cli, result: &Value) -> Result<()> {
     }
 }
 async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec<Value>)> {
-    let mut rpc = recovery::connect(local).await?;
+    let mut rpc = recovery::connect(local, args.include_native_events).await?;
     let result = execute_session(args, local, &mut rpc).await;
     rpc.close().await;
     result
@@ -631,6 +631,7 @@ async fn execute_session(
     let mut settled = BTreeSet::<String>::new();
     let mut recovered = std::collections::VecDeque::new();
     let mut reconnects = 0u8;
+    let mut total_reconnects = 0u8;
     let mut interrupted_streams = BTreeSet::<String>::new();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -658,9 +659,10 @@ async fn execute_session(
                  event=async { if let Some(e)=recovered.pop_front() {Some((e,true))} else {rpc.events.recv().await.map(|e|(e,false))} }=>{
                   let Some((event,from_snapshot))=event else {
                     let cause = rpc.disconnect_reason().await;
-                    ensure!(outstanding>0 && reconnects<3, "Core event stream disconnected ({cause}); original turn result is UNKNOWN");
+                    ensure!(outstanding>0 && reconnects<3 && total_reconnects<32, "Core event stream disconnected ({cause}); original turn result is UNKNOWN");
                     reconnects+=1;
-                    let (new_rpc, snapshot)=tokio::time::timeout(Duration::from_secs(10), recovery::observe(local,&session,bounded)).await
+                    total_reconnects+=1;
+                    let (new_rpc, snapshot)=tokio::time::timeout(Duration::from_secs(10), recovery::observe(local,&session,bounded,args.include_native_events)).await
                         .context("Core observation timed out; original turn result is UNKNOWN")?
                         .with_context(||format!("Core event stream disconnected ({cause}); original turn result is UNKNOWN"))?;
                     let baseline=recovery::recover(&new_rpc,snapshot,&session,recovery::Tracked{accepted:&accepted,queued:&queued,settled:&settled,anchors:&anchors},args.include_native_events,bounded).await
@@ -672,6 +674,7 @@ async fn execute_session(
                     if args.output_format=="stream-json" {emit_event(json!({"type":"system","subtype":"stream_reconnected","session_id":session,"uuid":key(),"missed_events":true}))?;}
                     continue;
                   };
+                  if !from_snapshot { reconnects = 0; }
                   let p=&event["params"];let method=event["method"].as_str().unwrap_or("");
                   let core_event_ms = p.get("startedAtMs").and_then(Value::as_i64)
                       .or_else(|| p.get("completedAtMs").and_then(Value::as_i64))

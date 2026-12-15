@@ -416,4 +416,54 @@ mod tool_call_tests {
             }
         }
     }
+
+    #[test]
+    fn high_frequency_sse_burst_coalesces_reasoning_text_and_incremental_usage_in_order() {
+        let mut decoder = Decoder::Chat(ChatDecoder::new(ToolCallLimits::default()));
+        let mut burst = String::new();
+        let mut expected_reasoning = String::new();
+        for step in 1..=300u64 {
+            let token = format!("r{step} ");
+            expected_reasoning.push_str(&token);
+            burst.push_str(&format!(
+                "data: {}\n\n",
+                json!({
+                    "id": "chatcmpl-burst",
+                    "choices": [{"index": 0, "delta": {"reasoning_content": token}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": step}
+                })
+            ));
+        }
+        let mut expected_text = String::new();
+        for step in 1..=20u64 {
+            let token = format!("t{step} ");
+            expected_text.push_str(&token);
+            burst.push_str(&format!(
+                "data: {}\n\n",
+                json!({
+                    "id": "chatcmpl-burst",
+                    "choices": [{"index": 0, "delta": {"content": token}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 300 + step}
+                })
+            ));
+        }
+        let events = decoder.feed(burst.as_bytes()).unwrap();
+        assert_eq!(
+            events.len(),
+            3,
+            "320 single-token SSE frames must coalesce: {events:?}"
+        );
+        assert!(matches!(
+            &events[0],
+            ModelEvent::Usage(u) if u.input_tokens == 100 && u.output_tokens == 320
+        ));
+        assert!(matches!(
+            &events[1],
+            ModelEvent::ReasoningDelta { delta, .. } if delta == &expected_reasoning
+        ));
+        assert!(matches!(
+            &events[2],
+            ModelEvent::TextDelta(text) if text == &expected_text
+        ));
+    }
 }
