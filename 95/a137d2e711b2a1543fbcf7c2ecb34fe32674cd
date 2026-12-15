@@ -1,0 +1,83 @@
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_a797e87dc35891::t_55318b612ee622 1375-1388,1391,1760-1857,1880-1884
+  s_a797e87dc35891::t_9fc49598470ba7 1389-1390
+clients/gui/app/src/core/host-lifecycle.cjs
+  s_a797e87dc35891::t_cf47fb7d73a6be 4-5,7,29-38,79,132-164,166
+clients/gui/app/src/core/main.cjs
+  s_a797e87dc35891::t_3dd520ba27e91d 411
+clients/gui/app/src/core/quit-coordinator.ts
+  s_a797e87dc35891::t_bdd579859965c5 464-465,496
+clients/gui/app/src/core/service-client.cjs
+  s_a797e87dc35891::t_a5651e9136e6ae 6,9,145-148,238-251,262-274,289,294,327,819,881-892,920,1004,1071-1090
+clients/gui/packages/client/src/node/host-client.ts
+  s_a797e87dc35891::t_d755899d7d6f74 200,217-218,267-270
+clients/gui/packages/ui/src/components/notification-toast/notification-toast.css
+  s_a797e87dc35891::t_25679d384e2953 3-6
+clients/gui/packages/workbench/client/desktop-contract/shared.ts
+  s_a797e87dc35891::t_26cd37c579dd3e 338-350,364,373
+clients/gui/packages/workbench/client/desktop-contract/types/shared.ts
+  s_a797e87dc35891::t_e567cb4b479155 128-140,142,154
+clients/gui/renderer/src/App.tsx
+  s_a797e87dc35891::t_d88927613464d8 342
+clients/gui/renderer/src/BackendStatusNotice.tsx
+  s_a797e87dc35891::t_f122ea1e87ff28 6,22-30,43-61,100-104,111-113,116,123-124,128,133,138-145,152,162,171,177-181,192-198,203-208
+clients/gui/renderer/src/desktop-response.test.ts
+  s_a797e87dc35891::t_e27391748e03cd 54-82
+clients/gui/renderer/src/desktop-response.ts
+  s_a797e87dc35891::t_71099349455322 19-32,34,80,85
+clients/gui/renderer/src/desktop-services.ts
+  s_a797e87dc35891::t_a1420edbcf966d 12
+clients/gui/renderer/src/host-snapshot.ts
+  s_a797e87dc35891::t_57679fca9fa6f2 124
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_a797e87dc35891::t_9dd033eb0c4c8a 761-787
+clients/gui/renderer/src/services.ts
+  s_a797e87dc35891::t_f06c1a0d1e98a0 3,126,128,138
+clients/gui/renderer/src/settings/ServiceStatusSettings.tsx
+  s_a797e87dc35891::t_b7910a0423436c 1,6-10,41,211-215,229-234,322-331
+clients/gui/renderer/src/state/useSessionNavigation.test.tsx
+  s_a797e87dc35891::t_8a051eb0d3b120 1223-1256
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_a797e87dc35891::t_01050347656d88 209-225,228-231,667-668,693,801,921,976,982
+clients/gui/renderer/src/views/RecoveryNotices.tsx
+  s_a797e87dc35891::t_c39eeb53c6a774 1-2,26-48,50-57,60,129,131
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_a797e87dc35891::t_2e5ed10fdf3786 46-47,72-93,147-150,157-180,185-196
+clients/gui/scripts/backend-status.test.mjs
+  s_a797e87dc35891::t_5d2032aa522922 65-92
+clients/gui/scripts/host-quit.test.cjs
+  s_a797e87dc35891::t_1e735c80ad5f5e 172,219-247
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_a797e87dc35891::t_0d27baddba3cac 6,287,312-450
+docs/design/backend-lifecycle.en.md
+  s_5aafc8affc361e::t_33ebb810c53201 34-39
+docs/design/backend-lifecycle.md
+  s_5aafc8affc361e::t_5e31fc6092b158 34-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "95a137d2e711b2a1543fbcf7c2ecb34fe32674cd",
+  "prompts": {},
+  "sessions": {
+    "s_5aafc8affc361e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277c3-93a7-7910-8903-6cc34847e78b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_a797e87dc35891": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277ef-0a1d-79f2-b105-d2a9ff614b8c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_55318b612ee622": 1
+  }
+}
