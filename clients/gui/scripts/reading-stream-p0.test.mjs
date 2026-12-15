@@ -309,3 +309,34 @@ test("P0-C (End before restore release): active End cancels held ensureAnchor re
   );
   assert.deepEqual(errors, []);
 });
+
+test("a wheel gesture during panel expansion supersedes the previous reading anchor", async (t) => {
+  const { page, errors } = await openReadyPage(t, fixture);
+  await enterHoldingWithHeldOlderPage(fixture, page);
+  const messages = page.locator(".messages");
+  // 已达阅读宽度上限，外层仍在扩展。固定正文行数，单独检验滚轮位移是否被旧锚点拉回。
+  const start = await messages.evaluate(async (reader) => {
+    const host = reader.closest("main");
+    const animation = host.animate([{ width: "900px" }, { width: "1080px" }], {
+      duration: 600,
+      fill: "forwards",
+    });
+    reader.addEventListener(
+      "wheel",
+      () => {
+        reader.dataset.wheelDuringExpansion = String(animation.playState === "running");
+      },
+      { once: true },
+    );
+    await animation.ready;
+    return reader.scrollTop;
+  });
+  assert.ok(start > 80);
+  await page.mouse.wheel(0, -80);
+  await messages.evaluate((reader) => reader.closest("main").getAnimations()[0].finished);
+  assert.equal(await messages.getAttribute("data-wheel-during-expansion"), "true");
+  await waitFrames(page);
+  const end = await messages.evaluate((reader) => reader.scrollTop);
+  assert.ok(Math.abs(start - end - 80) <= 1, JSON.stringify({ start, end }));
+  assert.deepEqual(errors, []);
+});

@@ -520,6 +520,16 @@ export function useReadingLayout(
           element.getBoundingClientRect().top -
           state.disclosure.offset;
         if (Math.abs(delta) > 0.5) writeScrollTop(element, element.scrollTop + delta);
+      } else if (
+        state.kind === "holding" &&
+        position.isWheelMomentumActive() &&
+        (widthReflow?.isActive() || readingViewport.current?.width !== element.clientWidth)
+      ) {
+        // 宽度仍在变时，scroll 事件先于尺寸对账，不能用旧段落锚点撤销刚收到的滚轮位移。
+        // 按当前视口更新段落，滚轮停止后再由原有空闲回调锁定字符。
+        widthReflow?.cancel({ clearAnchor: true });
+        const anchor = readingDom.readingAnchor(element);
+        if (anchor) reading.current = attachHoldingAnchor(state, anchor);
       } else if (state.kind === "holding" && widthReflow?.isActive()) {
         // 优先级 5：宽度重排 Range 锚定（严格与段落恢复互斥，同帧只运行其一）。
         flushActiveHold(element, { forceFlush: true });
