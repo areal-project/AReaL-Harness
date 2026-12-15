@@ -1095,7 +1095,7 @@ try {
     await page.getByLabel("搜索功能与 Skills").press("Escape");
     await shot("01-draft-skills");
     await input().fill("正文保留 /no-such-skill");
-    await page.getByText("无匹配结果", { exact: true }).waitFor();
+    await page.getByText("无匹配命令。输入 $ 或点击 + 搜索 Skills。", { exact: true }).waitFor();
     await input().press("Enter");
     assert.equal(await input().textContent(), "正文保留 /no-such-skill");
     assert.equal(received.length, 0);

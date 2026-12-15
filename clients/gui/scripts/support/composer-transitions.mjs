@@ -331,6 +331,15 @@ export async function checkComposerBoundaries(browser, url, evidence) {
   const checks = {};
   const failures = [];
   for (const mode of [
+    "history",
+    "browser-empty",
+    "browser-file",
+    "schedule-time",
+    "slash",
+    "file-race",
+    "skill-error",
+    "model-light",
+    "model-dark",
     "first-launch",
     "empty-project",
     "degraded",
@@ -356,7 +365,204 @@ export async function checkComposerBoundaries(browser, url, evidence) {
     try {
       await page.goto(url + "?composer=" + mode);
       await input.waitFor();
-      if (mode === "first-launch" || mode === "empty-project") {
+      const release = async (gate) => {
+        await page.waitForFunction((key) => window.composerProbe.waiting(key), gate);
+        await page.evaluate((key) => window.composerProbe.release(key), gate);
+      };
+      if (mode === "history") {
+        const select = (id) =>
+          page
+            .getByTestId("task-item-" + id)
+            .first()
+            .click();
+        const selected = async (project, id) => {
+          await page
+            .locator(
+              `[data-project-id="${project}"][data-thread-id="${id}"][data-view="workspace"]`,
+            )
+            .waitFor();
+          await page
+            .locator(`[data-testid="task-item-${id}"][aria-current="page"]`)
+            .first()
+            .waitFor();
+          await page
+            .getByText("History " + id, { exact: true })
+            .first()
+            .waitFor();
+          await page
+            .locator(".workspace-header:visible")
+            .getByText("Session " + id, { exact: true })
+            .waitFor();
+        };
+        await select("B");
+        await selected("p0", "B");
+        await select("H");
+        await release("wake");
+        await selected("p2", "H");
+        await select("B");
+        await selected("p0", "B");
+        for (const keyboard of [false, true]) {
+          if (keyboard) await page.keyboard.press("Meta+[");
+          else await button("后退").click();
+          await selected("p2", "H");
+          assert.equal(await button("前进").isEnabled(), true);
+          if (keyboard) await page.keyboard.press("Meta+]");
+          else await button("前进").click();
+          await selected("p0", "B");
+          assert.equal(await button("前进").isDisabled(), true);
+        }
+        await shot("restored");
+      } else if (mode.startsWith("browser-")) {
+        const withFile = mode === "browser-file";
+        if (withFile) {
+          await input.fill("@REA");
+          await page
+            .getByTestId("composer-catalog")
+            .getByText("README.md", { exact: true })
+            .waitFor();
+          await page.keyboard.press("Enter");
+          await input.locator('[data-mention-category="files"]').waitFor();
+        }
+        await button("展开侧边面板").click();
+        await page
+          .getByRole("button", { name: /^浏览器/ })
+          .first()
+          .click();
+        await release("create");
+        await page.locator('[data-view="workspace"][data-thread-id="A"]').waitFor();
+        await button("下载并安装").waitFor();
+        assert.equal(
+          await input.locator('[data-mention-category="files"]').count(),
+          withFile ? 1 : 0,
+        );
+        assert.equal((await input.textContent()).trim(), withFile ? "README.md" : "");
+        assert.deepEqual(
+          (await events()).filter((n) => n === "create" || n === "send"),
+          ["create"],
+        );
+        await shot("opened");
+      } else if (mode === "schedule-time") {
+        await button("定时任务").click();
+        await page.getByText("整理每日计划", { exact: true }).click();
+        await button("使用此模板").click();
+        const time = page.locator("#scheduled-edit-time");
+        const create = button("创建");
+        await page.waitForFunction(() => window.composerProbe.events.includes("catalog"));
+        assert.equal(await time.inputValue(), "09:00");
+        await time.fill("");
+        await time.blur();
+        await shot("missing");
+        assert.deepEqual(
+          await time.evaluate((el) => [
+            el.required,
+            el.validity.valid,
+            el.getAttribute("aria-invalid"),
+          ]),
+          [true, false, "true"],
+        );
+        assert.ok(await create.isDisabled());
+        await page.getByText("请选择执行时间。", { exact: true }).waitFor();
+        await time.fill("10:30");
+        assert.ok(await create.isEnabled());
+        assert.equal(await page.getByText("请选择执行时间。").count(), 0);
+      } else if (mode === "slash") {
+        const list = page.getByTestId("composer-catalog");
+        await input.fill("/missing-command");
+        await list.getByText(/无匹配/).waitFor();
+        await shot("empty");
+        assert.match(await list.innerText(), /无匹配命令.*\$.*\+.*Skills/);
+        await input.fill("/计划");
+        await list.getByText("计划模式", { exact: true }).waitFor();
+        assert.doesNotMatch(await list.innerText(), /无匹配命令/);
+      } else if (mode === "file-race") {
+        await input.fill("@REA");
+        const list = page.getByTestId("composer-catalog");
+        await list.waitFor();
+        await page.waitForFunction(() => window.composerProbe.waiting("files"));
+        await page.keyboard.press("Enter");
+        assert.equal(await input.textContent(), "@REA");
+        await list.getByText("正在搜索文件…", { exact: true }).waitFor();
+        await shot("loading");
+        await release("files");
+        await list.getByRole("option", { name: /文件.*README.md/ }).waitFor();
+        await list.getByRole("option", { name: /会话.*READ notes/ }).waitFor();
+        await shot("choices");
+        await page.keyboard.press("Enter");
+        await input.locator('[data-mention-category="files"]').waitFor();
+        assert.equal(await input.locator('[data-mention-category="sessions"]').count(), 0);
+        await input.press("ControlOrMeta+A");
+        await input.press("Backspace");
+        await input.fill("@notes");
+        await release("files");
+        await list.getByRole("option", { name: /会话.*READ notes/ }).waitFor();
+        await page.keyboard.press("Enter");
+        await input
+          .locator('[data-mention-category="sessions"][data-mention-id="session:B"]')
+          .waitFor();
+      } else if (mode === "skill-error") {
+        await button("插件").click();
+        await button("Skills").click();
+        await page.getByRole("tab", { name: "p0", exact: true }).click();
+        const card = page.locator("article").filter({ hasText: "external-skill" }).first();
+        await card.waitFor();
+        await shot("card");
+        assert.match(await card.innerText(), /受信任.*无法加载/);
+      } else if (mode.startsWith("model-")) {
+        await page.setViewportSize({ width: 980, height: 620 });
+        await page.getByTestId("task-item-C").first().click();
+        await button("展开侧边面板").click();
+        const trigger = page.getByTestId("composer-model-trigger").filter({ visible: true });
+        await page
+          .locator('[data-testid="composer-model-trigger"]:enabled:visible')
+          .first()
+          .waitFor();
+        await page.keyboard.press("Tab");
+        await trigger.focus();
+        // 侧栏展开会移动整个工作区。等布局过渡与字体就绪，再测稳态的连续帧。
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.allSettled(
+            document
+              .getAnimations()
+              .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+              .map((animation) => animation.finished),
+          );
+        });
+        await shot("narrow");
+        assert.equal(
+          await page.evaluate(() => document.documentElement.classList.contains("dark")),
+          mode === "model-dark",
+        );
+        assertFocusRing(await trigger.evaluate(measureFocusRing));
+        const name = await page.evaluate(() => window.composerProbe.longModel);
+        assert.equal(await trigger.getAttribute("aria-label"), "选择模型 · " + name);
+        const frames = await trigger.evaluate(async (el) => {
+          const frames = [];
+          for (let i = 0; i < 5; i++) {
+            await new Promise(requestAnimationFrame);
+            const r = el.getBoundingClientRect();
+            const suffix = el.querySelector(".composer-model-name span:last-child");
+            frames.push([
+              r.x,
+              r.y,
+              r.width,
+              r.height,
+              document.documentElement.scrollWidth - innerWidth,
+              suffix?.textContent,
+              !!suffix &&
+                suffix.scrollWidth <= suffix.clientWidth &&
+                suffix.getBoundingClientRect().right <= r.right,
+            ]);
+          }
+          return frames;
+        });
+        assert.equal(
+          new Set(frames.map((frame) => JSON.stringify(frame))).size,
+          1,
+          JSON.stringify(frames),
+        );
+        assert.deepEqual(frames[0].slice(4), [0, name.slice(-6), true]);
+      } else if (mode === "first-launch" || mode === "empty-project") {
         if (mode === "empty-project") {
           assert.equal(
             await button("连接模型").count(),

@@ -685,6 +685,10 @@ export const operationMessages = {
     "zh-CN": "任务已在别处修改，已载入最新版本，请确认后再保存。",
     en: "The task changed elsewhere. The latest version is loaded; review it and save again.",
   },
+  "operations.schedules.timeRequired": {
+    "zh-CN": "请选择执行时间。",
+    en: "Choose a time to run this task.",
+  },
   "operations.schedules.invalidEdit": {
     "zh-CN": "请填写指令，并选择有效的时间。",
     en: "Enter instructions and choose a valid time.",

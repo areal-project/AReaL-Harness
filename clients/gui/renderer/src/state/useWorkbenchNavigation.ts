@@ -116,9 +116,15 @@ export function useWorkbenchNavigation(
     const next = workspaceHistory.entries[index];
     if (!next) return;
     requestNavigation(() => {
-      // A removed project/task is not reconstructed or executed by GUI history.
+      // 切走后正文可被释放；与侧栏共用目录判断归属，仍拒绝已移除的目标。
       const owner = snapshot.projects.find((p) => p.id === next.projectId);
-      if (next.projectId && (!owner || (next.threadId && !owner.state?.threads[next.threadId]))) {
+      const available =
+        !next.threadId ||
+        owner?.state?.threads[next.threadId] ||
+        session.summaries.some(
+          (row) => row.owner.id === next.projectId && row.summary.id === next.threadId,
+        );
+      if (next.projectId && (!owner || !available)) {
         setError("该导航位置的项目或任务已不可用。");
         return;
       }

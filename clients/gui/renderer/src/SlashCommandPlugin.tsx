@@ -79,7 +79,7 @@ export function SlashCommandPlugin({
   const id = useId();
   const [trigger, setTrigger] = useState("/");
   const [query, setQuery] = useState<string | null>(null);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState<number>();
   const previousText = useRef("");
   useEffect(
     () =>
@@ -102,7 +102,7 @@ export function SlashCommandPlugin({
             focused && !tags.has(HISTORY_NAVIGATION_UPDATE_TAG) ? $commandAtCaret() : null;
           setTrigger(token?.trigger ?? "/");
           setQuery(token?.query ?? null);
-          setIndex(0);
+          setIndex(undefined);
         }),
       ),
     [editor, trigger],
@@ -190,13 +190,17 @@ export function SlashCommandPlugin({
       window.clearTimeout(timer);
     };
   }, [searchingFiles, workspaceFiles, query, retry, t]);
+  const filesPending = searchingFiles && (!currentFiles || currentFiles.status === "loading");
   const catalog =
     trigger === "@" && (mentionCatalog || searchingFiles)
       ? {
           ...mentionCatalog,
           entries: [
             ...(currentFiles?.status === "ready" ? currentFiles.entries : []),
-            ...(mentionCatalog?.entries ?? []),
+            // 文件搜索含防抖时间。结果到达前不让同名会话抢走输入中的回车。
+            ...(mentionCatalog?.entries ?? []).filter(
+              (entry) => !filesPending || !query || entry.group !== "conversations",
+            ),
           ],
           refresh: () => {
             mentionCatalog?.refresh();
@@ -204,7 +208,7 @@ export function SlashCommandPlugin({
           },
           files: searchingFiles
             ? {
-                loading: !currentFiles || currentFiles.status === "loading",
+                loading: filesPending,
                 error: currentFiles?.status === "error" ? currentFiles.error : undefined,
                 truncated: currentFiles?.status === "ready" && currentFiles.truncated,
                 refresh: () => setRetry((value) => value + 1),
@@ -229,7 +233,13 @@ export function SlashCommandPlugin({
             ),
           )
         : [];
-  const selected = Math.min(index, Math.max(0, rows.length - 1));
+  const firstFile =
+    searchingFiles &&
+    query &&
+    (rows[0] as ComposerCatalogEntry | undefined)?.group === "conversations"
+      ? rows.findIndex((row) => "group" in row && row.group === "files")
+      : -1;
+  const selected = Math.min(index ?? Math.max(0, firstFile), Math.max(0, rows.length - 1));
   const choose = (command: AppSlashCommand) => {
     if (command.preserveInputUntilAccepted) {
       const captured = editor.getEditorState().read(() => {
@@ -376,6 +386,7 @@ export function SlashCommandPlugin({
           index={selected}
           query={query}
           inlineSearch={trigger === "@"}
+          slashSearch={trigger === "/"}
           anchor={container}
           onIndex={setIndex}
           onChoose={choose}

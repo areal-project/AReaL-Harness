@@ -136,6 +136,8 @@ export function ScheduledTaskDialog({
   }, [action, task]);
   const selected = models?.find((entry) => modelKey(entry) === model);
   const set = (patch: Partial<ScheduleForm>) => setForm((value) => ({ ...value, ...patch }));
+  const needsTime = form.repeat === "daily" || form.repeat === "weekly";
+  const missingTime = needsTime && !form.time;
   const save = async () => {
     const objective = form.objective.trim();
     const scheduleV2 = scheduleIntent(form, task ?? {});
@@ -328,16 +330,24 @@ export function ScheduledTaskDialog({
                 </span>
               </div>
             )}
-            {(form.repeat === "daily" || form.repeat === "weekly") && (
+            {needsTime && (
               <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
                 <span>{t("operations.schedules.at")}</span>
                 <Input
                   id="scheduled-edit-time"
                   type="time"
+                  required
+                  aria-invalid={missingTime}
+                  aria-describedby={missingTime ? "scheduled-edit-time-error" : undefined}
                   value={form.time}
                   onChange={(event) => set({ time: event.target.value })}
                 />
               </label>
+            )}
+            {missingTime && (
+              <p id="scheduled-edit-time-error" role="alert">
+                {t("operations.schedules.timeRequired")}
+              </p>
             )}
             {form.repeat === "once" && (
               <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
@@ -410,7 +420,7 @@ export function ScheduledTaskDialog({
             <Button
               shape="pill"
               variant="default"
-              disabled={saving || !form.objective.trim() || !selected?.providerId}
+              disabled={saving || missingTime || !form.objective.trim() || !selected?.providerId}
               onClick={() => void save()}
             >
               {saving

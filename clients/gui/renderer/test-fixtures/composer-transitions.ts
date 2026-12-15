@@ -90,7 +90,12 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       },
     },
     summariesLoaded: true,
-    summaries: ids.map((id) => ({ id, name: "Session " + id, createdAt: 1, updatedAt: 1 })),
+    summaries: ids.map((id) => ({
+      id,
+      name: mode === "file-race" && id === "B" ? "READ notes" : "Session " + id,
+      createdAt: 1,
+      updatedAt: 1,
+    })),
     pending: [],
     configurations: {},
     outcomes: {},
@@ -144,7 +149,14 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
               {
                 id: "history",
                 status: "completed",
-                items: [{ id: "m", type: "agentMessage", phase: "final_answer", text: "History" }],
+                items: [
+                  {
+                    id: "m",
+                    type: "agentMessage",
+                    phase: "final_answer",
+                    text: mode === "history" ? "History " + id : "History",
+                  },
+                ],
               },
             ],
       desktop: { configuration: config },
@@ -244,7 +256,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       if (!target) return;
       const { threadId: id, persisted } = target;
       if (active === id && cache.has(id)) return;
-      if (id === "A" && !cache.has(id)) await hold("open");
+      if (id === "A" && !cache.has(id) && !mode?.startsWith("browser-")) await hold("open");
       if (id === "N") {
         publish(id, "missing");
         await hold("config");
@@ -256,6 +268,10 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   };
   return {
     ...base,
+    theme:
+      mode === "model-dark"
+        ? async () => ({ platform: "darwin", id: "dark", dark: true })
+        : base.theme,
     reads,
     capabilities: {
       native: mode !== "web",
@@ -273,7 +289,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
         restartRequired: false,
         schedulePreflight: false,
         installedVersions: [],
-        canManage: mode === "desktop",
+        canManage: mode === "desktop" || mode?.startsWith("browser-") === true,
         ...(mode === "unpinned" ? {} : { digest: "a".repeat(64) }),
       };
     },
@@ -292,6 +308,41 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       },
     },
     async command(name, params) {
+      if (
+        mode === "skill-error" &&
+        name === "resources" &&
+        "operation" in params &&
+        params.operation === "skills"
+      )
+        return {
+          ok: true,
+          value: {
+            revision: 1,
+            customDeployment: false,
+            data:
+              "projectId" in params && params.projectId === "p0"
+                ? [
+                    {
+                      name: "external-skill",
+                      id: "external-skill",
+                      enabled: false,
+                      scope: "project",
+                      managed: false,
+                      overridden: false,
+                      error: "skill directory escapes trusted roots",
+                    },
+                  ]
+                : [],
+          },
+        };
+      if (mode?.startsWith("browser-") && name === "create") await hold("create");
+      if (
+        mode === "file-race" &&
+        name === "workspace" &&
+        "operation" in params &&
+        params.operation === "search"
+      )
+        await hold("files");
       if (name === "chatgpt" && "operation" in params && params.operation === "status") {
         return {
           ok: true,

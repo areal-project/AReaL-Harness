@@ -38,6 +38,12 @@ export function useWorkspacePreview(
       panelReturnTarget.current = { element, route: `${projectId}:${threadId}` };
   }, [projectId, threadId]);
   const [draftIssue, setDraftIssue] = React.useState<{ owner: string; issue: BrowserDraftIssue }>();
+  const pendingBrowser = React.useRef<{
+    from: string;
+    to: string;
+    create: boolean;
+    url?: string;
+  } | null>(null);
   const openingBrowser = React.useRef<string | null>(null);
   const openBrowser = useCallback(
     async (create = false, url?: string) => {
@@ -52,10 +58,8 @@ export function useWorkspacePreview(
         openingBrowser.current = null;
         return;
       }
-      let targetOwner = owner;
       try {
-        let targetThread = threadId;
-        if (!targetThread) {
+        if (!threadId) {
           const prepared = await session.prepareBrowserDraft.current?.();
           if (!prepared || previewOwner.current !== owner) return;
           if (typeof prepared !== "string") {
@@ -65,21 +69,18 @@ export function useWorkspacePreview(
             return;
           }
           setDraftIssue(undefined);
-          targetThread = prepared;
-          session.recordWorkspaceLocation({ projectId: project.id, threadId: targetThread }, true);
-          await session.selectConversation(project.id, targetThread);
+          // 会话读取可以先于 React 提交完成。等目标会话接管面板后再打开，避免被旧视图覆盖。
+          pendingBrowser.current = { from: owner, to: `${project.id}:${prepared}`, create, url };
+          session.recordWorkspaceLocation({ projectId: project.id, threadId: prepared }, true);
+          await session.selectConversation(project.id, prepared);
+          return;
         }
-        targetOwner = `${project.id}:${targetThread}`;
-        if (previewOwner.current !== targetOwner) return;
-        const request = (params: Parameters<typeof browserWorkspace.request>[0]) =>
-          threadId
-            ? browserWorkspace.request(params)
-            : services.preview({ ...params, projectId: project.id, threadId: targetThread });
+        const request = browserWorkspace.request;
         if (services.browserRuntime) {
-          const runtime = await services.browserRuntime(project.id, targetThread, {
+          const runtime = await services.browserRuntime(project.id, threadId, {
             action: "status",
           });
-          if (previewOwner.current !== targetOwner) return;
+          if (previewOwner.current !== owner) return;
           if (runtime.phase !== "ready") {
             workspacePanels.exposePanel();
             workspacePanels.selectPanel("preview");
@@ -87,19 +88,20 @@ export function useWorkspacePreview(
           }
         }
         let value = await request({ operation: "state" });
-        if (previewOwner.current !== targetOwner) return;
+        if (previewOwner.current !== owner) return;
         if (create || !value.workspace?.selectedPageId) {
           value = await request(url ? { operation: "openLink", url } : { operation: "newPage" });
         } else if (url && value.browser?.pageId) {
           value = await request({ operation: "navigate", pageId: value.browser.pageId, url });
         }
-        if (previewOwner.current !== targetOwner) return;
+        if (previewOwner.current !== owner) return;
         const pageId = value.workspace?.selectedPageId;
         if (!pageId) return;
         workspacePanels.exposePanel();
         workspacePanels.selectPanel(browserTabId(pageId));
       } catch (cause) {
-        if (previewOwner.current === targetOwner) setError((cause as Error).message);
+        if (pendingBrowser.current?.from === owner) pendingBrowser.current = null;
+        if (previewOwner.current === owner) setError((cause as Error).message);
       } finally {
         if (openingBrowser.current === owner) openingBrowser.current = null;
       }
@@ -114,6 +116,13 @@ export function useWorkspacePreview(
       session,
     ],
   );
+  React.useEffect(() => {
+    const pending = pendingBrowser.current;
+    const owner = `${project?.id ?? ""}:${threadId}`;
+    if (!pending || owner === pending.from) return;
+    pendingBrowser.current = null;
+    if (owner === pending.to) void openBrowser(pending.create, pending.url);
+  }, [project?.id, threadId, openBrowser]);
   const onLink = useCallback(
     (url: string) => {
       if (services.capabilities?.native === false) {

@@ -17,6 +17,7 @@ import { MessageResponse } from "../components/ai-elements/message.js";
 import { SettingsSegmentedTabs } from "./SettingsSegmentedTabs.js";
 import { SettingsSearchInput } from "./SettingsSearchInput.js";
 import { Feedback } from "./common.js";
+import { skillErrorText } from "./pluginResources.js";
 import type { ComposerSkill } from "../ComposerSkills.js";
 import type { Action, Data } from "../services.js";
 
@@ -458,7 +459,9 @@ export function PluginSkillsPage({
               <strong>{item.name}</strong>
             </TitleTooltip>
             <small className={compact ? undefined : "sr-only"}>{sourceLabel(item)}</small>
-            <small>{item.error || item.description || item.id}</small>
+            <small>
+              {item.error ? skillErrorText(item.error, t) : item.description || item.id}
+            </small>
           </span>
         </span>
       </Button>

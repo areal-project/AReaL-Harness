@@ -51,6 +51,14 @@ type ResourceIssue =
   | UiMessage
   | { kind: "diagnostic"; pluginId: string; diagnostic: unknown }
   | { kind: "catalog" | "mcp"; cause: unknown };
+
+export function skillErrorText(error: string, t: Translate) {
+  return error === "skill directory escapes trusted roots" ||
+    error === "skill reference escapes its root"
+    ? t("settings.pluginSkillsPage.untrustedPath")
+    : error;
+}
+
 export function pluginSourceLabel(owner: PackageOwner, t: Translate) {
   return t("settings.pluginResources.pluginSourceLabel", {
     value0: owner.pluginName,

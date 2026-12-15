@@ -2402,6 +2402,15 @@ export const pluginMessages = {
   "chat.composer.references": { "zh-CN": "引用", en: "References" },
   "chat.composer.addToCurrentMessage": { "zh-CN": "添加到当前消息", en: "Add to this message" },
   "chat.composer.attached": { "zh-CN": "已附加", en: "Attached" },
+  "chat.composer.searchingFiles": { "zh-CN": "正在搜索文件…", en: "Searching files…" },
+  "chat.composer.noCommands": {
+    "zh-CN": "无匹配命令。输入 $ 或点击 + 搜索 Skills。",
+    en: "No matching commands. Type $ or select + to find skills.",
+  },
+  "settings.pluginSkillsPage.untrustedPath": {
+    "zh-CN": "路径超出受信任的目录范围，无法加载。请检查路径。",
+    en: "This skill is outside the trusted directories and cannot be loaded. Check its location.",
+  },
   "chat.composer.noMatches": { "zh-CN": "无匹配结果", en: "No matches" },
   "chat.composer.retryCatalog": { "zh-CN": "重试", en: "Retry" },
   "chat.composer.searchPluginReferences": {

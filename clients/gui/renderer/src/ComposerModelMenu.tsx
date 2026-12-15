@@ -302,6 +302,8 @@ export function ComposerModelMenu({
       </TitleTooltip>
     );
   const chooseModelLabel = t("chat.composer.chooseModel");
+  const characters = Array.from(label);
+  const showSuffix = characters.length > 12;
   const modelTriggerAriaLabel =
     label === chooseModelLabel ? chooseModelLabel : `${chooseModelLabel} · ${label}`;
   const effortDisplayLabel = fast ? `Fast · ${effortLabel}` : effortLabel;
@@ -343,8 +345,11 @@ export function ComposerModelMenu({
             />
           }
         >
-          <span className="composer-model-name min-w-0 flex-1 truncate font-medium text-foreground">
-            {label}
+          <span className="composer-model-name flex min-w-0 flex-1 font-medium text-foreground">
+            <span className="truncate">
+              {showSuffix ? characters.slice(0, -6).join("") : label}
+            </span>
+            {showSuffix && <span className="shrink-0">{characters.slice(-6).join("")}</span>}
           </span>
           <ChevronDown size={13} className="shrink-0 text-foreground-subtle" aria-hidden="true" />
         </PopoverTrigger>
