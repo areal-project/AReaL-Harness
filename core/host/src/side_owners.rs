@@ -627,11 +627,31 @@ mod tests {
                 }
                 let method = call["method"].as_str().unwrap();
                 let params = &call["params"];
+                if matches!(method, "areal/thread/inspect" | "areal/side/close")
+                    && params["threadId"] == "side-exec-2"
+                    && closed_threads.borrow().iter().any(|id| id == "side-exec-2")
+                {
+                    let error = if method == "areal/side/close" {
+                        json!({"code":-32602,"message":"THREAD_ARCHIVED","data":{
+                            "reason":"REQUEST_REJECTED","outcome":{"kind":"rejected"},"recovery":{"kind":"none"}
+                        }})
+                    } else {
+                        json!({"code":-32602,"message":"THREAD_ARCHIVED: history is readable"})
+                    };
+                    socket
+                        .send(Message::Text(
+                            json!({"id":call["id"],"error":error}).to_string().into(),
+                        ))
+                        .await
+                        .unwrap();
+                    continue;
+                }
                 let result = match method {
                     "initialize" => json!({}),
                     "areal/capabilities" => json!({
                         "apiVersion": "areal.core.v1",
                         "methods": [
+                            "areal/thread/inspect",
                             "areal/side/start",
                             "areal/side/create",
                             "areal/side/close",
@@ -853,6 +873,39 @@ mod tests {
                 .await
                 .unwrap();
 
+                // 重连可读到旧线程的归档拒绝，且不会接管旧连接的清理或阻塞新建。
+                for (command, operation) in [("manage", "inspect"), ("side", "close")] {
+                    let mut request =
+                        json!({"projectId":alias,"operation":operation,"threadId":"side-exec-2"});
+                    if operation == "close" {
+                        request["requestId"] = json!(uuid::Uuid::new_v4());
+                    }
+                    let error = desktop_command(&host, "local","conn-c",&json!({
+                        "method":"desktop.command","params":{"command":command,"request":request}
+                    })).await.unwrap_err();
+                    assert!(
+                        error.to_string().contains("THREAD_ARCHIVED"),
+                        "{operation}: {error:#}"
+                    );
+                }
+                let created = desktop_command(
+                    &host,
+                    "local",
+                    "conn-c",
+                    &json!({
+                        "method":"desktop.command","params":{"command":"side","request":{
+                            "projectId":alias,"operation":"create","sourceThreadId":"source-1",
+                            "requestId":uuid::Uuid::new_v4()
+                        }}
+                    }),
+                )
+                .await
+                .unwrap();
+                assert_eq!(created["threadId"], "side-exec-3");
+                assert_eq!(
+                    closed_threads.borrow().as_slice(),
+                    &["side-exec-1", "side-exec-2"]
+                );
                 close_core();
                 server.abort();
             })

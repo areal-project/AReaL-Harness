@@ -146,8 +146,12 @@ impl Frame {
         {
             return Ok(false);
         }
+        // 清理或换代前排队的帧直接丢弃，不让页面独占锁中断整个连接。
+        if self.page.validate(&self.fence).is_err() {
+            return Ok(false);
+        }
         self.page.current(host, true)?;
-        Ok(self.page.validate(&self.fence).is_ok())
+        Ok(true)
     }
 }
 // 码流中的 SOF 尺寸必须与头一致，不能只信任上游提供的解码预算。

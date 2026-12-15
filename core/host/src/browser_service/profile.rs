@@ -111,16 +111,20 @@ impl BrowserService {
             authorize()?;
             ensure!(!page.busy(), "CONTROL_BUSY");
             let fence = page.snapshot()["fence"].clone();
-            let result = provider
-                .request_checked("browser.close", &fence, &json!({}), &authorize)
-                .await?;
+            let params = json!({});
+            let close = || provider.request_checked("browser.close", &fence, &params, &authorize);
+            // 监督端按原会话保存退出确认。仅断线时按同一代次再核对一次，绝不重发资料清理。
+            let mut result = close().await;
+            if result.is_err() && page.snapshot()["fence"] == fence {
+                authorize()?;
+                result = close().await;
+            }
             authorize()?;
-            ensure!(
-                result["confirmed"] == true
-                    && result["cleanupConfirmed"] == true
-                    && page.snapshot()["fence"] == fence,
-                "PROVIDER_LOST"
-            );
+            ensure!(page.snapshot()["fence"] == fence, "STALE_GENERATION");
+            if !result.is_ok_and(|r| r["confirmed"] == true && r["cleanupConfirmed"] == true) {
+                page.fail();
+                anyhow::bail!("PROVIDER_LOST");
+            }
             {
                 let mut state = page.state.borrow_mut();
                 state["revision"] =

@@ -215,3 +215,13 @@ describe("Side window ownership", () => {
     expect(f.host).toHaveBeenCalledTimes(1);
   });
 });
+
+it("allows a fresh creation on the reconnected desktop without settling the old owner", async () => {
+  const f = fixture();
+  await f.run("side", { operation: "create" });
+  f.connect("second");
+  await f.run("side", { operation: "create" });
+  expect(f.host).toHaveBeenCalledTimes(2);
+  expect(f.workbench).not.toHaveBeenCalled();
+  expect(await f.close()).toBe(true);
+});

@@ -55,15 +55,15 @@ const pending = {
   awaitingResponse: false,
 };
 const project = (): Data => ({ id: "project", pending: [pending], outcomes: {} });
-function RenderSideChatTabs(action: Action, projects: Data[]) {
-  return useSideChatTabs(action, projects);
+function RenderSideChatTabs(action: Action, projects: Data[], connection?: string) {
+  return useSideChatTabs(action, projects, connection);
 }
-function render(action: Action, projects: Data[]) {
+function render(action: Action, projects: Data[], connection?: string) {
   let result: ReturnType<typeof useSideChatTabs>;
   for (let turn = 0; turn < 10; turn++) {
     hooks.cursor = 0;
     hooks.dirty = false;
-    result = RenderSideChatTabs(action, projects);
+    result = RenderSideChatTabs(action, projects, connection);
     for (const effect of hooks.effects.splice(0)) effect();
     if (!hooks.dirty) return result;
   }
@@ -188,4 +188,49 @@ it("settles a confirmed failure locally without creating a tab or retrying", asy
   expect(state.creationError("project", "parent")).toBe("Source unavailable");
   expect(state.tabs).toEqual([]);
   expect(action).toHaveBeenCalledTimes(1);
+});
+
+it.each(["archived", "stale", "offline", "reply"])(
+  "locally releases a %s side tab and allows a fresh creation",
+  async (reason) => {
+    let count = 0;
+    const action = vi.fn(async (_name, request) => {
+      if (request.operation === "create") return { threadId: "child" + ++count };
+      throw Object.assign(new Error("THREAD_ARCHIVED: history is readable"), {
+        code: "COMMAND_FAILED",
+      });
+    }) as unknown as Action;
+    const projects = [
+      { id: "project", state: { threads: { child1: { desktop: { archived: false } } } } },
+    ];
+    const tab = await render(action, projects, "first").create("project", "parent");
+    projects[0].state.threads.child1.desktop.archived = reason === "archived";
+    const connection = reason === "stale" ? "second" : reason === "offline" ? undefined : "first";
+    const current = render(action, projects, connection);
+    await current.close(tab!);
+    await current.close(tab!);
+    expect(render(action, projects, connection).tabs).toEqual([]);
+    expect(action).toHaveBeenCalledTimes(reason === "reply" ? 2 : 1);
+    expect((await render(action, projects, "second").create("project", "parent"))?.childId).toBe(
+      "child2",
+    );
+  },
+);
+
+it("keeps an unknown close until the original request reports archival", async () => {
+  const action = vi.fn(async (_name, request) => {
+    if (request.operation === "create") return { threadId: "child" };
+    if (request.operation === "close") throw new Error("offline");
+    return { confirmed: true, accepted: false, message: "THREAD_ARCHIVED" };
+  }) as unknown as Action;
+  const tab = await render(action, [], "first").create("project", "parent");
+  await expect(render(action, [], "first").close(tab!)).rejects.toThrow("offline");
+  const current = render(action, [], "first");
+  expect(current.tabs[0]?.closeRequestId).toBeTruthy();
+  await current.close(tab!);
+  expect(vi.mocked(action).mock.calls[2]?.[1]).toMatchObject({
+    operation: "recover",
+    requestId: current.tabs[0].closeRequestId,
+  });
+  expect(render(action, [], "first").tabs).toEqual([]);
 });

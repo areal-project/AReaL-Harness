@@ -53,6 +53,16 @@ impl Subscriptions {
     pub fn poll(&mut self, host: &Host) -> Result<Vec<Value>> {
         let mut events = vec![];
         for (id, s) in &mut self.0 {
+            // 清理期间页面暂时不可访问，保留队列，解锁后重新鉴权再投递关闭事件。
+            if host
+                .browsers()
+                .profile(&s.page.project)
+                .exclusive
+                .try_lock()
+                .is_err()
+            {
+                continue;
+            }
             s.page.current(host, s.stream.is_some())?;
             loop {
                 let update = match s.receiver.try_recv() {

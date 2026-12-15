@@ -1,3 +1,4 @@
+import { isThreadArchived } from "./threadArchived.js";
 import type { HostClient } from "@areal/client";
 import { configurationIdentity, type ReadProject } from "./host-snapshot.js";
 
@@ -146,10 +147,15 @@ export function refreshInspections(
   for (const project of projects) {
     if (!project.state.connected) continue;
     for (const threadId of Object.keys(project.state.threads)) {
-      if (project.state.threads[threadId]?.cloud) continue;
-      const configuration = project.state.threads[threadId]?.desktop?.configuration;
-      if (!object(configuration)) continue;
+      const thread = project.state.threads[threadId];
+      if (thread?.cloud) continue;
       const key = `${project.id}:${threadId}`;
+      if (thread?.desktop?.archived) {
+        inspections.delete(key);
+        continue;
+      }
+      const configuration = thread?.desktop?.configuration;
+      if (!object(configuration)) continue;
       const identity = configurationIdentity(configuration);
       const scope = JSON.stringify([
         connection.identity.connectionId,
@@ -186,7 +192,9 @@ export function refreshInspections(
           };
           publish();
         })
-        .catch(() => {
+        .catch((cause) => {
+          // 保留本代配置的占位，避免投影追上归档前再次派发。
+          if (isThreadArchived(cause)) return;
           setTimeout(() => {
             if (inspections.get(key) !== entry) return;
             inspections.delete(key);

@@ -115,6 +115,7 @@ export interface Snapshot {
   } | null;
   projectless?: { directory: string };
   revision?: number;
+  sideConnectionId?: string;
   connection?: {
     state: "connecting" | "ready" | "unavailable";
     stage?: string;

@@ -1,3 +1,4 @@
+import { isThreadArchived } from "./threadArchived.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +22,7 @@ export type SideChatTab = {
   parentId: string;
   childId: string;
   ordinal: number;
+  connectionId?: string;
   closeRequestId?: string;
   closeError?: string;
 };
@@ -46,7 +48,7 @@ type PendingCreation = {
   operation?: RecoveryOperation;
 };
 
-export function useSideChatTabs(action: Action, projects: Data[]) {
+export function useSideChatTabs(action: Action, projects: Data[], connectionId?: string) {
   const { t } = useI18n();
   const [tabs, updateTabs] = useState<SideChatTab[]>([]);
   const tabsRef = useRef(tabs);
@@ -81,7 +83,14 @@ export function useSideChatTabs(action: Action, projects: Data[]) {
       (tab) => tab.projectId === projectId && tab.parentId === parentId,
     );
     while (siblings.some((tab) => tab.ordinal === ordinal)) ordinal++;
-    const tab: SideChatTab = { id: `side:${childId}`, projectId, parentId, childId, ordinal };
+    const tab: SideChatTab = {
+      id: `side:${childId}`,
+      projectId,
+      parentId,
+      childId,
+      ordinal,
+      connectionId,
+    };
     registerTransientComposer(projectId, childId);
     setTabs([...tabsRef.current, tab]);
     return tab;
@@ -249,6 +258,13 @@ export function useSideChatTabs(action: Action, projects: Data[]) {
   const close = async (tab: SideChatTab) => {
     const current = tabsRef.current.find((item) => item.id === tab.id);
     if (!current) return;
+    const project = projects.find((item) => item.id === current.projectId);
+    // 仅移除本地标签，不把归档或断线当作清理回执。
+    if (
+      project?.state?.threads?.[current.childId]?.desktop?.archived ||
+      (current.connectionId && current.connectionId !== connectionId)
+    )
+      return forget(current);
     let requestId = current.closeRequestId ?? crypto.randomUUID();
     setTabs(
       tabsRef.current.map((item) =>
@@ -276,9 +292,12 @@ export function useSideChatTabs(action: Action, projects: Data[]) {
             },
       );
       if (typeof result.requestId === "string") requestId = result.requestId;
+      if (result.confirmed === true && result.accepted === false && isThreadArchived(result))
+        return forget(current);
       if (!result.cleanupConfirmed) throw new Error(t("chat.side.closeUnconfirmed"));
       forget(current);
     } catch (cause) {
+      if (isThreadArchived(cause)) return forget(current);
       const failure = cause as Error & { submissionUnknown?: boolean; outcome?: { kind: string } };
       const rejected = failure.outcome?.kind === "rejected";
       setTabs(

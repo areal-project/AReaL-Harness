@@ -54,6 +54,10 @@ export function installHostTransportBarrier() {
       if (!entry) return original.call(this, data);
       if (frame.id == null) throw new Error("Fault injection requires a request id");
       entry.requestId = frame.id;
+      entry.disconnect = () => {
+        if (this.readyState !== WebSocket.OPEN) throw Error("Selected socket is not open");
+        this.close();
+      };
       const state = wrap(this);
       if (entry.reject) {
         entry.rejectHit = frame.id;

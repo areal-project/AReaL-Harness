@@ -2628,6 +2628,7 @@ async fn browser_socket(ticket: &LocalWebTicketResult) -> ClientSocket {
         "browserServiceV1",
         "browserFramesV1",
         "browserPageV1",
+        "browserProfileV1",
         "browserInteractiveV1"
     ]);
     write(&mut socket, request).await;
@@ -2888,6 +2889,24 @@ enum BrowserHistory {
     Human,
     FrameCrash,
     TakeDisconnect,
+    DevtoolsClear,
+    ClearDisconnect,
+    CloseDisconnect,
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn devtools_clear_cache_preserves_connection_and_reopens_after_provider_loss() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for history in [
+                BrowserHistory::DevtoolsClear,
+                BrowserHistory::ClearDisconnect,
+                BrowserHistory::CloseDisconnect,
+            ] {
+                failed_browser_close(history, 0, false).await;
+            }
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2938,9 +2957,26 @@ async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_firs
                 "browser.control.take" if history == BrowserHistory::TakeDisconnect => continue,
                 "browser.control.take" => json!({"confirmed":true,"drained":true}),
                 "frame" => json!({"crashed":true}),
+                "browser.profile.command" if req["params"]["op"] == "devtools" => {
+                    let mut next = req["fence"].clone();
+                    for key in ["pageGeneration","documentGeneration","controlEpoch"] {
+                        next[key] = json!(next[key].as_u64().unwrap()+1);
+                    }
+                    json!({"confirmed":true,"devtools":true,"next":next})
+                }
+                "browser.profile.command" => {
+                    assert_eq!(req["params"]["op"],"clearCache");
+                    if history == BrowserHistory::ClearDisconnect { continue; }
+                    json!({"op":"clearCache","confirmed":true,"busy":false,"profileGeneration":2})
+                }
                 "browser.close" => {
+                    if history == BrowserHistory::DevtoolsClear {
+                        // 让订阅轮询在独占清理期间运行。
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                    }
                     observed.borrow_mut().push(req["fence"]["page"].clone());
                     let n = observed.borrow().len();
+                    if history == BrowserHistory::CloseDisconnect && n == 1 { continue; }
                     if n <= unknown && n % 2 == 0 { continue; }
                     json!({"confirmed":true,"cleanupConfirmed":n > unknown})
                 }
@@ -3006,6 +3042,75 @@ async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_firs
         assert_eq!(action().await.unwrap_err().to_string(), "CONTROL_BUSY");
     }
     let fence = &page.snapshot()["fence"];
+    if matches!(
+        history,
+        BrowserHistory::DevtoolsClear
+            | BrowserHistory::ClearDisconnect
+            | BrowserHistory::CloseDisconnect
+    ) {
+        write(
+            &mut socket,
+            request(
+                "browser.profile.command",
+                json!({"op":"devtools","fence":fence}),
+            ),
+        )
+        .await;
+        let inspected = read(&mut socket).await;
+        assert_eq!(
+            inspected["result"]["admissionState"], "accepted",
+            "{inspected}"
+        );
+        let mut show = request(
+            "browser.session.subscribe",
+            json!({"page":fence["page"],"frames":false}),
+        );
+        show.as_object_mut().unwrap().remove("commandId");
+        write(&mut socket, show).await;
+        let sub = read(&mut socket).await;
+        assert!(sub["result"]["subscriptionId"].is_string(), "{sub}");
+        let profile = service.profile("project");
+        write(&mut socket,request("browser.profile.command", json!({"op":"clearCache","projectId":"project","serviceGeneration":"service","profileId":profile.id,"expectedProfileGeneration":1}))).await;
+        let response = |mut socket: ClientSocket| async move {
+            loop {
+                let msg = read(&mut socket).await;
+                if msg.get("id").is_some() {
+                    return (socket, msg);
+                }
+            }
+        };
+        let (mut socket, cleared) = response(socket).await;
+        assert_eq!(
+            cleared["result"]["admissionState"],
+            if history == BrowserHistory::ClearDisconnect {
+                "unknown"
+            } else {
+                "accepted"
+            },
+            "{cleared}"
+        );
+        assert_eq!(
+            *calls.borrow(),
+            vec![
+                initial["page"].clone();
+                if history == BrowserHistory::CloseDisconnect {
+                    2
+                } else {
+                    1
+                }
+            ]
+        );
+        assert_eq!(page.snapshot()["cleanupConfirmed"], true);
+        assert!(profile.exclusive.try_lock().is_ok());
+        write(&mut socket, open()).await;
+        let (_, reopened) = response(socket).await;
+        assert_eq!(reopened["result"]["state"]["owner"], "agent", "{reopened}");
+        assert_ne!(
+            reopened["result"]["state"]["fence"]["page"]["sessionId"],
+            initial["page"]["sessionId"]
+        );
+        return;
+    }
     if history == BrowserHistory::FrameCrash {
         let mut show = request(
             "browser.session.subscribe",
