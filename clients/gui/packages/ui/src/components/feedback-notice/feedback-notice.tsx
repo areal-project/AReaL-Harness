@@ -162,6 +162,7 @@ function CompactNotice({
       data-layout={layout}
       data-tone={tone}
       data-recovery-request-id={requestId}
+      role="group"
       aria-busy={busy}
       onKeyDown={(event) => {
         if (!open || event.key !== "Escape" || event.defaultPrevented) return;

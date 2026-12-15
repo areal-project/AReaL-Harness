@@ -173,7 +173,7 @@ if (new URLSearchParams(location.search).has("blockers")) {
       connectionGeneration: 1,
       code: "workspaceMissing",
       message: "workspaceMissing",
-      detail: "workspaceMissing · /isolated/book-demo",
+      detail: "workspaceMissing · /isolated/project-0",
       recovery: { kind: "none" },
     },
   };

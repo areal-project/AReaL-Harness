@@ -387,6 +387,12 @@ async function checkBlockers(browser, url, evidence) {
     await banner.waitFor();
     assert.equal(await banner.getAttribute("data-layout"), "inline");
     assert.equal(await page.getByText("重新连接项目").count(), 0);
+    await page.setViewportSize({ width: 980, height: 620 });
+    await page.evaluate(() => window.navigationFixture.switchTheme(true));
+    await page.waitForFunction(() => document.documentElement.classList.contains("dark"));
+    assert.equal(await toast.count(), 0);
+    assert.equal(await page.getByTestId("feedback-notice").count(), 1);
+    await page.screenshot({ path: join(evidence, "missing-folder.png"), animations: "disabled" });
     const blocker = {
       projectId: "13572468-1111-4111-8111-222222222222",
       projectName: "book-demo",
