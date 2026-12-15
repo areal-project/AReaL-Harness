@@ -507,17 +507,18 @@ async fn native_hook_group_allows_progress_without_releasing_foreign_exclusion()
         detach: false,
         limits: LimitRequest::default(),
     };
+    // 标记由已准入的 shell 直接写入，避免把额外启动 touch 的耗时计入并发就绪检查。
     let first = client
         .start(command(
             hook.scope_id.clone(),
-            "touch hook-one; while [ ! -e release ]; do sleep 0.02; done",
+            ": > hook-one || exit 1; while [ ! -e release ]; do sleep 0.02; done",
         ))
         .await
         .unwrap();
     let second = client
         .start(command(
             hook.scope_id,
-            "touch hook-two; while [ ! -e release ]; do sleep 0.02; done",
+            ": > hook-two || exit 1; while [ ! -e release ]; do sleep 0.02; done",
         ))
         .await
         .unwrap();
@@ -530,14 +531,14 @@ async fn native_hook_group_allows_progress_without_releasing_foreign_exclusion()
     .unwrap();
     let foreign = {
         let client = client.clone();
-        let req = command(root, "touch foreign");
+        let req = command(root, ": > foreign");
         tokio::spawn(async move { client.start(req).await })
     };
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert!(!foreign.is_finished());
     assert!(!dir.path().join("foreign").exists());
     let own = client
-        .start(command(task.scope_id, "touch release"))
+        .start(command(task.scope_id, ": > release"))
         .await
         .unwrap();
     for process in [&first, &second, &own] {

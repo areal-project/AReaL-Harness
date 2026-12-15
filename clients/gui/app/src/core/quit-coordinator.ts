@@ -461,6 +461,8 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       },
       (error) => {
         recordQuitStage(attempt, "failed");
+        // 菜单退出与设置页退出共用主进程状态，关闭设置不丢失拒绝原因。
+        if (attempt.intent === "application") options.getBackend()?.reportLifecycleError(error);
         cleanup();
         rejectAttempt(error);
       },
@@ -491,8 +493,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     if (exitReady) return;
     event.preventDefault();
     if (quitting) return;
-    void requestQuit().catch((error) => {
-      options.getBackend()?.reportLifecycleError(error);
+    void requestQuit().catch(() => {
       if (options.isRendererAlive() && options.isRendererResponsive()) {
         options.revealWindow({ checkBundle: false });
       } else {

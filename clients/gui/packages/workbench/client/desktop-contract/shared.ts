@@ -335,6 +335,19 @@ function lifecycleViewTarget(value: unknown): value is LifecycleViewTarget {
     (value.message === undefined || typeof value.message === "string")
   );
 }
+function validLifecycleBlocker(value: unknown) {
+  return (
+    value === undefined ||
+    (modelRecord(value) &&
+      ["projectId", "method", "blockerRequestId", "generation", "stage", "reason"].every(
+        (key) => typeof value[key] === "string" && value[key].length > 0,
+      ) &&
+      ["projectName", "workspace", "state"].every(
+        (key) => value[key] === undefined || typeof value[key] === "string",
+      ) &&
+      (value.hidden === undefined || typeof value.hidden === "boolean"))
+  );
+}
 function lifecycleViewOperation(value: unknown): value is LifecycleViewOperation {
   return (
     modelRecord(value) &&
@@ -348,6 +361,7 @@ function lifecycleViewOperation(value: unknown): value is LifecycleViewOperation
       value.desktopExit === "requested" ||
       value.desktopExit === "notRequested") &&
     Array.isArray(value.targets) &&
+    validLifecycleBlocker(value.blocker) &&
     value.targets.every(lifecycleViewTarget)
   );
 }
@@ -356,6 +370,7 @@ function isLifecycleProjection(value: unknown): value is LifecycleProjection {
     modelRecord(value) &&
     typeof value.supported === "boolean" &&
     Array.isArray(value.operations) &&
+    validLifecycleBlocker(value.blocker) &&
     value.operations.every(lifecycleViewOperation) &&
     ["phase", "message", "error", "requestId"].every(
       (key) => value[key] === undefined || typeof value[key] === "string",

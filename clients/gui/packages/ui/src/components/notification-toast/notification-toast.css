@@ -1,6 +1,9 @@
 .areal-toast-viewport {
   position: fixed;
-  top: calc(var(--shell-bar-height, var(--height-toolbar)) + var(--spacing-field));
+  top: calc(
+    max(var(--shell-bar-height, var(--height-toolbar)), var(--recovery-banner-bottom, 0px)) +
+      var(--spacing-field)
+  );
   left: 50%;
   transform: translateX(-50%);
   z-index: 100;

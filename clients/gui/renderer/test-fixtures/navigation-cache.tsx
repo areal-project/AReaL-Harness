@@ -43,6 +43,8 @@ let releaseBots!: () => void;
 const botsReady = new Promise<void>((resolve) => {
   releaseBots = resolve;
 });
+const inspections: string[] = [];
+let switchTheme: Parameters<PlatformServices["onTheme"]>[0] | undefined;
 const services: PlatformServices = {
   bots: createHostBots({
     writable: () => true,
@@ -67,6 +69,28 @@ const services: PlatformServices = {
   chooseProject: async () => null,
   command: async (name, params) => {
     calls.push(name);
+    if (name === "serviceStatus")
+      return {
+        ok: true,
+        value: {
+          canStop: false,
+          connected: true,
+          busy: false,
+          providerUpdating: false,
+          starting: 0,
+          projects: [
+            {
+              projectId: "13572468-1111-4111-8111-222222222222",
+              root: "/isolated/book-demo",
+              started: false,
+              observation: "known",
+              restartSafe: false,
+              resources: [],
+              pendingRequests: [],
+            },
+          ],
+        },
+      };
     if (name === "recovery")
       return { ok: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "No upgrade" } };
     if (
@@ -120,17 +144,56 @@ const services: PlatformServices = {
     return { ok: true, value: { data: [] } };
   },
   theme: async () => ({ platform: "darwin", id: "light", dark: false }),
-  onTheme: () => () => {},
+  onTheme: (listener) => {
+    switchTheme = listener;
+    return () => {};
+  },
   preview: async () => ({}),
   presentReady: async () => {},
 };
 localStorage.setItem("areal-gui:project", "project-0");
 localStorage.removeItem("areal-gui:thread:project-0");
 
+if (new URLSearchParams(location.search).has("blockers")) {
+  services.shell = {
+    hostLifecycle: async ({ operation }) => {
+      inspections.push(operation);
+      return { ok: true, value: snapshot.lifecycle };
+    },
+  } as PlatformServices["shell"];
+  const id = "thread-0-39";
+  localStorage.setItem("areal-gui:thread:project-0", id);
+  const project = snapshot.projects[0];
+  project.state.threads[id] = { id, turns: [], status: "idle" };
+  project.observationErrors = {
+    [id]: {
+      id: "project-read",
+      projectId: project.id,
+      threadId: id,
+      connectionGeneration: 1,
+      code: "READ_FAILED",
+      message: "READ_FAILED",
+      activationReason: "explicitlyStopped",
+      recovery: { kind: "none" },
+    },
+  };
+}
 Object.assign(window, {
   navigationFixture: {
     calls,
     releaseBots,
+    inspections,
+    current: () => snapshot,
+    switchTheme: (dark: boolean) =>
+      switchTheme?.({ platform: "darwin", dark, id: dark ? "dark" : "light" }),
+    update({ lifecycle }: Pick<Snapshot, "lifecycle">) {
+      snapshot = {
+        ...snapshot,
+        lifecycle: lifecycle ?? undefined,
+        revision: (snapshot.revision ?? 0) + 1,
+      };
+      for (const listener of listeners) listener(snapshot);
+    },
     publish(kind: "rename" | "unread" | "running" | "order" | "snapshot") {
       const library = snapshot.library ?? {};
       snapshot = {

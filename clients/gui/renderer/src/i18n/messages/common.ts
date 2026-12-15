@@ -758,6 +758,33 @@ export const commonMessages = {
   "recovery.reconnectProject": { "zh-CN": "重新连接项目", en: "Reconnect project" },
   "recovery.resumeScheduling": { "zh-CN": "恢复调度", en: "Resume scheduling" },
   "recovery.retryPrepare": { "zh-CN": "重试准备", en: "Retry preparation" },
+  "backend.quitBlocked": {
+    "zh-CN": "项目“{project}”阻止了退出，后台仍在运行。",
+    en: "Project “{project}” prevented quitting. The background service is still running.",
+  },
+  "backend.quitBlockedUnnamed": {
+    "zh-CN": "项目操作阻止了退出，后台仍在运行。",
+    en: "A project action prevented quitting. The background service is still running.",
+  },
+  "backend.missingDirectory": {
+    "zh-CN": "找不到工作区目录，请检查原路径。",
+    en: "The workspace directory is missing. Check its original location.",
+  },
+  "backend.preparing": {
+    "zh-CN": "项目启动准备尚未完成，请重新检查原操作。",
+    en: "Project startup preparation is incomplete. Check the original action again.",
+  },
+  "backend.unknownAction": {
+    "zh-CN": "项目操作结果尚未确认，请稍后查看状态。",
+    en: "The project action is still unconfirmed. Check its status again later.",
+  },
+  "backend.actionSettled": {
+    "zh-CN": "原操作已结束，可再次尝试退出。",
+    en: "The original action has ended. You can try quitting again.",
+  },
+  "backend.inspectWorkspace": { "zh-CN": "查看工作区", en: "Inspect workspace" },
+  "backend.hiddenWorkspace": { "zh-CN": "此项目已隐藏。", en: "This project is hidden." },
+  "backend.recheck": { "zh-CN": "重新检查原操作", en: "Recheck original action" },
   "backend.operationFailed": {
     "zh-CN": "操作未完成，请查看具体原因。",
     en: "The action did not complete. View the details for the cause.",

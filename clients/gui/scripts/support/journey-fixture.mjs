@@ -59,10 +59,8 @@ export async function startModel() {
       if (userText === "触发可取消的长任务") {
         res.write(chunk({ content: "正在处理长任务…" }));
         heldResponses.add(res);
-        req.on("close", () => {
-          heldResponses.delete(res);
-          if (!res.writableEnded) res.end();
-        });
+        // 请求体读完也会触发 req.close。长任务必须保持流式响应，直到调用方取消或夹具关闭。
+        res.once("close", () => heldResponses.delete(res));
         return;
       }
       if (userText === "切换模型后的引导消息")

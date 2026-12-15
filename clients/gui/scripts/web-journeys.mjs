@@ -541,6 +541,10 @@ try {
   await input.fill("触发可取消的长任务");
   await sendReady(page);
   await input.press("Enter");
+  await page
+    .locator('[data-turn-status="inProgress"][data-latest-turn="true"]')
+    .filter({ hasText: "正在处理长任务…" })
+    .waitFor({ timeout: 60_000 });
   const stopButton = page.getByRole("button", { name: "暂停执行", exact: true });
   await stopButton.waitFor({ timeout: 60_000 });
   await stopButton.click();
@@ -680,7 +684,27 @@ try {
   // 历史窗口延迟读取成功工具的正文；审查入口需要原文件回执。
   await reviewTurn.getByRole("button", { name: /工作了/ }).click();
   await reviewTurn.locator("button.tool-summary-row").filter({ hasText: "side-review.ts" }).click();
+  // 展开后的正文和变更统计分别异步加载，都会移动下方的审查入口。等本轮两处回执可见再点击。
+  await reviewTurn
+    .locator("[data-tool-id]")
+    .filter({ hasText: /export const sideReview/ })
+    .waitFor();
+  await reviewTurn.getByLabel("合计新增 1 行，删除 0 行", { exact: true }).waitFor();
+  // 展开工具时阅读位置会跟随标题。等高度动画结束，再把鼠标移到入口并确认滚动后的命中位置。
+  await reviewTurn.evaluate(async (turn) => {
+    const transitions = turn
+      .getAnimations({ subtree: true })
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    await Promise.allSettled(transitions.map((animation) => animation.finished));
+  });
+  await sideReview.hover();
+  await sideReview.evaluate(async (button) => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    if (!button.matches(":hover")) throw Error("侧边聊天审查入口滚动后丢失指针命中");
+  });
   await sideReview.click();
+  await sidePane.getByTestId("workspace-review").waitFor();
   const reviewLine = sidePane
     .locator('[data-line][data-line-type="change-addition"]')
     .filter({ hasText: /export const sideReview/ });

@@ -169,7 +169,7 @@ function quitFixture(overrides = {}) {
             shutdown: async () => {
               shutdownCalls++;
             },
-            reportLifecycleError: () => {},
+            reportLifecycleError: overrides.reportLifecycleError ?? (() => {}),
           },
   });
   return {
@@ -215,6 +215,35 @@ function quitFixture(overrides = {}) {
     }),
   };
 }
+
+test("settings quit publishes the original blocker through Main and leaves the application running", async () => {
+  const failures = [];
+  const operation = {
+    kind: "stopHost",
+    phase: "blocked",
+    requestId: "stop",
+    blocker: { blockerRequestId: "original" },
+  };
+  const f = quitFixture({
+    activity: idle,
+    immediateReady: true,
+    confirmHostQuit: (backend, notify, onStopping) =>
+      confirmHostQuit(
+        {
+          ...backend,
+          requestHostStop: async () => ({ stopped: false, operation }),
+        },
+        notify,
+        onStopping,
+      ),
+    reportLifecycleError: (error) => failures.push(error.operation),
+  });
+  await assert.rejects(f.coordinator.requestQuit(), { code: "LIFECYCLE_INCOMPLETE" });
+  assert.deepEqual(failures, [operation]);
+  assert.equal(f.coordinator.isQuitting(), false);
+  assert.equal(f.counts().shutdownCalls, 0);
+  assert.equal(f.dialogs.length, 0);
+});
 
 test("quit reports checking before backend readiness and cancels back to idle", async () => {
   const f = quitFixture();

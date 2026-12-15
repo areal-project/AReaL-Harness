@@ -3,6 +3,7 @@ import { Button } from "./components/ui/button.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { dismissToast, toast, type ToastTone } from "./components/ui/toast.js";
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
+import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 import type { Snapshot } from "./services.js";
 
 export type BackendStatusAction = "check" | "reconnect" | "status";
@@ -18,6 +19,15 @@ export type BackendStatusProps = {
   onAction: (action: BackendStatusAction) => void;
 };
 
+type Blocker = NonNullable<NonNullable<Snapshot["lifecycle"]>["blocker"]>;
+
+export function blockerReason(blocker: Blocker) {
+  if (blocker.reason === "workspaceMissing") return "backend.missingDirectory";
+  if (blocker.state === "completed" || blocker.state === "blocked") return "backend.actionSettled";
+  if (blocker.reason === "preparing") return "backend.preparing";
+  return "backend.unknownAction";
+}
+
 function backendPresentation({
   connection,
   lifecycle,
@@ -30,7 +40,25 @@ function backendPresentation({
   let diagnostic: string | undefined;
   let tone: ToastTone = "warning";
   let action: BackendStatusAction | undefined;
-  if (lifecycle?.error) {
+  const blocker = lifecycle?.blocker;
+  if (blocker) {
+    message = blocker.projectName ? "backend.quitBlocked" : "backend.quitBlockedUnnamed";
+    diagnostic = [
+      lifecycle.requestId,
+      blocker.projectId,
+      blocker.method,
+      blocker.blockerRequestId,
+      blocker.generation,
+      blocker.stage,
+      blocker.state,
+      blocker.reason,
+      error,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    tone = "error";
+    if (blocker.state !== "completed" && blocker.state !== "blocked") action = "check";
+  } else if (lifecycle?.error) {
     message = "backend.operationFailed";
     diagnostic = error || lifecycle.error;
     tone = "error";
@@ -69,49 +97,59 @@ function backendPresentation({
     diagnostic = error || detail;
     action = "status";
   }
-  const notify = [
-    "backend.operationFailed",
-    "backend.operationUnconfirmed",
-    "backend.unavailable",
-  ].includes(message);
+  const notify =
+    !!blocker ||
+    ["backend.operationFailed", "backend.operationUnconfirmed", "backend.unavailable"].includes(
+      message,
+    );
   return { message, diagnostic, tone, action, notify };
 }
 
 export function BackendStatusNotice(props: BackendStatusProps) {
   const { t } = useI18n();
   const presentation = backendPresentation(props);
-  const message = presentation?.message;
+  const blocker = props.lifecycle?.blocker;
+  const message = presentation && t(presentation.message, { project: blocker?.projectName });
+  const action = !blocker ? presentation?.action : undefined;
   const tone = presentation?.tone;
   const key = presentation?.notify
-    ? `${props.lifecycle?.requestId ?? ""}:${presentation.message}`
+    ? `${props.lifecycle?.requestId ?? ""}:${blocker?.blockerRequestId ?? presentation.message}`
     : "";
   const onAction = useRef(props.onAction);
   onAction.current = props.onAction;
   useEffect(() => {
     if (!key || !message || !tone) return;
     const announce = () => {
-      toast(t(message), tone, {
+      toast(message, tone, {
+        requestId: props.lifecycle?.requestId,
         key: `backend:${key}`,
         actions: (
           <>
-            {presentation.action === "reconnect" && (
+            {action === "reconnect" && (
               <Button variant="ghost" size="sm" onClick={() => onAction.current("reconnect")}>
                 {t("backend.reconnect")}
               </Button>
             )}
-            {presentation.action === "check" && (
+            {action === "check" && (
               <Button variant="ghost" size="sm" onClick={() => onAction.current("check")}>
                 {t("backend.check")}
               </Button>
             )}
-            <Button variant="ghost" size="sm" onClick={() => onAction.current("status")}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                dismissToast(`backend:${key}`);
+                onAction.current("status");
+              }}
+            >
               {t("recovery.details")}
             </Button>
           </>
         ),
       });
     };
-    if (message === "backend.unavailable") {
+    if (presentation.message === "backend.unavailable") {
       // 短暂断线交给现有连接所有者恢复，仅持续不可用时打断用户。
       const timer = window.setTimeout(announce, 8000);
       return () => {
@@ -121,7 +159,7 @@ export function BackendStatusNotice(props: BackendStatusProps) {
     }
     announce();
     return () => dismissToast(`backend:${key}`);
-  }, [key, message, tone, presentation?.action, t]);
+  }, [key, message, tone, presentation?.message, action, props.lifecycle?.requestId, t]);
   return null;
 }
 
@@ -130,12 +168,17 @@ export function BackendServiceStatus(props: BackendStatusProps) {
   const presentation = backendPresentation(props);
   if (!presentation) return null;
   const { action, message, diagnostic, tone } = presentation;
+  const blocker = props.lifecycle?.blocker;
   return (
     <div data-testid="backend-service-status">
       <FeedbackNotice
         transient={false}
         tone={tone}
-        message={t(message)}
+        message={
+          blocker
+            ? [t(message, { project: blocker.projectName }), t(blockerReason(blocker))].join(" ")
+            : t(message)
+        }
         detail={diagnostic}
         actions={
           action &&
@@ -146,11 +189,23 @@ export function BackendServiceStatus(props: BackendStatusProps) {
               disabled={props.pending}
               onClick={() => props.onAction(action)}
             >
-              {t(action === "check" ? "backend.check" : "backend.reconnect")}
+              {t(
+                action === "check"
+                  ? blocker?.reason === "preparing"
+                    ? "backend.recheck"
+                    : "backend.check"
+                  : "backend.reconnect",
+              )}
             </Button>
           )
         }
       />
+      {blocker?.workspace && (
+        <SettingsDisclosure title={t("backend.inspectWorkspace")}>
+          {blocker.hidden && <p>{t("backend.hiddenWorkspace")}</p>}
+          <code className="break-all select-text">{blocker.workspace}</code>
+        </SettingsDisclosure>
+      )}
     </div>
   );
 }

@@ -51,6 +51,35 @@ describe("desktop Host recovery snapshots", () => {
     expect(readSnapshot(snapshot)).toMatchObject(snapshot);
   });
 
+  it("preserves both operation identities and rejects malformed blockers", () => {
+    const blocker = {
+      projectId: "project",
+      method: "project.ensure",
+      blockerRequestId: "original",
+      stage: "unknown",
+      generation: "previous",
+      reason: "admissionUnknown",
+    };
+    const snapshot = {
+      projects: [],
+      unavailableWorkspaceIds: ["project"],
+      lifecycle: {
+        supported: true,
+        requestId: "stop",
+        phase: "blocked",
+        blocker,
+        operations: [],
+      },
+    };
+    expect(readSnapshot(snapshot)).toEqual(snapshot);
+    expect(() =>
+      readSnapshot({
+        ...snapshot,
+        lifecycle: { ...snapshot.lifecycle, blocker: { ...blocker, stage: 5 } },
+      }),
+    ).toThrow();
+  });
+
   it("rejects an unknown recovery action", () => {
     expect(() =>
       readSnapshot({ projects: [], connection: { state: "unavailable", recovery: "restart" } }),

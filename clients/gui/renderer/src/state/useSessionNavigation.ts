@@ -206,11 +206,29 @@ export function useSessionNavigation(
     () => conversationCatalog(projects, library, { projectId, threadId }),
     [projects, library, projectId, threadId, activePendingTitle],
   );
-  // Sidebar visibility must not change the owner of an explicitly opened resource.
+  // 启动筛选只约束自动定位。显式打开及前进后退仍可读取隐藏项目的历史。
+  const explicitSelection = useRef(false);
+  const automatic = selectedProject === undefined && !explicitSelection.current;
+  const canRestore = (candidate: Snapshot["projects"][number]) => {
+    if (library.projects?.[candidate.id]?.hidden || !candidate.root) return false;
+    const saved = safeReadString(`areal-gui:thread:${candidate.id}`) ?? "";
+    const execution =
+      candidate.state?.threads?.[saved] ??
+      candidate.summaries?.find((row: { id: string }) => row.id === saved);
+    return (
+      !snapshot.unavailableWorkspaceIds?.includes(candidate.hostProjectId ?? candidate.id) &&
+      !snapshot.unavailableWorkspaceIds?.includes(execution?.executionProjectId) &&
+      !["unavailable", "workspaceMissing"].includes(
+        execution?.executionHostState ?? candidate.state?.hostState,
+      )
+    );
+  };
   const logicalProject = noProject
     ? undefined
-    : (snapshot.projects.find((p) => p.id === projectId) ??
-      (snapshot.connection?.state === "ready" ? projects.find((p) => !p.projectless) : undefined));
+    : (snapshot.projects.find((p) => p.id === projectId && (!automatic || canRestore(p))) ??
+      (snapshot.connection?.state === "ready"
+        ? projects.find((p) => !p.projectless && canRestore(p))
+        : undefined));
   const project = conversationProject(logicalProject, threadId);
   const thread = project?.state?.threads[threadId];
   const hostOwner = readHostOwner(services.reads);
@@ -646,6 +664,8 @@ export function useSessionNavigation(
   };
   const synchronizeSelection = () => {
     if (snapshot.connection?.state !== "ready" || selectionReady) return;
+    // Main 校验当前连接的目录后才允许自动激活，主动阅读不依赖此检查。
+    if (automatic && services.shell && services.reads && !prewarmReady) return;
     markRendererStartup("selection_ready", {
       hasProject: !!project?.id,
       hasThread: !!safeReadString(`areal-gui:thread:${project?.id ?? ""}`),
@@ -670,7 +690,7 @@ export function useSessionNavigation(
       !snapshot.projects.some((row) => row.id === projectId)
     ) {
       let active = true;
-      void restoredCliProjectId(projectId, snapshot.projects).then(
+      void restoredCliProjectId(projectId, projects.filter(canRestore)).then(
         (id) => {
           if (!active) return;
           if (!id) {
@@ -778,6 +798,7 @@ export function useSessionNavigation(
     id: string,
     options?: { waitForReady?: boolean },
   ) => {
+    explicitSelection.current = true;
     beginSessionLoad(id);
     if (id) void preloadMessageResponse();
     const logicalBefore = snapshotRef.current.projects.find((item) => item.id === pid);
@@ -897,6 +918,7 @@ export function useSessionNavigation(
     await restoreConversation(owner, target?.state?.connected ? "open" : "connect");
   };
   const selectDraft = (pid: string | undefined) => {
+    explicitSelection.current = true;
     pendingSelection.current = undefined;
     safeEmptyRef.current = false;
     beginSessionLoad("");
@@ -951,11 +973,13 @@ export function useSessionNavigation(
     pendingRestoration: () =>
       restorationAttempt.current?.pending ? restorationAttempt.current.promise : undefined,
     selectProject(pid: string) {
+      explicitSelection.current = true;
       pendingSelection.current = undefined;
       setNoProject(false);
       setProjectId(pid);
     },
     beginChosenProject(pid: string) {
+      explicitSelection.current = true;
       pendingSelection.current = undefined;
       setNoProject(false);
       setProjectId(pid);

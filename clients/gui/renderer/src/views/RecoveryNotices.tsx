@@ -1,3 +1,5 @@
+import { observeResize } from "@areal/ui/observe-resize";
+import { useLayoutEffect, useId } from "react";
 import { Button } from "../components/ui/button.js";
 import { diagnosticDetail } from "../errors/errorCopy.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
@@ -21,10 +23,41 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
   const { resourceAction, retryRestoration } = session;
   const { t } = useI18n();
   const isQuitting = useIsQuitting();
+  const bannerId = useId();
+  const showBanner =
+    !isQuitting &&
+    restorationFailed &&
+    !!session.thread &&
+    !dismissedNotices.has(restorationNoticeId);
+  useLayoutEffect(() => {
+    if (!showBanner) return;
+    const banner = document.getElementById(bannerId);
+    if (!banner) return;
+    // 横幅会随窗口宽度、语言和详情展开而换行；浮层跟随实际下沿，不占用对话布局。
+    const style = document.documentElement.style;
+    const measure = () =>
+      style.setProperty("--recovery-banner-bottom", `${banner.getBoundingClientRect().bottom}px`);
+    const stopObserving = observeResize(banner, measure, { flush: "none" });
+    measure();
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      stopObserving();
+      style.removeProperty("--recovery-banner-bottom");
+    };
+  }, [bannerId, showBanner]);
   if (isQuitting) return null;
+  const lifecycle = startup.startupLifecycle;
+  const notices = operationNotices.filter(
+    (notice) =>
+      !notice.requestId ||
+      !lifecycle?.blocker ||
+      (notice.requestId !== lifecycle.requestId &&
+        notice.requestId !== lifecycle.blocker.blockerRequestId),
+  );
   return (
     <>
-      {operationNotices.map((notice) => (
+      {notices.map((notice) => (
         <FeedbackNotice
           key={notice.id}
           tone={notice.kind === "unconfirmed" ? "warning" : "error"}
@@ -93,8 +126,9 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
         />
       ))}
       {/* 对话区读不出来时原位已有说明和重试；只有对话仍显示旧内容时才提醒。 */}
-      {restorationFailed && session.thread && !dismissedNotices.has(restorationNoticeId) && (
+      {showBanner && (
         <FeedbackNotice
+          id={bannerId}
           tone="error"
           message={restorationError}
           detail={

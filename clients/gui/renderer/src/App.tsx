@@ -339,6 +339,7 @@ function AppContent({ services }: { services: PlatformServices }) {
     initialReleased,
   ]);
   useEffect(session.synchronizeSelection, [
+    prewarmReady,
     projectId,
     project?.id,
     selectionReady,
