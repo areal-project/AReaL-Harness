@@ -14000,7 +14000,8 @@
               "browserAnnotationV1",
               "browserTransferV1",
               "browserProfileV1",
-              "browserRuntimeV1"
+              "browserRuntimeV1",
+              "browserInteractiveV1"
             ]
           }
         },
@@ -53252,21 +53253,27 @@
         "width": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 1920
+          "maximum": 3840
         },
         "height": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 1080
+          "maximum": 2160
         },
         "codec": {
           "type": "string",
-          "const": "jpeg"
+          "enum": [
+            "jpeg",
+            "png"
+          ]
         },
         "payloadBytes": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 524288
+          "maximum": 8388608
+        },
+        "viewport": {
+          "$ref": "#/$defs/BrowserViewport"
         }
       },
       "required": [
@@ -53550,11 +53557,14 @@
         "maxFps": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 10
+          "maximum": 60
         },
         "codec": {
           "type": "string",
-          "const": "jpeg"
+          "enum": [
+            "jpeg",
+            "hybrid"
+          ]
         }
       },
       "required": [
@@ -53583,16 +53593,20 @@
             },
             "codec": {
               "type": "string",
-              "const": "jpeg"
+              "enum": [
+                "jpeg",
+                "hybrid"
+              ]
             },
             "maxBytes": {
               "type": "integer",
-              "const": 524288
+              "minimum": 1,
+              "maximum": 8388608
             },
             "maxFps": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 10
+              "maximum": 60
             }
           },
           "required": [
@@ -56178,6 +56192,27 @@
             "pageId"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "input"
+            },
+            "fence": {
+              "$ref": "#/$defs/BrowserFence"
+            },
+            "event": {
+              "$ref": "#/$defs/BrowserDesktopInput"
+            }
+          },
+          "required": [
+            "op",
+            "fence",
+            "event"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -56537,6 +56572,42 @@
         },
         {
           "$ref": "#/$defs/BrowserUnconfirmed"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/BrowserUuid"
+            },
+            "method": {
+              "type": "string",
+              "const": "browser.page.command"
+            },
+            "op": {
+              "type": "string",
+              "const": "input"
+            },
+            "admissionState": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "submissionUnknown": {
+              "type": "boolean",
+              "const": false
+            },
+            "state": {
+              "$ref": "#/$defs/BrowserState"
+            }
+          },
+          "required": [
+            "commandId",
+            "method",
+            "op",
+            "admissionState",
+            "submissionUnknown",
+            "state"
+          ],
+          "additionalProperties": false
         }
       ],
       "examples": [
@@ -61364,6 +61435,208 @@
           "commandId": "01234567-89ab-cdef-0123-456789abcdef"
         }
       ]
+    },
+    "BrowserDesktopInput": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mouse"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "mousePressed",
+                "mouseReleased",
+                "mouseMoved"
+              ]
+            },
+            "button": {
+              "type": "string",
+              "enum": [
+                "none",
+                "left",
+                "middle",
+                "right"
+              ]
+            },
+            "buttons": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 7
+            },
+            "clickCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1919
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1079
+            },
+            "modifiers": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            }
+          },
+          "required": [
+            "kind",
+            "action",
+            "button",
+            "buttons",
+            "clickCount",
+            "x",
+            "y",
+            "modifiers"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "wheel"
+            },
+            "deltaX": {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            "deltaY": {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1919
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1079
+            },
+            "modifiers": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            }
+          },
+          "required": [
+            "kind",
+            "deltaX",
+            "deltaY",
+            "x",
+            "y",
+            "modifiers"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "key"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "rawKeyDown",
+                "keyUp",
+                "char"
+              ]
+            },
+            "key": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "code": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "keyCode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "modifiers": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            },
+            "repeat": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "action",
+            "key",
+            "code",
+            "keyCode",
+            "modifiers",
+            "repeat"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "insertText"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "resize"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1920
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1080
+            }
+          },
+          "required": [
+            "kind",
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Only browserInteractiveV1 with a current authenticated desktop ticket. No generic CDP commands."
     }
   },
   "x-current": {

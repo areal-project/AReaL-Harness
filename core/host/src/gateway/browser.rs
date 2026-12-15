@@ -451,6 +451,42 @@ impl Session {
     }
 }
 
+fn validate_input(event: &Value) -> Result<()> {
+    let bounded = |key: &str, min: u64, max: u64| {
+        event[key]
+            .as_u64()
+            .is_some_and(|n| (min..=max).contains(&n))
+    };
+    let valid = match event["kind"].as_str() {
+        Some("mouse" | "wheel") => {
+            bounded("x", 0, 1919)
+                && bounded("y", 0, 1079)
+                && bounded("modifiers", 0, 15)
+                && if event["kind"] == "mouse" {
+                    bounded("buttons", 0, 7) && bounded("clickCount", 0, 3)
+                } else {
+                    ["deltaX", "deltaY"]
+                        .iter()
+                        .all(|k| event[k].as_f64().is_some_and(|v| v.abs() <= 10000.))
+                }
+        }
+        Some("resize") => bounded("width", 1, 1920) && bounded("height", 1, 1080),
+        Some("insertText") => event["text"]
+            .as_str()
+            .is_some_and(|s| (1..=65536).contains(&s.len())),
+        Some("key") => {
+            bounded("keyCode", 0, 255)
+                && bounded("modifiers", 0, 15)
+                && ["key", "code"]
+                    .iter()
+                    .all(|k| event[k].as_str().is_some_and(|s| s.len() <= 64))
+        }
+        _ => false,
+    };
+    ensure!(valid, "INVALID_PARAMS");
+    Ok(())
+}
+
 fn validate(method: &str, params: &Value) -> Result<()> {
     fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T> {
         serde_json::from_value(params.clone()).map_err(|_| fail("INVALID_PARAMS"))
@@ -480,7 +516,9 @@ fn validate(method: &str, params: &Value) -> Result<()> {
         "browser.session.subscribe" => {
             let p = parse::<protocol::BrowserSessionSubscribeParams>(params)?;
             ensure!(
-                p.max_fps.is_none_or(|v| (1..=10).contains(&v)),
+                p.max_fps.is_none_or(
+                    |v| (1..=if params["codec"] == "hybrid" { 60 } else { 10 }).contains(&v)
+                ),
                 "LIMIT_EXCEEDED"
             );
         }
@@ -504,6 +542,9 @@ fn validate(method: &str, params: &Value) -> Result<()> {
         }
         "browser.page.command" => {
             parse::<protocol::BrowserPageCommandParams>(params)?;
+            if params["op"] == "input" {
+                validate_input(&params["event"])?;
+            }
         }
         "browser.annotation.command" => {
             parse::<protocol::BrowserAnnotationCommandParams>(params)?;
@@ -631,6 +672,16 @@ impl Session {
         id(&ctx["gatewayGeneration"])?;
         let write = !is_read(method);
         let op = params["op"].as_str().unwrap_or(method);
+        let input = method == "browser.page.command" && op == "input";
+        let hybrid = method == "browser.session.subscribe" && params["codec"] == "hybrid";
+        if input || hybrid {
+            ensure!(
+                client.interactive
+                    && self.browser_authority().interactive(&self.host, &self.peer)
+                    && (!hybrid || params["frames"] == true),
+                "FORBIDDEN"
+            );
+        }
         let required = permissions(method, op, params["frames"] == true);
         ensure!(params["frames"] != true || client.frames, "FORBIDDEN");
         ensure!(
@@ -794,6 +845,7 @@ impl Session {
             }
             let fence = &params["fence"];
             page.validate(fence)?;
+            ensure!(!page.input_pending.get(), "CONTROL_BUSY");
             let state = page.snapshot();
             if method == "browser.page.command" {
                 page.validate_tab(params)?;
@@ -834,6 +886,9 @@ impl Session {
             );
             match method {
                 "browser.control.take" => ensure!(state["owner"] == "agent", "CONTROL_BUSY"),
+                "browser.page.command" if input && params["event"]["kind"] == "resize" => {
+                    ensure!(!page.busy(), "CONTROL_BUSY")
+                }
                 "browser.close" => {}
                 _ => ensure!(state["owner"] == "human", "FORBIDDEN"),
             }
@@ -853,7 +908,11 @@ impl Session {
             }
             return Err(error);
         }
-        page.begin(method);
+        if input {
+            page.input_pending.set(true);
+        } else {
+            page.begin(method);
+        }
         let intent = crate::server::browser_service::Intent::mint(
             &page,
             method,
@@ -873,6 +932,9 @@ impl Session {
             let result = page
                 .perform(&host, &operation, &input, &key, intent, &policy)
                 .await;
+            if policy.contains(&Permission::DesktopInput) {
+                page.input_pending.set(false);
+            }
             let result = page.authorized(&host, &policy).and(result);
             let value = match result {
                 Ok(extra) => {
@@ -957,6 +1019,24 @@ mod tests {
             p["userIntent"] = json!(true);
             assert!(validate("browser.transfer.command", &p).is_ok());
         }
+    }
+    #[test]
+    fn desktop_input_is_closed_and_hybrid_is_opt_in() {
+        let page = json!({"target":{"projectId":"p","threadId":"t","serviceGeneration":"s"},"pageId":uuid(),"providerGeneration":uuid(),"sessionId":uuid()});
+        let fence = json!({"page":page,"documentGeneration":1,"pageGeneration":1,"controlEpoch":1});
+        let mut input =
+            json!({"op":"input","fence":fence,"event":{"kind":"insertText","text":"中文"}});
+        assert!(validate("browser.page.command", &input).is_ok());
+        input["event"]["expression"] = json!("invalid");
+        assert!(validate("browser.page.command", &input).is_err());
+        input["event"] = json!({"kind":"Runtime.evaluate","text":"invalid"});
+        assert!(validate("browser.page.command", &input).is_err());
+        input["event"] = json!({"kind":"resize","width":1921,"height":700});
+        assert!(validate("browser.page.command", &input).is_err());
+        let mut stream = json!({"page":page,"frames":true,"maxFps":60,"codec":"hybrid"});
+        assert!(validate("browser.session.subscribe", &stream).is_ok());
+        stream["codec"] = json!("jpeg");
+        assert!(validate("browser.session.subscribe", &stream).is_err());
     }
     #[test]
     fn browser_input_rejects_extra_fields_and_resource_overflow() {

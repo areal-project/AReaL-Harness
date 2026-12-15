@@ -36,6 +36,33 @@ function packet(fields: Record<string, unknown> = {}, data = jpeg) {
   bytes.set(data, 4 + header.length);
   return bytes.buffer;
 }
+test("lossless desktop frames require a matching hybrid subscription, dimensions and fence", () => {
+  const hybrid = structuredClone(sub);
+  hybrid.stream = { ...sub.stream!, codec: "hybrid", maxBytes: 8388608, maxFps: 60 };
+  const data = new Uint8Array(36);
+  const view = new DataView(data.buffer);
+  [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, 3840, 2160, 0, 0x49454e44, 0xae426082].forEach((v, i) =>
+    view.setUint32(i * 4, v),
+  );
+  const header = {
+    codec: "png",
+    width: 3840,
+    height: 2160,
+    viewport: { width: 1920, height: 1080, scale: 2 },
+  };
+  const frame = packet(header, data);
+  expect(decodeBrowserFrame(frame, hybrid, 0)?.image.type).toBe("image/png");
+  expect(decodeBrowserFrame(frame, sub, 0)).toBeUndefined();
+  for (const change of [
+    { viewport: undefined },
+    { width: 3839 },
+    { fence: { ...fence, controlEpoch: 2 } },
+  ])
+    expect(decodeBrowserFrame(packet({ ...header, ...change }, data), hybrid, 0)).toBeUndefined();
+  data[35] = 0;
+  expect(decodeBrowserFrame(packet(header, data), hybrid, 0)).toBeUndefined();
+});
+
 describe("browser JPEG", () => {
   test("accepts exact limits and frame gaps", () => {
     expect(decodeBrowserFrame(packet(), sub, 0)?.jpeg.size).toBe(jpeg.length);
@@ -159,4 +186,94 @@ test("candidate never falls back or replays a pending take; release means page c
     "command.read",
     "browser.close",
   ]);
+});
+
+test("desktop navigation waits for one confirmed take and uses the new epoch", async () => {
+  const browser = new HostBrowser({ target });
+  const calls: string[] = [];
+  const state = structuredClone(sub.state);
+  let takeId: string | undefined;
+  browser.connect(
+    {
+      close() {},
+      request: async () => structuredClone(sub),
+      write: async (method, params, _, commandId) => {
+        calls.push(method);
+        if (method === "browser.control.take") {
+          takeId = commandId;
+          return { commandId, admissionState: "pending" };
+        }
+        if (method === "command.read") {
+          expect(params.commandId).toBe(takeId);
+          state.owner = "human";
+          state.fence.controlEpoch++;
+          state.revision++;
+          return {
+            browserResult: structuredClone({
+              commandId: takeId,
+              admissionState: "accepted",
+              state,
+            }),
+          };
+        }
+        if (method === "browser.page.command") {
+          expect(params.fence).toEqual(state.fence);
+          state.fence.controlEpoch++;
+          state.revision++;
+        }
+        return structuredClone({
+          method,
+          op: params.op,
+          commandId,
+          admissionState: "accepted",
+          submissionUnknown: false,
+          state,
+        });
+      },
+    },
+    new Set([
+      "browser.session.open",
+      "browser.session.subscribe",
+      "browser.control.take",
+      "browser.page.command",
+    ]),
+    true,
+  );
+  const { preview } = candidatePreview(browser);
+  await preview({ ...target, operation: "newPage" });
+  const shown = await preview({ ...target, operation: "show", pageId: "page" });
+  expect(shown.url).toBe("about:blank");
+  const next = await preview({
+    ...target,
+    operation: "navigate",
+    pageId: "page",
+    url: "https://example.org/",
+  });
+  expect(next.url).toBe("https://example.org/");
+  expect(calls).toEqual([
+    "browser.session.open",
+    "browser.control.take",
+    "command.read",
+    "browser.page.command",
+  ]);
+});
+test("state subscriber cannot supersede a pending live viewport on blank open", async () => {
+  const browser = new HostBrowser({ target });
+  const close: string[] = [];
+  browser.connect({
+    close() {},
+    request: async (method, params) => {
+      if (method === "subscription.close") {
+        close.push(String(params.subscriptionId));
+        return { closed: true };
+      }
+      return params.frames
+        ? structuredClone(sub)
+        : { ...sub, stream: undefined, subscriptionId: "state" };
+    },
+  });
+  await Promise.all([browser.show(fence), browser.show(fence, false)]);
+  expect(close).not.toContain("sub");
+  await browser.hide();
+  expect(close).toContain("sub");
 });

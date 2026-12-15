@@ -92,7 +92,9 @@ export function decodeBrowserFrame(
   subscription: BrowserSessionSubscribeResult,
   last: number,
 ) {
-  if (bytes.byteLength < 5 || bytes.byteLength > 4 + 2048 + 524288 || !subscription.stream) return;
+  const hybrid = subscription.stream?.codec === "hybrid";
+  const limit = hybrid ? 8388608 : 524288;
+  if (bytes.byteLength < 5 || bytes.byteLength > 4 + 2048 + limit || !subscription.stream) return;
   const n = new DataView(bytes).getUint32(0, false);
   if (!n || n > 2048 || 4 + n >= bytes.byteLength) return;
   try {
@@ -102,7 +104,7 @@ export function decodeBrowserFrame(
     const data = new Uint8Array(bytes, 4 + n);
     if (
       h.v !== 1 ||
-      h.codec !== "jpeg" ||
+      (h.codec !== "jpeg" && !(hybrid && h.codec === "png")) ||
       h.streamId !== subscription.stream.streamId ||
       h.subscriptionId !== subscription.subscriptionId ||
       subscription.state.phase !== "ready" ||
@@ -114,17 +116,43 @@ export function decodeBrowserFrame(
       !Number.isInteger(h.width) ||
       !Number.isInteger(h.height) ||
       h.width < 1 ||
-      h.width > 1920 ||
+      h.width > (hybrid ? 3840 : 1920) ||
       h.height < 1 ||
-      h.height > 1080 ||
+      h.height > (hybrid ? 2160 : 1080) ||
       h.payloadBytes !== data.length ||
-      data.length > 524288 ||
-      data[0] !== 255 ||
-      data[1] !== 216 ||
-      data.at(-2) !== 255 ||
-      data.at(-1) !== 217
+      data.length > limit ||
+      data.length > subscription.stream.maxBytes
     )
       return;
+    if (
+      hybrid &&
+      (!h.viewport ||
+        !Number.isInteger(h.viewport.width) ||
+        h.viewport.width < 1 ||
+        h.viewport.width > 1920 ||
+        !Number.isInteger(h.viewport.height) ||
+        h.viewport.height < 1 ||
+        h.viewport.height > 1080)
+    )
+      return;
+    if (h.codec === "png") {
+      const view = new DataView(bytes, 4 + n);
+      if (
+        data.length < 33 ||
+        view.getUint32(0) !== 0x89504e47 ||
+        view.getUint32(4) !== 0x0d0a1a0a ||
+        view.getUint32(8) !== 13 ||
+        view.getUint32(12) !== 0x49484452 ||
+        view.getUint32(16) !== h.width ||
+        view.getUint32(20) !== h.height ||
+        view.getUint32(data.length - 8) !== 0x49454e44 ||
+        view.getUint32(data.length - 4) !== 0xae426082
+      )
+        return;
+      const image = new Blob([data], { type: "image/png" });
+      return { header: h, image, jpeg: image };
+    }
+    if (data[0] !== 255 || data[1] !== 216 || data.at(-2) !== 255 || data.at(-1) !== 217) return;
     // 解码前先核 JPEG SOF，避免由伪造的小尺寸头触发过大分配。
     const view = new DataView(bytes, 4 + n);
     for (let i = 2; i + 4 < data.length;) {
@@ -134,7 +162,8 @@ export function decodeBrowserFrame(
       if ([192, 193, 194].includes(data[i + 1])) {
         if (length < 7 || view.getUint16(i + 5) !== h.height || view.getUint16(i + 7) !== h.width)
           return;
-        return { header: h, jpeg: new Blob([data], { type: "image/jpeg" }) };
+        const image = new Blob([data], { type: "image/jpeg" });
+        return { header: h, image, jpeg: image };
       }
       i += 2 + length;
     }
@@ -150,18 +179,22 @@ export class HostBrowser {
   private seq = 0;
   private revision = 0;
   private decoding = false;
+  private queued?: ArrayBuffer;
+  private showing?: Promise<void>;
+  interactive = false;
   private state?: BrowserState;
   pages: BrowserFence["page"][] = [];
   supports(method: Method) {
     return this.negotiated?.has(method) ?? false;
   }
   onState?: (state?: BrowserState) => void;
-  onFrame?: (image?: ImageBitmap) => void;
+  onFrame?: (image?: ImageBitmap, viewport?: Size) => void;
   constructor(readonly config: BrowserCandidate) {}
   get ready() {
     return !!this.connection;
   }
-  connect(transport?: ReadTransport, methods?: ReadonlySet<string>) {
+  connect(transport?: ReadTransport, methods?: ReadonlySet<string>, interactive = false) {
+    this.interactive = interactive;
     this.negotiated = methods;
     this.connection = transport;
     this.invalidate();
@@ -169,6 +202,8 @@ export class HostBrowser {
   private invalidate() {
     this.revision++;
     this.subscription = undefined;
+    this.showing = undefined;
+    this.queued = undefined;
     this.pages = [];
     this.state = undefined;
     this.onFrame?.();
@@ -222,13 +257,17 @@ export class HostBrowser {
   }
   async frame(bytes: ArrayBuffer) {
     const sub = this.subscription;
-    if (!sub || this.decoding) return;
+    if (!sub) return;
+    if (this.decoding) {
+      this.queued = bytes;
+      return;
+    }
     const result = decodeBrowserFrame(bytes, sub, this.seq);
     if (!result) return;
     this.seq = result.header.seq;
     this.decoding = true;
     try {
-      const image = await createImageBitmap(result.jpeg);
+      const image = await createImageBitmap(result.image);
       try {
         if (
           sub === this.subscription &&
@@ -237,7 +276,7 @@ export class HostBrowser {
           image.width === result.header.width &&
           image.height === result.header.height
         )
-          this.onFrame?.(image);
+          this.onFrame?.(image, result.header.viewport);
       } finally {
         image.close();
       }
@@ -245,6 +284,9 @@ export class HostBrowser {
       /* 丢弃损坏的图像。 */
     } finally {
       this.decoding = false;
+      const next = this.queued;
+      this.queued = undefined;
+      if (next) void this.frame(next);
     }
   }
   query<M extends BrowserQuery>(method: M, params: Params<M>) {
@@ -425,7 +467,8 @@ export class HostBrowser {
     if (method === "browser.session.open") this.pages = [ack.state.fence.page];
     if (tabChange) this.pages = result.pages as BrowserFence["page"][];
     if (ack.state.cleanupConfirmed) this.pages = [];
-    this.publish(ack.state);
+    if (!("op" in params && params.op === "input" && equal(ack.state, this.state)))
+      this.publish(ack.state);
     if (this.connection !== connection) throw Error("Browser disconnected");
     return result as Result<M>;
   }
@@ -434,18 +477,33 @@ export class HostBrowser {
       "browser.session.open",
       {
         target: this.config.target,
-        viewport: { width: 800, height: 600, scale: 1 },
+        viewport: { width: 800, height: 600, scale: this.interactive ? 2 : 1 },
         ...(initialUrl ? { initialUrl } : {}),
       },
       crypto.randomUUID(),
     );
   }
   async show(fence: BrowserFence, frames = true, refresh = false) {
+    if (this.showing && !refresh) return this.showing;
+    if (!frames) return this.subscribe(fence, false, refresh);
+    const pending = this.subscribe(fence, true, refresh);
+    this.showing = pending;
+    try {
+      await pending;
+    } finally {
+      if (this.showing === pending) this.showing = undefined;
+    }
+  }
+  private async subscribe(fence: BrowserFence, frames: boolean, refresh: boolean) {
     if (!refresh && this.subscription && (!frames || this.subscription.stream)) return;
     const previous = this.subscription;
     const revision = ++this.revision;
     const connection = this.connection;
-    const sub = await this.call("browser.session.subscribe", { page: fence.page, frames });
+    const sub = await this.call("browser.session.subscribe", {
+      page: fence.page,
+      frames,
+      ...(frames && this.interactive ? { codec: "hybrid" as const, maxFps: 60 } : {}),
+    });
     if (
       (frames && !sub.stream) ||
       revision !== this.revision ||
@@ -456,6 +514,7 @@ export class HostBrowser {
         { subscriptionId: sub.subscriptionId },
         this.config.target,
       );
+      if (revision === this.revision) throw Error("Browser subscription mismatch");
       return;
     }
     this.seq = 0;
@@ -469,6 +528,7 @@ export class HostBrowser {
       );
   }
   async hide() {
+    this.showing = undefined;
     this.revision++;
     const sub = this.subscription;
     this.subscription = undefined;

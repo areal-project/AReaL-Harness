@@ -301,6 +301,45 @@ impl Page {
     pub fn fail(&self) {
         self.change("crash", "closed", "failed");
     }
+    async fn desktop_input(
+        &self,
+        host: &Host,
+        params: &Value,
+        fence: &Value,
+        required: &Permissions,
+        intent: &Intent,
+        command: &str,
+    ) -> Result<Value> {
+        let check = || {
+            self.authorized(host, required)?;
+            intent.verify(host, self, "browser.page.command", params, command)?;
+            self.validate(fence)
+        };
+        check()?;
+        let event = &params["event"];
+        let resize = event["kind"] == "resize";
+        let viewport = json!({"width":event["width"],"height":event["height"],"scale":2});
+        if !resize || *self.viewport.borrow() != viewport {
+            let response = host
+                .browsers()
+                .deployment()?
+                .request_checked("desktopInput", fence, event, check)
+                .await?;
+            check()?;
+            if response["rejected"] == true {
+                return Ok(json!({"error":{"code":"STALE_GENERATION"}}));
+            }
+            ensure!(response["confirmed"] == true, "PROVIDER_LOST");
+            if resize {
+                ensure!(response["viewport"] == viewport, "PROVIDER_LOST");
+                self.viewport.replace(viewport);
+            }
+            self.plan.take();
+            self.capture.take();
+            self.selection.take();
+        }
+        Ok(json!({"method":"browser.page.command","op":"input","state":self.snapshot()}))
+    }
     pub async fn perform(
         &self,
         host: &Host,
@@ -343,6 +382,11 @@ impl Page {
             let value = json!({"method":method, "op":"registerDocument","documentRef":document.reference,"state":self.snapshot()});
             self.document.replace(Some(document));
             return Ok(value);
+        }
+        if required.contains(&Permission::DesktopInput) {
+            return self
+                .desktop_input(host, params, &fence, required, &intent, command)
+                .await;
         }
         let mut input = params.clone();
         input["commandId"] = json!(command);
@@ -420,6 +464,18 @@ impl Page {
                 extra = (handler.handle)(host, self, params, &result).await?;
                 ensure!(self.state.borrow()["fence"] == fence, "STALE_GENERATION");
                 self.authorized(host, required)?;
+                if method == "browser.profile.command"
+                    && params["op"] == "devtools"
+                    && let Some(next) = result.get("next")
+                {
+                    let mut expected = fence.clone();
+                    for key in ["pageGeneration", "documentGeneration", "controlEpoch"] {
+                        expected[key] = json!(fence[key].as_u64().context("PROVIDER_LOST")? + 1);
+                    }
+                    ensure!(next == &expected, "PROVIDER_LOST");
+                    self.document.take();
+                    self.state.borrow_mut()["fence"] = expected;
+                }
                 self.change("control", "human", "ready");
                 if let Some(event) = (handler.event)(&extra) {
                     self.emit(event);
@@ -472,7 +528,10 @@ impl BrowserService {
         let required = permissions(method, "", pixels);
         page.authorized(host, &required)?;
         ensure!(
-            state["owner"] == "agent" && state["phase"] == "ready" && !page.executing.get(),
+            state["owner"] == "agent"
+                && state["phase"] == "ready"
+                && !page.executing.get()
+                && !page.input_pending.get(),
             "CONTROL_BUSY"
         );
         let args = &params["arguments"];

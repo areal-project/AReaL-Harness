@@ -15,7 +15,7 @@ export function desktopBrowser(
   const listeners = new Set<(event: Data) => void>();
   let connection: Parameters<HostBrowser["connect"]> = [];
   let visible: Binding | undefined;
-  let display: ((image?: ImageBitmap) => void) | undefined;
+  let display: HostBrowser["onFrame"];
   const channel: Channel = {
     connect(...args) {
       connection = args;
@@ -46,8 +46,8 @@ export function desktopBrowser(
       if (sessions.get(key) !== binding) return;
       for (const listener of listeners) listener({ ...value, projectId });
     });
-    view.browserFrames?.((image) => {
-      if (visible === binding) display?.(image);
+    view.browserFrames?.((image, viewport) => {
+      if (visible === binding) display?.(image, viewport);
     });
     return binding;
   }

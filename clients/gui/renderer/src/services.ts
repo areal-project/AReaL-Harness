@@ -316,7 +316,9 @@ export interface PlatformServices {
     operation: "clearCache" | "clearAll" | "status";
   }): Promise<Data>;
   browserRuntime?: import("@areal/client").RuntimeRequest;
-  browserFrames?(listener: (image?: ImageBitmap) => void): () => void;
+  browserFrames?(
+    listener: (image?: ImageBitmap, viewport?: { width: number; height: number }) => void,
+  ): () => void;
   onPreviewEvent?(listener: (event: Data) => void): () => void;
 }
 export type PreparedCreator = CommandResponse<"prepareCreator">;

@@ -44,6 +44,7 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub(super) struct ClientEntry {
+    pub interactive: bool,
     pub desktop: Option<super::loopback::DesktopTicket>,
     pub frames: bool,
     pub subscriptions: Rc<RefCell<Subscriptions>>,
@@ -68,6 +69,7 @@ pub(super) enum Permission {
     Capture,
     Manage,
     LocalHuman,
+    DesktopInput,
 }
 pub(super) type Permissions = std::collections::BTreeSet<Permission>;
 
@@ -86,6 +88,9 @@ pub(super) fn permissions(method: &str, op: &str, frames: bool) -> Permissions {
     let mut required = Permissions::from([Observe, View]);
     if !is_read(method) {
         required.extend([Submit, Browse]);
+    }
+    if method == "browser.page.command" && op == "input" {
+        required.extend([LocalHuman, DesktopInput]);
     }
     if frames || method == "browser.capture" || op == "captureStyleTrialAfter" {
         required.insert(Capture);
@@ -138,9 +143,21 @@ pub(super) struct Page {
     document: RefCell<Option<transfer::Document>>,
     capture: RefCell<Option<Value>>,
     plan: RefCell<Option<String>>,
+    pub input_pending: std::cell::Cell<bool>,
     executing: std::cell::Cell<bool>,
     drained: tokio::sync::Notify,
     updates: tokio::sync::broadcast::Sender<Value>,
+}
+impl Authority {
+    pub fn interactive(&self, host: &Host, principal: &str) -> bool {
+        principal == "local-desktop"
+            && self.remote.is_none()
+            && self.device.is_none()
+            && self
+                .desktop
+                .as_ref()
+                .is_some_and(|ticket| ticket.current(host))
+    }
 }
 impl Host {
     pub(super) fn browsers(&self) -> &BrowserService {
@@ -269,6 +286,7 @@ impl BrowserService {
             selection: Default::default(),
             document: Default::default(),
             plan: Default::default(),
+            input_pending: Default::default(),
             executing: Default::default(),
             drained: Default::default(),
             updates: tokio::sync::broadcast::channel(32).0,
@@ -308,6 +326,7 @@ impl BrowserService {
         self.clients.borrow_mut().insert(
             connection.into(),
             ClientEntry {
+                interactive: false,
                 desktop,
                 frames,
                 subscriptions: subscriptions.clone(),
@@ -320,6 +339,17 @@ impl BrowserService {
             frames,
             subscriptions,
         }
+    }
+    pub fn enable_interactive(&self, connection: &str, host: &Host) -> bool {
+        let mut clients = self.clients.borrow_mut();
+        let Some(client) = clients.get_mut(connection) else {
+            return false;
+        };
+        client.interactive = client
+            .desktop
+            .as_ref()
+            .is_some_and(|ticket| ticket.current(host));
+        client.interactive
     }
     pub fn client(&self, connection: &str) -> Option<ClientEntry> {
         self.clients.borrow().get(connection).cloned()

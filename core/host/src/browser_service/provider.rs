@@ -225,6 +225,10 @@ impl Deployment {
         target: &Value,
         required: &Permissions,
     ) -> Result<Value> {
+        ensure!(
+            !required.contains(&Permission::DesktopInput) || authority.interactive(host, principal),
+            "FORBIDDEN"
+        );
         if !self.candidate {
             let slots = host.slots.borrow();
             let slot = slots.get(project).context("FORBIDDEN")?;
@@ -351,9 +355,18 @@ impl Deployment {
             }
             crate::wire::write(&mut stream, &message).await?;
             authorize()?;
-            let reply = crate::wire::read(&mut BufReader::new(stream))
-                .await?
-                .context("PROVIDER_LOST")?;
+            let limit = if method == "frame" && params["codec"] == "hybrid" {
+                12 * 1024 * 1024
+            } else {
+                crate::wire::MAX_FRAME
+            };
+            let reply = crate::wire::read_buffered_limit(
+                &mut BufReader::new(stream),
+                &mut Vec::new(),
+                limit,
+            )
+            .await?
+            .context("PROVIDER_LOST")?;
             self.current()?;
             authorize()?;
             ensure!(

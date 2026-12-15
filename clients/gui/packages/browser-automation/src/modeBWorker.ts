@@ -1,3 +1,5 @@
+import { DesktopCast, sendInput } from "./modeBDesktop.js";
+import type { BrowserDesktopInput } from "../../remote-client/generated/host-protocol.js";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { randomUUID, createHash } from "node:crypto";
@@ -60,6 +62,9 @@ type Input = {
     controlEpoch: number;
   };
   params: PageInput & {
+    inspect?: boolean;
+    codec?: string;
+    streamId?: string;
     approvedDocument?: { scope: { canonicalFile: string; kind: string }; entryDigest: string };
     captureGranted?: boolean;
     trustedDocument?: TrustedDocument;
@@ -76,7 +81,7 @@ type Input = {
   };
 };
 import { Pages, type PageInput, type Viewport } from "./modeBPages.js";
-import { NetworkPolicy } from "./modeBPolicy.js";
+import { NetworkPolicy, permits } from "./modeBPolicy.js";
 import { annotation } from "./features/annotation.js";
 import { transfer, openDocument, revokeDocument } from "./features/transfer.js";
 import { profile } from "./features/profile.js";
@@ -197,6 +202,7 @@ async function run() {
   const transfers = new WeakMap<ModeBSidecar, Transfers>();
   await network.install(context);
   const pages = new Pages(context, network);
+  const cast = new DesktopCast();
   const tools = new WeakMap<ModeBSidecar, BrowserTools>();
   const lifecycle = new Map<string, string>();
   const created = new Set<string>();
@@ -227,13 +233,58 @@ async function run() {
       // 调整视口和首次导航都可能激活窗口。仅在确认隐藏后发布可执行的会话。
       await side.confirmHidden();
       await side.input.send("Page.resetNavigationHistory");
-      tab.generation = 1;
+      tab.generation = fence.documentGeneration;
+      if (p.inspect && headed) {
+        await side.userTakeover();
+        await side.openDevTools();
+      }
       epoch = side.snapshot().identity.controlEpoch;
       current = fence;
-      return { confirmed: true };
+      return { confirmed: true, ...(p.inspect && headed ? { devtools: true } : {}) };
     }
     if (!side || !current) throw Error();
     const page = side;
+    if (method === "prepareInspector") {
+      const tab = pages.tabs.get(id);
+      const initialUrl = page.page.url();
+      if (
+        !tab ||
+        pages.tabs.size !== 1 ||
+        page.snapshot().owner !== "human" ||
+        tools.get(page)?.commands.pending ||
+        (initialUrl !== "about:blank" && !permits(initialUrl, await network.ports())) ||
+        !same(current, fence) ||
+        tab.generation !== fence.documentGeneration ||
+        page.page.url() !== initialUrl
+      )
+        return { rejected: true };
+      cast.stop();
+      return { confirmed: true, initialUrl, viewport: tab.viewport };
+    }
+    if (method === "desktopInput") {
+      const event = p as unknown as BrowserDesktopInput;
+      const tab = pages.tabs.get(id);
+      if (
+        !same(current, fence) ||
+        !tab ||
+        tab.generation !== fence.documentGeneration ||
+        page.page.isClosed() ||
+        (event.kind !== "resize" && page.snapshot().owner !== "human") ||
+        tools.get(page)?.commands.pending ||
+        (await page.devtoolsActive())
+      )
+        return { rejected: true };
+      capture = selection = undefined;
+      tools.get(page)?.clear();
+      if (event.kind === "resize") {
+        cast.stop();
+        await pages.resize(tab, { width: event.width, height: event.height, scale: 2 });
+        return { confirmed: true, viewport: tab.viewport };
+      }
+      await sendInput(page.input, event);
+      return { confirmed: true };
+    }
+    if (method !== "frame") cast.stop();
     if (method === "browser.page.command" && same(current, fence)) {
       let next: string | undefined;
       try {
@@ -281,7 +332,12 @@ async function run() {
       return { confirmed: true };
     }
     if (page.page.isClosed() || page.snapshot().owner === "closed") return { crashed: true };
-    if (pages.tabs.get(id)?.generation !== current.documentGeneration) {
+    // 已派发的点击可能在排空期间提交新文档。只允许原页面下一纪元完成接管，
+    // 后续帧仍须走 sync 才能使用新文档，旧坐标和文本不能投递到新页面。
+    if (
+      method !== "browser.control.take" &&
+      pages.tabs.get(id)?.generation !== current.documentGeneration
+    ) {
       if (method === "frame" && same(current, fence)) {
         invalidate(page, true);
         return { changed: true, documentGeneration: pages.tabs.get(id)?.generation };
@@ -396,6 +452,15 @@ async function run() {
       )
         return { blocked: true };
       const frame = method === "frame";
+      if (frame && p.codec === "hybrid" && p.streamId) {
+        const result = await cast.pull(
+          page.input,
+          pages.tabs.get(id)!.viewport,
+          fence.controlEpoch,
+          p.streamId,
+        );
+        return valid() && !(await controls.devtoolsActive()) ? result : { blocked: true };
+      }
       const snapshot =
         !frame && p.mode === "viewport"
           ? await freeze(page, pages.tabs.get(id)!.viewport)
