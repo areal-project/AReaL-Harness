@@ -1,0 +1,19 @@
+clients/gui/renderer/src/TaskCatalogNotice.tsx
+  s_1ffa09471c86c6::t_e91f3452efcfa1 52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fbd862a86c341079ebacbd7b45b544384b529640",
+  "prompts": {},
+  "sessions": {
+    "s_1ffa09471c86c6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27855-68b6-7212-8b71-e9f8fffb48c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
