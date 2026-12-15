@@ -437,3 +437,147 @@ test("a later document replaces the new-tab empty state even without an address 
   browser.onState?.({ ...state, fence: { ...state.fence, documentGeneration: 2 } });
   expect((await preview({ ...target, operation: "state" })).url).not.toBe("about:blank");
 });
+
+function liveDesktop() {
+  const browser = new HostBrowser({ target });
+  const view = candidatePreview(browser);
+  const state = { ...sub.state, owner: "human" as const };
+  browser.connect(
+    {
+      close() {},
+      request: async () => ({ ...sub, state, stream: { ...sub.stream, codec: "hybrid" } }),
+    },
+    undefined,
+    true,
+  );
+  browser.pages = [page];
+  let sequence = 0;
+  const update = (fields: Partial<import("@areal/client/protocol").BrowserUpdated>) =>
+    browser.event({
+      event: "browser.updated",
+      subscriptionId: "sub",
+      cause: "navigation",
+      sequence: ++sequence,
+      state,
+      ...fields,
+    });
+  return {
+    browser,
+    view,
+    state,
+    update,
+    read: () => view.preview({ ...target, operation: "state" }),
+  };
+}
+
+test("committed link, back and forward use Chromium addresses and capabilities", async () => {
+  const { browser, state, read, update } = liveDesktop();
+  await browser.show(fence);
+  for (const [generation, title] of [
+    [2, "B"],
+    [3, "A"],
+    [4, "B"],
+  ] as const) {
+    const navigation = {
+      title,
+      url: "https://example.org/" + title,
+      canGoBack: title === "B",
+      canGoForward: title === "A",
+      inspecting: false,
+    };
+    const committed = {
+      ...state,
+      revision: generation,
+      fence: { ...fence, documentGeneration: generation },
+    };
+    update({ state: committed });
+    expect((await read()).url).toBe("");
+    update({ state: committed, navigation });
+    expect((await read()).browser).toMatchObject(navigation);
+    expect((await read()).url).toBe(navigation.url);
+  }
+});
+
+test("inspector handoff is visible until the inspector closes", async () => {
+  const { browser, read, update } = liveDesktop();
+  await browser.show(fence);
+  for (const inspecting of [true, false]) {
+    update({
+      navigation: {
+        title: "A",
+        url: "https://example.org/",
+        canGoBack: false,
+        canGoForward: false,
+        inspecting,
+      },
+    });
+    expect((await read()).browser.inspecting).toBe(inspecting);
+  }
+});
+
+test("a rejected handoff preserves the desktop frame but changing generation clears it", async () => {
+  const { browser, state, update } = liveDesktop();
+  await browser.show(fence);
+  let clears = 0;
+  browser.onFrame = () => clears++;
+  update({ state: { ...state, owner: "transferring", phase: "draining", revision: 2 } });
+  update({ cause: "blocked", state: { ...state, revision: 3 } });
+  expect(clears).toBe(0);
+  update({ state: { ...state, revision: 4, fence: { ...fence, pageGeneration: 2 } } });
+  expect(clears).toBe(1);
+});
+
+test("a stale input rejection after createTab never selects the old page", async () => {
+  const browser = new HostBrowser({ target });
+  const view = candidatePreview(browser);
+  const stale = gate();
+  const started = gate();
+  const created = { ...page, pageId: "new" };
+  const state = { ...sub.state, owner: "human" as const };
+  browser.connect(
+    {
+      close() {},
+      request: async () => ({ ...sub, state }),
+      write: async (method, params, _, commandId) => {
+        if (params.op === "input") {
+          started.resolve();
+          await stale.promise;
+          throw Error("STALE_GENERATION");
+        }
+        return {
+          method,
+          op: params.op,
+          commandId,
+          admissionState: "accepted",
+          submissionUnknown: false,
+          state: {
+            ...state,
+            revision: 2,
+            fence: { ...fence, page: created, pageGeneration: 2, controlEpoch: 2 },
+          },
+          pages: [page, created],
+        };
+      },
+    },
+    undefined,
+    true,
+  );
+  browser.pages = [page];
+  await browser.show(fence);
+  const input = view.preview({
+    ...target,
+    operation: "input",
+    pageId: "page",
+    pageGeneration: 1,
+    documentGeneration: 1,
+    event: { kind: "insertText", text: "a" },
+  });
+  await started.promise;
+  const receipt = await view.preview({ ...target, operation: "newPage" });
+  expect(receipt.workspace.selectedPageId).toBe("new");
+  stale.resolve();
+  await expect(input).rejects.toThrow("STALE_GENERATION");
+  const result = await view.preview({ ...target, operation: "state" });
+  expect(result.browser.pageId).toBe("new");
+  expect(result.url).toBe("about:blank");
+});

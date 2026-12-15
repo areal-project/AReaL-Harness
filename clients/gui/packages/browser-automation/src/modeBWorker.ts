@@ -203,6 +203,8 @@ async function run() {
   await network.install(context);
   const pages = new Pages(context, network);
   const cast = new DesktopCast();
+  let lastHistory = "",
+    nextHistory = 0;
   const tools = new WeakMap<ModeBSidecar, BrowserTools>();
   const lifecycle = new Map<string, string>();
   const created = new Set<string>();
@@ -451,22 +453,40 @@ async function run() {
     }
     if (!same(current, fence)) throw Error();
     if (method === "frame" || method === "browser.capture") {
-      if (
-        tools.get(page)?.commands.pending ||
-        (!visible && method === "frame") ||
-        (await controls.devtoolsActive())
-      )
-        return { blocked: true };
       const frame = method === "frame";
+      if (tools.get(page)?.commands.pending || (!visible && frame)) return { blocked: true };
+      const inspecting = await controls.devtoolsActive();
       if (frame && p.codec === "hybrid" && p.streamId) {
+        // 静止帧也要同步标题。新文档、切页和检查器切换立即采样，其他时刻限制 CDP 调用。
+        const key = JSON.stringify([fence, p.streamId, inspecting]);
+        let navigation;
+        if (key !== lastHistory || Date.now() >= nextHistory) {
+          const { entries, currentIndex } = await page.input.send("Page.getNavigationHistory");
+          const entry = entries[currentIndex];
+          if (entry && entry.url === page.page.url() && valid()) {
+            navigation = {
+              url: entry.url,
+              title: entry.title.slice(0, 512),
+              canGoBack: currentIndex > 0,
+              canGoForward: currentIndex + 1 < entries.length,
+              inspecting,
+            };
+            lastHistory = key;
+            nextHistory = Date.now() + 300;
+          }
+        }
+        if (inspecting) return { blocked: true, navigation };
         const result = await cast.pull(
           page.input,
           pages.tabs.get(id)!.viewport,
           fence.controlEpoch,
           p.streamId,
         );
-        return valid() && !(await controls.devtoolsActive()) ? result : { blocked: true };
+        return valid() && !(await controls.devtoolsActive())
+          ? { ...result, navigation }
+          : { blocked: true };
       }
+      if (inspecting) return { blocked: true };
       const snapshot =
         !frame && p.mode === "viewport"
           ? await freeze(page, pages.tabs.get(id)!.viewport)

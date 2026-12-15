@@ -78,10 +78,16 @@ function Panel(){
     browser:{pageId:"page",control:ai?"agent":"human",canGoBack:true},workspace:{selectedPageId:"page",pages:[{pageId:"page",title:"Example",url}]}};
   const api={
     ...services,
+    onPreviewEvent: listener => {window.projectPage=(url,fields)=>{
+      snapshot.url=url;
+      Object.assign(snapshot.browser,fields);
+      listener({});
+    };return ()=>{window.projectPage=undefined}},
     openExternal:async url=>window.externalUrl=url,
     browserProfile:async input=>{window.calls.push(input.operation);return {completed:true,busy:false}},
     preview:async input=>{
       window.calls.push(input.operation);
+      if(input.operation==="standalone" && multi)throw {code:"CONTROL_BUSY"};
       if(input.operation==="external")return {webUrl:url};
       if(input.operation==="navigate")window.navigation=input.url;
       if(input.operation==="captureRegion")return {captureId:"capture"};
@@ -89,7 +95,7 @@ function Panel(){
       if(input.operation==="checkElement")return {valid:true};
       if(ai&&(input.operation==="takeover"||input.operation==="input"&&input.event.kind!=="resize")) setMode("page");
       if(window.fail&&input.operation==="reload")throw Error("Browser takeover required");
-      return snapshot;
+      return {...snapshot,workspace:{...snapshot.workspace,pages:multi?[...snapshot.workspace.pages,{pageId:"other"}]:snapshot.workspace.pages}};
     }
   };
   const thread={turns:[{status:"inProgress",items:ai?[{tool:"browser_v1",status:"inProgress"}]:[]}]};
@@ -222,6 +228,34 @@ try {
     await address.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
     "https://www.example.org/report?private=value",
   );
+  for (const path of ["publicB", "publicA", "publicB"]) {
+    const committed = "https://www.example.org/" + path;
+    await page.evaluate(
+      (url) => window.projectPage(url, { canGoForward: url.endsWith("A") }),
+      committed,
+    );
+    await address.click();
+    assert.equal(await address.inputValue(), committed);
+    assert.equal(await button("前进").isEnabled(), path === "publicA");
+  }
+  await page.evaluate(() =>
+    window.projectPage("https://www.example.org/publicB", { inspecting: true }),
+  );
+  await label("关闭开发者工具即可恢复预览").waitFor();
+  await shot("inspector");
+  await page.evaluate(() =>
+    window.projectPage("https://www.example.org/publicB", { inspecting: false }),
+  );
+  await label("关闭开发者工具即可恢复预览").waitFor({ state: "hidden" });
+  await page.evaluate(() => window.controls.setMulti(true));
+  await page.getByRole("tab", { name: "google.com" }).first().waitFor();
+  await frame();
+  await more.click();
+  await page.getByRole("menuitem", { name: "在独立窗口中打开（兜底登录）" }).click();
+  await label("关闭其他浏览器标签页后重试").waitFor();
+  assert(await page.locator("canvas").evaluate((el) => el.width > 0));
+  await shot("handoff-blocked");
+  await page.evaluate(() => window.controls.setMulti(false));
   for (const [input, url] of [
     ["localhost:3000", "http://localhost:3000/"],
     ["example.org/path", "https://example.org/path"],
@@ -299,6 +333,7 @@ try {
   await launcher.click();
   await item("新建浏览器标签页").click();
   await label("准备就绪，开始浏览").waitFor();
+  assert(await address.evaluate((el) => el === document.activeElement));
   await button("输入网址").click();
   assert(await address.evaluate((el) => el === document.activeElement));
   await page.evaluate(() => window.controls.setApplicationPreferences({ locale: "en" }));

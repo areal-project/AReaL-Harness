@@ -18,3 +18,11 @@ export function displayHost(url?: string) {
     return "";
   }
 }
+
+export function browserTabTitle(page?: { title: string; url: string }) {
+  if (!page) return "";
+  const host = displayHost(page.url);
+  const path = host && new URL(page.url).pathname;
+  const title = page.title !== page.url && page.title !== "about:blank" ? page.title : "";
+  return [title, host + (path === "/" ? "" : path)].filter(Boolean).join(" · ");
+}

@@ -106,3 +106,11 @@ test("browser errors distinguish busy, failed and unknown outcomes in both local
     expect(receipt.message).toBe(unknown.message);
   }
 });
+
+test.each(["en", "zh-CN"] as const)("explains blocked capture locally in %s", (locale) => {
+  const { message } = presentBrowserError((id) => catalogs[locale][id], {
+    code: "CAPTURE_BLOCKED",
+  });
+  expect(message).toMatch(/form|表单/i);
+  expect(message).not.toMatch(/手机连接|Mobile Connection/i);
+});

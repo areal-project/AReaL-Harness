@@ -193,6 +193,10 @@ export const errorMessages = {
     "zh-CN": "要打开的内容已不存在，或暂时打不开。",
     en: "This item no longer exists or can't be opened right now.",
   },
+  "errors.CAPTURE_BLOCKED": {
+    "zh-CN": "含表单或敏感信息的页面无法选取元素。请引用整页或换个页面。",
+    en: "Element capture is blocked on forms or sensitive pages. Attach the page or try another page.",
+  },
   "errors.CONTROL_BUSY": {
     "zh-CN": "浏览器正忙，请稍后再试。",
     en: "The browser is busy. Try again in a moment.",

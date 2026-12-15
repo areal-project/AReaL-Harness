@@ -1,5 +1,5 @@
 import React from "react";
-import { displayHost } from "../host-browser/address.js";
+import { browserTabTitle } from "../host-browser/address.js";
 import { projectUserState } from "../state/userStates.js";
 import { presentBrowserError } from "../errors/errorCopy.js";
 import { currentErrorText, currentTranslate } from "../errors/currentErrorText.js";
@@ -400,10 +400,7 @@ export function WorkspacePanels(props: WorkspacePanelsProps) {
                         const page = browserWorkspace.pages.find(
                           (page) => page.pageId === browserPageId(name),
                         );
-                        const title =
-                          page?.title && page.title !== page.url
-                            ? page.title
-                            : displayHost(page?.url);
+                        const title = browserTabTitle(page);
                         return (
                           (title || t("browser.chrome.tab")) +
                           (page?.resource === "suspended"

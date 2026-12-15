@@ -150,3 +150,20 @@ it("useBrowserWorkspace marks resolved on unowned browser:null state and stays u
   expect(web.resolved).toBe(false);
   expect(web.pages).toEqual([]);
 });
+
+it("an early selection event before the createTab receipt cannot strand the panel in the launcher", () => {
+  const render = () => hookRuntime.render(() => useWorkspacePanels());
+  let panels = render();
+  panels.commitOwner("p:t", []);
+  const tabs = ["terminal:a", "files", "file:README", "review", "side:a", "browser:old"];
+  panels.replaceTabs(tabs, () => true);
+  panels.selectPanel("browser:new");
+  const workspace = { selectedPageId: "new" };
+  const pages = [{ pageId: "old" }];
+  panels.reconcileBrowser("p:t", { workspace, pages });
+  panels = render();
+  panels.reconcileBrowser("p:t", { workspace, pages: [...pages, { pageId: "new" }] });
+  panels = render();
+  expect(panels.view.panel).toBe("browser:new");
+  expect(panels.view.panelTabs).toEqual([...tabs, "browser:new"]);
+});

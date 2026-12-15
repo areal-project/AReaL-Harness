@@ -3,7 +3,7 @@ import { transfer } from "./host-browser/transfer.js";
 import { profile } from "./host-browser/profile.js";
 export const browserFeatures = [annotation, transfer, profile];
 import type { HostBrowser } from "@areal/client";
-import type { BrowserState } from "@areal/client/protocol";
+import type { BrowserState, BrowserNavigation } from "@areal/client/protocol";
 import type { Data, PlatformServices, PreviewRequest } from "./services.js";
 
 // 每个浏览器会话只绑定一个执行目标，不接受跨工作区请求。
@@ -14,12 +14,26 @@ export function candidatePreview(
   let current: BrowserState | undefined,
     opening = false;
   const listeners = new Set<(event: Data) => void>();
-  browser.onState = (state) => {
+  browser.onState = (state, navigation) => {
     if (!state || state.cleanupConfirmed) addresses.clear();
     current = state?.cleanupConfirmed ? undefined : state;
+    if (current && navigation) {
+      const entry = history(current.fence.page.pageId);
+      entry.navigation = navigation;
+      entry.document = current.fence.documentGeneration;
+    }
     for (const listener of listeners) listener({ projectId, threadId });
   };
-  const addresses = new Map<string, { items: string[]; index: number; blankDocument?: number }>();
+  const addresses = new Map<
+    string,
+    {
+      items: string[];
+      index: number;
+      blankDocument?: number;
+      navigation?: BrowserNavigation;
+      document?: number;
+    }
+  >();
   function history(id: string) {
     let entry = addresses.get(id);
     if (!entry) {
@@ -32,12 +46,14 @@ export function candidatePreview(
     if (!current) return { browser: null };
     const { pageId, sessionId } = current.fence.page;
     const pages = browser.pages.map(({ pageId: id }) => {
-      const { items, index, blankDocument } = history(id);
+      const { items, index, blankDocument, navigation, document } = history(id);
       // 新标签的空态只覆盖已确认的空文档，不能挡住其他入口打开的页面。
+      const pending = id === pageId && navigation && document !== current?.fence.documentGeneration;
       const url =
-        items[index] === "about:blank" &&
-        id === pageId &&
-        blankDocument !== current?.fence.documentGeneration
+        pending ||
+        (items[index] === "about:blank" &&
+          id === pageId &&
+          blankDocument !== current?.fence.documentGeneration)
           ? ""
           : items[index];
       return {
@@ -46,8 +62,9 @@ export function candidatePreview(
         title: url,
         resource: "page",
         control: id === pageId ? current?.owner : "agent",
-        canGoBack: index > 0,
-        canGoForward: index < items.length - 1,
+        canGoBack: !pending && index > 0,
+        canGoForward: !pending && index < items.length - 1,
+        ...(!pending && navigation),
       };
     });
     const page = pages.find((p) => p.pageId === pageId);
@@ -206,12 +223,17 @@ export function candidatePreview(
                   }
                 : { op, fence },
         );
-        if (op === "navigate") {
+        if (!h.navigation && op === "navigate") {
           h.items.splice(++h.index, Infinity, request.url);
         }
-        if (op === "back") h.index = Math.max(0, h.index - 1);
-        if (op === "forward") h.index = Math.min(h.items.length - 1, h.index + 1);
-        if (op === "back" && h.items[h.index] === "about:blank" && "state" in result)
+        if (!h.navigation && op === "back") h.index = Math.max(0, h.index - 1);
+        if (!h.navigation && op === "forward") h.index = Math.min(h.items.length - 1, h.index + 1);
+        if (
+          !h.navigation &&
+          op === "back" &&
+          h.items[h.index] === "about:blank" &&
+          "state" in result
+        )
           h.blankDocument = result.state.fence.documentGeneration;
         for (const listener of listeners) listener({ projectId, threadId });
         return { ...snapshot(), ...("viewport" in result ? { viewport: result.viewport } : {}) };

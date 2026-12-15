@@ -268,7 +268,17 @@ export function HostBrowserPanel({
         return;
       }
       if (op === "external" || op === "devtools" || op === "standalone") {
-        await invoke({ ...owner, services }, op);
+        try {
+          await invoke({ ...owner, services }, op);
+        } catch (cause) {
+          if (
+            op !== "external" &&
+            snapshot?.workspace?.pages.length > 1 &&
+            presentBrowserError(t, cause).code === "CONTROL_BUSY"
+          )
+            throw new UiMessageError({ id: "browser.chrome.singleTab" });
+          throw cause;
+        }
         return;
       }
       if (op === "attach") {
@@ -372,7 +382,11 @@ export function HostBrowserPanel({
             if (point) void perform(() => pick(point));
           }}
         />
-        {empty ? (
+        {snapshot?.browser?.inspecting ? (
+          <span role="status" className="browser-center">
+            {t("browser.chrome.inspecting")}
+          </span>
+        ) : empty ? (
           <div className="browser-center">
             <div className="browser-orb">
               <Globe />

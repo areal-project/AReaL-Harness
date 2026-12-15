@@ -1,5 +1,5 @@
 import { SidePaneFrame } from "@areal/ui/compositions";
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -78,6 +78,10 @@ export function BrowserToolbar({
   const page = snapshot?.browser;
   const url = snapshot?.url === "about:blank" ? "" : (snapshot?.url ?? "");
   const disabled = busy || !page || snapshot?.phase !== "ready";
+  const blank = snapshot?.url === "about:blank";
+  useEffect(() => {
+    if (blank && !disabled) address.current?.focus();
+  }, [address, blank, page?.pageId, disabled]);
   const label = (name: Exclude<BrowserAction, "navigate"> | "more" | "address") =>
     t(`browser.chrome.${name}` as const);
   const icon = (action: Exclude<BrowserAction, "navigate">, blocked = false) => ({

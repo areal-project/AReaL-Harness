@@ -55849,6 +55849,36 @@
         "revoked"
       ]
     },
+    "BrowserNavigation": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "canGoBack": {
+          "type": "boolean"
+        },
+        "canGoForward": {
+          "type": "boolean"
+        },
+        "inspecting": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "url",
+        "title",
+        "canGoBack",
+        "canGoForward",
+        "inspecting"
+      ],
+      "additionalProperties": false
+    },
     "BrowserUpdated": {
       "type": "object",
       "properties": {
@@ -55864,6 +55894,9 @@
         },
         "state": {
           "$ref": "#/$defs/BrowserState"
+        },
+        "navigation": {
+          "$ref": "#/$defs/BrowserNavigation"
         },
         "cause": {
           "$ref": "#/$defs/BrowserCause"
