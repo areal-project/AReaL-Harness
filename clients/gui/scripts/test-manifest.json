@@ -69,6 +69,15 @@
     "requires": ["electron", "core-binary", "git", "gui-build"]
   },
   {
+    "script": "test:browser-worker",
+    "layer": "e2e",
+    "platforms": ["darwin"],
+    "areas": ["browser", "packaging"],
+    "requires": ["native-runtime", "browser", "macos-tools"],
+    "notes": "Starts sealed Node and Chromium through the native worker and checks navigation, write isolation and cleanup.",
+    "platformReason": "Stages and signs a macOS browser bundle with ditto and codesign."
+  },
+  {
     "script": "test:macos-signing",
     "layer": "contract",
     "platforms": ["darwin"],

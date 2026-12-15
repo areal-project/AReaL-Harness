@@ -11,6 +11,7 @@ use areal_runtime_supervisor::{
     browser_policy::*,
 };
 use async_trait::async_trait;
+use std::os::unix::fs::DirBuilderExt;
 use std::{os::fd::AsRawFd, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -136,11 +137,24 @@ impl Backend for Worker {
             {
                 return Err(lost());
             }
+            // 只给 Node 开放本代 Lease 下的独占子目录，随 profile 一起核验并清理。
+            // Node 会把权限路径中的星号解释为通配符。
+            let artifacts = e.cwd.join("artifacts");
+            let tmp = artifacts
+                .to_str()
+                .filter(|p| !p.contains('*'))
+                .ok_or_else(lost)?;
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&artifacts)
+                .map_err(|_| lost())?;
+            e.env.insert("TMPDIR".into(), tmp.into());
             e.argv.splice(
                 1..1,
                 [
                     "--permission".into(),
                     format!("--allow-fs-read={}", root.display()),
+                    format!("--allow-fs-write={tmp}"),
                 ],
             );
         }
