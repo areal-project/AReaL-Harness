@@ -1,3 +1,4 @@
+import { useComposerFocus } from "./prompt-editor/useComposerFocus.js";
 import type { ComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
 import { HISTORY_NAVIGATION_UPDATE_TAG, PROGRAMMATIC_UPDATE_TAG } from "./lib/editorUpdateTags.js";
 import {
@@ -1183,6 +1184,7 @@ function EditorApiPlugin({
 }) {
   const [editor] = useLexicalComposerContext();
 
+  const focus = useComposerFocus(editor);
   useEffect(() => {
     if (!editorApiRef) {
       return;
@@ -1193,7 +1195,7 @@ function EditorApiPlugin({
         if (editor.getRootElement() === document.activeElement) editor.blur();
       },
       clear: () => resetEditor(editor),
-      focus: () => editor.focus(),
+      focus,
       getEditorState: () => editor.getEditorState(),
       getMarkdown: () => getEditorMarkdown(editor.getEditorState()),
       getText: () => getEditorMarkdown(editor.getEditorState()),
@@ -1226,7 +1228,7 @@ function EditorApiPlugin({
     return () => {
       editorApiRef.current = null;
     };
-  }, [editor, editorApiRef, touchInput]);
+  }, [editor, editorApiRef, focus, touchInput]);
 
   return null;
 }

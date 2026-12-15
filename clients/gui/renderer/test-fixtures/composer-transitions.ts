@@ -123,6 +123,9 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   const events: string[] = [];
   let lateMeter = false;
   let sequence = 0;
+  let archived = false;
+  let modelA = longModel;
+  let revisionA = 1;
   let active = "";
   let connected = false;
   function publish(id: string, phase = "live") {
@@ -132,8 +135,11 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       phase === "missing"
         ? undefined
         : {
-            revision: 1,
-            model: { providerId: "test", modelId: id === "B" ? shortModel : longModel },
+            revision: id === "A" ? revisionA : 1,
+            model: {
+              providerId: "test",
+              modelId: id === "B" ? shortModel : id === "A" ? modelA : longModel,
+            },
             parameters: id === "A" ? { reasoningEffort: "high" } : {},
             options: {
               permissionPreset: id === "B" ? "fullAccess" : id === "A" ? "ask" : "autoReview",
@@ -159,7 +165,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
                 ],
               },
             ],
-      desktop: { configuration: config },
+      desktop: { configuration: config, archived },
       persistedHistory: phase === "persisted",
     };
     snapshot = {
@@ -190,6 +196,10 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
           projects: snapshot.projects.map((p) => ({ ...p, modelCatalogReady: true })),
         };
         for (const listener of listeners) listener(snapshot);
+      },
+      archive(value: boolean) {
+        archived = value;
+        publish("A");
       },
       holdNextMeter() {
         lateMeter = true;
@@ -300,6 +310,23 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
     },
     writes: {
       async route(name, params) {
+        if (name === "stop") {
+          events.push("stop");
+          return { routed: true };
+        }
+        if (
+          name === "configure" &&
+          params.threadId === "A" &&
+          params.model &&
+          typeof params.model === "object" &&
+          "modelId" in params.model &&
+          typeof params.model.modelId === "string"
+        ) {
+          modelA = params.model.modelId;
+          revisionA++;
+          publish("A");
+          return { routed: true, snapshot };
+        }
         if (name !== "connect" || params.projectId !== "p2") return;
         await hold("wake");
         connected = true;

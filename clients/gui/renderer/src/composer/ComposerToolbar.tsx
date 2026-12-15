@@ -171,6 +171,7 @@ export function composerSubmitControl(
           type="button"
           size="icon"
           aria-label="发送"
+          mode="send"
           data-testid={submitTestId}
           aria-describedby={desktopUnsupported ? session.compatibilityDescription : undefined}
           disabled={
