@@ -16,7 +16,6 @@ const GENERIC_ERRORS = new Set([
   "Host read request failed",
 ]);
 const ERROR_TEXT: Record<string, string> = {
-  FORBIDDEN: "没有权限执行此操作。请在桌面应用的手机与网页设置里重新批准这个浏览器。",
   CAPABILITY_UNAVAILABLE: "部分功能暂不可用，请检查桌面应用配置后重试。",
   CORE_UNAVAILABLE: "项目暂时没有响应。你的内容已保留，请稍后重试。",
   CORE_CONNECTION_TIMEOUT: "等待项目连接超时，你的内容已保留，请稍后重试。",
@@ -80,8 +79,11 @@ export async function connectWebSocket(
       : undefined;
   if (!current()) throw new Error("Connection cancelled");
   const socket = createSocket(bootstrap.websocketUrl);
-  const browser =
-    options.origin === "areal-ui://app" ? (options.browserChannel ?? options.browser) : undefined;
+  const desktop = bootstrap.origin === "areal-ui://app";
+  const browser = desktop ? (options.browserChannel ?? options.browser) : undefined;
+  const forbidden = desktop
+    ? "没有权限执行此操作。请检查当前项目的访问权限和本机策略。"
+    : "没有权限执行此操作。请在桌面应用的手机与网页设置里重新批准这个浏览器。";
   const browserOffers = [
     ...(browser ? offeredGroups : []),
     ...(options.browserRuntime ? ["browserRuntimeV1"] : []),
@@ -420,7 +422,9 @@ export async function connectWebSocket(
           const summary =
             typeof generic === "string" && generic && !GENERIC_ERRORS.has(generic)
               ? generic
-              : (ERROR_TEXT[String(message.error.code)] ?? "Host 操作失败");
+              : message.error.code === "FORBIDDEN"
+                ? forbidden
+                : (ERROR_TEXT[String(message.error.code)] ?? "Host 操作失败");
           // message 只作原文和详情；上屏按 code 取文案（renderer 的 errors/errorCopy.ts）。
           // 被拒的方法和 Host 给的排队原因放进详情，用户不必再猜是哪里满了。
           const method = "method" in message.error ? message.error.method : handler.method;

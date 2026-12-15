@@ -48,6 +48,9 @@ fn identity(path: &Path) -> Result<(u64, u64)> {
     );
     Ok((m.dev(), m.ino()))
 }
+fn desktop_grant() -> Value {
+    json!({"view":true,"browse":true,"capture":true,"manage":true})
+}
 // 远端主体为 Noise 认证的 base58 PeerId，不含连字符。配对设备还须有本代本项目的独立像素授权。
 fn bundled_grant(
     principal: &str,
@@ -57,7 +60,7 @@ fn bundled_grant(
     policy: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
     if principal == "local-desktop" && !stored {
-        return Ok(json!({"view":true,"browse":true,"capture":true,"manage":true}));
+        return Ok(desktop_grant());
     }
     // Unix 本机票据共用主体，不能因安装外置运行时就推断为桌面授权。
     if principal == "local-desktop" {
@@ -184,11 +187,12 @@ impl Deployment {
         &self,
         host: &Host,
         principal: &str,
+        authority: &Authority,
         project: &str,
         target: &Value,
         required: &Permissions,
     ) -> Result<Value> {
-        let grant = self.receipt_grant(host, principal, project, target, required)?;
+        let grant = self.receipt_grant(host, principal, authority, project, target, required)?;
         ensure!(
             host.slots
                 .borrow()
@@ -216,6 +220,7 @@ impl Deployment {
         &self,
         host: &Host,
         principal: &str,
+        authority: &Authority,
         project: &str,
         target: &Value,
         required: &Permissions,
@@ -236,8 +241,28 @@ impl Deployment {
                     required,
                     |device, scope| host.loopback.browser_permits(device, scope),
                     || {
-                        let policy = private(&host.home.join("host/browser-permissions.json"))
-                            .map_err(|_| anyhow::anyhow!("FORBIDDEN"))?;
+                        // 外置运行时仅在本代桌面票据下沿用内置浏览器授权。显式项目策略仍优先。
+                        let desktop = principal == "local-desktop"
+                            && authority.device.is_none()
+                            && authority.remote.is_none()
+                            && authority
+                                .desktop
+                                .as_ref()
+                                .is_some_and(|ticket| ticket.current(host));
+                        let path = host.home.join("host/browser-permissions.json");
+                        if desktop && !runtime_store::exists(&path)? {
+                            return Ok(desktop_grant());
+                        }
+                        let policy = private(&path).map_err(|_| anyhow::anyhow!("FORBIDDEN"))?;
+                        let projects = policy["projects"].as_object().context("FORBIDDEN")?;
+                        if desktop
+                            && projects.get(project).is_none_or(|p| {
+                                p.as_object()
+                                    .is_some_and(|entries| !entries.contains_key(principal))
+                            })
+                        {
+                            return Ok(desktop_grant());
+                        }
                         let entry = &policy["projects"][project][principal];
                         ensure!(
                             policy["hostGeneration"] == host.identity.generation
@@ -429,7 +454,7 @@ mod tests {
         service
     }
     fn page(service: &BrowserService) -> Rc<Page> {
-        service.reserve("owner","project","lease".into(),Authority{device:None,remote:None},&json!({"target":{"projectId":"project","serviceGeneration":"generation","threadId":"thread"},"viewport":{"width":16,"height":16,"scale":1}})).unwrap()
+        service.reserve("owner","project","lease".into(),Authority::default(),&json!({"target":{"projectId":"project","serviceGeneration":"generation","threadId":"thread"},"viewport":{"width":16,"height":16,"scale":1}})).unwrap()
     }
     #[test]
     fn browser_provider_rotation_does_not_rebind_existing_generation() {

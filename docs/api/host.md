@@ -525,4 +525,6 @@ Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generatio
 
 本机 Unix 管理连接与回环 WebSocket 单独协商 `browserRuntimeV1`。读 `browser.runtime.status` 不启动浏览器或下载。写方法 `browser.runtime.install`、`browser.runtime.import`、`browser.runtime.cancel` 和 `browser.runtime.prune` 需要显式 `userIntent: true` 和唯一 `commandId`。Unix 请求携带 `expectedGeneration`。回环请求携带项目、服务代际、网关代际和授权修订号，并要求写权限。主体由认证连接确定。远程网关不提供安装管理接口。
 
+本机 Electron 使用本代 Host 签发的单次 `areal-ui://app` 票据协商可写页面通道。外置运行时热安装就绪或冷启动后，Host 在请求时按当前项目、工作区和服务代际核验该通道的桌面权限，无需重新连接或预置授权文件。已有的桌面项目策略仍优先。普通 Unix 连接、HTTP 来源票据和配对设备不继承此权限。
+
 本机配对设备还须具有 observe、submit、manage 权限，在 Host 私有 `host/browser-permissions.json` 中匹配当前 `hostGeneration`，并在 `projects[projectId]["browser-" + deviceId]` 中匹配工作区和服务代际且同时授予 `manage`、`runtimeManage`。安装授权不授予浏览、截图或接管权限。始终按原命令查询状态，连接中断后不要自动重新提交。

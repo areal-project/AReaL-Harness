@@ -44,6 +44,7 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub(super) struct ClientEntry {
+    pub desktop: Option<super::loopback::DesktopTicket>,
     pub frames: bool,
     pub subscriptions: Rc<RefCell<Subscriptions>>,
     pub methods: Vec<&'static str>,
@@ -118,7 +119,9 @@ pub(super) struct BrowserService {
     pub attach: tokio::sync::Mutex<()>,
 }
 
+#[derive(Clone, Default)]
 pub(super) struct Authority {
+    pub desktop: Option<super::loopback::DesktopTicket>,
     pub device: Option<String>,
     pub remote: Option<(String, Value, gateway_owner::TransportKind, String)>,
 }
@@ -292,10 +295,20 @@ impl BrowserService {
         frames: bool,
         methods: Vec<&'static str>,
     ) -> Client<'_> {
+        self.connect_with_ticket(connection, frames, methods, None)
+    }
+    pub fn connect_with_ticket(
+        &self,
+        connection: &str,
+        frames: bool,
+        methods: Vec<&'static str>,
+        desktop: Option<super::loopback::DesktopTicket>,
+    ) -> Client<'_> {
         let subscriptions = Rc::new(RefCell::new(Subscriptions::default()));
         self.clients.borrow_mut().insert(
             connection.into(),
             ClientEntry {
+                desktop,
                 frames,
                 subscriptions: subscriptions.clone(),
                 methods,

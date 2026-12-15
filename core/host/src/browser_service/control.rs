@@ -92,6 +92,7 @@ impl Page {
         let grant = host.browsers().deployment()?.permit(
             host,
             &self.principal,
+            &self.authority,
             &self.project,
             target,
             required,

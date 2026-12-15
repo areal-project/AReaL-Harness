@@ -79,6 +79,8 @@ pub(super) struct Lifecycle {
     flight: RefCell<Option<(Completion, CancellationToken)>>,
     #[cfg(test)]
     pub trust: RefCell<Option<Trust>>,
+    #[cfg(test)]
+    pub download: RefCell<Option<Value>>,
 }
 impl Default for Lifecycle {
     fn default() -> Self {
@@ -88,6 +90,8 @@ impl Default for Lifecycle {
             operation: Default::default(),
             #[cfg(test)]
             trust: Default::default(),
+            #[cfg(test)]
+            download: Default::default(),
         }
     }
 }
@@ -236,6 +240,13 @@ impl BrowserService {
         let host = host.clone();
         tokio::task::spawn_local(async move {
             let service = host.browsers();
+            // 仅替换本测试 Host 的下载介质，保留安装准入、验签和热激活路径。
+            #[cfg(test)]
+            let params = if params.get("archive").is_none() {
+                service.lifecycle.download.take().unwrap_or(params)
+            } else {
+                params
+            };
             let outcome = match Install::from_input(params, cancel).await {
                 Ok(request) => service.install_runtime(&host, request).await,
                 Err(e) => Err(Reason::from_error(&e)),

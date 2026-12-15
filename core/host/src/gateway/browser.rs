@@ -212,6 +212,11 @@ fn target_identity(
 impl Session {
     fn browser_authority(&self) -> crate::server::browser_service::Authority {
         crate::server::browser_service::Authority {
+            desktop: self
+                .host
+                .browsers()
+                .client(&self.connection)
+                .and_then(|client| client.desktop),
             device: self.browser_device.clone(),
             remote: (!self.local).then(|| {
                 (
@@ -255,6 +260,7 @@ impl Session {
         let alias = id(&params["projectId"])?;
         let service = self.host.browsers();
         let profile = service.profile(project);
+        let authority = self.browser_authority();
         let deployment = service.deployment()?;
         let target = json!({"projectId":alias,"serviceGeneration":params["serviceGeneration"],"workspaceId":project,"providerGeneration":deployment.generation,"profileId":profile.id});
         let authorize = || {
@@ -275,7 +281,9 @@ impl Session {
             } else {
                 &target
             };
-            deployment.permit(&self.host, &self.peer, project, bound, &required)
+            deployment.permit(
+                &self.host, &self.peer, &authority, project, bound, &required,
+            )
         };
         let grant = authorize()?;
         if params["op"] == "status" {
@@ -306,7 +314,6 @@ impl Session {
         let record = self.browser_record(request, project, &target, &Value::Null, digest)?;
         self.admit_browser(alias, project, &record)?;
         let host = self.host.clone();
-        let authority = self.browser_authority();
         let principal = self.peer.clone();
         let connection = self.connection.clone();
         let scope = project.to_owned();
@@ -320,7 +327,8 @@ impl Session {
             let check = || {
                 authority.check(&host, &principal, &identity, &required)?;
                 let deployment = service.deployment()?;
-                let grant = deployment.permit(&host, &principal, &scope, &identity, &required)?;
+                let grant = deployment
+                    .permit(&host, &principal, &authority, &scope, &identity, &required)?;
                 ensure!(profile.generation.get() == previous, "STALE_GENERATION");
                 ensure!(
                     service
@@ -434,6 +442,7 @@ impl Session {
         deployment.receipt_grant(
             &self.host,
             &self.peer,
+            &self.browser_authority(),
             &project,
             &remote["target"],
             &required,
@@ -703,6 +712,7 @@ impl Session {
         );
         let thread = id(&target["threadId"])?;
 
+        let authority = self.browser_authority();
         let authorize = || -> Result<Value> {
             self.host.admission()?;
             self.browser_access(alias, &required)?;
@@ -710,9 +720,9 @@ impl Session {
                 self.project(alias)? == (project.clone(), generation.to_string()),
                 "STALE_GENERATION"
             );
-            service
-                .deployment()?
-                .permit(&self.host, &self.peer, &project, target, &required)
+            service.deployment()?.permit(
+                &self.host, &self.peer, &authority, &project, target, &required,
+            )
         };
         authorize()?;
         if !open {
@@ -772,8 +782,7 @@ impl Session {
                 return Ok(result);
             }
             intent()?;
-            let authority = self.browser_authority();
-            service.reserve(&self.peer, &project, lease, authority, params)?
+            service.reserve(&self.peer, &project, lease, authority.clone(), params)?
         } else {
             let page = service.lookup(page_ref, &self.peer, &project)?;
             page.authorized(&self.host, &required)?;
@@ -1199,7 +1208,14 @@ mod tests {
                 let deployment = host.browsers().deployment().unwrap();
                 let authorize = || {
                     deployment
-                        .receipt_grant(&host, LOCAL_PEER, "project", bound, &required)
+                        .receipt_grant(
+                            &host,
+                            LOCAL_PEER,
+                            &Default::default(),
+                            "project",
+                            bound,
+                            &required,
+                        )
                         .map(|_| ())
                 };
                 authorize().unwrap();
