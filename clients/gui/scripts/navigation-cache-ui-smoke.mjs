@@ -1,3 +1,4 @@
+import { checkComposerPointer } from "./support/composer-pointer.mjs";
 import {
   checkComposerTransitions,
   checkComposerBoundaries,
@@ -25,6 +26,10 @@ const sources = [
   "renderer/test-fixtures/navigation-cache.tsx",
   "renderer/test-fixtures/composer-transitions.ts",
   "scripts/support/composer-transitions.mjs",
+  "scripts/support/composer-pointer.mjs",
+  "renderer/src/prompt-editor/useComposerFocus.ts",
+  "renderer/src/prompt-editor/useSendClickGuard.ts",
+  "packages/ui/src/conversation/composer-surface/composer-surface.css",
   "scripts/support/ui-geometry.mjs",
 ];
 const sourceHashes = Object.fromEntries(
@@ -287,6 +292,7 @@ try {
     report.blockers = await checkBlockers(browser, page.url(), evidence);
     report.boundaries = await checkComposerBoundaries(browser, page.url(), evidence);
     report.composer = await checkComposerTransitions(browser, page.url(), evidence);
+    report.pointer = await checkComposerPointer(browser, page.url(), evidence);
     assert.equal(Object.keys(report.presses).length, 5);
     for (const [name, deltas] of Object.entries(report.presses))
       assert.ok(

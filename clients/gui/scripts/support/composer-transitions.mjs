@@ -683,6 +683,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         const typed = await draft();
         await page.keyboard.press("Enter");
         await shot("enter");
+        await page.keyboard.press("ControlOrMeta+Enter");
         // 浏览器的 inert 会挡住真实按键，程序化提交也必须被编辑器拒绝。
         await input.evaluate((el) => el.closest("form").requestSubmit());
         const inside = () =>

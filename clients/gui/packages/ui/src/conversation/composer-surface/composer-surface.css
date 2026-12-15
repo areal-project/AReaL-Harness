@@ -39,6 +39,22 @@
 .composer-editor {
   scrollbar-width: thin;
 }
+.composer-editor:has(.lexical-chat-input[contenteditable="true"]) {
+  cursor: text;
+}
+/* 扩大可编辑命中面，保持占位提示、预测和正文原有的对齐与换行宽度。 */
+.composer-surface[data-layout="default"] > .composer-editor .lexical-chat-input {
+  margin-inline: calc(-1 * var(--composer-inset));
+  padding-inline: var(--composer-inset);
+}
+/* 顶部内边距属于卡片，命中归编辑带，滚动条和工具栏保留原生交互。 */
+.composer-surface[data-layout="default"]
+  > .composer-editor:has(.lexical-chat-input[contenteditable="true"])::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--composer-inset);
+}
 .composer-editor :is([contenteditable], textarea) {
   min-height: calc(var(--spacing-inline) * 5);
   max-height: none;
