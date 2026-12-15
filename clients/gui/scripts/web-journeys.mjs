@@ -680,7 +680,14 @@ try {
   // 历史窗口延迟读取成功工具的正文；审查入口需要原文件回执。
   await reviewTurn.getByRole("button", { name: /工作了/ }).click();
   await reviewTurn.locator("button.tool-summary-row").filter({ hasText: "side-review.ts" }).click();
+  // 展开后的正文和变更统计分别异步加载，都会移动下方的审查入口。等本轮两处回执可见再点击。
+  await reviewTurn
+    .locator("[data-tool-id]")
+    .filter({ hasText: /export const sideReview/ })
+    .waitFor();
+  await reviewTurn.getByLabel("合计新增 1 行，删除 0 行", { exact: true }).waitFor();
   await sideReview.click();
+  await sidePane.getByTestId("workspace-review").waitFor();
   const reviewLine = sidePane
     .locator('[data-line][data-line-type="change-addition"]')
     .filter({ hasText: /export const sideReview/ });
