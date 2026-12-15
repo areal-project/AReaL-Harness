@@ -1,0 +1,21 @@
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_325e0d3f74a487::t_c7892d144b1876 523-532
+clients/gui/scripts/reading-stream-p0.test.mjs
+  s_325e0d3f74a487::t_9e51b787906965 312-342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e55b794c71db9aee1d40dd51470fbb295d7da4eb",
+  "prompts": {},
+  "sessions": {
+    "s_325e0d3f74a487": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278e0-ab48-7583-8960-bfc51ec9c3b9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
