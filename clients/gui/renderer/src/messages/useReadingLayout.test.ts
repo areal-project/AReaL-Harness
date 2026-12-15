@@ -3,6 +3,7 @@ import type { useConversationHistory } from "../ConversationHistory.js";
 import type { Data } from "../services.js";
 
 const hooks = vi.hoisted(() => ({
+  resize: () => {},
   refs: new Map<number, { current: unknown }>(),
   effects: [] as Array<{ deps?: unknown[]; cleanup?: () => void }>,
   refIdx: 0,
@@ -78,7 +79,12 @@ vi.mock("react", async (importOriginal) => {
 });
 
 vi.mock("@areal/ui/observe-resize", () => ({
-  observeResize: () => () => {},
+  observeResize: (_targets: unknown, callback: () => void) => {
+    hooks.resize = callback;
+    return () => {
+      hooks.resize = () => {};
+    };
+  },
 }));
 
 vi.mock("@areal/client", () => ({
@@ -374,6 +380,38 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
 
     expect(scroller.scrollTop).toBe(2620);
     expect(scroller.writes.filter((w) => w.delta > 2)).toEqual([]);
+  });
+
+  it.each([-80, 80])("applies a %ipx wheel movement once across successive resizes", (deltaY) => {
+    const scroller = createMockScroller({ anchorDocTop: 2900 });
+    const { getPosition } = mountReadingPair(scroller, "owner-wheel-resize");
+    const position = getPosition();
+    scroller.setRawScrollTop(2800);
+    position.updateReading();
+    scroller.writes.length = 0;
+
+    // 文字重排后段落锚点已过时。若尺寸回调早于原生滚轮位移，不能拉回旧段落或提前消费输入。
+    scroller.anchorDocTop += 36;
+    scroller.dispatch("wheel", { deltaY, deltaMode: 0 });
+    scroller.clientWidth = 1020;
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(2800);
+
+    // 下一帧 scroll 先于尺寸对账，须保留滚轮位移。
+    scroller.clientWidth = 1040;
+    scroller.setRawScrollTop(2800 + deltaY);
+    position.updateReading();
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(2800 + deltaY);
+    expect(scroller.writes).toEqual([]);
+
+    // 同一个惯性窗口内继续改变宽度，正文换行必须仍能恢复锚点。
+    expect(position.isWheelMomentumActive()).toBe(true);
+    scroller.clientWidth = 840;
+    scroller.anchorDocTop += 1060;
+    scroller.scrollHeight += 1060;
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(2800 + deltaY + 1060);
   });
 
   it("detaches immediately to holding when grabbing the scrollbar thumb at the tail while streaming", () => {
