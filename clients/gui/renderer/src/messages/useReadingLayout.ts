@@ -522,11 +522,15 @@ export function useReadingLayout(
         if (Math.abs(delta) > 0.5) writeScrollTop(element, element.scrollTop + delta);
       } else if (
         state.kind === "holding" &&
-        position.isWheelMomentumActive() &&
-        (widthReflow?.isActive() || readingViewport.current?.width !== element.clientWidth)
+        (widthReflow?.isActive() || readingViewport.current?.width !== element.clientWidth) &&
+        position.hasUnconsumedWheelInput()
       ) {
-        // 宽度仍在变时，scroll 事件先于尺寸对账，不能用旧段落锚点撤销刚收到的滚轮位移。
-        // 按当前视口更新段落，滚轮停止后再由原有空闲回调锁定字符。
+        // 尺寸回调可能早于原生滚轮位移，不能先恢复旧段落。等位移落账后，
+        // 即使惯性窗口仍在，也要让后续拖宽继续使用文字锚点。
+        const previous = readingViews.get(activeOwner.current ?? owner);
+        if (previous && Math.abs(element.scrollTop - previous.top) > 0.5) {
+          position.consumeUserGesture();
+        }
         widthReflow?.cancel({ clearAnchor: true });
         const anchor = readingDom.readingAnchor(element);
         if (anchor) reading.current = attachHoldingAnchor(state, anchor);
