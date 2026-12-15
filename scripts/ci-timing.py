@@ -143,6 +143,20 @@ def predecessors(job, jobs):
     return [entry for entry in jobs if entry["name"] in required]
 
 
+def planned_tier(jobs):
+    # 只有门禁显式记录的计划能区分未命中、未获机和有意延期。
+    for job in jobs:
+        if job["name"] not in {"GUI gate", "Linux checks and container Runtime"}:
+            continue
+        for step in job.get("steps", []):
+            match = re.fullmatch(
+                r"Require every .+ \((full-native|pr-fast-renderer|pr-all-macos)\)", step["name"]
+            )
+            if match:
+                return match.group(1)
+    return "unknown"
+
+
 def feedback_clocks(runs):
     """按事件和候选 SHA 分开计时。重跑间隔只进最终反馈，不算作获机等待。"""
     grouped = defaultdict(list)
@@ -162,6 +176,14 @@ def feedback_clocks(runs):
                 "sha": sha,
                 "created_at": start,
                 "workflows": len(latest),
+                "planned_tiers": sorted(
+                    {
+                        run["planned_tier"]
+                        for run in latest.values()
+                        if run["planned_tier"] != "unknown"
+                    }
+                ),
+                "macos_runner_minutes": sum(run["macos_runner_minutes"] for run in samples),
                 "first_wall_s": seconds(start, max(initial_ends, key=instant))
                 if len(first) == len(latest) and all(initial_ends)
                 else None,
@@ -190,6 +212,7 @@ def analyze(snapshot):
             run["created_at"] if attempt == 1 else run.get("run_started_at") or run["created_at"]
         )
         row_start = len(rows)
+        tier = planned_tier(jobs)
         failed_steps = []
         full = any(job["name"] == "macOS native Harness" and job.get("steps") for job in jobs)
         layout = (
@@ -270,6 +293,7 @@ def analyze(snapshot):
                     "event": run["event"],
                     "run_conclusion": run.get("conclusion"),
                     "layout": layout,
+                    "planned_tier": tier,
                     "verify_scope": "native-and-portable" if full else "other",
                     "job_id": job["id"],
                     "job": job["name"],
@@ -314,6 +338,11 @@ def analyze(snapshot):
                 "layout": layout,
                 "verify_scope": "native-and-portable" if full else "other",
                 "created_at": run["created_at"],
+                "planned_tier": tier,
+                "macos_runner_minutes": sum(
+                    row["wall_s"] or 0 for row in rows[row_start:] if row["os"] == "macOS"
+                )
+                / 60,
                 "last_job_at": last_job,
                 "finished_at": (run.get("updated_at") or last_job) if completed else None,
                 "wall_s": seconds(started, last_job),
@@ -336,6 +365,7 @@ def analyze(snapshot):
                     "conclusion",
                     "layout",
                     "verify_scope",
+                    "planned_tier",
                     "cache_state",
                 )
             )
@@ -353,7 +383,16 @@ def analyze(snapshot):
     for key, samples in sorted(grouped.items(), key=lambda pair: str(pair[0])):
         item = dict(
             zip(
-                ("workflow", "job", "event", "conclusion", "layout", "verify_scope", "cache_state"),
+                (
+                    "workflow",
+                    "job",
+                    "event",
+                    "conclusion",
+                    "layout",
+                    "verify_scope",
+                    "planned_tier",
+                    "cache_state",
+                ),
                 key,
             )
         )
