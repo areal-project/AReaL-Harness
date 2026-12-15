@@ -1,0 +1,38 @@
+clients/gui/scripts/browser-runtime.mts
+  s_331f0eeebcd75c::t_fa1f7a62d54d0b 382-388,408
+core/host/src/browser_service/runtime_store/tests.rs
+  s_331f0eeebcd75c::t_fa1f7a62d54d0b 375-380
+  s_331f0eeebcd75c::t_8d65338e1754a9 373-374
+clients/gui/scripts/macos-signing-paths.test.mjs
+  s_331f0eeebcd75c::t_1fa56ccb5d1235 488-495
+  s_331f0eeebcd75c::t_ae776898aef0ae 484-487,496-510
+core/host/src/browser_service/runtime_store/tree.rs
+  s_331f0eeebcd75c::t_fa1f7a62d54d0b 51-58,132
+clients/gui/scripts/notarize-macos.mjs
+  s_331f0eeebcd75c::t_d6b0b199bfcf9f 474-487,747
+clients/gui/scripts/browser-runtime.test.mjs
+  s_331f0eeebcd75c::t_fa1f7a62d54d0b 21,63-66,68-69
+  s_331f0eeebcd75c::t_f5081790078688 67,70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2822b4c604ce01a1e295572fcf7976b923b03e38",
+  "prompts": {},
+  "sessions": {
+    "s_331f0eeebcd75c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27788-a386-7b91-ace5-869f0da100d2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1fa56ccb5d1235": 3,
+    "t_ae776898aef0ae": 3,
+    "t_d6b0b199bfcf9f": 3,
+    "t_fa1f7a62d54d0b": 3
+  }
+}
