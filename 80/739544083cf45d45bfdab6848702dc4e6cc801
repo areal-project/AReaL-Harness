@@ -1,0 +1,55 @@
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 525-526,528-533,1060-1062,1076
+clients/gui/renderer/src/App.tsx
+  s_dd1dcde8adc917::t_a24cc6899a709d 759-765
+clients/gui/scripts/support/composer-pointer.mjs
+  s_dd1dcde8adc917::t_a24cc6899a709d 146-154
+clients/gui/renderer/src/messages/preserveReadingPosition.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 237-253
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_dd1dcde8adc917::t_a24cc6899a709d 600-629
+clients/gui/renderer/src/components/ai-elements/message.tsx
+  s_dd1dcde8adc917::t_a24cc6899a709d 95-103,116
+clients/gui/renderer/src/conversationReadingDom.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 78
+clients/gui/renderer/src/components/ai-elements/message-loading.test.tsx
+  s_dd1dcde8adc917::t_a24cc6899a709d 9-22
+clients/gui/renderer/src/messages/useReadingLayout.interleaving.test.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 421-442
+clients/gui/renderer/src/messages/useReadingLayout.test.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 6,82-87,385-414
+  s_dd1dcde8adc917::t_37fa9b7e162a52 415-416
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 176-177,179,182-183,704
+clients/gui/packages/ui/src/workbench/workbench-shell/panel-motion.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 38
+clients/gui/renderer/src/messages/preserveReadingPosition.test.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 74-139
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_dd1dcde8adc917::t_a24cc6899a709d 91-92
+clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx
+  s_dd1dcde8adc917::t_a24cc6899a709d 675-686
+clients/gui/renderer/src/host-browser-preview.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 90,261-305
+clients/gui/renderer/src/host-browser-preview.test.ts
+  s_dd1dcde8adc917::t_a24cc6899a709d 260-364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "80739544083cf45d45bfdab6848702dc4e6cc801",
+  "prompts": {},
+  "sessions": {
+    "s_dd1dcde8adc917": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2790e-0d98-7ed2-a4db-26ca10cd8672",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a24cc6899a709d": 5
+  }
+}
