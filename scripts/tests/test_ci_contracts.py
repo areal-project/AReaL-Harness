@@ -212,7 +212,10 @@ class CiContracts(unittest.TestCase):
             event = Path(directory) / "event.json"
             for payload in ({"inputs": None}, {}, {"inputs": {}}):
                 event.write_text(json.dumps(payload))
-                with patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event)}):
+                with patch.dict(
+                    os.environ,
+                    {"GITHUB_EVENT_PATH": str(event), "GITHUB_EVENT_NAME": "workflow_dispatch"},
+                ):
                     plan = scope.repository_plan(ROOT)
                 self.assertEqual(
                     plan["source"]["sourceRevision"],
@@ -843,7 +846,7 @@ class CiContracts(unittest.TestCase):
                     "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", concurrency
                 )
 
-    def gate_fixture(self, paths=("Makefile",), workflow="gui"):
+    def gate_fixture(self, paths=("Makefile",), workflow="gui", *, plan=None):
         source = {
             "baseRevision": "base",
             "sourceRevision": "merge",
@@ -851,10 +854,14 @@ class CiContracts(unittest.TestCase):
             "inputHash": "inputs",
         }
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
-        plan = scope.build_plan(list(paths), source, manifest)
+        if plan is None:
+            plan = scope.build_plan(list(paths), source, manifest)
         grouped = {}
         for item in plan["items"]:
-            if item["group"] not in scope.WORKFLOW_GROUPS[workflow]:
+            if (
+                item["group"] not in scope.WORKFLOW_GROUPS[workflow]
+                or item["executionTier"] == "merge-queue"
+            ):
                 continue
             platform = scope.CI_PLATFORMS[item["group"]]
             report = grouped.setdefault(
@@ -864,7 +871,7 @@ class CiContracts(unittest.TestCase):
                     "status": "passed",
                     "platform": platform,
                     "identity": {
-                        **source,
+                        **plan["source"],
                         "planHash": plan["planHash"],
                         "ciRunId": "run",
                         "ciAttempt": "2",
@@ -1387,7 +1394,11 @@ class CiContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             event = Path(directory) / "event.json"
             event.write_text("{}")
-            env = {**os.environ, "GITHUB_EVENT_PATH": str(event)}
+            env = {
+                **os.environ,
+                "GITHUB_EVENT_PATH": str(event),
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+            }
             ok = subprocess.run(plan_cmd, cwd=ROOT, env=env, capture_output=True, text=True)
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertEqual(json.loads(ok.stdout)["selected"], ["format", "docs"])
@@ -2127,6 +2138,7 @@ class CiContracts(unittest.TestCase):
                 gate.validate(dispatch_plan, [dispatch_report], {"gui-health"}, ("r2", "1")), []
             )
 
+    @patch.dict(os.environ, {"GITHUB_EVENT_PATH": "", "GITHUB_EVENT_NAME": ""})
     def test_shallow_authenticated_plan_identity_tamper_dirty_mutation_and_gate_recomputation(self):
         with tempfile.TemporaryDirectory() as directory:
             full_repo = self._init_temp_repo(Path(directory) / "full")
@@ -3031,6 +3043,424 @@ class CiContracts(unittest.TestCase):
         self.assertIn("TIERING_ENABLED: ${{ needs.scope.outputs.tiering_enabled }}", gui_gate_block)
         self.assertIn("--plan-file target/ci/plan.json", gui_gate_block)
         self.assertIn("core-contracts, smoke", gui_gate_block)
+
+    def queue_rules(self):
+        rules = [
+            {"type": "pull_request"},
+            {"type": "deletion"},
+            {"type": "non_fast_forward"},
+            {"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN"}},
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "required_status_checks": [
+                        {"context": name, "integration_id": 15368}
+                        for name in (
+                            "GUI gate",
+                            "Linux checks and container Runtime",
+                            "Validate workflow definitions",
+                            "Release gate",
+                        )
+                    ]
+                },
+            },
+        ]
+        return [
+            dict(
+                rule, ruleset_source_type="Repository", ruleset_source="owner/repo", ruleset_id=123
+            )
+            for rule in rules
+        ]
+
+    def test_verify_and_gui_use_identical_eligibility_and_recheck_live_rules_before_checkout(self):
+        for name, producer, summary in (("ci", "plan", "linux"), ("gui", "scope", "gate")):
+            workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
+            rules = workflow.split("      - &read-queue-rules\n", 1)[1].split("      - uses:", 1)[0]
+            self.assertIn("github.event_name == 'pull_request' && github.base_ref == 'main'", rules)
+            self.assertIn("vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true'", rules)
+            self.assertIn("repos/${GITHUB_REPOSITORY}/rules/branches/main?per_page=100", rules)
+            gate_job = workflow.split(f"  {summary}:\n", 1)[1]
+            self.assertLess(
+                gate_job.index("- *read-queue-rules"), gate_job.index("actions/checkout@")
+            )
+            self.assertEqual(
+                workflow.count("MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}"), 2
+            )
+            self.assertEqual(workflow.count("args+=(--merge-queue-all-macos)"), 2)
+            self.assertIn(
+                "ENABLE_MERGE_QUEUE_ALL_MACOS: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' }}",
+                workflow,
+            )
+            self.assertIn(
+                "SELECTED_TIER: ${{ needs." + producer + ".outputs.selected_tier }}", gate_job
+            )
+            self.assertIn(
+                "selected_tier: ${{ steps." + producer + ".outputs.selected_tier }}", workflow
+            )
+            self.assertIn('if [ "$SELECTED_TIER" = "pr-all-macos" ]', gate_job)
+
+    def test_all_macos_keeps_gates_unknown_paths_and_fallback_plans_native(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        source = {
+            "baseRevision": "base",
+            "headRevision": "head",
+            "sourceRevision": "merge",
+            "inputHash": "input",
+        }
+        proof = {"repository": "owner/repo", "baseRef": "main", "rulesetId": 123}
+        renderer = "clients/gui/renderer/src/App.tsx"
+
+        def classify(paths, mode="diff"):
+            return scope.build_plan(
+                paths, source, manifest, queue_governance=proof, selection_mode=mode
+            )
+
+        for path in (
+            "scripts/ci-scope.py",
+            "scripts/verification-evidence.py",
+            "scripts/ci-gate.py",
+            ".github/workflows/ci.yml",
+            ".github/workflows/gui.yml",
+            ".github/actions/another/action.yml",
+            ".githooks/pre-push",
+            "Makefile",
+            "clients/gui/scripts/journey-manifest.json",
+            "clients/gui/scripts/test-manifest.json",
+            "clients/gui/bundle-budget.json",
+            "clients/gui/package.json",
+            "unknown/new.rs",
+            "clients/gui/../evil",
+        ):
+            plan = classify([renderer, path])
+            self.assertEqual(plan["tiering"]["tier"], "full-native", path)
+            self.assertTrue(all(i["executionTier"] == "pr-push" for i in plan["items"]))
+        for mode in ("error-fallback", "conservative-full"):
+            self.assertEqual(classify([renderer], mode)["tiering"]["tier"], "full-native")
+        self.assertEqual(classify(["docs/features.md"])["tiering"]["tier"], "full-native")
+        for path in (renderer, "clients/gui/app/main.ts", "runtime/exec-native/src/lib.rs"):
+            plan = classify([path])
+            self.assertEqual(plan["tiering"]["tier"], "pr-all-macos")
+            if path.startswith("runtime/"):
+                self.assertTrue(scope.plan_requires_full_container(plan, "pull_request"))
+                self.assertEqual(
+                    sum(
+                        item["group"] == "container" and item["executionTier"] == "pr-push"
+                        for item in plan["items"]
+                    ),
+                    6,
+                )
+        forged = classify(["core/host/src/client.rs"])
+        next(i for i in forged["items"] if i["group"] == "container")["executionTier"] = (
+            "merge-queue"
+        )
+        self.assertFalse(gate.tiering_permitted(forged, event_name="pull_request"))
+
+    def test_timing_attributes_only_explicit_tiers_and_counts_queue_minutes_separately(self):
+        run = {
+            "id": 1,
+            "event": "pull_request",
+            "name": "Verify",
+            "head_sha": "shared",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": "2026-01-01T00:00:00Z",
+        }
+
+        def summary(tier):
+            return {
+                "id": 2,
+                "name": "Linux checks and container Runtime",
+                "completed_at": "2026-01-01T00:02:00Z",
+                "steps": [
+                    {"name": f"Require every planned check ({tier})", "conclusion": "success"}
+                ],
+            }
+
+        native = {
+            "id": 1,
+            "name": "macOS native Harness",
+            "labels": ["macos-15"],
+            "started_at": run["created_at"],
+            "completed_at": "2026-01-01T00:01:00Z",
+            "conclusion": "success",
+        }
+        result = timing.analyze(
+            [
+                {"run": run, "jobs": [summary("pr-all-macos")]},
+                {
+                    "run": {**run, "id": 2, "event": "merge_group"},
+                    "jobs": [native, summary("full-native")],
+                },
+            ]
+        )
+        self.assertEqual(
+            [(r["planned_tiers"], r["macos_runner_minutes"]) for r in result["clocks"]],
+            [(["pr-all-macos"], 0), (["full-native"], 1)],
+        )
+        self.assertEqual(timing.planned_tier([native]), "unknown")
+
+    def test_all_macos_requires_live_queue_and_required_actions_from_same_ruleset(self):
+        rules = self.queue_rules()
+        self.assertEqual(scope.queue_ruleset("owner/repo", json.dumps(rules)), 123)
+        for raw in ("", "null", "{}", "[null]", "bad", "[]"):
+            self.assertIsNone(scope.queue_ruleset("owner/repo", raw))
+        self.assertIsNone(scope.queue_ruleset("different/repo", json.dumps(rules)))
+        for i in range(len(rules)):
+            self.assertIsNone(
+                scope.queue_ruleset("owner/repo", json.dumps(rules[:i] + rules[i + 1 :]))
+            )
+        for change in (
+            lambda r: r[3].update(enforcement="disabled"),
+            lambda r: r[3].update(bypass_actors=[{"actor_type": "RepositoryRole"}]),
+            lambda r: r[3].update(ruleset_id=7),
+            lambda r: r[3].update(ruleset_source_type="Organization"),
+            lambda r: r[3]["parameters"].update(grouping_strategy="HEADGREEN"),
+            lambda r: r[4]["parameters"]["required_status_checks"].pop(),
+            lambda r: r[4]["parameters"]["required_status_checks"][0].update(integration_id=999),
+            lambda r: r[4].update(parameters=None),
+            lambda r: r[4].update(parameters={"required_status_checks": [None]}),
+        ):
+            invalid = copy.deepcopy(rules)
+            change(invalid)
+            self.assertIsNone(scope.queue_ruleset("owner/repo", json.dumps(invalid)))
+
+    def test_all_macos_pr_prioritizes_full_coverage_over_untrusted_diff_or_missing_proof(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            path = root / "core/engine/src/lib.rs"
+            path.write_text("pub fn v() -> u32 { 2 }\n")
+            scope.git(root, "commit", "-qam", "engine")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            event = Path(directory) / "event.json"
+            pr = {
+                "base": {"sha": base, "ref": "main", "repo": {"full_name": "owner/repo"}},
+                "head": {"sha": head},
+            }
+            event.write_text(json.dumps({"pull_request": pr}))
+            env = {
+                "GITHUB_EVENT_NAME": "pull_request",
+                "GITHUB_EVENT_PATH": str(event),
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_SHA": head,
+                "MERGE_QUEUE_RULES": json.dumps(self.queue_rules()),
+            }
+
+            def plan(**overrides):
+                with patch.dict(os.environ, {**env, **overrides}):
+                    return scope.repository_plan(
+                        root, merge_queue_all_macos=True, merge_queue_tiering=True
+                    )
+
+            def assert_full(value):
+                self.assertEqual(value["tiering"]["tier"], "full-native")
+                self.assertTrue(all(item["executionTier"] == "pr-push" for item in value["items"]))
+
+            with patch.dict(os.environ, env):
+                original = scope.repository_plan(root)
+                assert_full(original)
+                assert_full(scope.repository_plan(root, base, merge_queue_all_macos=True))
+            fast = plan()
+            self.assertEqual(fast["tiering"]["tier"], "pr-all-macos")
+            self.assertNotEqual(fast["planHash"], original["planHash"])
+            self.assertEqual(
+                set(fast["tiering"]["deferredGroups"]),
+                {"native", "gui-build", "core-contracts", "gui-native-checks", "smoke"},
+            )
+            self.assertEqual(scope.macos_partitions(fast), [])
+            for item, full in zip(fast["items"], original["items"], strict=True):
+                self.assertEqual({**item, "executionTier": "pr-push"}, full)
+                self.assertEqual(
+                    item["executionTier"] == "merge-queue",
+                    scope.CI_PLATFORMS[item["group"]] == "darwin",
+                )
+            self.assertEqual(
+                len([item for item in fast["items"] if item["group"] == "container"]), 6
+            )
+            self.assertTrue(any(item["group"] == "native" for item in fast["items"]))
+            # 两个 gate 都从事件和独立读取的规则重算，不可用旧 planHash 掩盖规则失效。
+            plan_file = Path(directory) / "plan.json"
+            plan_file.write_text(json.dumps(fast))
+            for workflow in ("verify", "gui"):
+                _, reports = self.gate_fixture(workflow=workflow, plan=fast)
+                reports_dir = Path(directory) / workflow
+                reports_dir.mkdir()
+                (linux,) = reports
+                (reports_dir / "report.json").write_text(json.dumps(linux))
+                required = scope.WORKFLOW_GROUPS[workflow]
+                active = {i["group"] for i in fast["items"] if i["executionTier"] == "pr-push"}
+                needs = {
+                    job: {
+                        "result": "success"
+                        if groups is None or (groups & active and job != "container-full")
+                        else "skipped"
+                    }
+                    for job, groups in scope.JOB_GROUPS[workflow].items()
+                }
+                summary = reports_dir / "summary.md"
+
+                def execute(rules):
+                    environment = {
+                        **env,
+                        "MERGE_QUEUE_RULES": rules,
+                        "GITHUB_RUN_ID": "run",
+                        "GITHUB_RUN_ATTEMPT": "2",
+                        "NEEDS_JSON": json.dumps(needs),
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                    }
+                    args = [
+                        "ci-gate.py",
+                        "--workflow",
+                        workflow,
+                        "--plan-file",
+                        str(plan_file),
+                        "--expected-plan-hash",
+                        fast["planHash"],
+                        "--merge-queue-all-macos",
+                        "--reports",
+                        str(reports_dir),
+                    ]
+                    output = io.StringIO()
+                    with (
+                        patch.dict(os.environ, environment),
+                        patch.object(gate, "ROOT", root),
+                        patch.object(sys, "argv", args),
+                        contextlib.redirect_stdout(output),
+                    ):
+                        code = gate.main()
+                    return code, json.loads(output.getvalue())
+
+                code, payload = execute(env["MERGE_QUEUE_RULES"])
+                self.assertEqual(code, 0, payload["failures"])
+                ids = {
+                    i["id"]
+                    for i in fast["items"]
+                    if i["group"] in required and i["executionTier"] == "merge-queue"
+                }
+                self.assertTrue(ids)
+                self.assertCountEqual([row["id"] for row in payload["deferredToMergeQueue"]], ids)
+                for item_id in ids:
+                    self.assertIn(f"`{item_id}`", summary.read_text())
+                self.assertEqual(summary.read_text().count("`deferred-to-merge-queue`"), len(ids))
+                code, payload = execute("[]")
+                self.assertEqual(code, 1)
+                self.assertTrue(any("live queue proof" in error for error in payload["failures"]))
+                self.assertEqual(payload["deferredToMergeQueue"], [])
+                for job, state in needs.items():
+                    if state["result"] == "success":
+                        broken = copy.deepcopy(needs)
+                        broken[job]["result"] = "skipped"
+                        self.assertTrue(
+                            gate.validate_jobs(fast, workflow, broken, event_name="pull_request"),
+                            job,
+                        )
+                for denied in ("merge_group", "push", "schedule", "workflow_dispatch", None):
+                    self.assertTrue(
+                        gate.validate(fast, reports, required, ("run", "2"), event_name=denied)
+                    )
+                    self.assertTrue(gate.validate_jobs(fast, workflow, needs, event_name=denied))
+                for job in (
+                    ("native-macos",)
+                    if workflow == "verify"
+                    else ("gui", "smoke", "core-contracts")
+                ):
+                    for state in ("success", "cancelled", "failure"):
+                        broken = copy.deepcopy(needs)
+                        broken[job]["result"] = state
+                        self.assertTrue(
+                            gate.validate_jobs(fast, workflow, broken, event_name="pull_request")
+                        )
+            for changes in (
+                {"MERGE_QUEUE_RULES": ""},
+                {"GITHUB_REPOSITORY": "other/repo"},
+                {"GITHUB_SHA": "b" * 40},
+                {"GITHUB_EVENT_NAME": "push"},
+                {"GITHUB_EVENT_NAME": "schedule"},
+                {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+            ):
+                assert_full(plan(**changes))
+            for key, value in (("ref", "release"), ("sha", "f" * 40), ("sha", head), ("repo", {})):
+                other = copy.deepcopy(pr)
+                other["base"][key] = value
+                event.write_text(json.dumps({"pull_request": other}))
+                assert_full(plan())
+            event.write_text(json.dumps({"pull_request": pr}))
+            path.write_text("dirty\n")
+            assert_full(plan())
+            scope.git(root, "restore", "core/engine/src/lib.rs")
+            with patch.dict(os.environ, env):
+                self.assertEqual(scope.repository_plan(root), original)
+            merge = (
+                scope.git(
+                    root,
+                    "commit-tree",
+                    f"{head}^{{tree}}",
+                    "-p",
+                    base,
+                    "-p",
+                    head,
+                    "-m",
+                    "test merge",
+                )
+                .decode()
+                .strip()
+            )
+            scope.git(root, "checkout", "--quiet", "--detach", merge)
+            self.assertEqual(plan(GITHUB_SHA=merge)["tiering"]["tier"], "pr-all-macos")
+            pr["head"]["sha"] = "a" * 40
+            event.write_text(json.dumps({"pull_request": pr}))
+            assert_full(plan(GITHUB_SHA=merge))
+
+    def test_merge_group_cannot_override_base_shrink_unknowns_or_defer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            (root / "new-unknown.probe").write_text("fixture")
+            scope.git(root, "add", ".")
+            scope.git(root, "commit", "-qm", "unknown")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            event = Path(directory) / "event.json"
+            env = {
+                "GITHUB_EVENT_NAME": "merge_group",
+                "GITHUB_EVENT_PATH": str(event),
+                "MERGE_QUEUE_RULES": json.dumps(self.queue_rules()),
+            }
+
+            def plan(base_sha, head_sha):
+                event.write_text(
+                    json.dumps(
+                        {
+                            "action": "checks_requested",
+                            "merge_group": {"base_sha": base_sha, "head_sha": head_sha},
+                        }
+                    )
+                )
+                with patch.dict(os.environ, env):
+                    return scope.repository_plan(
+                        root, head, merge_queue_tiering=True, merge_queue_all_macos=True
+                    )
+
+            result = plan(base, head)
+            self.assertEqual(result["selectionMode"], "conservative-full")
+            self.assertEqual(result["comparisonBase"], base)
+            self.assertEqual(result["source"]["headRevision"], head)
+            self.assertIn("new-unknown.probe", result["fallbackPaths"])
+            self.assertIn("Makefile", result["paths"])
+            self.assertTrue(scope.plan_requires_full_container(result, "merge_group"))
+            self.assertTrue(
+                {"container", "native", "gui-build", "smoke"}
+                <= {item["group"] for item in result["items"]}
+            )
+            self.assertTrue(all(item["executionTier"] == "pr-push" for item in result["items"]))
+            for bad_base, bad_head in (
+                (None, head),
+                (head, head),
+                ("f" * 40, head),
+                (base, None),
+                (base, base),
+            ):
+                with self.assertRaisesRegex(ValueError, "merge_group"):
+                    plan(bad_base, bad_head)
 
     def test_pr4_tiering_default_off_and_strict_fail_closed_allowlist(self):
         source = {
