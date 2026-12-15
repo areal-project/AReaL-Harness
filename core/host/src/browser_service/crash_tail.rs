@@ -8,7 +8,7 @@ use std::{
 };
 
 const LIMIT: usize = 32;
-const CODES: &[&str] = &[
+const STDERR_MARKERS: &[&str] = &[
     "EACCES",
     "EPERM",
     "ENOENT",
@@ -52,14 +52,14 @@ fn record(tail: &mut VecDeque<&'static str>, line: &[u8]) {
         && codes.split(',').count() <= LIMIT
         && codes
             .split(',')
-            .all(|c| CODES.contains(&c) || matches!(c, "redacted" | "empty"))
+            .all(|c| STDERR_MARKERS.contains(&c) || matches!(c, "redacted" | "empty"))
     {
         report("worker", stage, codes);
         return;
     }
     let code = text
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .find_map(|token| CODES.iter().copied().find(|&code| code == token))
+        .find_map(|token| STDERR_MARKERS.iter().copied().find(|&code| code == token))
         .unwrap_or("redacted");
     if tail.len() == LIMIT {
         tail.pop_front();

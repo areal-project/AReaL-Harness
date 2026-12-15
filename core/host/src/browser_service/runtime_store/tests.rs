@@ -797,44 +797,75 @@ async fn provider_crash_tail_is_bounded_and_failure_only() {
 
 #[tokio::test]
 async fn provider_exit_fences_old_pages_and_reopens_only_after_restart() {
+    tokio::task::LocalSet::new()
+        .run_until(restart_after_provider_exit())
+        .await;
+}
+
+async fn restart_after_provider_exit() {
     use super::super::Authority;
-    tokio::task::LocalSet::new().run_until(async {
-        let f=Fixture::new();
-        let probe=f.root.join("home/browser/probe");
-        let mut previous: Option<Value>=None;
-        for crash in [true,false] {
-            let host=f.host();
-            let service=host.browsers();
-            if crash {
-                create(probe.parent().unwrap()).unwrap();
-                fs::write(&probe,"disconnect").unwrap();
-                service.install_runtime(&host,f.request()).await.unwrap();
-            } else {
-                fs::remove_file(&probe).unwrap();
-                service.init(&host);
-            }
-            let mut status=service.lifecycle.status.subscribe();
-            let deployment=service.deployment().unwrap();
-            deployment.bundled.as_ref().unwrap().bind("project",&f.root.join("workspace")).unwrap();
-            let params=json!({"target":{"projectId":"project","threadId":"thread","serviceGeneration":"service"},"viewport":{"width":800,"height":600,"scale":1}});
-            let page=service.reserve("local-desktop","project","lease".into(),Authority::default(),&params).unwrap();
-            let fence=&page.snapshot()["fence"];
-            if let Some(old)=previous.as_ref() {
-                assert_ne!(fence["page"]["providerGeneration"],old["providerGeneration"]);
-                assert!(service.lookup(old,"local-desktop","project").is_err());
-            }
-            let result=deployment.request_checked("browser.session.open",fence,&params,||deployment.current()).await.unwrap();
-            assert_eq!(result["confirmed"],true);
-            if crash {
-                tokio::time::timeout(Duration::from_secs(3),status.wait_for(|s|s.restart_required)).await.unwrap().unwrap();
-                assert_eq!(page.snapshot()["phase"],"failed");
-                assert_eq!(page.snapshot()["cleanupConfirmed"],false);
-                assert!(service.pages.borrow().is_empty());
-                assert!(service.deployment().is_err());
-                previous=Some(fence["page"].clone());
-            } else {
-                service.stop_provider().unwrap();
-            }
+    let f = Fixture::new();
+    let probe = f.root.join("home/browser/probe");
+    let mut previous: Option<Value> = None;
+    for crash in [true, false] {
+        let host = f.host();
+        let service = host.browsers();
+        if crash {
+            create(probe.parent().unwrap()).unwrap();
+            fs::write(&probe, "disconnect").unwrap();
+            service.install_runtime(&host, f.request()).await.unwrap();
+        } else {
+            fs::remove_file(&probe).unwrap();
+            service.init(&host);
         }
-    }).await;
+        let mut status = service.lifecycle.status.subscribe();
+        let deployment = service.deployment().unwrap();
+        deployment
+            .bundled
+            .as_ref()
+            .unwrap()
+            .bind("project", &f.root.join("workspace"))
+            .unwrap();
+        let params = json!({"target":{"projectId":"project","threadId":"thread","serviceGeneration":"service"},"viewport":{"width":800,"height":600,"scale":1}});
+        let page = service
+            .reserve(
+                "local-desktop",
+                "project",
+                "lease".into(),
+                Authority::default(),
+                &params,
+            )
+            .unwrap();
+        let fence = &page.snapshot()["fence"];
+        if let Some(old) = previous.as_ref() {
+            assert_ne!(
+                fence["page"]["providerGeneration"],
+                old["providerGeneration"]
+            );
+            assert!(service.lookup(old, "local-desktop", "project").is_err());
+        }
+        let result = deployment
+            .request_checked("browser.session.open", fence, &params, || {
+                deployment.current()
+            })
+            .await
+            .unwrap();
+        assert_eq!(result["confirmed"], true);
+        if crash {
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                status.wait_for(|s| s.restart_required),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(page.snapshot()["phase"], "failed");
+            assert_eq!(page.snapshot()["cleanupConfirmed"], false);
+            assert!(service.pages.borrow().is_empty());
+            assert!(service.deployment().is_err());
+            previous = Some(fence["page"].clone());
+        } else {
+            service.stop_provider().unwrap();
+        }
+    }
 }
