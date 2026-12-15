@@ -23,7 +23,7 @@ export const browserMessages = {
   "browser.chrome.devtools": { "zh-CN": "开发者工具", en: "Developer Tools" },
   "browser.chrome.cache": { "zh-CN": "清理此项目缓存", en: "Clear project browser cache" },
   "browser.chrome.cacheImpact": {
-    "zh-CN": "将关闭此项目的所有浏览器页面。未保存的页面内容会丢失，登录信息会保留。",
+    "zh-CN": "将关闭项目所有页面，丢失未保存内容，保留登录信息。",
     en: "All browser tabs in this project will close. Unsaved page changes will be lost. You’ll stay signed in.",
   },
   "browser.chrome.keep": { "zh-CN": "保留页面", en: "Keep pages" },

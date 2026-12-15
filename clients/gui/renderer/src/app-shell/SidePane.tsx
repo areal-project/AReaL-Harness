@@ -119,7 +119,10 @@ export function SidePane({
   const fullView = !!workspaceView && workspaceView.mode !== "split";
   const conversationActive = workspaceView?.mode === "conversation";
   const browserChrome =
-    !conversationActive && (isBrowserTab(active) || active === "preview") && !transient;
+    !!ownerTaskId &&
+    !conversationActive &&
+    (isBrowserTab(active) || active === "preview") &&
+    !transient;
   const panel = useRef<HTMLElement>(null);
   const mounted = useRef(true);
   useLayoutEffect(() => {
