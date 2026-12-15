@@ -294,6 +294,111 @@ test("desktop navigation waits for one confirmed take and uses the new epoch", a
     "browser.page.command",
   ]);
 });
+function gate() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+function desktopRace() {
+  const browser = new HostBrowser({ target });
+  const state = structuredClone(sub.state);
+  const started = gate();
+  const release = gate();
+  const calls: string[] = [];
+  browser.connect(
+    {
+      close() {},
+      request: async () => structuredClone(sub),
+      write: async (method, params, _, commandId) => {
+        if (method !== "browser.session.open") {
+          const op = method === "browser.control.take" ? "take" : String(params.op);
+          calls.push(op);
+          if (calls.length === 1) {
+            started.resolve();
+            await release.promise;
+          } else if (state.revision === 1) throw Error("STALE_EPOCH");
+          expect(params.fence).toEqual(state.fence);
+          if (op === "take") state.owner = "human";
+          if (op === "navigate") state.fence.documentGeneration++;
+          if (op === "take" || op === "navigate") state.fence.controlEpoch++;
+          state.revision++;
+        }
+        return structuredClone({
+          method,
+          op: params.op,
+          commandId,
+          admissionState: "accepted",
+          submissionUnknown: false,
+          state,
+        });
+      },
+    },
+    undefined,
+    true,
+  );
+  const { preview } = candidatePreview(browser);
+  const input = {
+    ...target,
+    pageId: "page",
+    operation: "input",
+    pageGeneration: 1,
+    documentGeneration: 1,
+  } as const;
+  return {
+    calls,
+    started: started.promise,
+    release,
+    open: () => preview({ ...target, operation: "newPage" }),
+    navigate: () =>
+      preview({ ...target, pageId: "page", operation: "navigate", url: "https://example.org/" }),
+    resize: () => preview({ ...input, event: { kind: "resize", width: 720, height: 400 } }),
+    type: () => preview({ ...input, event: { kind: "insertText", text: "中文" } }),
+  };
+}
+
+test("first navigation drains takeover before layout and never types into the replacement document", async () => {
+  const race = desktopRace();
+  await race.open();
+  const navigation = race.navigate();
+  await race.started;
+  const layout = race.resize();
+  const typing = expect(race.type()).rejects.toThrow("Stale browser page");
+  race.release.resolve();
+  const [, resized] = await Promise.all([navigation, layout, typing]);
+  expect(resized?.documentGeneration).toBe(2);
+  expect(race.calls).toEqual(["take", "navigate", "input"]);
+});
+
+test("an admitted layout completes before navigation takes control", async () => {
+  const race = desktopRace();
+  await race.open();
+  const layout = race.resize();
+  await race.started;
+  const navigation = race.navigate();
+  race.release.resolve();
+  await Promise.all([layout, navigation]);
+  expect(race.calls).toEqual(["input", "take", "navigate"]);
+});
+
+test("a genuine resize failure is reported without retrying or sending queued input", async () => {
+  const race = desktopRace();
+  await race.open();
+  const layout = race.resize();
+  await race.started;
+  const input = race.type();
+  race.release.reject(Error("PROVIDER_LOST"));
+  await Promise.all([
+    expect(layout).rejects.toThrow("PROVIDER_LOST"),
+    expect(input).rejects.toThrow("PROVIDER_LOST"),
+  ]);
+  expect(race.calls).toEqual(["input"]);
+});
+
 test("state subscriber cannot supersede a pending live viewport on blank open", async () => {
   const browser = new HostBrowser({ target });
   const close: string[] = [];

@@ -92,6 +92,15 @@ class MessageResponseBoundary extends Component<
   }
 }
 
+// 仅在懒加载占位实际挂载时分段，沿用正文段距，避免切回会话时同一滚动位置落在另一段。
+function PendingText({ children }: { children: string }) {
+  return children.split(/\r?\n\r?\n/).map((paragraph, index) => (
+    <p key={index} className="m-0 whitespace-pre-wrap break-words">
+      {paragraph}
+    </p>
+  ));
+}
+
 export const MessageResponse = memo(function MessageResponse(props: MessageResponseProps) {
   const { t } = useI18n();
   return (
@@ -103,9 +112,8 @@ export const MessageResponse = memo(function MessageResponse(props: MessageRespo
       <Suspense
         fallback={
           props.preserveLineBreaks ? (
-            // 用户已提交的正文不等待 Markdown 代码块加载；沿用正文行高，避免占位额外撑高气泡。
             <div data-reading-pending className={props.className}>
-              <p className="m-0 whitespace-pre-wrap break-words">{props.children}</p>
+              <PendingText>{props.children}</PendingText>
             </div>
           ) : (
             <p

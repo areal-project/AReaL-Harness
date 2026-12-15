@@ -81,7 +81,7 @@ export function candidatePreview(
       throw Error("Stale browser page");
     return ack.state.fence;
   }
-  const preview = async (request: PreviewRequest): Promise<Data> => {
+  const dispatch = async (request: PreviewRequest): Promise<Data> => {
     if (request.projectId !== projectId || request.threadId !== threadId)
       throw Error("Wrong browser owner");
     const { operation } = request;
@@ -240,6 +240,51 @@ export function candidatePreview(
     }
     return snapshot();
   };
+  // 同一页的接管、导航与布局共用写入顺序。读取状态和订阅不等待命令回执。
+  const writes = new Map<string, Promise<Data>>();
+  const pageKey = ({ page, pageGeneration }: BrowserState["fence"]) =>
+    JSON.stringify([page.providerGeneration, page.sessionId, page.pageId, pageGeneration]);
+  async function preview(request: PreviewRequest): Promise<Data> {
+    const before = current?.fence;
+    if (
+      !browser.interactive ||
+      !before ||
+      ![
+        "input",
+        "navigate",
+        "back",
+        "forward",
+        "reload",
+        "stop",
+        "setViewport",
+        "takeover",
+        "claim",
+      ].includes(request.operation)
+    )
+      return dispatch(request);
+    const key = pageKey(before);
+    const prior = writes.get(key);
+    const pending = prior
+      ? prior.then(() => {
+          const next = current?.fence;
+          if (!next || pageKey(next) !== key) throw Error("Stale browser page");
+          // 仅未派发的布局可跟随同一标签的新文档。按键和坐标仍须匹配原文档。
+          if (
+            request.operation === "input" &&
+            request.event.kind === "resize" &&
+            request.documentGeneration === before.documentGeneration
+          )
+            return dispatch({ ...request, documentGeneration: next.documentGeneration });
+          return dispatch(request);
+        })
+      : dispatch(request);
+    writes.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      if (writes.get(key) === pending) writes.delete(key);
+    }
+  }
   return {
     preview,
     onPreviewEvent(listener) {

@@ -6,6 +6,20 @@ vi.mock("../../i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string)
 vi.mock("./message-response-renderer.js", () => new Promise(() => {}));
 
 describe("message rendering before Markdown is ready", () => {
+  it("keeps paragraph boundaries while a cold conversation loads", () => {
+    const html = renderToStaticMarkup(
+      <MessageResponse className="conversation-markdown" preserveLineBreaks>
+        {"First\nline\n\nSecond\r\n\r\nThird"}
+      </MessageResponse>,
+    );
+    expect(html).toContain("data-reading-pending");
+    expect(html.match(/<p [^>]*>(.*?)<\/p>/gs)?.map((p) => p.replace(/<[^>]*>/g, ""))).toEqual([
+      "First\nline",
+      "Second",
+      "Third",
+    ]);
+  });
+
   it("keeps submitted text and line breaks visible without loading-placeholder padding", () => {
     const html = renderToStaticMarkup(
       <MessageResponse className="conversation-markdown user-message-body" preserveLineBreaks>
