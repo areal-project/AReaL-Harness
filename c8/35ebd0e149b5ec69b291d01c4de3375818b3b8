@@ -1,7 +1,7 @@
 core/host/src/gateway/session.rs
-  s_52543ea7f9fcf2::t_20cf95eab60be0 2038-2041
+  s_52543ea7f9fcf2::t_4a6cb98d0d035e 2038-2041
 core/host/src/server.rs
-  s_b8a8b38e36b234::t_199529705753c3 300-301,367,1888,1890,1898-1903,1912,1914-1938
+  s_b8a8b38e36b234::t_80268c8d7fdc83 300-301,367,1888,1890,1898-1903,1912,1914-1938
 ---
 {
   "schema_version": "authorship/3.0.0",
