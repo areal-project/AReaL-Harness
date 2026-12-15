@@ -170,6 +170,8 @@ describe("createStreamingFrameCoalescer", () => {
     // 2000 次增量构建 ~100KB 思考正文必须保持 O(delta) 线性耗时而非 O(N^2) 全串重扫。
     expect(elapsedMs).toBeLessThan(200);
 
+    const revised = { ...prev, text: prev.text.slice(0, -1) + "yz" };
+    expect(isHiddenThinkingAppendContinuation(prev, revised)).toBe(false);
     const closed = { ...prev, text: `${prev.text}</think>\nVisible answer` };
     expect(isHiddenThinkingAppendContinuation(prev, closed)).toBe(false);
 

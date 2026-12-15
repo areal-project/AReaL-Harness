@@ -690,6 +690,19 @@ try {
     .filter({ hasText: /export const sideReview/ })
     .waitFor();
   await reviewTurn.getByLabel("合计新增 1 行，删除 0 行", { exact: true }).waitFor();
+  // 展开工具时阅读位置会跟随标题。等高度动画结束，再把鼠标移到入口并确认滚动后的命中位置。
+  await reviewTurn.evaluate(async (turn) => {
+    const transitions = turn
+      .getAnimations({ subtree: true })
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    await Promise.allSettled(transitions.map((animation) => animation.finished));
+  });
+  await sideReview.hover();
+  await sideReview.evaluate(async (button) => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    if (!button.matches(":hover")) throw Error("侧边聊天审查入口滚动后丢失指针命中");
+  });
   await sideReview.click();
   await sidePane.getByTestId("workspace-review").waitFor();
   const reviewLine = sidePane

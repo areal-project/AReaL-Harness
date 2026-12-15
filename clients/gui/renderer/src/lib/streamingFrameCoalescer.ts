@@ -18,7 +18,8 @@ function samePrefixEntries(
 
 function isStrictTextExtension(previous: unknown, next: unknown): boolean {
   if (typeof previous === "string" && typeof next === "string") {
-    return next.length > previous.length && next.startsWith(previous);
+    // 无增量来源标记时仍须逐字核对前缀。长串直接比较切片，避免 startsWith 逐字符扫描。
+    return next.length > previous.length && next.slice(0, previous.length) === previous;
   }
   if (Array.isArray(previous) && Array.isArray(next)) {
     if (next.length < previous.length || next.length === 0) return false;
@@ -175,7 +176,7 @@ export function isHiddenThinkingAppendContinuation(
     if (typeof prevText !== "string" || typeof nextText !== "string") return false;
     if (
       !isTextAppendContinuation(previousItem, nextItem) &&
-      !(nextText.length > prevText.length && nextText.startsWith(prevText))
+      !isStrictTextExtension(prevText, nextText)
     ) {
       return false;
     }
