@@ -1,0 +1,26 @@
+scripts/shared-host-schedule-smoke.mjs
+  s_a797e87dc35891::t_091b02f7d44946 1379-1380,1386-1393
+  s_a797e87dc35891::t_b2830bb3303db8 1384-1385
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "67be514210874e59875b55bca7a42b0da2cdc732",
+  "prompts": {},
+  "sessions": {
+    "s_a797e87dc35891": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277ef-0a1d-79f2-b105-d2a9ff614b8c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_091b02f7d44946": 1,
+    "t_1ca4345bedaf03": 1,
+    "t_ae46d9c1acc644": 1,
+    "t_b2830bb3303db8": 1
+  }
+}
