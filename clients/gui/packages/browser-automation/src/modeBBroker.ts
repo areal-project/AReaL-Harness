@@ -304,7 +304,7 @@ export async function serveModeB(path: string, config: Deployment) {
     }
     if (
       method === "browser.profile.command" &&
-      request.params.op === "devtools" &&
+      (request.params.op === "devtools" || request.params.op === "standalone") &&
       !session.headed
     ) {
       const deployment = workspaceConfig(page.target.projectId);
@@ -334,18 +334,18 @@ export async function serveModeB(path: string, config: Deployment) {
             params: {
               viewport: prepare.viewport as Request["params"]["viewport"],
               initialUrl: prepare.initialUrl,
-              inspect: true,
+              inspect: request.params.op === "devtools",
             },
           })
           .catch(() => undefined);
-        if (!opened?.confirmed || !opened.devtools) {
+        if (!opened?.confirmed || opened[request.params.op] !== true) {
           if (await replacement.stop()) {
             sessions.delete(key);
             rememberClosed(page);
           }
           return { crashed: true };
         }
-        return { confirmed: true, devtools: true, next };
+        return { confirmed: true, [request.params.op]: true, next };
       } finally {
         session.switching = false;
       }

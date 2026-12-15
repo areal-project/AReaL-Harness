@@ -1,3 +1,4 @@
+import { Button } from "../../components/button/button.js";
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils.js";
 function Frame({
@@ -51,4 +52,14 @@ function Retained({ visible, style, ...props }: ComponentProps<"div"> & { visibl
     />
   );
 }
-export const SidePaneFrame = Object.assign(Frame, { Header, Layout, Content, Auxiliary, Retained });
+function BrowserButton({ className, ...props }: ComponentProps<typeof Button>) {
+  return <Button {...props} unstyled className={cn("browser-icon", className)} />;
+}
+export const SidePaneFrame = Object.assign(Frame, {
+  BrowserButton,
+  Header,
+  Layout,
+  Content,
+  Auxiliary,
+  Retained,
+});

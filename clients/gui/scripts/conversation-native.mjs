@@ -2,20 +2,23 @@ import { writeFile, readFile, access } from "node:fs/promises";
 import { join } from "node:path";
 
 export async function openHostPreview(page, url) {
-  const panel = page.locator(".preview-panel");
-  const address = panel.locator('input[name="url"]');
+  const address = page.locator('.browser-surface input[name="url"]:enabled');
   await address.waitFor({ timeout: 45000 });
-  if (await address.isDisabled())
-    await panel.getByRole("button", { name: "接管页面", exact: true }).click();
   await address.fill(url);
   await address.press("Enter");
   // 站点的浅绿背景可同时证明拿到了当前文档的帧，而不是空白页或旧画面。
   await page.waitForFunction(() => {
-    const canvas = document.querySelector(".preview-panel canvas");
+    const canvas = document.querySelector(".browser-surface canvas");
     if (!canvas?.width || !canvas.height) return false;
     const [r, g, b] = canvas.getContext("2d").getImageData(8, 8, 1, 1).data;
     return Math.abs(r - 237) < 5 && Math.abs(g - 245) < 5 && Math.abs(b - 241) < 5;
   });
+  return address;
+}
+
+export async function closeHostPreview(page) {
+  await page.getByRole("button", { name: "展开侧边面板", exact: true, pressed: true }).click();
+  await page.locator(".browser-surface canvas").waitFor({ state: "hidden" });
 }
 
 // Native-only continuation of the existing conversation host scenario. The OS
@@ -27,7 +30,6 @@ export async function conversationNative({
   previewUrl,
   input,
   latest,
-  button,
   recording,
   capture,
   mark,
@@ -149,10 +151,10 @@ export async function conversationNative({
   );
   await input().click();
   await page.keyboard.press("Meta+t");
-  await openHostPreview(page, previewUrl);
+  const address = await openHostPreview(page, previewUrl);
   await capture("e4-03-preview-host", "Host browser shows the fixture in a guarded frame");
-  await page.locator(".preview-panel input[name=url]").focus();
-  await button("关闭面板").click();
+  await address.focus();
+  await closeHostPreview(page);
   await page.waitForTimeout(250);
   check(
     await input().evaluate((el) => el === document.activeElement),
@@ -164,7 +166,6 @@ export async function conversationNative({
     before,
     returned,
   });
-  await page.locator(".preview-panel canvas").waitFor({ state: "hidden" });
   await capture("e4-04-preview-return", "observe actual focus before a recovery click");
   await getApp().evaluate(
     ({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.close(),

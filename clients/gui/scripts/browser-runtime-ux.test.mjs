@@ -21,6 +21,8 @@ import { RuntimePanel } from "./src/host-browser/RuntimePanel";
 import { HostBrowserPanel } from "./src/HostBrowserPanel";
 import { useWorkspacePreview } from "./src/state/useWorkspacePreview";
 import { useWorkspacePanels } from "./src/state/useWorkspacePanels";
+import { SidePane } from "./src/app-shell/SidePane";
+import { readConversationSelections, conversationSelectionScope } from "./src/conversationSelectionReference";
 import { useBrowserPrefetch } from "./src/host-browser/useBrowserPrefetch";
 
 window.calls = [];
@@ -64,7 +66,40 @@ function Fixture(){
   if(panels.view.panel==="browser:page") return <HostBrowserPanel {...owner} services={services} pageId="page" />;
   return <input aria-label="Draft" autoFocus/>;
 }
-createRoot(document.getElementById("root")).render(<ApplicationIntlProvider><Fixture/></ApplicationIntlProvider>);
+function Panel(){
+  const [mode,setMode]=useState("page");
+  const [layout,setLayout]=useState("split");
+  const owner={projectId:"p",threadId:"t",pageId:"page"};
+  const url=mode==="empty"?"about:blank":"https://www.example.org/report?private=value";
+  const ai=mode==="ai";
+  const snapshot={interactive:true,phase:"ready",url,pageGeneration:1,documentGeneration:1,controlEpoch:1,
+    browser:{pageId:"page",control:ai?"agent":"human",canGoBack:true},workspace:{selectedPageId:"page",pages:[{pageId:"page",title:"Example",url}]}};
+  const api={
+    ...services,
+    openExternal:async url=>window.externalUrl=url,
+    browserProfile:async input=>{window.calls.push(input.operation);return {completed:true,busy:false}},
+    preview:async input=>{
+      window.calls.push(input.operation);
+      if(input.operation==="external")return {webUrl:url};
+      if(input.operation==="navigate")window.navigation=input.url;
+      if(input.operation==="captureRegion")return {captureId:"capture"};
+      if(input.operation==="selectElement")return {elementId:"element",rect:{x:5,y:8,width:80,height:32}};
+      if(input.operation==="checkElement")return {valid:true};
+      if(ai&&(input.operation==="takeover"||input.operation==="input"&&input.event.kind!=="resize")) setMode("page");
+      if(window.fail&&input.operation==="reload")throw Error("Browser takeover required");
+      return snapshot;
+    }
+  };
+  const thread={turns:[{status:"inProgress",items:ai?[{tool:"browser_v1",status:"inProgress"}]:[]}]};
+  window.controls={setMode,setApplicationPreferences,refs:()=>readConversationSelections(conversationSelectionScope("p","t"))};
+  const active=mode==="prep"?"preview":"browser:page";
+  return <SidePane active={active} workspaceKey="p" ownerTaskId="t" names={[active]} dirtyFiles={{}}
+    onChange={()=>{}} onHide={()=>{}} canClose={()=>true} onSelect={name=>{if(name==="preview")setMode("empty")}}
+    titleFor={()=>mode==="empty"?"新标签页":"Example"} workspaceView={{mode:layout,title:"Chat",onChange:setLayout}}
+    render={()=>mode==="prep"?<RuntimePanel {...owner} request={async()=>({...window.statusData,phase:"installing",operationId:"op",received:124*1048576,bytes:193*1048576})} launch={{targetUrl:url}}/>:
+      <HostBrowserPanel key={mode} {...owner} services={api} thread={thread}/>}/>;
+}
+createRoot(document.getElementById("root")).render(<ApplicationIntlProvider>{location.search ? <Panel/> : <Fixture/>}</ApplicationIntlProvider>);
 `,
   },
   bundle: true,
@@ -98,8 +133,8 @@ try {
       ? route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' })
       : route.abort(),
   );
-  async function reset() {
-    await page.goto("https://fixture.invalid/");
+  async function reset(panel = false) {
+    await page.goto("https://fixture.invalid/" + (panel ? "?panel" : ""));
     await page.addStyleTag({ content: css.join("\n") });
     await page.addScriptTag({ type: "module", content: outputFiles[0].text });
     await page.waitForFunction(() => window.controls);
@@ -109,6 +144,246 @@ try {
     if (process.env.AREAL_BROWSER_UX_SHOTS)
       await page.screenshot({ path: join(process.env.AREAL_BROWSER_UX_SHOTS, name + ".png") });
   };
+  await reset(true);
+  await page.addStyleTag({
+    content:
+      "#root{height:100vh;display:flex} #root .workspace-side-panel{flex-basis:100%!important;max-width:none;min-width:0}",
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const frame = async () => {
+    await page.waitForFunction(() => window.frame);
+    await page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      const view = document.querySelector(".browser-view") || document.querySelector("canvas");
+      canvas.width = view.clientWidth * 2;
+      canvas.height = view.clientHeight * 2;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#24272d";
+      ctx.font = "bold 36px system-ui";
+      ctx.fillText("Example Domain", 70, 140);
+      ctx.font = "24px system-ui";
+      ctx.fillText("This domain is for use in documentation examples.", 70, 210);
+      const bitmap = await createImageBitmap(canvas);
+      window.frame(bitmap, { width: canvas.width / 2, height: canvas.height / 2 });
+      bitmap.close();
+    });
+  };
+  await frame();
+  await shot("page");
+  assert.doesNotMatch(await page.locator("body").innerText(), /接管页面|交还控制权|1 · /);
+  const pick = button("选择页面元素给 AI");
+  assert.equal(await pick.getAttribute("aria-pressed"), "false");
+  await pick.hover();
+  await page.getByRole("tooltip").filter({ hasText: "选择页面元素给 AI" }).first().waitFor();
+  await pick.click();
+  await label("Esc 退出").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await pick.getAttribute("aria-pressed"), "false");
+  await pick.click();
+  await pick.click();
+  assert.equal(await pick.getAttribute("aria-pressed"), "false");
+  await pick.click();
+  await page.locator("canvas").click();
+  await page.waitForFunction(() => window.controls.refs().length === 1);
+  assert.equal(await pick.getAttribute("aria-pressed"), "false");
+  await button("引用当前页到对话").click();
+  await page.waitForFunction(() => window.controls.refs().length === 2);
+  assert.doesNotMatch(
+    JSON.stringify(await page.evaluate(() => window.controls.refs())),
+    /private=value/,
+  );
+  await button("在默认浏览器中打开").click();
+  await page.waitForFunction(() => window.externalUrl?.includes("example.org"));
+  const more = button("更多操作");
+  for (const [title, op] of [
+    ["在独立窗口中打开（兜底登录）", "standalone"],
+    ["开发者工具", "devtools"],
+    ["清理此项目缓存", "clearCache"],
+  ]) {
+    await more.click();
+    await page.getByRole("menuitem", { name: title }).click();
+    if (op === "clearCache") {
+      assert.equal(await page.evaluate(() => window.calls.includes("clearCache")), false);
+      await button("关闭页面并清理缓存").click();
+    }
+    await page.waitForFunction((op) => window.calls.includes(op), op);
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+  }
+  const address = page.locator('input[name="url"]');
+  assert.equal(await address.inputValue(), "example.org");
+  await address.click();
+  assert.equal(
+    await address.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
+    "https://www.example.org/report?private=value",
+  );
+  for (const [input, url] of [
+    ["localhost:3000", "http://localhost:3000/"],
+    ["example.org/path", "https://example.org/path"],
+  ]) {
+    await address.fill(input);
+    await address.press("Enter");
+    await page.waitForFunction((url) => window.navigation === url, url);
+  }
+  await page.evaluate(() => (window.fail = true));
+  await button("刷新页面").click();
+  await label("页面操作未确认").waitFor();
+  assert.equal(await page.getByRole("alert").count(), 1);
+  assert.doesNotMatch(await page.locator("body").innerText(), /Browser takeover required/);
+  const mode = async (value) => {
+    await page.evaluate((value) => window.controls.setMode(value), value);
+    if (value === "prep") await label("64%").waitFor();
+    else if (value === "empty") await label("准备就绪，开始浏览").waitFor();
+    else {
+      if (value === "ai") await label("AI 正在操作页面").waitFor();
+      else await page.locator(".browser-nav").waitFor();
+      await frame();
+    }
+  };
+  for (const gesture of ["click", "wheel", "key", "pause"]) {
+    await mode("ai");
+    const canvas = page.locator("canvas");
+    if (gesture === "click") await canvas.click();
+    if (gesture === "wheel") {
+      await canvas.hover();
+      await page.mouse.wheel(0, 100);
+    }
+    if (gesture === "key") {
+      await page.locator("[contenteditable]").focus();
+      await page.keyboard.press("a");
+    }
+    if (gesture === "pause") await button("暂停").click();
+    await label("AI 正在操作页面").waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("alert").count(), 0);
+  }
+  await button("新建标签页").click();
+  await label("准备就绪，开始浏览").waitFor();
+  await button("输入网址").click();
+  assert(await address.evaluate((el) => el === document.activeElement));
+  await page.evaluate(() => window.controls.setApplicationPreferences({ locale: "en" }));
+  await button("Select elements to edit with AI").waitFor();
+  await label("Ready to browse").waitFor();
+  await mode("page");
+  await button("Select elements to edit with AI").hover();
+  await page
+    .getByRole("tooltip")
+    .filter({ hasText: "Select elements to edit with AI" })
+    .first()
+    .waitFor();
+  await page.evaluate(() => window.controls.setApplicationPreferences({ locale: "zh-CN" }));
+  await mode("prep");
+  await label("完成后自动打开 example.org").waitFor();
+  for (const theme of ["dark", "light"]) {
+    for (const width of [520, 360]) {
+      await page.setViewportSize({ width, height: 400 });
+      await page.evaluate((theme) => (document.documentElement.className = theme), theme);
+      for (const state of ["empty", "prep", "ai", "pick", "menu"]) {
+        await page.mouse.move(5, 350);
+        await mode(state === "pick" || state === "menu" ? "page" : state);
+        if (state === "pick") {
+          await pick.click();
+          await page.mouse.move(5, 350);
+          await pick.hover();
+          await page
+            .getByRole("tooltip")
+            .filter({ hasText: "选择页面元素给 AI" })
+            .first()
+            .waitFor();
+        }
+        if (state === "menu") {
+          await more.click();
+          await page.getByRole("menu").waitFor();
+        }
+        await page.evaluate(() =>
+          Promise.all(
+            document
+              .getAnimations()
+              .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+              .map((a) => a.finished.catch(() => {})),
+          ),
+        );
+        const probe = await page.evaluate(() => {
+          const panel = document.querySelector(".workspace-side-panel");
+          const bar = document.querySelector(".side-pane-tabbar");
+          const nav = document.querySelector(".browser-nav");
+          const boxes = (nodes) => Array.from(nodes, (el) => el.getBoundingClientRect());
+          const icons = boxes(panel.querySelectorAll(".browser-icon"));
+          const controls = boxes(
+            panel.querySelectorAll(".browser-nav button,.browser-location input"),
+          );
+          const bounds = panel.getBoundingClientRect();
+          const overlap = controls.filter(
+            (box, i) => box.left < (controls[i - 1]?.right ?? 0),
+          ).length;
+          const clipped = [...icons, ...controls].filter(
+            (r) =>
+              !r.width ||
+              !r.height ||
+              r.left < bounds.left ||
+              r.right > bounds.right ||
+              r.top < bounds.top ||
+              r.bottom > bounds.bottom,
+          ).length;
+          const ctx = document.createElement("canvas").getContext("2d");
+          const luminosity = () => {
+            const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data)
+              .map((v) => v / 255)
+              .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          function contrast(el) {
+            const stack = [];
+            for (let node = el; node; node = node.parentElement)
+              stack.unshift(getComputedStyle(node).backgroundColor);
+            for (const color of ["white", ...stack]) {
+              ctx.fillStyle = color;
+              ctx.fillRect(0, 0, 1, 1);
+            }
+            const bg = luminosity();
+            ctx.fillStyle = getComputedStyle(el).color;
+            ctx.fillRect(0, 0, 1, 1);
+            const fg = luminosity();
+            return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+          }
+          const texts = document.querySelectorAll(
+            ".browser-location input,.browser-center strong,.browser-center p,.browser-preparing [role=status],.browser-driving span,.browser-driving button,.browser-helper,[role=tab],[role=menuitem],.browser-icon:enabled",
+          );
+          return {
+            width: bounds.width,
+            tab: bar.offsetHeight,
+            nav: nav?.offsetHeight,
+            strip: document.querySelector(".browser-driving")?.offsetHeight,
+            buttons: icons.length,
+            badSize: icons.filter((r) => r.width !== 26 || r.height !== 26).length,
+            input: document.querySelector(".browser-location input")?.clientWidth,
+            overflow: Math.max(
+              ...[panel, bar, nav, document.documentElement]
+                .filter(Boolean)
+                .map((el) => el.scrollWidth - el.clientWidth),
+            ),
+            overlap,
+            clipped,
+            contrast: Math.min(...Array.from(texts, contrast)),
+          };
+        });
+        console.log(JSON.stringify({ theme, state, ...probe }));
+        await shot(theme + "-" + width + "-" + state);
+        assert.equal(probe.width, width);
+        assert.equal(probe.tab, 36);
+        {
+          assert.equal(probe.nav, 40);
+          assert.equal(probe.buttons, 9);
+          assert(probe.input > 60);
+        }
+        if (state === "ai") assert.equal(probe.strip, 30);
+        assert.equal(probe.overlap + probe.clipped + probe.overflow + probe.badSize, 0);
+        assert(probe.contrast >= 4.5);
+        if (state === "menu" || state === "pick") await page.keyboard.press("Escape");
+      }
+    }
+  }
+
   await reset();
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   await page.evaluate(() => window.controls.start(true));
@@ -171,7 +446,7 @@ try {
         window.controls.change("other");
       });
     } else if (interruption === "cancel") {
-      await label("取消安装").click();
+      await label("取消下载").click();
       await label("下载并安装").waitFor();
       await page.evaluate(() => (window.statusData.phase = "ready"));
       await label("刷新状态").click();

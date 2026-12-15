@@ -1,4 +1,5 @@
 import React from "react";
+import { displayHost } from "../host-browser/address.js";
 import { projectUserState } from "../state/userStates.js";
 import { presentBrowserError } from "../errors/errorCopy.js";
 import { currentErrorText, currentTranslate } from "../errors/currentErrorText.js";
@@ -379,45 +380,46 @@ export function WorkspacePanels(props: WorkspacePanelsProps) {
           canClose={canClose}
           onSelect={selectTab}
           titleFor={(name) =>
-            parseSideResourceTab(name)
-              ? (() => {
-                  const resource = parseSideResourceTab(name)!.resource;
-                  return resource.startsWith("browser:")
-                    ? "浏览器"
-                    : resource.startsWith("file:")
-                      ? resource.slice(5).split("/").pop()
-                      : (SIDE_PANE_TITLES[resource] ?? resource);
-                })()
-              : isSideChatTab(name)
-                ? t("chat.side.numbered", {
-                    ordinal: sideChats.tabs.find((tab) => tab.id === name)?.ordinal ?? "",
-                  })
-                : isBrowserTab(name)
-                  ? (() => {
-                      const page = browserWorkspace.pages.find(
-                        (page) => page.pageId === browserPageId(name),
-                      );
-                      let title = page?.title;
-                      if (!title && page?.url) {
-                        try {
-                          title = new URL(page.url).host;
-                        } catch {
-                          title = page.url;
-                        }
-                      }
-                      return (
-                        (title || "新标签页") + (page?.resource === "suspended" ? " · 已暂停" : "")
-                      );
-                    })()
-                  : name.startsWith("agent:")
-                    ? agentAssignment(thread ?? {}, name.slice(6)) || agentName(name.slice(6))
-                    : isTerminalTab(name)
-                      ? terminalTitle(
-                          terminalOwner(project?.id ?? "", threadId),
-                          name,
-                          project?.root ?? "",
-                        )
-                      : undefined
+            name === "preview"
+              ? t("browser.chrome.title")
+              : parseSideResourceTab(name)
+                ? (() => {
+                    const resource = parseSideResourceTab(name)!.resource;
+                    return resource.startsWith("browser:")
+                      ? t("browser.chrome.title")
+                      : resource.startsWith("file:")
+                        ? resource.slice(5).split("/").pop()
+                        : (SIDE_PANE_TITLES[resource] ?? resource);
+                  })()
+                : isSideChatTab(name)
+                  ? t("chat.side.numbered", {
+                      ordinal: sideChats.tabs.find((tab) => tab.id === name)?.ordinal ?? "",
+                    })
+                  : isBrowserTab(name)
+                    ? (() => {
+                        const page = browserWorkspace.pages.find(
+                          (page) => page.pageId === browserPageId(name),
+                        );
+                        const title =
+                          page?.title && page.title !== page.url
+                            ? page.title
+                            : displayHost(page?.url);
+                        return (
+                          (title || t("browser.chrome.tab")) +
+                          (page?.resource === "suspended"
+                            ? " · " + t("browser.chrome.suspended")
+                            : "")
+                        );
+                      })()
+                    : name.startsWith("agent:")
+                      ? agentAssignment(thread ?? {}, name.slice(6)) || agentName(name.slice(6))
+                      : isTerminalTab(name)
+                        ? terminalTitle(
+                            terminalOwner(project?.id ?? "", threadId),
+                            name,
+                            project?.root ?? "",
+                          )
+                        : undefined
           }
           onChange={(tabs) =>
             workspacePanels.replaceTabs(

@@ -1,10 +1,6 @@
-import { createElement, useRef, useState } from "react";
-import { Button } from "@areal/ui";
 import type { HostBrowser } from "@areal/client";
 import type { BrowserFence } from "@areal/client/protocol";
 import type { Data, PreviewRequest, PlatformServices } from "../services.js";
-import { browserLabel } from "../browserPreview.js";
-
 type PanelProps = {
   services: PlatformServices;
   projectId: string;
@@ -28,50 +24,12 @@ function webUrl(value: unknown) {
 // 仅发起请求的本机面板消费一次授权，订阅更新和历史结果没有打开能力。
 export async function invoke(
   { services, ...owner }: PanelProps,
-  operation: "external" | "devtools",
+  operation: "external" | "devtools" | "standalone",
 ) {
   if (operation === "external" && !services.openExternal) throw Error("CAPABILITY_UNAVAILABLE");
   const result = await services.preview({ ...owner, operation, userIntent: true });
   if (operation === "external") await services.openExternal!(webUrl(result.webUrl));
   return { success: true };
-}
-
-type ActionProps = PanelProps & { onError: (cause: unknown) => void };
-
-function ProfileActions({ onError, ...props }: ActionProps) {
-  const pending = useRef(false);
-  const [busy, setBusy] = useState(false);
-  async function run(operation: "external" | "devtools") {
-    if (pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    onError(undefined);
-    try {
-      await invoke(props, operation);
-    } catch (cause) {
-      onError(cause);
-    } finally {
-      setBusy(false);
-      pending.current = false;
-    }
-  }
-  return createElement(
-    "div",
-    { className: "preview-viewport-toolbar" },
-    ...(["external", "devtools"] as const).map((op) =>
-      createElement(
-        Button,
-        {
-          key: op,
-          size: "sm",
-          variant: "ghost",
-          disabled: busy || (op === "external" && !props.services.openExternal),
-          onClick: () => void run(op),
-        },
-        browserLabel({ id: op === "external" ? "browser.openExternal" : "browser.devtools" }),
-      ),
-    ),
-  );
 }
 
 export const profile = {
@@ -100,12 +58,16 @@ export const profile = {
     );
   },
   handles(request: PreviewRequest) {
-    return request.operation === "external" || request.operation === "devtools";
+    return (
+      request.operation === "standalone" ||
+      request.operation === "external" ||
+      request.operation === "devtools"
+    );
   },
   async run(browser: HostBrowser, fence: BrowserFence, request: PreviewRequest): Promise<Data> {
     const op = request.operation;
     if (
-      (op !== "devtools" && op !== "external") ||
+      (op !== "devtools" && op !== "external" && op !== "standalone") ||
       request.userIntent !== true ||
       request.projectId !== fence.page.target.projectId ||
       request.threadId !== fence.page.target.threadId ||
@@ -115,7 +77,7 @@ export const profile = {
       throw Error("FORBIDDEN");
     const result = await browser.profileCommand({ op, fence });
     const step =
-      op === "devtools" &&
+      (op === "devtools" || op === "standalone") &&
       browser.interactive &&
       "state" in result &&
       result.state?.fence.pageGeneration === fence.pageGeneration + 1
@@ -133,8 +95,5 @@ export const profile = {
     if (op === "external")
       return { webUrl: webUrl("webUrl" in result ? result.webUrl : undefined) };
     return { success: true };
-  },
-  panel(props: ActionProps) {
-    return createElement(ProfileActions, { ...props, key: "profile" });
   },
 };

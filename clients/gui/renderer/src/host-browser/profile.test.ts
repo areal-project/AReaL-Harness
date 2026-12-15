@@ -157,19 +157,20 @@ test("external denies injected addresses, unsafe URLs and stale approvals", asyn
     expect(opened).toEqual([]);
   }
 });
-test("devtools requires explicit intent and matching page", async () => {
-  const { browser, services, calls } = connected();
-  await expect(profile.run(browser, fence, { ...owner, operation: "devtools" })).rejects.toThrow(
-    "FORBIDDEN",
-  );
-  await expect(
-    profile.run(browser, fence, {
-      ...owner,
-      operation: "devtools",
-      pageId: "other",
-      userIntent: true,
-    }),
-  ).rejects.toThrow("FORBIDDEN");
-  await invoke({ ...owner, services }, "devtools");
-  expect(calls).toEqual([method]);
-});
+test.each(["devtools", "standalone"] as const)(
+  "%s requires explicit intent and matching page",
+  async (operation) => {
+    const { browser, services, calls } = connected();
+    await expect(profile.run(browser, fence, { ...owner, operation })).rejects.toThrow("FORBIDDEN");
+    await expect(
+      profile.run(browser, fence, {
+        ...owner,
+        operation,
+        pageId: "other",
+        userIntent: true,
+      }),
+    ).rejects.toThrow("FORBIDDEN");
+    await invoke({ ...owner, services }, operation);
+    expect(calls).toEqual([method]);
+  },
+);

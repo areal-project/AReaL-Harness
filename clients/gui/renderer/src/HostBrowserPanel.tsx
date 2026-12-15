@@ -3,24 +3,37 @@ import { HostSelection, type Selection } from "./host-browser/HostSelection.js";
 import { HumanResources } from "./host-browser/HumanResources.js";
 import { PanelExiting } from "./app-shell/PanelPresence.js";
 import { useContext, useEffect, useRef, useState } from "react";
-import { browserFeatures } from "./host-browser-preview.js";
+import { BrowserToolbar, type BrowserAction } from "./host-browser/BrowserToolbar.js";
+import { transfer } from "./host-browser/transfer.js";
+import { invoke } from "./host-browser/profile.js";
+import { browserAddress } from "./host-browser/address.js";
+import {
+  addConversationSelection,
+  conversationSelectionScope,
+  selectionLimitMessage,
+} from "./conversationSelectionReference.js";
+import { Globe } from "lucide-react";
+
+import type { Action, Data } from "./services.js";
+import { Button, TitleTooltip } from "@areal/ui";
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { presentBrowserError } from "./errors/errorCopy.js";
-import { browserLabel } from "./browserPreview.js";
-import type { Action, Data, PreviewRequest } from "./services.js";
-import { Button, Input, TitleTooltip } from "@areal/ui";
 import { viewportPoint } from "@areal/client";
 import type { PlatformServices } from "./services.js";
-import { UiMessageError } from "./i18n/uiMessage.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 
 export function HostBrowserPanel({
   action,
+  thread,
+  fullAddress,
   services,
   projectId,
   threadId,
   pageId,
 }: {
   action?: Action;
+  thread?: Data;
+  fullAddress?: boolean;
   services: PlatformServices;
   projectId: string;
   threadId: string;
@@ -29,10 +42,13 @@ export function HostBrowserPanel({
   const canvas = useRef<HTMLCanvasElement>(null);
   const editor = useRef<HTMLSpanElement>(null);
   const viewport = useRef<{ width: number; height: number } | undefined>(undefined);
+  const address = useRef<HTMLInputElement>(null);
+  const [tools, setTools] = useState(false);
+  const [notice, setNotice] = useState("");
   const [picking, setPicking] = useState(false);
   const [snapshot, setSnapshot] = useState<Data>();
   const selected = snapshot?.workspace?.selectedPageId ?? pageId;
-  const [human, setHuman] = useState(false);
+  const human = snapshot?.browser?.control === "human";
   const [selection, setSelection] = useState<Selection>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>();
@@ -59,7 +75,6 @@ export function HostBrowserPanel({
             ? prev
             : undefined,
         );
-        setHuman(value?.browser?.control === "human");
       }
     };
     const unsubscribe = services.onPreviewEvent?.(() => {
@@ -96,16 +111,62 @@ export function HostBrowserPanel({
   }, [services, projectId, threadId, pageId, exiting]);
   const owner = { projectId, threadId, pageId: selected };
   const interactive = snapshot?.interactive === true;
-  const canBrowse = human || interactive;
+  const empty = snapshot?.url === "about:blank";
+  const activeTurn = thread?.turns?.at(-1);
+  const driving =
+    snapshot?.browser?.control === "agent" &&
+    activeTurn?.status === "inProgress" &&
+    activeTurn.items?.some(
+      (item: Data) =>
+        item.tool === "browser_v1" &&
+        item.status === "inProgress" &&
+        (!item.arguments?.pageId || item.arguments.pageId === selected),
+    );
+  const live = useRef(snapshot);
+  live.current = snapshot;
+  const mounted = useRef(false);
+  const selectionAttempt = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      selectionAttempt.current++;
+    };
+  }, []);
+  useEffect(() => {
+    if (!picking) return;
+    function escape(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      selectionAttempt.current++;
+      setPicking(false);
+    }
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [picking]);
+  useEffect(() => {
+    selectionAttempt.current++;
+    setPicking(false);
+    setTools(false);
+  }, [selected, snapshot?.documentGeneration]);
   const documentGeneration = snapshot?.documentGeneration,
     pageGeneration = snapshot?.pageGeneration;
   useEffect(() => {
-    if (!interactive || picking || selection || !canvas.current || !editor.current) return;
+    if (!interactive || picking || (tools && selection) || !canvas.current || !editor.current)
+      return;
     return desktopInput(
       canvas.current,
       editor.current,
       () => viewport.current,
       async (event) => {
+        if (
+          event.kind === "mouse" &&
+          event.action === "mouseMoved" &&
+          !event.buttons &&
+          live.current?.browser?.control !== "human"
+        )
+          return;
         await services.preview({
           projectId,
           threadId,
@@ -125,255 +186,260 @@ export function HostBrowserPanel({
     threadId,
     selected,
     picking,
+    tools,
     selection,
     documentGeneration,
     pageGeneration,
   ]);
-  async function run(request: PreviewRequest) {
+  function attach(url: string, rect?: Data) {
+    if (
+      !mounted.current ||
+      live.current?.workspace?.workspaceId !== snapshot?.workspace?.workspaceId ||
+      live.current?.documentGeneration !== documentGeneration ||
+      live.current?.pageGeneration !== pageGeneration ||
+      live.current?.workspace?.selectedPageId !== selected
+    )
+      throw Error("STALE_GENERATION");
+    const location = new URL(url);
+    if (!["http:", "https:"].includes(location.protocol)) throw Error("FORBIDDEN");
+    const safeUrl = location.origin + location.pathname;
+    const result = addConversationSelection(conversationSelectionScope(projectId, threadId), {
+      id: crypto.randomUUID(),
+      sourceSessionId: threadId,
+      sourceRowId: "browser:" + selected,
+      contentType: "tool",
+      text: rect
+        ? t("browser.chrome.elementRef", {
+            url: safeUrl,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+          })
+        : t("browser.chrome.pageRef", { url: safeUrl }),
+    });
+    if (!result.ok) setNotice(selectionLimitMessage(t, result.reason));
+  }
+  async function perform(fn: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
     setFailure(undefined);
+    setNotice("");
     try {
-      const value = await services.preview(request);
-      setSnapshot(value ?? undefined);
-      setHuman(value?.browser?.control === "human");
+      await fn();
     } catch (cause) {
       setFailure(cause);
     } finally {
       setBusy(false);
     }
   }
-  async function act(point?: { x: number; y: number }) {
-    if (busy) return;
-    setBusy(true);
-    setFailure(undefined);
-    try {
-      if (!point) {
-        const value = await services.preview({
+  function run(op: BrowserAction, value?: string) {
+    if (op === "pick" && picking) {
+      setPicking(false);
+      return;
+    }
+    setPicking(false);
+    void perform(async () => {
+      if (op === "cache") {
+        const result = await services.browserProfile?.({
+          projectId,
+          threadId,
+          operation: "clearCache",
+        });
+        if (!result?.completed) throw Error("UNKNOWN");
+        return;
+      }
+      if (
+        (!human && !interactive) ||
+        ((op === "pick" || op === "pause" || op === "resources") && !human)
+      ) {
+        const state = await services.preview({ ...owner, operation: "takeover", userIntent: true });
+        if (state.browser?.control !== "human") throw Error("UNKNOWN");
+        setSnapshot(state);
+      }
+      if (op === "pause") return;
+      if (op === "pick") {
+        setTools(false);
+        setPicking(true);
+        return;
+      }
+      if (op === "resources") {
+        setTools(!tools);
+        return;
+      }
+      if (op === "external" || op === "devtools" || op === "standalone") {
+        await invoke({ ...owner, services }, op);
+        return;
+      }
+      if (op === "attach") {
+        const result = await services.preview({
           ...owner,
-          operation: human ? "claim" : "takeover",
+          operation: "external",
           userIntent: true,
         });
-        setHuman(value.browser?.control === "human");
-      } else if (human) {
-        const { captureId } = await services.preview({ ...owner, operation: "captureRegion" });
-        const { elementId } = await services.preview({
-          ...owner,
-          operation: "selectElement",
-          captureId,
-          ...point,
-        });
-        const check = await services.preview({
-          ...owner,
-          operation: "checkElement",
-          captureId,
-          elementId,
-        });
-        if (!check.valid) throw Error();
-        setSelection({
-          ...owner,
-          captureId,
-          elementId,
-          documentGeneration: snapshot?.documentGeneration,
-          controlEpoch: snapshot?.controlEpoch,
-          pageGeneration: snapshot?.pageGeneration,
-        });
+        attach(result.webUrl);
+        return;
       }
-    } catch (cause) {
-      setFailure(cause);
-    } finally {
-      setBusy(false);
-    }
+      const next = await services.preview(
+        op === "navigate"
+          ? { ...owner, operation: op, url: browserAddress(value ?? "") }
+          : { ...owner, operation: op },
+      );
+      setSnapshot(next);
+    });
   }
-  const notice = failure ? presentBrowserError(t, failure) : undefined;
+  async function pick(point: { x: number; y: number }) {
+    const attempt = ++selectionAttempt.current;
+    const { captureId } = await services.preview({ ...owner, operation: "captureRegion" });
+    if (attempt !== selectionAttempt.current) return;
+    const { elementId, rect } = await services.preview({
+      ...owner,
+      operation: "selectElement",
+      captureId,
+      ...point,
+    });
+    const check = await services.preview({
+      ...owner,
+      operation: "checkElement",
+      captureId,
+      elementId,
+    });
+    if (attempt !== selectionAttempt.current) return;
+    if (!check.valid || !rect || live.current?.controlEpoch !== snapshot?.controlEpoch)
+      throw Error("STALE_GENERATION");
+    attach(snapshot?.url, rect);
+    setSelection({
+      ...owner,
+      captureId,
+      elementId,
+      documentGeneration,
+      controlEpoch: snapshot?.controlEpoch,
+      pageGeneration,
+    });
+    setPicking(false);
+  }
+  const presented = failure ? presentBrowserError(t, failure) : undefined;
   const message =
-    snapshot?.phase === "failed" && (!notice || notice.code === "CONTROL_BUSY")
+    snapshot?.phase === "failed" && (!presented || presented.code === "CONTROL_BUSY")
       ? t("errors.PROVIDER_LOST")
-      : notice?.message;
-  const featureProps = { ...owner, services, onError: setFailure };
+      : presented && !presented.code && !(failure instanceof UiMessageError)
+        ? t("browser.candidate.failed")
+        : (presented?.message ?? notice);
   return (
-    <section className="preview-panel">
-      <div
-        className="preview-viewport-toolbar"
-        style={{ overflowX: "auto", justifyContent: "flex-start" }}
-      >
-        <Button
-          size="sm"
-          disabled={busy || !snapshot?.browser || snapshot.phase !== "ready"}
-          onClick={() => void act()}
-        >
-          {t(human ? "browser.candidate.claim" : "browser.candidate.take")}
-        </Button>
-        {interactive && (
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={picking}
-            disabled={busy || !!selection}
-            onClick={async () => {
-              if (!human && !picking) await act();
-              setPicking(!picking);
-            }}
-          >
-            {t("browser.candidate.pick")}
+    <section className="browser-surface">
+      <BrowserToolbar
+        snapshot={snapshot}
+        address={address}
+        busy={busy}
+        picking={picking}
+        run={run}
+        fullAddress={fullAddress}
+        canClear={!!services.browserProfile}
+        canOpen={!!services.openExternal}
+      />
+      {driving && (
+        <div className="browser-driving" role="status">
+          <span>{t("browser.chrome.active")}</span>
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => run("pause")}>
+            {t("browser.chrome.pause")}
           </Button>
+        </div>
+      )}
+      <div className="browser-view">
+        {interactive && (
+          <span
+            ref={editor}
+            contentEditable
+            role="textbox"
+            aria-label={t("browser.details.label")}
+            className="sr-only"
+          />
         )}
-        {message && (
-          <TitleTooltip title={notice?.detail}>
-            <span role="alert">{message}</span>
-          </TitleTooltip>
-        )}
-        {!message && (
-          <span role="status">
+        <canvas
+          ref={canvas}
+          aria-label={t("browser.details.label")}
+          data-picking={picking || undefined}
+          onClick={(event) => {
+            if (!human || !ready || !picking || busy) return;
+            const target = event.currentTarget;
+            const point = viewportPoint(
+              target.getBoundingClientRect(),
+              target,
+              viewport.current ?? target,
+              event.clientX,
+              event.clientY,
+            );
+            if (point) void perform(() => pick(point));
+          }}
+        />
+        {empty ? (
+          <div className="browser-center">
+            <div className="browser-orb">
+              <Globe />
+            </div>
+            <strong>{t("browser.chrome.empty")}</strong>
+            <p>{t("browser.chrome.intro")}</p>
+            <Button variant="outline" size="sm" onClick={() => address.current?.focus()}>
+              {t("browser.chrome.address")}
+            </Button>
+          </div>
+        ) : (
+          <span role="status" className={ready ? "sr-only" : "browser-center"}>
             {t(ready ? "browser.candidate.connected" : "browser.candidate.wait")}
           </span>
         )}
-
-        {snapshot?.workspace?.pages.map((tab: Data, index: number) => (
-          <Button
-            size="sm"
-            variant="ghost"
-            key={tab.pageId}
-            title={tab.title}
-            disabled={busy || !canBrowse}
-            aria-pressed={selected === tab.pageId}
-            onClick={() => void run({ ...owner, operation: "selectPage", pageId: tab.pageId })}
-          >
-            <span style={{ maxWidth: "24ch", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {index + 1} · {tab.url === "about:blank" ? "＋" : new URL(tab.url).hostname}
-            </span>
-          </Button>
-        ))}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy || !canBrowse}
-          aria-label={t("browser.open")}
-          onClick={() => void run({ ...owner, operation: "newPage" })}
-        >
-          ＋
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy || !canBrowse}
-          aria-label={t("browser.details.close")}
-          onClick={() => void run({ ...owner, operation: "release", userIntent: true })}
-        >
-          ×
-        </Button>
-      </div>
-      <form
-        className="panel-toolbar browser-toolbar"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void run({
-            ...owner,
-            operation: "navigate",
-            url: String(new FormData(event.currentTarget).get("url")),
-          });
-        }}
-      >
-        {(["back", "forward", "reload", "stop"] as const).map((operation, i) => (
-          <Button
-            size="sm"
-            variant="ghost"
-            type="button"
-            key={operation}
-            aria-label={browserLabel({ id: "browser." + operation })}
-            disabled={
-              busy ||
-              !canBrowse ||
-              (i === 0 && !snapshot?.browser?.canGoBack) ||
-              (i === 1 && !snapshot?.browser?.canGoForward)
-            }
-            onClick={() => void run({ ...owner, operation })}
-          >
-            {["←", "→", "↻", "■"][i]}
-          </Button>
-        ))}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <Input
-            key={selected + snapshot?.url}
-            name="url"
-            defaultValue={snapshot?.url}
-            disabled={busy || !canBrowse}
-            aria-label={browserLabel({ id: "browser.addressPlaceholder" })}
-          />
-        </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          type="button"
-          disabled={busy || !canBrowse}
-          aria-label={browserLabel({ id: "browser.responsive.enter" })}
-          onClick={() => {
-            const rect = canvas.current?.getBoundingClientRect();
-            if (rect)
-              void run({
-                ...owner,
-                operation: "setViewport",
-                viewport: {
-                  mode: "device",
-                  width: Math.min(1920, Math.round(rect.width)),
-                  height: Math.min(1080, Math.round(rect.height)),
-                },
-              });
-          }}
-        >
-          ↔
-        </Button>
-      </form>
-      {human && services.hostBrowser && (
-        <HumanResources
-          key={JSON.stringify([projectId, threadId, selected, snapshot?.documentGeneration])}
-          {...owner}
-          services={services}
-        />
-      )}
-      {browserFeatures.map((f) => f.enabled && f.panel(featureProps))}
-      {selection &&
-        selection.pageId === selected &&
-        selection.documentGeneration === snapshot?.documentGeneration && (
-          <div hidden={!human || snapshot?.phase !== "ready"}>
-            <HostSelection
-              key={selection.captureId}
-              selection={selection}
-              services={services}
-              action={action}
-              done={() => setSelection(undefined)}
-            />
+        {picking && (
+          <div className="browser-helper" role="status">
+            {t("browser.chrome.helper")}
           </div>
         )}
-      {interactive && (
-        <span
-          ref={editor}
-          contentEditable
-          role="textbox"
-          aria-label={t("browser.details.label")}
-          className="sr-only"
-        />
-      )}
-      <canvas
-        ref={canvas}
-        aria-label={t("browser.details.label")}
-        style={{ width: "100%", height: "100%", objectFit: "contain", minHeight: 0 }}
-        onClick={(event) => {
-          if (!human || !ready || selection || (interactive && !picking)) return;
-          const target = event.currentTarget;
-          const point = viewportPoint(
-            target.getBoundingClientRect(),
-            target,
-            viewport.current ?? target,
-            event.clientX,
-            event.clientY,
-          );
-          if (point) {
-            setPicking(false);
-            void act(point);
-          }
-        }}
-      />
+        {((tools && human) || selection) && (
+          <div
+            className="browser-resources"
+            hidden={!tools || !human || snapshot?.phase !== "ready"}
+          >
+            <Button size="xs" variant="ghost" onClick={() => setTools(false)}>
+              {t("browser.details.close")}
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
+                void perform(async () => {
+                  setSnapshot(
+                    await services.preview({ ...owner, operation: "claim", userIntent: true }),
+                  );
+                  setTools(false);
+                })
+              }
+            >
+              {t("browser.candidate.claim")}
+            </Button>
+            {tools && human && services.hostBrowser && (
+              <HumanResources {...owner} services={services} />
+            )}
+            {tools && human && transfer.panel({ ...owner, services })}
+            {selection &&
+              selection.pageId === selected &&
+              selection.documentGeneration === documentGeneration && (
+                <HostSelection
+                  key={selection.captureId}
+                  selection={selection}
+                  services={services}
+                  action={action}
+                  done={() => setSelection(undefined)}
+                />
+              )}
+          </div>
+        )}
+        {message && (
+          <TitleTooltip title={presented?.detail}>
+            <div role="alert" className="browser-alert">
+              {message}
+            </div>
+          </TitleTooltip>
+        )}
+      </div>
     </section>
   );
 }

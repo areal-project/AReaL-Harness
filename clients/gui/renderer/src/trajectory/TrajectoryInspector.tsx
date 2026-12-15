@@ -11,7 +11,7 @@ import {
   traceStatusTone,
 } from "../ModelTrajectoryHelpers.js";
 import { CopyTextAction } from "../MessageActions.js";
-import { MessageResponse } from "../components/ai-elements/message-response-renderer.js";
+import { MessageResponse } from "../components/ai-elements/message.js";
 import { useI18n, type MessageId } from "../i18n/IntlProvider.js";
 import { errorText, presentError } from "../errors/errorCopy.js";
 import { TrajectoryJsonTree } from "./TrajectoryJsonTree.js";

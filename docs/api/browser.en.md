@@ -16,8 +16,10 @@ The [Host](host.en.md) negotiates each method group. The [schema](../../schemas/
 | `browser.annotation.command` | endRegion, beginStyleTrial, applyStyleTrial, undoStyleTrial, redoStyleTrial, captureStyleTrialAfter, clearStyleTrial |
 | `browser.annotation.query` | styleTrialState (fence, trialId) |
 | `browser.transfer.command` | discoverFrames, registerDocument, allowNextDownload, cancelFileHandoff, cancelDownload, authorizeFrameOrigin, reloadFrameOrigin, revokeFrameOrigin, openDocument, fileHandoff |
-| `browser.profile.command` | clearCache, clearAll, importChrome, external, devtools |
+| `browser.profile.command` | clearCache, clearAll, importChrome, external, devtools, standalone |
 | `browser.profile.query` | status (projectId, serviceGeneration) |
+
+A local desktop can explicitly request `standalone` for a separate sign-in window with the same permissions as `devtools`. Hidden sessions require a single tab. After confirmed exit the browser reopens its address with the same profile, advancing the page, document and control generations by one. Unsaved forms are lost. An existing window is activated in place.
 
 Host derives the op, permissions and target identity from validated input and journals them with the semantic digest and admitted grant revision. Reads require observe and view. Writes also require submit and browse. Frames and captures including style trials require capture. Clearing requires manage. DevTools requires local human control and manage. Duplicate requests and recovery enforce the union of admitted and current requirements on the original target. Revocation blocks sensitive results. Missing evidence leaves the outcome UNKNOWN without redispatch.
 

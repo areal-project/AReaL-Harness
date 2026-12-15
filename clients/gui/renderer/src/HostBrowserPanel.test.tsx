@@ -28,12 +28,13 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: currentTranslate }) }));
 vi.mock("@areal/ui", () => ({
-  Input: () => null,
   TitleTooltip: ({ title, children }: { title?: string; children: React.ReactNode }) => (
     <div aria-description={title}>{children}</div>
   ),
-  Button: ({ children, onClick }: { children: string; onClick: () => void }) => {
-    if (children === "开发者工具") hooks.devtools = onClick;
+}));
+vi.mock("./host-browser/BrowserToolbar.js", () => ({
+  BrowserToolbar: ({ run }: { run: (operation: "devtools") => void }) => {
+    hooks.devtools = () => run("devtools");
     return null;
   },
 }));
@@ -47,7 +48,11 @@ test("failed page and profile rejection share one actionable notice", async () =
     controlEpoch: 2,
   };
   const browser = new HostBrowser({ target });
+  let failed = true;
+  let refresh = () => {};
   const write = vi.fn(async () => {
+    failed = true;
+    refresh();
     throw Object.assign(new Error("Host 操作失败"), {
       code: "CONTROL_BUSY",
       diagnosticId: "c450706f",
@@ -59,9 +64,17 @@ test("failed page and profile rejection share one actionable notice", async () =
   );
   const preview = async (request: PreviewRequest) => {
     if (request.operation === "devtools") return profile.run(browser, fence, request);
-    return { phase: "failed", browser: { pageId: "page", control: "closed" } };
+    return !failed
+      ? { phase: "ready", browser: { pageId: "page", control: "human" } }
+      : { phase: "failed", browser: { pageId: "page", control: "closed" } };
   };
-  const services = { preview } as unknown as PlatformServices;
+  const services = {
+    preview,
+    onPreviewEvent(listener) {
+      refresh = () => listener({});
+      return () => {};
+    },
+  } as PlatformServices;
   const render = () => {
     hooks.cursor = 0;
     return renderToStaticMarkup(
@@ -70,7 +83,11 @@ test("failed page and profile rejection share one actionable notice", async () =
   };
   render();
   for (const effect of hooks.effects.splice(0)) effect();
+  // 工具打开时页面仍可用，命令被拒绝的同时收到页面失效事件。
   await vi.waitFor(() => expect(render()).toContain('role="alert"'));
+  failed = false;
+  refresh();
+  await vi.waitFor(() => expect(render()).not.toContain('role="alert"'));
   hooks.devtools();
   await vi.waitFor(() => expect(render()).toContain("#c450706f"));
   expect(write).toHaveBeenCalledExactlyOnceWith(

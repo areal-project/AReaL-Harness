@@ -234,13 +234,19 @@ async function run() {
       await side.confirmHidden();
       await side.input.send("Page.resetNavigationHistory");
       tab.generation = fence.documentGeneration;
-      if (p.inspect && headed) {
+      if (p.inspect !== undefined && headed) {
         await side.userTakeover();
-        await side.openDevTools();
+        if (p.inspect) await side.openDevTools();
+        else await windowHooks(side).show();
       }
       epoch = side.snapshot().identity.controlEpoch;
       current = fence;
-      return { confirmed: true, ...(p.inspect && headed ? { devtools: true } : {}) };
+      return {
+        confirmed: true,
+        ...(p.inspect !== undefined && headed
+          ? { [p.inspect ? "devtools" : "standalone"]: true }
+          : {}),
+      };
     }
     if (!side || !current) throw Error();
     const page = side;

@@ -1,3 +1,4 @@
+@import "./browser.css";
 .areal-workbench {
   position: relative;
   --window-inset: 0px;

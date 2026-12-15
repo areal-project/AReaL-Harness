@@ -64,7 +64,7 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   t.after(() => site.close());
 
   const seen = new Set();
-  async function exercise(t, pins, probe, hidden = false) {
+  async function exercise(t, pins, probe, hidden = false, standalone = false) {
     const socket = join(root, randomUUID());
     const generation = randomUUID();
     const target = {
@@ -189,11 +189,27 @@ test("sealed browser worker confines Playwright artifacts to one session", async
         `motion ${motion.length} JPEGs, ${Math.round(((motion.length - 1) * 1000) / (motion.at(-1) - motion[0]))} fps, PNG after ${Math.round(performance.now() - motion.at(-1))} ms`,
       );
       assert.equal((await frame()).idle, true);
-      const inspector = await call("browser.profile.command", { op: "devtools" }, navigation.next);
-      assert.equal(inspector.devtools, true);
-      assert.equal(inspector.next.pageGeneration, navigation.next.pageGeneration + 1);
-      assert.equal((await call("frame", stream, inspector.next)).blocked, true);
-      navigation.next = inspector.next;
+      if (standalone) {
+        const opened = await call("browser.profile.command", { op: "standalone" }, navigation.next);
+        assert.equal(opened.standalone, true);
+        assert.equal(opened.devtools, undefined);
+        assert.equal(opened.next.pageGeneration, navigation.next.pageGeneration + 1);
+        navigation.next = opened.next;
+        assert.equal(
+          (await call("browser.profile.command", { op: "standalone" }, opened.next)).standalone,
+          true,
+        );
+      } else {
+        const inspector = await call(
+          "browser.profile.command",
+          { op: "devtools" },
+          navigation.next,
+        );
+        assert.equal(inspector.devtools, true);
+        assert.equal(inspector.next.pageGeneration, navigation.next.pageGeneration + 1);
+        assert.equal((await call("frame", stream, inspector.next)).blocked, true);
+        navigation.next = inspector.next;
+      }
     }
     const close = await call("browser.close", {}, navigation.next);
     assert.equal(close.cleanupConfirmed, true);
@@ -203,6 +219,9 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   await t.test(
     "hidden desktop streams sharp frames, keeps tool pixels private and accepts input",
     (t) => exercise(t, original, false, true),
+  );
+  await t.test("explicit standalone login reopens the hidden profile without inspector", (t) =>
+    exercise(t, original, false, true, true),
   );
   await t.test("sealed CDP attach, HTTP navigation and cleanup", (t) =>
     exercise(t, original, false),

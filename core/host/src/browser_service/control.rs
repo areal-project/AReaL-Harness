@@ -475,7 +475,7 @@ impl Page {
                 ensure!(self.state.borrow()["fence"] == fence, "STALE_GENERATION");
                 self.authorized(host, required)?;
                 if method == "browser.profile.command"
-                    && params["op"] == "devtools"
+                    && matches!(params["op"].as_str(), Some("devtools" | "standalone"))
                     && let Some(next) = result.get("next")
                 {
                     let mut expected = fence.clone();

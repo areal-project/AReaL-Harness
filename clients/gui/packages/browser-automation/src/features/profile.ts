@@ -7,7 +7,10 @@ export const profile = {
   async handle(context: FeatureContext): Promise<Record<string, unknown>> {
     const { op } = context.params as { op?: string };
     if (op === "importChrome") throw Error("importChrome retired");
-    if (context.method !== "browser.profile.command" || (op !== "external" && op !== "devtools"))
+    if (
+      context.method !== "browser.profile.command" ||
+      (op !== "external" && op !== "devtools" && op !== "standalone")
+    )
       throw Error("INVALID_PARAMS");
     const tab = context.pages.tabs.get(context.pageId);
     if (!tab || tab.side.input !== context.window || tab.side.snapshot().owner !== "human")
@@ -17,6 +20,7 @@ export const profile = {
     const webUrl = side.page.url();
     if (await side.devtoolsActive()) throw Error("CONTROL_BUSY");
     if (op === "devtools") await side.openDevTools();
+    else if (op === "standalone") await context.side.show();
     else if (webUrl.length > 8192 || !permits(webUrl, await context.network.ports()))
       throw Error("FORBIDDEN");
     if (
@@ -28,6 +32,6 @@ export const profile = {
       side.page.url() !== webUrl
     )
       throw Error("STALE_GENERATION");
-    return op === "external" ? { confirmed: true, webUrl } : { confirmed: true, devtools: true };
+    return op === "external" ? { confirmed: true, webUrl } : { confirmed: true, [op]: true };
   },
 };

@@ -106,7 +106,7 @@ export function useWorkspacePreview(
         workspacePanels.selectPanel(browserTabId(pageId));
       } catch (cause) {
         if (pendingBrowser.current?.from === owner) pendingBrowser.current = null;
-        if (previewOwner.current === owner) setError((cause as Error).message);
+        if (previewOwner.current === owner) setError(currentErrorText(cause));
       } finally {
         if (openingBrowser.current === owner) openingBrowser.current = null;
       }

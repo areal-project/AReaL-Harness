@@ -3,7 +3,9 @@ use super::*;
 pub(super) static FEATURE: Feature = Feature {
     enabled: true,
     validate: |params| match params["op"].as_str() {
-        Some("status" | "clearCache" | "clearAll" | "external" | "devtools") => Ok(()),
+        Some("status" | "clearCache" | "clearAll" | "external" | "devtools" | "standalone") => {
+            Ok(())
+        }
         // 已退役。保留协议分支只为确定性拒绝旧客户端，绝不探测个人浏览器数据。
         Some("importChrome") => anyhow::bail!("CAPABILITY_UNAVAILABLE"),
         _ => anyhow::bail!("INVALID_PARAMS"),
@@ -43,6 +45,7 @@ fn page_result(params: &Value, result: &Value) -> Result<Value> {
             );
             extra["webUrl"] = json!(raw);
         }
+        Some("standalone") => ensure!(result["standalone"] == true, "FORBIDDEN"),
         Some("devtools") => ensure!(result["devtools"] == true, "FORBIDDEN"),
         _ => anyhow::bail!("INVALID_PARAMS"),
     }
@@ -166,6 +169,7 @@ mod tests {
             page_result(&params, &json!({"webUrl":"https://example.org/"})).unwrap()["webUrl"],
             "https://example.org/"
         );
+        assert!(page_result(&json!({"op":"standalone"}), &json!({"devtools":true})).is_err());
         assert!(page_result(&json!({"op":"devtools"}), &json!({})).is_err());
     }
 
