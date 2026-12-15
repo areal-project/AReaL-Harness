@@ -111,6 +111,7 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
             "deferred merge-queue checks are forbidden: " + ", ".join(sorted(deferred_expected))
         )
     actual = {}
+    attempts = {}
     for report in reports:
         try:
             evidence.validate(report, plan)
@@ -141,6 +142,7 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
             if name in actual:
                 failures.append("duplicate required check " + str(name))
             actual[name] = result
+            attempts[name] = identity.get("ciAttempt")
             if name not in expected:
                 failures.append("unexpected check " + str(name))
                 continue
@@ -174,6 +176,13 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
                     for test in tests
                 ):
                     failures.append("runner contains unfinished tests: " + name)
+    if ci_run and "smoke" in groups:
+        # 局部重跑可继承其他分片，但同一分片的合同和 smoke 必须来自同次执行。
+        for batch in scope.macos_partitions(plan):
+            if len({attempts[item["id"]] for item in batch if item["id"] in attempts}) > 1:
+                failures.append(
+                    "macOS consumer mixes attempts: " + ", ".join(item["id"] for item in batch)
+                )
     required_for_run = pr_push_expected if allow_deferred else expected
     failures.extend(
         "missing required check " + name for name in sorted(set(required_for_run) - set(actual))
@@ -204,7 +213,12 @@ def validate_jobs(plan, workflow, needs, *, event_name=None):
             needed = bool(active_items)
             deferred = bool(deferred_items) and not active_items
         value = needs[job].get("result")
-        if deferred:
+        if job in {"container", "container-full"}:
+            full = scope.plan_requires_full_container(plan, event_name)
+            selected = needed and (job == "container-full") == full
+            if not scope.require_result(selected, value):
+                failures.append(f"job {job}: {value}; selected={selected}")
+        elif deferred:
             if not allow_deferred:
                 failures.append(f"job {job}: deferred to merge-queue is forbidden (result={value})")
             elif value != "skipped":

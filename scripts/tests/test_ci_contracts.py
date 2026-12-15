@@ -633,6 +633,114 @@ class CiContracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mixes workflow attempts"):
             timing.analyze(snapshot)
 
+    def test_timing_uses_matching_producers_and_excludes_shadow_from_gate(self):
+        plan = "Determine required verification"
+        rust, tests, native = (
+            "Linux Core build (v2 mold)",
+            "Linux nextest test archives",
+            "Linux schema, doc-tests and native test binaries",
+        )
+        gui, mac, smoke = (
+            "Linux GUI build",
+            "macOS GUI build and contracts",
+            "macOS GUI smoke (shard-1)",
+        )
+        for name, inputs, expected in [
+            ("Linux Rust tests (host)", [plan, rust, tests, native], [plan, rust, tests]),
+            ("Linux Harness integration (extended)", [plan, rust, tests, native], [plan, rust]),
+            ("Linux Harness integration (core)", [plan, rust, tests, native], [plan, rust, native]),
+            ("Linux container Runtime (fast)", [plan, rust, tests, native], [plan, rust, native]),
+            ("Linux container Runtime (full)", [plan, rust, tests, native], [plan]),
+            (smoke, [gui, mac], [gui, mac]),
+            ("macOS Core contracts", [gui, mac, smoke], [smoke]),
+            ("GUI gate", [gui, mac, smoke, "Linux Web+Core shadow (fixture)"], [gui, mac, smoke]),
+        ]:
+            jobs = [{"id": i, "name": label} for i, label in enumerate([*inputs, name])]
+            self.assertEqual([job["name"] for job in timing.predecessors(jobs[-1], jobs)], expected)
+
+    def test_timing_counts_unassigned_wait_once_and_separates_pr_and_queue_clocks(self):
+        def at(minute):
+            return f"2026-01-01T00:{minute:02}:00Z"
+
+        run = {
+            "id": 7,
+            "name": "GUI checks",
+            "head_sha": "sha",
+            "event": "pull_request",
+            "status": "completed",
+            "conclusion": "failure",
+            "created_at": at(0),
+            "run_started_at": at(1),
+            "updated_at": at(12),
+        }
+        build = {"id": 1, "name": "Linux GUI build", "started_at": at(1), "completed_at": at(3)}
+        cancelled = {
+            "id": 2,
+            "name": "macOS GUI smoke (shard-1)",
+            "created_at": at(3),
+            "started_at": at(3),
+            "completed_at": at(12),
+            "conclusion": "cancelled",
+            "runner_name": "",
+            "steps": [],
+        }
+        first = {"run": run, "jobs": [build, cancelled]}
+        retry = {
+            "run": {
+                **run,
+                "run_attempt": 2,
+                "run_started_at": at(20),
+                "updated_at": at(24),
+                "conclusion": "success",
+            },
+            "jobs": [
+                {**build, "id": 3},
+                {
+                    **cancelled,
+                    "id": 4,
+                    "runner_name": "assigned",
+                    "started_at": at(21),
+                    "completed_at": at(23),
+                    "conclusion": "success",
+                },
+            ],
+        }
+        queue = {
+            "run": {
+                **run,
+                "id": 8,
+                "event": "merge_group",
+                "created_at": at(1),
+                "updated_at": at(4),
+                "conclusion": "success",
+            },
+            "jobs": [build],
+        }
+        other = {
+            "run": {
+                **run,
+                "id": 9,
+                "name": "Verify",
+                "created_at": at(2),
+                "status": "in_progress",
+                "conclusion": None,
+            },
+            "jobs": [],
+        }
+        result = timing.analyze([retry, first, queue, first])
+        self.assertEqual(len(result["jobs"]), 4)
+        missed = result["jobs"][1]
+        self.assertTrue(missed["unassigned_cancellation"])
+        self.assertEqual(missed["post_dependency_delay_estimate_s"], 9 * 60)
+        self.assertEqual(missed["wall_s"], 0)
+        self.assertEqual([r["runner_minutes"] for r in result["runs"]], [2, 2, 2])
+        self.assertEqual([r["wall_s"] for r in result["runs"]], [720, 120, 180])
+        clocks = {row["event"]: row for row in result["clocks"]}
+        self.assertEqual(clocks["pull_request"]["first_wall_s"], 720)
+        self.assertEqual(clocks["pull_request"]["final_wall_s"], 1440)
+        self.assertEqual(clocks["merge_group"]["final_wall_s"], 180)
+        self.assertIsNone(timing.analyze([first, other])["clocks"][0]["final_wall_s"])
+
     def test_core_aggregate_waits_for_every_actual_shard(self):
         jobs = [
             {"id": 1, "name": "macOS GUI build and contracts"},
@@ -642,17 +750,48 @@ class CiContracts(unittest.TestCase):
         ]
         self.assertEqual(timing.predecessors(jobs[-1], jobs), jobs[1:3])
 
-    def test_smoke_and_core_lanes_share_build_but_gate_requires_both(self):
+    def test_macos_consumers_share_verified_inputs_but_isolate_failures_and_reports(self):
         workflow = (ROOT / ".github/workflows/gui.yml").read_text()
-        core = workflow.split("  core-contract-shards:\n", 1)[1].split("  core-contracts:\n", 1)[0]
+        self.assertNotIn("core-contract-shards", workflow)
+        core = workflow.split("  core-contracts:\n", 1)[1].split("  smoke:\n", 1)[0]
         smoke = workflow.split("  smoke:\n", 1)[1].split("  linux-feasibility:\n", 1)[0]
-        gate_job = workflow.split("  gate:\n", 1)[1]
-        self.assertIn("needs: [scope, gui-linux-build, gui]", core)
-        self.assertIn("max-parallel: 1", core)
+        self.assertIn("name: macOS Core contracts\n", core)
+        self.assertIn("needs: [scope, smoke]", core)
+        self.assertIn("needs.smoke.result", core)
         self.assertIn("needs: [scope, gui-linux-build, gui]", smoke)
-        self.assertIn("--dependencies target/ci/checks/gui-linux-build/report.json", smoke)
-        self.assertIn("--dependencies target/ci/checks/gui-build/report.json", smoke)
-        self.assertIn("core-contracts, smoke", gate_job.splitlines()[1])
+        for flag in ("smoke", "core_contracts", "gui_native_checks"):
+            self.assertIn(f"needs.scope.outputs.{flag} == 'true'", smoke)
+        for once in (
+            "npm ci --ignore-scripts",
+            "make gui-install",
+            "--verify-portable-inputs",
+            "core-cache.py verify-artifact",
+            "name: macos-core-build-",
+            "name: linux-gui-browser-inputs-",
+        ):
+            self.assertEqual(smoke.count(once), 1)
+        self.assertNotIn("continue-on-error", smoke)
+        self.assertIn("fail-fast: false", smoke)
+        self.assertIn("timeout-minutes: 20", smoke)
+        steps = smoke.split("      - ")
+        for flag, group, output in (
+            ("matrix.core", "core-contracts", "core-native"),
+            ("matrix.native", "gui-native-checks", "core-native-checks"),
+            ("matrix.items != ''", "smoke", "smoke-${{ matrix.shard }}"),
+        ):
+            (step,) = [step for step in steps if f"--groups {group} " in step]
+            self.assertIn("!cancelled() && steps.inputs.outcome == 'success' && " + flag, step)
+            self.assertIn("timeout-minutes: 15", step)
+            self.assertIn("--dependencies target/ci/checks/gui-linux-build/report.json", step)
+            self.assertIn("--dependencies target/ci/checks/gui-build/report.json", step)
+            self.assertIn("target/ci/checks/" + output, step)
+            self.assertEqual("AREAL_TEST_HOST_KEYCHAIN" in step, group == "core-contracts")
+            self.assertEqual(
+                "TMPDIR: ${{ runner.temp }}/gui-core-contracts" in step, group != "smoke"
+            )
+        self.assertIn("always() && (matrix.core || matrix.native)", smoke)
+        self.assertIn("always() && matrix.items != ''", smoke)
+        self.assertIn("core-contracts, smoke", workflow.split("  gate:\n", 1)[1].splitlines()[1])
 
     def test_scheduling_experiment_cannot_raise_pr_or_main_parallelism(self):
         workflow = (ROOT / ".github/workflows/gui.yml").read_text()
@@ -876,39 +1015,123 @@ class CiContracts(unittest.TestCase):
         for group in ("gui-native-checks", "core-contracts", "smoke"):
             self.assertEqual(scope.CI_PLATFORMS[group], "darwin")
 
-    def test_two_core_lanes_execute_every_contract_and_native_item_once(self):
-        plan, _ = self.gate_fixture()
-        matrix = scope.core_matrix(plan)["include"]
-        selected = []
-        for lane in matrix:
-            if lane["item"]:
-                selected.extend(
-                    item["id"]
-                    for item in plan["items"]
-                    if item["group"] == lane["group"] and item["id"] == lane["item"]
-                )
-            else:
-                selected.extend(
-                    item["id"] for item in plan["items"] if item["group"] == lane["group"]
-                )
-            if lane["native"]:
-                selected.extend(
-                    item["id"] for item in plan["items"] if item["group"] == "gui-native-checks"
-                )
-        required = [
-            item["id"]
-            for item in plan["items"]
-            if item["group"] in {"core-contracts", "gui-native-checks"}
+    def test_dynamic_macos_shards_partition_all_subsets_and_keep_contracts_indivisible(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        scripts = (
+            "side-chat-parity",
+            "history-compat",
+            "composer",
+            "browser-navigation",
+            "composer-files",
+            "e2e",
+            "service-reopen",
+            "stop-reopen",
+            "conversation-continue",
+        )
+        smoke = [
+            {"group": "smoke", "command": ["test:" + script], "id": "smoke:test:" + script}
+            for script in scripts
         ]
-        self.assertCountEqual(selected, required)
-        self.assertEqual(len(selected), len(set(selected)))
-        has_darwin_core = any(item["id"] == "core-contracts" for item in plan["items"])
-        self.assertEqual(matrix[0]["item"], "core-contracts" if has_darwin_core else "")
-        synthetic = {"items": [{"id": "core-contracts", "group": "core-contracts"}]}
-        self.assertEqual(scope.core_matrix(synthetic)["include"][0]["item"], "core-contracts")
-        workflow = (ROOT / ".github/workflows/gui.yml").read_text()
-        self.assertIn("if: ${{ !cancelled() && matrix.native }}", workflow)
-        self.assertIn("--output target/ci/checks/core-native-checks", workflow)
+        self.assertEqual({item["id"] for item in smoke}, set(scope.SMOKE_DURATION_ESTIMATES_S))
+        self.assertNotIn("test:conversation-continue", scope.QUALIFIED_LINUX_WEB_CORE_SCRIPTS)
+        plan, _ = self.gate_fixture()
+        contracts = [item for item in plan["items"] if item["group"] == "gui-native-checks"]
+        self.assertCountEqual(
+            [item["id"] for item in contracts],
+            [
+                "native-contract:test:macos-signing",
+                "native-contract:test:macos-dmg",
+                "macos-process",
+            ],
+        )
+        for cap in (2, 3):
+            harness = [{"group": "native", "id": "native"}] if cap == 3 else []
+            for mask in range(1 << len(smoke)):
+                selected = [item for i, item in enumerate(smoke) if mask & (1 << i)]
+                rows = scope.smoke_shards({"items": selected + contracts + harness}, manifest)[
+                    "include"
+                ]
+                self.assertEqual(len(rows), min(cap, len(selected) + 1))
+                self.assertEqual(sum(row["native"] for row in rows), 1)
+                self.assertFalse(any(row["core"] for row in rows))
+                self.assertTrue(all(row["native"] or row["items"] for row in rows))
+                self.assertCountEqual(
+                    [name for row in rows for name in row["items"].split(",") if name],
+                    [item["id"] for item in selected],
+                )
+                if mask == 63:
+                    weights = [
+                        sum(
+                            scope.SMOKE_DURATION_ESTIMATES_S[name]
+                            for name in row["items"].split(",")
+                            if name
+                        )
+                        + 53 * row["native"]
+                        for row in rows
+                    ]
+                    self.assertLessEqual(max(weights), 310 if cap == 2 else 220)
+        core = [{"id": "core-contracts", "group": "core-contracts"}]
+        for items in ([], core, contracts, core + contracts, smoke, smoke + core + contracts):
+            rows = scope.smoke_shards({"items": items}, manifest)["include"]
+            self.assertEqual(len(rows), 0 if not items else 2 if smoke[0] in items else 1)
+            self.assertEqual(sum(row["core"] for row in rows), int(core[0] in items))
+            self.assertEqual(sum(row["native"] for row in rows), int(contracts[0] in items))
+            self.assertLessEqual(sum(row["core"] or row["native"] for row in rows), 1)
+            if items and smoke[0] not in items:
+                self.assertEqual(rows[0]["items"], "")
+
+    def test_shared_macos_consumer_rejects_mixed_attempts_native_failure_and_missing_cleanup(self):
+        plan, reports = self.gate_fixture(("core/host/src/client.rs",))
+        darwin = next(report for report in reports if report["platform"] == "darwin")
+        groups = scope.WORKFLOW_GROUPS["gui"]
+
+        def validate():
+            return gate.validate(plan, reports, groups, ("run", "2"))
+
+        # 同 run 未重跑的分片可沿用。把同机合同与冒烟拆成不同 attempt 必须失败。
+        batch = next(
+            batch
+            for batch in scope.macos_partitions(plan)
+            if any(item["id"] == "macos-process" for item in batch)
+        )
+        names = {item["id"] for item in batch}
+        self.assertTrue(any(name.startswith("smoke:") for name in names))
+        old = copy.deepcopy(darwin)
+        old["identity"]["ciAttempt"] = "1"
+        old["results"] = [result for result in old["results"] if result["id"] in names]
+        for result in old["results"]:
+            if "journeyEvidence" in result:
+                result["journeyEvidence"]["identity"]["ciAttempt"] = "1"
+        darwin["results"] = [result for result in darwin["results"] if result["id"] not in names]
+        reports.append(old)
+
+        def refresh():
+            for report in (darwin, old):
+                report["evidence"] = preflight.verification_evidence.build(plan, report)
+
+        refresh()
+        self.assertEqual(validate(), [])
+        process = next(result for result in old["results"] if result["id"] == "macos-process")
+        old["results"].remove(process)
+        darwin["results"].append(process)
+        refresh()
+        self.assertTrue(any("mixes attempts" in error for error in validate()))
+        darwin["results"].remove(process)
+        old["results"].append(process)
+        process.update(status="failed", exitCode=1)
+        refresh()
+        self.assertIn("required check did not pass: macos-process", validate())
+        process.update(status="passed", exitCode=0)
+        refresh()
+        self.assertEqual(validate(), [])
+        journey = next(
+            result["journeyEvidence"]
+            for report in (darwin, old)
+            for result in report["results"]
+            if result["id"] == "smoke:test:stop-reopen"
+        )
+        journey["cleanup"]["evidence"] = []
+        self.assertTrue(any("cleanup" in error for error in validate()))
 
     def test_gate_rejects_missing_and_duplicate_core_shards(self):
         plan, original = self.gate_fixture()
@@ -999,7 +1222,6 @@ class CiContracts(unittest.TestCase):
             "linux-core-contracts",
             "relay-contracts",
             "gui",
-            "core-contract-shards",
             "core-contracts",
             "smoke",
         }
@@ -1032,6 +1254,7 @@ class CiContracts(unittest.TestCase):
             "linux-integration-extended",
             "native-macos",
             "container",
+            "container-full",
             "dependencies",
         }
         self.assertEqual(set(scope.JOB_GROUPS["verify"]), verify_expected)
@@ -1041,6 +1264,7 @@ class CiContracts(unittest.TestCase):
         )
         self.assertEqual(ci_needs, verify_expected)
         verify_jobs = {name: {"result": "success"} for name in verify_expected}
+        verify_jobs["container-full"]["result"] = "skipped"
         self.assertEqual(gate.validate_jobs(verify_plan, "verify", verify_jobs), [])
         for name in verify_expected:
             missing = copy.deepcopy(verify_jobs)
@@ -1176,6 +1400,51 @@ class CiContracts(unittest.TestCase):
             )
             self.assertNotEqual(bad.returncode, 0)
 
+    def test_container_gate_requires_exactly_the_planned_route(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        fast, full = (
+            workflow.split("  container:\n", 1)[1]
+            .split("  linux:\n", 1)[0]
+            .split("  container-full:\n")
+        )
+        self.assertIn("needs: [plan, linux-rust-build, linux-native-schema-build]", fast)
+        self.assertIn("needs.plan.outputs.container_full == 'false'", fast)
+        self.assertIn("needs: plan\n", full)
+        self.assertIn("needs.plan.outputs.container_full == 'true'", full)
+        self.assertNotIn("needs.linux-", full)
+        self.assertEqual(fast.count("--groups container --output target/ci/checks/container"), 1)
+        self.assertNotIn("--groups container", full)
+        anchors = re.findall(r"^      - &(container-[-a-z]+)$", fast, re.M)
+        self.assertIn("container-checks", anchors)
+        self.assertIn("container-reports", anchors)
+        self.assertEqual(anchors, re.findall(r"^      - \*(container-[-a-z]+)$", full, re.M))
+        self.assertNotIn("Dockerfile.ci-fast", full)
+        self.assertIn("file: tests/e2e/docker/Dockerfile\n", full)
+        for event, path, route in [
+            ("pull_request", "Makefile", "container"),
+            ("merge_group", "Makefile", "container"),
+            ("push", "Makefile", "container"),
+            ("schedule", "Makefile", "container-full"),
+            ("workflow_dispatch", "Makefile", "container-full"),
+            ("push", "runtime/exec-native/src/lib.rs", "container-full"),
+            ("pull_request", "tests/e2e/docker/Dockerfile", "container-full"),
+            ("pull_request", "docs/features.md", None),
+        ]:
+            plan, _ = self.gate_fixture((path,), workflow="verify")
+            needs = {job: {"result": "success"} for job in scope.JOB_GROUPS["verify"]}
+            for a in ("success", "skipped", "failure", "cancelled"):
+                for b in ("success", "skipped", "failure", "cancelled"):
+                    needs["container"]["result"], needs["container-full"]["result"] = a, b
+                    expected = (
+                        "success" if route == "container" else "skipped",
+                        "success" if route == "container-full" else "skipped",
+                    )
+                    self.assertEqual(
+                        not gate.validate_jobs(plan, "verify", needs, event_name=event),
+                        (a, b) == expected,
+                        (event, path, a, b),
+                    )
+
     def test_fast_container_routing_and_full_alpine_triggers(self):
         self.assertFalse(scope.full_container_required(["core/host/src/lib.rs"], "pull_request"))
         self.assertFalse(scope.full_container_required(["core/host/src/lib.rs"], "push"))
@@ -1284,7 +1553,13 @@ class CiContracts(unittest.TestCase):
             for index, line in enumerate(lines):
                 if "uses: actions/upload-artifact@" not in line:
                     continue
-                indent = len(line) - len(line.lstrip())
+                # 带 YAML 锚点的步骤把 uses 放在下一行，所属列表项的缩进仍是边界。
+                header = (
+                    lines[index - 1]
+                    if index and lines[index - 1].lstrip().startswith("- &")
+                    else line
+                )
+                indent = len(header) - len(header.lstrip())
                 block_lines = [line]
                 for follow in lines[index + 1 :]:
                     if follow.strip() and (len(follow) - len(follow.lstrip())) <= indent:
@@ -2417,7 +2692,7 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("linux-source.sha", gui_text)
 
         # 2. 薄 macOS Core 生产者不含任何 JS/Node/pnpm/Vite 构建步骤，Core 缓存仅精确键恢复、仅 main 保存
-        gui_job = gui_text.split("  gui:\n", 1)[1].split("  core-contract-shards:\n", 1)[0]
+        gui_job = gui_text.split("  gui:\n", 1)[1].split("  core-contracts:\n", 1)[0]
         self.assertNotIn("pnpm/action-setup@", gui_job)
         self.assertNotIn("actions/setup-node@", gui_job)
         self.assertNotIn("gui-store-", gui_job)
@@ -2466,7 +2741,6 @@ class CiContracts(unittest.TestCase):
             "gui-web-core-shadow",
             "linux-core-contracts",
             "relay-contracts",
-            "core-contract-shards",
             "smoke",
             "macos-baseline",
         }
@@ -2487,7 +2761,7 @@ class CiContracts(unittest.TestCase):
                 )
 
         # 5. 所有 Darwin 消费者必须同时校验 portable 与 macOS Core 清单
-        for name in ("core-contract-shards", "smoke", "macos-baseline"):
+        for name in ("smoke", "macos-baseline"):
             with self.subTest(darwin_consumer=name):
                 block = job_blocks[name]
                 self.assertIn("name: macos-core-build-${{ github.run_id }}", block)
@@ -2756,7 +3030,7 @@ class CiContracts(unittest.TestCase):
         gui_gate_block = gui_text.split("  gate:\n", 1)[1]
         self.assertIn("TIERING_ENABLED: ${{ needs.scope.outputs.tiering_enabled }}", gui_gate_block)
         self.assertIn("--plan-file target/ci/plan.json", gui_gate_block)
-        self.assertIn("core-contract-shards, core-contracts, smoke", gui_gate_block)
+        self.assertIn("core-contracts, smoke", gui_gate_block)
 
     def test_pr4_tiering_default_off_and_strict_fail_closed_allowlist(self):
         source = {
@@ -3008,7 +3282,7 @@ class CiContracts(unittest.TestCase):
                 report["evidence"] = gate.evidence.build(producer_plan, report)
                 (slot_dir / "report.json").write_text(json.dumps(report))
 
-            deferred_jobs = {"gui", "core-contract-shards", "core-contracts", "smoke"}
+            deferred_jobs = {"gui", "core-contracts", "smoke"}
             needs = {
                 job: {"result": "skipped" if job in deferred_jobs else "success"}
                 for job in scope.JOB_GROUPS["gui"]
@@ -3081,8 +3355,8 @@ class CiContracts(unittest.TestCase):
             self.assertIn("deferredToMergeQueue", summary_text)
             self.assertIn("deferred-to-merge-queue", summary_text)
 
-            # 4 个推迟的 macOS job（含 core-contract-shards 与 core-contracts 聚合）均不得为 failure/cancelled/success。
-            for mac_job in ("gui", "core-contract-shards", "core-contracts", "smoke"):
+            # 3 个推迟的 macOS job（含 core-contracts 聚合）均不得为 failure/cancelled/success。
+            for mac_job in ("gui", "core-contracts", "smoke"):
                 for bad_result in ("failure", "cancelled", "success"):
                     bad_needs = copy.deepcopy(needs)
                     bad_needs[mac_job]["result"] = bad_result

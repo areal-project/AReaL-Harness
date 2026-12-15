@@ -108,9 +108,8 @@ JOB_GROUPS = {
         "linux-core-contracts": {"linux-core-contracts"},
         "relay-contracts": {"relay"},
         "gui": {"gui-build"},
-        "core-contract-shards": {"core-contracts", "gui-native-checks"},
         "core-contracts": {"core-contracts", "gui-native-checks"},
-        "smoke": {"smoke"},
+        "smoke": {"smoke", "core-contracts", "gui-native-checks"},
     },
     "verify": {
         "plan": None,
@@ -124,6 +123,7 @@ JOB_GROUPS = {
         "linux-integration-extended": {"verify-integration"},
         "native-macos": {"native"},
         "container": {"container"},
+        "container-full": {"container"},
         "dependencies": {"audit"},
     },
 }
@@ -261,25 +261,19 @@ BROWSER_SHARDS = [
     },
 ]
 
-# 参考 PR #194 CI 实测（run 47509718070）用于 LPT 装桶，将剩余 6 项原生 macOS Electron smoke 装入 2 片均衡执行，
-# 消除 macOS 5 并发配额争用与冷启动浪费。
+# 最近 30 个 PR 首轮成功脚本的 P50 秒数。原生合同共享一次安装与恢复，按整组净耗时计。
 SMOKE_DURATION_ESTIMATES_S = {
-    "smoke:test:model-selection-core": 141,
-    "smoke:test:model-selection-defaults": 129,
-    "smoke:test:composer-files": 90,
-    "smoke:test:side-chat-parity": 129,
-    "smoke:test:composer": 95,
-    "smoke:test:e2e": 79,
-    "smoke:test:web-journeys": 89,
-    "smoke:test:connection-recovery": 93,
-    "smoke:test:ux-journeys": 78,
-    "smoke:test:conversation-derivation": 94,
-    "smoke:test:service-reopen": 62,
-    "smoke:test:stop-reopen": 85,
-    "smoke:test:browser-navigation": 40,
-    "smoke:test:queue": 102,
-    "smoke:test:history-compat": 40,
+    "smoke:test:side-chat-parity": 120,
+    "smoke:test:history-compat": 19,
+    "smoke:test:composer": 70,
+    "smoke:test:browser-navigation": 100,
+    "smoke:test:composer-files": 79,
+    "smoke:test:e2e": 128,
+    "smoke:test:service-reopen": 52,
+    "smoke:test:stop-reopen": 33,
+    "smoke:test:conversation-continue": 132,
 }
+MACOS_CONTRACTS_S = 53
 
 # 6 次连续运行均值（秒），用于 LPT 装桶将 7 套 Linux Web+Core 必选旅程均衡压缩为 3 片：
 # web-core-1: model-selection-core + connection-recovery
@@ -294,11 +288,6 @@ WEB_CORE_DURATION_ESTIMATES_S = {
     "smoke:test:connection-recovery": 35.4,
     "smoke:test:ux-journeys": 26.8,
 }
-
-# 跨平台 Core 合同已迁入 Linux Core contracts；macOS 仅保留单条原生工具链合同 lane。
-CORE_LANES = [
-    {"lane": "native", "group": "core-contracts", "item": "core-contracts", "native": True},
-]
 
 
 REQUIREMENT_HINTS = {
@@ -1601,35 +1590,47 @@ def smoke_matrix(plan, manifest):
     }
 
 
-def smoke_shards(plan, manifest, buckets=3):
-    """按实测时长 LPT 装桶，将剩余原生 macOS Electron smoke 合并成均衡 shard，消除冷启动与队列等待。"""
+def macos_partitions(plan):
+    """同机合同不可拆分，先把最长任务分给当前负载最轻的分片。"""
+    items = [item for item in plan["items"] if item.get("executionTier") != "merge-queue"]
+    contracts = [item for item in items if item["group"] in {"core-contracts", "gui-native-checks"}]
+    tasks = [
+        (SMOKE_DURATION_ESTIMATES_S.get(item["id"], 120), [item])
+        for item in items
+        if item["group"] == "smoke"
+    ]
+    if contracts:
+        tasks.append((MACOS_CONTRACTS_S, contracts))
+    cap = 3 if any(item["group"] == "native" for item in items) else 2
+    bins = [[] for _ in range(min(cap, len(tasks)))]
+    weights = [0] * len(bins)
+    for weight, batch in sorted(tasks, key=lambda task: (-task[0], task[1][0]["id"])):
+        index = min(range(len(bins)), key=weights.__getitem__)
+        weights[index] += weight
+        bins[index].extend(batch)
+    return bins
+
+
+def smoke_shards(plan, manifest):
     entries = {entry["script"]: entry for entry in manifest}
-    smoke_items = [item for item in plan["items"] if item["group"] == "smoke"]
-    if not smoke_items:
-        return {"include": []}
-    count = max(1, min(buckets, len(smoke_items)))
-    ordered = sorted(
-        smoke_items,
-        key=lambda item: (-SMOKE_DURATION_ESTIMATES_S.get(item["id"], 120), item["id"]),
-    )
-    bins = [{"weight": 0, "items": [], "scenarios": []} for _ in range(count)]
-    for item in ordered:
-        target = min(bins, key=lambda bucket: (bucket["weight"], len(bucket["items"])))
-        target["weight"] += SMOKE_DURATION_ESTIMATES_S.get(item["id"], 120)
-        target["items"].append(item["id"])
-        script = item["command"][-1]
-        target["scenarios"].append(entries[script].get("ciSmoke") or script.removeprefix("test:"))
-    return {
-        "include": [
+    rows = []
+    for index, batch in enumerate(macos_partitions(plan), start=1):
+        groups = {item["group"] for item in batch}
+        smoke = [item for item in batch if item["group"] == "smoke"]
+        scripts = [item["command"][-1] for item in smoke]
+        rows.append(
             {
-                "shard": f"shard-{index + 1}",
-                "items": ",".join(bucket["items"]),
-                "scenarios": ",".join(bucket["scenarios"]),
+                "shard": f"shard-{index}",
+                "items": ",".join(item["id"] for item in smoke),
+                "scenarios": ",".join(
+                    entries[script].get("ciSmoke") or script.removeprefix("test:")
+                    for script in scripts
+                ),
+                "core": "core-contracts" in groups,
+                "native": "gui-native-checks" in groups,
             }
-            for index, bucket in enumerate(bins)
-            if bucket["items"]
-        ]
-    }
+        )
+    return {"include": rows}
 
 
 def web_core_shards(plan, manifest, buckets=3):
@@ -1718,19 +1719,6 @@ def linux_web_core_matrix(plan, manifest):
     return {"include": include}
 
 
-def core_matrix(plan):
-    planned_ids = {item["id"] for item in plan["items"]}
-    return {
-        "include": [
-            {
-                **lane,
-                "item": lane["item"] if lane["item"] in planned_ids else "",
-            }
-            for lane in CORE_LANES
-        ]
-    }
-
-
 def browser_matrix(plan):
     planned = {item["id"] for item in plan["items"] if item["group"] == "gui-browser"}
     assigned = set()
@@ -1765,6 +1753,15 @@ def full_container_required(paths, event_name=None, fallback=False, selection_mo
         path not in FAST_CONTAINER_FILES
         and path.startswith(("tests/e2e/docker/", "runtime/exec-native/"))
         for path in paths
+    )
+
+
+def plan_requires_full_container(plan, event_name):
+    return full_container_required(
+        plan["paths"],
+        event_name,
+        bool(plan.get("selectionFallback")),
+        selection_mode=plan.get("selectionMode"),
     )
 
 
@@ -1868,12 +1865,7 @@ if __name__ == "__main__":
                 "rust_cache": False,
             }
         ]
-    container_full = full_container_required(
-        plan["paths"],
-        os.environ.get("GITHUB_EVENT_NAME"),
-        bool(plan.get("selectionFallback")),
-        selection_mode=plan.get("selectionMode"),
-    )
+    container_full = plan_requires_full_container(plan, os.environ.get("GITHUB_EVENT_NAME"))
     outputs = {
         name.replace("-", "_"): str(name in active_groups).lower()
         for name in set().union(*WORKFLOW_GROUPS.values())
@@ -1890,10 +1882,6 @@ if __name__ == "__main__":
         rust_test_matrix=json.dumps(rust_test_matrix, separators=(",", ":")),
         linux_integration_matrix=json.dumps(linux_integration_matrix, separators=(",", ":")),
         container_full=str(container_full).lower(),
-        core_matrix=json.dumps(
-            core_matrix(plan),
-            separators=(",", ":"),
-        ),
         host_matrix=json.dumps({"include": host}, separators=(",", ":")),
         plan_hash=plan["planHash"],
         input_hash=plan["source"]["inputHash"],
