@@ -1,0 +1,19 @@
+runtime/daemon/tests/native_transport.rs
+  s_1ffa09471c86c6::t_83acaf181850bc 510-522,544-550
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "4e1b3568c9d3b0a8efd109dc4b7552d5b0daf893",
+  "prompts": {},
+  "sessions": {
+    "s_1ffa09471c86c6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27855-68b6-7212-8b71-e9f8fffb48c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
