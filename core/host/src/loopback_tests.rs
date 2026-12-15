@@ -2792,7 +2792,7 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
                 json!({"version":1,"id":"unix","method":denied["method"],"params":body}),
             )
             .unwrap();
-            let reply = unix.unix_browser(request).await;
+            let reply = Box::pin(unix.unix_browser(request)).await;
             assert_eq!(reply["error"]["code"], "FORBIDDEN", "{reply}");
         }
     }
