@@ -7,6 +7,7 @@ When maintaining engineering rules, turn any recurring failure without determini
 | Rule | Automated Check (Unified Local & CI Command) |
 | --- | --- |
 | Public repository hygiene (no internal terms, local paths, or high-confidence secrets) | `make check-public-hygiene` (`pre-commit` / CI) |
+| Each macOS consumer check runs once with same-shard attempt integrity. Exactly one applicable container route runs. PR and merge-group timing stay separate. | `scripts/ci-scope.py` + `scripts/ci-gate.py` + `scripts/ci-timing.py` · `python3 -m unittest scripts.tests.test_ci_contracts` |
 | Layer boundaries, pure OS/IO-free `areal-client-core` (including `std` alias chains and Clippy bans), and no direct desktop bridge in Renderer | `scripts/check-architecture.py`, `clients/client-core/clippy.toml`, `vp check` `areal/no-renderer-desktop-bridge` (`pre-commit` / `pre-push` / CI) |
 | Host protocol schema (including mutually exclusive `ConversationItemPatch` `oneOf`), generated bindings, and desktop contract sync | `make host-protocol-fast` / `make host-protocol-static` (`pre-commit` / CI) |
 | Rust async state machine size <= 64 KiB (prevents Linux 2 MiB debug stack overflow) | `Cargo.toml` + `clippy.toml` `clippy::large_futures` (`make lint` / `pre-push` / CI `rust-lint`) |

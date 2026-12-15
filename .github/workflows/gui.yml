@@ -14,7 +14,7 @@ on:
         options: [none, linux-feasibility, linux-web-core, macos-baseline]
         default: none
       smoke_parallel:
-        description: Isolated scheduling comparison; ordinary PR/main runs remain at three
+        description: Scheduling ceiling only; the planner emits up to two or three shards
         required: false
         type: choice
         options: ['3', '4', '5']
@@ -58,7 +58,6 @@ jobs:
       web_core_required_matrix: ${{ steps.scope.outputs.web_core_required_matrix }}
       web_core_shards: ${{ steps.scope.outputs.web_core_shards }}
       web_core_matrix: ${{ steps.scope.outputs.web_core_matrix }}
-      core_matrix: ${{ steps.scope.outputs.core_matrix }}
       smoke_parallel: ${{ steps.scheduling.outputs.parallel }}
       gui_health: ${{ steps.scope.outputs.gui_health }}
       gui_portable_build: ${{ steps.scope.outputs.gui_portable_build }}
@@ -1057,129 +1056,35 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  core-contract-shards:
-    name: macOS Core contracts (${{ matrix.lane }})
-    needs: [scope, gui-linux-build, gui]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.gui_build == 'true' && (needs.scope.outputs.core_contracts == 'true' || needs.scope.outputs.gui_native_checks == 'true') && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      # 仅保留真正依赖 macOS 原生工具链的合同，单条 lane 释放 macOS 并发槽位。
-      max-parallel: 1
-      matrix: ${{ fromJSON(needs.scope.outputs.core_matrix) }}
-    steps:
-      - name: Prepare isolated contract temporary root
-        run: |
-          mkdir -p "$RUNNER_TEMP/gui-core-contracts"
-          echo "TMPDIR=$RUNNER_TEMP/gui-core-contracts" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-        with:
-          python-version: '3.13'
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: '11.7.0'
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24.22.1'
-      - name: Locate GUI dependency cache
-        id: tools
-        run: echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: ${{ steps.tools.outputs.store }}
-          key: gui-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
-      - name: Prepare locked GUI dependencies without Electron binary
-        run: |
-          mkdir -p "$TMPDIR"
-          npm ci --ignore-scripts
-          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ci-plan-${{ github.run_id }}
-          path: target/ci
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: linux-gui-browser-inputs-${{ github.run_id }}
-          path: target/ci/gui
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: macos-core-build-${{ github.run_id }}
-          path: target/ci/gui
-      - name: Restore and verify matching portable JS and macOS Core builds
-        run: |
-          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
-          python3 scripts/core-cache.py verify-artifact --target-os macOS --target-arch ARM64 --archive target/ci/gui/macos-core-build.tar.gz --manifest target/ci/gui/macos-core-manifest.json --expected-manifest-sha256 "${{ needs.gui.outputs.macos_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
-      - name: Verify registered Core-dependent contracts
-        env:
-          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-          # Host 夹具会往钥匙串写隔离的合成条目；这里是一次性的 CI 机器，可以授权。
-          AREAL_TEST_HOST_KEYCHAIN: '1'
-          CHECK_GROUP: ${{ matrix.group }}
-          CHECK_ITEM: ${{ matrix.item }}
-        run: |
-          args=()
-          if [ -n "$CHECK_ITEM" ]; then args+=(--item "$CHECK_ITEM"); fi
-          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups "$CHECK_GROUP" "${args[@]}" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/core-${{ matrix.lane }}" 2>&1 | tee target/ci/gui/core-contracts.log
-      - name: Verify independent native checks
-        if: ${{ !cancelled() && matrix.native }}
-        env:
-          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
-        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-native-checks --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-build/report.json --output target/ci/checks/core-native-checks 2>&1 | tee target/ci/gui/native-checks.log
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
-        with:
-          name: macos-core-contracts-${{ matrix.lane }}-evidence
-          path: |
-            target/ci/gui/core-contracts.log
-            target/ci/gui/native-checks.log
-            target/ci/gui/core-contracts/**/report.json
-            ${{ runner.temp }}/gui-core-contracts/
-          overwrite: true
-          retention-days: 7
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
-        with:
-          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-core-${{ matrix.lane }}
-          path: |
-            target/ci/checks/core-${{ matrix.lane }}/
-            target/ci/checks/core-native-checks/
-          if-no-files-found: warn
-          retention-days: 7
-
-  # 保留原检查名；两条 macOS lane 及各自的独立检查必须全部通过。
+  # 保留原检查名，由 GUI gate 再逐项核对本次计划的合同与冒烟证据。
   core-contracts:
     name: macOS Core contracts
-    needs: [scope, core-contract-shards]
+    needs: [scope, smoke]
     if: ${{ always() && needs.scope.outputs.gui_build == 'true' && (needs.scope.outputs.core_contracts == 'true' || needs.scope.outputs.gui_native_checks == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require every native contract lane
+      - name: Require every macOS consumer
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
-          SHARDS_RESULT: ${{ needs.core-contract-shards.result }}
+          SHARDS_RESULT: ${{ needs.smoke.result }}
         run: test "$SCOPE_RESULT" = success && test "$SHARDS_RESULT" = success
 
   smoke:
     name: macOS GUI smoke (${{ matrix.shard }})
     needs: [scope, gui-linux-build, gui]
-    if: ${{ always() && !cancelled() && needs.scope.outputs.smoke == 'true' && needs.scope.outputs.gui_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
+    if: ${{ always() && !cancelled() && (needs.scope.outputs.smoke == 'true' || needs.scope.outputs.core_contracts == 'true' || needs.scope.outputs.gui_native_checks == 'true') && needs.scope.outputs.gui_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
     runs-on: macos-15
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # 3 个均衡分片与 1 条原生合同 lane、1 条 ci.yml macOS job 正好贴合 GitHub 5 并发上限，压低关键路径耗时且不触发排队。
+      # 计划按 Harness 是否占用原生槽位生成三片或两片，合同和冒烟在同机串行。
       max-parallel: ${{ fromJSON(needs.scope.outputs.smoke_parallel) }}
       matrix: ${{ fromJSON(needs.scope.outputs.smoke_shards) }}
     steps:
       - name: Prepare isolated smoke temporary root
         run: |
-          mkdir -p "$RUNNER_TEMP/gui-smoke"
+          mkdir -p "$RUNNER_TEMP/gui-smoke" "$RUNNER_TEMP/gui-core-contracts"
           echo "TMPDIR=$RUNNER_TEMP/gui-smoke" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -1222,18 +1127,57 @@ jobs:
         with:
           name: macos-core-build-${{ github.run_id }}
           path: target/ci/gui
-      - name: Restore and verify smoke build
+      - name: Restore and verify macOS consumer inputs
+        id: inputs
         run: |
           python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
           python3 scripts/core-cache.py verify-artifact --target-os macOS --target-arch ARM64 --archive target/ci/gui/macos-core-build.tar.gz --manifest target/ci/gui/macos-core-manifest.json --expected-manifest-sha256 "${{ needs.gui.outputs.macos_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+      - name: Verify registered Core-dependent contracts
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' && matrix.core }}
+        timeout-minutes: 15
+        env:
+          TMPDIR: ${{ runner.temp }}/gui-core-contracts
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+          # Host 夹具会往钥匙串写隔离的合成条目；这里是一次性的 CI 机器，可以授权。
+          AREAL_TEST_HOST_KEYCHAIN: '1'
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups core-contracts --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/core-native" 2>&1 | tee target/ci/gui/core-contracts.log
+      - name: Verify independent native checks
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' && matrix.native }}
+        timeout-minutes: 15
+        env:
+          TMPDIR: ${{ runner.temp }}/gui-core-contracts
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-native-checks --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-build/report.json --output target/ci/checks/core-native-checks 2>&1 | tee target/ci/gui/native-checks.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ always() && (matrix.core || matrix.native) }}
+        with:
+          name: macos-core-contracts-native-evidence
+          path: |
+            target/ci/gui/core-contracts.log
+            target/ci/gui/native-checks.log
+            target/ci/gui/core-contracts/**/report.json
+            ${{ runner.temp }}/gui-core-contracts/
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ always() && (matrix.core || matrix.native) }}
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-core-native
+          path: |
+            target/ci/checks/core-native/
+            target/ci/checks/core-native-checks/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Run ${{ matrix.shard }} smoke (${{ matrix.scenarios }})
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' && matrix.items != '' }}
         timeout-minutes: 15
         env:
           SMOKE_ITEMS: ${{ matrix.items }}
           AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups smoke --item "$SMOKE_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-build/report.json --output "target/ci/checks/smoke-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/smoke.log
       - name: Collect isolated evidence
-        if: always()
+        if: ${{ always() && matrix.items != '' }}
         run: |
           python3 - <<'PYTHON'
           import glob
@@ -1246,7 +1190,7 @@ jobs:
                       archive.add(path, filter=lambda entry: entry if entry.isfile() or entry.isdir() or entry.issym() else None)
           PYTHON
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: ${{ always() && matrix.items != '' }}
         with:
           name: macos-gui-${{ matrix.shard }}-evidence
           path: gui-smoke-evidence.tar.gz
@@ -1255,7 +1199,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: ${{ always() && matrix.items != '' }}
         with:
           name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-smoke-${{ matrix.shard }}
           path: target/ci/checks/smoke-${{ matrix.shard }}/
@@ -1413,7 +1357,7 @@ jobs:
 
   gate:
     name: GUI gate
-    needs: [scope, gui-health, gui-linux-build, gui-portable, gui-unit, gui-browser, gui-linux-core-build, gui-web-core, linux-core-contracts, relay-contracts, gui, core-contract-shards, core-contracts, smoke]
+    needs: [scope, gui-health, gui-linux-build, gui-portable, gui-unit, gui-browser, gui-linux-core-build, gui-web-core, linux-core-contracts, relay-contracts, gui, core-contracts, smoke]
     if: always()
     permissions:
       contents: read

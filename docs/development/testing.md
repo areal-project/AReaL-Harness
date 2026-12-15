@@ -2,7 +2,7 @@
 
 # 测试
 
-共享失败采集 `captureSmokeFailure` 在清理前保存窗口状态、截图及脱敏的项目/执行代际、pending 方法、Turn 和队列状态；采集失败分别记入 `failure-state.json`，保留原断言错误。Side、Composer 与模型选择共用观察/诊断助手。smoke 的 manifest 顺序同时用于现有矩阵：先运行有失败记录的 Side、模型选择，其余按实测 job 耗时从长到短排列。排序参考 [CI 运行 43540581319](https://github.com/areal-project/AReaL-Harness/actions/runs/43540581319)：Side 314 秒、模型选择 230 秒且失败；其余为 Composer files 327、Composer 300、design 289、migration 240、reading 230、queue 148、browser navigation 134、derivation 129、history 128 秒。这是单轮调度样本，不是稳定性能基线；后续用现有 `ci-timing.py` 的原始数据更新顺序，不改变检查集合、并发上限或通过条件。
+共享失败采集 `captureSmokeFailure` 在清理前保存窗口状态、截图及脱敏的项目/执行代际、pending 方法、Turn 和队列状态；采集失败分别记入 `failure-state.json`，保留原断言错误。Side、Composer 与模型选择共用观察/诊断助手。清单与命中的旅程决定检查范围，计划按实测时长分配 macOS 任务。
 
 共享业务优先在 Web 与真实 Host 服务上用隔离数据验收。窗口、系统加密和嵌入浏览器预览通过 Electron 验收。发行资源、签名与升级在发行任务中单独验证，并分别记录协议、页面交互、原生能力与发行包的证据。
 
@@ -36,7 +36,7 @@ MCP 隔离回归用 `gated-startup` 夹具显式阻塞 A 的初始化，验证 B
 
 新的 history view 在 acquire 时若发现既有窗口已失效，只重建一次基线后按原预算补全；已有 view 的重复注册不触发恢复循环。恢复等待前固定原连接身份与代际；同一连接可生成新窗口，等待期间的新连接不能接管旧请求。读取期间窗口再次换代、失效或本次 view 被释放仍返回真实失败，即使其他 view 存活。并发读取者共享补全，关闭一个读取者只拒绝其自身 acquire，不取消其他仍存活的 view。
 
-调度候选通过 GUI 的 `workflow_dispatch` 输入 `smoke_parallel` 显式比较 3/4/5；默认值和普通 PR/main 固定为 3，不自动提高共享资源占用。该开关只改变 smoke 矩阵上限，不改变测试、门禁、超时或真实产物依赖。完成同一成功 ref/SHA 的缓存预热后，以同一个 `comparison_base` 和 `qualification=none` 串行运行两个值，记录真实缓存命中、同期工作流、首次失败反馈、总反馈和累计 runner 时间；若有 main 等待或重叠运行，应先结束本次对照再比较。矩阵与共享池空档不能据 created→started 自动解释为容量不足；排序或更高并发仅是待证伪候选，不宣称能消除长等待。
+GUI 矩阵默认最多启动两个 macOS 消费分片，计划同时要求原生 Harness 时最多三个。手动输入 `smoke_parallel`（3/4/5，默认 3）只限制并发，调高它不会增加分片。对照时保持相同源码、基点、缓存与覆盖面，记录同期工作流、首次失败反馈、总反馈及累计 runner 时间。
 Worktree 集成夹具将自动命名响应保持到真实文件工具完成后，确认命名已进入观察状态，再重新打开会话并租用历史视图，避免把合法的命名编辑误判为工具失败。文件、Shell、受管进程、目录隔离与重启断言保持不变。
 
 Side Chat parity 的 P4 使用真实 Shift/方向键与 Enter，读取选区矩形并确认选中文字仍在对话视口内，再执行引用操作；旧阅读锚点不能抢回原生键盘移动后的视口。数量、字数限制、冻结的引用正文及不自动提交断言继续由原场景检查。
@@ -98,13 +98,13 @@ pnpm --dir clients/gui test:conversation-reading
 
 PR 工作流按 PR 编号取消旧运行；Verify/GUI 的 main 与手动运行按 run ID 独立分组，避免共享并发组替换等待中的 main 提交。纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
 
-GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（已移除与 Linux workspace 测试重复的 `rpc-routes`、`rust-types` 以及 `verify-suite` 与 `gui-portable` 之间的重复执行）。Core 合同按 manifest 稳定分成两片，macOS 签名/DMG 与独立原生校验复用第二个分片的准备，保留单独的执行步骤与结果目录，合同失败后仍继续收集。两条 lane 共用同一 run/attempt 的依赖报告，各自产生唯一结果；原有 `macOS Core contracts` 检查名作为严格汇总保留。不依赖 Electron 和 Core 二进制的纯 Chromium 前端验收（`test:conversation-reading`、`test:ui-audit`、`test:design`、`design-conversation`、`design-popups`）归入 `gui-browser` 组在 Linux 分片并行执行，消费 `gui-portable` 构建出的 Renderer 与设计系统产物，不再占用 macOS 配额。桌面模块、截图模块和既有 Core/renderer/原生 helper 产物一起冻结，消费者不再重复 `build:desktop`。剩余原生 macOS Electron smoke 按实测时长 LPT 装桶为与并发上限（3）对齐的均衡 shard，零 Electron Web+Core 套件（含拆出的 `test:model-selection-core` 与 `test:model-selection-defaults`）在通过 10/10 准入后迁入 Linux `gui-web-core` 必选门禁并行执行，减少 macOS 冷启动与排队。最终门禁仍核对检查 ID、子测试全集、平台、源码、计划、run 和 attempt，拒绝漏项、重复、失败或过期输入。
+GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（已移除与 Linux workspace 测试重复的 `rpc-routes`、`rust-types` 以及 `verify-suite` 与 `gui-portable` 之间的重复执行）。每个 macOS 消费分片只安装一次锁定依赖，分别校验一次 portable JS 与 macOS Core 清单。计划取 30 个 PR 首轮成功脚本的中位时长，按耗时从长到短分给当前最轻的分片。原生合同合计按 53 秒分配到同一片。仅有合同时也生成一片。Ubuntu 上的 `macOS Core contracts` 汇总要求共享矩阵成功。不依赖 Electron 和 Core 二进制的纯 Chromium 前端验收（`test:conversation-reading`、`test:ui-audit`、`test:design`、`design-conversation`、`design-popups`）归入 `gui-browser` 组在 Linux 分片并行执行，消费 `gui-portable` 构建出的 Renderer 与设计系统产物，不再占用 macOS 配额。桌面模块、截图模块和既有 Core/renderer/原生 helper 产物一起冻结，消费者不再重复 `build:desktop`。零 Electron 的 Web+Core 套件在 `main` 完成 10/10 准入后才能迁入 Linux `gui-web-core` 必选门禁。取得资格前，命中的 `test:conversation-continue` 仍在 macOS 执行。
 
-`Verify` 工作流将 Linux 静态检查（拆为 `Linux static and lint` 与 `Linux schema and scripts` 两路并行）、Linux Core 构建（`verify-build`）、3 路 Rust workspace 行为测试分片（`verify-tests`）与 3 路 Linux 原生 Bubblewrap 跨平台 Harness 集成（`core`、`extended` 与 `native-replay`，后者承接原 macOS 上的 `provider_replay` 与 `side_workspace_read`）拆为并行流水线；`macOS native Harness` 专注 Seatbelt、私有 Bash 与 Apple 工具链编译等真正 macOS 原生差异（`macos-native-smoke`），不再重复执行 Linux 集成门禁已覆盖的共享服务与 Git 认证烟测。`Host protocol and desktop boundaries` 执行无 Rust 重编的 `make host-protocol-static`，Rust 行为用例由 `rust-tests (host)` 分片统一覆盖。普通 PR 的 `Linux container Runtime` 使用 `tests/e2e/docker/Dockerfile.ci-fast` 与 `scripts/prepare-fast-container.py` 复用 Linux 宿主构建与 `rust-cache`，跳过容器内重复 Rust 编译并运行全部 6 项容器沙箱测试；改动 `tests/e2e/docker/`、`runtime/exec-native/` 或 `main`/手动触发时仍执行完整 Alpine `tests/e2e/docker/Dockerfile` 双目标构建（先建 `runtime-tests` 导出 `mode=max` 缓存，再建 `areal-ci:runtime` 复用 `runtime-builder` 层）。
+`Verify` 工作流将 Linux 静态检查（拆为 `Linux static and lint` 与 `Linux schema and scripts` 两路并行）、Linux Core 构建（`verify-build`）、3 路 Rust workspace 行为测试分片（`verify-tests`）与 3 路 Linux 原生 Bubblewrap 跨平台 Harness 集成（`core`、`extended` 与 `native-replay`，后者承接原 macOS 上的 `provider_replay` 与 `side_workspace_read`）拆为并行流水线；`macOS native Harness` 专注 Seatbelt、私有 Bash 与 Apple 工具链编译等真正 macOS 原生差异（`macos-native-smoke`），不再重复执行 Linux 集成门禁已覆盖的共享服务与 Git 认证烟测。`Host protocol and desktop boundaries` 执行无 Rust 重编的 `make host-protocol-static`，Rust 行为用例由 `rust-tests (host)` 分片统一覆盖。普通 PR 与 `main` 推送的 `Linux container Runtime (fast)` 先验证主机 Core 与原生测试归档，再用 `scripts/prepare-fast-container.py` 为 `Dockerfile.ci-fast` 准备输入。完整 Alpine 构建只依赖计划，双目标导出 `mode=min` 缓存。定时、手动、保守全量或回退计划，以及 `runtime/exec-native/`、`tests/e2e/docker/` 的改动选择 full，后者排除快速 Dockerfile 及其 dockerignore。两路共用六项检查。容器适用时选中一路必须成功，另一路必须跳过。不适用时两路均须跳过。
 
 容器完整构建使用固定版本和摘要的官方 cargo-chef 二进制，从清单与锁文件生成依赖配方；依赖编译层位于真实源码 COPY 之前。源码变动只重建工作区代码；新增 target、清单或锁文件变化仍会更新配方。macOS 原生与 GUI 构建共用同一环境键的 Rust 依赖缓存。macOS 私有 Bash 只缓存当前身份目录；锁文件、构建脚本、架构、编译器、SDK、系统或 runner 镜像变化都会换键。恢复后仍核对二进制、对应源码包与许可证摘要，不保存其他身份或下载目录。验收结果及失败报告从不作为缓存通过证据。
 
-用 `python3 scripts/ci-timing.py --collect areal-project/AReaL-Harness --limit 50 --output target/ci/timing` 保存 gh 原始数据并生成逐 job/step CSV；离线重放使用 `--input <snapshot.json>`。采集最近 50 个 run 的全部 attempt，逐轮读取对应 jobs；分析使用各轮 run_started_at，避免把重跑前的等待或前一轮 runner minutes 计入本轮。分析保留取消、失败、重跑 attempt 和 runner 信息；依赖等待只作估计；`post_dependency_delay_estimate_s` 是从 job 创建与估计依赖完成两者较晚时刻到启动的调度等待，可能包含矩阵限流、调度器、共享配额和 runner 准备。API 无法分离真实机器排队，旧 `runner_wait_lower_bound_s` 字段保留为 null，不能据此诊断容量不足。`first_failure_feedback_s` 使用实际失败 step 的结束时间，并记录其准备/验收/混合阶段；单测输出的模拟失败记录不计入。包含安装/编译的复合 step 独立列为 mixed，不能全算测试耗时。缺少日志或子报告时缓存冷热及精确测试拆分保持 unknown；只比较覆盖相同的成功运行，并同时查看墙钟关键路径和累计 runner minutes。
+用 `python3 scripts/ci-timing.py --collect areal-project/AReaL-Harness --limit 50 --output target/ci/timing` 保存 gh 原始数据并生成逐 job/step CSV；离线重放使用 `--input <snapshot.json>`。采集最近 50 个 run 的全部 attempt，逐轮读取对应 jobs。首轮从创建计时，重跑从本轮 `run_started_at` 计时并排除沿用的 job。无 runner 且无步骤的取消将等待计至结束，机器用时计零，容量归因另查检查注释。`clocks.csv` 按事件和 SHA 分开统计 `pull_request` 与 `merge_group`，从最早创建分别计至首轮最后一个 job 结束、最后一次工作流更新，后者包含重跑间隔。未终态时最终时长留空，须核实采集窗口覆盖该 SHA 的全部工作流。依赖等待只作估计；`post_dependency_delay_estimate_s` 是从 job 创建与估计依赖完成两者较晚时刻到启动的调度等待，可能包含矩阵限流、调度器、共享配额和 runner 准备。API 无法分离真实机器排队，旧 `runner_wait_lower_bound_s` 字段保留为 null，不能据此诊断容量不足。`first_failure_feedback_s` 使用实际失败 step 的结束时间，并记录其准备/验收/混合阶段；单测输出的模拟失败记录不计入。包含安装/编译的复合 step 独立列为 mixed，不能全算测试耗时。缺少日志或子报告时缓存冷热及精确测试拆分保持 unknown；只比较覆盖相同的成功运行，并同时查看墙钟关键路径和累计 runner minutes。
 
 `scripts/ci-scope.py` 是本地与 CI 共用的检查计划所有者；`check-changed` 解析一次 merge-base，合并暂存、未暂存与未跟踪路径，重命名两侧均纳入，部分暂存相互抵消也保留选检。计划登记命令、依赖、环境能力、平台和 manifest 子测试全集，并绑定 base/source/head 与输入摘要。共享 Rust、schema、锁文件、构建与 CI 变化扩大范围，未知代码保守扩大；比较基准不可用时不得放行。
 
@@ -260,7 +260,7 @@ AREAL_CORE_BIN=/absolute/fixed/areal node scripts/repeat-tests.mjs --profile=mac
 
 先运行 `make gui-build` 准备 portable runner 所需的 Desktop/UI/Renderer 产物。该 runner 按计划运行当前平台和所属通道的全部单元与契约测试；能力缺失记录 blocked 并失败，不据此删去应跑项。记录每个结果、耗时及其他通道拥有的命令。报告默认按模式和每次运行分别写入 `target/ci/gui/portable/<run-id>/report.json` 或 `target/ci/gui/core-contracts/<run-id>/report.json`，保留失败尝试，记录源码与 diff 摘要、Core 产物哈希及 CI run/attempt；`AREAL_PORTABLE_TEST_REPORT` 可显式指定输出文件。Relay 完整传输契约另外需要其锁定的 Node 24.2.0 和 `services/remote-relay` 依赖，CI 在复用 Linux Core/GUI 构建产物的独立步骤中运行 `test:remote-relay`（含 `remote-relay-system-ca.test.mjs` 与全部通用 Relay 合同）。
 
-`--core-contracts` 要求可执行的 `AREAL_CORE_BIN`，运行登记的 Core 依赖契约。CI 将跨平台的 Core 依赖契约全部放到 Linux（`Linux Core contracts`，复用 `Linux Web+Core build` 与 `Linux GUI build` 产物），macOS 仅在单条原生 lane（`macOS Core contracts (native)`）运行依赖 macOS 工具链的 `test:macos-signing`、`test:macos-dmg` 与 `test:core-process`；Linux portable lane 保持不依赖 Core。必跑 smoke 矩阵还对匹配的设计构建执行 `test:design`，包含真实浏览器无障碍和键盘检查。活跃 `design/**` 改动会触发 GUI 检查。
+`--core-contracts` 要求可执行的 `AREAL_CORE_BIN`，运行登记的 Core 依赖契约。CI 将跨平台的 Core 依赖契约全部放到 Linux（`Linux Core contracts`，复用 `Linux Web+Core build` 与 `Linux GUI build` 产物），macOS 在共享分片的独立 `gui-native-checks` 步骤中运行依赖 macOS 工具链的 `test:macos-signing`、`test:macos-dmg` 与 `test:core-process`；Linux portable lane 保持不依赖 Core。必跑 smoke 矩阵还对匹配的设计构建执行 `test:design`，包含真实浏览器无障碍和键盘检查。活跃 `design/**` 改动会触发 GUI 检查。
 
 `ciSmoke` 绑定现有 macOS smoke 矩阵。领域映射只裁剪已知的局部 Renderer 改动；共享所有者、测试脚本、未知路径及没有对应 smoke 的领域保留完整矩阵。没有比较基准的运行也使用完整矩阵。Linux 单元与契约不按领域裁剪。
 
@@ -448,7 +448,7 @@ macOS 与 Linux 宿主检查使用同一矩阵定义，`fail-fast: false` 保证
 
 [CI](../../.github/workflows/ci.yml) 在 macOS 执行原生 Harness，在 Linux 执行常规回归和 Docker sandbox/文件所有权检查，独立检查 Rust/npm 依赖公告。工作流固定 action commit、使用只读权限并保留失败日志；是否通过以对应提交的运行结果为准。
 
-PR、`main` 推送和手动触发运行完整检查，避免同一功能分支的 push 与 PR 重复运行。Linux 常规回归与容器检查并行，常规回归内部的格式、SDK 与脚本检查并行，随后顺序执行静态检查、Rust 测试与 TUI smoke；原 `Linux checks and container Runtime` 检查名保留为汇总门禁，宿主矩阵与容器任务均成功才通过。macOS 运行 `make verify-native`，只补充 Linux 不覆盖的原生后端和 Harness 集成 smoke。
+PR、合并组、`main` 推送和手动运行使用共享计划。`Linux checks and container Runtime` 汇总核对计划中的宿主任务、选定的容器分支、原生 Harness 与依赖审计。仅 PR 取消被新提交取代的运行。
 
 宿主缓存 Cargo 依赖产物、npm 下载和 uv 包；容器测试同时复用 Runtime 镜像构建层，Docker 使用 BuildKit 的 GitHub Actions 层缓存。缓存命中仍执行测试。Rust 缓存按平台、工具链与依赖清单区分，CI 关闭调试符号和增量编译以缩小构建产物。`cargo-audit` 只缓存固定版本工具，每次仍读取公告并审计锁文件。
 
@@ -630,7 +630,7 @@ PR #111 在初始 G0 快照后整合历史恢复与定时任务所有权。以�
 
 快检只运行一套 Portable 生产构建和包体预算，Relay 与 macOS 的独立构建及原生 helper 留给完整验收。`mobile-types` 在快检执行；`mobile-browser` 与 Relay 安装在完整 `mobile` 组执行。GUI 主进程使用 Node 24.22.1，Relay 子进程通过 `AREAL_RELAY_NODE_BIN` 指定 Node 24.2.0，执行器将它传给夹具的 `AREAL_RELAY_NODE`。移动浏览器需要锁定 Playwright 的 Chromium 和 WebKit，Chrome 能力不代替这两项。类型失败不阻止独立浏览器场景收集结果。
 
-`test:composer-files` 是文件引用的独立必需 smoke，保留普通 `test:composer` 的输入与 IME 检查。移动浏览器与文件专项都由同轮 `GUI gate` 校验，缺失结果、错误平台或旧 attempt 均失败。推送钩子固定执行参数，继承的 `ARGS=--plan` 不得跳过快检。
+`test:composer-files` 是文件引用的独立必需 smoke，保留普通 `test:composer` 的输入与 IME 检查。移动浏览器与文件专项都由同轮 `GUI gate` 校验，缺失结果、错误平台或 attempt 不匹配均失败。推送钩子固定执行参数，继承的 `ARGS=--plan` 不得跳过快检。
 
 本机预检使用项目工具链：`export PATH="$PWD/.venv/bin:$PWD/.local/tools/node/bin:$PATH"`。Git 提交与推送 hook 自动按此顺序优先使用仓库内工具，无需先激活终端环境。Python 放在 `.venv`，Node 24.22.1 的官方发行包解压到 `.local/tools/node`（可执行文件为 `.local/tools/node/bin/node`）；这两个目录均被 Git 忽略。缺少仓库内工具时使用调用者的 PATH，版本不足仍由能力探针明确阻塞。能力探针要求 Python 至少 3.11，且具备 `tomllib` 和 tar 解包过滤；缺失时提前 blocked。Cargo 自身管理 verify/native 的可变构建目录与重建，产物哈希冻结限于发布给其他 job 的 GUI bundle；该 bundle 的消费者仍逐文件复核哈希。
 
@@ -646,7 +646,7 @@ PR #111 在初始 G0 快照后整合历史恢复与定时任务所有权。以�
 
 `pnpm --dir clients/gui test:macos-dmg` 在 macOS 上独立通过真实 `codesign` 和 `hdiutil` 验证签名 framework 暂存。它需要允许磁盘映像设备访问的环境；受限 Agent 沙箱可能返回 `Device not configured`。应记录环境失败，并在允许的宿主环境重跑相同测试，不跳过断言，也不据此宣称安装包验收通过。macOS GUI job 显式执行该检查；可移植 `verify` 不创建磁盘映像。
 
-GUI CI 只构建一次 Core 和 Renderer。构建 job 完成后，两条 Core 合同 lane 可以并行，GUI smoke 同时消费构建产物开始执行，不等待合同结果。smoke 保留现有测量选出的并发上限，各 job 仍受共享 runner 配额约束。两组消费同一份产物，分别校验源码 SHA 和可执行组件；Core 失败仍收集独立 smoke，`GUI gate` 要求两组全部通过，失败、取消或意外跳过都不能通过。Core 合同的日志、报告和隔离临时目录单独归档。历史兼容、迁移、Composer、模型选择、队列、对话派生和 Side chat 按清单选择后拆成独立隔离的 matrix job（`fail-fast: false`；各 workflow 仍共享 macOS 配额）。同轮 artifact 以 tar 保留可执行权限，并记录精确 checkout SHA；smoke 拒绝不匹配的源码。锁定的 pnpm/Electron/FFmpeg 下载使用缓存；构建成功即可保存构建缓存，不再因后续 smoke 失败丢失缓存。报告与跨 job 产物绑定 workflow attempt；需要重跑时执行完整 workflow，旧 attempt 的通过记录或产物不能满足新一轮门禁。缺失产物、失败、取消或意外跳过仍使 gate 失败，不使用 `continue-on-error`。
+macOS 消费者校验 checkout SHA、计划、run 与产物摘要，tar 保留可执行权限。矩阵使用 `fail-fast: false`。仅在 Darwin 专属 Core 组非空时启动带 `AREAL_TEST_HOST_KEYCHAIN=1` 的独立步骤。输入校验成功后，独立原生检查与冒烟按顺序执行，前项失败仍收集后续可达结果。合同与冒烟临时目录、日志、报告分别归档。`GUI gate` 逐项核验计划、子测试全集、平台、终态事实与清理证据，每项恰好一次。局部重跑按同一 run 的各报告槽位选取最新合法结果，同一 macOS 分片的检查必须来自同一 attempt。缺证、取消、意外跳过和失败均阻断。
 
 恢复去重的归属包含项目、聊天和 Core 连接代际；适配器重建后不能复用旧代际的完成/失败尝试。`thread-restoration-ui-smoke.mjs` 使用真实构建的 Renderer 及受控 Desktop 投影复现此边界，同时保持未知提交不重发。
 

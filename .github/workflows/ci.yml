@@ -955,26 +955,32 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # 普通 PR 和 main 复用同一计划的主机构建，校验两份清单后再组装镜像。
   container:
-    name: Linux container Runtime
+    name: Linux container Runtime (fast)
     needs: [plan, linux-rust-build, linux-native-schema-build]
-    if: ${{ always() && !cancelled() && needs.plan.outputs.container == 'true' && (needs.plan.outputs.container_full == 'true' || (needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-native-schema-build.outputs.native_tests_ready == 'true')) }}
+    if: ${{ always() && !cancelled() && needs.plan.outputs.container == 'true' && needs.plan.outputs.container_full == 'false' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-native-schema-build.outputs.native_tests_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &container-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - &container-python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - &container-node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
           cache: npm
-      - run: mkdir -p target/ci
-      - name: Verify container namespace prerequisites
+      - &container-directory
+        run: mkdir -p target/ci
+      - &container-prerequisites
+        name: Verify container namespace prerequisites
         run: |
           # Ubuntu 的 userns 限制需要显式允许 Bubblewrap；不修改全局 sysctl。
           sudo apparmor_parser --replace <<'APPARMOR'
@@ -991,21 +997,17 @@ jobs:
               exec bwrap --unshare-all --die-with-parent --cap-drop ALL \
                 --ro-bind / / --proc /proc --dev /dev -- /bin/true
             '
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # 普通 PR 零编译复用 linux-rust-build 产出的同 glibc Core 与原生测试二进制；
-      # Dockerfile / runtime/exec-native 变更或 main / 手动运行仍执行完整 Alpine 构建。
-      - if: needs.plan.outputs.container_full != 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - &container-buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-core-build-${{ github.run_id }}
           path: target/ci
-      - if: needs.plan.outputs.container_full != 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: linux-native-tests-${{ github.run_id }}
           path: target/ci
       - name: Stage verified host binaries and prebuilt native test executables for fast container verification
-        if: needs.plan.outputs.container_full != 'true'
         run: |
           python3 scripts/core-cache.py verify-artifact \
             --target-os Linux \
@@ -1027,7 +1029,6 @@ jobs:
             --prebuilt-tests-dir target/ci/native-tests \
             --manifest target/ci/native-tests/container-manifest.json
       - name: Assemble fast PR container runtime profile
-        if: needs.plan.outputs.container_full != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1041,7 +1042,7 @@ jobs:
           cache-from: type=gha,scope=areal-runtime-fast
           cache-to: type=gha,scope=areal-runtime-fast,mode=min
       - name: Assemble fast PR native backend tests image
-        if: ${{ !cancelled() && needs.plan.outputs.container_full != 'true' }}
+        if: ${{ !cancelled() }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1055,9 +1056,51 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             io.areal.verification-input=${{ needs.plan.outputs.input_hash }}
           cache-from: type=gha,scope=areal-runtime-fast
+      - &container-plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ !cancelled() }}
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - &container-checks
+        name: Execute every supported container check and collect independent failures
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p target/ci
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups container --output target/ci/checks/container 2>&1 | tee target/ci/container-checks.log
+      - &container-logs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: linux-container-logs
+          path: target/ci/
+          overwrite: true
+          retention-days: 7
+      - &container-reports
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-container
+          path: target/ci/checks/container/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # 完整 Alpine 构建不消费主机产物，可与 Rust 生产者并行。两路共享前置检查与报告步骤。
+  container-full:
+    name: Linux container Runtime (full)
+    needs: plan
+    if: needs.plan.outputs.container == 'true' && needs.plan.outputs.container_full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *container-checkout
+      - *container-python
+      - *container-node
+      - *container-directory
+      - *container-prerequisites
+      - *container-buildx
       # 完整 Alpine 镜像构建：仅导出最终层缓存（mode=min），控制 10 GB 仓库缓存配额。
       - name: Build native backend tests
-        if: needs.plan.outputs.container_full == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1072,7 +1115,7 @@ jobs:
           cache-from: type=gha,scope=areal-runtime-tests
           cache-to: type=gha,scope=areal-runtime-tests,mode=min
       - name: Build the supported container profile
-        if: ${{ !cancelled() && needs.plan.outputs.container_full == 'true' }}
+        if: ${{ !cancelled() }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1090,35 +1133,15 @@ jobs:
             type=gha,scope=areal-runtime-tests
             type=gha,scope=areal-runtime
           cache-to: type=gha,scope=areal-runtime,mode=min
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: ${{ !cancelled() }}
-        with:
-          name: ci-plan-${{ github.run_id }}
-          path: target/ci
-      - name: Execute every supported container check and collect independent failures
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p target/ci
-          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups container --output target/ci/checks/container 2>&1 | tee target/ci/container-checks.log
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: failure()
-        with:
-          name: linux-container-logs
-          path: target/ci/
-          overwrite: true
-          retention-days: 7
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
-        with:
-          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-container
-          path: target/ci/checks/container/
-          if-no-files-found: warn
-          retention-days: 7
+      - *container-plan
+      - *container-checks
+      - *container-logs
+      - *container-reports
 
   # 保留原检查名；矩阵和容器必须全部成功，不能把跳过或取消视为通过。
   linux:
     name: Linux checks and container Runtime
-    needs: [plan, host-protocol, host, linux-rust-build, linux-nextest-build, linux-native-schema-build, rust-tests, linux-integration, linux-integration-extended, native-macos, container, dependencies]
+    needs: [plan, host-protocol, host, linux-rust-build, linux-nextest-build, linux-native-schema-build, rust-tests, linux-integration, linux-integration-extended, native-macos, container, container-full, dependencies]
     if: always() && github.event_name != 'schedule'
     permissions:
       contents: read

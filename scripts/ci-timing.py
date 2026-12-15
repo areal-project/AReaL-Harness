@@ -90,43 +90,105 @@ def phase(name):
 def predecessors(job, jobs):
     name = job["name"]
     if name in ("GUI gate", "Linux checks and container Runtime", "Release gate"):
-        return [entry for entry in jobs if entry["id"] != job["id"]]
-    if name == "macOS Core contracts":
-        shards = [entry for entry in jobs if entry["name"].startswith("macOS Core contracts (")]
-        if shards:
-            return shards
-    if name == "Linux GUI portable contracts" or name.startswith("Linux GUI browser ("):
-        build = [entry for entry in jobs if entry["name"] == "Linux GUI build"]
-        return build or [entry for entry in jobs if entry["name"] == "Linux GUI portable contracts"]
-    if name in ("Linux Core contracts", "Linux Relay transport contracts") or name.startswith(
-        "Linux Web+Core ("
-    ):
-        return [
-            entry for entry in jobs if entry["name"] in ("Linux GUI build", "Linux Web+Core build")
-        ]
-    if name.startswith("macOS GUI smoke (") or name.startswith("macOS Core contracts"):
-        return [entry for entry in jobs if entry["name"] == "macOS GUI build and contracts"]
-    if name.startswith("Linux Rust tests (") or name.startswith("Linux Harness integration ("):
-        return [entry for entry in jobs if entry["name"] == "Linux Core build and smoke"]
-    if name == "Native Linuxbrew install and upgrade":
-        return [entry for entry in jobs if entry["name"].startswith("Bundle and install (")]
-    if name not in ("Determine applicable work", "Determine required verification"):
+        excluded = (
+            "Linux Web+Core shadow (",
+            "Linux Electron repeated qualification",
+            "macOS repeated baseline (",
+            "Assemble draft release",
+        )
         return [
             entry
             for entry in jobs
-            if entry["name"] in ("Determine applicable work", "Determine required verification")
+            if entry["id"] != job["id"] and not entry["name"].startswith(excluded)
         ]
-    return []
+    if name == "macOS Core contracts":
+        # 旧快照由独立合同矩阵汇总，新布局由共享矩阵汇总。
+        shards = [entry for entry in jobs if entry["name"].startswith("macOS Core contracts (")]
+        return shards or [entry for entry in jobs if entry["name"].startswith("macOS GUI smoke (")]
+    plan = {"Determine applicable work", "Determine required verification"}
+    if name in plan:
+        return []
+    required = set(plan)
+    if name in ("Linux GUI portable contracts", "Linux GUI unit tests") or name.startswith(
+        "Linux GUI browser ("
+    ):
+        required.add("Linux GUI build")
+        if name.startswith("Linux GUI browser (") and not any(
+            entry["name"] == "Linux GUI build" for entry in jobs
+        ):
+            required.add("Linux GUI portable contracts")
+    elif name in ("Linux Core contracts", "Linux Relay transport contracts") or name.startswith(
+        ("Linux Web+Core (", "Linux Web+Core shadow (")
+    ):
+        required.update(("Linux GUI build", "Linux Web+Core build"))
+    elif name.startswith(
+        ("macOS GUI smoke (", "macOS Core contracts (", "macOS repeated baseline (")
+    ):
+        required.update(("Linux GUI build", "macOS GUI build and contracts"))
+    elif name.startswith(("Linux Rust tests (", "Linux Harness integration (")) or name in (
+        "Linux container Runtime",
+        "Linux container Runtime (fast)",
+    ):
+        required.update(("Linux Core build (v2 mold)", "Linux Core build and smoke"))
+        if name.startswith("Linux Rust tests ("):
+            required.add("Linux nextest test archives")
+        elif name != "Linux Harness integration (extended)":
+            required.add("Linux schema, doc-tests and native test binaries")
+    elif name in ("Native Linuxbrew install and upgrade", "Assemble draft release"):
+        required.update(
+            entry["name"] for entry in jobs if entry["name"].startswith("Bundle and install (")
+        )
+        if name == "Assemble draft release":
+            required.add("Native Linuxbrew install and upgrade")
+    return [entry for entry in jobs if entry["name"] in required]
+
+
+def feedback_clocks(runs):
+    """按事件和候选 SHA 分开计时。重跑间隔只进最终反馈，不算作获机等待。"""
+    grouped = defaultdict(list)
+    for run in runs:
+        if run["event"] in ("pull_request", "merge_group"):
+            grouped[(run["event"], run["sha"])].append(run)
+    clocks = []
+    for (event, sha), samples in grouped.items():
+        start = min((run["created_at"] for run in samples), key=instant)
+        first = [run for run in samples if run["attempt"] == 1]
+        latest = {run["run_id"]: run for run in samples}
+        initial_ends = [run["last_job_at"] for run in first]
+        final_ends = [run["finished_at"] for run in latest.values()]
+        clocks.append(
+            {
+                "event": event,
+                "sha": sha,
+                "created_at": start,
+                "workflows": len(latest),
+                "first_wall_s": seconds(start, max(initial_ends, key=instant))
+                if len(first) == len(latest) and all(initial_ends)
+                else None,
+                "final_wall_s": seconds(start, max(final_ends, key=instant))
+                if all(final_ends)
+                else None,
+                "conclusions": [run["conclusion"] for run in latest.values()],
+            }
+        )
+    return clocks
 
 
 def analyze(snapshot):
     rows, steps, runs = [], [], []
-    for entry in snapshot:
+    seen_jobs = set()
+    seen_attempts = set()
+    for entry in sorted(snapshot, key=lambda entry: entry["run"].get("run_attempt", 1)):
         run, jobs = entry["run"], entry["jobs"]
         attempt = run.get("run_attempt", 1)
         if any(job.get("run_attempt", attempt) != attempt for job in jobs):
             raise ValueError("Snapshot mixes workflow attempts; collect attempt-specific jobs")
-        started = run.get("run_started_at") or run["created_at"]
+        if (run["id"], attempt) in seen_attempts:
+            continue
+        seen_attempts.add((run["id"], attempt))
+        started = (
+            run["created_at"] if attempt == 1 else run.get("run_started_at") or run["created_at"]
+        )
         row_start = len(rows)
         failed_steps = []
         full = any(job["name"] == "macOS native Harness" and job.get("steps") for job in jobs)
@@ -135,7 +197,15 @@ def analyze(snapshot):
             if any(job["name"] == "Determine required verification" for job in jobs)
             else "workflow-specific"
         )
+        ended = []
         for job in jobs:
+            # 局部重跑可能给继承的 job 分配新 ID，但执行起止时间不变。
+            key = (run["id"], job["name"], job.get("started_at"), job.get("completed_at"))
+            if job.get("completed_at"):
+                if key in seen_jobs:
+                    continue
+                seen_jobs.add(key)
+                ended.append(job["completed_at"])
             totals = defaultdict(float)
             for step in job.get("steps", []):
                 if step.get("conclusion") == "skipped":
@@ -164,19 +234,26 @@ def analyze(snapshot):
                         "conclusion": step.get("conclusion"),
                     }
                 )
-            wall = seconds(job.get("started_at"), job.get("completed_at"))
-            wait = seconds(started, job.get("started_at"))
+            unassigned = (
+                job.get("conclusion") == "cancelled"
+                and not job.get("runner_name")
+                and not job.get("steps")
+            )
+            skipped = job.get("conclusion") == "skipped"
+            arrival = job.get("completed_at") if unassigned else job.get("started_at")
+            wall = 0 if unassigned or skipped else seconds(arrival, job.get("completed_at"))
+            wait = None if skipped else seconds(started, arrival)
             deps = [
                 dep["completed_at"]
                 for dep in predecessors(job, jobs)
                 if dep.get("completed_at")
                 and dep.get("conclusion") != "skipped"
-                and instant(dep["completed_at"]) <= instant(job.get("started_at") or started)
+                and instant(dep["completed_at"]) <= instant(arrival or started)
             ]
-            ready = max(deps, key=instant) if deps else started
+            ready = max([started, *deps], key=instant)
             dag = min(wait or 0, seconds(started, ready) or 0)
             created = job.get("created_at") or ready
-            runner_wait = seconds(max((created, ready), key=instant), job.get("started_at"))
+            runner_wait = None if skipped else seconds(max((created, ready), key=instant), arrival)
             labels = job.get("labels", [])
             os_name = (
                 "macOS"
@@ -200,6 +277,7 @@ def analyze(snapshot):
                     "conclusion": job.get("conclusion"),
                     "os": os_name,
                     "runner": job.get("runner_name"),
+                    "unassigned_cancellation": unassigned,
                     "runner_group": job.get("runner_group_name"),
                     "cache_state": "unknown",
                     "wait_from_run_s": wait,
@@ -218,8 +296,8 @@ def analyze(snapshot):
                     "wall_s": wall,
                 }
             )
-        ended = [job["completed_at"] for job in jobs if job.get("completed_at")]
         completed = run["status"] == "completed"
+        last_job = max(ended, key=instant) if completed and ended else None
         first_failure = (
             min(failed_steps, key=lambda step: instant(step["completed_at"]))
             if failed_steps
@@ -235,9 +313,10 @@ def analyze(snapshot):
                 "conclusion": run.get("conclusion"),
                 "layout": layout,
                 "verify_scope": "native-and-portable" if full else "other",
-                "wall_s": seconds(started, max(ended, key=instant))
-                if completed and ended
-                else None,
+                "created_at": run["created_at"],
+                "last_job_at": last_job,
+                "finished_at": (run.get("updated_at") or last_job) if completed else None,
+                "wall_s": seconds(started, last_job),
                 "runner_minutes": sum(row["wall_s"] or 0 for row in rows[row_start:]) / 60,
                 "first_failure_feedback_s": seconds(started, first_failure["completed_at"])
                 if first_failure
@@ -293,9 +372,11 @@ def analyze(snapshot):
             "Mixed steps include compilation/installation and validation; do not count them as pure test time. Child reports or logs are needed for an exact split.",
             "Cache state is unknown without cache logs. Compare successful runs with the same coverage, platform and cache state; cancelled/failed/incomplete runs are retained separately.",
             "Runner minutes are accumulated observed job wall time, not a billing estimate. Incomplete jobs have no complete duration.",
-            "Each attempt uses its own run_started_at and jobs; the original run creation time is retained in raw data, not counted as rerun queue time.",
+            "Attempt one starts at creation. Reruns start at run_started_at and exclude copied jobs. Cancellations without runner or steps count as waiting through completion and zero runner minutes. Annotations are needed to attribute capacity.",
+            "Clocks group the collected workflows by event and head SHA. First feedback ends at the last first-attempt job. Final feedback includes rerun gaps through the last update. A limited snapshot can omit entire workflows.",
             "First failure feedback uses a real failed step's completion timestamp, not strings printed by unit-test fixtures. Its phase distinguishes preparation/infrastructure failures from validation or mixed steps; it is not the exact assertion-failure instant.",
         ],
+        "clocks": feedback_clocks(runs),
         "runs": runs,
         "jobs": rows,
         "steps": steps,
@@ -318,7 +399,7 @@ def main():
     (args.output / "snapshot.json").write_text(json.dumps(snapshot, indent=2) + "\n")
     result = analyze(snapshot)
     (args.output / "analysis.json").write_text(json.dumps(result, indent=2) + "\n")
-    for name in ("jobs", "steps", "runs"):
+    for name in ("jobs", "steps", "runs", "clocks"):
         with (args.output / (name + ".csv")).open("w", newline="") as stream:
             values = result[name]
             if values:
