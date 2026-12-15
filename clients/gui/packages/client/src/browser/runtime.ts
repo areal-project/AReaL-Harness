@@ -4,6 +4,7 @@ import { record } from "../bootstrap.js";
 
 export type RuntimeAction =
   | { action: "status" }
+  | { action: "prefetch" }
   | { action: "install"; mirror?: string }
   | { action: "import"; archive: string; descriptor: string }
   | { action: "cancel"; operationId: string }
@@ -29,8 +30,10 @@ export class BrowserRuntime {
       action === "status"
         ? await transport.request("browser.runtime.status", {}, context)
         : await transport.write?.(
-            "browser.runtime." + action,
-            { ...params, userIntent: true },
+            action === "prefetch" ? "browser.runtime.install" : "browser.runtime." + action,
+            action === "prefetch"
+              ? { trigger: "desktopPrefetch" }
+              : { ...params, userIntent: true },
             context,
             crypto.randomUUID(),
           );
@@ -44,6 +47,7 @@ export class BrowserRuntime {
         (n) => Number.isSafeInteger(n) && Number(n) >= 0,
       ) ||
       typeof result.canManage !== "boolean" ||
+      (result.canPrefetch !== undefined && typeof result.canPrefetch !== "boolean") ||
       typeof result.schedulePreflight !== "boolean" ||
       typeof result.restartRequired !== "boolean" ||
       !Array.isArray(result.installedVersions) ||

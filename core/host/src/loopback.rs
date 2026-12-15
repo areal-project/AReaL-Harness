@@ -658,14 +658,14 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         permits("observe"),
         writer.is_some() && permits("submit"),
     );
+    let desktop = (origin == ELECTRON_ORIGIN && device_id.is_none() && writer.is_some())
+        .then(|| DesktopTicket(hello.expected_generation.clone()));
     let browser = browser_enabled.then(|| {
-        let desktop = (origin == ELECTRON_ORIGIN && device_id.is_none() && writer.is_some())
-            .then(|| DesktopTicket(hello.expected_generation.clone()));
         host.browsers().connect_with_ticket(
             &connection_id,
             hello.capabilities.iter().any(|v| v == "browserFramesV1"),
             methods.clone(),
-            desktop,
+            desktop.clone(),
         )
     });
     let mut streams = super::browser_service::Streams::default();
@@ -892,7 +892,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                         let raw: Value = serde_json::from_str(&bytes)?;
                         if let Some(method)=raw["method"].as_str().filter(|m|m.starts_with("browser.runtime.")) {
                             let result = if runtime && METHODS.contains(&method) {
-                                host.runtime_rpc(method,raw.clone(),Some((device_id.as_deref(),writable))).await
+                                host.runtime_rpc(method,raw.clone(),Some((device_id.as_deref(),writable,desktop.as_ref()))).await
                             } else { Err(anyhow::anyhow!("FORBIDDEN")) };
                             let reply=match result {
                                 Ok(result)=>json!({"version":VERSION,"id":raw["id"],"result":result}),

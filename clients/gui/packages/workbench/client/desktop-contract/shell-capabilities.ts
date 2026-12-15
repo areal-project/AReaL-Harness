@@ -21,6 +21,7 @@ add("shell", "拖入文件的本机路径", "droppedFilePath");
 add("shell", "向 Host 换取本机票据", "getHostTicket");
 add("shell", "原生菜单与对话框语言", "setInterfaceLocale");
 add("shell", "窗口首帧显示", "presentReady");
+add("shell", "桌面启动环境是否允许后台准备浏览器", "browserPrefetchAllowed");
 add("shell", "安装命令行工具到系统路径", "installCommandLineTools");
 add("shell", "退出流程与进度", "onQuitProgress onQuitRequested");
 add("shell", "原生窗口关闭确认与重新显示", "onWindowClosing onWindowOpened");

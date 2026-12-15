@@ -586,3 +586,19 @@ test("preload window close rejects detached listeners and ignores their late suc
     allowed: true,
   });
 });
+
+test("sandboxed preload exposes only the desktop preparation policy", () => {
+  const { EventEmitter } = require("node:events");
+  const { runInNewContext } = require("node:vm");
+  for (const disabled of [false, true]) {
+    let bridge;
+    runInNewContext(readFileSync(preloadPath, "utf8"), {
+      process: { argv: disabled ? ["--disable-browser-prefetch"] : [] },
+      require: () => ({
+        ipcRenderer: new EventEmitter(),
+        contextBridge: { exposeInMainWorld: (_name, value) => (bridge = value) },
+      }),
+    });
+    assert.equal(bridge.browserPrefetchAllowed, !disabled);
+  }
+});

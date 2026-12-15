@@ -111,6 +111,8 @@ Core 恢复旧 Thread 时移除活动工具表中可识别的已退役内建电�
 
 ## 预装与离线导入
 
+本机 Electron 默认在启动完成后准备缺少的浏览器运行时。在浏览器设置中关闭自动准备，或启动前设置 `AREAL_DISABLE_BROWSER_PREFETCH=1`。仅通过验证的桌面可在状态返回 `canPrefetch: true` 时使用 [Host 预取请求](host.md)。预取与手动安装共享下载、进度和取消操作，不自动打开页面。CLI、配对和远程客户端均无自动触发入口。
+
 在本机运行 `areal browser runtime status`。显式运行 `areal browser runtime install` 使用构建时指定的 HTTPS 目录，可用 `--mirror <url>` 指定直接返回文件的镜像。离线使用 `areal browser runtime import --archive <path> --descriptor <path>`。状态中的 `operationId` 可用于 `areal browser runtime cancel --operation-id <id>`。`areal browser runtime prune` 清理未使用的旧版本，保留当前固定版本和租用中的版本。CLI 不依赖 Electron。
 
 `phase` 为 missing、installing、verified、starting、ready 或 draining。检查 `reason`、`restartRequired`、`digest`、`version`、`received`、`bytes`、`expandedBytes` 和 `installedVersions`。验证描述文件前容量为估算值。非交互浏览器请求缺少运行时时返回 `dependency_missing`、`prefetch` 及本地安装命令。

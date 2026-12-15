@@ -14,6 +14,16 @@ const { nativeText } =
 const { WindowCloseGate } =
   require("../../ipc/generated/window-close.cjs") as typeof import("../ipc/window-close.js");
 
+export function browserPrefetchArguments(env: NodeJS.ProcessEnv) {
+  // 常规桌面由空间引导设置 SPACE_ID。隔离验收使用独立数据目录，默认不访问下载源。
+  return env.AREAL_DISABLE_BROWSER_PREFETCH === "1" ||
+    env.AREAL_GUI_SMOKE === "1" ||
+    env.AREAL_SPACES_TEST_ROOT ||
+    (env.AREAL_GUI_USER_DATA && !env.AREAL_SPACE_ID)
+    ? ["--disable-browser-prefetch"]
+    : [];
+}
+
 export interface WindowControllerOptions {
   BrowserWindow: typeof import("electron").BrowserWindow;
   diagnostics: typeof import("@areal/workbench/node/diagnostics");
@@ -403,6 +413,7 @@ export function createWindowController(options: WindowControllerOptions) {
         backgroundColor: "#1b1b1c",
         webPreferences: {
           preload: preloadPath,
+          additionalArguments: browserPrefetchArguments(process.env),
           contextIsolation: true,
           sandbox: true,
           nodeIntegration: false,

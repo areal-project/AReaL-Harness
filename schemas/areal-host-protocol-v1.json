@@ -60632,6 +60632,9 @@
         "restartRequired": {
           "type": "boolean"
         },
+        "canPrefetch": {
+          "type": "boolean"
+        },
         "canManage": {
           "type": "boolean"
         },
@@ -60878,23 +60881,40 @@
           "const": "browser.runtime.install"
         },
         "params": {
-          "type": "object",
-          "properties": {
-            "userIntent": {
-              "type": "boolean",
-              "const": true
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "userIntent": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "mirror": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "x-maxUtf8Bytes": 2048
+                }
+              },
+              "required": [
+                "userIntent"
+              ],
+              "additionalProperties": false
             },
-            "mirror": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2048,
-              "x-maxUtf8Bytes": 2048
+            {
+              "type": "object",
+              "properties": {
+                "trigger": {
+                  "type": "string",
+                  "const": "desktopPrefetch"
+                }
+              },
+              "required": [
+                "trigger"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "userIntent"
-          ],
-          "additionalProperties": false
+          ]
         },
         "version": {
           "type": "integer",

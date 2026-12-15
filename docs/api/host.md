@@ -523,7 +523,9 @@ Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generatio
 
 ## 浏览器运行时管理
 
-本机 Unix 管理连接与回环 WebSocket 单独协商 `browserRuntimeV1`。读 `browser.runtime.status` 不启动浏览器或下载。写方法 `browser.runtime.install`、`browser.runtime.import`、`browser.runtime.cancel` 和 `browser.runtime.prune` 需要显式 `userIntent: true` 和唯一 `commandId`。Unix 请求携带 `expectedGeneration`。回环请求携带项目、服务代际、网关代际和授权修订号，并要求写权限。主体由认证连接确定。远程网关不提供安装管理接口。
+本机 Unix 管理连接与回环 WebSocket 单独协商 `browserRuntimeV1`。读 `browser.runtime.status` 不启动浏览器或下载。手动写入 `browser.runtime.install`、`browser.runtime.import`、`browser.runtime.cancel` 和 `browser.runtime.prune` 需要显式 `userIntent: true` 和唯一 `commandId`。Unix 请求携带 `expectedGeneration`。回环请求携带项目、服务代际、网关代际和授权修订号，并要求写权限。主体由认证连接确定。远程网关不提供安装管理接口。
+
+唯一的自动写入是回环 `browser.runtime.install`，携带独立 `commandId`，参数仅含 `params: { "trigger": "desktopPrefetch" }`，禁止与 `userIntent` 或 `mirror` 混用。Host 要求本代 Electron 单次票据、可写连接、无配对设备且项目上下文仍有效。HTTP 来源、配对、Unix 和远程调用均不可预取。状态可选字段 `canPrefetch: true` 表示已配置固定来源且符合条件。加入下载的安装请求返回原 `operationId`，共享完成或取消结果。
 
 本机 Electron 使用本代 Host 签发的单次 `areal-ui://app` 票据协商可写页面通道。外置运行时热安装就绪或冷启动后，Host 在请求时按当前项目、工作区和服务代际核验该通道的桌面权限，无需重新连接或预置授权文件。已有的桌面项目策略仍优先。普通 Unix 连接、HTTP 来源票据和配对设备不继承此权限。
 

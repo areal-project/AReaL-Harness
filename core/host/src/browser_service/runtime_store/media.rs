@@ -60,6 +60,17 @@ pub(super) fn download_urls(
     }
 }
 
+pub(in crate::server::browser_service) fn configured_urls(
+    requested_mirror: Option<&str>,
+) -> Result<(url::Url, url::Url)> {
+    download_urls(
+        requested_mirror,
+        option_env!("AREAL_BROWSER_RUNTIME_MIRROR"),
+        option_env!("AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL"),
+        option_env!("AREAL_BROWSER_RUNTIME_ARCHIVE_URL"),
+    )
+}
+
 impl Install {
     pub(in crate::server) async fn from_input(
         params: Value,
@@ -71,12 +82,7 @@ impl Install {
                 tokio::task::spawn_blocking(move || tree::read(&path, MAX_DESCRIPTOR)).await??;
             (raw, Media::Offline(file.into()))
         } else {
-            let (url, archive) = download_urls(
-                params["mirror"].as_str(),
-                option_env!("AREAL_BROWSER_RUNTIME_MIRROR"),
-                option_env!("AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL"),
-                option_env!("AREAL_BROWSER_RUNTIME_ARCHIVE_URL"),
-            )?;
+            let (url, archive) = configured_urls(params["mirror"].as_str())?;
             let environment = std::env::vars_os()
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
                 .collect();

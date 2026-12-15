@@ -1,3 +1,5 @@
+import { RuntimePanel } from "./host-browser/RuntimePanel.js";
+import { useBrowserLaunch } from "./host-browser/useBrowserLaunch.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { errorText } from "./errors/errorCopy.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -222,8 +224,21 @@ export function ExecutableSideChatPane({
     onError: setError,
   });
   const browser = useBrowserWorkspace(services, project.id, tab.childId, browserPageId(resource));
+  const launch = useBrowserLaunch(
+    project.id,
+    tab.childId,
+    String(project.core?.connectionGeneration),
+    active && resource === "preview" && !annotation && !tab.closeRequestId,
+    browser.request,
+    (id) => setResource(browserTabId(id)),
+  );
   const openBrowser = useCallback(
-    async (url?: string) => {
+    async (url?: string, create = false) => {
+      if (services.browserRuntime && !browser.workspace) {
+        launch.queue(create, url);
+        setResource("preview");
+        return;
+      }
       let state = await browser.request({ operation: "state" });
       if (!state.workspace?.selectedPageId) state = await browser.request({ operation: "newPage" });
       const pageId = state.browser?.pageId ?? state.workspace?.selectedPageId;
@@ -232,10 +247,14 @@ export function ExecutableSideChatPane({
       await browser.request({ operation: "selectPage", pageId });
       setResource(browserTabId(pageId));
     },
-    [browser.request],
+    [browser.request, browser.workspace, services.browserRuntime, launch],
   );
   const onLink = useCallback(
     (url: string) => {
+      if (services.browserRuntime && !browser.workspace) {
+        void openBrowser(url, true);
+        return;
+      }
       void services
         .preview({ operation: "openLink", projectId: project.id, threadId: tab.childId, url })
         .then((result) => {
@@ -243,7 +262,7 @@ export function ExecutableSideChatPane({
         })
         .catch((cause) => setError(errorText(t, cause)));
     },
-    [services, project.id, tab.childId, openBrowser],
+    [services, project.id, tab.childId, openBrowser, browser.workspace],
   );
   useEffect(
     () =>
@@ -348,6 +367,17 @@ export function ExecutableSideChatPane({
             setAnnotation(null);
             requestAnimationFrame(focus);
           }}
+        />
+      );
+    if (resource === "preview" && services.browserRuntime)
+      return (
+        <RuntimePanel
+          key={launch.sequence}
+          request={services.browserRuntime}
+          projectId={project.id}
+          threadId={tab.childId}
+          launch={launch}
+          cancel={onBackToChat}
         />
       );
     if (resource.startsWith("browser:"))

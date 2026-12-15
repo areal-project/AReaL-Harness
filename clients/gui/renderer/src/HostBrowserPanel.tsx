@@ -63,11 +63,12 @@ export function HostBrowserPanel({
     });
     const off = services.browserFrames?.((image) => {
       const target = canvas.current;
-      if (!target) return;
+      if (!alive || !target) return;
       target.width = image?.width ?? 0;
       target.height = image?.height ?? 0;
-      if (image) target.getContext("2d")?.drawImage(image, 0, 0);
-      setReady(Boolean(image));
+      const context = image && target.getContext("2d");
+      if (image && context) context.drawImage(image, 0, 0);
+      setReady(Boolean(image && context));
     });
     void services
       .preview({ ...owner, operation: "show" })
@@ -155,7 +156,11 @@ export function HostBrowserPanel({
           {t(human ? "browser.candidate.claim" : "browser.candidate.take")}
         </Button>
         {failed && <span role="alert">{t("browser.candidate.failed")}</span>}
-        {!ready && !failed && <span role="status">{t("browser.candidate.wait")}</span>}
+        {!failed && (
+          <span role="status">
+            {t(ready ? "browser.candidate.connected" : "browser.candidate.wait")}
+          </span>
+        )}
 
         {snapshot?.workspace?.pages.map((tab: Data, index: number) => (
           <Button

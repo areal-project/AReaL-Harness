@@ -1,4 +1,5 @@
 import { RuntimePanel, type RuntimePanelProps } from "../host-browser/RuntimePanel.js";
+import { useApplicationPreferences, setApplicationPreferences } from "./applicationPreferences.js";
 import { readLibraryRequest } from "../services.js";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { BrowserDataSettings, type ProfileAction } from "./BrowserDataSettings.js";
@@ -10,18 +11,21 @@ import type { Action, Data } from "../services.js";
 /** Only settings wired to the current browser are editable. */
 export function BrowserSettings({
   settings = {},
+  prefetchAllowed,
   runtime,
   profile,
   action,
   connected = false,
 }: {
   settings?: Data;
+  prefetchAllowed?: boolean;
   runtime?: RuntimePanelProps;
   profile?: ProfileAction;
   action?: Action;
   connected?: boolean;
 }) {
   const { t } = useI18n();
+  const { browserPrefetch } = useApplicationPreferences();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const pending = useRef(false);
@@ -62,6 +66,24 @@ export function BrowserSettings({
       )}
       <SettingsSection title={t("settings.browserSettings.general")}>
         <SettingsGroupCard>
+          {prefetchAllowed !== undefined && (
+            <SettingsRow
+              label={t("browserRuntime.automatic")}
+              description={t(
+                prefetchAllowed ? "browserRuntime.automaticHint" : "browserRuntime.disabled",
+              )}
+              control={
+                <SettingsSwitch
+                  aria-label={t("browserRuntime.automatic")}
+                  checked={prefetchAllowed && browserPrefetch}
+                  disabled={!prefetchAllowed}
+                  onCheckedChange={(browserPrefetch) =>
+                    setApplicationPreferences({ browserPrefetch })
+                  }
+                />
+              }
+            />
+          )}
           <SettingsRow
             label={t("settings.browserSettings.openWebURLsAndLinksIn")}
             control={destination(

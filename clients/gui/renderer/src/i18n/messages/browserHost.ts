@@ -3,8 +3,26 @@ export const browserHostMessages = {
     "zh-CN": "HTTPS 镜像目录（可选）",
     en: "HTTPS mirror directory (optional)",
   },
+  "browserRuntime.automatic": { "zh-CN": "自动准备浏览器", en: "Prepare browser automatically" },
+  "browserRuntime.automaticHint": {
+    "zh-CN": "启动后在后台下载缺少的浏览器组件。",
+    en: "Download missing browser files in the background after startup.",
+  },
+  "browserRuntime.disabled": {
+    "zh-CN": "当前启动配置已关闭后台下载。",
+    en: "Background downloads are disabled for this launch.",
+  },
+  "browserRuntime.retry": { "zh-CN": "重试下载", en: "Retry download" },
+  "browserRuntime.verifying": {
+    "zh-CN": "正在验证并安装浏览器…",
+    en: "Verifying and installing the browser…",
+  },
+  "browserRuntime.opening": {
+    "zh-CN": "浏览器已安装，正在请求授权并打开页面…",
+    en: "Browser installed. Authorizing and opening the page…",
+  },
   "browserRuntime.title": { "zh-CN": "浏览器运行时", en: "Browser runtime" },
-  "browserRuntime.ready": { "zh-CN": "浏览器已就绪 {version}", en: "Browser ready {version}" },
+  "browserRuntime.ready": { "zh-CN": "浏览器已安装 {version}", en: "Browser installed {version}" },
   "browserRuntime.schedule": {
     "zh-CN": "有定时任务。如需使用浏览器，请提前安装。",
     en: "Scheduled tasks are enabled. Install before any task needs the browser.",
@@ -30,8 +48,8 @@ export const browserHostMessages = {
   "browserRuntime.stop": { "zh-CN": "取消安装", en: "Cancel installation" },
   "browserRuntime.checking": { "zh-CN": "正在检查浏览器…", en: "Checking browser…" },
   "browserRuntime.installing": {
-    "zh-CN": "正在安装，已读取 {received} / {total} MiB",
-    en: "Installing · {received} of {total} MiB received",
+    "zh-CN": "正在安装 · {percent}% · 已读取 {received} / {total} MiB",
+    en: "Installing · {percent}% · {received} of {total} MiB received",
   },
   "browserRuntime.error": {
     "zh-CN": "浏览器暂不可用。聊天已保留，请检查安装包或网络后重试。",

@@ -113,6 +113,7 @@
     "test:core-process": "node scripts/core-process-smoke.mjs",
     "test:skill-capacity": "node scripts/skill-capacity-smoke.mjs",
     "test:browser-feasibility": "node scripts/browser-feasibility.mjs",
+    "test:browser-runtime-ux": "node scripts/browser-runtime-ux.test.mjs",
     "test:browser-candidate": "node scripts/browser-candidate-electron.test.mjs",
     "test:browser-attach": "node scripts/browser-attach-smoke.mjs",
     "test:browser-annotations": "node scripts/browser-annotation-smoke.mjs",
