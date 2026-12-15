@@ -53,6 +53,8 @@ export function useSideChatTabs(action: Action, projects: Data[], connectionId?:
   const [tabs, updateTabs] = useState<SideChatTab[]>([]);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const connectionIdRef = useRef(connectionId);
+  connectionIdRef.current = connectionId;
   const pending = useRef(new Map<string, PendingCreation>());
   const [unconfirmed, setUnconfirmed] = useState<Record<string, PendingCreation>>({});
   const [creationErrors, setCreationErrors] = useState<Record<string, string>>({});
@@ -89,7 +91,7 @@ export function useSideChatTabs(action: Action, projects: Data[], connectionId?:
       parentId,
       childId,
       ordinal,
-      connectionId,
+      connectionId: connectionIdRef.current,
     };
     registerTransientComposer(projectId, childId);
     setTabs([...tabsRef.current, tab]);
@@ -259,12 +261,12 @@ export function useSideChatTabs(action: Action, projects: Data[], connectionId?:
     const current = tabsRef.current.find((item) => item.id === tab.id);
     if (!current) return;
     const project = projects.find((item) => item.id === current.projectId);
-    // 仅移除本地标签，不把归档或断线当作清理回执。
-    if (
-      project?.state?.threads?.[current.childId]?.desktop?.archived ||
-      (current.connectionId && current.connectionId !== connectionId)
-    )
-      return forget(current);
+    const staleConnection = Boolean(
+      current.connectionId && current.connectionId !== connectionIdRef.current,
+    );
+    const archived = Boolean(project?.state?.threads?.[current.childId]?.desktop?.archived);
+    // 仅移除本地标签，不把归档或断线当作清理回执；原连接仍在且已有未确认关闭请求时，继续按原请求核对。
+    if (staleConnection || (archived && !current.closeRequestId)) return forget(current);
     let requestId = current.closeRequestId ?? crypto.randomUUID();
     setTabs(
       tabsRef.current.map((item) =>

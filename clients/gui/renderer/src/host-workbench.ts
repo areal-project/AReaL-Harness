@@ -196,11 +196,19 @@ export function windowSideOwnership(
     return state.connection === "ready" ? state.identity.connectionId : undefined;
   };
   desktop.onWindowClosing?.(async () => {
+    const wasClosing = closing;
     closing = true;
     closeEpoch++;
     const epoch = openedEpoch;
     const original = current();
     if (!connection) {
+      emptySettled = true;
+      return true;
+    }
+    // 窗口未处于旧连接关闭结算时，重连到新连接说明旧连接已由 Host disconnect 归档，当前连接没有待清理 Side。
+    if (original && connection !== original && !wasClosing && !reopening) {
+      connection = undefined;
+      settledConnection = undefined;
       emptySettled = true;
       return true;
     }

@@ -147,7 +147,14 @@ impl Frame {
             return Ok(false);
         }
         // 清理或换代前排队的帧直接丢弃，不让页面独占锁中断整个连接。
-        if self.page.validate(&self.fence).is_err() {
+        if host
+            .browsers()
+            .profile(&self.page.project)
+            .exclusive
+            .try_lock()
+            .is_err()
+            || self.page.validate(&self.fence).is_err()
+        {
             return Ok(false);
         }
         self.page.current(host, true)?;

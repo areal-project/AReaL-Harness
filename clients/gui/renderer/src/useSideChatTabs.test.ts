@@ -234,3 +234,50 @@ it("keeps an unknown close until the original request reports archival", async (
   });
   expect(render(action, [], "first").tabs).toEqual([]);
 });
+
+it("recovers an unconfirmed close on the live connection even after desktop.archived projects", async () => {
+  let recoverCalls = 0;
+  const action = vi.fn(async (_name, request) => {
+    if (request.operation === "create") return { threadId: "child" };
+    if (request.operation === "close")
+      return { confirmed: true, accepted: true, cleanupConfirmed: false };
+    recoverCalls++;
+    return {
+      confirmed: true,
+      accepted: true,
+      cleanupConfirmed: recoverCalls >= 2,
+    };
+  }) as unknown as Action;
+  const projects = [
+    { id: "project", state: { threads: { child: { desktop: { archived: false } } } } },
+  ];
+  const tab = await render(action, projects, "first").create("project", "parent");
+  await expect(render(action, projects, "first").close(tab!)).rejects.toThrow(
+    "chat.side.closeUnconfirmed",
+  );
+  // Core 在清理完成前就会先投影 desktop.archived = true；原连接仍在时必须继续按原 requestId 核对。
+  projects[0].state.threads.child.desktop.archived = true;
+  const pending = render(action, projects, "first");
+  const closeRequestId = pending.tabs[0]?.closeRequestId;
+  expect(closeRequestId).toBeTruthy();
+
+  await expect(pending.close(tab!)).rejects.toThrow("chat.side.closeUnconfirmed");
+  expect(vi.mocked(action).mock.calls[2]?.[1]).toMatchObject({
+    operation: "recover",
+    method: "areal/side/close",
+    projectId: "project",
+    threadId: "child",
+    requestId: closeRequestId,
+  });
+  expect(render(action, projects, "first").tabs).toHaveLength(1);
+
+  await render(action, projects, "first").close(tab!);
+  expect(vi.mocked(action).mock.calls[3]?.[1]).toMatchObject({
+    operation: "recover",
+    method: "areal/side/close",
+    projectId: "project",
+    threadId: "child",
+    requestId: closeRequestId,
+  });
+  expect(render(action, projects, "first").tabs).toEqual([]);
+});

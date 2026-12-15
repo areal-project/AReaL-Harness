@@ -101,10 +101,22 @@ impl BrowserService {
             .filter(|p| p.project == project && p.snapshot()["cleanupConfirmed"] != true)
             .cloned()
             .collect();
-        for page in &users {
+        // 任一页清理中途失败、超时或鉴权失效时，其余已进入 closing 的页必须转为 failed，避免被 closing 永久卡死。
+        struct FailClosing(Vec<Rc<Page>>);
+        impl Drop for FailClosing {
+            fn drop(&mut self) {
+                for page in &self.0 {
+                    if page.snapshot()["phase"] == "closing" {
+                        page.fail();
+                    }
+                }
+            }
+        }
+        let closing = FailClosing(users);
+        for page in &closing.0 {
             page.begin("browser.close");
         }
-        for page in users {
+        for page in &closing.0 {
             if page.busy() {
                 tokio::time::timeout(Duration::from_secs(12), page.drained.notified()).await?;
             }
@@ -134,7 +146,7 @@ impl BrowserService {
                 state["cleanupConfirmed"] = json!(true);
                 page.emit(json!({"state":*state,"cause":"closed"}));
             }
-            self.remove(&page);
+            self.remove(page);
         }
         authorize()?;
         let result = provider

@@ -1018,11 +1018,10 @@ export function createHostSnapshotProjector(
         projects,
         providerRevision: navigation?.providerRevision,
         revision: ++revision,
+        ...(connection.connection === "ready" && {
+          sideConnectionId: connection.identity.connectionId,
+        }),
         // 握手、目录基线和自动退避都属于加载；仅桌面连接所有者的明确失败提供恢复入口。
-        ...(desktop &&
-          connection.connection === "ready" && {
-            sideConnectionId: connection.identity.connectionId,
-          }),
         connection: fresh
           ? { state: "ready" }
           : desktopSnapshot?.connection?.state === "unavailable"
