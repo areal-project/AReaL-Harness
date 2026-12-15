@@ -44,7 +44,7 @@ export function useRecoveryNotices(
   const recoverySnapshot = useRef(snapshot);
   recoverySnapshot.current = snapshot;
   const setError = useCallback(
-    (message: string) => {
+    (message: string, detail?: string) => {
       if (message)
         setNotices((previous) => [
           ...previous,
@@ -53,7 +53,7 @@ export function useRecoveryNotices(
             id: crypto.randomUUID(),
             kind: "error",
             message: isTechnicalErrorMessage(message) ? t("recovery.operationFailed") : message,
-            detail: isTechnicalErrorMessage(message) ? message : undefined,
+            detail: detail ?? (isTechnicalErrorMessage(message) ? message : undefined),
           },
         ]);
     },

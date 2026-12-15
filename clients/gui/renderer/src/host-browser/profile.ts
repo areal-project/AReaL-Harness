@@ -4,7 +4,6 @@ import type { HostBrowser } from "@areal/client";
 import type { BrowserFence } from "@areal/client/protocol";
 import type { Data, PreviewRequest, PlatformServices } from "../services.js";
 import { browserLabel } from "../browserPreview.js";
-import { useI18n } from "../i18n/IntlProvider.js";
 
 type PanelProps = {
   services: PlatformServices;
@@ -37,20 +36,22 @@ export async function invoke(
   return { success: true };
 }
 
-function ProfileActions(props: PanelProps) {
-  const { t } = useI18n();
+type ActionProps = PanelProps & { onError: (cause: unknown) => void };
+
+function ProfileActions({ onError, ...props }: ActionProps) {
   const pending = useRef(false);
-  const [state, setState] = useState<"ready" | "busy" | "failed">("ready");
+  const [busy, setBusy] = useState(false);
   async function run(operation: "external" | "devtools") {
     if (pending.current) return;
     pending.current = true;
-    setState("busy");
+    setBusy(true);
+    onError(undefined);
     try {
       await invoke(props, operation);
-      setState("ready");
-    } catch {
-      setState("failed");
+    } catch (cause) {
+      onError(cause);
     } finally {
+      setBusy(false);
       pending.current = false;
     }
   }
@@ -64,13 +65,12 @@ function ProfileActions(props: PanelProps) {
           key: op,
           size: "sm",
           variant: "ghost",
-          disabled: state === "busy" || (op === "external" && !props.services.openExternal),
+          disabled: busy || (op === "external" && !props.services.openExternal),
           onClick: () => void run(op),
         },
         browserLabel({ id: op === "external" ? "browser.openExternal" : "browser.devtools" }),
       ),
     ),
-    state === "failed" && createElement("span", { role: "alert" }, t("browser.candidate.failed")),
   );
 }
 
@@ -127,7 +127,7 @@ export const profile = {
       return { webUrl: webUrl("webUrl" in result ? result.webUrl : undefined) };
     return { success: true };
   },
-  panel(props: PanelProps) {
+  panel(props: ActionProps) {
     return createElement(ProfileActions, { ...props, key: "profile" });
   },
 };

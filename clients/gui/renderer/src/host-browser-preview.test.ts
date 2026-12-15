@@ -160,3 +160,40 @@ test("candidate never falls back or replays a pending take; release means page c
     "browser.close",
   ]);
 });
+
+test("a human closes the tab after takeover without closing the entire browser", async () => {
+  const browser = new HostBrowser({ target });
+  const calls: string[] = [];
+  browser.connect(
+    {
+      close() {},
+      request: async () => ({}),
+      async write(method, params, _context, commandId) {
+        calls.push(String(params.op ?? method));
+        const state = {
+          ...sub.state,
+          owner: method === "browser.session.open" ? "agent" : "human",
+          revision: calls.length,
+        };
+        return {
+          commandId,
+          admissionState: "accepted",
+          submissionUnknown: false,
+          method,
+          op: params.op,
+          state:
+            params.op === "closeTab"
+              ? { ...state, cleanupConfirmed: true, phase: "closed", owner: "closed" }
+              : state,
+          pages: [],
+        };
+      },
+    },
+    new Set(["browser.session.open", "browser.control.take", "browser.page.command"]),
+  );
+  const { preview } = candidatePreview(browser);
+  await preview({ ...target, operation: "newPage" });
+  await preview({ ...target, operation: "takeover", userIntent: true });
+  await preview({ ...target, operation: "release", userIntent: true, pageId: page.pageId });
+  expect(calls).toEqual(["browser.session.open", "browser.control.take", "closeTab"]);
+});

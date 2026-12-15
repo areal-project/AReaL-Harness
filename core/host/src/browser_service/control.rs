@@ -108,6 +108,12 @@ impl Page {
         Ok(grant)
     }
     pub fn validate(&self, fence: &Value) -> Result<()> {
+        self.validate_phase(fence, false)
+    }
+    pub fn validate_close(&self, fence: &Value) -> Result<()> {
+        self.validate_phase(fence, true)
+    }
+    fn validate_phase(&self, fence: &Value, closing: bool) -> Result<()> {
         let state = self.state.borrow();
         let current = &state["fence"];
         ensure!(
@@ -120,7 +126,11 @@ impl Page {
             current["controlEpoch"] == fence["controlEpoch"],
             "STALE_EPOCH"
         );
-        ensure!(state["phase"] == "ready", "CONTROL_BUSY");
+        // 失效页仍占用会话，只有原页的关闭请求可继续向监督端确认清理。
+        ensure!(
+            state["phase"] == "ready" || (closing && state["phase"] == "failed"),
+            "CONTROL_BUSY"
+        );
         Ok(())
     }
     fn change(&self, cause: &str, owner: &str, phase: &str) {

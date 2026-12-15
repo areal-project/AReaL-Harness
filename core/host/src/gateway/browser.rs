@@ -793,7 +793,11 @@ impl Session {
                     .open(page, params, client.frames);
             }
             let fence = &params["fence"];
-            page.validate(fence)?;
+            if method == "browser.close" {
+                page.validate_close(fence)?;
+            } else {
+                page.validate(fence)?;
+            }
             let state = page.snapshot();
             if method == "browser.page.command" {
                 page.validate_tab(params)?;

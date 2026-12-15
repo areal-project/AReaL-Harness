@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { catalogs, type MessageId } from "../i18n/messages.js";
 import { UiMessageError, type Translate } from "../i18n/uiMessage.js";
-import { ERROR_CODES, presentError } from "./errorCopy.js";
+import { ERROR_CODES, presentBrowserError, presentError } from "./errorCopy.js";
 
 const zh: Translate = (id) => catalogs["zh-CN"][id];
 
@@ -81,4 +81,23 @@ test("submission-unknown flags and UI-authored messages keep their meaning", () 
     action: "none",
     retryable: false,
   });
+});
+
+test("browser errors distinguish busy, failed and unknown outcomes in both locales", () => {
+  for (const locale of ["zh-CN", "en"] as const) {
+    const t: Translate = (id) => catalogs[locale][id];
+    const busy = presentBrowserError(t, {
+      code: "CONTROL_BUSY",
+      message: "Host 操作失败",
+      diagnosticId: "c450706f",
+    });
+    expect(busy.message).toMatch(/浏览器|browser/i);
+    expect(busy.detail).toContain("#c450706f");
+    const lost = presentBrowserError(t, { code: "PROVIDER_LOST" });
+    expect(lost.message).toMatch(/重新打开|reopen/i);
+    expect(presentBrowserError(t, { code: "STALE_GENERATION" }).message).toBe(lost.message);
+    const unknown = presentBrowserError(t, { kind: "unknown", error: { code: "PROVIDER_LOST" } });
+    expect(unknown.message).toBe(t("errors.SUBMISSION_UNKNOWN"));
+    expect(unknown.retryable).toBe(false);
+  }
 });
