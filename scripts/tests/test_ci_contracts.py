@@ -58,6 +58,12 @@ class CiContracts(unittest.TestCase):
 
     def test_red_main_issue_changes_only_for_the_current_completed_attempt(self):
         workflow = (ROOT / ".github/workflows/ci-red-main.yml").read_text()
+        self.assertIn(
+            "    if: github.event.workflow_run.event == 'push' && "
+            "(github.event.workflow_run.conclusion == 'failure' || "
+            "github.event.workflow_run.conclusion == 'success')\n",
+            workflow,
+        )
         script = textwrap.dedent(workflow.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -842,8 +848,26 @@ class CiContracts(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(output.read_text(), f"parallel={expected}\n")
 
-    def test_main_runs_cannot_replace_each_other_and_prs_cancel_superseded_runs(self):
-        for name in ("ci", "gui", "workflow-lint", "provider-config"):
+    def test_verify_and_gui_cancel_only_same_pr_or_main_push(self):
+        # merge_group、workflow_dispatch 和其他分支的 push 均须落到独立的 run ID。
+        main_push = "(github.event_name == 'push' && github.ref == 'refs/heads/main')"
+        for name in ("ci", "gui"):
+            workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
+            concurrency = workflow.split("concurrency:\n", 1)[1].split("\njobs:", 1)[0]
+            with self.subTest(workflow=name):
+                self.assertEqual(
+                    concurrency,
+                    "  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && "
+                    "format('pr-{0}', github.event.pull_request.number) || "
+                    + main_push
+                    + " && 'push-main' || format('run-{0}', github.run_id) }}\n"
+                    "  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
+                    + main_push
+                    + " }}\n",
+                )
+
+    def test_workflow_lint_and_provider_config_cancel_only_superseded_pr_runs(self):
+        for name in ("workflow-lint", "provider-config"):
             workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
             concurrency = workflow.split("concurrency:\n", 1)[1].split("\njobs:", 1)[0]
             with self.subTest(workflow=name):
@@ -3089,10 +3113,11 @@ class CiContracts(unittest.TestCase):
                 self.assertIn("merge_group:\n    types: [checks_requested]", on_block)
                 self.assertNotIn("paths:", on_block)
                 self.assertNotIn("paths-ignore:", on_block)
-                self.assertIn(
-                    "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-                    concurrency,
-                )
+                if filename in ("workflow-lint.yml", "release.yml"):
+                    self.assertIn(
+                        "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+                        concurrency,
+                    )
                 if filename != "release.yml":
                     self.assertIn("format('run-{0}', github.run_id)", concurrency)
                 for match in re.finditer(r"uses:\s*(\S+)", text):
