@@ -1,5 +1,10 @@
 export const commonMessages = {
-  "settings.diagnostics.generation": { "zh-CN": "运行实例代际", en: "Instance generation" },
+  "settings.diagnostics.technical": { "zh-CN": "技术详情", en: "Technical details" },
+  "settings.diagnostics.copyId": { "zh-CN": "复制运行标识", en: "Copy run ID" },
+  "settings.diagnostics.generation": {
+    "zh-CN": "后台服务运行标识",
+    en: "Background service run ID",
+  },
   "upgrade.title": { "zh-CN": "开始使用新版", en: "Start using the new version" },
   "upgrade.description": {
     "zh-CN": "新版使用独立空工作区。原项目、历史和任务仍保留在旧空间。",

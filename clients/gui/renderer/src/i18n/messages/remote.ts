@@ -1155,10 +1155,13 @@ export const remoteMessages = {
     "zh-CN": "后台服务管理",
     en: "Background service management",
   },
-  "settings.host.login": { "zh-CN": "登录后可用", en: "Available at login" },
+  "settings.host.login": {
+    "zh-CN": "登录系统时启动后台服务",
+    en: "Start the background service at system login",
+  },
   "settings.host.loginDescription": {
-    "zh-CN": "开启前请先完成任务，并在高级诊断中停止当前服务。",
-    en: "Finish your tasks and stop the current service in Advanced diagnostics before enabling this option.",
+    "zh-CN": "无需先打开应用。关闭此项时会尝试停止后台服务。",
+    en: "No need to open the app. Turning this off attempts to stop the background service.",
   },
   "settings.serviceStatusSettings.sharedBackgroundService": {
     "zh-CN": "共享后台",

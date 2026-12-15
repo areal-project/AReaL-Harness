@@ -184,8 +184,8 @@ export const botMessages = {
     en: "Configure Bot service URL first",
   },
   "bots.auth.gatewayMissingDesc": {
-    "zh-CN": "完成地址配置后即可登录或注册账号，与移动端使用同一账号体系。",
-    en: "Set the Bot Gateway URL to sign in or register using the same account as mobile.",
+    "zh-CN": "向 Bot 服务管理员获取地址，配置后即可登录或注册。",
+    en: "Ask your Bot service administrator for the URL, then configure it to sign in or register.",
   },
   "bots.auth.configureGateway": {
     "zh-CN": "配置服务地址",
@@ -256,8 +256,8 @@ export const botMessages = {
     en: "Bot service URL",
   },
   "bots.gateway.desc": {
-    "zh-CN": "填写与移动端一致的 Bot Gateway 地址。凭据仅保存在本机，不会外泄。",
-    en: "Use the same Bot Gateway URL as mobile. Credentials stay stored locally.",
+    "zh-CN": "向管理员获取 Bot 网关地址。令牌存于运行 AReaL 的设备，用于验证请求。",
+    en: "Ask your administrator for the Bot Gateway URL. The access token is saved on the device running AReaL Harness and used to authenticate requests.",
   },
   "bots.gateway.urlLabel": {
     "zh-CN": "服务地址",

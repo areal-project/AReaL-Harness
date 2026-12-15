@@ -113,6 +113,7 @@ export function PluginSkillsPage({
   onStartDraft,
   compact,
   onCreate,
+  onBrowseMarket,
   createBusy,
   active,
 }: {
@@ -127,6 +128,7 @@ export function PluginSkillsPage({
   onStartDraft: (seed: ResourceDraftSeed) => Promise<void>;
   compact: boolean;
   onCreate: () => void;
+  onBrowseMarket: () => void;
   createBusy: boolean;
   active: boolean;
 }) {
@@ -562,6 +564,7 @@ export function PluginSkillsPage({
         <div className="plugin-center-toolbar">
           {search}
           <Button
+            variant="default"
             shape="pill"
             disabled={createBusy}
             onClick={onCreate}
@@ -575,28 +578,43 @@ export function PluginSkillsPage({
       </header>
       {workspaceNav}
       <Feedback error={displayedError} message={message} />
-      <div className="plugin-skill-section-heading">
-        <h2>
-          {t("settings.pluginSkillsPage.installed")}
-          <small>{intl.formatNumber(all.length)}</small>
-        </h2>
-      </div>
-      {preview(visible, "installed", t("settings.pluginSkillsPage.installedSkills"))}
-      <div className="plugin-skill-source-tabs">
-        <SettingsSegmentedTabs
-          ariaLabel={t("settings.pluginSkillsPage.skillSource")}
-          items={owners}
-          value={activeScope}
-          onValueChange={setScopeId}
-          scrollable
-        />
-      </div>
-      {preview(
-        scoped,
-        `scope-${activeScope}`,
-        t("settings.pluginSkillsPage.skillsForValue", {
-          value0: owners.find((owner) => owner.value === activeScope)?.label,
-        }),
+      {!all.length ? (
+        !displayedError && (
+          <div className="resource-empty">
+            <BookOpen size={28} />
+            <strong>{t("settings.pluginSkillsPage.noSkillsInstalled")}</strong>
+            <p>{t("settings.pluginSkillsPage.createAReusableSkillOrInstallOne")}</p>
+            <Button variant="outline" onClick={onBrowseMarket}>
+              {t("settings.pluginCenter.browseMarketplace")}
+            </Button>
+          </div>
+        )
+      ) : (
+        <>
+          <div className="plugin-skill-section-heading">
+            <h2>
+              {t("settings.pluginSkillsPage.installed")}
+              <small>{intl.formatNumber(all.length)}</small>
+            </h2>
+          </div>
+          {preview(visible, "installed", t("settings.pluginSkillsPage.installedSkills"))}
+          <div className="plugin-skill-source-tabs">
+            <SettingsSegmentedTabs
+              ariaLabel={t("settings.pluginSkillsPage.skillSource")}
+              items={owners}
+              value={activeScope}
+              onValueChange={setScopeId}
+              scrollable
+            />
+          </div>
+          {preview(
+            scoped,
+            `scope-${activeScope}`,
+            t("settings.pluginSkillsPage.skillsForValue", {
+              value0: owners.find((owner) => owner.value === activeScope)?.label,
+            }),
+          )}
+        </>
       )}
     </section>
   );

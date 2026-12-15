@@ -57,6 +57,7 @@ export function PluginResourceLists({
           onStartDraft={onStartDraft}
           compact={listRoute.kind === "installed"}
           onCreate={() => void createSkill()}
+          onBrowseMarket={() => navigation.navigateRoute({ kind: "market", audience: "public" })}
           createBusy={draftBusy}
         />
       )}

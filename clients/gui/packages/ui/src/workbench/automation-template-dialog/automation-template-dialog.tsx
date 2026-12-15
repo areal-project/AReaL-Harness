@@ -22,6 +22,7 @@ export type AutomationTemplateDialogProps = {
   hint?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  closeLabel?: string;
   onConfirm: () => void;
   icon?: ReactNode;
 };
@@ -37,12 +38,14 @@ export function AutomationTemplateDialog({
   hint,
   confirmLabel = "使用此模板",
   cancelLabel = "取消",
+  closeLabel,
   onConfirm,
   icon,
 }: AutomationTemplateDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        closeLabel={closeLabel}
         className="areal-automation-template-dialog"
         data-slot="automation-template-dialog"
       >
@@ -72,6 +75,7 @@ export function AutomationTemplateDialog({
             {cancelLabel}
           </Button>
           <Button
+            variant="default"
             type="button"
             onClick={() => {
               onConfirm();

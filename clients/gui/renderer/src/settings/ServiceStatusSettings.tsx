@@ -1,3 +1,5 @@
+import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { useTransientValue } from "../lib/useTransientFlag.js";
 import { DelayedVisible } from "@areal/ui";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { BackendServiceStatus, type BackendStatusProps } from "../BackendStatusNotice.js";
@@ -31,6 +33,10 @@ export function ServiceStatusSettings({
   onOpen?: (projectId: string, threadId: string, panel?: string) => void;
 }) {
   const { t, intl } = useI18n();
+  const copy = useTransientValue<{
+    runId: string;
+    message: "content.copied" | "content.copyFailed";
+  }>();
   const [status, setStatus] = useState<Status | null>(null);
   const [reading, setReading] = useState(false),
     [busy, setBusy] = useState(false);
@@ -153,20 +159,6 @@ export function ServiceStatusSettings({
       >
         {backendStatus && <BackendServiceStatus {...backendStatus} />}
         <SettingsGroupCard>
-          {host && (
-            <SettingsRow
-              label={t("settings.diagnostics.generation")}
-              description={host.generation}
-              control={null}
-            />
-          )}
-          {backendStatus?.lifecycle?.requestId && (
-            <SettingsRow
-              label={t("recovery.requestId", { id: backendStatus.lifecycle.requestId })}
-              description={backendStatus.lifecycle.phase}
-              control={null}
-            />
-          )}
           <SettingsRow
             label={t("settings.serviceStatusSettings.backgroundService")}
             description={
@@ -258,6 +250,46 @@ export function ServiceStatusSettings({
             }
           />
         </SettingsGroupCard>
+        {(host || backendStatus?.lifecycle?.requestId) && (
+          <SettingsDisclosure title={t("settings.diagnostics.technical")}>
+            {host && (
+              <SettingsRow
+                label={t("settings.diagnostics.generation")}
+                description={
+                  <>
+                    <code className="break-all select-text">{host.generation}</code>
+                    {copy.value?.runId === host.generation && (
+                      <span role="status"> {t(copy.value.message)}</span>
+                    )}
+                  </>
+                }
+                control={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(host.generation);
+                        copy.trigger({ runId: host.generation, message: "content.copied" });
+                      } catch {
+                        copy.trigger({ runId: host.generation, message: "content.copyFailed" });
+                      }
+                    }}
+                  >
+                    {t("settings.diagnostics.copyId")}
+                  </Button>
+                }
+              />
+            )}
+            {backendStatus?.lifecycle?.requestId && (
+              <SettingsRow
+                label={t("recovery.requestId", { id: backendStatus.lifecycle.requestId })}
+                description={backendStatus.lifecycle.phase}
+                control={null}
+              />
+            )}
+          </SettingsDisclosure>
+        )}
         {exportNotice && <p role="status">{formatUiMessage(t, exportNotice)}</p>}
         {exportError && (
           <p role="alert" className="text-destructive">

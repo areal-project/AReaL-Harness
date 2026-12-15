@@ -96,6 +96,47 @@ const errors = [],
   external = [],
   samples = [],
   checks = [];
+async function splitTabChecks() {
+  await page.goto(origin + "/design-system.html?shared-workspace");
+  const scope = page.getByRole("region", { name: "共享工作区预览", exact: true });
+  await scope.getByRole("tab", { name: "文件", exact: true }).waitFor();
+  for (const viewport of [
+    { width: 980, height: 620 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page
+      .getByLabel("面板宽度", { exact: true })
+      .selectOption(viewport.width === 980 ? "narrow" : "wide");
+    await page.evaluate(() => document.fonts.ready);
+    const widths = await scope.locator("[data-side-pane-tab-id] [role=tab]").evaluateAll((tabs) =>
+      tabs.map((tab) => {
+        const label = tab.querySelector("span.truncate");
+        const list = tab.closest("[role=tablist]").getBoundingClientRect();
+        const rect = tab.getBoundingClientRect();
+        return {
+          width: label.clientWidth,
+          minimum: 2 * parseFloat(getComputedStyle(label).fontSize),
+          selected: tab.getAttribute("aria-selected") === "true",
+          visible: rect.left >= list.left - 1 && rect.right <= list.right + 1,
+        };
+      }),
+    );
+    assert.equal(widths.length, 2);
+    assert.ok(
+      widths.every((tab) => tab.width >= tab.minimum),
+      JSON.stringify(widths),
+    );
+    assert.ok(
+      widths.some((tab) => tab.selected && tab.visible),
+      JSON.stringify(widths),
+    );
+  }
+  checks.push(
+    "Split tabs retain at least two full-width characters and reveal the selected tab at 980 and 1440",
+  );
+}
+
 async function settingsChecks() {
   const preview = page.getByRole("region", { name: "设置组合预览", exact: true });
   const host = (name) => page.locator(`[data-settings-host="${name}"]`);
@@ -1731,7 +1772,10 @@ try {
     }
     await settingsChecks();
   }
-  if (!namedExercise) await runAccessibility(page, scratch, gui, checks, samples);
+  if (!namedExercise) {
+    await runAccessibility(page, scratch, gui, checks, samples);
+    await splitTabChecks();
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   passed = true;

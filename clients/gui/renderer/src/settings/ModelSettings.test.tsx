@@ -18,14 +18,30 @@ const credential = vi.hoisted(() => ({
   dialogStates: undefined as Map<number, boolean> | undefined,
   booleanHook: 0,
   authorize: undefined as (() => void) | undefined,
+  save: undefined as (() => void) | undefined,
+  recentSave: null as { revision: string; providerId: string } | null,
   dirtyDraft: false,
   draftInjected: false,
+}));
+vi.mock("../lib/useTransientFlag.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/useTransientFlag.js")>()),
+  useTransientValue: () => ({
+    value: credential.recentSave,
+    trigger: (value: typeof credential.recentSave) => {
+      credential.recentSave = value;
+    },
+    clear: () => {
+      credential.recentSave = null;
+    },
+  }),
 }));
 vi.mock("../components/ui/button.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../components/ui/button.js")>();
   return {
     ...original,
     Button: (props: ComponentProps<typeof original.Button>) => {
+      if (props.children === "settings.modelSettings.save" && !props.disabled)
+        credential.save = props.onClick as () => void;
       if (props.children === "settings.modelSettings.testConnection" && !props.disabled)
         credential.probe = props.onClick as (() => void) | undefined;
       if (
@@ -145,6 +161,8 @@ beforeEach(() => {
   credential.confirmReset = undefined;
   credential.resumeReset = undefined;
   credential.revision = "revision-A";
+  credential.save = undefined;
+  credential.recentSave = null;
   credential.dirtyDraft = false;
   credential.draftInjected = false;
   credential.refresh.mockReset();
@@ -379,8 +397,43 @@ describe("provider delete isolation", () => {
 });
 
 describe("provider save footer usability", () => {
-  it("keeps status inside the pinned footer and hides cancelChanges when clean", () => {
-    const markup = renderToStaticMarkup(createElement(ModelSettings, { action: vi.fn() }));
+  it("does not report a save on initial load or after another revision replaces it", () => {
+    for (const application of ["applied", "saved"]) {
+      credential.application = application;
+      for (const recentSave of [
+        null,
+        { providerId: "provider", revision: "old" },
+        { providerId: "other", revision: credential.revision },
+      ]) {
+        credential.recentSave = recentSave;
+        credential.selected = false;
+        const markup = renderToStaticMarkup(createElement(ModelSettings, { action: vi.fn() }));
+        expect(markup).not.toContain("settings.modelSettings.savedAndApplied");
+        expect(markup).not.toContain(">settings.modelSettings.saved<");
+      }
+    }
+  });
+
+  it("keeps status inside the pinned footer and hides cancelChanges when clean", async () => {
+    const action = vi.fn().mockResolvedValue({
+      revision: "revision-B",
+      data: [{ id: "provider" }],
+      application: { kind: "applied" },
+    });
+    credential.dirtyDraft = true;
+    renderToStaticMarkup(createElement(ModelSettings, { action }));
+    credential.save!();
+    await vi.waitFor(() =>
+      expect(credential.recentSave).toEqual({ providerId: "provider", revision: "revision-B" }),
+    );
+    expect(action).toHaveBeenCalledWith(
+      "providers",
+      expect.objectContaining({ operation: "save", expectedRevision: "revision-A" }),
+    );
+    credential.selected = false;
+    credential.revision = "revision-B";
+    credential.dirtyDraft = false;
+    const markup = renderToStaticMarkup(createElement(ModelSettings, { action }));
     expect(markup).not.toContain('class="provider-file-status"');
     expect(markup).toContain('class="provider-save-actions" data-dirty="false"');
     expect(markup).toContain("settings.modelSettings.savedAndApplied");

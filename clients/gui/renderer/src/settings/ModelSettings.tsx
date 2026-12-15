@@ -12,6 +12,7 @@ import {
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { useTransientValue } from "../lib/useTransientFlag.js";
 import { useSettingsOperation } from "./useSettingsOperation.js";
 import { useDraftBlocker, useGuardedNavigation } from "./UnsavedChanges.js";
 import { ModelEditor } from "./ModelEditor.js";
@@ -100,7 +101,8 @@ export function ModelSettings({
   const accountModels: Data[] = account?.models ?? [];
   const accountStatus = account;
   const accountEnabled = account?.authenticated === true;
-  const accountReady = subscriptionProjection(account).canTest;
+  const accountProjection = subscriptionProjection(account);
+  const accountReady = accountProjection.canTest;
   const accountLabel = accountStatus
     ? t("settings.chatGPTSubscription.valueSubscriptionValue", {
         value0: accountStatus.email || "ChatGPT",
@@ -219,7 +221,9 @@ export function ModelSettings({
     .filter(({ model }: { model: Data }) =>
       `${model.displayName ?? ""} ${model.id}`.toLowerCase().includes(modelQuery.toLowerCase()),
     );
+  const recentSave = useTransientValue<{ revision: string; providerId: string }>(3000);
   const edit = (patch: Data) => {
+    recentSave.clear();
     setDraft({
       ...provider,
       ...patch,
@@ -233,6 +237,7 @@ export function ModelSettings({
     edit(patch);
   };
   const select = (item: Data) => {
+    recentSave.clear();
     reveal.reset();
     discovery.invalidate();
     setChecked([]);
@@ -274,6 +279,8 @@ export function ModelSettings({
       : result.data.at(-1);
     state.accept(result);
     select(saved);
+    if (result.application?.kind === "applied" || result.application?.kind === "saved")
+      recentSave.trigger({ revision: result.revision, providerId: saved.id });
     setProbe({});
     return saved;
   };
@@ -385,6 +392,12 @@ export function ModelSettings({
       );
   }, [selected, picker, state.value, accountEnabled]);
   const application = state.value?.application;
+  const showSaveResult =
+    !dirty &&
+    !picker &&
+    recentSave.value !== null &&
+    recentSave.value.providerId === current &&
+    recentSave.value.revision === state.value?.revision;
   const applicationMessage = !state.value
     ? ""
     : application?.kind === "unknown"
@@ -397,9 +410,9 @@ export function ModelSettings({
                 ? "settings.modelSettings.savedDisconnected"
                 : "settings.modelSettings.savedDeferred",
             )
-          : application?.kind === "applied" && !dirty
+          : application?.kind === "applied" && showSaveResult
             ? t("settings.modelSettings.savedAndApplied")
-            : application?.kind === "saved" && !dirty
+            : application?.kind === "saved" && showSaveResult
               ? t("settings.modelSettings.saved")
               : "";
   const showSaveFooter = !picker && current !== CHATGPT && !!provider;
@@ -762,7 +775,9 @@ export function ModelSettings({
                           ? t("settings.modelSettings.noMatchingModels")
                           : accountReady
                             ? t("settings.modelSettings.noModelsAvailableForThisAccount")
-                            : t("settings.modelSettings.signInOrRefreshYourAccountIn")}
+                            : accountProjection.state === "signed_out" && !account?.login
+                              ? t("settings.modelSettings.signInOrRefreshYourAccountIn")
+                              : t("settings.modelSettings.refreshSubscription")}
                       </p>
                     )}
                   </div>
