@@ -129,6 +129,7 @@ export function ScheduleTemplates({
         ))}
       </ScheduledWorkspace.Welcome>
       <AutomationTemplateDialog
+        closeLabel={t("common.closeDialog")}
         open={previewTemplate !== null}
         onOpenChange={(open) => {
           if (!open) setPreviewTemplate(null);

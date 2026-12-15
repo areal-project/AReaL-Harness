@@ -1,6 +1,7 @@
 import type { PluginSession } from "./usePluginSession.js";
 import { Textarea } from "@areal/ui";
 import { useI18n } from "../../i18n/IntlProvider.js";
+import { SettingsDisclosure } from "../SettingsDisclosure.js";
 import { SettingsSelect } from "../SettingsPageParts.js";
 import { Button } from "../../components/ui/button.js";
 import { Input } from "../../components/ui/input.js";
@@ -57,6 +58,7 @@ export function PluginSourceDialogs({
               {t("settings.pluginCenter.cancel")}
             </Button>
             <Button
+              variant="default"
               disabled={disabled}
               onClick={() =>
                 void mutate({
@@ -132,27 +134,29 @@ export function PluginSourceDialogs({
               />
             </div>
             {addKind === "git" && (
-              <label>
-                {t("settings.pluginCenter.branchTagOrCommitOptional")}
-                <Input
-                  value={gitRef}
-                  onChange={(event) => setGitRef(event.target.value)}
-                  disabled={busy}
-                />
-              </label>
-            )}
-            {addKind === "git" && (
-              <label>
-                {t("settings.pluginCenter.sparseCheckoutPathsOptional")}
-                <Textarea
-                  unstyled
-                  data-slot={undefined}
-                  rows={3}
-                  value={sparsePaths}
-                  onChange={(event) => setSparsePaths(event.target.value)}
-                  placeholder={t("settings.pluginCenter.onePathRelativeToTheRepositoryRoot")}
-                />
-              </label>
+              <SettingsDisclosure title={t("settings.pluginCenter.gitOptions")}>
+                <div className="settings-form">
+                  <label>
+                    {t("settings.pluginCenter.branchTagOrCommitOptional")}
+                    <Input
+                      value={gitRef}
+                      onChange={(event) => setGitRef(event.target.value)}
+                      disabled={busy}
+                    />
+                  </label>
+                  <label>
+                    {t("settings.pluginCenter.sparseCheckoutPathsOptional")}
+                    <Textarea
+                      unstyled
+                      data-slot={undefined}
+                      rows={3}
+                      value={sparsePaths}
+                      onChange={(event) => setSparsePaths(event.target.value)}
+                      placeholder={t("settings.pluginCenter.onePathRelativeToTheRepositoryRoot")}
+                    />
+                  </label>
+                </div>
+              </SettingsDisclosure>
             )}
             <Feedback error={operationError} message={operationMessage || pendingMessage} />
             {recoveryButton}
@@ -165,8 +169,10 @@ export function PluginSourceDialogs({
               >
                 {t("settings.pluginCenter.cancel")}
               </Button>
-              <Button type="submit" disabled={disabled || !root.trim()}>
-                {t("settings.pluginCenter.addDirectory")}
+              <Button variant="default" type="submit" disabled={disabled || !root.trim()}>
+                {addKind === "git"
+                  ? t("settings.pluginCenter.addGit")
+                  : t("settings.pluginCenter.chooseDirectory")}
               </Button>
             </div>
           </form>

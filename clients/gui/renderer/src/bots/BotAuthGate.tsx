@@ -174,6 +174,7 @@ export function BotAuthGate({
             actions={
               <Button
                 type="button"
+                variant="default"
                 size="sm"
                 onClick={onOpenGatewayConfig}
                 data-testid="bot-auth-config-gateway-btn"
@@ -288,29 +289,26 @@ export function BotAuthGate({
           </div>
         </form>
 
-        <div className="bot-auth-footer">
-          <span className="bot-auth-gateway-pill">
-            <span
-              className={hasGateway ? "bot-sidebar-dot is-ok" : "bot-sidebar-dot is-warn"}
-              aria-hidden="true"
-            />
-            <span className="bot-auth-gateway-host">
-              {hasGateway
-                ? gatewayUrl.replace(/^https?:\/\//, "")
-                : t("bots.auth.gatewayMissingTitle")}
+        {hasGateway && (
+          <div className="bot-auth-footer">
+            <span className="bot-auth-gateway-pill">
+              <span className="bot-sidebar-dot is-ok" aria-hidden="true" />
+              <span className="bot-auth-gateway-host">
+                {gatewayUrl.replace(/^https?:\/\//, "")}
+              </span>
             </span>
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onOpenGatewayConfig}
-            data-testid="bot-auth-edit-gateway-btn"
-          >
-            <Settings2 size={14} />
-            {t("bots.auth.configureGateway")}
-          </Button>
-        </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onOpenGatewayConfig}
+              data-testid="bot-auth-edit-gateway-btn"
+            >
+              <Settings2 size={14} />
+              {t("bots.auth.configureGateway")}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

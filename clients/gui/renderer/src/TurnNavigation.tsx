@@ -1,10 +1,10 @@
+import { useI18n, type Translate } from "./i18n/IntlProvider.js";
 import { Button } from "@areal/ui";
 import { useReducedMotion } from "./settings/applicationPreferences.js";
 import { createPortal } from "react-dom";
-import { splitInlineThinking } from "./conversationPresentation.js";
+import { goalContinuationLabel, splitInlineThinking } from "./conversationPresentation.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Data } from "./services.js";
-import { goalContinuationLabel } from "./conversationPresentation.js";
 import {
   lastTurnAbove,
   turnSections,
@@ -18,6 +18,27 @@ type WaveTarget = { turnId: string; offset: number };
 type MarkerMotion = { element: HTMLSpanElement; length: number; velocity: number };
 type PreviewBox = { turnId: string; left: number; top: number; width: number; maxHeight: number };
 
+export function turnPrompts(turns: Data[], t: Translate) {
+  // 只沿已出现的轮次回溯。历史分页缺少来源时不能把内部续跑指令当成用户问题。
+  const history = new Map<string, { number: number; question: string }>();
+  return turns.map((turn, index) => {
+    const source = history.get(turn.continuedFromTurnId);
+    const question: string = turn.continuedFromTurnId
+      ? (source?.question ?? "")
+      : (goalContinuationLabel(turn) ??
+        ((turn.items ?? []).find((item: Data) => item.type === "userMessage")?.content ?? [])
+          .filter((part: Data) => part.type === "text")
+          .map((part: Data) => part.text)
+          .join(" "));
+    history.set(turn.id, { number: index + 1, question });
+    if (!turn.continuedFromTurnId) return question;
+    if (!source) return t("chat.navigation.resume");
+    const label = t("chat.navigation.continue", { number: source.number });
+    const summary = question.replace(/\s+/g, " ").trim().slice(0, 80);
+    return summary ? [label, summary].join(" · ") : label;
+  });
+}
+
 export function TurnNavigation({
   turns,
   container,
@@ -29,6 +50,7 @@ export function TurnNavigation({
   onNavigate: (request?: SmoothNavigateDetail) => void;
   transcriptHandleRef?: RefObject<VirtualTranscriptHandle | null>;
 }) {
+  const { t } = useI18n();
   const reducedMotion = useReducedMotion();
   const [activeId, setActiveId] = useState<string>();
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -319,12 +341,7 @@ export function TurnNavigation({
 
   // 仅在出现可滚动历史（或 4 轮及以上）且阅读列左侧有足够留白时显示轮次导航条，避免短对话在画布左缘留出零星细线。
   if (turns.length < 2 || !hasRailRoom || !hasScrollableHistory) return null;
-  const prompt = (turn: Data) =>
-    goalContinuationLabel(turn) ??
-    ((turn.items ?? []).find((item: Data) => item.type === "userMessage")?.content ?? [])
-      .filter((part: Data) => part.type === "text")
-      .map((part: Data) => part.text)
-      .join(" ");
+  const prompts = turnPrompts(turns, t);
   const previewIndex = preview ? ids.indexOf(preview.turnId) : -1;
   const previewTurn = turns[previewIndex];
   const tabStopId =
@@ -337,7 +354,7 @@ export function TurnNavigation({
     <>
       <nav
         className="turn-navigation start-1"
-        aria-label="对话轮次"
+        aria-label={t("chat.summary.turns")}
         ref={rail}
         onPointerEnter={() => {
           interaction.current.pointer = true;
@@ -394,15 +411,17 @@ export function TurnNavigation({
         }}
       >
         {turns.map((turn, index) => {
-          const text = prompt(turn);
+          const text = prompts[index];
+          const label = t("chat.navigation.turn", { number: index + 1 });
           return (
             <Button
+              variant="ghost"
               unstyled
               data-slot={undefined}
               type="button"
               key={turn.id}
               data-nav-turn-id={turn.id}
-              aria-label={`第 ${index + 1} 轮${text ? `：${text.slice(0, 80)}` : ""}`}
+              aria-label={text ? [label, text.slice(0, 80)].join(" · ") : label}
               aria-current={activeId === turn.id ? "step" : undefined}
               aria-describedby={
                 previewTurn && preview?.turnId === turn.id && placement?.turnId === turn.id
@@ -485,9 +504,11 @@ export function TurnNavigation({
             }
           >
             <small>
-              第 {previewIndex + 1} / {turns.length} 轮
+              {t("chat.navigation.position", { number: previewIndex + 1, total: turns.length })}
             </small>
-            <strong>{prompt(previewTurn) || `第 ${previewIndex + 1} 轮`}</strong>
+            <strong>
+              {prompts[previewIndex] || t("chat.navigation.turn", { number: previewIndex + 1 })}
+            </strong>
             <p>
               {(previewTurn.items ?? [])
                 .filter((item: Data) => item.type === "agentMessage" && item.text)
@@ -496,11 +517,11 @@ export function TurnNavigation({
                 .join(" ")
                 .replace(/\s+/g, " ") ||
                 ({
-                  inProgress: "正在执行…",
-                  failed: "本轮执行失败",
-                  interrupted: "本轮已停止",
+                  inProgress: t("chat.navigation.running"),
+                  failed: t("chat.navigation.failed"),
+                  interrupted: t("chat.navigation.stopped"),
                 }[previewTurn.status as string] ??
-                  "暂无助手回复")}
+                  t("chat.navigation.noReply"))}
             </p>
           </div>,
           document.body,

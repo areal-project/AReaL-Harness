@@ -1,4 +1,5 @@
 import { SidePaneFrame } from "@areal/ui/compositions";
+import { observeResize } from "@areal/ui/observe-resize";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
 import { SideChatIcon as MessageCircle, SearchIcon as Search } from "../interfaceIcons.js";
@@ -123,6 +124,22 @@ export function SidePane({
       mounted.current = false;
     };
   }, []);
+  const tabList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = tabList.current;
+    if (!list || !active) return;
+    const reveal = () => {
+      if (list.scrollWidth <= list.clientWidth) return;
+      const selected = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      if (!selected) return;
+      const bounds = list.getBoundingClientRect();
+      const tab = selected.getBoundingClientRect();
+      if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
+    };
+    reveal();
+    return observeResize(list, reveal, { flush: "none" });
+  }, [active, conversationActive, names, transient]);
   const closingFocusedTab = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (closingFocusedTab.current === null || names.includes(closingFocusedTab.current)) return;
@@ -366,6 +383,7 @@ export function SidePane({
               >
                 <SortableContext items={names} strategy={horizontalListSortingStrategy}>
                   <TabsList
+                    ref={tabList}
                     variant="strip"
                     className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
                     aria-label="侧边面板标签"

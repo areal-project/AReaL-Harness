@@ -1,4 +1,15 @@
 export const timelineMessages = {
+  "chat.navigation.turn": { "zh-CN": "第 {number} 轮", en: "Turn {number}" },
+  "chat.navigation.position": {
+    "zh-CN": "第 {number} / {total} 轮",
+    en: "Turn {number} of {total}",
+  },
+  "chat.navigation.continue": { "zh-CN": "继续第 {number} 轮", en: "Continue turn {number}" },
+  "chat.navigation.resume": { "zh-CN": "继续之前的任务", en: "Continue previous work" },
+  "chat.navigation.running": { "zh-CN": "正在执行…", en: "Running…" },
+  "chat.navigation.failed": { "zh-CN": "本轮执行失败", en: "Turn failed" },
+  "chat.navigation.stopped": { "zh-CN": "本轮已停止", en: "Turn stopped" },
+  "chat.navigation.noReply": { "zh-CN": "暂无助手回复", en: "No reply yet" },
   "chat.timeline.messageTime": { "zh-CN": "消息时间 {time}", en: "Message time {time}" },
   "chat.timeline.modelChange": {
     "zh-CN": "模型 {from} → {to}，下轮生效",

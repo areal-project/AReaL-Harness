@@ -956,8 +956,12 @@ export const generalMessages = {
     en: "No models available for this account.",
   },
   "settings.modelSettings.signInOrRefreshYourAccountIn": {
-    "zh-CN": "前往连接配置登录或刷新账号，以读取模型。",
-    en: "Sign in or refresh your account in connection settings to load models.",
+    "zh-CN": "点击上方“使用 ChatGPT 登录”获取模型。",
+    en: "Select “Sign in with ChatGPT” above to load models.",
+  },
+  "settings.modelSettings.refreshSubscription": {
+    "zh-CN": "点击上方刷新按钮，查看可用模型。",
+    en: "Use the refresh button above to check for available models.",
   },
   "settings.modelSettings.unsavedChanges": {
     "zh-CN": "有未保存的修改",
@@ -1861,8 +1865,8 @@ export const generalMessages = {
     en: "Pin / expand thread summary",
   },
   "settings.displaySettings.pinSummaryDescription": {
-    "zh-CN": "在活跃对话顶部快速固定或展开 Pin Summary 面板。",
-    en: "Quickly pin or expand the Pin Summary panel at the top of the active conversation.",
+    "zh-CN": "在当前对话顶部置顶或展开会话摘要。",
+    en: "Pin or expand the thread summary at the top of the current conversation.",
   },
   "settings.displaySettings.pinSummaryShortcutLabel": {
     "zh-CN": "置顶或展开会话摘要快捷键",

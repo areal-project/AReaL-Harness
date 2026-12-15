@@ -580,8 +580,8 @@ export const pluginMessages = {
     en: "Import and preview",
   },
   "settings.pluginCenter.chooseALocalDirectoryOrGitMarketplace": {
-    "zh-CN": "选择本地目录或 Git marketplace。读取来源不会安装插件或启动服务器。",
-    en: "Choose a local directory or Git marketplace. Reading the source does not install plugins or start servers.",
+    "zh-CN": "输入本地目录或 Git 仓库地址。添加市场不会安装插件。",
+    en: "Enter a local directory or Git repository URL. Adding a marketplace does not install plugins.",
   },
   "settings.pluginCenter.sourceType": {
     "zh-CN": "来源类型",
@@ -596,7 +596,7 @@ export const pluginMessages = {
     en: "Git repository",
   },
   "settings.pluginCenter.marketplaceRootDirectory": {
-    "zh-CN": "Marketplace 根目录",
+    "zh-CN": "插件市场根目录",
     en: "Marketplace root directory",
   },
   "settings.pluginCenter.branchTagOrCommitOptional": {
@@ -604,16 +604,24 @@ export const pluginMessages = {
     en: "Branch, tag, or commit (optional)",
   },
   "settings.pluginCenter.sparseCheckoutPathsOptional": {
-    "zh-CN": "稀疏检出路径（可选）",
-    en: "Sparse checkout paths (optional)",
+    "zh-CN": "仅下载指定目录（可选）",
+    en: "Download only these directories (optional)",
   },
   "settings.pluginCenter.onePathRelativeToTheRepositoryRoot": {
     "zh-CN": "每行一个相对于仓库根目录的路径",
     en: "One path relative to the repository root per line",
   },
-  "settings.pluginCenter.addDirectory": {
-    "zh-CN": "添加目录",
-    en: "Add directory",
+  "settings.pluginCenter.gitOptions": {
+    "zh-CN": "高级 Git 选项",
+    en: "Advanced Git options",
+  },
+  "settings.pluginCenter.addGit": {
+    "zh-CN": "添加 Git 市场",
+    en: "Add Git marketplace",
+  },
+  "settings.pluginCenter.chooseDirectory": {
+    "zh-CN": "选择目录",
+    en: "Choose directory",
   },
   "settings.pluginCenter.openaiPluginMarketplace": {
     "zh-CN": "OpenAI 插件市场",
@@ -2250,8 +2258,8 @@ export const pluginMessages = {
     en: "Source: {name}",
   },
   "settings.pluginCenter.gitUrl": {
-    "zh-CN": "Git URL",
-    en: "Git URL",
+    "zh-CN": "Git 仓库地址",
+    en: "Git repository URL",
   },
   "settings.pluginHookSettings.readOnlyCommandPermission": {
     "zh-CN":
