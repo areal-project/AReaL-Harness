@@ -579,6 +579,36 @@ async function checkPanelMotion(browser, url) {
     const close = page.getByRole("button", { name: "关闭面板", exact: true });
     await close.waitFor();
     await page.locator(".work-surface:not([data-panel-transition])").waitFor();
+    // 切换会话的两次布局提交都不得锁宽或启动面板动画，即使两边的面板开关不同。
+    await page.evaluate(() => {
+      const surface = document.querySelector(".work-surface");
+      window.panelLocks = [];
+      new MutationObserver((records) => {
+        for (const record of records) {
+          if (
+            record.attributeName === "data-panel-transition" ||
+            record.oldValue?.includes("flex:")
+          )
+            window.panelLocks.push(record.attributeName);
+        }
+      }).observe(surface, {
+        attributes: true,
+        attributeOldValue: true,
+        attributeFilter: ["style", "data-panel-transition"],
+      });
+    });
+    for (const id of ["C", "B"]) {
+      await page
+        .getByTestId("task-item-" + id)
+        .first()
+        .click();
+      await page
+        .getByText("History " + id, { exact: true })
+        .first()
+        .waitFor();
+      await close.waitFor({ state: id === "B" ? "visible" : "hidden" });
+      assert.deepEqual(await page.evaluate(() => window.panelLocks), [], id);
+    }
     const { frames, focused } = await page.evaluate(async () => {
       const surface = document.querySelector(".work-surface");
       const pane = document.querySelector('.workspace-side-panel[data-open="true"]');

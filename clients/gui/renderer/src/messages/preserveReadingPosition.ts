@@ -234,6 +234,16 @@ export function captureReflowReadingAnchor(
       if (section.querySelector("[data-reading-pending]")) continue;
       const measured = measureTextOffsetTop(caret.node, caret.offset);
       if (!measured) continue;
+      // 段间空白可能命中上一行末尾。向下探测一行，优先锚定接下来要读的文字。
+      if (
+        options?.probeY === undefined &&
+        py === baseY &&
+        measured.top + measured.height < py &&
+        py < measured.top + 2 * measured.height
+      ) {
+        yProbes.splice(1, 0, py + measured.height);
+        break;
+      }
       if (measured.top + measured.height < viewport.top - 4 || measured.top > viewport.bottom + 4) {
         continue;
       }

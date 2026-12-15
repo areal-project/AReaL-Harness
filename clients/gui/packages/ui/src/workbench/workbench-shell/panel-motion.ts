@@ -35,6 +35,7 @@ export function usePanelMotion(
   useInsertionEffect(() => {
     const prior = previous.current;
     const element = surface.current;
+    if (element && !split) clear(element);
     if (
       element &&
       prior?.split &&
