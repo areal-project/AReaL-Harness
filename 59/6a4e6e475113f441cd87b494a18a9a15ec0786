@@ -1,0 +1,24 @@
+core/host/src/activation_recovery.rs
+  s_d8a3df1a905e1b::t_6136a1ca6bd494 321
+core/host/src/server.rs
+  s_d8a3df1a905e1b::t_6136a1ca6bd494 3824-3855
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "596a4e6e475113f441cd87b494a18a9a15ec0786",
+  "prompts": {},
+  "sessions": {
+    "s_d8a3df1a905e1b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2777f-cd6b-7d90-a82e-c1f4b9800b86",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6136a1ca6bd494": 2
+  }
+}
