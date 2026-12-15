@@ -234,15 +234,22 @@ export function captureReflowReadingAnchor(
       if (section.querySelector("[data-reading-pending]")) continue;
       const measured = measureTextOffsetTop(caret.node, caret.offset);
       if (!measured) continue;
-      // 段间空白可能命中上一行末尾。向下探测一行，优先锚定接下来要读的文字。
-      if (
-        options?.probeY === undefined &&
-        py === baseY &&
-        measured.top + measured.height < py &&
-        py < measured.top + 2 * measured.height
-      ) {
-        yProbes.splice(1, 0, py + measured.height);
-        break;
+      // 字形边界随字体变化。探测点距下一段不足一行时，用段首行的中心重测，
+      // 避免锁到上一段尾行，或让浏览器把段间空白吸附到下一段的首字符。
+      if (options?.probeY === undefined && py === baseY) {
+        const paragraph = parent?.closest("p");
+        const candidate =
+          paragraph && paragraph.getBoundingClientRect().top > py
+            ? paragraph
+            : paragraph?.nextElementSibling;
+        if (candidate?.matches("p")) {
+          const top = candidate.getBoundingClientRect().top;
+          const lineHeight = Number.parseFloat(getComputedStyle(candidate).lineHeight);
+          if (top > py && top - py <= lineHeight) {
+            yProbes.splice(1, 0, top + lineHeight / 2);
+            break;
+          }
+        }
       }
       if (measured.top + measured.height < viewport.top - 4 || measured.top > viewport.bottom + 4) {
         continue;
