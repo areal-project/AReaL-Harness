@@ -13,6 +13,53 @@ pub(in crate::server) struct Install {
     pub cancel: CancellationToken,
 }
 
+fn require_https(url: &url::Url) -> Result<()> {
+    ensure!(
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "blocked"
+    );
+    Ok(())
+}
+
+fn mirror_urls(base: &str) -> Result<(url::Url, url::Url)> {
+    let mut descriptor = url::Url::parse(base)?;
+    require_https(&descriptor)?;
+    descriptor
+        .path_segments_mut()
+        .map_err(|_| anyhow::anyhow!("blocked"))?
+        .pop_if_empty()
+        .push(DESCRIPTOR);
+    let archive = descriptor.join("AReaL-Browser-Runtime-macos-arm64.dmg")?;
+    Ok((descriptor, archive))
+}
+
+pub(super) fn download_urls(
+    requested_mirror: Option<&str>,
+    mirror: Option<&str>,
+    descriptor: Option<&str>,
+    archive: Option<&str>,
+) -> Result<(url::Url, url::Url)> {
+    // 显式镜像仍按目录解析。独立文件地址只允许由构建提供，不能与镜像拼接。
+    if let Some(base) = requested_mirror {
+        return mirror_urls(base);
+    }
+    match (mirror, descriptor, archive) {
+        (Some(base), None, None) => mirror_urls(base),
+        (None, Some(descriptor), Some(archive)) => {
+            let descriptor = url::Url::parse(descriptor)?;
+            let archive = url::Url::parse(archive)?;
+            require_https(&descriptor)?;
+            require_https(&archive)?;
+            Ok((descriptor, archive))
+        }
+        _ => anyhow::bail!("blocked"),
+    }
+}
+
 impl Install {
     pub(in crate::server) async fn from_input(
         params: Value,
@@ -24,23 +71,12 @@ impl Install {
                 tokio::task::spawn_blocking(move || tree::read(&path, MAX_DESCRIPTOR)).await??;
             (raw, Media::Offline(file.into()))
         } else {
-            let base = params["mirror"]
-                .as_str()
-                .or(option_env!("AREAL_BROWSER_RUNTIME_MIRROR"))
-                .context("blocked")?;
-            let mut url = url::Url::parse(base)?;
-            ensure!(
-                url.scheme() == "https"
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none()
-                    && url.fragment().is_none(),
-                "blocked"
-            );
-            url.path_segments_mut()
-                .map_err(|_| anyhow::anyhow!("blocked"))?
-                .pop_if_empty()
-                .push(DESCRIPTOR);
+            let (url, archive) = download_urls(
+                params["mirror"].as_str(),
+                option_env!("AREAL_BROWSER_RUNTIME_MIRROR"),
+                option_env!("AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL"),
+                option_env!("AREAL_BROWSER_RUNTIME_ARCHIVE_URL"),
+            )?;
             let environment = std::env::vars_os()
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
                 .collect();
@@ -55,10 +91,7 @@ impl Install {
                 _=cancel.cancelled()=>anyhow::bail!("cancelled"),
                 result=download(&url,&network,&mut append,MAX_DESCRIPTOR as u64)=>result?,
             }
-            (
-                raw,
-                Media::Mirror(url.join("AReaL-Browser-Runtime-macos-arm64.dmg")?, network),
-            )
+            (raw, Media::Mirror(archive, network))
         };
         Ok(Self {
             descriptor,
@@ -140,14 +173,7 @@ async fn download(
     append: &mut impl FnMut(&[u8]) -> Result<()>,
     max: u64,
 ) -> Result<()> {
-    ensure!(
-        url.scheme() == "https"
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none(),
-        "blocked"
-    );
+    require_https(url)?;
     ensure!(!network.proxy_unavailable, "blocked");
     let client = crate::network::client(network).map_err(|_| anyhow::anyhow!("blocked"))?;
     for attempt in 0..3 {

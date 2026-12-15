@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import {
+  runtimeDownloadSources,
   signBrowserTools,
   runtimeName,
   runtimeRoot,
@@ -24,6 +25,39 @@ import { createSigningFilter } from "./macos-signing-paths.mjs";
 import { dmgPayload } from "./macos-dmg.mjs";
 import { prepareBrowserAssets } from "./release-assets.mjs";
 import { verifyChannelRuntime } from "./release-channels.mjs";
+
+test("runtime downloads use one mirror or two complete, direct HTTPS URLs", () => {
+  const mirror = "https://example.org/releases";
+  const descriptor = "https://cdn.example.org/files/metadata";
+  const archive = "https://assets.example.org/objects/archive";
+  const pair = {
+    AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL: descriptor,
+    AREAL_BROWSER_RUNTIME_ARCHIVE_URL: archive,
+  };
+  assert.deepEqual(runtimeDownloadSources({}, false), []);
+  assert.deepEqual(runtimeDownloadSources({ AREAL_BROWSER_RUNTIME_MIRROR: mirror }, true), [
+    mirror,
+  ]);
+  assert.deepEqual(runtimeDownloadSources(pair, true), [descriptor, archive]);
+  assert.throws(() => runtimeDownloadSources({}, true));
+  assert.throws(() =>
+    runtimeDownloadSources({ ...pair, AREAL_BROWSER_RUNTIME_MIRROR: mirror }, false),
+  );
+  for (const name of Object.keys(pair)) {
+    for (const value of [
+      undefined,
+      "",
+      "invalid",
+      "http://example.org/file",
+      "https://user@example.org/file",
+      mirror + "?q",
+      mirror + "#",
+      mirror + "?",
+    ]) {
+      assert.throws(() => runtimeDownloadSources({ ...pair, [name]: value }, false));
+    }
+  }
+});
 
 // 公开、可重复的单测密钥，不作为生产信任根。
 const key = createPrivateKey({

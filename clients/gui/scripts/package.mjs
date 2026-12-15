@@ -20,6 +20,7 @@ import {
   signBrowserTools,
   stageBrowser,
   readRuntimeContract,
+  runtimeDownloadSources,
 } from "./browser-runtime.mts";
 import { stageCoreApp, verifyMainArchive } from "./stage-app.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
@@ -152,16 +153,8 @@ if (browserRuntime) {
 } else {
   assert.ok(!process.env.AREAL_BROWSER_RUNTIME_PIN, "Build pin requires verified runtime media");
 }
+const runtimeSources = runtimeDownloadSources(process.env, release);
 if (release) {
-  const mirror = new URL(process.env.AREAL_BROWSER_RUNTIME_MIRROR || "about:blank");
-  assert.ok(
-    mirror.protocol === "https:" &&
-      !mirror.username &&
-      !mirror.password &&
-      !mirror.search &&
-      !mirror.hash,
-    "A direct HTTPS browser runtime mirror is required for distribution",
-  );
   assert.equal(coreProfile, "release", "GUI release requires --core-profile release");
   assert.equal(
     execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim(),
@@ -392,10 +385,10 @@ try {
             image.includes(process.env.AREAL_BROWSER_RUNTIME_PIN),
             "Packaged Host is missing the runtime pin",
           );
-          if (release)
+          for (const source of runtimeSources)
             assert.ok(
-              image.includes(process.env.AREAL_BROWSER_RUNTIME_MIRROR),
-              "Packaged Host is missing the runtime mirror",
+              image.includes(source),
+              "Packaged Host is missing a browser runtime download source",
             );
         } else {
           assert.ok(

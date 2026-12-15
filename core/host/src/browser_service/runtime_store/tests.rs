@@ -406,6 +406,42 @@ fn offline_dmg_is_copied_and_detached_even_on_inventory_failure() {
     );
 }
 
+#[test]
+fn download_sources_preserve_direct_paths_and_explicit_mirror_precedence() {
+    use media::download_urls;
+    let descriptor = Some("https://cdn.example.org/files/metadata");
+    let archive = Some("https://assets.example.org/objects/archive");
+    let pair = download_urls(None, None, descriptor, archive).unwrap();
+    assert_eq!(Some(pair.0.as_str()), descriptor);
+    assert_eq!(Some(pair.1.as_str()), archive);
+    let base = Some("https://example.org/releases");
+    let expected = download_urls(None, base, None, None).unwrap();
+    assert_eq!(expected.0.path(), "/releases/areal-browser-runtime-v1.json");
+    assert_eq!(
+        expected.1.path(),
+        "/releases/AReaL-Browser-Runtime-macos-arm64.dmg"
+    );
+    assert_eq!(
+        download_urls(base, None, descriptor, archive).unwrap(),
+        expected
+    );
+    assert!(download_urls(None, base, descriptor, archive).is_err());
+    assert!(download_urls(None, None, None, None).is_err());
+    for invalid in [
+        None,
+        Some(""),
+        Some("http://example.org/file"),
+        Some("https://user:pass@example.org/file"),
+        Some("https://example.org/file?"),
+        Some("https://example.org/file#"),
+        Some("https://example.org/file?query"),
+        Some("https://example.org/file#fragment"),
+    ] {
+        assert!(download_urls(None, None, invalid, archive).is_err());
+        assert!(download_urls(None, None, descriptor, invalid).is_err());
+    }
+}
+
 #[tokio::test]
 async fn mirror_rejects_insecure_and_credential_urls_before_transport() {
     for url in [
