@@ -870,8 +870,12 @@ export async function runComposerFilesAcceptance({
       .click();
     await page.keyboard.press("Escape");
     await until(async () => {
-      const label = await trigger.innerText();
-      return label.includes(model.modelId) && (await trigger.isEnabled());
+      // 中间省略的两段可见文本在 innerText 中会被换行分隔。
+      return (
+        (await trigger.textContent()) === model.modelId &&
+        (await trigger.getAttribute("aria-label")) === `选择模型 · ${model.modelId}` &&
+        (await trigger.isEnabled())
+      );
     }, `Composer applies ${model.modelId}`);
   };
   await configureModel({ providerId: "files-responses", modelId: "files-responses" });

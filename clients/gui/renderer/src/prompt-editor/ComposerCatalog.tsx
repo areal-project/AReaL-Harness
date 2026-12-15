@@ -62,6 +62,7 @@ export function ComposerCatalog({
   anchor,
   onQuery,
   inlineSearch = false,
+  slashSearch = false,
   onIndex,
   onChoose,
 }: {
@@ -72,6 +73,7 @@ export function ComposerCatalog({
   anchor: HTMLElement;
   onQuery?: (query: string) => void;
   inlineSearch?: boolean;
+  slashSearch?: boolean;
   onIndex: (index: number) => void;
   onChoose: (entry: ComposerCatalogEntry) => void;
 }) {
@@ -177,7 +179,7 @@ export function ComposerCatalog({
               <>
                 <DelayedVisible active={catalog.files.loading}>
                   <p role="status" className="composer-catalog-empty">
-                    {t("common.loading")}
+                    {t("chat.composer.searchingFiles")}
                   </p>
                 </DelayedVisible>
                 {catalog.files.error && (
@@ -218,6 +220,19 @@ export function ComposerCatalog({
                   size="sm"
                   className="w-full"
                   role="option"
+                  aria-label={
+                    inlineSearch && (row.group === "files" || row.group === "conversations")
+                      ? [
+                          t(
+                            row.group === "files"
+                              ? "chat.composer.filesGroup"
+                              : "chat.composer.conversationsGroup",
+                          ),
+                          row.label,
+                          row.description,
+                        ].join(" · ")
+                      : undefined
+                  }
                   aria-selected={i === index}
                   aria-disabled={row.disabled}
                   tabIndex={-1}
@@ -241,7 +256,9 @@ export function ComposerCatalog({
         ))}
         {!rows.length && !catalog.files && (
           <p className="composer-catalog-empty">
-            {catalog.loading ? t("common.loading") : t("chat.composer.noMatches")}
+            {catalog.loading
+              ? t("common.loading")
+              : t(slashSearch ? "chat.composer.noCommands" : "chat.composer.noMatches")}
           </p>
         )}
         {catalog.error && (

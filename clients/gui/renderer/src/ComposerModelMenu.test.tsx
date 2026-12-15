@@ -509,3 +509,18 @@ describe("unavailable model guidance", () => {
     expect(fastMarkup).toContain("@md/composer:max-w-55 @2xl/composer:max-w-85");
   });
 });
+
+it("preserves a distinguishing suffix and exposes the entire model to assistive technology", () => {
+  const name = "long-model-with-a-specific-user-selection";
+  const markup = renderToStaticMarkup(
+    createElement(ComposerModelMenu, {
+      options: [composerModelOption({ ...catalog[0], displayName: name, modelId: name })],
+      value: "direct/" + name,
+      onChange: vi.fn(),
+      onClose: vi.fn(),
+    }),
+  );
+  expect(markup).toContain('aria-label="chat.composer.chooseModel · ' + name + '"');
+  expect(markup.replace(/<[^>]*>/g, "")).toBe(name);
+  expect(markup).toMatch(/>ection<\/span>/);
+});

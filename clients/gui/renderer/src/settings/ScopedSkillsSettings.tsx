@@ -13,7 +13,7 @@ import { SettingsBadge } from "./SettingsPageParts.js";
 import { Feedback, SettingsDialog, SettingsToolbar, useResource } from "./common.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import type { Action, Data } from "../services.js";
-import { pluginSourceLabel, type PluginSkillResource } from "./pluginResources.js";
+import { pluginSourceLabel, skillErrorText, type PluginSkillResource } from "./pluginResources.js";
 export type ScopedProps = {
   project?: Data;
   thread?: Data;
@@ -231,11 +231,13 @@ export function ScopedSkillsSettings({
                   <span>
                     <strong>{item.name}</strong>
                     <small>{source}</small>
-                    <TitleTooltip title={item.description || item.error}>
+                    <TitleTooltip
+                      title={item.error ? skillErrorText(item.error, t) : item.description}
+                    >
                       <small>
-                        {item.error ||
-                          item.description ||
-                          t("settings.scopedSkillsSettings.viewSkillContent")}
+                        {item.error
+                          ? skillErrorText(item.error, t)
+                          : item.description || t("settings.scopedSkillsSettings.viewSkillContent")}
                       </small>
                     </TitleTooltip>
                   </span>
