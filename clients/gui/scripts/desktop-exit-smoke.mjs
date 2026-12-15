@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import {
   readHostSnapshot,
   readNativeState,
@@ -116,7 +117,7 @@ const fixture = async (scratch, config, name) => {
 const launch = async (entry) => {
   entry.app = await electron.launch({
     executablePath: executable,
-    args: packaged ? [] : [entry.appPath],
+    args: testBrowserArgs(packaged ? [] : [entry.appPath]),
     env: entry.env,
     timeout: 120000,
   });

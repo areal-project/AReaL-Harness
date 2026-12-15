@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { preparePrivateFixtureDirectories } from "./support/desktop-fixture.mjs";
 import { performanceServers, sizedStreamText } from "./support/performance-fixture.mjs";
 import { startupResources } from "./startup-resources.mjs";
@@ -218,7 +219,7 @@ try {
     if (surface === "electron") {
       browser = await electron.launch({
         executablePath: require("electron"),
-        args: [`--user-data-dir=${join(root, `electron-${run}`)}`, electronEntry],
+        args: testBrowserArgs([`--user-data-dir=${join(root, `electron-${run}`)}`, electronEntry]),
       });
       web = await browser.firstWindow();
     } else {

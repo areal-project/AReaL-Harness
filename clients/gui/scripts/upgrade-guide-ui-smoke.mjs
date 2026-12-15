@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { until } from "./support/desktop-fixture.mjs";
@@ -236,7 +237,7 @@ try {
   result.checks.push("real-host-unknown-and-preflight");
   await save();
   const guiStartedAfter = Date.now() - 1000;
-  first = spawn(executable, ["--remote-debugging-port=0", ...(dev ? [app] : [])], {
+  first = spawn(executable, testBrowserArgs(["--remote-debugging-port=0", ...(dev ? [app] : [])]), {
     env,
     stdio: ["ignore", "ignore", "pipe"],
   });

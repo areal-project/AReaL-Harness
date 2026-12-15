@@ -1,5 +1,6 @@
 // 旅程脚本共用的现场：本地假模型、示例 Git 项目、隔离目录里的 Electron 与 Host、按临时目录认领的清理。
 // 只有外部模型是假的；Host、后台、Core 都是真实构建产物，状态全在临时目录里，不碰本机真实数据。
+import { testBrowserArgs } from "./test-browser-args.mts";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -452,7 +453,10 @@ export async function createScene(prefix) {
     const app = await playwright._electron.launch({
       executablePath: require("electron"),
       // Chromium 拒绝以 root 带沙箱启动；只在云端容器这类 root 环境关掉。
-      args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), join(gui, "app")],
+      args: testBrowserArgs([
+        ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
+        join(gui, "app"),
+      ]),
       env,
       timeout: 120_000,
     });

@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { packagedJourneyIdentity } from "./verification-build.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
@@ -655,7 +656,7 @@ async function launch() {
     : new Map();
   app = await electron.launch({
     executablePath: process.env.AREAL_GUI_EXECUTABLE || require("electron"),
-    args: process.env.AREAL_GUI_EXECUTABLE ? [] : [desktop],
+    args: testBrowserArgs(process.env.AREAL_GUI_EXECUTABLE ? [] : [desktop]),
     env,
     timeout: 120000,
   });

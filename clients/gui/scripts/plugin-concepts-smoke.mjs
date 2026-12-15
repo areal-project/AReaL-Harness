@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject, createFixtureThread } from "./support/desktop-fixture.mjs";
@@ -487,7 +488,7 @@ async function capture(name) {
 async function launch() {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [join(gui, "app")],
+    args: testBrowserArgs([join(gui, "app")]),
     env,
     timeout: 120_000,
   });

@@ -1270,13 +1270,16 @@ SharedCoreBackend.prototype.requestHostStop = async function(options) {
 };
 `;
       application = await applicationFixture(GUI_ROOT, join(scratch, "app-fixture"), bootstrap);
+      const { testBrowserArgs } = await import(
+        pathToFileURL(join(GUI_ROOT, "scripts/support/test-browser-args.mts")).href
+      );
       electronApp = await electron.launch({
         executablePath: appRequire("electron"),
-        args: [
+        args: testBrowserArgs([
           ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
           "--js-flags=--expose-gc",
           application.path,
-        ],
+        ]),
         env,
         timeout: 120_000,
       });

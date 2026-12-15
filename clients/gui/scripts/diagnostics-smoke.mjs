@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { chooseFixtureProject } from "./support/desktop-fixture.mjs";
@@ -95,7 +96,7 @@ const alive = (pid) => {
 const launch = async () => {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [fixture.path],
+    args: testBrowserArgs([fixture.path]),
     env,
     timeout: 120000,
   });

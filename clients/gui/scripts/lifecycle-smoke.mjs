@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -149,10 +150,10 @@ async function verifyStop(host) {
 const launch = async () => {
   application = await electron.launch({
     executablePath: require("electron"),
-    args: [
+    args: testBrowserArgs([
       join(gui, "app"),
       ...(process.platform === "darwin" ? ["-ApplePersistenceIgnoreState", "YES"] : []),
-    ],
+    ]),
     env,
     timeout: 120000,
   });

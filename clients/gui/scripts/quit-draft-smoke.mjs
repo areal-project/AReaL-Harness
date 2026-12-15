@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
 import { until } from "./support/desktop-fixture.mjs";
@@ -105,7 +106,7 @@ const quit = (label = "退出 AReaL Harness") =>
 const launch = async () => {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [application.path],
+    args: testBrowserArgs([application.path]),
     env,
     timeout: 60000,
   });

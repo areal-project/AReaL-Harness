@@ -72,8 +72,14 @@ function argumentsFor(config: Deployment, mode: string) {
     persistent(config) ? "--persistent" : "--ephemeral",
   ];
 }
-function launch(config: Deployment) {
-  const display = Object.fromEntries(
+export function workerEnvironment(config: Deployment, platform = process.platform) {
+  if (!config.headed) {
+    // 仅隔离测试使用临时 headless shell，原生 worker 只在调试构建中读取该标记。
+    if (platform === "darwin" && testShell(config) && !persistent(config))
+      return { AREAL_BROWSER_TEST_KEYCHAIN: "1" };
+    return {};
+  }
+  return Object.fromEntries(
     Object.entries(config.displaySession ?? {}).filter(([key]) =>
       [
         "__CF_USER_TEXT_ENCODING",
@@ -85,11 +91,14 @@ function launch(config: Deployment) {
       ].includes(key),
     ),
   );
+}
+
+function launch(config: Deployment) {
   const child = spawn(
     config.runtime,
     argumentsFor(config, config.headed ? "--headed" : "--headless"),
     {
-      env: config.headed ? display : {},
+      env: workerEnvironment(config),
       detached: false,
       stdio: ["pipe", "pipe", "ignore"],
     },
