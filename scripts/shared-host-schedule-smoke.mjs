@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
+import { resolveBrowserWorker } from "../clients/gui/scripts/support/acceptance-binary.mjs";
 import { connect } from "../examples/desktop-api/client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 
@@ -353,11 +354,9 @@ async function browserInputs(core, headed) {
   const pin = async (file) => ({ path: await realpath(file), sha256: hash(await readFile(file)) });
   const worker = await pin(join(automation, "dist/modeBWorker.cjs"));
   await chmod(worker.path, 0o700);
-  // 便携构建只携带 Core 和通用运行时。缺少测试专用二进制时使用同一检出的锁文件构建。
   const chromePath = registry
     .findExecutable(headed ? "chromium" : "chromium-headless-shell")
     .executablePath();
-  const runtimePath = resolve(core, "../areal-browser-worker");
   async function ensureInput(path, program, args) {
     try {
       await access(path, constants.X_OK);
@@ -373,15 +372,7 @@ async function browserInputs(core, headed) {
     "chromium",
     headed ? "--no-shell" : "--only-shell",
   ]);
-  if (runtimePath === join(repository, "target/debug/areal-browser-worker"))
-    await ensureInput(runtimePath, "cargo", [
-      "build",
-      "--locked",
-      "-p",
-      "areal-runtime-exec-native",
-      "--bin",
-      "areal-browser-worker",
-    ]);
+  const runtimePath = await resolveBrowserWorker(repository, core);
   const chromium = await pin(chromePath);
   const runtime = await pin(runtimePath);
   return { serveModeB, worker, node: await pin(process.execPath), runtime, library, chromium };

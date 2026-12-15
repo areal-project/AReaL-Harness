@@ -795,6 +795,8 @@ class CoreCacheFixtureBase(unittest.TestCase):
         target_dir.mkdir(parents=True, exist_ok=True)
         expected_hash = input_hash if input_hash is not None else package.source_input_hash(repo)
         bins = ["areal", "areal-runtime", "areal-runtime-fs"]
+        if target_os == "macOS":
+            bins.append("areal-browser-worker")
         if include_reaper:
             bins.append("areal-runtime-reaper")
         for binary in bins:
@@ -1045,7 +1047,10 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
                     receipt = core_cache.pack(repo, target_os, target_arch, cache_dir, env=env)
                     self.assertIn("areal-runtime-reaper", receipt["files"])
                     if target_os == "macOS":
-                        self.assertEqual(len(codesign_calls), 6)
+                        self.assertEqual(len(codesign_calls), 7)
+                        self.assertTrue(
+                            any("areal-browser-worker" in call[-1] for call in codesign_calls)
+                        )
                         codesign_calls.clear()
 
                     # 制造一个不改动 Core 输入的新提交（例如 docs 改动），验证 cachedFromRevision 与 sourceRevision 分离。
@@ -1089,7 +1094,10 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
                     self.assertTrue((target_dir / "areal-runtime-reaper").is_file())
                     self.assertTrue(os.access(target_dir / "areal-runtime-reaper", os.X_OK))
                     if target_os == "macOS":
-                        self.assertEqual(len(codesign_calls), 6)
+                        self.assertEqual(len(codesign_calls), 7)
+                        self.assertTrue(
+                            any("areal-browser-worker" in call[-1] for call in codesign_calls)
+                        )
                         self.assertTrue(
                             any("areal-runtime-reaper" in call[-1] for call in codesign_calls)
                         )
@@ -1461,10 +1469,12 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
             self.assertEqual(finalized["coreSource"], "cache")
             self.assertEqual(finalized["cachedFromRevision"], rev_old)
             self.assertIn("target/debug/areal-runtime-reaper", finalized["manifest"]["members"])
+            self.assertIn("target/debug/areal-browser-worker", finalized["manifest"]["members"])
             self.assertIn("target/debug/shells/bash", finalized["manifest"]["members"])
 
         # 2. 消费端验证 macos-core-manifest.json 与归档并解包
         core_cache.wipe_core_outputs(repo / "target/debug")
+        self.assertFalse((repo / "target/debug/areal-browser-worker").exists())
         verified = core_cache.verify_core_artifact(
             repo,
             "macOS",
@@ -1479,6 +1489,7 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
         self.assertEqual(verified["cachedFromRevision"], rev_old)
         self.assertTrue((repo / "target/debug/areal-runtime-reaper").is_file())
         self.assertTrue(os.access(repo / "target/debug/areal-runtime-reaper", os.X_OK))
+        self.assertTrue(os.access(repo / "target/debug/areal-browser-worker", os.X_OK))
 
         # 3. 篡改 macos-core-manifest.json 必须被 expected_manifest_sha256 拒绝
         bad_manifest = Path(self.temp.name) / "tampered-macos-core-manifest.json"

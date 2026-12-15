@@ -1124,7 +1124,6 @@ jobs:
           path: |
             ${{ steps.tools.outputs.store }}
             ~/Library/Caches/electron
-            ~/Library/Caches/ms-playwright
           key: gui-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Prepare locked GUI dependencies
         run: |
@@ -1132,6 +1131,21 @@ jobs:
           # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
           make gui-install
+      # 只有导航分片安装浏览器，避免其他分片先保存空缓存。
+      - name: Identify browser automation Playwright version
+        if: contains(matrix.items, 'smoke:test:browser-navigation')
+        id: playwright
+        working-directory: clients/gui/packages/browser-automation
+        run: |
+          version="$(node -p "require('playwright-core/package.json').version")"
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium headless shell and FFmpeg
+        if: steps.playwright.outcome == 'success'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: gui-playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-v1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ci-plan-${{ github.run_id }}
