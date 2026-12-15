@@ -1,0 +1,126 @@
+clients/gui/scripts/support/journey-fixture.mjs
+  s_5aafc8affc361e::t_7e6cd31647faf8 456-459
+  s_5aafc8affc361e::t_e4e2f260661dfd 3
+clients/gui/scripts/recovery-electron-history-steer.mjs
+  s_5aafc8affc361e::t_7e6cd31647faf8 130-135
+  s_5aafc8affc361e::t_195d83e4b7c057 1
+.agents/skills/verify-areal-harness/scripts/long-task-soak.mjs
+  s_5aafc8affc361e::t_3ed7d5a88097fd 1273-1275,1278,1282
+clients/gui/package.json
+  s_5aafc8affc361e::t_cbd43e0cb6d43c 20
+clients/gui/packages/browser-automation/src/modeBBroker.ts
+  s_5aafc8affc361e::t_e1fe471a968bb3 75-82,94-96,101
+clients/gui/scripts/advanced-diagnostics-smoke.mjs
+  s_5aafc8affc361e::t_e9aef327ed0328 1,110
+clients/gui/scripts/architecture-smoke.mjs
+  s_5aafc8affc361e::t_e8dc1700be3ec5 1,158
+clients/gui/scripts/automation-core-smoke.mjs
+  s_5aafc8affc361e::t_0c78d29ae6567a 1,167
+clients/gui/scripts/browser-candidate-electron.test.mjs
+  s_5aafc8affc361e::t_35c84e014bfe49 1,79
+clients/gui/scripts/bug-report-electron-smoke.cjs
+  s_5aafc8affc361e::t_e49158f24cc679 1,47
+clients/gui/scripts/composer-smoke.mjs
+  s_5aafc8affc361e::t_8f1fa178f54dc4 1,322
+clients/gui/scripts/context-usage-smoke.mjs
+  s_5aafc8affc361e::t_5541f8cf1bfbe3 1,383
+clients/gui/scripts/conversation-dual-product-areal.mjs
+  s_5aafc8affc361e::t_8f5c4ffb15fead 1,126
+clients/gui/scripts/conversation-dual-product-rich-areal.mjs
+  s_5aafc8affc361e::t_e417038e24500e 1,77
+clients/gui/scripts/desktop-exit-smoke.mjs
+  s_5aafc8affc361e::t_e9268d8e9eb921 1,120
+clients/gui/scripts/diagnostics-smoke.mjs
+  s_5aafc8affc361e::t_6370889b2ab996 1,99
+clients/gui/scripts/execution-trace-desktop-smoke.mjs
+  s_5aafc8affc361e::t_899ffa9ac2a5c4 2,310
+clients/gui/scripts/gui-crash-recovery-smoke.mjs
+  s_5aafc8affc361e::t_3c4ed0d956efd9 1,121
+clients/gui/scripts/gui-host-handoff-smoke.mjs
+  s_5aafc8affc361e::t_d13573ae0ec965 1,150
+clients/gui/scripts/gui-host-quit-smoke.mjs
+  s_5aafc8affc361e::t_e5caf42d4ac844 1,167
+clients/gui/scripts/gui-performance.mjs
+  s_5aafc8affc361e::t_0c0f9511e97a16 1,264
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  s_5aafc8affc361e::t_b0669ddc6be302 1,148
+clients/gui/scripts/history-copy-smoke.mjs
+  s_5aafc8affc361e::t_ec509ea683d619 1,383-384
+clients/gui/scripts/image-annotation-smoke.mjs
+  s_5aafc8affc361e::t_ca999fdef6b4b3 1,388
+clients/gui/scripts/interaction-smoke.mjs
+  s_5aafc8affc361e::t_128584775d8ed4 1,659
+clients/gui/scripts/lifecycle-cuj-smoke.mjs
+  s_5aafc8affc361e::t_f78088074e9beb 6,222,677
+clients/gui/scripts/lifecycle-smoke.mjs
+  s_5aafc8affc361e::t_db627565f7f6e7 1,153,156
+clients/gui/scripts/migration-smoke.mjs
+  s_5aafc8affc361e::t_8ea03d270a8f89 1,516,526
+clients/gui/scripts/observability-desktop-smoke.mjs
+  s_5aafc8affc361e::t_203ac3e516f598 1,114
+clients/gui/scripts/pending-project-smoke.mjs
+  s_5aafc8affc361e::t_7268ea6ce6de5b 1,280
+clients/gui/scripts/permission-presets-smoke.mjs
+  s_5aafc8affc361e::t_36901f1d02212a 1,195
+clients/gui/scripts/plugin-concepts-smoke.mjs
+  s_5aafc8affc361e::t_b832a3c68ec83b 1,491
+clients/gui/scripts/plugin-p0-smoke.mjs
+  s_5aafc8affc361e::t_0fc4453abcd8de 1,253
+clients/gui/scripts/plugin-p2-hooks-smoke.mjs
+  s_5aafc8affc361e::t_fbb26f3a2d4f92 1,261
+clients/gui/scripts/quit-draft-smoke.mjs
+  s_5aafc8affc361e::t_16e6e007ba5156 1,109
+clients/gui/scripts/quit-progress-smoke.mjs
+  s_5aafc8affc361e::t_e562477ba25660 1,252
+clients/gui/scripts/recovery-electron-smoke.mjs
+  s_5aafc8affc361e::t_3d9a7056cf66b8 2,365
+clients/gui/scripts/relay-service-ui-smoke.mjs
+  s_5aafc8affc361e::t_0e92b1de804921 1,123
+clients/gui/scripts/schedule-desktop-smoke.mjs
+  s_5aafc8affc361e::t_e314f5729fffbb 1,239
+clients/gui/scripts/schedule-reliability-smoke.mjs
+  s_5aafc8affc361e::t_8ac04d3d86dacb 1,385
+clients/gui/scripts/service-feedback-journey.mjs
+  s_5aafc8affc361e::t_109c600a1ffffe 1,138
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_5aafc8affc361e::t_fb55d545a3b448 1,343
+clients/gui/scripts/session-load-performance.mjs
+  s_5aafc8affc361e::t_35cbb79d50e45d 1,222
+clients/gui/scripts/side-chat-parity-smoke.mjs
+  s_5aafc8affc361e::t_110184c53bff18 1,379
+clients/gui/scripts/startup-timing-smoke.mjs
+  s_5aafc8affc361e::t_53b80e4fc45bf9 1,160
+clients/gui/scripts/stop-turn-smoke.mjs
+  s_5aafc8affc361e::t_f7b2beea70b94a 1,384,413
+clients/gui/scripts/support/test-browser-args.mts
+  s_5aafc8affc361e::t_b776227b1b2d1d 1-7
+clients/gui/scripts/support/test-browser-args.test.mjs
+  s_5aafc8affc361e::t_ffed9436723f55 1-43
+clients/gui/scripts/task-conversation-smoke.mjs
+  s_5aafc8affc361e::t_3462090cc989da 1,684
+clients/gui/scripts/update-smoke.mjs
+  s_5aafc8affc361e::t_9327a9bec08cef 1,58
+clients/gui/scripts/upgrade-guide-ui-smoke.mjs
+  s_5aafc8affc361e::t_2c0e1f0789b667 1,240
+clients/gui/scripts/worktree-environment-smoke.mjs
+  s_5aafc8affc361e::t_385d0902e5ef30 1,408,444
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "215b24c4be59265532c838104cffe5a552115944",
+  "prompts": {},
+  "sessions": {
+    "s_5aafc8affc361e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277c3-93a7-7910-8903-6cc34847e78b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7e6cd31647faf8": 1
+  }
+}
