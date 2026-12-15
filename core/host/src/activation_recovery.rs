@@ -307,7 +307,7 @@ impl Host {
                         })?;
                         self.save(id, &record.digest, &record.receipt)?;
                     } else if service.state == State::Stopped
-                        && fingerprint_matches
+                        // 旧代按原描述符（含原配置）核实清理。重配未完成时它不会带上新配置摘要。
                         && (new_generation || previous_ready)
                         && self.cleanup_proof(&service).await.is_ok()
                     {
