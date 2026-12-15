@@ -3,6 +3,7 @@ import {
   checkComposerBoundaries,
 } from "./support/composer-transitions.mjs";
 import assert from "node:assert/strict";
+import { measureFocusRing, assertFocusRing } from "./support/ui-geometry.mjs";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -283,6 +284,7 @@ try {
     }
   }
   if (!baseline) {
+    report.blockers = await checkBlockers(browser, page.url(), evidence);
     report.boundaries = await checkComposerBoundaries(browser, page.url(), evidence);
     report.composer = await checkComposerTransitions(browser, page.url(), evidence);
     assert.equal(Object.keys(report.presses).length, 5);
@@ -306,4 +308,143 @@ try {
   await vite.close();
   await writeFile(join(evidence, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ ...report, evidence }));
+}
+
+async function checkBlockers(browser, url, evidence) {
+  const boxes = [];
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(url + "?blockers");
+  const toast = page.getByTestId("toast");
+  try {
+    const banner = page.getByTestId("feedback-notice").filter({ hasText: "重新连接项目" });
+    await banner.waitFor();
+    const blocker = {
+      projectId: "13572468-1111-4111-8111-222222222222",
+      projectName: "book-demo",
+      workspace: "/isolated/book-demo",
+      hidden: true,
+      method: "project.ensure",
+      blockerRequestId: "12345678-1111-4111-8111-222222222222",
+      generation: "generation-old",
+      stage: "dispatchStarted",
+      reason: "admissionUnknown",
+    };
+    for (const [width, height] of [
+      [980, 620],
+      [1440, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const dark of [true, false]) {
+        const requestId = crypto.randomUUID();
+        await page.evaluate(
+          ({ dark, requestId, blocker }) => {
+            window.navigationFixture.switchTheme(dark);
+            window.navigationFixture.update({
+              lifecycle: {
+                supported: true,
+                operations: [],
+                kind: "stopHost",
+                phase: "blocked",
+                requestId,
+                error: "admissionUnknown",
+                blocker,
+              },
+            });
+          },
+          { dark, requestId, blocker },
+        );
+        await toast.waitFor();
+        await toast.evaluate(async (el) => {
+          await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished));
+        });
+        const first = await toast.boundingBox();
+        const second = await banner.boundingBox();
+        const label = `${width}x${height}-${dark ? "dark" : "light"}`;
+        await page.screenshot({
+          path: join(evidence, `blocker-${label}.png`),
+          animations: "disabled",
+        });
+        assert.equal(
+          await page.evaluate(() => document.documentElement.classList.contains("dark")),
+          dark,
+        );
+        boxes.push({ label, first, second });
+        assert.ok(
+          first.y >= second.y + second.height ||
+            second.y >= first.y + first.height ||
+            first.x >= second.x + second.width ||
+            second.x >= first.x + first.width,
+          `${label} no intersection ${JSON.stringify({ first, second })}`,
+        );
+        assert.ok(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          `${label} no horizontal overflow`,
+        );
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        assert.deepEqual(await toast.boundingBox(), first);
+        assert.deepEqual(await banner.boundingBox(), second);
+        await page.keyboard.press("Tab");
+        const details = toast.getByRole("button", { name: "查看详情", exact: true });
+        await details.focus();
+        assertFocusRing(await details.evaluate(measureFocusRing));
+        const resume = banner.getByRole("button", { name: "重新连接项目" });
+        await resume.focus();
+        assertFocusRing(await resume.evaluate(measureFocusRing));
+        assert.match(await toast.innerText(), /book-demo/);
+        assert.doesNotMatch(await toast.innerText(), /admissionUnknown|12345678/);
+        if (width === 980 || dark) {
+          await page.evaluate(() => window.navigationFixture.update({ lifecycle: null }));
+          await toast.waitFor({ state: "hidden" });
+        }
+      }
+    }
+    await toast.getByRole("button", { name: "查看详情", exact: true }).click();
+    const status = page.getByTestId("backend-service-status");
+    await status.waitFor();
+    assert.match(await status.innerText(), /book-demo/);
+    assert.doesNotMatch(await status.innerText(), /admissionUnknown|12345678|重试|重新发送/);
+    await status.locator("summary").filter({ hasText: "查看工作区" }).click();
+    assert.match(await status.innerText(), /此项目已隐藏/);
+    assert.match(await status.innerText(), /\/isolated\/book-demo/);
+    await status.locator("summary").filter({ hasText: "查看详情" }).click();
+    assert.match(await status.innerText(), /12345678/);
+    await status.getByRole("button", { name: "查看操作状态" }).click();
+    await page.waitForFunction(() => window.navigationFixture.inspections.length >= 1);
+    await page.getByRole("button", { name: "返回应用", exact: true }).click();
+    await toast.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("button", { name: "常规", exact: true }).click();
+    await page.getByRole("button", { name: "打开高级诊断", exact: true }).click();
+    await status.waitFor();
+    assert.match(await status.innerText(), /book-demo/);
+    assert.doesNotMatch(await status.innerText(), /12345678|admissionUnknown/);
+    await page.screenshot({ path: join(evidence, "reopened.png"), animations: "disabled" });
+    await page.evaluate(() => {
+      const { lifecycle } = window.navigationFixture.current();
+      window.navigationFixture.update({
+        lifecycle: {
+          ...lifecycle,
+          error: undefined,
+          blocker: {
+            ...lifecycle.blocker,
+            stage: "preparing",
+            reason: "preparing",
+          },
+        },
+      });
+    });
+    await status.getByRole("button", { name: "重新检查原操作" }).click();
+    await page.waitForFunction(() => window.navigationFixture.inspections.length >= 2);
+    assert.deepEqual(await page.evaluate(() => window.navigationFixture.inspections), [
+      "check",
+      "check",
+    ]);
+
+    return boxes;
+  } finally {
+    await page.screenshot({ path: join(evidence, "blocker-final.png") });
+    await page.close();
+  }
 }

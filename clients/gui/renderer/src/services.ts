@@ -1,5 +1,6 @@
 // 界面通过平台服务契约消费领域类型，桌面传输依赖留在适配器。
 import type {
+  LifecycleBlocker,
   CommandName,
   CommandParams,
   CommandResponse,
@@ -122,7 +123,9 @@ export interface Snapshot {
     prerequisite?: HostPrerequisite;
   };
   serviceSummary?: { state: "running" | "stopped" | "unknown"; busy: boolean };
+  unavailableWorkspaceIds?: string[];
   lifecycle?: {
+    blocker?: LifecycleBlocker;
     supported: boolean;
     phase?: string;
     message?: string;
@@ -132,6 +135,7 @@ export interface Snapshot {
     desktopExit?: string;
     targets?: { projectId: string; phase: string; message?: string }[];
     operations: {
+      blocker?: LifecycleBlocker;
       requestId: string;
       kind: string;
       phase: string;

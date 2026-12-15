@@ -1372,6 +1372,23 @@ test("native shell uses the shared Host read contract and never starts a Node ba
     ),
   ]);
   assert.equal(server.clients.size, 0);
+
+  shell.projects.push(
+    { ...shell.projects[0], projectId: "missing", workspace: join(f.root, "removed") },
+    { ...shell.projects[0], projectId: "file", workspace: join(f.hostHome, "host", "host.json") },
+    { ...shell.projects[0], projectId: "cloud-session:1", workspace: "cloud-session:1" },
+  );
+  f.backend.options.guiProfile = f.profile;
+  f.backend.nativeHost = { hostId: f.hostId, generation: f.generation, close() {} };
+  f.backend.nativeHostEpoch = {};
+  f.backend.nativeHostSource = "source";
+  t.after(() => f.backend.closeNativeHost());
+  await f.backend.connectNativeShell({ home: f.hostHome, sourceId: "source" });
+  assert.deepEqual(f.backend.snapshot().unavailableWorkspaceIds, ["missing", "file"]);
+  assert.equal(
+    f.calls.some((q) => q.method === "project.ensure"),
+    false,
+  );
 });
 
 test("native shell metadata stays bound to the original GUI source and attachment", async (t) => {
@@ -1740,6 +1757,104 @@ test("offline interrupted preparation connects only Host and reconciles the orig
   );
 });
 
+for (const stage of ["preparing", "dispatchStarted"]) {
+  test(`stopBlockersV1 preserves the blocking operation through inspection: ${stage}`, async (t) => {
+    const f = await fixture(t, ["stopBlockersV1"]);
+    const requestId = randomUUID();
+    const blocker = {
+      projectId: randomUUID(),
+      method: "project.ensure",
+      blockerRequestId: randomUUID(),
+      generation: randomUUID(),
+      stage,
+    };
+    const epoch = {};
+    f.backend.nativeHostEpoch = epoch;
+    f.backend.nativeHostSource = "desktop";
+    const workspace = join(f.root, "book-demo");
+    f.backend.acceptNativeShell(
+      {
+        navigation: [
+          {
+            sourceId: "desktop",
+            state: "available",
+            projects: { alias: { hidden: true } },
+            settings: {},
+            bindings: [{ alias: "alias", projectId: blocker.projectId }],
+          },
+        ],
+        projects: [{ projectId: blocker.projectId, workspace, summaries: { items: [] } }],
+      },
+      "desktop",
+      epoch,
+    );
+    const refusal = { ...f.receipt(requestId, "blocked"), hostBlocked: true, blocker };
+    let original = null;
+    f.setHandler(async (request) => {
+      if (request.method === "host.stop") return refusal;
+      assert.equal(request.method, "host.operation");
+      return { operation: request.params.requestId === requestId ? refusal : original };
+    });
+    const result = await f.backend.requestHostStop({ strategy: "cancel", requestId });
+    assert.ok(f.calls[0].params.capabilities.includes("stopBlockersV1"));
+    assert.equal(result.operation.requestId, requestId);
+    assert.deepEqual(result.operation.blocker, {
+      ...blocker,
+      projectName: "book-demo",
+      workspace,
+      hidden: true,
+      reason: stage === "preparing" ? "preparing" : "admissionUnknown",
+    });
+    f.backend.reportLifecycleError(
+      Object.assign(new Error("failed"), { operation: result.operation }),
+    );
+    const unknown = await f.backend.checkLifecycle();
+    assert.equal(unknown.blocker.blockerRequestId, blocker.blockerRequestId);
+    assert.ok(
+      f.calls.some(
+        (call) =>
+          call.method === "host.operation" && call.params.requestId === blocker.blockerRequestId,
+      ),
+    );
+    assert.ok(isLifecycleProjection(unknown));
+    assert.equal(
+      isLifecycleProjection({ ...unknown, blocker: { ...unknown.blocker, stage: 5 } }),
+      false,
+    );
+    original = {
+      version: 1,
+      hostId: f.hostId,
+      projectId: blocker.projectId,
+      method: blocker.method,
+      requestId: blocker.blockerRequestId,
+      generation: "wrong",
+      state: "completed",
+    };
+    assert.deepEqual((await f.backend.checkLifecycle()).blocker, unknown.blocker);
+    original.generation = blocker.generation;
+    original.state = stage === "preparing" ? "blocked" : "admissionUnknown";
+    original.error = { code: stage === "preparing" ? "workspaceMissing" : "internalError" };
+    const inspected = await f.backend.checkLifecycle();
+    assert.equal(
+      inspected.blocker.reason,
+      stage === "preparing" ? "workspaceMissing" : "admissionUnknown",
+    );
+    assert.equal(inspected.blocker.state, original.state);
+    assert.equal(inspected.phase, "blocked");
+    assert.deepEqual(f.backend.snapshot().lifecycle.blocker, inspected.blocker);
+    assert.equal(f.calls.filter((call) => call.method === "host.stop").length, 1);
+    assert.ok(!f.calls.some((call) => call.method === "project.ensure"));
+    assert.throws(
+      () =>
+        readHostReceipt(f.backend.hostReferences.get(requestId), {
+          ...refusal,
+          blocker: { ...blocker, blockerRequestId: requestId },
+        }),
+      { code: "LIFECYCLE_RECEIPT_INVALID" },
+    );
+  });
+}
+
 test("synchronous pre-admission host.stop refusal cleans up only the refused reference", async (t) => {
   const f = await fixture(t);
   const refused = randomUUID();
@@ -1762,6 +1877,11 @@ test("synchronous pre-admission host.stop refusal cleans up only the refused ref
     (error) => error?.code === "admissionUnknown",
   );
   assert.equal(f.backend.hostReferences.has(refused), false);
+  assert.equal(f.backend.lifecycleProjection().blocker, undefined);
+  assert.deepEqual(
+    f.calls.filter((c) => c.method === "host.operation").map((c) => c.params.requestId),
+    [refused],
+  );
 });
 
 test("named shell handlers authorize the sender and import only the selected project archive once", async (t) => {

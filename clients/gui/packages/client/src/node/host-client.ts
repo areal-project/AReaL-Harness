@@ -197,6 +197,7 @@ export class HostClient {
     onState: (state: unknown) => void;
   } | null = null;
   readonly desktopCore: boolean;
+  readonly stopBlockers: boolean;
   readonly maxFrame: number;
   pending = new Map<
     string,
@@ -213,7 +214,8 @@ export class HostClient {
   desktopCoreEvent: ((event: unknown) => void) | null = null;
   desktopCoreClosed: (() => void) | null = null;
   journals = new Map<string, HostJournal>();
-  constructor(options: { desktopCore?: boolean } = {}) {
+  constructor(options: { desktopCore?: boolean; stopBlockers?: boolean } = {}) {
+    this.stopBlockers = options.stopBlockers === true;
     this.desktopCore = options.desktopCore === true;
     this.maxFrame = this.desktopCore ? 64 * 1024 * 1024 : MAX_FRAME;
   }
@@ -262,7 +264,10 @@ export class HostClient {
     });
     const hello = await this.request("hello", {
       protocolVersions: [1],
-      capabilities: this.desktopCore ? ["desktopCore"] : [],
+      capabilities: [
+        ...(this.desktopCore ? ["desktopCore"] : []),
+        ...(this.stopBlockers ? ["stopBlockersV1"] : []),
+      ],
       authToken: token,
     });
     if (

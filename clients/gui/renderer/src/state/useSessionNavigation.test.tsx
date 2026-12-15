@@ -1220,3 +1220,37 @@ it("projects execution worktree scheduling suppression independently from the lo
   expect(live.navigation.project?.state?.connected).toBe(true);
   live.navigation.dispose();
 });
+
+it.each(["hidden", "missing", "unavailable"])(
+  "skips a %s saved workspace on launch but permits an intentional cold read",
+  async (condition) => {
+    seed.snapshot = {
+      connection: { state: "ready" },
+      library: { projects: { [owner.projectId]: { hidden: condition === "hidden" } } },
+      unavailableWorkspaceIds: condition === "missing" ? ["canonical"] : [],
+      projects: [
+        {
+          id: owner.projectId,
+          hostProjectId: "canonical",
+          root: "/deleted",
+          state: {
+            connected: false,
+            hostState: condition === "unavailable" ? "unavailable" : "stopped",
+            threads: {},
+          },
+        },
+      ],
+    };
+    const f = fixture(true, async () => {}, false, true);
+    expect(f.navigation.project).toBeUndefined();
+    f.navigation.synchronizeSelection();
+    f.navigation.synchronizeRestoration();
+    expect(f.events).toEqual([]);
+    await f.navigation.selectConversation(owner.projectId, owner.threadId);
+    expect(f.selectSession).toHaveBeenCalledWith({
+      projectId: owner.projectId,
+      threadId: owner.threadId,
+      persisted: true,
+    });
+  },
+);

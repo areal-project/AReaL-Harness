@@ -408,6 +408,7 @@ function startDesktop() {
     return {
       projects: [],
       verifiedDesktopHost: snapshot.verifiedDesktopHost,
+      unavailableWorkspaceIds: snapshot.unavailableWorkspaceIds,
       connection: snapshot.connection,
       desktopCapabilities: snapshot.desktopCapabilities,
       serviceSummary: snapshot.serviceSummary,

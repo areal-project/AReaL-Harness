@@ -1,8 +1,13 @@
+import { FeedbackNotice } from "../FeedbackNotice.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { useTransientValue } from "../lib/useTransientFlag.js";
 import { DelayedVisible } from "@areal/ui";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
-import { BackendServiceStatus, type BackendStatusProps } from "../BackendStatusNotice.js";
+import {
+  BackendServiceStatus,
+  blockerReason,
+  type BackendStatusProps,
+} from "../BackendStatusNotice.js";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionButton } from "../components/ui/action-button.js";
@@ -33,6 +38,7 @@ export function ServiceStatusSettings({
   onOpen?: (projectId: string, threadId: string, panel?: string) => void;
 }) {
   const { t, intl } = useI18n();
+  const blocker = backendStatus?.lifecycle?.blocker;
   const copy = useTransientValue<{
     runId: string;
     message: "content.copied" | "content.copyFailed";
@@ -202,9 +208,11 @@ export function ServiceStatusSettings({
                   : t(
                       "settings.serviceStatusSettings.disconnectedCheckWhetherTheBackgroundServiceIs",
                     )
-                : status?.canStop
-                  ? t("settings.serviceStatusSettings.theCurrentCheckAllowsASafeStop")
-                  : t("settings.serviceStatusSettings.blockingItemsAreListedBelowOpenThe")
+                : blocker && !["blocked", "completed"].includes(blocker.state ?? "")
+                  ? t(blockerReason(blocker))
+                  : status?.canStop
+                    ? t("settings.serviceStatusSettings.theCurrentCheckAllowsASafeStop")
+                    : t("settings.serviceStatusSettings.blockingItemsAreListedBelowOpenThe")
             }
           />
         </SettingsGroupCard>
@@ -218,10 +226,12 @@ export function ServiceStatusSettings({
             {formatUiMessage(t, readError)}
           </p>
         )}
-        {actionError && (
-          <p role="alert" className="text-destructive">
-            {actionError}
-          </p>
+        {actionError && !blocker && !backendStatus?.lifecycle?.error && (
+          <FeedbackNotice
+            tone="error"
+            message={t("backend.operationFailed")}
+            detail={actionError}
+          />
         )}
         {status?.providerUpdating && (
           <p role="status">{t("settings.serviceStatusSettings.modelConfigurationIsUpdating")}</p>
@@ -309,13 +319,16 @@ export function ServiceStatusSettings({
               <SettingsGroupCard>
                 <SettingsRow
                   label={
-                    !project.started
-                      ? t("settings.serviceStatusSettings.workspaceNotStarted")
-                      : project.restartSafe
-                        ? t("settings.serviceStatusSettings.workspaceResourceCheckPassed")
-                        : t(
-                            "settings.serviceStatusSettings.itemsPreventTheBackgroundServiceFromQuitting",
-                          )
+                    blocker &&
+                    (blocker.projectId === project.projectId || blocker.workspace === project.root)
+                      ? t(blockerReason(blocker))
+                      : !project.started
+                        ? t("settings.serviceStatusSettings.workspaceNotStarted")
+                        : project.restartSafe
+                          ? t("settings.serviceStatusSettings.workspaceResourceCheckPassed")
+                          : t(
+                              "settings.serviceStatusSettings.itemsPreventTheBackgroundServiceFromQuitting",
+                            )
                   }
                   description={
                     !project.started

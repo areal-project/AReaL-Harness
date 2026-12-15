@@ -121,6 +121,7 @@ export const SHELL_SNAPSHOT_KEYS = [
   "diagnosticsRecall",
   "serviceSummary",
   "verifiedDesktopHost",
+  "unavailableWorkspaceIds",
   "lifecycle",
   "subscription",
   "projectless",

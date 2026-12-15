@@ -3,9 +3,10 @@
 const { commandSemantics, desktopError } = require("@areal/workbench/desktop-contract");
 const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const { randomUUID } = require("node:crypto");
-const { mkdir, realpath } = require("node:fs/promises");
+const { mkdir, realpath, stat } = require("node:fs/promises");
 const { DesktopHostOwner, HostClient, executeHost } = require("@areal/client/node");
 const {
+  inspectBlocker,
   readHostReceipt,
   projectHostReceipt,
   readOfflineHostReceipt,
@@ -141,6 +142,10 @@ class SharedCoreBackend {
     this.guiTerminalStarts = new Set();
     /** @type {Map<string,import('./host-lifecycle.cjs').HostReference>} */
     this.hostReferences = new Map();
+    /** @type {Map<string,{workspace:string,projectName?:string,hidden?:boolean}>} */
+    this.shellProjects = new Map();
+    /** @type {string[]} */
+    this.unavailableWorkspaceIds = [];
     /** @type {Map<string,import('./host-lifecycle.cjs').HostReceipt>} */
     this.hostReceipts = new Map();
     /** @type {Map<string,InstanceType<typeof NativeTerminalOwners>>} */
@@ -230,6 +235,20 @@ class SharedCoreBackend {
       throw new Error("Original native source changed");
     }
     this.nativeShell = shell;
+    // 仅在连接时异步检查登记目录。停止的项目也可有完整历史，不能用运行状态推断目录存在。
+    const unavailable = await Promise.all(
+      [...this.shellProjects].map(async ([id, { workspace }]) =>
+        (await stat(workspace).catch(() => undefined))?.isDirectory() ? [] : [id],
+      ),
+    );
+    if (this.nativeHostEpoch !== epoch || this.disposed || this.nativeShell !== shell)
+      throw new Error("Original native source changed");
+    const unavailableIds = new Set(unavailable.flat());
+    for (const project of this.value.projects) {
+      if (typeof project.hostProjectId === "string" && unavailableIds.has(project.hostProjectId))
+        unavailableIds.add(project.id);
+    }
+    this.unavailableWorkspaceIds = [...unavailableIds];
     this.verifiedDesktopHost = { hostId: transport.hostId, generation: transport.generation };
     this.identity = `${transport.hostId}:${transport.generation}`;
   }
@@ -240,6 +259,19 @@ class SharedCoreBackend {
     const navigation = shell.navigation.find((source) => source.sourceId === sourceId);
     if (!navigation) throw new Error("Original native GUI navigation unavailable");
     this.libraryAvailable = navigation.state === "available";
+    this.shellProjects.clear();
+    const bindings = new Map(navigation.bindings.map((item) => [item.projectId, item]));
+    for (const project of shell.projects) {
+      if (project.kind === "cloud" || project.projectId.startsWith("cloud-session:")) continue;
+      const alias = bindings.get(project.projectId)?.alias;
+      const metadata =
+        alias && navigation.state === "available" ? navigation.projects[alias] : undefined;
+      this.shellProjects.set(project.projectId, {
+        workspace: project.workspace,
+        projectName: metadata?.title || project.workspace.split(/[\\/]/).filter(Boolean).at(-1),
+        hidden: metadata?.hidden === true,
+      });
+    }
     this.value = {
       library:
         navigation.state === "available"
@@ -254,13 +286,12 @@ class SharedCoreBackend {
             }
           : this.value.library,
       projects: shell.projects.flatMap((project) => {
-        const binding = navigation.bindings.find(
-          (binding) => binding.projectId === project.projectId,
-        );
+        const binding = bindings.get(project.projectId);
         if (!binding) return [];
         return [
           {
             id: binding.alias,
+            hostProjectId: project.projectId,
             root: project.workspace,
             state: null,
             summaries: project.summaries.items,
@@ -293,6 +324,7 @@ class SharedCoreBackend {
     return {
       ...this.value,
       verifiedDesktopHost: this.verifiedDesktopHost,
+      unavailableWorkspaceIds: this.unavailableWorkspaceIds,
       library: {
         ...this.value.library,
         settings: { ...this.value.library.settings, ...this.nativeNetworkSettings },
@@ -784,7 +816,7 @@ class SharedCoreBackend {
       supported: true,
       operations,
       ...operations.at(-1),
-      error: this.lifecycleError ?? undefined,
+      error: operations.at(-1)?.blocker ? undefined : (this.lifecycleError ?? undefined),
     };
   }
   /** @param {unknown} error */
@@ -846,6 +878,18 @@ class SharedCoreBackend {
   /** @param {import('./host-lifecycle.cjs').HostReference} reference @param {unknown} value @returns {Promise<HostLifecycleResult>} */
   async acceptHostStop(reference, value) {
     const receipt = readHostReceipt(reference, value);
+    if (receipt.blocker && !reference.blocker) {
+      const { projectId, method, blockerRequestId, generation, stage } = receipt.blocker;
+      reference.blocker = {
+        projectId,
+        method,
+        blockerRequestId,
+        generation,
+        stage,
+        ...this.shellProjects.get(projectId),
+        reason: stage === "preparing" ? "preparing" : "admissionUnknown",
+      };
+    }
     this.hostReceipts.set(reference.requestId, receipt);
     if (
       receipt.state === "completed" &&
@@ -873,7 +917,7 @@ class SharedCoreBackend {
   }
   /** @param {import('./host-lifecycle.cjs').HostReference} reference @returns {Promise<HostLifecycleResult>} */
   async readHostStop(reference) {
-    const client = new HostClient();
+    const client = new HostClient({ stopBlockers: true });
     let value;
     try {
       await client.connect(reference.home);
@@ -957,7 +1001,7 @@ class SharedCoreBackend {
         current.close();
       }
     }
-    const client = new HostClient();
+    const client = new HostClient({ stopBlockers: true });
     try {
       if (!this.options.hostHome) throw new Error("Host home 尚未配置");
       await client.connect(this.options.hostHome);
@@ -1024,8 +1068,26 @@ class SharedCoreBackend {
   }
 
   async checkLifecycle() {
-    for (const reference of this.hostReferences.values()) await this.readHostStop(reference);
-    this.lifecycleError = null;
+    const references = [...this.hostReferences.values()];
+    const latest = references.at(-1);
+    for (const reference of references) {
+      if (!reference.blocker) {
+        await this.readHostStop(reference);
+        continue;
+      }
+      if (reference !== latest) continue;
+      const client = new HostClient({ stopBlockers: true });
+      try {
+        await client.connect(reference.home);
+        if (client.hostId !== reference.hostId) throw new Error("Host identity changed");
+        const { operation } = await client.operation(reference.blocker.blockerRequestId);
+        inspectBlocker(reference, operation);
+      } finally {
+        client.close();
+      }
+    }
+    if (latest && !latest.blocker && [...this.hostReferences.values()].at(-1) === latest)
+      this.lifecycleError = null;
     if (this.hostReferences.size && !this.status.connected)
       this.connectionState = this.hostRecoveryState();
     this.onChange();

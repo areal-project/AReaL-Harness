@@ -1,9 +1,10 @@
 // @ts-check
 "use strict";
 const { executeHost } = require("@areal/client/node");
-/** @typedef {{kind:'stopHost',requestId:string,home:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',pid?:number}} HostReference */
+/** @typedef {import('@areal/workbench/desktop-contract/shared').LifecycleBlocker} LifecycleBlocker */
+/** @typedef {{blocker?:LifecycleBlocker,kind:'stopHost',requestId:string,home:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',pid?:number}} HostReference */
 /** @typedef {{projectId:string,serviceId:string,serviceGeneration:string,requestId:string,dispatch:'notStarted'|'started',receipt?:{version:1,requestId:string,projectId:string,serviceId:string,serviceGeneration:string,strategy:'ifIdle'|'cancel',state:string,message?:string}}} HostTarget */
-/** @typedef {{version:1,requestId:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',state:string,preparationInterrupted?:boolean,preparationPending?:boolean,hostBlocked?:boolean,message?:string,projects:HostTarget[]}} HostReceipt */
+/** @typedef {{version:1,requestId:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',state:string,preparationInterrupted?:boolean,preparationPending?:boolean,hostBlocked?:boolean,blocker?:NonNullable<import('@areal/client/protocol').HostStopReceipt['blocker']>,message?:string,projects:HostTarget[]}} HostReceipt */
 const states = new Set([
   "acceptedPending",
   "admissionUnknown",
@@ -25,6 +26,16 @@ function readHostReceipt(reference, value) {
     value.strategy !== reference.strategy ||
     !states.has(String(value.state)) ||
     !Array.isArray(value.projects) ||
+    (value.blocker !== undefined &&
+      (!record(value.blocker) ||
+        value.state !== "blocked" ||
+        value.hostBlocked !== true ||
+        value.projects.length !== 0 ||
+        value.blocker.blockerRequestId === reference.requestId ||
+        !["projectId", "method", "blockerRequestId", "generation", "stage"].every(
+          (key) =>
+            record(value.blocker) && typeof value.blocker[key] === "string" && value.blocker[key],
+        ))) ||
     !value.projects.every((target) => {
       if (
         !record(target) ||
@@ -65,6 +76,7 @@ function projectHostReceipt(reference, receipt) {
     requestId: reference.requestId,
     kind: "stopHost",
     phase: phase(receipt?.state),
+    ...(reference.blocker && receipt?.blocker ? { blocker: reference.blocker } : {}),
     targets: (receipt?.projects ?? []).map((target) => ({
       projectId: target.projectId,
       phase: phase(target.receipt?.state),
@@ -117,7 +129,41 @@ function isSettledHostRefusal(receipt) {
       (target.dispatch === "notStarted" && target.receipt?.state === "blocked"),
   );
 }
+/** @param {HostReference} reference @param {unknown} original */
+function inspectBlocker(reference, original) {
+  const blocker = reference.blocker;
+  // 只认原项目和原代际的结算证据。查无记录、异代结果与目录消失均不能证明未派发。
+  if (
+    !blocker ||
+    !record(original) ||
+    original.version !== 1 ||
+    original.requestId !== blocker.blockerRequestId ||
+    (original.generation ?? original.serviceGeneration) !== blocker.generation ||
+    blocker.generation === "unknown" ||
+    ((blocker.method !== "project.stop" || original.hostId !== undefined) &&
+      original.hostId !== reference.hostId) ||
+    (original.method ?? (Array.isArray(original.projects) ? "host.stop" : "project.stop")) !==
+      blocker.method ||
+    (blocker.method === "host.stop"
+      ? !Array.isArray(original.projects) ||
+        !original.projects.some((target) => target?.projectId === blocker.projectId)
+      : original.projectId !== blocker.projectId) ||
+    typeof original.state !== "string" ||
+    !states.has(original.state) ||
+    blocker.state === "completed" ||
+    blocker.state === "blocked"
+  )
+    return;
+  const reason =
+    original.state === "blocked" &&
+    record(original.error) &&
+    typeof original.error.code === "string"
+      ? original.error.code
+      : original.state;
+  reference.blocker = { ...blocker, state: original.state, reason };
+}
 module.exports = {
+  inspectBlocker,
   readHostReceipt,
   projectHostReceipt,
   readOfflineHostReceipt,

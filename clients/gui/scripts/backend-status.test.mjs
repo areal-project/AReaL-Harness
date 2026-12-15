@@ -62,6 +62,34 @@ test("backend service settings keep lifecycle details and controls outside chat"
           ...props,
         }),
       );
+    for (const [stage, reason, label] of [
+      ["dispatchStarted", "admissionUnknown", "查看操作状态"],
+      ["preparing", "preparing", "重新检查原操作"],
+      ["unknown", "workspaceMissing", "找不到工作区目录"],
+    ]) {
+      const html = render({
+        lifecycle: {
+          phase: "blocked",
+          requestId: "stop-1",
+          blocker: {
+            projectName: "book-demo",
+            projectId: "canonical",
+            workspace: "/tmp/book-demo",
+            blockerRequestId: "original-1",
+            method: "project.ensure",
+            generation: "old",
+            stage,
+            reason,
+          },
+        },
+      });
+      assert.match(html, /book-demo/);
+      assert.match(html, /后台仍在运行/);
+      assert.ok(html.includes(label), html);
+      assert.match(html, /<details[^>]*>[\s\S]*original-1/);
+      assert.doesNotMatch(html, /<details[^>]* open/);
+      if (stage === "dispatchStarted") assert.doesNotMatch(html, /重新检查原操作|重试|重新发送/);
+    }
     for (const busy of [false, true]) {
       assert.equal(
         render({ summary: { state: "running", busy } }),

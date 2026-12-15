@@ -16,7 +16,22 @@ const target = z.object({
   phase: z.string(),
   message: z.string().optional(),
 });
+const blocker = z
+  .object({
+    projectId: z.string().min(1),
+    method: z.string().min(1),
+    blockerRequestId: z.string().min(1),
+    generation: z.string().min(1),
+    stage: z.string().min(1),
+    reason: z.string().min(1),
+    projectName: z.string().optional(),
+    workspace: z.string().optional(),
+    hidden: z.boolean().optional(),
+    state: z.string().optional(),
+  })
+  .optional();
 const operation = z.object({
+  blocker,
   requestId: z.string(),
   kind: z.string(),
   phase: z.string(),
@@ -62,10 +77,12 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
   serviceSummary: z
     .object({ state: z.enum(["running", "stopped", "unknown"]), busy: z.boolean() })
     .optional(),
+  unavailableWorkspaceIds: z.array(z.string()).optional(),
   lifecycle: z
     .object({
       supported: z.boolean(),
       operations: z.array(operation),
+      blocker,
       phase: z.string().optional(),
       message: z.string().optional(),
       error: z.string().optional(),

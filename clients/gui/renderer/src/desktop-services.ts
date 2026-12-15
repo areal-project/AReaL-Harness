@@ -9,6 +9,7 @@ import {
   commandSemantics,
 } from "@areal/workbench/desktop-contract/transport";
 import type { ShellBridge, ShellRequests } from "@areal/workbench/shell-ipc";
+export type { LifecycleBlocker } from "@areal/workbench/desktop-contract/shared";
 export type { ShellBridge } from "@areal/workbench/shell-ipc";
 export type {
   OwnedPreviewRequest,

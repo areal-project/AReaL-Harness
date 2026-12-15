@@ -125,7 +125,21 @@ export type LifecycleReceipt = {
 
 export type LifecycleViewTarget = { projectId: string; phase: string; message?: string };
 
+export type LifecycleBlocker = {
+  projectId: string;
+  method: string;
+  blockerRequestId: string;
+  generation: string;
+  stage: string;
+  reason: string;
+  projectName?: string;
+  workspace?: string;
+  hidden?: boolean;
+  state?: string;
+};
+
 export type LifecycleViewOperation = {
+  blocker?: LifecycleBlocker;
   requestId: string;
   kind: LifecycleKind | "stopHost";
   phase: string;
@@ -137,6 +151,7 @@ export type LifecycleViewOperation = {
 };
 
 export type LifecycleProjection = {
+  blocker?: LifecycleBlocker;
   supported: boolean;
   operations: LifecycleViewOperation[];
   phase?: string;
