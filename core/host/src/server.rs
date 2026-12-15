@@ -2794,6 +2794,7 @@ impl Host {
                 // 受理不等于派发。即使错误类型相同，也只能按持久阶段决定是否允许后继。
                 let uncertain = if receipt["method"] == "project.ensure" {
                     record.evidence["stage"] != "preparing"
+                        && !self.restart_refused(&receipt, &record.evidence)
                 } else {
                     e.downcast_ref::<std::io::Error>().is_some()
                 };
@@ -3622,15 +3623,28 @@ impl Host {
         prepared.spec.owner = Some(self.owner());
         let spec = &prepared.spec;
         // 目标和派发标记必须同一次落盘，且后续启动不能覆盖已经记录的迁移回执。
-        let mark_dispatch = || -> Result<()> {
-            self.mark_ensure_dispatch(input, json!({"serviceId":spec.service_id,"fingerprint":spec.fingerprint,"owner":self.owner(),"registration":registration,"previousService":previous,"components":spec.components}))
+        let mark_dispatch = |restart: Option<(&Service, &str)>| -> Result<()> {
+            let mut target = json!({"serviceId":spec.service_id,"fingerprint":spec.fingerprint,"owner":self.owner(),"registration":registration,"previousService":previous,"components":spec.components});
+            if let Some((service, request)) = restart {
+                ensure!(
+                    previous.as_ref().is_some_and(
+                        |old| old.identity == service.identity && old.owner == service.owner
+                    ),
+                    error(
+                        "migrationBlocked",
+                        "service identity changed before automatic restart"
+                    )
+                );
+                target["restartRequestId"] = json!(request);
+            }
+            self.mark_ensure_dispatch(input, target)
         };
         if let Some(service) = current
             .as_ref()
             .filter(|s| s.state == State::Ready || s.state == State::Stopping)
         {
             if service.owner.is_none() {
-                mark_dispatch()?;
+                mark_dispatch(None)?;
                 let migration_id = uuid::Uuid::new_v4().to_string();
                 let migration = json!({"serviceId":service.identity.service_id,"generation":service.identity.generation,"phase":"draining","requestId":migration_id});
                 {
@@ -3740,7 +3754,7 @@ impl Host {
                 )
             );
             // 旧 Core 已停止、即将启动新代际时再落盘 inputs.json，防止换代被拒时覆写仍在运行的旧代际配置。
-            mark_dispatch()?;
+            mark_dispatch(None)?;
             prepared.commit_inputs()?;
             inputs_committed.set(true);
             activation_checked.set(true);
@@ -3750,7 +3764,7 @@ impl Host {
             &prepared.spec,
             &lifetime,
             input.no_auto_restart,
-            &mark_dispatch,
+            |service, request| mark_dispatch(Some((service, request))),
             &before_launch,
         )
         .await;
@@ -3796,7 +3810,7 @@ impl Host {
         if !inputs_committed.get()
             && service.identity.config_fingerprint == prepared.spec.fingerprint
         {
-            mark_dispatch()?;
+            mark_dispatch(None)?;
             prepared.commit_inputs()?;
         }
         let project = ProjectStatus {

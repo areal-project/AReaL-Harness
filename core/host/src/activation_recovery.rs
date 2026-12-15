@@ -71,6 +71,61 @@ impl Host {
         storage::write(&wire::operation_path(&self.home, &input.request_id), &op)
     }
 
+    // 自动重启的 ifIdle 排空也可能得到明确拒绝。只有原停机子请求的权威回执能证明未进入新代启动。
+    pub(super) fn restart_refused(&self, receipt: &Value, evidence: &Value) -> bool {
+        let Some(request) = evidence["restartRequestId"].as_str() else {
+            return false;
+        };
+        let Ok(previous) = serde_json::from_value::<Service>(evidence["previousService"].clone())
+        else {
+            return false;
+        };
+        let Some(Owner::Host {
+            host_id,
+            generation,
+        }) = &previous.owner
+        else {
+            return false;
+        };
+        let Some(project) = receipt["projectId"].as_str() else {
+            return false;
+        };
+        let slots = self.slots.borrow();
+        let Some(slot) = slots.get(project) else {
+            return false;
+        };
+        let identity = &previous.identity;
+        if receipt["method"] != "project.ensure"
+            || evidence["stage"] != "dispatchStarted"
+            || receipt["generation"] != *generation
+            || receipt["hostId"] != *host_id
+            || host_id != &self.identity.host_id
+            || evidence["owner"] != json!(previous.owner)
+            || evidence["serviceId"] != identity.service_id
+            || slot.registration.workspace != identity.workspace
+            || slot.registration.data_dir != identity.data_dir
+            || Self::service_id(&slot.registration) != identity.service_id
+            || evidence["registration"] != json!(slot.registration)
+        {
+            return false;
+        }
+        let Ok(directory) = storage::registry(&self.home, &identity.service_id) else {
+            return false;
+        };
+        // read_stop_receipt 同时核对原停机子请求 ID。缺失、损坏、迟到的其他代或未决回执均不能放行。
+        let Ok(Some(proof)) = storage::read_stop_receipt(&directory, request) else {
+            return false;
+        };
+        proof.operation.version == areal_protocol::service::VERSION
+            && !proof.cleanup_confirmed
+            && !proof.operation.cancel
+            && proof.operation.state == StopOperationState::Blocked
+            && proof.operation.service_id == identity.service_id
+            && proof.operation.generation == identity.generation
+            && proof.service.identity == previous.identity
+            && proof.service.owner == previous.owner
+    }
+
     async fn retired_service(&self, project: &str) -> Option<Service> {
         let registration = {
             let slots = self.slots.borrow();
@@ -221,6 +276,12 @@ impl Host {
                 return Ok(());
             }
             if record.evidence["stage"] == "dispatchStarted" {
+                if self.restart_refused(&record.receipt, &record.evidence) {
+                    record.receipt["state"] = json!(ReceiptState::Blocked);
+                    record.receipt["error"] = json!({"code":"activationInterrupted","message":"Original service rejected the automatic restart"});
+                    self.save(id, &record.digest, &record.receipt)?;
+                    return Ok(());
+                }
                 if ReceiptState::is(&record.receipt, ReceiptState::AcceptedPending) {
                     record.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
                     self.save(id, &record.digest, &record.receipt)?;

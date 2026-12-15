@@ -307,6 +307,94 @@ fn input(host: &Host) -> Ensure {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn automatic_restart_needs_the_original_if_idle_refusal() {
+    for delayed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let host = schedules::tests::fixture(root.path());
+        let registration = host.slots.borrow()["project"].registration.clone();
+        let mut previous = cleaned_service(&host);
+        previous.owner = Some(host.owner());
+        previous.state = State::Ready;
+        let request = input(&host);
+        let child = id();
+        let (guard, digest, _) = host
+            .admit_ensure(&request, false, None, None)
+            .await
+            .unwrap();
+        host.mark_ensure_dispatch(
+            &request,
+            json!({
+                "owner":host.owner(), "registration":registration,
+                "serviceId":previous.identity.service_id, "fingerprint":"requested",
+                "previousService":previous, "components":{}, "restartRequestId":child
+            }),
+        )
+        .unwrap();
+        let dir = storage::registry(&host.home, &previous.identity.service_id).unwrap();
+        let proof = storage::StopReceipt {
+            operation: StopOperation {
+                version: areal_protocol::service::VERSION,
+                request_id: child,
+                service_id: previous.identity.service_id.clone(),
+                generation: previous.identity.generation.clone(),
+                cancel: false,
+                state: StopOperationState::Blocked,
+                message: Some("service is busy".into()),
+                lifecycle: None,
+            },
+            service: previous,
+            cleanup_confirmed: false,
+        };
+        if !delayed {
+            storage::write_stop_receipt(&dir, &proof).unwrap();
+        }
+        host.finish_mutation(
+            &request.request_id,
+            &digest,
+            Err(anyhow::anyhow!("service is busy")),
+        )
+        .unwrap_err();
+        drop(guard);
+        let state = || host.receipt(&request.request_id).unwrap().unwrap().receipt["state"].clone();
+        if delayed {
+            assert_eq!(state(), "admissionUnknown");
+            for invalid in [
+                "id",
+                "generation",
+                "cancel",
+                "pending",
+                "owner",
+                "config",
+                "cleanup",
+            ] {
+                let mut other = proof.clone();
+                match invalid {
+                    "id" => other.operation.request_id = id(),
+                    "generation" => other.operation.generation = id(),
+                    "cancel" => other.operation.cancel = true,
+                    "pending" => other.operation.state = StopOperationState::AdmissionUnknown,
+                    "owner" => other.service.owner = None,
+                    "config" => other.service.identity.config_fingerprint = "other".into(),
+                    "cleanup" => other.cleanup_confirmed = true,
+                    _ => unreachable!(),
+                }
+                storage::write_stop_receipt(&dir, &other).unwrap();
+                let receipt = host.reconcile(&request.request_id).await.unwrap().unwrap();
+                assert_eq!(receipt["state"], "admissionUnknown", "{invalid}");
+            }
+            storage::write_stop_receipt(&dir, &proof).unwrap();
+            host.reconcile(&request.request_id).await.unwrap();
+        }
+        assert_eq!(state(), "blocked");
+        assert!(
+            host.admit_ensure(&input(&host), false, None, None)
+                .await
+                .is_ok()
+        );
+    }
+}
+
 fn dispatch(host: &Host, input: &Ensure) {
     let registration = host.slots.borrow()["project"].registration.clone();
     host.mark_ensure_dispatch(input,json!({"owner":host.owner(),"registration":registration,
