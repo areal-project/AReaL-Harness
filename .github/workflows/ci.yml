@@ -51,7 +51,22 @@ jobs:
       input_hash: ${{ steps.plan.outputs.input_hash }}
       comparison_base: ${{ steps.plan.outputs.comparison_base }}
       selection_mode: ${{ steps.plan.outputs.selection_mode }}
+      tiering_enabled: ${{ steps.plan.outputs.tiering_enabled }}
+      selected_tier: ${{ steps.plan.outputs.selected_tier }}
     steps:
+      # 仅从 GitHub 读取 main 生效规则。令牌不进入检出的代码，读失败时保留全量验证。
+      - &read-queue-rules
+        name: Read enforced main merge queue rules
+        id: queue-rules
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if rules=$(gh api -H 'Cache-Control: no-cache' "repos/${GITHUB_REPOSITORY}/rules/branches/main?per_page=100" | jq -ce 'select(type == "array" and length < 100)'); then
+            printf 'rules=%s\n' "$rules" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Unable to verify the main merge queue. Native checks are required."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -61,7 +76,18 @@ jobs:
       - name: Check public repository hygiene
         run: python3 scripts/check-public-hygiene.py
       - id: plan
-        run: python3 scripts/ci-scope.py
+        env:
+          ENABLE_MERGE_QUEUE_TIERING: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_TIERING == 'true' }}
+          ENABLE_MERGE_QUEUE_ALL_MACOS: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' }}
+          MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
+        run: |
+          args=()
+          if [ "$ENABLE_MERGE_QUEUE_ALL_MACOS" = "true" ]; then
+            args+=(--merge-queue-all-macos)
+          elif [ "$ENABLE_MERGE_QUEUE_TIERING" = "true" ]; then
+            args+=(--merge-queue-tiering)
+          fi
+          python3 scripts/ci-scope.py "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ci-plan-${{ github.run_id }}
@@ -1149,6 +1175,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # 独立复核。若规划后撤销强制队列或读不到规则，禁止接受已推迟的计划。
+      - *read-queue-rules
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -1164,10 +1192,20 @@ jobs:
         with:
           pattern: ci-checks-${{ github.run_id }}-*
           path: target/ci/checks
-      - name: Require every planned host, native, container and audit check
+      - name: Require every planned host, native, container and audit check (${{ needs.plan.outputs.selected_tier }})
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-gate.py --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}"
+          TIERING_ENABLED: ${{ needs.plan.outputs.tiering_enabled }}
+          SELECTED_TIER: ${{ needs.plan.outputs.selected_tier }}
+          MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
+        run: |
+          args=()
+          if [ "$SELECTED_TIER" = "pr-all-macos" ]; then
+            args+=(--merge-queue-all-macos)
+          elif [ "$TIERING_ENABLED" = "true" ]; then
+            args+=(--merge-queue-tiering)
+          fi
+          python3 scripts/ci-gate.py --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
       - name: Prune stale main-branch Actions caches after saves
         if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true') }}
         env:

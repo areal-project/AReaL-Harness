@@ -65,29 +65,39 @@ def load_reports(reports_dir, ci_run=None):
 
 def tiering_permitted(plan, event_name=None):
     tiering = plan.get("tiering") or {}
-    return (
-        bool(tiering.get("enabled"))
-        and tiering.get("tier") == "pr-fast-renderer"
-        and not plan.get("selectionFallback")
-        and plan.get("selectionMode", "diff") == "diff"
-        and not plan.get("fallbackPaths")
-        and (event_name is None or event_name == "pull_request")
-    )
-
-
-def deferred_items_for_workflow(plan, groups, platform=None):
-    return [
-        {
-            "id": item["id"],
-            "group": item["group"],
-            "status": "deferred-to-merge-queue",
-            "executionTier": "merge-queue",
-        }
+    if (
+        not tiering.get("enabled")
+        or plan.get("selectionFallback")
+        or plan.get("selectionMode") != "diff"
+        or plan.get("fallbackPaths")
+        or event_name not in (None, "pull_request")
+    ):
+        return False
+    paths = plan["paths"]
+    affected = scope.impact(paths)
+    if tiering.get("tier") == "pr-all-macos":
+        proof = tiering.get("governance") or {}
+        if (
+            event_name != "pull_request"
+            or proof.get("baseRef") != "main"
+            or not proof.get("rulesetId")
+            or not proof.get("repository")
+            or not scope.eligible_for_all_macos(paths, affected)
+        ):
+            return False
+        allowed = scope.ALL_MACOS_GROUPS
+    elif tiering.get("tier") == "pr-fast-renderer":
+        if not affected["code"] or not all(
+            scope.is_fast_renderer_path(path) for path in affected["code"]
+        ):
+            return False
+        allowed = scope.DEFERRED_MACOS_GROUPS
+    else:
+        return False
+    return tiering.get("deferredGroups") == sorted(allowed) and all(
+        item.get("executionTier") == ("merge-queue" if item["group"] in allowed else "pr-push")
         for item in plan["items"]
-        if item["group"] in groups
-        and (platform is None or platform in item["platforms"])
-        and item.get("executionTier") == "merge-queue"
-    ]
+    )
 
 
 def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=None):
@@ -247,12 +257,10 @@ def write_step_summary(workflow, payload):
         "",
     ]
     if deferred:
-        lines.append(
-            "Deferred macOS checks are **not** marked `passed`; they execute mandatorily on `merge_group`:"
-        )
+        lines.append("These macOS checks remain mandatory on `merge_group`.")
         lines.append("")
         for entry in deferred:
-            lines.append(f"- `{entry['id']}` (group `{entry['group']}`): `{entry['status']}`")
+            lines.append(f"- `{entry['id']}` (group `{entry['group']}`) — `{entry['status']}`")
     else:
         lines.append("- None (`[]`)")
     if payload["failures"]:
@@ -276,6 +284,11 @@ def main():
         action="store_true",
         help="Use recorded pull_request tiering flag when independently recomputing the plan",
     )
+    parser.add_argument(
+        "--merge-queue-all-macos",
+        action="store_true",
+        help="Recheck live main queue rules before accepting deferred native checks",
+    )
     parser.add_argument("--reports", type=Path, default=ROOT / "target/ci/checks")
     args = parser.parse_args()
     if args.workflow == "release":
@@ -296,12 +309,18 @@ def main():
         raise ValueError("a declared workflow gate is required")
     event_name = os.environ.get("GITHUB_EVENT_NAME") or ""
     extra_failures = []
-    if args.merge_queue_tiering and event_name != "pull_request":
+    if (args.merge_queue_tiering or args.merge_queue_all_macos) and event_name != "pull_request":
         extra_failures.append(
             f"merge-queue tiering is forbidden on {event_name or 'non-pull_request'} event"
         )
-    effective_tiering = bool(args.merge_queue_tiering) and event_name == "pull_request"
-    plan = scope.repository_plan(ROOT, args.base, merge_queue_tiering=effective_tiering)
+    plan = scope.repository_plan(
+        ROOT,
+        args.base,
+        merge_queue_tiering=args.merge_queue_tiering,
+        merge_queue_all_macos=args.merge_queue_all_macos,
+    )
+    if args.merge_queue_all_macos and plan["tiering"]["tier"] != "pr-all-macos":
+        extra_failures.append("all-macOS deferral lost its eligibility or live queue proof")
     identity = evidence.current_identity(plan)
     ci_run = (identity["ciRunId"], identity["ciAttempt"])
     reports, failures = load_reports(args.reports, ci_run)
@@ -357,7 +376,7 @@ def main():
     except ValueError as error:
         failures.append(str(error))
         journeys = []
-    deferred_items = deferred_items_for_workflow(plan, scope.WORKFLOW_GROUPS[args.workflow])
+    deferred_items = evidence.deferred_items(plan, scope.WORKFLOW_GROUPS[args.workflow])
     payload = {
         "planHash": plan["planHash"],
         "tiering": plan.get("tiering")

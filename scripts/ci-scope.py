@@ -364,8 +364,42 @@ HOST_PROTOCOL_EXACT_PATHS = frozenset(
 )
 # test:unit 已拆入独立并行 job gui-unit，test:regressions 已由 gui-regressions 在 commit phase 单独执行。
 PORTABLE_SPLIT_SCRIPTS = frozenset({"test:unit", "test:regressions"})
-# 两层门禁（pr-fast-renderer）仅允许推迟这 4 个 macOS 组到 merge_group；所有 Linux 组在 PR push 必跑。
+# 原有 renderer 白名单只推迟 GUI 原生组。扩展策略另含 Verify 的原生 Harness。
 DEFERRED_MACOS_GROUPS = frozenset({"gui-build", "core-contracts", "gui-native-checks", "smoke"})
+ALL_MACOS_GROUPS = DEFERRED_MACOS_GROUPS | {"native"}
+QUEUE_REQUIRED_CHECKS = frozenset(
+    {
+        "Linux checks and container Runtime",
+        "GUI gate",
+        "Release gate",
+        "Validate workflow definitions",
+    }
+)
+# 规划、验收、门禁与工作流定义的改动必须先跑原生验证，不能用新策略给自己减项。
+GATE_PREFIXES = (
+    ".github/",
+    ".githooks/",
+    ".cargo/",
+    "scripts/",
+    "clients/gui/scripts/",
+    "tests/e2e/docker/",
+)
+GATE_FILES = frozenset(
+    {
+        "Makefile",
+        ".node-version",
+        "pyproject.toml",
+        "uv.lock",
+        "package.json",
+        "package-lock.json",
+        "clients/gui/package.json",
+        "clients/gui/pnpm-lock.yaml",
+        "clients/gui/vite.config.mts",
+        "clients/gui/bundle-budget.json",
+        "clients/gui/health-baseline.json",
+        "clients/gui/design-system-baseline.json",
+    }
+)
 # 仅纯前端/设计系统/渲染基线路径可命中 pr-fast-renderer；其余任意改动（含 app/、非 ui 包、脚本、锁文件、Core 等）闭环回落 full-native。
 FAST_RENDERER_PREFIXES = (
     "clients/gui/renderer/",
@@ -663,10 +697,104 @@ def resolve_trusted_ancestor(root, revision):
     return None
 
 
-def repository_plan(root, base=None, *, merge_queue_tiering=False):
+def queue_ruleset(repository, raw):
+    """只接受 GitHub 对 main 返回的生效规则，同一仓库规则集须同时强制入队和四个 Actions 门禁。"""
+    try:
+        rules = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not repository or not isinstance(rules, list) or len(rules) >= 100:
+        return None
+    by_ruleset = {}
+    for rule in rules:
+        if not isinstance(rule, dict):
+            return None
+        if (
+            rule.get("ruleset_source_type") != "Repository"
+            or rule.get("ruleset_source") != repository
+        ):
+            continue
+        if rule.get("enforcement", "active") != "active" or rule.get("bypass_actors"):
+            return None
+        key = rule.get("ruleset_id")
+        kind = rule.get("type")
+        params = rule.get("parameters", {})
+        if (
+            type(key) is not int
+            or key <= 0
+            or not isinstance(kind, str)
+            or not isinstance(params, dict)
+        ):
+            return None
+        by_ruleset.setdefault(key, {})[kind] = params
+    for key, group in by_ruleset.items():
+        if not {"pull_request", "deletion", "non_fast_forward"} <= group.keys():
+            continue
+        if group.get("merge_queue", {}).get("grouping_strategy") != "ALLGREEN":
+            continue
+        checks = group.get("required_status_checks", {}).get("required_status_checks")
+        if not isinstance(checks, list):
+            continue
+        actions = {
+            check.get("context")
+            for check in checks
+            if isinstance(check, dict)
+            and isinstance(check.get("context"), str)
+            and check.get("integration_id") == 15368
+        }
+        if QUEUE_REQUIRED_CHECKS <= actions:
+            return key
+    return None
+
+
+def queue_proof(root, pr, comparison, revision):
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    ruleset = queue_ruleset(repository, os.environ.get("MERGE_QUEUE_RULES"))
+    base = pr.get("base") or {}
+    head = (pr.get("head") or {}).get("sha")
+    if (
+        not ruleset
+        or base.get("ref") != "main"
+        or (base.get("repo") or {}).get("full_name") != repository
+        or base.get("sha") != comparison
+        or comparison == revision
+        or os.environ.get("GITHUB_SHA") != revision
+        or not head
+        or head == comparison
+        or changed_paths(root, revision)
+    ):
+        return None
+    # 常规 pull_request checkout 是 GitHub 的测试合并提交，两个父提交必须对应事件。
+    if head != revision and git(root, "show", "-s", "--format=%P", revision).decode().split() != [
+        comparison,
+        head,
+    ]:
+        return None
+    return {"repository": repository, "baseRef": "main", "rulesetId": ruleset}
+
+
+def eligible_for_all_macos(paths, affected):
+    return (
+        bool(affected["code"])
+        and not affected["unknown"]
+        and not any(
+            path.startswith(GATE_PREFIXES)
+            or path in GATE_FILES
+            or _normalize_posix_path(path) != path
+            or path.startswith("/")
+            or ".." in Path(path).parts
+            for path in paths
+        )
+    )
+
+
+def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_all_macos=False):
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text()) if event_path else {}
     event_name = os.environ.get("GITHUB_EVENT_NAME") or ""
+    # 另一个独立检出显式指定本地基点并清空事件路径时，不继承外层工作流的事件名。
+    if base and not event_path and Path(root).resolve() != ROOT:
+        event_name = ""
     pr = event.get("pull_request") or {}
     merge_group = event.get("merge_group") or {}
     dispatch_inputs = event.get("inputs") or {}
@@ -678,7 +806,30 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False):
     comparison = revision
     comparison_base = None
 
-    if base:
+    if merge_group or event_name == "merge_group":
+        # 候选必须精确绑定事件中的两个端点，不接受 --base、HEAD^ 或另算的共同祖先。
+        head_revision = merge_group.get("head_sha")
+        comparison = merge_group.get("base_sha")
+        if head_revision != revision:
+            raise ValueError(
+                f"merge_group.head_sha ({head_revision}) does not match HEAD ({revision})"
+            )
+        if (
+            not isinstance(comparison, str)
+            or len(comparison) != len(revision)
+            or any(c not in "0123456789abcdef" for c in comparison)
+            or comparison == revision
+            or not is_ancestor(root, comparison, revision)
+        ):
+            raise ValueError("merge_group.base_sha must be a strict ancestor of the candidate")
+        if changed_paths(root, revision):
+            raise ValueError("merge_group requires a clean candidate checkout")
+        comparison_base = comparison
+        paths = changed_paths(root, comparison)
+        if impact(paths)["unknown"]:
+            selection_mode = "conservative-full"
+            paths = sorted(set(paths) | set(all_tracked_paths(root)))
+    elif base:
         try:
             resolved = resolve_commit(root, base)
             comparison = git(root, "merge-base", resolved, "HEAD").decode().strip()
@@ -694,22 +845,6 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False):
             if not pr_base:
                 raise subprocess.CalledProcessError(1, ["git", "merge-base"])
             resolved = resolve_commit(root, pr_base)
-            comparison = git(root, "merge-base", resolved, "HEAD").decode().strip()
-            comparison_base = comparison
-            paths = changed_paths(root, comparison)
-        except subprocess.CalledProcessError:
-            selection_mode, fallback = "error-fallback", True
-            comparison, comparison_base = revision, None
-            paths = all_tracked_paths(root)
-    elif merge_group or event_name == "merge_group":
-        mg_head = merge_group.get("head_sha")
-        if mg_head and mg_head != revision:
-            raise ValueError(f"merge_group.head_sha ({mg_head}) does not match HEAD ({revision})")
-        mg_base = merge_group.get("base_sha")
-        try:
-            if not mg_base:
-                raise subprocess.CalledProcessError(1, ["git", "merge-base"])
-            resolved = resolve_commit(root, mg_base)
             comparison = git(root, "merge-base", resolved, "HEAD").decode().strip()
             comparison_base = comparison
             paths = changed_paths(root, comparison)
@@ -765,15 +900,26 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False):
         "inputHash": input_key(root, comparison),
     }
     manifest = json.loads((root / "clients/gui/scripts/test-manifest.json").read_text())
-    # 两层门禁仅允许在 pull_request 事件且显式开启时生效；merge_group / push / workflow_dispatch 一律强制全量。
-    effective_tiering = bool(merge_queue_tiering) and event_name == "pull_request" and not fallback
+    # 两个选项同时请求时只按新策略判定，缺证明不能降级到旧白名单。
+    pr_diff = (
+        event_name == "pull_request"
+        and not merge_group
+        and selection_mode == "diff"
+        and not fallback
+    )
+    governance = (
+        queue_proof(root, pr, comparison, revision)
+        if merge_queue_all_macos and pr_diff and not base
+        else None
+    )
     plan = build_plan(
         sorted(set(paths)),
         source,
         manifest,
         selection_mode=selection_mode,
         comparison_base=comparison_base,
-        merge_queue_tiering=effective_tiering,
+        merge_queue_tiering=merge_queue_tiering and pr_diff and not merge_queue_all_macos,
+        queue_governance=governance,
     )
     if fallback:
         plan["selectionFallback"] = "comparison unavailable; every tracked input selected"
@@ -789,6 +935,7 @@ def build_plan(
     selection_mode="diff",
     comparison_base=_UNSET,
     merge_queue_tiering=False,
+    queue_governance=None,
 ):
     """计划不接收环境能力；缺少前提只能产生 blocked，不能删项。"""
     if comparison_base is _UNSET:
@@ -1533,27 +1680,28 @@ def build_plan(
     for item in items:
         if item["id"] in production_tasks:
             item["productionTask"] = production_tasks[item["id"]]
-    tiering_requested = bool(merge_queue_tiering)
-    fast_renderer_eligible = (
-        tiering_requested
-        and selection_mode == "diff"
-        and not affected["unknown"]
-        and bool(affected["code"])
-        and all(is_fast_renderer_path(path) for path in affected["code"])
-    )
-    selected_tier = "pr-fast-renderer" if fast_renderer_eligible else "full-native"
-    deferred_groups = sorted(DEFERRED_MACOS_GROUPS) if selected_tier == "pr-fast-renderer" else []
+    selected_tier = "full-native"
+    deferred_groups = frozenset()
+    if selection_mode == "diff" and affected["code"] and not affected["unknown"]:
+        if queue_governance and eligible_for_all_macos(paths, affected):
+            selected_tier = "pr-all-macos"
+            deferred_groups = ALL_MACOS_GROUPS
+        elif (
+            merge_queue_tiering
+            and not queue_governance
+            and all(is_fast_renderer_path(path) for path in affected["code"])
+        ):
+            selected_tier = "pr-fast-renderer"
+            deferred_groups = DEFERRED_MACOS_GROUPS
     tiering = {
-        "enabled": tiering_requested,
+        "enabled": bool(merge_queue_tiering or deferred_groups),
         "tier": selected_tier,
-        "deferredGroups": deferred_groups,
+        "deferredGroups": sorted(deferred_groups),
     }
+    if selected_tier == "pr-all-macos":
+        tiering["governance"] = queue_governance
     for item in items:
-        item["executionTier"] = (
-            "merge-queue"
-            if selected_tier == "pr-fast-renderer" and item["group"] in DEFERRED_MACOS_GROUPS
-            else "pr-push"
-        )
+        item["executionTier"] = "merge-queue" if item["group"] in deferred_groups else "pr-push"
     items.sort(
         key=lambda item: 1 if item["id"] == "schema" else 0 if item["phase"] == "commit" else 2
     )
@@ -1781,8 +1929,18 @@ if __name__ == "__main__":
         action="store_true",
         help="Enable opt-in pr-fast-renderer tiering on pull_request events",
     )
+    parser.add_argument(
+        "--merge-queue-all-macos",
+        action="store_true",
+        help="Defer native checks only on eligible PRs with verified main queue rules",
+    )
     args = parser.parse_args()
-    plan = repository_plan(ROOT, args.base, merge_queue_tiering=args.merge_queue_tiering)
+    plan = repository_plan(
+        ROOT,
+        args.base,
+        merge_queue_tiering=args.merge_queue_tiering,
+        merge_queue_all_macos=args.merge_queue_all_macos,
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n")
     groups = {item["group"] for item in plan["items"]}

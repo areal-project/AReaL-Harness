@@ -187,9 +187,30 @@ def indexed(rows, label):
     return values
 
 
+def deferred_items(plan, groups=None):
+    """保留计划中的每一个延期 ID，包括不属于任何业务旅程的构建和原生检查。"""
+    return [
+        {
+            "id": item["id"],
+            "group": item["group"],
+            "status": "deferred-to-merge-queue",
+            "executionTier": "merge-queue",
+        }
+        for item in plan["items"]
+        if item.get("executionTier") == "merge-queue"
+        and (groups is None or item["group"] in groups)
+    ]
+
+
 def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=False):
     by_id = indexed(results, "result")
     planned = indexed(plan.get("items", []), "planned check")
+    for check, result in by_id.items():
+        deferred = planned.get(check, {}).get("executionTier") == "merge-queue"
+        if deferred != (result.get("status") == "deferred-to-merge-queue") or (
+            deferred and (result.get("exitCode") is not None or result.get("journeyEvidence"))
+        ):
+            raise ValueError("result contradicts the planned execution tier: " + check)
     journeys = []
     for name in plan.get("affectedJourneys", []):
         required = plan["journeyChecks"][name]
@@ -332,9 +353,11 @@ def build(plan, report):
             raise ValueError("verification evidence has an invalid check status")
         if report["platform"] not in planned[result["id"]]["platforms"]:
             raise ValueError("verification evidence uses the wrong platform: " + result["id"])
+    deferred = deferred_items(plan)
     return {
         "schemaVersion": 1,
         "source": dict(identity),
+        **({"deferredToMergeQueue": deferred} if deferred else {}),
         "platform": report["platform"],
         "journeys": summarize(plan, report["results"], report["status"], identity),
         "authorities": sorted(

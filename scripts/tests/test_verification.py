@@ -528,6 +528,62 @@ class VerificationEvidenceTieringTests(unittest.TestCase):
             ],
         }
 
+    def test_evidence_lists_every_deferred_id_and_rejects_false_execution_claims(self):
+        ev = self._load_evidence()
+        plan = self._plan()
+        plan["items"].append(
+            {
+                "id": "native-core-build",
+                "group": "native",
+                "platforms": ["darwin"],
+                "executionTier": "merge-queue",
+            }
+        )
+        report = {
+            "identity": {"planHash": plan["planHash"], **plan["source"]},
+            "platform": "linux",
+            "status": "passed",
+            "results": [
+                {"id": "smoke:test:conversation-reading:cold", "status": "passed", "exitCode": 0}
+            ],
+        }
+        report["evidence"] = ev.build(plan, report)
+        ev.validate(report, plan)
+        deferred = report["evidence"]["deferredToMergeQueue"]
+        self.assertCountEqual(
+            [r["id"] for r in deferred],
+            ["native-core-build", "smoke:test:history-compat", "smoke:test:service-reopen"],
+        )
+        self.assertTrue(all(r["status"] == "deferred-to-merge-queue" for r in deferred))
+        self.assertFalse(
+            set(row["id"] for row in report["evidence"]["checks"]) & {row["id"] for row in deferred}
+        )
+        deferred.pop()
+        with self.assertRaisesRegex(ValueError, "differs"):
+            ev.validate(report, plan)
+        for status, code in (("passed", 0), ("deferred-to-merge-queue", 0)):
+            with self.assertRaisesRegex(ValueError, "execution tier"):
+                ev.build(
+                    plan,
+                    {
+                        **report,
+                        "platform": "darwin",
+                        "results": [
+                            {"id": "native-core-build", "status": status, "exitCode": code}
+                        ],
+                    },
+                )
+        with self.assertRaisesRegex(ValueError, "execution tier"):
+            ev.summarize(
+                self._plan(macos_tier="pr-push"),
+                [{"id": "smoke:test:history-compat", "status": "deferred-to-merge-queue"}],
+                None,
+                report["identity"],
+            )
+        full = ev.build(self._plan(macos_tier="pr-push"), report)
+        self.assertNotIn("deferredToMergeQueue", full)
+        self.assertEqual(full["journeys"][0]["status"], "pending")
+
     def test_deferred_to_merge_queue_is_never_passed_and_respects_error_precedence(self):
         ev = self._load_evidence()
         self.assertIn("deferred-to-merge-queue", ev.STATUSES)
