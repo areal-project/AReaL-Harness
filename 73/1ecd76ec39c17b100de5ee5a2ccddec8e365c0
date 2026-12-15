@@ -1,16 +1,24 @@
 core/host/src/server.rs
-  h_6273be3493c652 585-594,3715-3750,3760,3762-3791,3809-3815,3817
-core/host/src/server_tests.rs
-  h_6273be3493c652 3078,3086-3098,3127-3357
+  s_b8a8b38e36b234::t_c639107bb2e6b9 585-594,3715-3750,3760,3762-3791,3809-3815,3817
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "731ecd76ec39c17b100de5ee5a2ccddec8e365c0",
   "prompts": {},
   "humans": {
     "h_6273be3493c652": {
       "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "sessions": {
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
     }
   }
 }
