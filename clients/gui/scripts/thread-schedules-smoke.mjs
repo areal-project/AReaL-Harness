@@ -631,6 +631,9 @@ async function verifyGlobalDialogAndRun(existingTasks = []) {
     "opening the global schedule dialog does not allocate a scratch workspace",
   );
   assert.equal(requests.length, beforeRequests, "opening the dialog submits no model request");
+  await dialog.getByText("无项目工作区", { exact: true }).waitFor();
+  const modelChoice = dialog.getByRole("combobox", { name: "模型", exact: true });
+  await modelChoice.getByText("fixture", { exact: true }).waitFor();
   await dialog.getByRole("textbox", { name: "指令", exact: true }).fill(objectives.C);
   await dialog.getByRole("button", { name: "创建", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -649,10 +652,14 @@ async function verifyGlobalDialogAndRun(existingTasks = []) {
   const independent = (await snapshot()).projects.find((project) => project.id === C.projectId);
   assert.equal(independent?.projectless, true);
   assert.notEqual(independent?.root, workspace);
+  assert.deepEqual(C.model, { providerId: "fixture", modelId: "fixture" });
   facts.ui.C = C;
   checks.push(
     "global New opens the scheduled task dialog with collapsed advanced options and saves directly into the scratch workspace without calling the model",
   );
+  // 新建后直接进入独立任务详情，返回列表再逐项核对跨工作区的任务。
+  await page.locator(`[data-task-id="${C.id}"] .scheduled-task-header`).waitFor();
+  await page.getByRole("button", { name: "返回任务列表", exact: true }).click();
   for (const entry of [...existingTasks, C])
     await page
       .getByRole("button", { name: `打开定时任务 ${entry.objective}`, exact: true })
@@ -788,7 +795,7 @@ try {
     const runningRequests = requests.length;
     await page.getByTestId("chat-input").fill("保留运行中来源会话的草稿");
     const runningPanel = await resources({ expectSchedules: false });
-    await runningPanel.getByRole("button", { name: "添加定时任务", exact: true }).click();
+    await runningPanel.getByRole("button", { name: "让助手帮我安排", exact: true }).click();
     await until(
       async () =>
         /保留运行中来源会话的草稿.*帮我创建一个定时任务/s.test(
@@ -838,7 +845,7 @@ try {
     await page.getByTestId("chat-input").fill(preservedDraft);
     const requestsBeforeAdd = requests.length;
     const savedPanel = await resources();
-    await savedPanel.getByRole("button", { name: "添加定时任务", exact: true }).click();
+    await savedPanel.getByRole("button", { name: "让助手帮我安排", exact: true }).click();
     const addDraft = await until(async () => {
       const input = page.getByTestId("chat-input");
       const value = await input.innerText();

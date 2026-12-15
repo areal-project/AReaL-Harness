@@ -606,6 +606,14 @@ export const operationMessages = {
   "operations.schedules.runNotice": { "zh-CN": "定时运行 · {name}", en: "Scheduled run · {name}" },
   "operations.schedules.objectivePlaceholder": { "zh-CN": "要做什么…", en: "What should it do…" },
   "operations.schedules.advanced": { "zh-CN": "高级", en: "Advanced" },
+  "operations.schedules.projectless": {
+    "zh-CN": "无项目工作区",
+    en: "Workspace without a project",
+  },
+  "operations.schedules.catalogFailed": {
+    "zh-CN": "无法读取模型，请关闭后重新打开。",
+    en: "Couldn’t load models. Close this dialog and open it again.",
+  },
   "operations.schedules.model": { "zh-CN": "模型", en: "Model" },
   "operations.schedules.chooseModel": { "zh-CN": "选择模型", en: "Choose model" },
   "operations.schedules.modelRequired": {

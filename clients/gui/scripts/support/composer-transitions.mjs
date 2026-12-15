@@ -331,6 +331,12 @@ export async function checkComposerBoundaries(browser, url, evidence) {
   const checks = {};
   const failures = [];
   for (const mode of [
+    "first-launch",
+    "empty-project",
+    "degraded",
+    "schedule-empty",
+    "schedule-ready",
+    "schedule-chat",
     "mention",
     "no-model",
     "rejected",
@@ -350,7 +356,85 @@ export async function checkComposerBoundaries(browser, url, evidence) {
     try {
       await page.goto(url + "?composer=" + mode);
       await input.waitFor();
-      if (mode === "mention") {
+      if (mode === "first-launch" || mode === "empty-project") {
+        if (mode === "empty-project") {
+          assert.equal(
+            await button("连接模型").count(),
+            0,
+            "pending catalog is not an empty catalog",
+          );
+          await page.evaluate(() => window.composerProbe.confirmCatalog());
+        }
+        await button("连接模型").waitFor();
+        await shot("initial");
+        if (mode === "first-launch")
+          assert.match(await page.getByTestId("sidebar-empty-projects").innerText(), /可选/);
+        await input.fill("保留这条草稿");
+        await page.keyboard.press("Enter");
+        const feedback = page.getByText("请先连接模型再发送，草稿已保留。", { exact: true });
+        await feedback.waitFor();
+        const bar = await page.locator(".composer-project-bar").boundingBox();
+        assert.ok(
+          (await feedback.boundingBox()).y >= bar.y + bar.height,
+          "feedback leaves workspace controls visible",
+        );
+        await shot("blocked");
+        await button("连接模型").click();
+        await page.getByRole("heading", { name: "模型设置", exact: true }).waitFor();
+        await page.keyboard.press("Escape");
+        await input.waitFor();
+        assert.equal(await input.innerText(), "保留这条草稿");
+        assert.deepEqual(
+          (await events()).filter((n) => ["create", "send"].includes(n)),
+          [],
+        );
+      } else if (mode === "degraded") {
+        await button("设置").click();
+        await button("模型设置").click();
+        await page.waitForFunction(() => window.composerProbe.events.includes("providers.read"));
+        const settings = page.locator(".model-settings");
+        await shot("failed-read");
+        assert.doesNotMatch(await settings.innerText(), /正在读取|正在加载供应商|后台未运行/);
+        assert.match(await settings.innerText(), /部分功能暂不可用/);
+        const retry = settings.getByRole("button", { name: "重试", exact: true });
+        await retry.click();
+        await retry.waitFor({ state: "hidden" });
+        await settings.locator('.provider-settings[data-provider="chatgpt"]').waitFor();
+        await shot("recovered");
+        assert.equal((await events()).filter((n) => n === "providers.read").length, 2);
+        assert.doesNotMatch(await settings.innerText(), /正在读取|部分功能暂不可用/);
+      } else if (mode === "schedule-empty" || mode === "schedule-ready") {
+        if (mode === "schedule-ready") assert.equal(await button("连接模型").count(), 0);
+        await button("定时任务").click();
+        await button("新建定时任务").click();
+        const dialog = page.locator('[data-scheduled-edit="new"]');
+        await dialog.getByRole("textbox", { name: "指令", exact: true }).fill("整理书单");
+        await page.waitForFunction(() => window.composerProbe.events.includes("catalog"));
+        await shot("form");
+        const create = dialog.getByRole("button", { name: "创建", exact: true });
+        assert.equal(await create.isDisabled(), mode === "schedule-empty");
+        assert.match(await dialog.innerText(), /无项目工作区/);
+        if (mode === "schedule-empty") assert.match(await dialog.innerText(), /模型设置/);
+        else {
+          assert.match(await dialog.innerText(), /short-model/);
+          await dialog.getByRole("combobox", { name: "模型", exact: true }).click();
+          await page
+            .getByRole("option", { name: "long-model-with-a-specific-user-selection" })
+            .click();
+          assert.match(await dialog.innerText(), /long-model-with-a-specific-user-selection/);
+        }
+      } else if (mode === "schedule-chat") {
+        await page.getByTestId("task-item-B").first().click();
+        await button("任务资源").click();
+        await shot("resources");
+        await button("让助手帮我安排").click();
+        await page.getByText("帮我创建一个定时任务：", { exact: true }).waitFor();
+        assert.equal(await page.locator('[data-scheduled-edit="new"]').count(), 0);
+        assert.deepEqual(
+          (await events()).filter((n) => ["create", "send"].includes(n)),
+          [],
+        );
+      } else if (mode === "mention") {
         await input.fill("@REA");
         await page
           .getByTestId("composer-catalog")

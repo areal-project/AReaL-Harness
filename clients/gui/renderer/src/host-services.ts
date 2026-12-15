@@ -632,7 +632,7 @@ export function createHostReadServices(
     return readInheritedHistoryPage(await client.history(options, watchedTarget));
   }
   const reads: PlatformReadServices = {
-    status: client.snapshot,
+    status: client.serviceStatus,
     canPrewarm: () => {
       const connection = client.snapshot();
       return (

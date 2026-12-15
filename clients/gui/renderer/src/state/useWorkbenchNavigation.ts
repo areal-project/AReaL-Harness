@@ -1,3 +1,5 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
+import { errorCode } from "../errors/errorCopy.js";
 import { useChooseProject } from "../ProjectPathDialog.js";
 import { useCallback } from "react";
 import { type PlatformServices } from "../services.js";
@@ -55,7 +57,9 @@ export function useWorkbenchNavigation(
         setSnapshot(await services.snapshot());
       }
     } catch (e) {
-      setError((e as Error).message);
+      setError(
+        errorCode(e) === "CAPABILITY_UNAVAILABLE" ? currentErrorText(e) : (e as Error).message,
+      );
     }
   };
   const open = useCallback(

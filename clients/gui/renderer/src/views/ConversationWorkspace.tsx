@@ -852,6 +852,8 @@ function DraftConversation() {
     flushComposerDrafts();
     changeDraftEnvironment?.(project.id, next);
   };
+  const draftOwner =
+    project ?? snapshot.projects.find((p) => p.projectless && projectUserState(p).canAct);
   const draftSettings = startup.viewFailure && recoverySettings(startup.viewFailure);
   const prepareProject =
     project && (!projectUserState(project).canAct || project.core?.features == null)
@@ -910,6 +912,15 @@ function DraftConversation() {
       )}
       <div className="draft-greeting">
         <ConversationDraftEmptyState
+          needsModel={
+            !readOnly &&
+            !inCloud &&
+            !conversationCreateReadOnly &&
+            !conversationSubmitReadOnly &&
+            snapshot.connection?.state === "ready" &&
+            draftOwner?.modelCatalogReady &&
+            draftOwner.models.length === 0
+          }
           projectName={
             project
               ? library.projects?.[project.id]?.title ||

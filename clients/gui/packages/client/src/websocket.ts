@@ -17,7 +17,7 @@ const GENERIC_ERRORS = new Set([
 ]);
 const ERROR_TEXT: Record<string, string> = {
   FORBIDDEN: "没有权限执行此操作。请在桌面应用的手机与网页设置里重新批准这个浏览器。",
-  CAPABILITY_UNAVAILABLE: "桌面后台未运行，此功能暂不可用。",
+  CAPABILITY_UNAVAILABLE: "部分功能暂不可用，请检查桌面应用配置后重试。",
   CORE_UNAVAILABLE: "项目暂时没有响应。你的内容已保留，请稍后重试。",
   CORE_CONNECTION_TIMEOUT: "等待项目连接超时，你的内容已保留，请稍后重试。",
   CORE_EXPLICITLY_STOPPED: "项目已手动停止，请先恢复项目后再继续。",

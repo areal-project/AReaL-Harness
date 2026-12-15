@@ -1,15 +1,19 @@
 import { cn } from "@/components/lib/utils.js";
 import { useI18n } from "./i18n/IntlProvider.js";
+import { Button } from "./components/ui/button.js";
+import { useOpenSettings } from "./settings/openSettingsContext.js";
 
-// The welcome view is text only and does not imply a Core task was created.
 export function ConversationDraftEmptyState({
   projectName,
+  needsModel,
   className,
 }: {
   projectName?: string;
+  needsModel?: boolean;
   className?: string;
 }) {
   const { t } = useI18n();
+  const openSettings = useOpenSettings();
   return (
     <div className={cn("draft-task-prompt", className)} data-testid="draft-task-prompt">
       <p>
@@ -23,6 +27,11 @@ export function ConversationDraftEmptyState({
           t("chat.draft.promptGeneric")
         )}
       </p>
+      {needsModel && openSettings && (
+        <Button variant="default" onClick={() => openSettings("providers")}>
+          {t("chat.composer.connectModel")}
+        </Button>
+      )}
     </div>
   );
 }

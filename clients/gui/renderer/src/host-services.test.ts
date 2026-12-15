@@ -393,6 +393,81 @@ it("reads queued attachment bytes from the original Host project in bounded chun
   }
 });
 
+it("reports degraded workbench capabilities independently of the running Host until each recovers", async () => {
+  const wire = transport();
+  const failed = new Set(["providers.read", "worktree.project.add"]);
+  let releaseFailure: (() => void) | undefined;
+  let holdProvider = false;
+  const services = createHostReadServices(
+    undefined,
+    options(async (lifecycle) => {
+      const base = await wire.factory(lifecycle);
+      return {
+        ...base,
+        status: {
+          hostId: "host",
+          generation: "host-gen",
+          state: "running",
+          projects: [],
+          restartPending: false,
+          stopIntent: false,
+          capabilities: [],
+        },
+        identity: { ...base.identity, writeMethods: [...failed] },
+        transport: {
+          ...base.transport,
+          async write(method) {
+            if (failed.has(method)) {
+              if (method === "providers.read" && holdProvider)
+                await new Promise<void>((resolve) => {
+                  releaseFailure = resolve;
+                });
+              throw Object.assign(new Error("Host command failed"), {
+                code: "CAPABILITY_UNAVAILABLE",
+              });
+            }
+            return method === "providers.read"
+              ? { data: [] }
+              : { projectId: "0123456789abcdef01234567" };
+          },
+        },
+      };
+    }),
+  );
+  try {
+    await until(services);
+    const add = () => services.chooseProject((register) => register("/fixture/workspace"));
+    const providers = () => services.workbench!.call("providers", { operation: "list" });
+    const status = services.reads!.status;
+    const changed = vi.fn();
+    const unsubscribe = services.reads!.subscribe(changed);
+    expect(status()).toMatchObject({ connection: "ready", value: { state: "running" } });
+    await expect(add()).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    expect(status()).toMatchObject({
+      connection: "ready",
+      value: { state: "running" },
+      degraded: true,
+    });
+    expect(changed).toHaveBeenCalled();
+    await expect(providers()).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    failed.delete("worktree.project.add");
+    await add();
+    expect(status()).toMatchObject({ degraded: true });
+    holdProvider = true;
+    const stale = providers();
+    await vi.waitFor(() => expect(releaseFailure).toBeDefined());
+    failed.delete("providers.read");
+    await providers();
+    expect(status()).not.toHaveProperty("degraded", true);
+    releaseFailure!();
+    await expect(stale).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    expect(status()).not.toHaveProperty("degraded", true);
+    unsubscribe();
+  } finally {
+    disposeHostReadServices(services);
+  }
+});
+
 it("registers a browser-selected project through Host and refreshes the Shell", async () => {
   const wire = transport();
   const register = vi.fn().mockResolvedValue({ projectId: "0123456789abcdef01234567" });

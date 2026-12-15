@@ -58,8 +58,8 @@ export const errorMessages = {
     en: "This device's permissions just changed. Refresh and try again.",
   },
   "errors.CAPABILITY_UNAVAILABLE": {
-    "zh-CN": "这个功能现在用不了，桌面应用可能没有打开。打开桌面应用后再试。",
-    en: "This feature isn't available right now. The desktop app may be closed. Open it and try again.",
+    "zh-CN": "部分功能暂不可用，请检查桌面应用配置后重试。",
+    en: "Some features are unavailable. Check your desktop app configuration and try again.",
   },
   "errors.CORE_UNAVAILABLE": {
     "zh-CN": "项目暂时没有响应。你的内容已保留，请稍后重试。",

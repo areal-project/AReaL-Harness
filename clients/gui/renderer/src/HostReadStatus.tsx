@@ -5,6 +5,7 @@ import type { PlatformServices } from "./services.js";
 const STATE_MESSAGES: Record<string, MessageId> = {
   ready: "hostRead.state.ready",
   running: "hostRead.state.running",
+  degraded: "hostRead.state.degraded",
   connecting: "hostRead.state.connecting",
   reconnecting: "hostRead.state.reconnecting",
   stale: "hostRead.state.stale",
@@ -15,7 +16,12 @@ const STATE_MESSAGES: Record<string, MessageId> = {
 export function HostReadStatus({ reads }: { reads: NonNullable<PlatformServices["reads"]> }) {
   const state = useSyncExternalStore(reads.subscribe, reads.status);
   const { t } = useI18n();
-  const key = state.connection === "ready" ? (state.value?.state ?? "ready") : state.connection;
+  const key =
+    state.connection === "ready"
+      ? state.degraded
+        ? "degraded"
+        : (state.value?.state ?? "ready")
+      : state.connection;
   const status = t(STATE_MESSAGES[key] ?? "hostRead.state.unknown");
   return (
     // 只给辅助技术与验收读；可见的话会排在 #root 之外把页面撑高。

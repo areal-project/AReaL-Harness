@@ -5,7 +5,13 @@ import type { Action, Data } from "../services.js";
 import { errorCode } from "../errors/errorCopy.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 export type SettingsProps = { project: Data; thread?: Data; action: Action };
-export function useResource(load: () => Promise<Data>, identity: string) {
+export function useResource(
+  load: () => Promise<Data>,
+  identity: string,
+  describeError?: (cause: unknown) => string,
+) {
+  const describe = useRef(describeError);
+  describe.current = describeError;
   const loader = useRef(load);
   loader.current = load;
   const epoch = useRef(0);
@@ -27,9 +33,10 @@ export function useResource(load: () => Promise<Data>, identity: string) {
           ...s,
           loading: false,
           error:
-            errorCode(error) === "DISCONNECTED"
+            describe.current?.(error) ??
+            (errorCode(error) === "DISCONNECTED"
               ? currentErrorText(error)
-              : (error as Error).message,
+              : (error as Error).message),
         }));
       return undefined;
     }
