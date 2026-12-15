@@ -701,13 +701,7 @@ export function useReadingPosition(
     },
     hasActiveUserUpwardGesture: () => activeUserGesture() === "up",
     hasUnconsumedUserUpwardInput,
-    hasUnconsumedWheelMovement: (top: number) => {
-      if (!isWheelMomentumActive()) return false;
-      const direction = unconsumedUserInput();
-      const previous = readingViews.get(activeOwner.current ?? owner);
-      if (!direction || !previous) return false;
-      return direction === "up" ? top < previous.top - 0.5 : top > previous.top + 0.5;
-    },
+    hasUnconsumedWheelInput: () => isWheelMomentumActive() && !!unconsumedUserInput(),
     consumeUserGesture,
     markWheelMomentumActive,
     clearWheelMomentum,

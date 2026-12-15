@@ -523,10 +523,14 @@ export function useReadingLayout(
       } else if (
         state.kind === "holding" &&
         (widthReflow?.isActive() || readingViewport.current?.width !== element.clientWidth) &&
-        position.hasUnconsumedWheelMovement(element.scrollTop)
+        position.hasUnconsumedWheelInput()
       ) {
-        // 尺寸变化会推迟 scroll 落账。只接管本次新位移，避免惯性窗口内后续拖宽丢失文字锚点。
-        position.consumeUserGesture();
+        // 尺寸回调可能早于原生滚轮位移，不能先恢复旧段落。等位移落账后，
+        // 即使惯性窗口仍在，也要让后续拖宽继续使用文字锚点。
+        const previous = readingViews.get(activeOwner.current ?? owner);
+        if (previous && Math.abs(element.scrollTop - previous.top) > 0.5) {
+          position.consumeUserGesture();
+        }
         widthReflow?.cancel({ clearAnchor: true });
         const anchor = readingDom.readingAnchor(element);
         if (anchor) reading.current = attachHoldingAnchor(state, anchor);

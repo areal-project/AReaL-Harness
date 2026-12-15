@@ -390,8 +390,14 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     position.updateReading();
     scroller.writes.length = 0;
 
-    // 首次变宽时 scroll 先于尺寸对账，须保留滚轮位移。
+    // 文字重排后段落锚点已过时。若尺寸回调早于原生滚轮位移，不能拉回旧段落或提前消费输入。
+    scroller.anchorDocTop += 36;
     scroller.dispatch("wheel", { deltaY, deltaMode: 0 });
+    scroller.clientWidth = 1020;
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(2800);
+
+    // 下一帧 scroll 先于尺寸对账，须保留滚轮位移。
     scroller.clientWidth = 1040;
     scroller.setRawScrollTop(2800 + deltaY);
     position.updateReading();
