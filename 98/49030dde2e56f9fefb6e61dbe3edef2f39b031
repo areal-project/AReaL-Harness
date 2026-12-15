@@ -1,0 +1,57 @@
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_47d5691b2d14a6::t_a5893aadaab966 70-71,96-97,99-103
+  s_47d5691b2d14a6::t_7c4e6f80791d66 98,264-300,307-309,324-361,379,450,461-481,536,560-566
+clients/gui/packages/browser-automation/acceptance/mode-b-sidecar.test.cjs
+  s_47d5691b2d14a6::t_f6e791be0f22d5 658-662
+clients/gui/packages/browser-automation/src/modeBBroker.ts
+  s_47d5691b2d14a6::t_588338b979dd8d 80-81
+clients/gui/packages/ui/src/components/tabs/tabs.tsx
+  s_47d5691b2d14a6::t_0ad1dc6d66c7c8 66
+clients/gui/packages/ui/src/workbench/workbench-shell/browser.css
+  s_47d5691b2d14a6::t_a31e261b00893e 1-15,22,27
+clients/gui/renderer/src/app-shell/SidePane.tsx
+  s_47d5691b2d14a6::t_47b937fe40801e 1,138-145,147,157-162,281-288,290,306,316,323,327,455,463,482,487,498-503,506-507,517-526
+clients/gui/renderer/src/app-shell/SidePaneTabTrigger.tsx
+  s_47d5691b2d14a6::t_b34eb5b82018ce 127
+clients/gui/renderer/src/host-browser/RuntimePanel.tsx
+  s_47d5691b2d14a6::t_65c5f1317e2bd7 104-123,160,209,278
+clients/gui/renderer/src/host-browser/desktopInput.test.ts
+  s_47d5691b2d14a6::t_020f05ba3b5994 39-54
+clients/gui/renderer/src/host-browser/desktopInput.ts
+  s_47d5691b2d14a6::t_078cc6e2c18a32 161-171
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_47d5691b2d14a6::t_85b0ac9fe8ff7d 45
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_47d5691b2d14a6::t_9fcdaef7f05425 1161-1170
+clients/gui/renderer/src/state/useWorkbenchShortcuts.test.tsx
+  s_47d5691b2d14a6::t_a432fdf03dda7c 123-144
+clients/gui/renderer/src/state/useWorkbenchShortcuts.ts
+  s_47d5691b2d14a6::t_19afe3845caca2 56-58
+clients/gui/scripts/browser-worker.test.mjs
+  s_47d5691b2d14a6::t_358f5fd832bb8d 239,242-247
+clients/gui/scripts/support/test-browser-args.test.mjs
+  s_47d5691b2d14a6::t_733fb9c4f297c1 21,24-26
+runtime/exec-native/src/bin/areal-browser-worker.rs
+  s_47d5691b2d14a6::t_ac71f39c9775fe 38-46,77,450-462
+scripts/shared-host-schedule-smoke.mjs
+  s_47d5691b2d14a6::t_243525bc9e7b66 552-556
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9849030dde2e56f9fefb6e61dbe3edef2f39b031",
+  "prompts": {},
+  "sessions": {
+    "s_47d5691b2d14a6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a279cd-1ce3-73c3-9a7a-a800199dcc92",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a5893aadaab966": 1
+  }
+}
