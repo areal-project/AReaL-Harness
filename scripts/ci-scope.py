@@ -449,7 +449,12 @@ def requires_immediate_navigation(path):
             )
         )
         or Path(path).name in {"Cargo.lock", "pnpm-lock.yaml", "App.tsx", "workbench.css"}
-        or any(name in path.lower() for name in ("browser", "preview", "shell", "workspacepanel"))
+        or (
+            path.startswith(("clients/gui/renderer/", "clients/gui/packages/"))
+            and any(
+                name in path.lower() for name in ("browser", "preview", "shell", "workspacepanel")
+            )
+        )
     )
 
 
