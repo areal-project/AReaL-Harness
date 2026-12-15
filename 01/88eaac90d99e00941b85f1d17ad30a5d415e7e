@@ -1,9 +1,61 @@
+Makefile
+  s_52543ea7f9fcf2::t_28e62e8a29c75b 388-391
+REVIEW.md
+  s_52543ea7f9fcf2::t_6713a5d7b5961f 25
+clients/gui/README.en.md
+  s_52543ea7f9fcf2::t_45e3ca01e9c0dd 504-505
+clients/gui/README.md
+  s_52543ea7f9fcf2::t_dcf1e4f2d82f75 503-504
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_52543ea7f9fcf2::t_12894903802673 440
+clients/gui/app/src/core/main.cjs
+  s_52543ea7f9fcf2::t_a68afb16e110cc 535,632
+clients/gui/app/src/core/service-client.cjs
+  s_52543ea7f9fcf2::t_432bc4ebda89a5 132,322,453,487-488,495-502,504-521,523-528,530,638,896-904,1142,1144-1145,1151-1163
+clients/gui/package.json
+  s_52543ea7f9fcf2::t_6ebd7af3d5b9c6 46,65
+clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts
+  s_52543ea7f9fcf2::t_963e182089de3a 34,43,441,487
+clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts
+  s_52543ea7f9fcf2::t_5cfe4a51109569 49
+clients/gui/packages/workbench/client/desktop-contract/types/desktop-control.ts
+  s_52543ea7f9fcf2::t_ebddaf1cbc7ffe 68,253-280
+clients/gui/packages/workbench/client/shell-ipc.ts
+  s_52543ea7f9fcf2::t_54acd969da3064 15
+clients/gui/renderer/src/App.tsx
+  s_b8a8b38e36b234::t_724cd46cfabf4f 560,582
+clients/gui/renderer/src/desktop-services.ts
+  s_52543ea7f9fcf2::t_201e8d610f392a 142-143,160
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_b8a8b38e36b234::t_a9cd43c42c7a23 521-522
 clients/gui/renderer/src/views/WorkbenchSettings.tsx
-  s_429162caad4a4b::t_bf922678bb7dc8 99,135,137
+  s_b8a8b38e36b234::t_687a64bc55f3e8 99,135,137
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_52543ea7f9fcf2::t_34e05d7777bc7f 56-57
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_52543ea7f9fcf2::t_8b6e90d1add9bf 221-225,227-229,231-241,243,276-278,295,311-312,317-318,558,601,622,625,655,687,1605,1733,1743
+clients/gui/scripts/host-quit.test.cjs
+  s_52543ea7f9fcf2::t_29275c4dfd684a 283,287,289
+clients/gui/scripts/test-manifest.json
+  s_b8a8b38e36b234::t_a5d166948fc3ac 250,258
+docs/api/host.en.md
+  s_b8a8b38e36b234::t_69d1678ca2b992 28
+docs/api/host.md
+  s_b8a8b38e36b234::t_f07f8d60022302 28
+docs/api/local-service.en.md
+  s_52543ea7f9fcf2::t_4eb7b38416e4b6 5,169
+docs/api/local-service.md
+  s_52543ea7f9fcf2::t_f1f4cf0a6f6d2d 5,169
+docs/design/architecture.en.md
+  s_52543ea7f9fcf2::t_5d0b110dd410e7 111
+docs/design/architecture.md
+  s_52543ea7f9fcf2::t_e46fb034a9a01d 110
+scripts/check-transitional-baseline.json
+  s_52543ea7f9fcf2::t_8ec69bc2cc6dff 70
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "0188eaac90d99e00941b85f1d17ad30a5d415e7e",
   "prompts": {},
   "humans": {
@@ -12,11 +64,19 @@ clients/gui/renderer/src/views/WorkbenchSettings.tsx
     }
   },
   "sessions": {
-    "s_429162caad4a4b": {
+    "s_52543ea7f9fcf2": {
       "agent_id": {
         "tool": "codex",
-        "id": "01a25083-376a-7111-b5d1-6fd7825cbb10",
-        "model": "arena/gpt-6.2-astra"
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
       },
       "human_author": "成易 <chengyi.zc@antgroup.com>"
     }
