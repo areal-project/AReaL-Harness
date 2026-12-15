@@ -15,9 +15,9 @@ type Entry = {
 export const ERROR_CODES = {
   FORBIDDEN: { action: "openSettings", retryable: false },
   CAPTURE_BLOCKED: { message: "errors.FORBIDDEN", action: "none", retryable: false },
-  CONTROL_BUSY: { message: "errors.RESOURCE_BUSY", action: "refresh", retryable: false },
+  CONTROL_BUSY: { action: "refresh", retryable: false },
   ID_CONFLICT: { message: "errors.INVALID_PARAMS", action: "refresh", retryable: false },
-  PROVIDER_LOST: { message: "errors.RESOURCE_UNAVAILABLE", action: "refresh", retryable: false },
+  PROVIDER_LOST: { action: "refresh", retryable: false },
   STALE_EPOCH: { message: "errors.RESYNC_REQUIRED", action: "refresh", retryable: false },
   STALE_GENERATION: { message: "errors.SOURCE_CHANGED", action: "refresh", retryable: false },
   GRANT_CHANGED: { action: "refresh", retryable: false },
@@ -172,12 +172,17 @@ function field(value: unknown, key: string): unknown {
     : undefined;
 }
 
+function receiptErrorCode(cause: unknown, commandKind?: unknown) {
+  if (field(cause, "submissionUnknown") === true || commandKind === "unknown")
+    return "SUBMISSION_UNKNOWN";
+}
+
 export function errorCode(cause: unknown): string | undefined {
   for (const candidate of [cause, field(cause, "error")]) {
     const code = field(candidate, "code") ?? field(candidate, "clientCode");
     if (typeof code === "string" && code) return code;
   }
-  if (field(cause, "submissionUnknown") === true) return "SUBMISSION_UNKNOWN";
+  return receiptErrorCode(cause);
 }
 
 function registered(code: string | undefined): Entry | undefined {
@@ -244,6 +249,21 @@ export function presentError(t: Translate, cause: unknown): PresentedError {
     detail,
     code,
   };
+}
+
+export function presentBrowserError(t: Translate, cause: unknown): PresentedError {
+  if (cause instanceof UiMessageError) return presentError(t, cause);
+  // 清理未确认时，内部的 PROVIDER_LOST 只作诊断，不能把未知结果说成已经关闭。
+  const code = receiptErrorCode(cause, field(cause, "kind")) ?? errorCode(cause);
+  const shown = presentError(
+    t,
+    code === "STALE_GENERATION" || code === "STALE_EPOCH"
+      ? { code: "PROVIDER_LOST" }
+      : code
+        ? { code }
+        : cause,
+  );
+  return { ...shown, detail: diagnosticDetail(cause) };
 }
 
 /** 只能放一行字的地方用：用户句子在前，详情不显示。 */

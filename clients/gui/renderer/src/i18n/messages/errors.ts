@@ -193,6 +193,14 @@ export const errorMessages = {
     "zh-CN": "要打开的内容已不存在，或暂时打不开。",
     en: "This item no longer exists or can't be opened right now.",
   },
+  "errors.CONTROL_BUSY": {
+    "zh-CN": "浏览器正忙，请稍后再试。",
+    en: "The browser is busy. Try again in a moment.",
+  },
+  "errors.PROVIDER_LOST": {
+    "zh-CN": "页面已失效，请关闭标签页后重新打开。",
+    en: "This page is no longer available. Close the tab and reopen it.",
+  },
   "errors.RESOURCE_BUSY": {
     "zh-CN": "这项内容正在被使用，请稍后再试。",
     en: "This item is in use. Try again in a moment.",

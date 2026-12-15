@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm, realpath } from "node:fs/promises";
+import { copyFileSync } from "node:fs";
+import { copyFile, chmod, mkdtemp, mkdir, writeFile, rm, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { resolveAcceptanceBinary } from "./acceptance-binary.mjs";
+import { resolveAcceptanceBinary, resolveBrowserWorker } from "./acceptance-binary.mjs";
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "acceptance-binary-"));
@@ -32,4 +33,38 @@ test("an explicitly selected old build fails before starting a Host", async (t) 
     resolveAcceptanceBinary(root, join(root, ".local/dev-bin/areal")),
     /0\.1\.8.*0\.1\.20.*make build/,
   );
+});
+
+test("browser smoke reuses the worker beside the selected Core without Cargo", async (t) => {
+  const root = await fixture(t);
+  const core = join(root, ".local/dev-bin/areal");
+  const worker = join(root, ".local/dev-bin/areal-browser-worker");
+  await copyFile(process.execPath, worker);
+  assert.equal(await resolveBrowserWorker(root, core, assert.fail), worker);
+  await chmod(worker, 0o600);
+  await assert.rejects(resolveBrowserWorker(root, core, assert.fail), { code: "EACCES" });
+});
+
+test("missing browser worker builds the locked local binary and checks the output", async (t) => {
+  const root = await fixture(t);
+  const worker = join(root, "target/debug/areal-browser-worker");
+  const core = join(root, ".local/dev-bin/areal");
+  const build = (command, args, options) => {
+    assert.equal(command, "cargo");
+    assert.deepEqual(args, [
+      "build",
+      "--locked",
+      "-p",
+      "areal-runtime-exec-native",
+      "--bin",
+      "areal-browser-worker",
+    ]);
+    assert.equal(options.cwd, root);
+    copyFileSync(process.execPath, worker);
+  };
+  await assert.rejects(
+    resolveBrowserWorker(root, core, () => {}),
+    { code: "ENOENT" },
+  );
+  assert.equal(await resolveBrowserWorker(root, core, build), worker);
 });

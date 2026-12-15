@@ -86,6 +86,7 @@ _REQUIRED_EXECUTABLES: dict[tuple[str, str], tuple[str, ...]] = {
         "areal-runtime",
         "areal-runtime-fs",
         "areal-runtime-reaper",
+        "areal-browser-worker",
         "shells/bash",
         "shells/sh",
     ),
@@ -376,7 +377,7 @@ def git_head_revision(root: Path) -> str:
 def wipe_core_outputs(target_dir: Path) -> None:
     if not target_dir.exists():
         return
-    for name in ("areal", VERIFICATION_RECEIPT_NAME, "shells"):
+    for name in ("areal", "areal-browser-worker", VERIFICATION_RECEIPT_NAME, "shells"):
         path = target_dir / name
         if path.is_symlink() or path.is_file():
             path.unlink(missing_ok=True)

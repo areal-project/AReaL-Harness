@@ -15,7 +15,9 @@ import {
 import { Globe } from "lucide-react";
 
 import type { Action, Data } from "./services.js";
-import { Button } from "@areal/ui";
+import { Button, TitleTooltip } from "@areal/ui";
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { presentBrowserError } from "./errors/errorCopy.js";
 import { viewportPoint } from "@areal/client";
 import type { PlatformServices } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -49,7 +51,7 @@ export function HostBrowserPanel({
   const human = snapshot?.browser?.control === "human";
   const [selection, setSelection] = useState<Selection>();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<unknown>();
   const [ready, setReady] = useState(false);
   const { t } = useI18n();
   const exiting = useContext(PanelExiting);
@@ -57,7 +59,7 @@ export function HostBrowserPanel({
     if (exiting) return;
     const owner = { projectId, threadId, pageId };
     let alive = true;
-    setFailed(false);
+    setFailure(undefined);
     const update = (value: Data | null) => {
       if (alive) {
         setSnapshot(value ?? undefined);
@@ -73,16 +75,14 @@ export function HostBrowserPanel({
             ? prev
             : undefined,
         );
-
-        if (value?.phase === "failed") setFailed(true);
       }
     };
     const unsubscribe = services.onPreviewEvent?.(() => {
       void services
         .preview({ projectId, threadId, operation: "state" })
         .then(update)
-        .catch(() => {
-          if (alive) setFailed(true);
+        .catch((cause) => {
+          if (alive) setFailure(cause);
         });
     });
     const off = services.browserFrames?.((image, size) => {
@@ -99,8 +99,8 @@ export function HostBrowserPanel({
     void services
       .preview({ ...owner, operation: "show" })
       .then(update)
-      .catch(() => {
-        if (alive) setFailed(true);
+      .catch((cause) => {
+        if (alive) setFailure(cause);
       });
     return () => {
       alive = false;
@@ -177,7 +177,7 @@ export function HostBrowserPanel({
           event,
         });
       },
-      () => setFailed(true),
+      () => setFailure(new UiMessageError({ id: "browser.candidate.failed" })),
     );
   }, [
     interactive,
@@ -223,12 +223,12 @@ export function HostBrowserPanel({
   async function perform(fn: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
-    setFailed(false);
+    setFailure(undefined);
     setNotice("");
     try {
       await fn();
-    } catch {
-      setFailed(true);
+    } catch (cause) {
+      setFailure(cause);
     } finally {
       setBusy(false);
     }
@@ -318,6 +318,13 @@ export function HostBrowserPanel({
     });
     setPicking(false);
   }
+  const error = failure ? presentBrowserError(t, failure) : undefined;
+  const message =
+    snapshot?.phase === "failed" && (!error || error.code === "CONTROL_BUSY")
+      ? t("errors.PROVIDER_LOST")
+      : error && !error.code && !(failure instanceof UiMessageError)
+        ? t("browser.candidate.failed")
+        : (error?.message ?? notice);
   return (
     <section className="browser-surface">
       <BrowserToolbar
@@ -420,10 +427,12 @@ export function HostBrowserPanel({
               )}
           </div>
         )}
-        {(failed || notice) && (
-          <div role="alert" className="browser-alert">
-            {notice || t("browser.candidate.failed")}
-          </div>
+        {message && (
+          <TitleTooltip title={error?.detail}>
+            <div role="alert" className="browser-alert">
+              {message}
+            </div>
+          </TitleTooltip>
         )}
       </div>
     </section>

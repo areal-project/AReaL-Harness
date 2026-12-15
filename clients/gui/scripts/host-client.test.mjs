@@ -2426,3 +2426,50 @@ test("hostEnvironment forwards non-secret shell, SSH agent and unrestricted runt
   assert.equal("GITHUB_TOKEN" in env, false, "task credentials must not enter Host process env");
   assert.equal("AREAL_HARNESS_CONFIG" in env, false);
 });
+
+test("desktop browser close preserves the busy reason and diagnostic reference", async (t) => {
+  let transport;
+  await readServer(
+    t,
+    ({ frame, reply, reject }) => {
+      if (frame.method === "hello") {
+        reply({
+          version: 1,
+          hostId,
+          generation,
+          connectionId: "read-connection",
+          gatewayGeneration: generation,
+          negotiatedCapabilities: ["gui-read-v1", "gui-write-v1", "browserServiceV1"],
+          writeMethods: ["browser.close"],
+          writeLimits: {},
+        });
+        return true;
+      }
+      if (frame.method !== "browser.close") return false;
+      reject({ code: "CONTROL_BUSY", message: "Host command failed", diagnosticId: "c450706f" });
+      return true;
+    },
+    {
+      writes: true,
+      browserChannel: {
+        connect(value) {
+          transport = value;
+        },
+      },
+    },
+  );
+  await assert.rejects(
+    transport.write(
+      "browser.close",
+      { scope: "page", userIntent: true },
+      { projectId: project.projectId, serviceGeneration: "core-1" },
+      crypto.randomUUID(),
+    ),
+    (error) => {
+      assert.equal(error.code, "CONTROL_BUSY");
+      assert.match(error.message, /浏览器.*稍后/);
+      assert.match(error.detail, /CONTROL_BUSY.*browser.close.*#c450706f/);
+      return true;
+    },
+  );
+});

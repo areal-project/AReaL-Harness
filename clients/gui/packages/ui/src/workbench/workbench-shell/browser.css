@@ -219,6 +219,7 @@
   pointer-events: none;
 }
 .browser-alert {
+  pointer-events: auto;
   top: var(--spacing-inline);
   bottom: auto;
   border-radius: var(--radius-button);

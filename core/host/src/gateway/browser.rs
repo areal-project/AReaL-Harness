@@ -844,7 +844,11 @@ impl Session {
                     .open(page, params, client.frames);
             }
             let fence = &params["fence"];
-            page.validate(fence)?;
+            if method == "browser.close" {
+                page.validate_close(fence)?;
+            } else {
+                page.validate(fence)?;
+            }
             ensure!(!page.input_pending.get(), "CONTROL_BUSY");
             let state = page.snapshot();
             if method == "browser.page.command" {

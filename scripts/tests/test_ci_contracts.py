@@ -758,6 +758,13 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("core-contract-shards", workflow)
         core = workflow.split("  core-contracts:\n", 1)[1].split("  smoke:\n", 1)[0]
         smoke = workflow.split("  smoke:\n", 1)[1].split("  linux-feasibility:\n", 1)[0]
+        self.assertEqual(smoke.count("~/Library/Caches/ms-playwright"), 1)
+        self.assertIn("contains(matrix.items, 'smoke:test:browser-navigation')", smoke)
+        self.assertIn("require('playwright-core/package.json').version", smoke)
+        self.assertIn(
+            "gui-playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-v1",
+            smoke,
+        )
         self.assertIn("name: macOS Core contracts\n", core)
         self.assertIn("needs: [scope, smoke]", core)
         self.assertIn("needs.smoke.result", core)
@@ -1021,6 +1028,90 @@ class CiContracts(unittest.TestCase):
         self.assertEqual(scope.CI_PLATFORMS["linux-core-contracts"], "linux")
         for group in ("gui-native-checks", "core-contracts", "smoke"):
             self.assertEqual(scope.CI_PLATFORMS[group], "darwin")
+
+    def test_browser_navigation_only_skips_exact_unrelated_pr_inputs(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        check = "smoke:test:browser-navigation"
+        reading = "clients/gui/renderer/src/messages/useReadingLayout.ts"
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            (root / reading).parent.mkdir(parents=True)
+            (root / reading).write_text("export const layout = 1;\n")
+            scope.git(root, "add", ".")
+            scope.git(root, "commit", "-qm", "reading")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            event = Path(directory) / "event.json"
+
+            def plan(name, payload):
+                event.write_text(json.dumps(payload))
+                with patch.dict(
+                    os.environ,
+                    GITHUB_EVENT_NAME=name,
+                    GITHUB_EVENT_PATH=str(event),
+                    GITHUB_REPOSITORY="owner/repo",
+                    GITHUB_SHA=head,
+                ):
+                    return scope.repository_plan(root)
+
+            pr = {
+                "pull_request": {
+                    "base": {"sha": base, "ref": "main", "repo": {"full_name": "owner/repo"}},
+                    "head": {"sha": head},
+                }
+            }
+            push = plan("push", {"before": base, "after": head})
+            for full in (
+                push,
+                plan("merge_group", {"merge_group": {"base_sha": base, "head_sha": head}}),
+                plan("workflow_dispatch", {"inputs": {"comparison_base": base}}),
+                plan("pull_request", {}),
+            ):
+                self.assertIn(check, {item["id"] for item in full["items"]})
+
+            release = copy.deepcopy(pr)
+            release["pull_request"]["base"]["ref"] = "release"
+            self.assertIn(check, {item["id"] for item in plan("pull_request", release)["items"]})
+            narrow = plan("pull_request", pr)
+            smoke = [item["id"] for item in narrow["items"] if item["group"] == "smoke"]
+            full_smoke = {item["id"] for item in push["items"] if item["group"] == "smoke"}
+            self.assertCountEqual(smoke, full_smoke - {check})
+            rows = scope.smoke_shards(narrow, manifest)["include"]
+            self.assertCountEqual(smoke, [i for row in rows for i in row["items"].split(",") if i])
+            _, reports = self.gate_fixture(plan=narrow)
+            groups = scope.WORKFLOW_GROUPS["gui"]
+            self.assertEqual(gate.validate(narrow, reports, groups, event_name="pull_request"), [])
+            self.assertTrue(gate.validate(narrow, reports[:-1], groups, event_name="pull_request"))
+
+            for path in (
+                "core/host/src/lib.rs",
+                "clients/gui/renderer/src/app-shell/WorkbenchShell.tsx",
+                "clients/gui/renderer/src/Preview.tsx",
+                "runtime/exec-native/src/lib.rs",
+                "clients/gui/packages/browser-automation/src/index.ts",
+                "clients/gui/packages/client/src/index.ts",
+                "clients/gui/renderer/src/host-browser/HostBrowserPanel.tsx",
+                "clients/gui/renderer/src/WorkspacePanel.tsx",
+                "clients/gui/renderer/src/useWorkspacePreview.ts",
+                "clients/gui/renderer/src/App.tsx",
+                "clients/gui/app/main.ts",
+                "clients/gui/scripts/browser-human-smoke.mjs",
+                "clients/gui/pnpm-lock.yaml",
+                "Cargo.lock",
+                ".github/workflows/gui.yml",
+                "scripts/ci-scope.py",
+                "unknown/input",
+            ):
+                with self.subTest(path=path):
+                    mixed = scope.build_plan(
+                        [reading, path], narrow["source"], manifest, trusted_pr=True
+                    )
+                    self.assertIn(check, {item["id"] for item in mixed["items"]})
+                    self.assertFalse(scope.eligible_for_all_macos([path], scope.impact([path])))
+                    self.assertFalse(scope.is_fast_renderer_path(path))
+                    self.assertTrue(
+                        gate.validate(mixed, reports, groups, event_name="pull_request")
+                    )
 
     def test_dynamic_macos_shards_partition_all_subsets_and_keep_contracts_indivisible(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
@@ -3108,7 +3199,7 @@ class CiContracts(unittest.TestCase):
             "inputHash": "input",
         }
         proof = {"repository": "owner/repo", "baseRef": "main", "rulesetId": 123}
-        renderer = "clients/gui/renderer/src/App.tsx"
+        renderer = "clients/gui/renderer/src/Messages.tsx"
 
         def classify(paths, mode="diff"):
             return scope.build_plan(
@@ -3137,9 +3228,16 @@ class CiContracts(unittest.TestCase):
         for mode in ("error-fallback", "conservative-full"):
             self.assertEqual(classify([renderer], mode)["tiering"]["tier"], "full-native")
         self.assertEqual(classify(["docs/features.md"])["tiering"]["tier"], "full-native")
-        for path in (renderer, "clients/gui/app/main.ts", "runtime/exec-native/src/lib.rs"):
+        self.assertEqual(classify(["core/engine/src/lib.rs"])["tiering"]["tier"], "pr-all-macos")
+        self.assertEqual(classify([renderer])["tiering"]["tier"], "pr-all-macos")
+        for path in (
+            "clients/gui/renderer/src/App.tsx",
+            "clients/gui/app/main.ts",
+            "runtime/exec-native/src/lib.rs",
+        ):
             plan = classify([path])
-            self.assertEqual(plan["tiering"]["tier"], "pr-all-macos")
+            self.assertEqual(plan["tiering"]["tier"], "full-native")
+            self.assertTrue(all(i["executionTier"] == "pr-push" for i in plan["items"]))
             if path.startswith("runtime/"):
                 self.assertTrue(scope.plan_requires_full_container(plan, "pull_request"))
                 self.assertEqual(
@@ -3149,7 +3247,7 @@ class CiContracts(unittest.TestCase):
                     ),
                     6,
                 )
-        forged = classify(["core/host/src/client.rs"])
+        forged = classify(["core/engine/src/lib.rs"])
         next(i for i in forged["items"] if i["group"] == "container")["executionTier"] = (
             "merge-queue"
         )
@@ -3491,7 +3589,7 @@ class CiContracts(unittest.TestCase):
             ["clients/gui/bundle-budget.json"],
             ["clients/gui/health-baseline.json"],
             ["clients/gui/design-system-baseline.json"],
-            ["docs/features.md", "clients/gui/renderer/src/App.tsx"],
+            ["docs/features.md", "clients/gui/renderer/src/Messages.tsx"],
         ]
         for paths in allowed_cases:
             with self.subTest(allowed=paths):
@@ -3522,6 +3620,7 @@ class CiContracts(unittest.TestCase):
 
         # 3. 任何白名单外路径（含 app/、非 ui 包、脚本、锁文件、构建配置、Core、未知路径、纯文档、非 diff 模式）闭环回落 full-native。
         disallowed_cases = [
+            ["docs/features.md", "clients/gui/renderer/src/App.tsx"],
             ["clients/gui/app/src/core/main.cjs"],
             ["clients/gui/packages/browser-automation/src/index.ts"],
             ["clients/gui/packages/browser-data/src/index.ts"],

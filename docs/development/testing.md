@@ -98,6 +98,8 @@ pnpm --dir clients/gui test:conversation-reading
 
 PR 工作流按 PR 编号取消旧运行。Verify 和 GUI 的合并组、main 推送与手动运行按 run ID 独立分组，避免共享并发组替换等待中的 main 提交。纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
 
+浏览器导航冒烟仅在可核实的 main 目标 PR 且差异完全属于 `ci-scope.py` 的 `NAVIGATION_UNRELATED` 清单（阅读布局、提示编辑器及其单测）时从 GUI 计划移除。旅程显式要求时仍保留。浏览器、预览、共享外壳、Host、Runtime 和 CI 路径不能通过队列开关推迟此检查。main 推送、合并候选和手动运行保留适用的完整 GUI 计划。导航分片按系统、架构和实际安装的 Playwright 版本缓存浏览器，并使用同次 macOS Core 归档内的 `areal-browser-worker`。
+
 **合并队列与原生门禁。** 默认使用 `full-native`。保留 `ENABLE_MERGE_QUEUE_TIERING=true` 的 `pr-fast-renderer` 白名单。扩展开关 `ENABLE_MERGE_QUEUE_ALL_MACOS=true` 独立生效，两者同时开启时优先按扩展策略判定。只有目标为 `main` 且符合条件的 `pull_request` 才由 Verify 和 GUI 推迟 `native`、`gui-build`、`core-contracts`、`gui-native-checks` 和 `smoke`。适用的 Linux 检查含选中的容器分支仍须全部通过。PR 门禁可以在明确延期后通过。摘要与验证证据逐 ID 标记 `deferred-to-merge-queue`，原生结果由合并候选补齐。
 
 两套计划在检出前读取 [main 当前生效的规则](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)。同一仓库规则集须要求 PR、禁止删除与强推、强制全绿队列，并将 `GUI gate`、`Linux checks and container Runtime`、`Release gate`、`Validate workflow definitions` 绑定到 GitHub Actions。缺少证明、差异不可信、出现未知路径、走回退或修改工作流、计划与门禁定义时，保留原生检查。最终门禁再次读取生效规则并重算计划。已延期后证明失效会阻断本轮，需完整重跑工作流。
