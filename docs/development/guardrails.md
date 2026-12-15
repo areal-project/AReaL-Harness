@@ -7,6 +7,7 @@
 | 规则 | 强制检查（本地与 CI 统一命令） |
 | --- | --- |
 | 公开仓卫生（无内部术语、本机路径、高置信密钥） | `make check-public-hygiene`（`pre-commit` / CI） |
+| Verify 和 GUI checks 仅按 PR 编号或 `main` 推送取消旧运行，合并组和手动运行独立。 | `python3 -m unittest scripts.tests.test_ci_contracts` |
 | macOS 消费矩阵逐项恰好执行一次，同片报告须来自同次执行。适用容器分支二选一。PR 与合并组分别计时。 | `scripts/ci-scope.py` + `scripts/ci-gate.py` + `scripts/ci-timing.py` · `python3 -m unittest scripts.tests.test_ci_contracts` |
 | 扩展 macOS 分层需核实 main 强制队列，延期 ID 逐项显式记录，合并候选适用检查零延期 | `scripts/ci-scope.py` + `scripts/ci-gate.py` + `scripts/verification-evidence.py` · `python3 -m unittest scripts.tests.test_ci_contracts scripts.tests.test_verification` |
 | 层级依赖边界、纯 Rust `areal-client-core` 零 OS/IO 隔离（含 `std` 别名链与 Clippy 禁用）与 Renderer 禁止直连桌面桥接 | `scripts/check-architecture.py`、`clients/client-core/clippy.toml`、`vp check` `areal/no-renderer-desktop-bridge`（`pre-commit` / `pre-push` / CI） |

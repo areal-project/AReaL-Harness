@@ -38,10 +38,10 @@ env:
   CARGO_INCREMENTAL: '0'
   NO_PROXY: 127.0.0.1,localhost
 
-# PR 只保留最新一次；main/手动运行各自独立，避免替换 pending 提交。
+# 每个 PR 和 main 推送各保留最新运行。合并候选、手动运行等按 run ID 隔离。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'push-main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   scope:

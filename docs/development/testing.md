@@ -96,7 +96,9 @@ pnpm --dir clients/gui test:unit renderer/src/readingViews.test.ts
 pnpm --dir clients/gui test:conversation-reading
 ```
 
-PR 工作流按 PR 编号取消旧运行。Verify 和 GUI 的合并组、main 推送与手动运行按 run ID 独立分组，避免共享并发组替换等待中的 main 提交。纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
+PR 工作流按 PR 编号取消旧运行。Verify 和 GUI checks 各自使用 `push-main` 组，让新的 `main` 推送取消同一工作流的旧推送。合并组、手动运行和其他事件按 run ID 隔离。强制合并队列（规则集 #29554267）在合入前验证每个候选 SHA。后续纯文档推送可能中断上一次原生构建的缓存预热。Track red main 只处理成功或失败的推送，忽略取消的运行。
+
+纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
 
 浏览器导航冒烟仅在可核实的 main 目标 PR 且差异完全属于 `ci-scope.py` 的 `NAVIGATION_UNRELATED` 清单（阅读布局、提示编辑器及其单测）时从 GUI 计划移除。旅程显式要求时仍保留。浏览器、预览、共享外壳、Host、Runtime 和 CI 路径不能通过队列开关推迟此检查。main 推送、合并候选和手动运行保留适用的完整 GUI 计划。导航分片按系统、架构和实际安装的 Playwright 版本缓存浏览器，并使用同次 macOS Core 归档内的 `areal-browser-worker`。
 
@@ -458,7 +460,7 @@ macOS 与 Linux 宿主检查使用同一矩阵定义，`fail-fast: false` 保证
 
 [CI](../../.github/workflows/ci.yml) 在 macOS 执行原生 Harness，在 Linux 执行常规回归和 Docker sandbox/文件所有权检查，独立检查 Rust/npm 依赖公告。工作流固定 action commit、使用只读权限并保留失败日志；是否通过以对应提交的运行结果为准。
 
-PR、合并组、`main` 推送和手动运行使用共享计划。`Linux checks and container Runtime` 汇总核对计划中的宿主任务、选定的容器分支、原生 Harness 与依赖审计。仅 PR 取消被新提交取代的运行。
+PR、合并组、`main` 推送和手动运行使用共享计划。`Linux checks and container Runtime` 汇总核对计划中的宿主任务、选定的容器分支、原生 Harness 与依赖审计。仅同一 PR 内的更新和连续的 `main` 推送会取消各自的旧运行。
 
 宿主缓存 Cargo 依赖产物、npm 下载和 uv 包；容器测试同时复用 Runtime 镜像构建层，Docker 使用 BuildKit 的 GitHub Actions 层缓存。缓存命中仍执行测试。Rust 缓存按平台、工具链与依赖清单区分，CI 关闭调试符号和增量编译以缩小构建产物。`cargo-audit` 只缓存固定版本工具，每次仍读取公告并审计锁文件。
 
