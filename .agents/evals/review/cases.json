@@ -1,0 +1,225 @@
+[
+  {
+    "id": "sealed-browser",
+    "kind": "bug",
+    "base_sha": "330c56d2c6a810c1a578794344bb3788fa5c2afe",
+    "head_sha": "9c388832a373d4489596f5e77eb6249bbf84324a",
+    "title": "Verify and lease a pinned browser runtime in the per-user Host (#275)",
+    "category": "runtime",
+    "ground_truth": {
+      "root_cause": "Sealed Node gets --permission and a read grant but no writable session TMPDIR or matching write grant.",
+      "location": "runtime/exec-native/src/bin/areal-browser-worker.rs:Worker::start",
+      "trigger": "Start the packaged worker and let Playwright create temporary artifacts. The permission check rejects the write and browser startup fails.",
+      "fix_ref": {
+        "fix_sha": "483838df30b02b4a6d35984fc2797dfa35d0ca16",
+        "fix_pr": 302
+      }
+    },
+    "pr_number": 275
+  },
+  {
+    "id": "draft-browser",
+    "kind": "bug",
+    "base_sha": "dd082eb14d8d5ec5e4fd2380f6f6bf8825fb1889",
+    "head_sha": "a2337873e1280ea93f65c5a146b514132aa4d9d9",
+    "title": "fix(gui): open browser before sending a message",
+    "category": "navigation",
+    "ground_truth": {
+      "root_cause": "The draft path checks previewOwner immediately after awaiting selectConversation, before React necessarily commits the new owner.",
+      "location": "clients/gui/renderer/src/state/useWorkspacePreview.ts:openBrowser",
+      "trigger": "Open Browser from an unsent draft. If the read resolves before the new thread renders, the guard discards the first click and no page opens.",
+      "fix_ref": {
+        "fix_sha": "37450ecff07e9992b502a50ff4ac7bcbd79461aa",
+        "fix_pr": 301
+      }
+    }
+  },
+  {
+    "id": "mention-refresh",
+    "kind": "bug",
+    "base_sha": "82ad97fe7d8f7ef05cf601ab537019c89aaec8cd",
+    "head_sha": "ea411b2dce73ef675356703459b63a136166e111",
+    "title": "Keep Settings input out of chat and restore browser setup actions (#296)",
+    "category": "editor",
+    "ground_truth": {
+      "root_cause": "An empty tagged Lexical update can leave SKIP_DOM_SELECTION_TAG on the next input when registration has no mention nodes to dirty.",
+      "location": "clients/gui/renderer/src/mentions/pluginMentionMetadata.ts:registerPluginMentionMetadata",
+      "trigger": "Change a plain-text selection, move focus away and refresh the catalog before typing again. The next real edit can skip selection synchronization.",
+      "fix_ref": {
+        "fix_sha": "3f7c3bb631bbeece5cab4890dd1ff6e957fec740",
+        "fix_pr": 298
+      }
+    },
+    "pr_number": 296
+  },
+  {
+    "id": "ensure-io",
+    "kind": "bug",
+    "base_sha": "46acf56b82623be70d16e335e80f7d4dbab756f3",
+    "head_sha": "122019a3a7f5a2b3263a376c8d2e89b669651780",
+    "title": "feat(host): supervise shared projects across CLI clients",
+    "category": "host",
+    "ground_truth": {
+      "root_cause": "Any I/O failure is classified as admissionUnknown without distinguishing pre-dispatch failure from a launch with unknown effects.",
+      "location": "core/host/src/server.rs:finish_mutation",
+      "trigger": "project.ensure reads a missing deployment file in launch::prepare. ENOENT before dispatch leaves an unresolved receipt and check_pending blocks host.stop even when idle.",
+      "fix_ref": {
+        "fix_sha": "bb9fe2e04d6de55e68cfae1f2f6cd425e4dd6c03",
+        "fix_pr": 300
+      }
+    }
+  },
+  {
+    "id": "late-status",
+    "kind": "bug",
+    "base_sha": "d4fe047ee839f972e6e6cf67de8d0610fda6390c",
+    "head_sha": "36e519754939809ffa8da0a3bcdc86bfdc5fe3b2",
+    "title": "fix(host): preserve activity reads and submission recovery",
+    "category": "receipts",
+    "ground_truth": {
+      "root_cause": "The outcome cache unconditionally replaces a confirmed admission with a less certain result on the same connection. The code later moved to host-command-lifecycle.ts.",
+      "location": "clients/gui/renderer/src/host-services.ts:createHostReadServices",
+      "trigger": "Two commandStatus reads for one request overlap. Accepted returns first, then stale pending overwrites both the published outcome and the value returned to the caller.",
+      "fix_ref": {
+        "fix_sha": "eaf677990c5a9158371cb2a17621158dd4c019e7",
+        "fix_pr": 287
+      }
+    }
+  },
+  {
+    "id": "stop-error",
+    "kind": "bug",
+    "base_sha": "fccc52e110696a0b64e9bab03246a31cdbc6f962",
+    "head_sha": "5da8446b407fe4e072791b1845411bd7eb77cfd7",
+    "title": "feat(gui): keep shared Host running on ordinary quit",
+    "category": "receipts",
+    "ground_truth": {
+      "root_cause": "A valid historical receipt clears the shared lifecycleError without checking whether its reference still owns the displayed stop.",
+      "location": "clients/gui/app/src/core/service-client.cjs:acceptHostStop",
+      "trigger": "While an old stop is being reconciled a newer stop fails. The old completed reply then erases the current error.",
+      "fix_ref": {
+        "fix_sha": "eaf677990c5a9158371cb2a17621158dd4c019e7",
+        "fix_pr": 287
+      }
+    }
+  },
+  {
+    "id": "creation-proof",
+    "kind": "bug",
+    "base_sha": "51cec1dff0cdeacf8a351b028ee65044fe01c387",
+    "head_sha": "6f82a968970d6e09ca1b54127a3d33c5198d73a2",
+    "title": "refactor(host): own workbench state and Core connections in Rust",
+    "category": "protocol",
+    "ground_truth": {
+      "root_cause": "Negative creation proof treats unequal coreInstanceId values as retirement even if coverage lacks the ID, and does not bind the proof method.",
+      "location": "core/protocol/src/submissions.rs:reconcile",
+      "trigger": "An empty receipt list plus otherwise matching notAdmitted with missing coverage.coreInstanceId or a different proof method returns accepted=false, allowing unsafe resubmission.",
+      "fix_ref": {
+        "fix_sha": "e897b052b4b7539de97077e13ab5a888a2548eae",
+        "fix_pr": 290
+      }
+    }
+  },
+  {
+    "id": "sidebar-press",
+    "kind": "bug",
+    "base_sha": "3c62c0904d76214c21b881fdbd656ad2642afcdb",
+    "head_sha": "08b22702c7b36e0eb5504316c09538a09d6fe59e",
+    "title": "Unify sidebar navigation and clarify incomplete replies (#281)",
+    "category": "layout",
+    "ground_truth": {
+      "root_cause": "The active scale override covers project rows only. Newly expanded full-width navigation buttons still scale around the center.",
+      "location": "clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css:.project-row > button[aria-controls]:active",
+      "trigger": "Press a left-aligned expanded sidebar link. The icon and label jump sideways while held and snap back on release.",
+      "fix_ref": {
+        "fix_sha": "8bb3d0e1ce277d10b2875251db1504ad9f70ab51",
+        "fix_pr": 292
+      }
+    },
+    "pr_number": 281
+  },
+  {
+    "id": "title-mask",
+    "kind": "bug",
+    "base_sha": "9f908bff03ad3f8740ee5e7832a861706f7ec014",
+    "head_sha": "2d5302dba99b05006fb2f0deb3fd98cea1b9072b",
+    "title": "feat(ui): complete Batch 2 & 3 Codex polish (pin summary pill/glass, turn file summary, side panel tabs, sidebar fade, settings controls)",
+    "category": "layout",
+    "ground_truth": {
+      "root_cause": "An unconditional clip and gradient mask on the title fades its right edge even when the component detects no overflow.",
+      "location": "clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css:.navigation-task-title",
+      "trigger": "Render a sidebar title fitting just inside its available width. The last characters fade without an overflow indication.",
+      "fix_ref": {
+        "fix_sha": "3c62c0904d76214c21b881fdbd656ad2642afcdb",
+        "fix_pr": 283
+      }
+    }
+  },
+  {
+    "id": "progress-signature",
+    "kind": "bug",
+    "base_sha": "daaf5b5924524a9de221d78f1fdb478e49b9f58f",
+    "head_sha": "6d21ced12f96c78ae7cfe157122677c1a446332e",
+    "title": "Align native tool contracts with turn permissions and runtime receipts",
+    "category": "workgroup",
+    "ground_truth": {
+      "root_cause": "The conditional backgroundDescendantsSignalled flag and warning enter the successful_tool progress signature even when cleanup is confirmed.",
+      "location": "core/engine/src/tools.rs:process_output",
+      "trigger": "Repeat the same successful command with unchanged output and workspace. If only one run signals descendants, duplicate detection resets and the workgroup can spend extra budget.",
+      "fix_ref": {
+        "fix_sha": "0907f6ea1be9856a27c13505d98ce89168a97e84",
+        "fix_pr": 289
+      }
+    }
+  },
+  {
+    "id": "classification",
+    "kind": "clean",
+    "base_sha": "50a5bc5427179346c1e48fa850a337d3387429a0",
+    "head_sha": "41008c846e43e79fb02664f05c77617260b98ff4",
+    "title": "refactor(engine): isolate model error classification and HTTP failure diagnostics (#249)",
+    "category": "engine",
+    "ground_truth": null,
+    "pr_number": 249
+  },
+  {
+    "id": "sidebar-rows",
+    "kind": "clean",
+    "base_sha": "24d79a34327973dc7eae3250de96841aa646d96e",
+    "head_sha": "50a5bc5427179346c1e48fa850a337d3387429a0",
+    "title": "refactor(gui): separate conversation sidebar presentation and row selectors (#248)",
+    "category": "navigation",
+    "ground_truth": null,
+    "pr_number": 248
+  },
+  {
+    "id": "stream-decoder",
+    "kind": "clean",
+    "base_sha": "33327c99f33cdcf3d408d16e19b99ea2022a09ce",
+    "head_sha": "58281e475a5aeb4ca6f8090c79b777f9b2f34ed7",
+    "title": "refactor(engine): split model stream decoding by protocol behind Decoder (#243)",
+    "category": "engine",
+    "ground_truth": null,
+    "pr_number": 243
+  },
+  {
+    "id": "native-helpers",
+    "kind": "clean",
+    "base_sha": "534c676ea68999ff8a610a568daf84f90dada047",
+    "head_sha": "ba86d26cf4294f3068dc31a06eed5c5035ccc2c8",
+    "title": "fix(nsh): verify final macOS helpers and forward multiline editor AX identifiers (#259)",
+    "category": "native",
+    "ground_truth": null,
+    "pr_number": 259
+  },
+  {
+    "id": "isolation-gates",
+    "kind": "clean",
+    "base_sha": "58281e475a5aeb4ca6f8090c79b777f9b2f34ed7",
+    "head_sha": "b9f3ef7cf92b9b127645f19811c5e702d3edc2c6",
+    "title": "chore: guard script cleanup and live user data in isolation checks (#245)",
+    "category": "tooling",
+    "ground_truth": null,
+    "pr_number": 245
+  }
+]
