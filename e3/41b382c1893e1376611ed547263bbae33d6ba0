@@ -1,0 +1,88 @@
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_25123633827b76::t_1946915a4ab711 267
+  s_25123633827b76::t_7d4d16ef116a81 266,268-270
+clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx
+  s_25123633827b76::t_7d4d16ef116a81 73,141,204-208,210,639,641-643
+  s_25123633827b76::t_1946915a4ab711 611-619,640
+  s_25123633827b76::t_0e01162136b517 209
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_25123633827b76::t_7d4d16ef116a81 351-352,673,955-959
+clients/gui/renderer/src/host-snapshot.ts
+  s_25123633827b76::t_7d4d16ef116a81 96,724
+clients/gui/packages/client/src/index.ts
+  s_25123633827b76::t_1946915a4ab711 218,277,299-301,880-906
+  s_25123633827b76::t_2d2a08a15eeade 61,215-217,907
+clients/gui/renderer/src/settings/common.tsx
+  s_25123633827b76::t_1946915a4ab711 8-10,12
+  s_25123633827b76::t_d7cae4d45d7dba 11,13-14,36-37,39
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_25123633827b76::t_1946915a4ab711 5,98,459,499-500,522-525
+  s_25123633827b76::t_05f3d70e2416a1 526-532
+design/spec/components/scheduled-tasks.yaml
+  s_25123633827b76::t_1946915a4ab711 76,79-81
+clients/gui/renderer/src/host-services.test.ts
+  s_25123633827b76::t_a716e8469de0ac 399-400,420-424,428,456-458,461-463
+  s_25123633827b76::t_e5e0b54723f567 396-398,401-413,415-419,425,427,429-431,433-434,436-448,450-455,459-460,464-470
+  s_25123633827b76::t_1172c79644d93f 414,426,432,435,449
+clients/gui/renderer/src/ConversationDraftEmptyState.tsx
+  s_25123633827b76::t_7d4d16ef116a81 3-4,8,12,16,30-34
+clients/gui/scripts/thread-schedules-smoke.mjs
+  s_25123633827b76::t_1ef0dcee987f7b 634-636,655,660-662
+  s_25123633827b76::t_4402b04df4be03 798,848
+clients/gui/scripts/support/composer-transitions.mjs
+  s_25123633827b76::t_a716e8469de0ac 360-367,425
+  s_25123633827b76::t_1946915a4ab711 374-380,390,436
+  s_25123633827b76::t_1ef0dcee987f7b 402
+  s_25123633827b76::t_363bd5dc3eeb1e 334-339,359,368-373,381-389,391-401,403-424,426-435,437
+clients/gui/renderer/src/LexicalChatInput.tsx
+  s_25123633827b76::t_7d4d16ef116a81 420,428,475-477,713,1312,1357,1458
+  s_25123633827b76::t_1946915a4ab711 473-474,478,485-486,543-544
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_25123633827b76::t_7d4d16ef116a81 609-610,612-616
+  s_25123633827b76::t_6ada5e2090e5dc 611
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_25123633827b76::t_e5e0b54723f567 296-298,311,314-323,325-363,365
+  s_25123633827b76::t_a716e8469de0ac 74,98,109,174-181
+  s_25123633827b76::t_761a17689d28ec 66-69,73,295,299-310,312-313,324,364,366
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_25123633827b76::t_7d4d16ef116a81 65,68,75,90,98-99,128-132,187-189,200-238,412-413,447
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_25123633827b76::t_7d4d16ef116a81 915-923
+  s_25123633827b76::t_d7cae4d45d7dba 855-856
+clients/gui/packages/client/src/websocket.ts
+  s_25123633827b76::t_43442533976113 20
+clients/gui/renderer/src/HostReadStatus.tsx
+  s_25123633827b76::t_706fa5e5eb92ef 8,19-24
+clients/gui/renderer/src/host-services.ts
+  s_25123633827b76::t_a915e4d6703c81 635
+clients/gui/renderer/src/i18n/messages/browserHost.ts
+  s_25123633827b76::t_4de4fb8f13e649 104-107
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_25123633827b76::t_a22d8d9de7012b 61-62
+clients/gui/renderer/src/state/useWorkbenchNavigation.ts
+  s_25123633827b76::t_23e1532e1e9f64 1-2,60-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e341b382c1893e1376611ed547263bbae33d6ba0",
+  "prompts": {},
+  "sessions": {
+    "s_25123633827b76": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274f3-4635-7ac2-a5ad-50bafa61774a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1946915a4ab711": 5,
+    "t_1ef0dcee987f7b": 5,
+    "t_7d4d16ef116a81": 5,
+    "t_a716e8469de0ac": 5,
+    "t_d7cae4d45d7dba": 5,
+    "t_e5e0b54723f567": 5
+  }
+}
