@@ -410,6 +410,16 @@
     "requires": ["browser", "gui-build", "git"]
   },
   {
+    "script": "test:workspace-ux",
+    "ciSmoke": "workspace-ux",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["navigation", "conversation", "composer"],
+    "requires": ["browser", "gui-build", "git"],
+    "testFiles": ["scripts/support/workspace-frames.mjs"],
+    "notes": "Real React workspace with fixture services. Samples route, panel, resize and selection frames and exercises composer gestures in Chromium."
+  },
+  {
     "script": "test:navigation-cache",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],

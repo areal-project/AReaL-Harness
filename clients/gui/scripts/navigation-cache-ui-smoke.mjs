@@ -1,3 +1,4 @@
+import { checkWorkspaceFrames, observePanelLocks } from "./support/workspace-frames.mjs";
 import { checkComposerPointer } from "./support/composer-pointer.mjs";
 import {
   checkComposerTransitions,
@@ -17,6 +18,7 @@ import { makeTempDir } from "./support/temp.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
 const { chromium } = require("playwright-core");
+const workspaceUX = process.argv.includes("--workspace-ux");
 const baseline = process.argv.includes("--baseline");
 const evidence = await makeTempDir("areal-navigation-cache-");
 const sources = [
@@ -27,6 +29,7 @@ const sources = [
   "renderer/test-fixtures/composer-transitions.ts",
   "scripts/support/composer-transitions.mjs",
   "scripts/support/composer-pointer.mjs",
+  "scripts/support/workspace-frames.mjs",
   "renderer/src/prompt-editor/useComposerFocus.ts",
   "renderer/src/prompt-editor/useSendClickGuard.ts",
   "packages/ui/src/conversation/composer-surface/composer-surface.css",
@@ -44,7 +47,7 @@ const sourceHashes = Object.fromEntries(
 );
 const vite = await createRendererSmokeServer({
   entry: "test-fixtures/navigation-cache.tsx",
-  server: { hmr: false, watch: null },
+  server: { watch: null },
   plugins: [
     {
       name: "navigation-cache-measurement",
@@ -100,7 +103,7 @@ const report = {
   design: {
     interaction: "NAV",
     rules: ["NAV-CONTEXT-01", "NAV-DEFAULT-01", "R-UI-COMMON-005"],
-    viewport: { width: 1280, height: 960 },
+    viewport: workspaceUX ? { width: 1320, height: 850 } : { width: 1280, height: 960 },
     theme: "light",
     locale: "zh-CN",
   },
@@ -114,9 +117,31 @@ try {
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     headless: true,
   });
+  const url = `http://127.0.0.1:${vite.httpServer.address().port}/__navigation-cache.html`;
+  if (workspaceUX) {
+    const page = await browser.newPage({
+      viewport: { width: 1320, height: 850 },
+      reducedMotion: "no-preference",
+    });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(url + "?composer=reading");
+    report.frameIntervalsMs = await checkWorkspaceFrames(page);
+    await page.close();
+    report.pointer = await checkComposerPointer(browser, url, evidence);
+    assert.deepEqual(errors, []);
+  } else await checkNavigation(url);
+  report.passed = true;
+} finally {
+  await browser?.close();
+  await vite.close();
+  await writeFile(join(evidence, "report.json"), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({ ...report, evidence }));
+}
+
+async function checkNavigation(url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/__navigation-cache.html`);
+  await page.goto(url);
   await page.getByTestId("task-item-thread-0-39").first().waitFor();
   await page.getByRole("button", { name: "收起侧栏", exact: true }).waitFor();
   report.before = await page.evaluate(() => ({ ...window.navigationCounts }));
@@ -309,12 +334,6 @@ try {
     ),
     false,
   );
-  report.passed = true;
-} finally {
-  await browser?.close();
-  await vite.close();
-  await writeFile(join(evidence, "report.json"), JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ ...report, evidence }));
 }
 
 async function checkNotice(page, notice, layout, label, evidence) {
@@ -579,24 +598,7 @@ async function checkPanelMotion(browser, url) {
     const close = page.getByRole("button", { name: "关闭面板", exact: true });
     await close.waitFor();
     await page.locator(".work-surface:not([data-panel-transition])").waitFor();
-    // 切换会话的两次布局提交都不得锁宽或启动面板动画，即使两边的面板开关不同。
-    await page.evaluate(() => {
-      const surface = document.querySelector(".work-surface");
-      window.panelLocks = [];
-      new MutationObserver((records) => {
-        for (const record of records) {
-          if (
-            record.attributeName === "data-panel-transition" ||
-            record.oldValue?.includes("flex:")
-          )
-            window.panelLocks.push(record.attributeName);
-        }
-      }).observe(surface, {
-        attributes: true,
-        attributeOldValue: true,
-        attributeFilter: ["style", "data-panel-transition"],
-      });
-    });
+    await page.evaluate(observePanelLocks);
     for (const id of ["C", "B"]) {
       await page
         .getByTestId("task-item-" + id)

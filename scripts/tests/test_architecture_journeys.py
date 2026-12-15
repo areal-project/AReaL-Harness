@@ -122,6 +122,8 @@ class ArchitectureAndJourneys(unittest.TestCase):
                     for shard in scope.browser_matrix(plan)["include"]
                     for check in shard["items"].split(",")
                 ]
+                self.assertEqual(items.count("smoke:test:workspace-ux"), 1)
+                self.assertEqual(browser.count("smoke:test:workspace-ux"), 1)
                 for check in [nav, plugin, audit]:
                     self.assertEqual(items.count(check), expected.count(check))
                     self.assertEqual(browser.count(check), expected.count(check))
