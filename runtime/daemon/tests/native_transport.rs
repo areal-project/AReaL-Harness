@@ -507,6 +507,19 @@ async fn native_hook_group_allows_progress_without_releasing_foreign_exclusion()
         detach: false,
         limits: LimitRequest::default(),
     };
+    // macOS 的启动回执只确认沙箱程序已派生。先独立验证首次 shell 写入及清理，
+    // 再在原有的并发窗口内要求两个 Hook 同时就绪。
+    #[cfg(target_os = "macos")]
+    {
+        let probe = client
+            .start(command(root.clone(), ": > sandbox-ready"))
+            .await
+            .unwrap();
+        let result = client.wait(&probe.process_id).await.unwrap();
+        assert_eq!(result.exit_code, Some(0), "{result:?}");
+        assert!(result.cleanup_confirmed);
+        assert!(dir.path().join("sandbox-ready").is_file());
+    }
     // 标记由已准入的 shell 直接写入，避免把额外启动 touch 的耗时计入并发就绪检查。
     let first = client
         .start(command(
@@ -528,7 +541,13 @@ async fn native_hook_group_allows_progress_without_releasing_foreign_exclusion()
         }
     })
     .await
-    .unwrap();
+    .unwrap_or_else(|_| {
+        panic!(
+            "concurrent hooks did not become ready: hook-one={}, hook-two={}",
+            dir.path().join("hook-one").exists(),
+            dir.path().join("hook-two").exists()
+        )
+    });
     let foreign = {
         let client = client.clone();
         let req = command(root, ": > foreign");
