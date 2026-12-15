@@ -655,14 +655,11 @@ if (process.env.MODE_B_RUNTIME) {
       const origin = "http://127.0.0.1:" + site.address().port;
       const stop = await serveModeB(socket, {
         runtime: process.env.MODE_B_RUNTIME,
-        displaySession: {
-          AREAL_BROWSER_TEST_KEYCHAIN: "1",
-          ...Object.fromEntries(
-            ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"]
-              .filter((k) => process.env[k])
-              .map((k) => [k, process.env[k]]),
-          ),
-        },
+        displaySession: Object.fromEntries(
+          ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"]
+            .filter((k) => process.env[k])
+            .map((k) => [k, process.env[k]]),
+        ),
         headed: true,
         worker,
         chromium: await pin(chromium.executablePath()),

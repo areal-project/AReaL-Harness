@@ -67,6 +67,8 @@ function Fixture(){
   return <input aria-label="Draft" autoFocus/>;
 }
 function Panel(){
+  const [tool,selectTool]=useState("");
+  const [multi,setMulti]=useState(false);
   const [mode,setMode]=useState("page");
   const [layout,setLayout]=useState("split");
   const owner={projectId:"p",threadId:"t",pageId:"page"};
@@ -91,12 +93,14 @@ function Panel(){
     }
   };
   const thread={turns:[{status:"inProgress",items:ai?[{tool:"browser_v1",status:"inProgress"}]:[]}]};
-  window.controls={setMode,setApplicationPreferences,refs:()=>readConversationSelections(conversationSelectionScope("p","t"))};
-  const active=mode==="prep"?"preview":"browser:page";
-  return <SidePane active={active} workspaceKey="p" ownerTaskId="t" names={[active]} dirtyFiles={{}}
-    onChange={()=>{}} onHide={()=>{}} canClose={()=>true} onSelect={name=>{if(name==="preview")setMode("empty")}}
-    titleFor={()=>mode==="empty"?"新标签页":"Example"} workspaceView={{mode:layout,title:"Chat",onChange:setLayout}}
-    render={()=>mode==="prep"?<RuntimePanel {...owner} request={async()=>({...window.statusData,phase:"installing",operationId:"op",received:124*1048576,bytes:193*1048576})} launch={{targetUrl:url}}/>:
+  window.controls={setMode,setMulti,setApplicationPreferences,refs:()=>readConversationSelections(conversationSelectionScope("p","t"))};
+  const active=tool || (mode==="prep"?"preview":"browser:page");
+  const titles={"browser:a":"google.com","browser:b":"新标签页","browser:c":"新标签页","browser:d":"google.com"};
+  const names=multi?[...Object.keys(titles),"browser:page"]:["browser:page"];
+  return <SidePane active={active} workspaceKey="p" ownerTaskId="t" names={mode==="prep"?[active]:tool?[...names,tool]:names} onNewSide={()=>{}} dirtyFiles={{}}
+    onChange={()=>{}} onHide={()=>{}} canClose={()=>true} onSelect={name=>{if(name==="preview")setMode("empty");else selectTool(name.startsWith("browser:")?"":name)}}
+    titleFor={name=>titles[name]??(name==="browser:page"?(mode==="empty"?"新标签页":"Example"):undefined)} workspaceView={{mode:layout,title:"Chat",onChange:setLayout}}
+    render={()=>tool?<div>{tool}</div>:mode==="prep"?<RuntimePanel {...owner} request={async()=>({...window.statusData,phase:"installing",operationId:"op",received:124*1048576,bytes:193*1048576})} launch={{targetUrl:url}}/>:
       <HostBrowserPanel key={mode} {...owner} services={api} thread={thread}/>}/>;
 }
 createRoot(document.getElementById("root")).render(<ApplicationIntlProvider>{location.search ? <Panel/> : <Fixture/>}</ApplicationIntlProvider>);
@@ -257,13 +261,52 @@ try {
     await label("AI 正在操作页面").waitFor({ state: "hidden" });
     assert.equal(await page.getByRole("alert").count(), 0);
   }
-  await button("新建标签页").click();
+  const settle = () =>
+    page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+          .map((a) => a.finished.catch(() => {})),
+      ),
+    );
+  const launcher = button("打开侧边面板标签页");
+  const item = (name) => page.getByRole("menuitem", { name });
+  await launcher.click();
+  await item("搜索标签页").click();
+  await page.getByPlaceholder("搜索标签页…").waitFor();
+  await page.keyboard.press("Escape");
+  await launcher.click();
+  assert.match(
+    await page.getByRole("menuitem").first().innerText(),
+    /^新建浏览器标签页.*(⌘T|Ctrl\+T)/s,
+  );
+  for (const name of ["侧边聊天", "审查", "终端", "文件"]) await item(name).waitFor();
+  await page.evaluate(() => (window.calls.length = 0));
+  await item("终端").click();
+  await label("terminal").waitFor();
+  await launcher.click();
+  await item("文件").click();
+  await label("files").waitFor();
+  await page.getByRole("tab", { name: "Example" }).click();
+  await frame();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.calls.filter((op) => ["hide", "close", "newPage"].includes(op)),
+    ),
+    ["hide"],
+  );
+  await launcher.click();
+  await item("新建浏览器标签页").click();
   await label("准备就绪，开始浏览").waitFor();
   await button("输入网址").click();
   assert(await address.evaluate((el) => el === document.activeElement));
   await page.evaluate(() => window.controls.setApplicationPreferences({ locale: "en" }));
   await button("Select elements to edit with AI").waitFor();
   await label("Ready to browse").waitFor();
+  await button("Open side panel tab").click();
+  await item("New browser tab").waitFor();
+  await item("New browser tab").click();
   await mode("page");
   await button("Select elements to edit with AI").hover();
   await page
@@ -278,6 +321,44 @@ try {
     for (const width of [520, 360]) {
       await page.setViewportSize({ width, height: 400 });
       await page.evaluate((theme) => (document.documentElement.className = theme), theme);
+      await page.evaluate(() => window.controls.setMulti(true));
+      await mode("page");
+      await page.mouse.move(5, 350);
+      const strip = page.getByRole("tablist");
+      await page.waitForFunction(() => document.querySelector('[role="tablist"]').scrollLeft > 0);
+      await launcher.focus();
+      await page.getByRole("tooltip").waitFor({ state: "hidden" });
+      await settle();
+      await shot(theme + "-" + width + "-tabs");
+      assert(
+        await strip.evaluate((el) => {
+          const tab = el.querySelector('[data-side-pane-tab-id="browser:d"]');
+          const text = tab.querySelector("span.truncate");
+          return (
+            tab.offsetWidth >= 108 &&
+            text.scrollWidth <= text.clientWidth &&
+            getComputedStyle(el.closest(".side-pane-tabs-root")).maskImage !== "none"
+          );
+        }),
+      );
+      await strip.evaluate((el) => {
+        el.scrollLeft = 0;
+      });
+      await page.waitForFunction(() =>
+        document.querySelector(".side-pane-tabs-root[data-right]:not([data-left])"),
+      );
+      await strip.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+      });
+      await page.waitForFunction(() =>
+        document.querySelector(".side-pane-tabs-root[data-left]:not([data-right])"),
+      );
+      await launcher.click();
+      await item("新建浏览器标签页").waitFor();
+      await settle();
+      await shot(theme + "-" + width + "-launcher");
+      await launcher.click();
+      await page.evaluate(() => window.controls.setMulti(false));
       for (const state of ["empty", "prep", "ai", "pick", "menu"]) {
         await page.mouse.move(5, 350);
         await mode(state === "pick" || state === "menu" ? "page" : state);
@@ -295,14 +376,7 @@ try {
           await more.click();
           await page.getByRole("menu").waitFor();
         }
-        await page.evaluate(() =>
-          Promise.all(
-            document
-              .getAnimations()
-              .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
-              .map((a) => a.finished.catch(() => {})),
-          ),
-        );
+        await settle();
         const probe = await page.evaluate(() => {
           const panel = document.querySelector(".workspace-side-panel");
           const bar = document.querySelector(".side-pane-tabbar");
@@ -373,7 +447,7 @@ try {
         assert.equal(probe.tab, 36);
         {
           assert.equal(probe.nav, 40);
-          assert.equal(probe.buttons, 9);
+          assert.equal(probe.buttons, 8);
           assert(probe.input > 60);
         }
         if (state === "ai") assert.equal(probe.strip, 30);
@@ -384,6 +458,27 @@ try {
     }
   }
 
+  for (const theme of ["light", "dark"]) {
+    await reset();
+    await page.evaluate((theme) => {
+      document.documentElement.className = theme;
+      Object.assign(window.statusData, { phase: "ready", canManage: false });
+      window.controls.open();
+    }, theme);
+    await page.waitForFunction(() => window.finish);
+    await page.locator(".browser-center").getByRole("status").waitFor();
+    assert.doesNotMatch(
+      await page.locator("body").innerText(),
+      /没有安装权限|浏览器运行时|刷新状态/,
+    );
+    await shot(theme + "-loading");
+  }
+  await reset();
+  await page.evaluate(() => {
+    window.statusData.canManage = false;
+    window.controls.open();
+  });
+  await label("没有安装权限").waitFor();
   await reset();
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   await page.evaluate(() => window.controls.start(true));
@@ -438,6 +533,7 @@ try {
       await page.getByLabel("Draft").waitFor();
       await page.evaluate(() => {
         window.statusData.phase = "ready";
+        window.statusData.canManage = false;
         window.controls.restore();
       });
     } else if (interruption === "switch") {
@@ -461,6 +557,13 @@ try {
       await label("刷新状态").click();
     }
     await label("打开浏览器").waitFor();
+    if (interruption === "close") {
+      await page.locator(".browser-center").waitFor();
+      assert.doesNotMatch(
+        await page.locator("body").innerText(),
+        /没有安装权限|浏览器运行时|刷新状态/,
+      );
+    }
     assert.equal(
       await page.evaluate(() => window.opens.length),
       interruption === "unknown" ? 1 : 0,

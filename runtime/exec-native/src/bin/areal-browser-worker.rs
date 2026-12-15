@@ -35,6 +35,15 @@ fn presentation(headed: bool) -> &'static [&'static str] {
         &["--headless=new", "--force-device-scale-factor=2"]
     }
 }
+fn browser_command(executable: &std::path::Path, headed: bool) -> Command {
+    let mut chrome = Command::new(executable);
+    chrome.args(presentation(headed));
+    // Chrome for Testing 固定使用 Chrome Safe Storage，重签后跨 Team ID 会触发钥匙串授权。
+    // 工作区使用独立的 0700 用户数据目录，不依赖系统钥匙串保护。
+    #[cfg(target_os = "macos")]
+    chrome.arg("--use-mock-keychain");
+    chrome
+}
 fn lost() -> Error {
     Error::new(ErrorCode::Unavailable, "browser worker unavailable")
 }
@@ -65,12 +74,7 @@ impl Backend for Worker {
     async fn start(&self, mut e: Execution) -> Result<mpsc::Receiver<Event>> {
         let socket = e.cwd.join("pipe");
         let listener = UnixListener::bind(&socket).map_err(|_| lost())?;
-        let mut chrome = Command::new(&e.builtin_executables[0]);
-        chrome.args(presentation(self.headed));
-        // 本机隔离验收不允许访问系统钥匙串。
-        if cfg!(debug_assertions) && std::env::var_os("AREAL_BROWSER_TEST_KEYCHAIN").is_some() {
-            chrome.arg("--use-mock-keychain");
-        }
+        let mut chrome = browser_command(&e.builtin_executables[0], self.headed);
         let data = if let Some(profile) = &self.profile {
             chrome.arg(format!("--disk-cache-dir={}", profile.cache().display()));
             profile.data()
@@ -442,4 +446,17 @@ fn desktop_worker_defaults_to_hidden_retina() {
         &["--headless=new", "--force-device-scale-factor=2"]
     );
     assert!(presentation(true).contains(&"--no-startup-window"));
+}
+
+#[test]
+fn browser_keychain_policy_is_platform_scoped() {
+    for headed in [false, true] {
+        let chrome = browser_command("chrome".as_ref(), headed);
+        let count = chrome
+            .as_std()
+            .get_args()
+            .filter(|arg| *arg == "--use-mock-keychain")
+            .count();
+        assert_eq!(count, usize::from(cfg!(target_os = "macos")));
+    }
 }

@@ -80,7 +80,6 @@ test("sealed browser worker confines Playwright artifacts to one session", async
       scratch,
       principal: "local-desktop",
       headed: !hidden,
-      displaySession: { AREAL_BROWSER_TEST_KEYCHAIN: "1" },
       controlPorts: () => [1],
       node: pin("node"),
       worker: pin("worker"),
@@ -237,13 +236,14 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   });
 });
 
-test("hidden persistent Chromium can use the isolated macOS keychain without a display", () => {
+test("hidden persistent Chromium needs no display or keychain environment", () => {
   const { workerEnvironment } = require("../packages/browser-automation/dist/modeBBroker.cjs");
   assert.deepEqual(
-    workerEnvironment(
-      { headed: false, displaySession: { AREAL_BROWSER_TEST_KEYCHAIN: "1", DISPLAY: "forbidden" } },
-      "darwin",
-    ),
-    { AREAL_BROWSER_TEST_KEYCHAIN: "1" },
+    workerEnvironment({
+      headed: false,
+      ephemeral: false,
+      displaySession: { DISPLAY: "forbidden" },
+    }),
+    {},
   );
 });

@@ -1,4 +1,4 @@
-import { Plus, Maximize2, Minimize2 } from "lucide-react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { PanelPresence } from "./PanelPresence.js";
 import { SidePaneFrame } from "@areal/ui/compositions";
 import { observeResize } from "@areal/ui/observe-resize";
@@ -135,7 +135,16 @@ export function SidePane({
   useLayoutEffect(() => {
     const list = tabList.current;
     if (!list || !active) return;
+    const root = list.closest(".side-pane-tabs-root");
+    const edges = () => {
+      root?.toggleAttribute("data-left", list.scrollLeft > 1);
+      root?.toggleAttribute(
+        "data-right",
+        list.scrollWidth - list.clientWidth - list.scrollLeft > 1,
+      );
+    };
     const reveal = () => {
+      edges();
       if (list.scrollWidth <= list.clientWidth) return;
       const selected = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       if (!selected) return;
@@ -145,7 +154,12 @@ export function SidePane({
       else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
     };
     reveal();
-    return observeResize(list, reveal, { flush: "none" });
+    list.addEventListener("scroll", edges);
+    const disconnect = observeResize(list, reveal, { flush: "none" });
+    return () => {
+      disconnect();
+      list.removeEventListener("scroll", edges);
+    };
   }, [active, conversationActive, names, transient]);
   const closingFocusedTab = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -264,7 +278,16 @@ export function SidePane({
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  const browserItem = {
+    id: "browser",
+    panel: "preview",
+    label: t(browserChrome ? "browser.chrome.new" : "panel.browser"),
+    shortcut: mac ? "⌘T" : "Ctrl+T",
+    icon: BrowserPanelIcon,
+    onOpen: () => onSelect("preview"),
+  };
   const items = [
+    ...(browserChrome ? [browserItem] : []),
     ...(onNewSide
       ? [
           {
@@ -280,7 +303,7 @@ export function SidePane({
     {
       id: "review",
       panel: "changes",
-      label: "审查",
+      label: t("panel.review"),
       shortcut: mac ? "⌃⇧G" : "Ctrl+Shift+G",
       icon: ReviewPanelIcon,
       onOpen: () => onSelect("changes"),
@@ -290,25 +313,18 @@ export function SidePane({
           {
             id: "terminal",
             panel: "terminal",
-            label: "终端",
+            label: t("terminal.title"),
             shortcut: mac ? "⌃`" : "Ctrl+`",
             icon: TerminalPanelIcon,
             onOpen: () => onSelect("terminal"),
           },
         ]
       : []),
-    {
-      id: "browser",
-      panel: "preview",
-      label: "浏览器",
-      shortcut: mac ? "⌘T" : "Ctrl+T",
-      icon: BrowserPanelIcon,
-      onOpen: () => onSelect("preview"),
-    },
+    ...(!browserChrome ? [browserItem] : []),
     {
       id: "files",
       panel: "files",
-      label: "文件",
+      label: t("panel.files"),
       shortcut: mac ? "⌘P" : "Ctrl+P",
       icon: FilesPanelIcon,
       onOpen: () => onSelect("files"),
@@ -436,7 +452,7 @@ export function SidePane({
         )}
         {/* 任务操作菜单按钮放在 .side-pane-tabbar 同行内且在 role="tablist" 之外，避免换行与 ARIA 违规。 */}
         {!transient && fullView && workspaceView.actions}
-        {!browserChrome && !transient && tabs.length > 0 && (
+        {!transient && tabs.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -444,7 +460,7 @@ export function SidePane({
                   ref={newTabButton}
                   size="icon"
                   variant="ghost"
-                  aria-label="打开侧边面板标签页"
+                  aria-label={t("panel.openTab")}
                 >
                   <AddPanelIcon />
                 </Button>
@@ -463,12 +479,12 @@ export function SidePane({
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => setTabOverviewOpen(true)}>
                 <Search />
-                搜索标签页
+                {t("panel.search")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {!browserChrome && !transient && tabs.length > 0 && (
+        {!transient && tabs.length > 0 && (
           <SidePaneTabOverview
             tabs={tabs}
             activeTabId={active}
@@ -479,16 +495,16 @@ export function SidePane({
               anchor: newTabButton,
             }}
             labels={{
-              title: "搜索标签页",
-              searchPlaceholder: "搜索标签页…",
-              openTabs: "打开的标签页",
-              recentlyClosedTabs: "最近关闭",
-              noResults: "没有匹配的标签页",
-              closeTab: (title) => `关闭 ${title} 标签`,
+              title: t("panel.search"),
+              searchPlaceholder: t("panel.search") + "…",
+              openTabs: t("panel.openTabs"),
+              recentlyClosedTabs: t("panel.closed"),
+              noResults: t("panel.none"),
+              closeTab: (title) => t("browser.chrome.close", { title }),
               relativeTime: (timestamp) =>
                 Date.now() - timestamp < 60000
-                  ? "刚刚"
-                  : `${Math.floor((Date.now() - timestamp) / 60000)} 分钟前`,
+                  ? t("panel.justNow")
+                  : t("panel.minutesAgo", { count: Math.floor((Date.now() - timestamp) / 60000) }),
             }}
             onActivateTab={onSelect}
             onCloseTab={close}
@@ -498,27 +514,16 @@ export function SidePane({
             }}
           />
         )}
-        {browserChrome && (
-          <>
-            <SidePaneFrame.BrowserButton
-              title={t("browser.chrome.new")}
-              aria-label={t("browser.chrome.new")}
-              onClick={() => onSelect("preview")}
-            >
-              <Plus />
-            </SidePaneFrame.BrowserButton>
-            {workspaceView && (
-              <SidePaneFrame.BrowserButton
-                className="ml-auto"
-                title={t(fullView ? "browser.chrome.collapse" : "browser.chrome.expand")}
-                aria-label={t(fullView ? "browser.chrome.collapse" : "browser.chrome.expand")}
-                aria-pressed={fullView}
-                onClick={() => workspaceView.onChange(fullView ? "split" : "panel")}
-              >
-                {fullView ? <Minimize2 /> : <Maximize2 />}
-              </SidePaneFrame.BrowserButton>
-            )}
-          </>
+        {browserChrome && workspaceView && (
+          <SidePaneFrame.BrowserButton
+            className="ml-auto"
+            title={t(fullView ? "browser.chrome.collapse" : "browser.chrome.expand")}
+            aria-label={t(fullView ? "browser.chrome.collapse" : "browser.chrome.expand")}
+            aria-pressed={fullView}
+            onClick={() => workspaceView.onChange(fullView ? "split" : "panel")}
+          >
+            {fullView ? <Minimize2 /> : <Maximize2 />}
+          </SidePaneFrame.BrowserButton>
         )}
         {!browserChrome && workspaceView && (
           <Button

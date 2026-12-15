@@ -18,15 +18,12 @@ test("其他平台保留原启动参数", () => {
   }
 });
 
-test("只有 macOS 临时测试 shell 自动向原生 worker 传入测试标记", async () => {
+test("原生 worker 自行决定钥匙串策略，显示会话不能覆盖", async () => {
   const { workerEnvironment } =
     await import("../../packages/browser-automation/src/modeBBroker.ts");
-  const shell = { chromium: { path: "/tmp/chrome-headless-shell" } };
-  assert.deepEqual(workerEnvironment(shell, "darwin"), { AREAL_BROWSER_TEST_KEYCHAIN: "1" });
-  assert.deepEqual(workerEnvironment(shell, "linux"), {});
-  assert.deepEqual(workerEnvironment({ ...shell, ephemeral: false }, "darwin"), {});
-  assert.deepEqual(workerEnvironment({ ...shell, headed: true }, "darwin"), {});
-  assert.deepEqual(workerEnvironment({ chromium: { path: "/tmp/Chromium" } }, "darwin"), {});
+  const displaySession = { AREAL_BROWSER_TEST_KEYCHAIN: "1", DISPLAY: ":0" };
+  assert.deepEqual(workerEnvironment({ headed: true, displaySession }), { DISPLAY: ":0" });
+  assert.deepEqual(workerEnvironment({ chromium: { path: "/tmp/chrome-headless-shell" } }), {});
 });
 
 test("两套 Playwright 的 Chromium 默认参数均只包含一次模拟钥匙串开关", () => {

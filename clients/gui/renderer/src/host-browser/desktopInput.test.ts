@@ -36,6 +36,22 @@ test("desktop input maps retina pixels to CSS, commits IME once and stops on pic
   const send = (target: EventTarget, name: string, fields: object = {}) =>
     target.dispatchEvent(Object.assign(new Event(name, { cancelable: true }), fields));
   try {
+    for (const fields of [
+      { ctrlKey: true, key: "`", code: "Backquote" },
+      { ctrlKey: true, shiftKey: true, key: "G" },
+      ...["p", "t", "k", "b", ",", "[", "]", "n", "o"].flatMap((key) => [
+        { key, metaKey: true },
+        { key, ctrlKey: true },
+      ]),
+      { metaKey: true, shiftKey: true, key: "P" },
+    ]) {
+      for (const name of ["keydown", "keyup"]) {
+        const stopPropagation = vi.fn();
+        expect(send(editor, name, { ...fields, stopPropagation })).toBe(true);
+        expect(stopPropagation).not.toHaveBeenCalled();
+      }
+    }
+    expect(events).toEqual([]);
     const point = {
       clientX: 100,
       clientY: 90,

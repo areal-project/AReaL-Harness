@@ -39,7 +39,6 @@ export async function deploy(binary, home, registration) {
     chromium: await pin(registry.findExecutable("chromium").executablePath()),
     headed: true,
     ephemeral: true,
-    displaySession: { AREAL_BROWSER_TEST_KEYCHAIN: "1" },
     generation,
     hostGeneration: () => read("host.json").generation,
     controlPorts: () => [read("web-bind.json").port],

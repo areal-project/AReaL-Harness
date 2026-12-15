@@ -157,9 +157,18 @@ export function desktopInput(
     { signal },
   );
   function key(e: KeyboardEvent) {
-    e.stopPropagation();
     if (composing || e.isComposing || e.keyCode === 229 || e.key === "Process" || e.key === "Dead")
-      return;
+      return e.stopPropagation();
+    if (!e.altKey && (e.ctrlKey || e.metaKey)) {
+      const key = e.key.toLowerCase();
+      if (
+        (e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "Backquote") ||
+        (e.ctrlKey && e.shiftKey && key === "g") ||
+        (e.shiftKey ? ["p", "[", "]"] : ["p", "t", "k", "b", ",", "[", "]", "o", "n"]).includes(key)
+      )
+        return;
+    }
+    e.stopPropagation();
     if ((e.metaKey || e.ctrlKey) && e.code === "KeyV") return;
     e.preventDefault();
     const down = e.type === "keydown";
