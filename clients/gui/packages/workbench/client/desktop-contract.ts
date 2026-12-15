@@ -113,6 +113,7 @@ export type DesktopBridge = {
   dismissSnapShotAnimation?: BridgeInvoke<"areal-core:snap-shot-dismiss">;
   acknowledgeSnapShot?: BridgeInvoke<"areal-core:snap-shot-acknowledge">;
   onSnapShotEvent?: (listener: (event: unknown) => void) => () => void;
+  browserPrefetchAllowed?: boolean;
   presentReady: BridgeInvoke<"areal-core:present-ready">;
   installCommandLineTools: BridgeInvoke<"areal-core:install-command-line-tools">;
   getHostTicket?: () => Promise<unknown>;

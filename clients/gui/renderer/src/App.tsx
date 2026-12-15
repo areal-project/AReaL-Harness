@@ -67,6 +67,7 @@ import { WorkspacePanelContent } from "./views/LazyWorkspacePanelContent.js";
 import { WorkspacePanels } from "./views/WorkspacePanels.js";
 import { WorkspaceFileTree } from "./workspace-file-tree/WorkspaceFileTree.js";
 import { usePendingMessage } from "./pendingMessage.js";
+import { useBrowserPrefetch } from "./host-browser/useBrowserPrefetch.js";
 export function App({ services }: { services: PlatformServices }) {
   // prettier-ignore
   return <AppProviders services={services}><AppContent services={services} /></AppProviders>;
@@ -185,7 +186,22 @@ function AppContent({ services }: { services: PlatformServices }) {
     restorationOwner,
   );
   useIdleTask(() => void preloadMessageResponse(), { enabled: initialReleased });
-  const preview = useWorkspacePreview(services, session, workspacePanels, setError);
+  useBrowserPrefetch(
+    services,
+    shellReady &&
+      initialReleased &&
+      snapshot.connection?.state === "ready" &&
+      !!project?.state?.connected,
+    project?.id,
+    threadId,
+  );
+  const preview = useWorkspacePreview(
+    services,
+    session,
+    workspacePanels,
+    setError,
+    conversationActive,
+  );
   const { previewOwner, browserWorkspace, rememberPanelTrigger, openBrowser, onLink } = preview;
   useEffect(preview.subscribeReveals, [services]);
   const terminalState = useTerminalWorkspace(terminalOwner(project?.id ?? "", threadId));

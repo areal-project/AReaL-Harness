@@ -146,6 +146,7 @@ export function WorkbenchSettings({
         />
       ) : settingsTab === "browser" ? (
         <BrowserSettings
+          prefetchAllowed={services.browserRuntime && services.browserPrefetchAllowed}
           runtime={
             services.browserRuntime && project?.id && thread?.id
               ? { request: services.browserRuntime, projectId: project.id, threadId: thread.id }

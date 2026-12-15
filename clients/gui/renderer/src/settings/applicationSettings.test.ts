@@ -64,3 +64,9 @@ test("saved custom themes stay independent and malformed preferences return to s
   expect(settings.reducedMotion).toBe("on");
   expect(settings.terminalLocation).toBe("bottom");
 });
+
+test("browser preparation defaults on and remembers a desktop opt-out", () => {
+  expect(normalizeApplicationSettings({}).browserPrefetch).toBe(true);
+  const saved = JSON.stringify(normalizeApplicationSettings({ browserPrefetch: false }));
+  expect(normalizeApplicationSettings(JSON.parse(saved)).browserPrefetch).toBe(false);
+});

@@ -266,3 +266,10 @@ test("desktop browser denials explain local permissions and only paired web sugg
     submissionUnknown: false,
   });
 });
+
+test("idle preparation has its own trigger and never asserts a manual click", async () => {
+  const { runtime, sent } = await connect(true, true);
+  await runtime.request(project, { action: "prefetch" });
+  expect(sent.at(-1)?.method).toBe("browser.runtime.install");
+  expect(sent.at(-1)?.params).toEqual({ trigger: "desktopPrefetch" });
+});

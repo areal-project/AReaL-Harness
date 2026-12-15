@@ -14,7 +14,14 @@ export const browserMessages = {
     "zh-CN": "页面操作未确认，请检查页面状态。",
     en: "Action unconfirmed. Check the page before trying again.",
   },
-  "browser.candidate.wait": { "zh-CN": "等待页面画面…", en: "Waiting for the page…" },
+  "browser.candidate.wait": {
+    "zh-CN": "正在打开页面，等待首帧…",
+    en: "Opening page · waiting for first frame…",
+  },
+  "browser.candidate.connected": {
+    "zh-CN": "已连接 · 画面就绪",
+    en: "Connected · first frame ready",
+  },
   "browser.open": {
     "zh-CN": "打开浏览器",
     en: "Open browser",

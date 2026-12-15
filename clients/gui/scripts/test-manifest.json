@@ -647,6 +647,13 @@
     "platformReason": "Runs the supervised Chromium workspace and profile journey on macOS."
   },
   {
+    "script": "test:browser-runtime-ux",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["browser"],
+    "requires": ["browser", "gui-build"]
+  },
+  {
     "script": "test:browser-candidate",
     "layer": "e2e",
     "platforms": ["darwin"],

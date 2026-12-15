@@ -111,6 +111,8 @@ The 42 original rows retain their names and order. There are 41 active rows and 
 
 ## Prefetch and offline import
 
+Local Electron prepares a missing runtime by default after startup. Disable this in Browser settings or set `AREAL_DISABLE_BROWSER_PREFETCH=1` before launch. Only the verified desktop can use [the Host prefetch trigger](host.en.md) when status reports `canPrefetch: true`. It shares the download, progress and cancellation with manual installation. Background preparation opens no page. CLI, paired and remote clients have no automatic trigger.
+
 Run `areal browser runtime status` locally. Explicitly run `areal browser runtime install` to use the HTTPS directory compiled into Host or pass `--mirror <url>` for a mirror serving files directly. Offline, run `areal browser runtime import --archive <path> --descriptor <path>`. Pass the active `operationId` to `areal browser runtime cancel --operation-id <id>`. Use `areal browser runtime prune` to clear unused older versions while keeping pinned and leased ones. The CLI operates independently of Electron.
 
 The `phase` is missing, installing, verified, starting, ready or draining. Inspect `reason`, `restartRequired`, `digest`, `version`, `received`, `bytes`, `expandedBytes` and `installedVersions`. Sizes are estimates until descriptor verification. Noninteractive browser requests with a missing runtime report `dependency_missing`, `prefetch` and the local installation command.

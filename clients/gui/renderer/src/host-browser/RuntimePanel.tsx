@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { RuntimeAction, RuntimeRequest } from "@areal/client";
 import type { BrowserRuntimeStatus } from "@areal/client/protocol";
 import { Button, FeedbackNotice, Input } from "@areal/ui";
+import type { useBrowserLaunch } from "./useBrowserLaunch.js";
+import { usePrefetchRevision } from "./useBrowserPrefetch.js";
 import { usePolling } from "../lib/usePolling.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 
@@ -9,14 +11,14 @@ export type RuntimePanelProps = {
   request: RuntimeRequest;
   projectId: string;
   threadId: string;
-  open?: () => Promise<void>;
+  launch?: ReturnType<typeof useBrowserLaunch>;
   cancel?: () => void;
 };
 
 function mib(bytes: number) {
   return Math.ceil(bytes / 1048576);
 }
-export function RuntimePanel({ request, projectId, threadId, open, cancel }: RuntimePanelProps) {
+export function RuntimePanel({ request, projectId, threadId, launch, cancel }: RuntimePanelProps) {
   const { t } = useI18n();
   const [status, setStatus] = useState<BrowserRuntimeStatus>();
   const [busy, setBusy] = useState(false);
@@ -26,10 +28,15 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
   const [archive, setArchive] = useState("");
   const [descriptor, setDescriptor] = useState("");
   const sequence = useRef(0);
-  const opening = useRef(false);
+  const [opening, setOpening] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const revision = usePrefetchRevision();
+  const observedRevision = useRef(revision);
   const pending = useRef(false);
   async function run(input: RuntimeAction) {
     if (pending.current) return;
+    if (input.action === "cancel") launch?.clear();
+    observedRevision.current = revision;
     const token = ++sequence.current;
     pending.current = true;
     setBusy(true);
@@ -37,12 +44,22 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
     try {
       const next = await request(projectId, threadId, input);
       if (token !== sequence.current) return;
-      if (input.action === "install" || input.action === "import") opening.current = true;
-      if (input.action === "cancel" || next.phase === "missing") opening.current = false;
+      if (
+        status?.operationId &&
+        (next.reason === "cancelled" ||
+          (next.operationId && status.operationId !== next.operationId))
+      )
+        launch?.clear();
       setStatus(next);
-      if (next.phase === "ready" && opening.current) {
-        opening.current = false;
-        await open?.();
+      if (next.phase === "ready" && launch && input.action !== "cancel") {
+        setOpening(true);
+        try {
+          await launch.ready();
+        } catch {
+          if (token === sequence.current) setUnconfirmed(true);
+        } finally {
+          if (token === sequence.current) setOpening(false);
+        }
       }
     } catch {
       if (token === sequence.current) setFailed(true);
@@ -60,9 +77,12 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
     return () => {
       sequence.current++;
       pending.current = false;
-      opening.current = false;
     };
   }, [projectId, threadId, request]);
+  useEffect(() => {
+    if (!busy && status?.phase === "missing" && observedRevision.current !== revision)
+      void refresh.current({ action: "status" });
+  }, [busy, revision, status]);
   const installing = status && ["installing", "verified", "starting"].includes(status.phase);
   usePolling(() => run({ action: "status" }), {
     enabled: !!installing && !failed,
@@ -73,32 +93,43 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
   const ready = status?.phase === "ready";
   // 未配置受信任安装介质的本机构建不会投影摘要。摘要只用于说明原因，不能授予管理能力。
   const unavailable = missing && !status.canManage && !status.digest;
-  const error = failed || (missing && status.reason && status.reason !== "cancelled");
+  const retry = missing && status.reason && status.reason !== "cancelled";
+  const verifying =
+    installing &&
+    (status.phase !== "installing" || (status.bytes > 0 && status.received >= status.bytes));
   return (
     <section className="flex min-w-0 flex-col gap-3 p-3">
       <h3>{t("browserRuntime.title")}</h3>
       {status?.schedulePreflight && status.canManage && (
         <FeedbackNotice tone="warning" message={t("browserRuntime.schedule")} />
       )}
-      {error && <FeedbackNotice tone="error" message={t("browserRuntime.error")} />}
+      {(failed || retry) && <FeedbackNotice tone="warning" message={t("browserRuntime.error")} />}
+      {unconfirmed && <FeedbackNotice tone="warning" message={t("browser.candidate.failed")} />}
       <p role="status" className="break-words text-ui-base text-foreground-subtle">
-        {ready
-          ? t("browserRuntime.ready", { version: status.version ?? "" })
-          : unavailable
-            ? t("browserRuntime.unsupportedBuild")
-            : missing
-              ? t("browserRuntime.sizes", {
-                  download: mib(status.bytes) || 193,
-                  installed: mib(status.expandedBytes) || 466,
-                })
-              : installing
-                ? t("browserRuntime.installing", {
-                    received: mib(status.received),
-                    total: mib(status.bytes) || 193,
+        {opening
+          ? t("browserRuntime.opening")
+          : ready
+            ? t("browserRuntime.ready", { version: status.version ?? "" })
+            : unavailable
+              ? t("browserRuntime.unsupportedBuild")
+              : missing
+                ? t("browserRuntime.sizes", {
+                    download: mib(status.bytes) || 193,
+                    installed: mib(status.expandedBytes) || 466,
                   })
-                : status?.restartRequired
-                  ? t("browserRuntime.restart")
-                  : t("browserRuntime.checking")}
+                : installing
+                  ? verifying
+                    ? t("browserRuntime.verifying")
+                    : t("browserRuntime.installing", {
+                        percent: status.bytes
+                          ? Math.floor((100 * status.received) / status.bytes)
+                          : 0,
+                        received: mib(status.received),
+                        total: mib(status.bytes) || 193,
+                      })
+                  : status?.restartRequired
+                    ? t("browserRuntime.restart")
+                    : t("browserRuntime.checking")}
       </p>
       {status && !status.canManage && !unavailable && <p>{t("browserRuntime.readOnly")}</p>}
       {missing && status.canManage && !offline && status.reason === "blocked" && (
@@ -147,7 +178,7 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
                   })
                 }
               >
-                {t("browserRuntime.install")}
+                {t(retry ? "browserRuntime.retry" : "browserRuntime.install")}
               </Button>
             )}
             <Button variant="secondary" disabled={busy} onClick={() => setOffline(!offline)}>
@@ -169,8 +200,8 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
             {t("browserRuntime.cancel")}
           </Button>
         )}
-        {ready && open && (
-          <Button variant="default" disabled={busy} onClick={() => void open()}>
+        {ready && launch && !opening && (
+          <Button variant="default" disabled={busy} onClick={() => launch.queue()}>
             {t("browser.open")}
           </Button>
         )}
@@ -180,7 +211,7 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
           </Button>
         )}
       </div>
-      {!open && status && status.installedVersions.length > 0 && (
+      {!launch && status && status.installedVersions.length > 0 && (
         <>
           {status.installedVersions.map((v) => (
             <p key={v.digest} className="break-all">

@@ -1692,7 +1692,11 @@ async fn browser_runtime_refuses_spoofed_devices_read_only_tickets_and_stale_pro
     let context = json!({"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"first","grantRevision":0});
     let mut raw = json!({"version":1,"id":"request","context":context,"method":"browser.runtime.status","params":{}});
     let status = host
-        .runtime_control("browser.runtime.status", raw.clone(), Some((None, false)))
+        .runtime_control(
+            "browser.runtime.status",
+            raw.clone(),
+            Some((None, false, None)),
+        )
         .unwrap();
     assert_eq!(status["canManage"], false);
     assert_eq!(status["phase"], "missing");
@@ -1713,7 +1717,7 @@ async fn browser_runtime_refuses_spoofed_devices_read_only_tickets_and_stale_pro
             _ => json!({"userIntent":true}),
         };
         let denied = |value: &Value, device, writable| {
-            host.runtime_control(method, value.clone(), Some((device, writable)))
+            host.runtime_control(method, value.clone(), Some((device, writable, None)))
                 .unwrap_err()
                 .to_string()
         };

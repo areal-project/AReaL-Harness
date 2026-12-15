@@ -2477,24 +2477,7 @@ async fn runtime_clients() {
     assert_eq!(installed["phase"], "ready", "{installed}");
     assert_eq!(installed["digest"], before["digest"]);
     let generation = host.browsers().deployment().unwrap().generation;
-    let workspace = host.home.join("workspace");
-    storage::private_dir(&workspace).unwrap();
-    let registration = crate::ProjectRegistration {
-        project_id: "project".into(),
-        workspace: workspace.clone(),
-        data_dir: host.home.join("data"),
-        source: crate::ProjectSource::Cli,
-        default_binding: false,
-    };
-    let mut slot = super::super::Slot::imported(registration);
-    slot.state = "ready".into();
-    slot.service=Some(serde_json::from_value(json!({
-        "protocolVersion":1,"serviceId":"fixture","generation":"service","workspace":workspace,
-        "dataDir":host.home.join("data"),"configFingerprint":"fixture","owner":host.owner(),
-        "endpoint":"fixture","webUrl":"","authFile":host.home.join("auth"),"logFile":host.home.join("log"),
-        "hostPid":1,"corePid":2,"state":"ready"
-    })).unwrap());
-    host.slots.borrow_mut().insert("project".into(), slot);
+    register_runtime_project(host);
     let context = json!({"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"service","grantRevision":0});
     for (index, socket) in sockets.iter_mut().enumerate() {
         write(
@@ -2514,6 +2497,109 @@ async fn runtime_clients() {
     host.browsers().stop_provider().unwrap();
 }
 
+fn register_runtime_project(host: &Rc<super::super::Host>) {
+    let workspace = host.home.join("workspace");
+    storage::private_dir(&workspace).unwrap();
+    let registration = crate::ProjectRegistration {
+        project_id: "project".into(),
+        workspace: workspace.clone(),
+        data_dir: host.home.join("data"),
+        source: crate::ProjectSource::Cli,
+        default_binding: false,
+    };
+    let mut slot = super::super::Slot::imported(registration);
+    slot.state = "ready".into();
+    slot.service=Some(serde_json::from_value(json!({
+        "protocolVersion":1,"serviceId":"fixture","generation":"service","workspace":workspace,
+        "dataDir":host.home.join("data"),"configFingerprint":"fixture","owner":host.owner(),
+        "endpoint":"fixture","webUrl":"","authFile":host.home.join("auth"),"logFile":host.home.join("log"),
+        "hostPid":1,"corePid":2,"state":"ready"
+    })).unwrap());
+    host.slots.borrow_mut().insert("project".into(), slot);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_prefetch_requires_ticket_and_shares_cancellable_install() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        let host = &fixture.host;
+        register_runtime_project(host);
+        let cli = fixture.client().await;
+        let (_media, _) = host.browsers().isolated_download();
+        let context = json!({"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"service","grantRevision":0});
+        let call = |method: &str, params: Value| json!({"version":1,"id":"runtime","method":method,"commandId":uuid::Uuid::new_v4(),"params":params,"context":context});
+        let install = "browser.runtime.install";
+        assert!(protocol::remote_method_lane(install).is_none());
+        let background = json!({"trigger":"desktopPrefetch"});
+        let mut socket = browser_socket(&cli.web_ticket(ELECTRON_ORIGIN).await.unwrap()).await;
+        let mut unix = background.clone();
+        unix["expectedGeneration"] = json!(host.identity.generation);
+        unix["commandId"] = json!(uuid::Uuid::new_v4());
+        assert!(host.runtime_control(install,unix,None).is_err());
+        let key = browser_key();
+        approve_browser(&fixture,&key).await;
+        for ticket in [cli.web_ticket(&host.loopback.endpoint().unwrap().origin).await.unwrap(),browser_ticket(&fixture,&key).await] {
+            let mut other = connect(&ticket,&ticket.origin).await;
+            let mut request = hello(&ticket);
+            request["params"]["capabilities"]=json!(["gui-read-v1","gui-write-v1","browserRuntimeV1"]);
+            write(&mut other,request).await;
+            assert!(read(&mut other).await["result"].is_object());
+            write(&mut other,call(install,background.clone())).await;
+            assert_eq!(read(&mut other).await["error"]["code"],"FORBIDDEN");
+        }
+        for params in [json!({"trigger":"desktopPrefetch","userIntent":true}),json!({"trigger":"desktopPrefetch","mirror":"https://invalid.example"})] {
+            write(&mut socket,call(install,params)).await;
+            assert!(read(&mut socket).await["error"].is_object());
+        }
+        let status = json!({"version":1,"id":"status","method":"browser.runtime.status","params":{},"context":context});
+        write(&mut socket,status.clone()).await;
+        let before=read(&mut socket).await;
+        assert_eq!(before["result"]["canPrefetch"],true);
+        let root=host.home.join("runtime/browser/darwin-arm64");
+        for dir in root.ancestors().take(3).collect::<Vec<_>>().into_iter().rev(){storage::private_dir(dir).unwrap();}
+        let lock = std::fs::File::create(root.join(format!(".{}.install",before["result"]["digest"].as_str().unwrap()))).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        lock.set_permissions(std::fs::Permissions::from_mode(0o600)).unwrap();
+        lock.lock().unwrap();
+        let first=call(install,background.clone());
+        write(&mut socket,first.clone()).await;
+        let progress=read(&mut socket).await;
+        assert_eq!(progress["result"]["phase"],"installing","{progress}");
+        assert_eq!(progress["result"]["operationId"],first["commandId"]);
+        let manual=call(install,json!({"userIntent":true}));
+        write(&mut socket,manual.clone()).await;
+        let attached=read(&mut socket).await;
+        assert_eq!(attached["result"]["operationId"],first["commandId"],"{attached}");
+        assert_eq!(attached["result"]["received"],progress["result"]["received"]);
+        write(&mut socket,call("browser.runtime.cancel",json!({"userIntent":true,"operationId":first["commandId"]}))).await;
+        assert!(read(&mut socket).await["result"].is_object());
+        drop(lock);
+        host.browsers().wait_for_activation().await;
+        write(&mut socket,status).await;
+        let cancelled=read(&mut socket).await;
+        assert_eq!(cancelled["result"]["reason"],"cancelled","{cancelled}");
+        assert_ne!(cancelled["result"]["canPrefetch"],true);
+        for request in [first, manual] {
+            let receipt = host.receipt(request["commandId"].as_str().unwrap()).unwrap().unwrap();
+            assert_eq!(receipt.receipt["state"], "blocked");
+        }
+        write(&mut socket,call(install,background)).await;
+        assert!(read(&mut socket).await["error"].is_object());
+        assert!(!host.browsers().enabled());
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_prefetch_hot_activates_without_a_second_install() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::start().await;
+            let (_media, _) = fixture.host.browsers().isolated_download();
+            desktop_browser_open(fixture, Some(json!({"trigger":"desktopPrefetch"}))).await;
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn desktop_browser_opens_after_hot_install_and_cold_start_without_grant_file() {
     tokio::task::LocalSet::new()
@@ -2522,12 +2608,12 @@ async fn desktop_browser_opens_after_hot_install_and_cold_start_without_grant_fi
             let first = Fixture::start_in(root.clone()).await;
             let (_media, restore_trust) = first.host.browsers().isolated_download();
             let original = first.host.identity.generation.clone();
-            desktop_browser_open(first, true).await;
+            desktop_browser_open(first, Some(json!({"userIntent":true}))).await;
             let second = Fixture::start_in(root).await;
             assert_ne!(second.host.identity.generation, original);
             restore_trust(second.host.browsers());
             second.host.browsers().init(&second.host);
-            desktop_browser_open(second, false).await;
+            desktop_browser_open(second, None).await;
         })
         .await;
 }
@@ -2584,7 +2670,7 @@ async fn assert_non_desktop_denied(fixture: &Fixture, open: &Value) {
     }
 }
 
-async fn desktop_browser_open(mut fixture: Fixture, install: bool) {
+async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     let host = &fixture.host;
     let workspace = host.home.join("workspace");
     storage::private_dir(&workspace).unwrap();
@@ -2637,10 +2723,10 @@ async fn desktop_browser_open(mut fixture: Fixture, install: bool) {
     let mut socket = browser_socket(&ticket).await;
     let context = json!({"projectId":"project","gatewayGeneration":ticket.generation,"serviceGeneration":"service","grantRevision":0});
     let status = json!({"version":1,"id":"status","method":"browser.runtime.status","params":{},"context":context});
-    if install {
+    if let Some(params) = &install {
         write(&mut socket, status.clone()).await;
         assert_eq!(read(&mut socket).await["result"]["phase"], "missing");
-        write(&mut socket,json!({"version":1,"id":"install","method":"browser.runtime.install","commandId":uuid::Uuid::new_v4(),"params":{"userIntent":true},"context":context})).await;
+        write(&mut socket,json!({"version":1,"id":"install","method":"browser.runtime.install","commandId":uuid::Uuid::new_v4(),"params":params,"context":context})).await;
         let installing = read(&mut socket).await;
         assert_eq!(installing["result"]["phase"], "installing", "{installing}");
         host.browsers().wait_for_activation().await;
@@ -2660,7 +2746,7 @@ async fn desktop_browser_open(mut fixture: Fixture, install: bool) {
     let state = &opened["result"]["state"];
     assert_eq!(state["phase"], "ready");
     assert_eq!(state["fence"]["page"]["target"], target);
-    if !install {
+    if install.is_none() {
         assert_non_desktop_denied(&fixture, &open).await;
         // 同一操作的回执也要重查当前策略，拒绝后不能重放。
         let path = host.home.join("host/browser-permissions.json");

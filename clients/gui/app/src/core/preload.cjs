@@ -87,6 +87,7 @@ onDesktopEvent("areal-core:quit-request", (_event, id) => quitDecision.request(i
 onDesktopEvent("areal-core:window-closing", (_event, id) => closeDecision.request(id));
 /** @satisfies {import("@areal/workbench/desktop-contract").DesktopBridge} */
 const desktopBridge = {
+  browserPrefetchAllowed: !process.argv?.includes("--disable-browser-prefetch"),
   getSnapShotState: () => invokeDesktop("areal-core:snap-shot-state"),
   /** @param {unknown} includeAccessibility */
   requestSnapShotPermissions: (includeAccessibility) =>

@@ -1,5 +1,11 @@
 use super::*;
 
+type RuntimeCaller<'a> = (
+    Option<&'a str>,
+    bool,
+    Option<&'a crate::server::loopback::DesktopTicket>,
+);
+
 fn matching_source(snapshot: Value, source_id: &str) -> Result<Value> {
     ensure!(
         snapshot["sourceId"] == source_id,
@@ -1160,7 +1166,7 @@ impl Host {
         self: &Rc<Self>,
         method: &str,
         raw: Value,
-        loopback: Option<(Option<&str>, bool)>,
+        loopback: Option<RuntimeCaller<'_>>,
     ) -> Result<Value> {
         let status = self.runtime_control(method, raw.clone(), loopback)?;
         if method != "browser.runtime.status"
@@ -1191,12 +1197,13 @@ impl Host {
         self: &Rc<Self>,
         method: &str,
         raw: Value,
-        loopback: Option<(Option<&str>, bool)>,
+        loopback: Option<RuntimeCaller<'_>>,
     ) -> Result<Value> {
         use crate::server::browser_service::{BrowserService, id, validate_uuid};
         use areal_protocol::host as protocol;
         let write = method != "browser.runtime.status";
-        let (project, manage, principal, params, command) = if let Some((device, writable)) =
+        let desktop = matches!(loopback, Some((None, true, Some(ticket))) if ticket.current(self));
+        let (project, manage, principal, params, command) = if let Some((device, writable, _)) =
             loopback
         {
             macro_rules! check {
@@ -1251,6 +1258,7 @@ impl Host {
                 "userIntent" => write,
                 "archive" | "descriptor" => method == "browser.runtime.import",
                 "mirror" => method == "browser.runtime.install",
+                "trigger" => loopback.is_some() && method == "browser.runtime.install",
                 "operationId" => method == "browser.runtime.cancel",
                 _ => false,
             }),
@@ -1259,7 +1267,16 @@ impl Host {
         let service = self.browsers();
         if write {
             self.admission()?;
-            ensure!(manage && params["userIntent"] == true, "FORBIDDEN");
+            let background = params.get("trigger").is_some();
+            ensure!(manage, "FORBIDDEN");
+            if background {
+                ensure!(
+                    desktop && params["trigger"] == "desktopPrefetch" && fields.len() == 1,
+                    "FORBIDDEN"
+                );
+            } else {
+                ensure!(params["userIntent"] == true, "FORBIDDEN");
+            }
             let command = validate_uuid(command)?;
             if method == "browser.runtime.import" {
                 for field in ["archive", "descriptor"] {
@@ -1324,7 +1341,11 @@ impl Host {
                         .iter()
                         .any(|r| r["mode"] == "scheduled" && r["enabled"] != false)
             });
-        service.runtime_projection(self, manage, warning)
+        let mut projection = service.runtime_projection(self, manage, warning)?;
+        if desktop && manage && service.can_prefetch(self)? {
+            projection["canPrefetch"] = json!(true);
+        }
+        Ok(projection)
     }
     pub(in crate::server) fn finish_runtime(&self, id: &str, digest: &str, ok: bool) -> Result<()> {
         let mut record = self.receipt(id)?.context("missing runtime admission")?;

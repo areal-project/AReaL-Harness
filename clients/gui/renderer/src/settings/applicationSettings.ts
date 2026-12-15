@@ -48,6 +48,7 @@ export type ApplicationSettings = {
   fontSmoothing: boolean;
   reducedMotion: "system" | "on" | "off";
   diffMarkers: "color" | "signs";
+  browserPrefetch: boolean;
   nextPromptSuggestions: boolean;
   sendShortcut: "enter" | "modifier";
   followUp: "queue" | "steer";
@@ -64,6 +65,7 @@ export const DEFAULT_APPLICATION_SETTINGS: ApplicationSettings = {
   fontSmoothing: true,
   reducedMotion: "system",
   diffMarkers: "color",
+  browserPrefetch: true,
   nextPromptSuggestions: true,
   sendShortcut: "enter",
   followUp: "queue",
@@ -82,6 +84,7 @@ export function normalizeApplicationSettings(raw: any): ApplicationSettings {
     Number.isFinite(saved.contentSize) && saved.contentSize >= 12 && saved.contentSize <= 24
       ? saved.contentSize
       : DEFAULT_APPLICATION_SETTINGS.contentSize;
+  result.browserPrefetch = saved.browserPrefetch !== false;
   result.nextPromptSuggestions = saved.nextPromptSuggestions !== false;
   result.sendShortcut = saved.sendShortcut === "modifier" ? "modifier" : "enter";
   result.pointerCursor = saved.pointerCursor === true;

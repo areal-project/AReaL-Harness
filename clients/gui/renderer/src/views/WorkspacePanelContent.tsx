@@ -231,11 +231,11 @@ export function WorkspacePanelContent({
   )
     return (
       <RuntimePanel
-        key={JSON.stringify([project.id, threadId])}
+        key={JSON.stringify([project.id, threadId, preview.launch.sequence])}
         request={services.browserRuntime}
         projectId={project.id}
         threadId={threadId}
-        open={openBrowser}
+        launch={preview.launch}
         cancel={hidePanel}
       />
     );

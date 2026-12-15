@@ -1,4 +1,4 @@
-//! 安装只由显式的本机管理入口调用。普通解析、工具枚举和会话请求不会触发下载。
+//! 安装来自显式管理请求或本机桌面预取。普通解析、工具枚举和会话请求不会触发下载。
 use super::*;
 use runtime_store::{Install, Store, Trust};
 use tokio::sync::watch;
@@ -73,9 +73,15 @@ impl Snapshot {
 }
 pub(super) type Status = watch::Sender<Snapshot>;
 type Completion = watch::Receiver<Option<Result<(), Reason>>>;
+struct RuntimeOperation {
+    id: String,
+    cancel: CancellationToken,
+    download: bool,
+    joined: Vec<(String, String)>,
+}
 pub(super) struct Lifecycle {
     pub status: Status,
-    operation: RefCell<Option<(String, CancellationToken)>>,
+    operation: RefCell<Option<RuntimeOperation>>,
     flight: RefCell<Option<(Completion, CancellationToken)>>,
     #[cfg(test)]
     pub trust: RefCell<Option<Trust>>,
@@ -196,8 +202,8 @@ impl BrowserService {
                 value["installedVersions"] = json!(store.versions()?);
             }
         }
-        if let Some((id, _)) = &*self.lifecycle.operation.borrow() {
-            value["operationId"] = json!(id);
+        if let Some(op) = &*self.lifecycle.operation.borrow() {
+            value["operationId"] = json!(op.id);
         }
         if value.get("dependency").is_some() {
             value["dependency"]["command"] = json!("areal browser runtime install");
@@ -206,15 +212,30 @@ impl BrowserService {
     }
     pub fn cancel_runtime(&self, id: &str) -> Result<()> {
         let operation = self.lifecycle.operation.borrow();
-        let (_, token) = operation
+        let op = operation
             .as_ref()
-            .filter(|(op, _)| op == id)
+            .filter(|op| op.id == id)
             .context("RESYNC_REQUIRED")?;
-        token.cancel();
+        op.cancel.cancel();
         Ok(())
     }
     pub fn prune_runtime(&self, host: &Host) -> Result<()> {
         self.store(host)?.context("blocked")?.clear_old()
+    }
+    pub fn can_prefetch(&self, host: &Host) -> Result<bool> {
+        let status = self.runtime_status();
+        if status.phase != Phase::Missing
+            || status.reason.is_some()
+            || status.restart_required
+            || self.store(host)?.is_none()
+        {
+            return Ok(false);
+        }
+        #[cfg(test)]
+        if self.lifecycle.download.borrow().is_some() {
+            return Ok(true);
+        }
+        Ok(runtime_store::media::configured_urls(None).is_ok())
     }
     pub fn start_runtime(
         &self,
@@ -223,16 +244,27 @@ impl BrowserService {
         params: Value,
         digest: String,
     ) -> Result<()> {
+        let download = params.get("archive").is_none();
+        if let Some(active) = self.lifecycle.operation.borrow_mut().as_mut() {
+            // 附着者不改变原介质或取消标识。每个持久准入都随原操作一起结算。
+            ensure!(download && active.download, "blocked");
+            active.joined.push((id, digest));
+            return Ok(());
+        }
+        if params.get("trigger").is_some() {
+            ensure!(self.can_prefetch(host)?, "blocked");
+        }
         ensure!(
-            self.store(host)?.is_some()
-                && self.lifecycle.operation.borrow().is_none()
-                && self.runtime_status().phase == Phase::Missing,
+            self.store(host)?.is_some() && self.runtime_status().phase == Phase::Missing,
             "blocked"
         );
         let cancel = CancellationToken::new();
-        self.lifecycle
-            .operation
-            .replace(Some((id.clone(), cancel.clone())));
+        self.lifecycle.operation.replace(Some(RuntimeOperation {
+            id: id.clone(),
+            cancel: cancel.clone(),
+            download,
+            joined: Vec::new(),
+        }));
         self.lifecycle.status.send_replace(Snapshot {
             phase: Phase::Installing,
             ..Default::default()
@@ -254,7 +286,11 @@ impl BrowserService {
             if let Err(reason) = outcome {
                 service.failed(reason);
             }
-            service.lifecycle.operation.take();
+            if let Some(op) = service.lifecycle.operation.take() {
+                for (joined, digest) in op.joined {
+                    let _ = host.finish_runtime(&joined, &digest, outcome.is_ok());
+                }
+            }
             let _ = host.finish_runtime(&id, &digest, outcome.is_ok());
         });
         Ok(())
@@ -357,8 +393,8 @@ impl BrowserService {
         self.lifecycle
             .status
             .send_modify(|s| s.phase = Phase::Draining);
-        if let Some((_, cancel)) = &*self.lifecycle.operation.borrow() {
-            cancel.cancel();
+        if let Some(op) = &*self.lifecycle.operation.borrow() {
+            op.cancel.cancel();
         }
         if let Some((_, cancel)) = &*self.lifecycle.flight.borrow() {
             cancel.cancel();

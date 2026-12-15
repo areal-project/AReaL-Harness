@@ -1,3 +1,4 @@
+import { useBrowserLaunch } from "../host-browser/useBrowserLaunch.js";
 import React, { useCallback } from "react";
 import type { BrowserDraftIssue } from "../draftComposerTypes.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
@@ -15,6 +16,7 @@ export function useWorkspacePreview(
   session: ReturnType<typeof useSessionNavigation>,
   workspacePanels: ReturnType<typeof useWorkspacePanels>,
   setError: (message: string) => void,
+  active: boolean,
 ) {
   const { project, projectId, threadId } = session;
   const { panel } = workspacePanels.view;
@@ -26,6 +28,14 @@ export function useWorkspacePreview(
     project?.id ?? "",
     threadId,
     browserPageId(panel),
+  );
+  const launch = useBrowserLaunch(
+    project?.id ?? "",
+    threadId,
+    JSON.stringify(session.restorationOwner),
+    active && panel === "preview" && workspacePanels.view.workspaceView !== "conversation",
+    browserWorkspace.request,
+    (id) => workspacePanels.selectPanel(browserTabId(id)),
   );
   const rememberPanelTrigger = useCallback(() => {
     const focused = document.activeElement;
@@ -76,16 +86,11 @@ export function useWorkspacePreview(
           return;
         }
         const request = browserWorkspace.request;
-        if (services.browserRuntime) {
-          const runtime = await services.browserRuntime(project.id, threadId, {
-            action: "status",
-          });
-          if (previewOwner.current !== owner) return;
-          if (runtime.phase !== "ready") {
-            workspacePanels.exposePanel();
-            workspacePanels.selectPanel("preview");
-            return;
-          }
+        if (services.browserRuntime && !browserWorkspace.workspace) {
+          launch.queue(create, url);
+          workspacePanels.exposePanel();
+          workspacePanels.selectPanel("preview");
+          return;
         }
         let value = await request({ operation: "state" });
         if (previewOwner.current !== owner) return;
@@ -110,6 +115,8 @@ export function useWorkspacePreview(
       project?.id,
       threadId,
       browserWorkspace.request,
+      browserWorkspace.workspace,
+      launch,
       panel,
       rememberPanelTrigger,
       services,
@@ -134,6 +141,10 @@ export function useWorkspacePreview(
         return;
       }
       if (!project) return;
+      if (services.browserRuntime) {
+        void openBrowser(true, url);
+        return;
+      }
       const owner = `${project.id}:${threadId}`;
       void services
         .preview({ operation: "openLink", projectId: project.id, threadId, url })
@@ -163,6 +174,7 @@ export function useWorkspacePreview(
     });
   return {
     previewOwner,
+    launch,
     browserDraftIssue: draftIssue?.owner === previewOwner.current ? draftIssue.issue : undefined,
     browserWorkspace,
     panelReturnTarget,
