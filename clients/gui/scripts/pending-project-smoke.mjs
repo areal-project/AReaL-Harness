@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -276,7 +277,7 @@ try {
   evidence.rendererSHA256 = sha(await readFile(join(gui, "renderer/dist/index.html")));
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [join(gui, "app")],
+    args: testBrowserArgs([join(gui, "app")]),
     env,
     timeout: 120000,
   });

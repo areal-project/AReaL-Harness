@@ -3,6 +3,7 @@
 // → S4（流式任务运行中取消退出、确认停止并排空且无误报告警重叠）→ S5（慢启动提示与加载中直接退出）。
 // 全程使用临时目录与本地确定性 SSE 模型，绝不触碰真实安装目录。
 
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -218,7 +219,7 @@ async function runMainLifecycle() {
     const launchStart = performance.now();
     app = await electron.launch({
       executablePath: require("electron"),
-      args: [appEntry],
+      args: testBrowserArgs([appEntry]),
       env,
       timeout: 60_000,
     });
@@ -673,7 +674,7 @@ async function runDelayedStartupAndMidBootQuit() {
   try {
     app = await electron.launch({
       executablePath: require("electron"),
-      args: [appEntry],
+      args: testBrowserArgs([appEntry]),
       env,
       timeout: 60_000,
     });

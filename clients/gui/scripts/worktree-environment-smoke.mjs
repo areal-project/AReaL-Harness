@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
@@ -404,7 +405,7 @@ console.log(`Worktree environment evidence ${evidence}`);
 try {
   app = await electron.launch({
     executablePath: process.env.AREAL_GUI_EXECUTABLE || require("electron"),
-    args: process.env.AREAL_GUI_EXECUTABLE ? [] : [join(gui, "app")],
+    args: testBrowserArgs(process.env.AREAL_GUI_EXECUTABLE ? [] : [join(gui, "app")]),
     env,
     timeout: 120000,
   });
@@ -440,7 +441,7 @@ try {
     await stopOwnedApplication("rust-bootstrap-stop");
     app = await electron.launch({
       executablePath: process.env.AREAL_GUI_EXECUTABLE || require("electron"),
-      args: process.env.AREAL_GUI_EXECUTABLE ? [] : [join(gui, "app")],
+      args: testBrowserArgs(process.env.AREAL_GUI_EXECUTABLE ? [] : [join(gui, "app")]),
       env,
       timeout: 120000,
     });

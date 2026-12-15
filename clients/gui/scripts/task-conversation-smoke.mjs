@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { returnToWorkspace } from "./smoke-navigation.mjs";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
@@ -680,7 +681,7 @@ async function checkLegacyTargetRegression() {
 async function launch() {
   app = await electron.launch({
     executablePath: process.env.AREAL_ELECTRON_EXECUTABLE || require("electron"),
-    args: [launchApp],
+    args: testBrowserArgs([launchApp]),
     env,
     timeout: 120000,
   });

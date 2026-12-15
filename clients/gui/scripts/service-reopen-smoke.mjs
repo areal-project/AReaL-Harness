@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -339,7 +340,7 @@ const readThread = async () =>
 const launch = async () => {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [application.path],
+    args: testBrowserArgs([application.path]),
     env,
     timeout: 120000,
   });

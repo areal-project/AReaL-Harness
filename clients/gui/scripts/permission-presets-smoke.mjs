@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -191,7 +192,7 @@ async function shot(name) {
 async function launch() {
   app = await electron.launch({
     executablePath: process.env.AREAL_ELECTRON_EXECUTABLE || require("electron"),
-    args: [join(gui, "app")],
+    args: testBrowserArgs([join(gui, "app")]),
     env,
     timeout: 120000,
   });

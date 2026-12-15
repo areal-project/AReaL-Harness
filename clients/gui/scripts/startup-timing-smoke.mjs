@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { preparePrivateFixtureDirectories } from "./support/desktop-fixture.mjs";
 import { resolveAcceptanceBinary } from "./support/acceptance-binary.mjs";
@@ -156,7 +157,7 @@ if (!process.argv.includes('--areal-core-service') && ${JSON.stringify(Boolean(p
   }
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [entry],
+    args: testBrowserArgs([entry]),
     env: fixture.env,
     timeout: 120000,
   });

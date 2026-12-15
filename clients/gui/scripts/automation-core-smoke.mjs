@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readCoreThread as observeThread } from "./support/core-observation.mjs";
 import { prepareTaskBenchmark } from "./browser-task-benchmark-driver.mjs";
 import {
@@ -163,7 +164,7 @@ async function readCoreThread(id = threadId) {
 async function launch() {
   app = await electron.launch({
     executablePath: process.env.AREAL_ELECTRON_EXECUTABLE || require("electron"),
-    args: [join(productGUI, "app")],
+    args: testBrowserArgs([join(productGUI, "app")]),
     env,
     timeout: 120000,
   });

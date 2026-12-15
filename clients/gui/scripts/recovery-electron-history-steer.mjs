@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import assert from "node:assert/strict";
 import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
 import { createFixtureThread } from "./support/desktop-fixture.mjs";
@@ -126,7 +127,12 @@ const mark = (name, data) => {
 };
 const state = () => nativeRecoverySnapshot(env);
 try {
-  app = await electron.launch({ executablePath: exe, args: [], env, timeout: 120000 });
+  app = await electron.launch({
+    executablePath: exe,
+    args: testBrowserArgs([]),
+    env,
+    timeout: 120000,
+  });
   page = await app.firstWindow();
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Network.enable");

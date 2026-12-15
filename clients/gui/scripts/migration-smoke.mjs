@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import { createFixtureThread, readDesktopSnapshot } from "./support/desktop-fixture.mjs";
@@ -512,7 +513,7 @@ async function launch() {
       : {}),
     executablePath: process.env.AREAL_GUI_EXECUTABLE || require("electron"),
     // 原生恢复弹窗使用 bundle 级状态，独立 userData 仍会受之前崩溃影响；只在夹具忽略旧窗口。
-    args: [
+    args: testBrowserArgs([
       ...(process.env.AREAL_GUI_EXECUTABLE
         ? []
         : [
@@ -522,7 +523,7 @@ async function launch() {
               : []),
           ]),
       ...(process.platform === "darwin" ? ["-ApplePersistenceIgnoreState", "YES"] : []),
-    ],
+    ]),
     env,
     timeout: 120000,
   });

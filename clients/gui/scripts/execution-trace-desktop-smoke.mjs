@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { access, mkdir, readFile, writeFile, rm, realpath } from "node:fs/promises";
@@ -306,7 +307,7 @@ if (command === "doctor") {
     async function launch() {
       app = await electron.launch({
         executablePath: require("electron"),
-        args: [desktop],
+        args: testBrowserArgs([desktop]),
         env,
         timeout: 120000,
       });
