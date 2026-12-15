@@ -72,15 +72,15 @@ pub fn is_drain_busy_rejection(error: &anyhow::Error) -> bool {
 }
 
 pub async fn ensure(spec: &LaunchSpec) -> Result<Service> {
-    ensure_inner(spec, None, false, true, None, || Ok(())).await
+    ensure_inner(spec, None, false, true, None, || Ok(()), || Ok(())).await
 }
 
 pub async fn ensure_without_restart(spec: &LaunchSpec) -> Result<Service> {
-    ensure_inner(spec, None, false, false, None, || Ok(())).await
+    ensure_inner(spec, None, false, false, None, || Ok(()), || Ok(())).await
 }
 
 pub async fn restart(spec: &LaunchSpec, cancel: bool) -> Result<Service> {
-    ensure_inner(spec, Some(cancel), false, true, None, || Ok(())).await
+    ensure_inner(spec, Some(cancel), false, true, None, || Ok(()), || Ok(())).await
 }
 
 pub async fn ensure_with_lifetime(
@@ -89,17 +89,24 @@ pub async fn ensure_with_lifetime(
     no_auto_restart: bool,
 ) -> Result<Service> {
     ensure!(spec.owner.is_some(), "service lifetime requires an owner");
-    ensure_inner(spec, None, false, !no_auto_restart, Some(lifetime), || {
-        Ok(())
-    })
+    ensure_inner(
+        spec,
+        None,
+        false,
+        !no_auto_restart,
+        Some(lifetime),
+        || Ok(()),
+        || Ok(()),
+    )
     .await
 }
 
-/// 在既有启动门内核对外部接管依据；回调只在需要新启动时执行。
+/// 在启动门内分别围住自动重启的停止派发与新代启动，拒绝配置不触发回调。
 pub async fn ensure_with_lifetime_checked(
     spec: &LaunchSpec,
     lifetime: &OwnerLifetime,
     no_auto_restart: bool,
+    before_restart: impl Fn() -> Result<()>,
     before_launch: impl Fn() -> Result<()>,
 ) -> Result<Service> {
     ensure!(spec.owner.is_some(), "service lifetime requires an owner");
@@ -109,6 +116,7 @@ pub async fn ensure_with_lifetime_checked(
         false,
         !no_auto_restart,
         Some(lifetime),
+        before_restart,
         before_launch,
     )
     .await
@@ -120,6 +128,7 @@ async fn ensure_inner(
     reconnect: bool,
     allow_automatic_restart: bool,
     lifetime: Option<&OwnerLifetime>,
+    before_restart: impl Fn() -> Result<()>,
     before_launch: impl Fn() -> Result<()>,
 ) -> Result<Service> {
     ensure!(
@@ -228,6 +237,7 @@ async fn ensure_inner(
             restart.is_some() || allow_automatic_restart,
             "service requires explicit lifecycle restart; the running instance is unchanged"
         );
+        before_restart()?;
         stop_unlocked(&spec.home, &spec.service_id, restart.unwrap_or(false), None).await
             .with_context(|| format!("configuration requires a restart; wait for background work to finish, or run `{} --cancel` to explicitly cancel it", spec.restart_command()))?;
         if !reconnect {
@@ -560,7 +570,7 @@ async fn startup_guard(directory: &Path, shared: bool) -> Result<std::fs::File> 
 }
 
 pub async fn reconnect(spec: &LaunchSpec) -> Result<Service> {
-    ensure_inner(spec, None, true, true, None, || Ok(())).await
+    ensure_inner(spec, None, true, true, None, || Ok(()), || Ok(())).await
 }
 
 /// 运行中的服务与本次启动参数不一致时的报错前缀；独占会话的客户端据此改走显式重启。

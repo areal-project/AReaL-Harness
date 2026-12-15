@@ -47,7 +47,18 @@ fn directory(path: &Path) -> Result<()> {
     );
     Ok(())
 }
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_ROOT: std::cell::OnceCell<PathBuf> = const {std::cell::OnceCell::new()};
+}
 fn roots() -> Result<Roots> {
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.with(|r| r.get().cloned()) {
+        return Ok(Roots {
+            long: root.join("spaces"),
+            short: root.join("hosts"),
+        });
+    }
     if let Some(root) = std::env::var_os("AREAL_SPACES_TEST_ROOT") {
         let root = PathBuf::from(root);
         directory(&root)?;
@@ -449,7 +460,13 @@ pub(crate) fn validate_workspace(host_home: &Path, workspace: &Path) -> Result<(
     validate_workspace_for_manifest(&verified, workspace)
 }
 fn validate_workspace_for_manifest(manifest: &Manifest, workspace: &Path) -> Result<()> {
-    let workspace = workspace.canonicalize()?;
+    let workspace = workspace.canonicalize().map_err(|cause| {
+        if cause.kind() == std::io::ErrorKind::NotFound {
+            crate::wire::error("workspaceMissing", "registered workspace is missing")
+        } else {
+            cause.into()
+        }
+    })?;
     let mut protected = manifest.protected_workspaces.clone();
     protected.extend([
         manifest.source.profile.clone(),

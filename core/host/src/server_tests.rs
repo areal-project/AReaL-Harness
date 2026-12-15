@@ -3355,3 +3355,6 @@ async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
         .await
         .expect("stopped target from earlier host stop must allow successor activation");
 }
+
+#[path = "activation_recovery_tests.rs"]
+mod activation_recovery;

@@ -98,6 +98,9 @@ pub enum ServiceCommand {
     },
     /// 默认拒绝停止仍在工作的实例；--cancel 显式取消并结算。
     Stop {
+        /// 维护停机只停止本代服务，保留已有调度意图。
+        #[arg(long)]
+        maintenance: bool,
         #[command(flatten)]
         target: ServiceTarget,
         #[arg(long)]
@@ -282,6 +285,7 @@ pub async fn execute(command: ServiceCommand) -> Result<()> {
         }
 
         ServiceCommand::Stop {
+            maintenance,
             target,
             cancel,
             expected_generation,
@@ -332,7 +336,7 @@ pub async fn execute(command: ServiceCommand) -> Result<()> {
                     return Ok(());
                 }
                 let receipt = client
-                    .stop_project(
+                    .stop_project_with_scheduling(
                         request_id
                             .as_deref()
                             .unwrap_or(&uuid::Uuid::new_v4().to_string()),
@@ -343,6 +347,7 @@ pub async fn execute(command: ServiceCommand) -> Result<()> {
                         } else {
                             areal_host::StopStrategy::IfIdle
                         },
+                        !maintenance,
                     )
                     .await?;
                 let value = if request_id.is_some() {

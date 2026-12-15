@@ -19,8 +19,15 @@ use tokio::{io::BufReader, net::UnixStream};
 pub struct Client {
     home: PathBuf,
     identity: HostIdentity,
+    stop_blockers: bool,
 }
 impl Client {
+    /// 协商停止阻塞回执，仅新调用方消费新增的结构化拒绝。
+    pub fn with_stop_blockers(mut self) -> Self {
+        self.stop_blockers = true;
+        self
+    }
+
     pub async fn browser_runtime(&self, method: &str, mut params: Value) -> Result<Value> {
         ensure!(
             method.starts_with("browser.runtime.") && params.is_object(),
@@ -81,7 +88,11 @@ impl Client {
                 && identity.socket_path == storage::control_socket(&home.join("host"))?,
             "invalid Host descriptor"
         );
-        let client = Self { home, identity };
+        let client = Self {
+            home,
+            identity,
+            stop_blockers: false,
+        };
         client.connection().await?;
         Ok(client)
     }
@@ -158,7 +169,11 @@ impl Client {
             "invalid Host peer"
         );
         let mut connection = BufReader::new(stream);
-        wire::write(connection.get_mut(),&json!({"version":VERSION,"id":"hello","method":"hello","params":{"protocolVersions":[VERSION],"capabilities":["projects","stopOperations","browserRuntimeV1"],"authToken":token}})).await?;
+        let mut capabilities = vec!["projects", "stopOperations", "browserRuntimeV1"];
+        if self.stop_blockers {
+            capabilities.push("stopBlockersV1");
+        }
+        wire::write(connection.get_mut(),&json!({"version":VERSION,"id":"hello","method":"hello","params":{"protocolVersions":[VERSION],"capabilities":capabilities,"authToken":token}})).await?;
         let response = tokio::time::timeout(Duration::from_secs(10), wire::read(&mut connection))
             .await??
             .context("Host closed handshake")?;
@@ -439,7 +454,28 @@ impl Client {
         service_generation: &str,
         strategy: StopStrategy,
     ) -> Result<Value> {
-        self.call("project.stop",json!({"requestId":request_id,"expectedGeneration":self.identity.generation,"projectId":project_id,"serviceGeneration":service_generation,"strategy":strategy})).await.with_context(||format!("project.stop requestId {request_id}; use host.operation to reconcile a lost response"))
+        self.stop_project_with_scheduling(
+            request_id,
+            project_id,
+            service_generation,
+            strategy,
+            true,
+        )
+        .await
+    }
+    pub async fn stop_project_with_scheduling(
+        &self,
+        request_id: &str,
+        project_id: &str,
+        service_generation: &str,
+        strategy: StopStrategy,
+        suppress_scheduling: bool,
+    ) -> Result<Value> {
+        let mut params = json!({"requestId":request_id,"expectedGeneration":self.identity.generation,"projectId":project_id,"serviceGeneration":service_generation,"strategy":strategy});
+        if !suppress_scheduling {
+            params["suppressScheduling"] = json!(false);
+        }
+        self.call("project.stop",params).await.with_context(||format!("project.stop requestId {request_id}; use host.operation to reconcile a lost response"))
     }
     pub async fn stop(
         &self,
