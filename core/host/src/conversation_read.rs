@@ -437,15 +437,6 @@ impl ConversationReader {
                         }
                     }
                 }
-                if host.schedules.suppressed(project) {
-                    return Err(crate::wire::staged_error(
-                        "CORE_EXPLICITLY_STOPPED",
-                        "conversation_observe",
-                        "项目已手动停止，请先恢复项目后再打开对话。",
-                        None,
-                        false,
-                    ));
-                }
                 Err(crate::wire::staged_error(
                     "CORE_UNAVAILABLE",
                     "conversation_observe",

@@ -496,8 +496,8 @@ async function exploreRecovery({ projectId, uiProjectId, modelSelection }) {
             const state = await projectStatus(projectId);
             targetAssertion(
               "exploration-explicit-stop",
-              state.state === "stopped" && state.scheduleActivationSuppressed,
-              "reconnection must respect explicit stop",
+              state.scheduleActivationSuppressed,
+              "reconnection must keep scheduling paused",
             );
             await new Promise((done) => setTimeout(done, 100));
           } while (Date.now() < end);
@@ -1281,18 +1281,28 @@ try {
     const stopProjection = stopBaseline.projects.find((item) => item.projectId === projectId);
     assert.equal(stopProjection.state, "stopped");
     assert.equal(stopProjection.scheduleActivationSuppressed, true);
-    // 给自动恢复完成一次处理周期；观察期间不断读取原项目，任何重新启动都立即失败。
-    const observationEnd = Date.now() + 3000;
-    do {
+    await usable(uiProjectId);
+    assert.equal(await readInput(), nextDraft);
+    const wakeText = "暂停定时任务后继续对话";
+    const beforeWake = wire.length;
+    await page.getByTestId("chat-input").first().fill(wakeText);
+    await sendReady(page);
+    await page.getByTestId("chat-input").first().press("Enter");
+    const wake = await until(async () => {
       const state = await projectStatus(projectId);
-      assert.equal(
-        state.state,
-        "stopped",
-        "Socket replacement cannot resume an explicitly stopped project",
-      );
       assert.equal(state.scheduleActivationSuppressed, true);
-      await new Promise((done) => setTimeout(done, 100));
-    } while (Date.now() < observationEnd);
+      return (
+        state.state === "ready" && state.serviceGeneration !== beforeStop.serviceGeneration && state
+      );
+    }, "interactive wake keeps schedules paused");
+    const settledWake = await settleTurn(threadId, wakeText);
+    assert.equal(
+      wire.slice(beforeWake).filter((entry) => entry.method === "session.send").length,
+      1,
+    );
+    assert.equal((await projectStatus(projectId)).scheduleActivationSuppressed, true);
+    assert.equal(await page.getByTestId("feedback-notice").count(), 0);
+    assert.equal(await page.getByText("重新连接项目", { exact: true }).count(), 0);
     await page.screenshot({ path: join(out, "explicit-stop.png") });
     await pass(
       stage,
@@ -1302,7 +1312,8 @@ try {
         stopState: stop.state,
         stopReplacement,
         stopProjection,
-        observationMs: 3000,
+        wake,
+        settledWake,
       },
       ["explicit-stop.png"],
     );

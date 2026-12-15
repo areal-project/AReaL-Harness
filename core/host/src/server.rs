@@ -2907,13 +2907,6 @@ impl Host {
         receipt: &Value,
         deadline: tokio::time::Instant,
     ) -> Result<ActivationOutcome> {
-        if self.schedules.suppressed(id) {
-            return Ok(ActivationOutcome::Blocked {
-                activation_id: Some(activation.to_owned()),
-                error_code: None,
-                reason: "explicitlyStopped",
-            });
-        }
         if receipt["state"] == "completed"
             && let Some(generation) = self.ready_generation(id)
         {
@@ -2922,13 +2915,6 @@ impl Host {
                 .connections
                 .ready_until(self, id, &generation, deadline)
                 .await;
-            if self.schedules.suppressed(id) {
-                return Ok(ActivationOutcome::Blocked {
-                    activation_id: Some(activation.to_owned()),
-                    error_code: None,
-                    reason: "explicitlyStopped",
-                });
-            }
             if connected.is_ok()
                 && self.ready_generation(id).as_deref() == Some(generation.as_str())
             {
@@ -2950,6 +2936,7 @@ impl Host {
                     "storageLocked",
                     "storageAuthorizationRequired",
                     "migrationBlocked",
+                    "workspaceMissing",
                 ]
                 .into_iter()
                 .find(|code| receipt["error"]["code"].as_str() == Some(*code)),
@@ -2986,9 +2973,6 @@ impl Host {
         id: &str,
         deadline: tokio::time::Instant,
     ) -> Result<bool> {
-        if self.schedules.suppressed(id) {
-            return Ok(false);
-        }
         if self.schedules.connections.shared_identity(self, id).is_ok() {
             return Ok(true);
         }
@@ -3002,7 +2986,7 @@ impl Host {
             return Ok(false);
         }
         if let Some((_, finished, _)) = self.wait_live_ensure_if_any(id, deadline).await?
-            && (!finished || self.schedules.suppressed(id) || stopped_or_stopping())
+            && (!finished || stopped_or_stopping())
         {
             return Ok(false);
         }
@@ -3032,13 +3016,6 @@ impl Host {
         const MAX_ROUNDS: usize = 4;
         for _ in 0..MAX_ROUNDS {
             self.admission()?;
-            if self.schedules.suppressed(id) {
-                return Ok(ActivationOutcome::Blocked {
-                    activation_id: None,
-                    error_code: None,
-                    reason: "explicitlyStopped",
-                });
-            }
             // 仅对活跃的 `ifIdle` 自动休眠等待交接；调度资源刷新等其他停止不抢占。
             // 先在同步块内拷贝句柄并释放 slots 借用，避免 `if let` 临时 Ref 跨越 `.await`。
             let idle_stop = if schedule_connection::refresh_path(self, id).exists() {
@@ -3060,13 +3037,6 @@ impl Host {
                     });
                 }
                 self.admission()?;
-                if self.schedules.suppressed(id) {
-                    return Ok(ActivationOutcome::Blocked {
-                        activation_id: None,
-                        error_code: None,
-                        reason: "explicitlyStopped",
-                    });
-                }
                 if let Some(receipt) = self.reconcile(&idle_stop.request_id).await?
                     && !ReceiptState::settled(ReceiptState::of(&receipt))
                 {
@@ -3087,13 +3057,6 @@ impl Host {
                     });
                 }
                 self.admission()?;
-                if self.schedules.suppressed(id) {
-                    return Ok(ActivationOutcome::Blocked {
-                        activation_id: admitted.then_some(request_id),
-                        error_code: None,
-                        reason: "explicitlyStopped",
-                    });
-                }
                 if let Some(record) = self.receipt(&request_id)? {
                     return self
                         .finish_activation_receipt(id, &request_id, &record.receipt, deadline)
@@ -3107,13 +3070,6 @@ impl Host {
                     .connections
                     .ready_until(self, id, &generation, deadline)
                     .await;
-                if self.schedules.suppressed(id) {
-                    return Ok(ActivationOutcome::Blocked {
-                        activation_id: None,
-                        error_code: None,
-                        reason: "explicitlyStopped",
-                    });
-                }
                 if connected.is_ok()
                     && self.ready_generation(id).as_deref() == Some(generation.as_str())
                 {
@@ -3209,7 +3165,7 @@ impl Host {
                 .ok(),
         };
         let (guard, digest, previous) = self
-            .admit_ensure(&input, true, None, live.as_ref().map(|g| &g.entry))
+            .admit_ensure(&input, false, None, live.as_ref().map(|g| &g.entry))
             .await?;
         if let Some(previous) = previous {
             return previous_result(previous);
@@ -3219,7 +3175,7 @@ impl Host {
         tokio::task::spawn_local(async move {
             let _guard = guard;
             let _live = live;
-            host.finish_ensure(&input, true, &digest).await
+            host.finish_ensure(&input, false, &digest).await
         })
         .await
         .context("project activation task failed")?
@@ -3267,13 +3223,14 @@ impl Host {
                 "project scheduling was stopped",
             ));
         }
-        if scheduled && self.schedules.import_blocked(&input.project_id) {
+        // 交互唤醒可以复用暂停调度的连接，但仍须检查保存的启动输入是否已完成迁移。
+        if (scheduled || live.is_some()) && self.schedules.import_blocked(&input.project_id) {
             return Err(error(
                 "scheduleImportUnavailable",
                 "legacy scheduling import is unresolved",
             ));
         }
-        if scheduled {
+        if scheduled || live.is_some() {
             self.migration.assert_scheduling_available(
                 &self.slots.borrow()[&input.project_id].registration,
             )?;

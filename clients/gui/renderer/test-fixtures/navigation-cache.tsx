@@ -171,9 +171,9 @@ if (new URLSearchParams(location.search).has("blockers")) {
       projectId: project.id,
       threadId: id,
       connectionGeneration: 1,
-      code: "READ_FAILED",
-      message: "READ_FAILED",
-      activationReason: "explicitlyStopped",
+      code: "workspaceMissing",
+      message: "workspaceMissing",
+      detail: "workspaceMissing · /isolated/book-demo",
       recovery: { kind: "none" },
     },
   };

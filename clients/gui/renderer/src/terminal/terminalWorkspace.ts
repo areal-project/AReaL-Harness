@@ -84,7 +84,6 @@ type Wake = "requested" | "connecting" | "failed" | { generation: string };
 const wakes = new Map<string, Wake>();
 export function terminalWait(project: Data, id: string, submitting: boolean) {
   if (submitting) return "terminal.waitSubmission";
-  if (project.scheduling?.suppressed) return "terminal.projectStopped";
   const wake = wakes.get(id);
   const state = projectUserState(project);
   if (
@@ -119,7 +118,7 @@ export async function wakeTerminal(
   wakes.set(id, "connecting");
   let generation: unknown;
   try {
-    // connect 已校验原连接和激活代际，不传 resumeScheduling，尊重用户手动停止。
+    // connect 已校验原连接和激活代际，不传 resumeScheduling，保留定时任务的暂停状态。
     const result = await action("connect", { projectId, threadId });
     const project = result.projects.find((item) => item.id === projectId);
     const thread = project?.state?.threads[threadId];

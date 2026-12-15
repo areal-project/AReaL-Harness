@@ -818,6 +818,14 @@ export const commonMessages = {
   "backend.check": { "zh-CN": "查看操作状态", en: "Check action status" },
   "backend.reconnect": { "zh-CN": "重新连接", en: "Reconnect" },
 
+  "recovery.workspaceMissing": {
+    "zh-CN": "找不到项目文件夹。草稿已保留，请将文件夹恢复到原位置后重试。",
+    en: "Project folder missing. Your draft is saved. Restore the folder to its original location and retry.",
+  },
+  "recovery.noticeDetails": { "zh-CN": "详情", en: "Details" },
+  "recovery.copy": { "zh-CN": "复制诊断", en: "Copy diagnostics" },
+  "recovery.copied": { "zh-CN": "已复制", en: "Copied" },
+  "recovery.manualCopy": { "zh-CN": "请手动复制已选文字", en: "Copy the selected text manually" },
   "recovery.details": { "zh-CN": "查看详情", en: "View details" },
   "recovery.requestId": { "zh-CN": "请求编号：{id}", en: "Request ID: {id}" },
   "recovery.sendUnconfirmed": {

@@ -225,9 +225,9 @@ describe("ComposerWorkspaceContext", () => {
         state: { connected: false, hostState: "stopped" },
       },
     });
-    expect(suppressedHtml).toContain("连接暂不可用");
-    expect(suppressedHtml).toContain("重新连接项目");
-    expect(suppressedHtml).toContain("text-destructive");
+    expect(suppressedHtml).not.toContain("连接暂不可用");
+    expect(suppressedHtml).not.toContain("重新连接项目");
+    expect(suppressedHtml).not.toContain("text-destructive");
 
     hooks.reset();
     const erroredHtml = renderContext({
@@ -255,56 +255,19 @@ describe("ComposerWorkspaceContext", () => {
     expect(unavailableHtml).toContain("text-destructive");
   });
 
-  it.each([false, true])(
-    "offers explicit reconnect when scheduling is suppressed, connected=%s",
-    (connected) => {
-      const html = renderContext({
-        project: {
-          id: "p",
-          root: "/tmp/p",
-          scheduling: { suppressed: true },
-          state: { connected },
-        },
-        backendReady: true,
-        action: vi.fn() as unknown as Action,
-      });
-      expect(html).toContain("重新连接项目");
-    },
-  );
-
-  it.each([false, true])(
-    "renders scheduling-paused recovery copy when hostState is ready with suppressed scheduling, connected=%s",
-    (connected) => {
-      const html = renderContext({
-        project: {
-          id: "p-adopted",
-          root: "/tmp/adopted",
-          scheduling: { suppressed: true },
-          state: { connected, hostState: "ready" },
-        },
-        backendReady: true,
-      });
-      expect(html).toContain("已恢复，调度已暂停");
-      expect(html).toContain("恢复调度");
-      expect(html).not.toContain("连接暂不可用");
-      expect(html).not.toContain("重新连接项目");
-
-      hooks.reset();
-      const stoppedHtml = renderContext({
-        project: {
-          id: "p-stopped",
-          root: "/tmp/stopped",
-          scheduling: { suppressed: true },
-          state: { connected: false, hostState: "stopped" },
-        },
-        backendReady: true,
-      });
-      expect(stoppedHtml).toContain("连接暂不可用");
-      expect(stoppedHtml).toContain("重新连接项目");
-      expect(stoppedHtml).not.toContain("已恢复，调度已暂停");
-      expect(stoppedHtml).not.toContain("恢复调度");
-    },
-  );
+  it.each([false, true])("keeps paused schedules out of chat, connected=%s", (connected) => {
+    const html = renderContext({
+      project: {
+        id: "p",
+        root: "/tmp/p",
+        scheduling: { suppressed: true },
+        state: { connected, hostState: "ready" },
+      },
+      backendReady: true,
+    });
+    expect(html).not.toMatch(/连接暂不可用|重新连接项目|调度/);
+    expect(hooks.buttons).toHaveLength(0);
+  });
 
   it("reads workspace/info through readAction without invoking action", async () => {
     const action = vi.fn(async () => ({})) as unknown as Action;
@@ -333,7 +296,7 @@ describe("ComposerWorkspaceContext", () => {
     expect(html).toContain("feat/silent-read");
   });
 
-  it("invokes action connect with threadId and resumeScheduling when clicking the recovery button", async () => {
+  it("invokes action connect with threadId without resumeScheduling when clicking the recovery button", async () => {
     const action = vi.fn(async () => ({})) as unknown as Action;
     const readAction = vi.fn(async () => ({})) as unknown as Action;
     renderContext({
@@ -341,7 +304,7 @@ describe("ComposerWorkspaceContext", () => {
         id: "p1",
         root: "/tmp/demo",
         scheduling: { suppressed: true },
-        state: { connected: false, hostState: "stopped" },
+        state: { connected: false, hostState: "unavailable" },
       },
       threadId: "t1",
       action,
@@ -357,7 +320,6 @@ describe("ComposerWorkspaceContext", () => {
     expect(action).toHaveBeenCalledWith("connect", {
       projectId: "p1",
       threadId: "t1",
-      resumeScheduling: true,
     });
     expect(readAction).not.toHaveBeenCalled();
 
@@ -368,7 +330,7 @@ describe("ComposerWorkspaceContext", () => {
         id: "p2",
         root: "/tmp/demo-2",
         scheduling: { suppressed: true },
-        state: { connected: false, hostState: "stopped" },
+        state: { connected: false, hostState: "unavailable" },
       },
       action: actionWithoutThread,
       readAction,
@@ -382,7 +344,6 @@ describe("ComposerWorkspaceContext", () => {
 
     expect(actionWithoutThread).toHaveBeenCalledWith("connect", {
       projectId: "p2",
-      resumeScheduling: true,
     });
     expect(readAction).not.toHaveBeenCalled();
   });

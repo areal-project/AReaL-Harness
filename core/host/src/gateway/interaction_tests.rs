@@ -1362,7 +1362,7 @@ async fn outdated_generation_rejects_unadmitted_creation() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn project_activation_requires_submit_but_not_manage_and_preserves_explicit_stop() {
+async fn project_activation_requires_submit_and_preserves_schedule_pause() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let f = Fixture::new().await;
@@ -1375,8 +1375,9 @@ async fn project_activation_requires_submit_but_not_manage_and_preserves_explici
             assert_eq!(ready["serviceGeneration"], "core-generation");
             f.host.schedules.suppress("project", true).unwrap();
             let stopped = f.session("a").request(&request).await.unwrap();
-            assert_eq!(stopped["state"], "blocked");
-            assert_eq!(stopped["reason"], "explicitlyStopped");
+            assert_eq!(stopped["state"], "ready");
+            assert_eq!(stopped["serviceGeneration"], ready["serviceGeneration"]);
+            assert!(f.host.schedules.suppressed("project"));
             f.grant("a", |grant| grant["capabilities"] = json!(["observe"]));
             assert_eq!(
                 f.session("a")

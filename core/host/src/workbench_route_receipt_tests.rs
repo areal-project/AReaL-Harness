@@ -630,7 +630,7 @@ async fn recovery_inspection_uses_host_space_owner_without_node() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn native_connect_keeps_explicit_stop_and_reconciles_unknown_activation() {
+async fn native_connect_keeps_schedule_pause_and_reconciles_unknown_activation() {
     tokio::task::LocalSet::new().run_until(async {
         let root=tempfile::tempdir().unwrap();
         let (host,source,server,close)=setup_archive_fixture(root.path(),|method,_|Some(json!({"result":match method {
@@ -642,7 +642,8 @@ async fn native_connect_keeps_explicit_stop_and_reconciles_unknown_activation() 
         assert_eq!(ready["projectId"],"project");
         assert_eq!(ready["serviceGeneration"],"gen-1");
         host.schedules.suppress("project",true).unwrap();
-        assert!(desktop_command(&host,"local","native-connection",&request).await.is_err());
+        assert_eq!(desktop_command(&host,"local","native-connection",&request).await.unwrap()["serviceGeneration"], "gen-1");
+        super::super::session_commands::ensure_project(&host, "project").await.unwrap();
         assert!(host.schedules.suppressed("project"));
         let original=uuid::Uuid::new_v4().to_string();
         storage::write(&crate::wire::operation_path(&host.home,&original),&json!({
@@ -678,7 +679,7 @@ async fn activation_routes_project_only_negotiated_blocked_causes_from_original_
         let connect = json!({"id":"b","method":"desktop.command","params":{"sourceId":source,"command":"connect","request":{"projectId":TEST_PROJECT_ALIAS}}});
         let mut resume = connect.clone();
         resume["params"]["request"]["resumeScheduling"] = json!(true);
-        for code in ["credentialHostRestartRequired", "storageLocked", "storageAuthorizationRequired", "migrationBlocked", "privateFailure"] {
+        for code in ["credentialHostRestartRequired", "storageLocked", "storageAuthorizationRequired", "migrationBlocked", "workspaceMissing", "privateFailure"] {
             let receipt = json!({"requestId":original,"method":"project.ensure","projectId":"project","state":"blocked","error":{"code":code,"message":"/private/details"}});
             storage::write(&crate::wire::operation_path(&host.home, &original), &json!({"digest":"original","receipt":receipt,"evidence":{}})).unwrap();
             for negotiated in [false, true] {

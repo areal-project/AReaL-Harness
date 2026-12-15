@@ -139,7 +139,7 @@ describe("useSilentHibernatePrewarm", () => {
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
-  it("never wakes explicitly stopped projects or disabled/read-only composers", () => {
+  it("prewarms paused projects once but never disabled/read-only composers", () => {
     const { spy, action } = createActionSpy();
     const suppressed: Data = {
       id: "p1",
@@ -150,7 +150,10 @@ describe("useSilentHibernatePrewarm", () => {
 
     runHook({ project: suppressed, threadId: "t1", text: "", action });
     runHook({ project: suppressed, threadId: "t1", text: "hello", action });
-    expect(spy).not.toHaveBeenCalled();
+    runHook({ project: suppressed, threadId: "t1", text: "hello!", action });
+    expect(spy).toHaveBeenCalledOnce();
+    expect(spy).toHaveBeenCalledWith("connect", { projectId: "p1", threadId: "t1" });
+    spy.mockClear();
 
     hooks.reset();
     const hibernated: Data = {

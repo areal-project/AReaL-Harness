@@ -103,18 +103,12 @@ const errors = [],
 let session, page, taskOwner, task, primaryId, observation, previewDetail, failure;
 const startup = process.argv.includes("--startup");
 const objective = startup ? "STARTUP_CATALOG_SAVED_TASK" : "COLD_PERSISTED_TASK";
-let pendingActivation;
+let pendingActivation, taskHostProject;
 function holdOriginalActivation(socket) {
   const remote = socket.connectToServer();
   socket.onMessage((message) => {
     const frame = JSON.parse(message.toString());
-    const { command, request } = frame.params ?? {};
-    if (
-      frame.method !== "desktop.command" ||
-      command !== "connect" ||
-      request?.projectId !== taskOwner ||
-      request.resumeScheduling !== true
-    ) {
+    if (frame.method !== "project.activate" || frame.context?.projectId !== taskHostProject) {
       remote.send(message);
       return;
     }
@@ -269,6 +263,10 @@ try {
   await close();
   await launch(primaryId);
   if (startup) {
+    taskHostProject = (await snapshot()).projects.find(
+      (item) => item.id === taskOwner,
+    )?.hostProjectId;
+    assert.ok(taskHostProject, "the task alias resolves to a canonical Host project");
     await page.routeWebSocket(/\/host\/socket$/, holdOriginalActivation);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.locator('[data-testid="areal-workbench"][data-startup-ready="true"]').waitFor();
@@ -379,11 +377,15 @@ try {
     .locator(`main[data-task-id="${task.id}"]`)
     .getByRole("button", { name: "打开项目以更新", exact: true })
     .click();
+  const backToList = page.getByRole("button", { name: "返回任务列表", exact: true });
   if (startup) {
     const held = await until(() => pendingActivation, "original native activation intercepted");
     if (process.env.AREAL_TASK_CATALOG_SLOW_HANDSHAKE === "1")
       await new Promise((resolve) => setTimeout(resolve, 6500));
     assert.equal(ready(taskOwner), false, "the held request has not started Core");
+    assert.ok(await page.locator(`main[data-task-id="${task.id}"]`).isVisible());
+    // 详情占满工作区，须在原请求仍挂起时返回列表检查缓存行。
+    await backToList.click();
     assert.equal(
       await row.isVisible(),
       true,
@@ -421,6 +423,8 @@ try {
     await until(() => held.result || held.error, "original activation reply observed");
     assert.equal(held.error, undefined);
     assert.equal(held.result.state, "ready");
+  } else {
+    await backToList.click();
   }
   await until(() => ready(taskOwner), "explicitly refreshed owner ready");
   assert.deepEqual(

@@ -297,7 +297,6 @@ function AppContent({ services }: { services: PlatformServices }) {
     }
     await restoreConversation(restorationOwner, project.state?.connected ? "open" : "connect", {
       connectService: true,
-      resumeScheduling: true,
     });
   };
   const backend = useBackendRecovery(snapshot, resourceAction, reconnectService, () => {

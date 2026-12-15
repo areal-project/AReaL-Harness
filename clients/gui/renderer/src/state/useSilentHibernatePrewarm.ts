@@ -30,7 +30,7 @@ export function useSilentHibernatePrewarm({
   const requestRef = useRef(action);
   requestRef.current = action;
 
-  if (connected || !project || project.scheduling?.suppressed === true) {
+  if (connected || !project) {
     prewarmedScopeRef.current = null;
   }
 

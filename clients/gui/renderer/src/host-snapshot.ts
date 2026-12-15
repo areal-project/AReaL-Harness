@@ -571,8 +571,7 @@ export function createHostSnapshotProjector(
           desktopSnapshot.verifiedDesktopHost?.generation === connection.identity.hostGeneration &&
           fresh &&
           project.state === "ready" &&
-          !!project.serviceGeneration &&
-          project.scheduleActivationSuppressed !== true
+          !!project.serviceGeneration
         : undefined;
       const cached = projectViews.get(project.projectId);
       const outcomes =

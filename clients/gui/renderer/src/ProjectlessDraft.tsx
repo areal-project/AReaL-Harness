@@ -123,17 +123,11 @@ export function ProjectlessDraft({
     outcomes: {},
   };
   const ownerHibernated = owner ? isProjectHibernated(owner) : false;
-  const ownerSuppressed = owner?.scheduling?.suppressed === true;
   const ownerUnavailable =
-    ownerSuppressed ||
     Boolean(error || owner?.error || owner?.state?.error) ||
     owner?.state?.hostState === "unavailable";
-  const ownerSchedulingPaused =
-    owner?.state?.hostState === "ready" &&
-    ownerSuppressed &&
-    !(error || owner?.error || owner?.state?.error);
   const preparation: WorkspacePreparationState =
-    ready && owner?.state?.connected && !ownerSuppressed
+    ready && owner?.state?.connected
       ? { kind: "ready" }
       : deferred && catalog && !preparing && !error
         ? { kind: "ready" }
@@ -148,7 +142,6 @@ export function ProjectlessDraft({
       if (ownerId)
         await action("connect", {
           projectId: ownerId,
-          ...(ownerSuppressed ? { resumeScheduling: true } : {}),
         });
       else if (deferred) setCatalog(await call(services, "projectless", { operation: "catalog" }));
       else await prepare();
@@ -166,9 +159,7 @@ export function ProjectlessDraft({
         preparationStatus={
           <WorkspacePreparationStatus
             state={preparation}
-            scope={
-              ownerId ? (ownerSchedulingPaused ? "schedulingPaused" : "connection") : "workspace"
-            }
+            scope={ownerId ? "connection" : "workspace"}
             onRetry={preparation.kind === "unavailable" ? retry : undefined}
           />
         }

@@ -15,10 +15,7 @@ export async function waitForProjectCapabilities(
       const observe = (snapshot: Snapshot) => {
         const owner = snapshot.projects.find((project) => project.id === initial.id);
         if (!owner) return;
-        if (
-          owner.scheduling?.suppressed ||
-          owner.core?.serviceGeneration !== initial.core?.serviceGeneration
-        ) {
+        if (owner.core?.serviceGeneration !== initial.core?.serviceGeneration) {
           resolve(initial);
           return;
         }

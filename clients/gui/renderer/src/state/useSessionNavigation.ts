@@ -83,6 +83,7 @@ function isProjectCoreUnavailable(failure: unknown) {
   const error = failure as RecoveryFailure | null;
   return (
     error?.code === "CORE_UNAVAILABLE" ||
+    error?.code === "CORE_EXPLICITLY_STOPPED" ||
     error?.code === "CORE_CONNECTION_TIMEOUT" ||
     error?.code === "RESYNC_REQUIRED" ||
     error?.code === "scheduleHostUnavailable" ||
@@ -535,7 +536,7 @@ export function useSessionNavigation(
                   !options.resumeScheduling &&
                   !options.forceConnect &&
                   (failure?.code === "ACTIVATION_PENDING" ||
-                    failure?.code === "ACTIVATION_BLOCKED") &&
+                    (failure?.code === "ACTIVATION_BLOCKED" && !failure.causeCode)) &&
                   failure.recovery?.kind !== "needsUser" &&
                   !unresolved
                 ) {
@@ -779,17 +780,14 @@ export function useSessionNavigation(
     const forceConnect =
       isCloudSession ||
       isProjectCoreUnavailable(restoration?.failure ?? restorationAttempt.current?.failure);
-    const suppressed = project.scheduling?.suppressed === true;
     const resumeScheduling = options?.resumeScheduling === true;
-    // 普通“重试加载对话”不得隐式解除用户手动停止；显式恢复调度须经明确动作触发。
-    const allowConnect = isCloudSession || resumeScheduling || !suppressed;
     await restoreConversation(
       restorationOwner,
-      (!project.state?.connected || forceConnect) && allowConnect ? "connect" : "open",
+      !project.state?.connected || forceConnect ? "connect" : "open",
       {
         connectService: snapshot.connection?.state !== "ready",
         resumeScheduling,
-        forceConnect: forceConnect && allowConnect,
+        forceConnect,
       },
     );
   };

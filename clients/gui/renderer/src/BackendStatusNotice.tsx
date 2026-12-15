@@ -172,7 +172,8 @@ export function BackendServiceStatus(props: BackendStatusProps) {
   return (
     <div data-testid="backend-service-status">
       <FeedbackNotice
-        transient={false}
+        layout="stacked"
+        busy={props.pending}
         tone={tone}
         message={
           blocker

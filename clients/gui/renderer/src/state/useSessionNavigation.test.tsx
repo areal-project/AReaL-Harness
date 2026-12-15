@@ -877,7 +877,12 @@ it.each([
   {
     code: "ACTIVATION_BLOCKED",
     failureFields: { causeCode: "credentialHostRestartRequired" },
-    expectedError: false,
+    expectedError: true,
+  },
+  {
+    code: "ACTIVATION_BLOCKED",
+    failureFields: { causeCode: "workspaceMissing" },
+    expectedError: true,
   },
   { code: "ACTIVATION_PENDING", failureFields: { submissionUnknown: true }, expectedError: true },
   {
@@ -908,6 +913,30 @@ it.each([
     else expect(seed.restoration?.error).toBe("");
   },
 );
+
+it("reports a missing folder once and waits for an explicit retry on the same connection", async () => {
+  seed.selectedProject = owner.projectId;
+  const failure = Object.assign(Error("Missing workspace"), {
+    code: "ACTIVATION_BLOCKED",
+    causeCode: "workspaceMissing",
+  });
+  const f = fixture(
+    true,
+    async () => {
+      throw failure;
+    },
+    false,
+    true,
+  );
+  await f.navigation.restoreConversation(f.navigation.restorationOwner, "connect");
+  expect(seed.restoration?.failure).toBe(failure);
+  f.navigation.synchronizeRestoration();
+  f.navigation.synchronizeRestoration();
+  await f.navigation.pendingRestoration();
+  expect(f.events).toEqual(["read", "connect"]);
+  await f.navigation.retryRestoration();
+  expect(f.events.filter((event) => event === "connect")).toHaveLength(2);
+});
 
 it("does not coalesce explicit resumeScheduling into an in-flight passive prewarm", async () => {
   let resolvePassive!: () => void;
@@ -948,7 +977,10 @@ it("retryRestoration does not lift explicit scheduling suppression unless reques
   };
   const f = fixture(true, async () => {}, false, true);
   await f.navigation.retryRestoration();
-  expect(f.command).not.toHaveBeenCalledWith("connect", expect.anything());
+  expect(f.command).toHaveBeenCalledWith("connect", {
+    projectId: owner.projectId,
+    threadId: owner.threadId,
+  });
 
   await f.navigation.retryRestoration({ resumeScheduling: true });
   expect(f.command).toHaveBeenCalledWith("connect", {

@@ -18,6 +18,7 @@ export function TaskList({
   newTaskButton,
   connected,
   beginCreate,
+  resumeScheduling,
   projects,
   projection,
   catalog,
@@ -29,6 +30,7 @@ export function TaskList({
   newTaskButton: RefObject<HTMLButtonElement | null>;
   connected: boolean;
   beginCreate: CreationViewState["beginCreate"];
+  resumeScheduling: (projectId: string) => Promise<void>;
   projects: Data[];
   projection: ReturnType<typeof projectCatalog>;
   catalog: Record<string, OwnerRead>;
@@ -147,6 +149,8 @@ export function TaskList({
             <TaskCatalogNotice
               key={owner.id}
               projectName={projectLabel(owner)}
+              paused={owner.scheduling?.suppressed === true}
+              onResume={readOnly ? undefined : () => resumeScheduling(owner.id)}
               error={
                 catalogSupported && read?.status === "error" && relevant
                   ? read.message || t("operations.schedules.readFailed")

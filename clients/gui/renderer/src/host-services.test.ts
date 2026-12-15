@@ -4211,6 +4211,11 @@ it("uses the native attachment identity and Host state as the execution authorit
     state: { connected: false },
     scheduling: { suppressed: true },
   });
+  expect(projectState(connection.hostGeneration, "ready", true)).toMatchObject({
+    localExecutionReady: true,
+    state: { connected: true },
+    scheduling: { suppressed: true },
+  });
   expect(projectState(connection.hostGeneration, "ready", false)).toMatchObject({
     localExecutionReady: true,
     state: { connected: true },

@@ -27,7 +27,7 @@ test("project states collapse Host lifecycle into what the user can do", () => {
   expect(projectUserState(project({ hostState: "unavailable" })).kind).toBe("unavailable");
 });
 
-test("isProjectHibernated distinguishes idle hibernation from explicit stop and real errors", () => {
+test("isProjectHibernated allows wake during schedule pause but excludes real errors", () => {
   expect(isProjectHibernated({ state: { connected: false, hostState: "stopped" } })).toBe(true);
   expect(isProjectHibernated({ state: { connected: false, hostState: "stopping" } })).toBe(true);
   expect(isProjectHibernated({ state: { connected: true, hostState: "ready" } })).toBe(false);
@@ -36,7 +36,7 @@ test("isProjectHibernated distinguishes idle hibernation from explicit stop and 
       scheduling: { suppressed: true },
       state: { connected: false, hostState: "stopped" },
     }),
-  ).toBe(false);
+  ).toBe(true);
   expect(
     isProjectHibernated({
       error: "boom",

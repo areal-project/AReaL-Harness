@@ -16,7 +16,7 @@ import { DelayedVisible, Skeleton } from "@areal/ui";
 import { ThreadFindBar, ThreadSummaryItem, ThreadSummaryPanel } from "@areal/ui/compositions";
 import { Check, Cloud } from "lucide-react";
 import { matchesWorkspaceShortcut, useWorkspaceShortcuts } from "../settings/workspaceShortcuts.js";
-import { projectUserState } from "../state/userStates.js";
+import { canWakeForChat, projectUserState } from "../state/userStates.js";
 import { useCloudConfigStatus } from "../state/useCloudConfigStatus.js";
 import { flushComposerDrafts } from "../composerDraftStorage.js";
 import { ComposerSurface, ComposerToolbar } from "../prompt-editor/ComposerSurface.js";
@@ -185,6 +185,7 @@ function ConversationContent() {
                 {(!pendingMessage || loadState.kind === "failed") &&
                   (loadState.kind === "failed" ? (
                     <FeedbackNotice
+                      layout="inline"
                       tone="error"
                       message={loadState.detail || t(loadState.message)}
                       detail={viewFailure ? diagnosticDetail(viewFailure) : undefined}
@@ -711,8 +712,8 @@ function ActiveConversation() {
           <div className={empty ? "draft-composer" : "active-composer"}>
             {(empty ||
               (!thread.cloud &&
-                (project.scheduling?.suppressed === true ||
-                  Boolean(project.error || project.state?.error) ||
+                !startup.restorationFailed &&
+                (Boolean(project.error || project.state?.error) ||
                   projectUserState(project).kind === "unavailable"))) && (
               <div className="composer-project-bar">
                 <div className="composer-project-leading">
@@ -725,7 +726,7 @@ function ActiveConversation() {
                           : project.root.split("/").pop())}
                     </span>
                   </div>
-                  {!platformReadOnly && (
+                  {!platformReadOnly && !startup.restorationFailed && (
                     <ComposerWorkspaceContext
                       project={project}
                       threadId={thread?.id}
@@ -740,6 +741,7 @@ function ActiveConversation() {
             )}
             {(pendingSide || sideError) && (
               <FeedbackNotice
+                layout="inline"
                 tone={pendingSide ? "warning" : "error"}
                 requestId={pendingSide?.requestId}
                 message={sideError || t("chat.side.createUnconfirmed")}
@@ -771,6 +773,7 @@ function ActiveConversation() {
                 executionBlocked={
                   snapshot.connection?.state !== "ready" ||
                   (viewRefreshing &&
+                    !canWakeForChat(project) &&
                     (!projectUserState(project).canAct ||
                       ("persistedHistory" in thread && thread.persistedHistory === true) ||
                       !!startup.viewFailure)) ||
@@ -863,13 +866,10 @@ function DraftConversation() {
           const current = (await services.snapshot()).projects.find(
             (item) => item.id === project.id,
           );
-          if (current?.scheduling?.suppressed === true) {
-            throw new Error("项目已手动停止，请先点击“重新连接项目”再继续，草稿已保留。");
-          }
           if (current && projectUserState(current).canAct) {
             return await waitForProjectCapabilities(services, current);
           }
-          // 普通草稿唤醒必须保留其他窗口的显式停止意图，绝不隐式传 resumeScheduling: true。
+          // 普通草稿只唤醒执行项目，保留定时任务的暂停状态。
           await resourceAction("connect", {
             projectId: project.id,
           });
@@ -886,6 +886,7 @@ function DraftConversation() {
     <>
       {!inCloud && project && !projectUserState(project).canAct && startup.restorationFailed && (
         <FeedbackNotice
+          layout="inline"
           tone="error"
           message={startup.restorationError || t("startup.projectStartFailed")}
           detail={startup.viewFailure ? diagnosticDetail(startup.viewFailure) : undefined}
@@ -1031,7 +1032,7 @@ function DraftConversation() {
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            {project && !readOnly && (
+            {project && !readOnly && !startup.restorationFailed && (
               <ComposerWorkspaceContext
                 project={project}
                 showBranch={false}
