@@ -1,4 +1,16 @@
 //! 每用户共享 Host。客户端发现与项目激活不承载 Core 执行或生命期。
+
+fn log_timestamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+// 仅限定本 crate 的 stderr 诊断。保留原有消息和字段，不影响 stdout 协议。
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        std::eprintln!("{} {}", $crate::log_timestamp(), format_args!($($arg)*))
+    };
+}
+
 mod activity;
 mod browser_auth;
 mod builtin_skills;

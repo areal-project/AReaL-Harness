@@ -29,6 +29,7 @@ pub(super) struct Bundled {
     lease: RefCell<Option<runtime_store::Lease>>,
     _directory: tempfile::TempDir,
     child: RefCell<Option<Child>>,
+    stderr: crash_tail::CrashTail,
     authority: String,
     workspaces: RefCell<BTreeMap<String, PathBuf>>,
 }
@@ -110,11 +111,26 @@ impl Bundled {
             .current_dir(&root)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::piped())
+            .spawn()
+            .inspect_err(|_| crash_tail::startup_failed())?;
         if let Some(lease) = &mut lease {
             lease.spawned();
         }
+        let stderr = match crash_tail::CrashTail::drain(child.stderr.take().expect("piped stderr"))
+        {
+            Ok(stderr) => stderr,
+            Err(error) => {
+                let _ = child.kill();
+                if child.wait().is_ok()
+                    && let Some(lease) = &lease
+                {
+                    let _ = lease.confirmed();
+                }
+                crash_tail::startup_failed();
+                return Err(error.into());
+            }
+        };
         let start = std::time::Instant::now();
         let ready = (|| -> Result<()> {
             writeln!(child.stdin.as_mut().context("PROVIDER_LOST")?, "{manifest}")?;
@@ -134,6 +150,7 @@ impl Bundled {
             {
                 let _ = lease.confirmed();
             }
+            stderr.finish(Some("startup"));
             return Err(error);
         }
         Ok((
@@ -141,6 +158,7 @@ impl Bundled {
                 lease: RefCell::new(lease),
                 _directory: directory,
                 child: RefCell::new(Some(child)),
+                stderr,
                 authority,
                 workspaces: Default::default(),
             },
@@ -175,8 +193,10 @@ impl Bundled {
     pub fn stop(&self) -> Result<()> {
         if let Some(mut child) = self.child.borrow_mut().take() {
             drop(child.stdin.take());
-            let exit = child.wait()?;
-            ensure!(exit.success(), "PROVIDER_LOST");
+            let exit = child.wait();
+            self.stderr
+                .finish((!exit.as_ref().is_ok_and(|status| status.success())).then_some("exit"));
+            ensure!(exit?.success(), "PROVIDER_LOST");
             if let Some(lease) = self.lease.borrow_mut().take() {
                 lease.confirmed()?;
             }

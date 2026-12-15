@@ -942,7 +942,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                     &raw, inflight_upload.as_deref(), &commands,
                                     |id| upload_admissions.as_ref().is_some_and(|ledger| ledger.never_dispatched(id)),
                                 ));
-                                eprintln!("Host request not admitted: method={} reason={reason}", raw["method"].as_str().unwrap_or_default());
+                                eprintln!("Host request not admitted: method={} reason={reason}", raw["method"].as_str().filter(|m|known_loopback_method(m)).unwrap_or("<unknown>"));
                                 send(&mut socket, &json!({"version":VERSION,"id":id,
                                     "error":error
                                 })).await?;

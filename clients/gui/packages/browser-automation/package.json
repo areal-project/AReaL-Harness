@@ -38,6 +38,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "test": "pnpm build && node --test acceptance/crash-tail.test.cjs && pnpm acceptance:mode-b && pnpm acceptance:profile",
     "check": "tsc --noEmit",
     "acceptance": "node acceptance/run.mjs",
     "acceptance:profile": "node -e \"require('./acceptance/profile.test.cjs')()\"",
