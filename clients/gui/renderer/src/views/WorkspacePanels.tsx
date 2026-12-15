@@ -1,6 +1,7 @@
 import React from "react";
 import { projectUserState } from "../state/userStates.js";
-import { currentErrorText } from "../errors/currentErrorText.js";
+import { presentBrowserError } from "../errors/errorCopy.js";
+import { currentErrorText, currentTranslate } from "../errors/currentErrorText.js";
 import { agentAssignment, agentName } from "../AgentIdentity.js";
 import { SIDE_PANE_TITLES, SidePane } from "../app-shell/SidePane.js";
 import {
@@ -58,7 +59,7 @@ type WorkspacePanelsProps = {
   openBrowser: (create?: boolean, url?: string) => Promise<void>;
   setTerminalOpen: (show: boolean) => void;
   previewOwner: React.RefObject<string>;
-  setError: (message: string) => void;
+  setError: (message: string, detail?: string) => void;
 };
 function usePanelTabLifecycle(props: WorkspacePanelsProps) {
   const {
@@ -110,11 +111,17 @@ function usePanelTabLifecycle(props: WorkspacePanelsProps) {
           await sideResourceBindings.current.get(resource.childId)?.close(resource.resource);
       }
       for (const name of names.filter(isBrowserTab)) {
-        await browserWorkspace.request({
-          operation: "release",
-          pageId: browserPageId(name),
-          userIntent: true,
-        });
+        try {
+          await browserWorkspace.request({
+            operation: "release",
+            pageId: browserPageId(name),
+            userIntent: true,
+          });
+        } catch (cause) {
+          const { message, detail } = presentBrowserError(currentTranslate, cause);
+          if (previewOwner.current === panelOwner) setError(message, detail);
+          return false;
+        }
       }
       for (const name of names.filter(isTerminalTab))
         await closeTerminal(terminalOwner(project.id, threadId), name);

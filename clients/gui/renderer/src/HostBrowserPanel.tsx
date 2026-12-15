@@ -4,11 +4,13 @@ import { HumanResources } from "./host-browser/HumanResources.js";
 import { PanelExiting } from "./app-shell/PanelPresence.js";
 import { useContext, useEffect, useRef, useState } from "react";
 import { browserFeatures } from "./host-browser-preview.js";
+import { presentBrowserError } from "./errors/errorCopy.js";
 import { browserLabel } from "./browserPreview.js";
 import type { Action, Data, PreviewRequest } from "./services.js";
-import { Button, Input } from "@areal/ui";
+import { Button, Input, TitleTooltip } from "@areal/ui";
 import { viewportPoint } from "@areal/client";
 import type { PlatformServices } from "./services.js";
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 
 export function HostBrowserPanel({
@@ -33,7 +35,7 @@ export function HostBrowserPanel({
   const [human, setHuman] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<unknown>();
   const [ready, setReady] = useState(false);
   const { t } = useI18n();
   const exiting = useContext(PanelExiting);
@@ -41,7 +43,7 @@ export function HostBrowserPanel({
     if (exiting) return;
     const owner = { projectId, threadId, pageId };
     let alive = true;
-    setFailed(false);
+    setFailure(undefined);
     const update = (value: Data | null) => {
       if (alive) {
         setSnapshot(value ?? undefined);
@@ -58,15 +60,14 @@ export function HostBrowserPanel({
             : undefined,
         );
         setHuman(value?.browser?.control === "human");
-        if (value?.phase === "failed") setFailed(true);
       }
     };
     const unsubscribe = services.onPreviewEvent?.(() => {
       void services
         .preview({ projectId, threadId, operation: "state" })
         .then(update)
-        .catch(() => {
-          if (alive) setFailed(true);
+        .catch((cause) => {
+          if (alive) setFailure(cause);
         });
     });
     const off = services.browserFrames?.((image, size) => {
@@ -83,8 +84,8 @@ export function HostBrowserPanel({
     void services
       .preview({ ...owner, operation: "show" })
       .then(update)
-      .catch(() => {
-        if (alive) setFailed(true);
+      .catch((cause) => {
+        if (alive) setFailure(cause);
       });
     return () => {
       alive = false;
@@ -115,7 +116,7 @@ export function HostBrowserPanel({
           event,
         });
       },
-      () => setFailed(true),
+      () => setFailure(new UiMessageError({ id: "browser.candidate.failed" })),
     );
   }, [
     interactive,
@@ -131,13 +132,13 @@ export function HostBrowserPanel({
   async function run(request: PreviewRequest) {
     if (busy) return;
     setBusy(true);
-    setFailed(false);
+    setFailure(undefined);
     try {
       const value = await services.preview(request);
       setSnapshot(value ?? undefined);
       setHuman(value?.browser?.control === "human");
-    } catch {
-      setFailed(true);
+    } catch (cause) {
+      setFailure(cause);
     } finally {
       setBusy(false);
     }
@@ -145,7 +146,7 @@ export function HostBrowserPanel({
   async function act(point?: { x: number; y: number }) {
     if (busy) return;
     setBusy(true);
-    setFailed(false);
+    setFailure(undefined);
     try {
       if (!point) {
         const value = await services.preview({
@@ -178,12 +179,18 @@ export function HostBrowserPanel({
           pageGeneration: snapshot?.pageGeneration,
         });
       }
-    } catch {
-      setFailed(true);
+    } catch (cause) {
+      setFailure(cause);
     } finally {
       setBusy(false);
     }
   }
+  const notice = failure ? presentBrowserError(t, failure) : undefined;
+  const message =
+    snapshot?.phase === "failed" && (!notice || notice.code === "CONTROL_BUSY")
+      ? t("errors.PROVIDER_LOST")
+      : notice?.message;
+  const featureProps = { ...owner, services, onError: setFailure };
   return (
     <section className="preview-panel">
       <div
@@ -211,8 +218,12 @@ export function HostBrowserPanel({
             {t("browser.candidate.pick")}
           </Button>
         )}
-        {failed && <span role="alert">{t("browser.candidate.failed")}</span>}
-        {!failed && (
+        {message && (
+          <TitleTooltip title={notice?.detail}>
+            <span role="alert">{message}</span>
+          </TitleTooltip>
+        )}
+        {!message && (
           <span role="status">
             {t(ready ? "browser.candidate.connected" : "browser.candidate.wait")}
           </span>
@@ -320,7 +331,7 @@ export function HostBrowserPanel({
           services={services}
         />
       )}
-      {browserFeatures.map((f) => f.enabled && f.panel({ ...owner, services }))}
+      {browserFeatures.map((f) => f.enabled && f.panel(featureProps))}
       {selection &&
         selection.pageId === selected &&
         selection.documentGeneration === snapshot?.documentGeneration && (

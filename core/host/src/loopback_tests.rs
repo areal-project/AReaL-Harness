@@ -2676,7 +2676,7 @@ async fn assert_non_desktop_denied(fixture: &Fixture, open: &Value) {
     }
 }
 
-async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
+async fn browser_project(fixture: &mut Fixture) -> PathBuf {
     let host = &fixture.host;
     let workspace = host.home.join("workspace");
     storage::private_dir(&workspace).unwrap();
@@ -2724,6 +2724,12 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
             .unwrap();
         }
     });
+    workspace
+}
+
+async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
+    let workspace = browser_project(&mut fixture).await;
+    let host = &fixture.host;
     let cli = fixture.client().await;
     let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
     let mut socket = browser_socket(&ticket).await;
@@ -2836,4 +2842,160 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     assert_eq!(header["streamId"], shown["result"]["stream"]["streamId"]);
     assert_eq!(header["fence"], state["fence"]);
     host.browsers().stop_provider().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_browser_close_requires_confirmed_cleanup_before_reopen() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for confirmed in [true, false] {
+                failed_browser_close(confirmed).await;
+            }
+        })
+        .await;
+}
+
+async fn failed_browser_close(confirmed: bool) {
+    let mut fixture = Fixture::start().await;
+    let workspace = browser_project(&mut fixture).await;
+    let host = &fixture.host;
+    let dir = host.home.join("host");
+    let generation = uuid::Uuid::new_v4();
+    let listener = UnixListener::bind(dir.join("browser-provider.sock")).unwrap();
+    storage::write(
+        &dir.join("browser-deployment.json"),
+        &json!({"generation":generation,"projects":{"project":workspace}}),
+    )
+    .unwrap();
+    storage::write(&dir.join("browser-permissions.json"), &json!({"providerGeneration":generation,"projects":{"project":{"local-desktop":{"view":true,"browse":true,"capture":true,"manage":true}}}})).unwrap();
+    host.browsers().init(host);
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let observed = calls.clone();
+    fixture.tasks.spawn_local(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut reader = tokio::io::BufReader::new(stream);
+            let Some(req) = crate::wire::read(&mut reader).await.unwrap() else { continue };
+            let result = match req["method"].as_str().unwrap() {
+                "browser.session.open" => json!({"confirmed":true}),
+                "browser.control.take" => json!({"confirmed":true,"drained":true}),
+                "frame" => json!({"crashed":true}),
+                "browser.close" => {
+                    observed.borrow_mut().push(req["fence"]["page"].clone());
+                    json!({"confirmed":true,"cleanupConfirmed":confirmed})
+                }
+                method => panic!("unexpected browser method {method}"),
+            };
+            crate::wire::write(reader.get_mut(), &json!({"id":req["id"],"generation":generation,"fence":req["fence"],"result":result})).await.unwrap();
+        }
+    });
+    let ticket = fixture
+        .client()
+        .await
+        .web_ticket(ELECTRON_ORIGIN)
+        .await
+        .unwrap();
+    let mut socket = browser_socket(&ticket).await;
+    let request = |method: &str, params: Value| {
+        json!({"version":1,"id":method,"method":method,"commandId":uuid::Uuid::new_v4(),
+        "context":{"projectId":"project","gatewayGeneration":ticket.generation,"serviceGeneration":"service","grantRevision":0},"params":params})
+    };
+    let open = || {
+        request(
+            "browser.session.open",
+            json!({"target":{"projectId":"project","threadId":"thread","serviceGeneration":"service"},"viewport":{"width":800,"height":600,"scale":1}}),
+        )
+    };
+    write(&mut socket, open()).await;
+    let opened = read(&mut socket).await;
+    assert_eq!(opened["result"]["state"]["owner"], "agent", "{opened}");
+    let initial = &opened["result"]["state"]["fence"];
+    write(
+        &mut socket,
+        request(
+            "browser.control.take",
+            json!({"fence":initial,"userIntent":true}),
+        ),
+    )
+    .await;
+    let taken = read(&mut socket).await;
+    assert_eq!(taken["result"]["state"]["owner"], "human", "{taken}");
+    let fence = &taken["result"]["state"]["fence"];
+    let mut show = request(
+        "browser.session.subscribe",
+        json!({"page":fence["page"],"frames":true}),
+    );
+    show.as_object_mut().unwrap().remove("commandId");
+    write(&mut socket, show).await;
+    assert!(read(&mut socket).await["result"]["stream"].is_object());
+    let event = read(&mut socket).await;
+    let failed = &event["params"]["state"];
+    assert_eq!(failed["phase"], "failed", "{event}");
+    assert_eq!(failed["cleanupConfirmed"], false);
+    assert_eq!(failed["fence"], *fence);
+    let close = |key: &Value| {
+        request(
+            "browser.close",
+            json!({"fence":key,"scope":"page","userIntent":true}),
+        )
+    };
+    write(&mut socket, close(initial)).await;
+    assert_eq!(read(&mut socket).await["error"]["code"], "STALE_EPOCH");
+    write(
+        &mut socket,
+        request(
+            "browser.control.take",
+            json!({"fence":fence,"userIntent":true}),
+        ),
+    )
+    .await;
+    assert_eq!(read(&mut socket).await["error"]["code"], "CONTROL_BUSY");
+    let mut stale_service = close(fence);
+    stale_service["context"]["serviceGeneration"] = json!("retired");
+    stale_service["params"]["fence"]["page"]["target"]["serviceGeneration"] = json!("retired");
+    write(&mut socket, stale_service).await;
+    assert_eq!(read(&mut socket).await["error"]["code"], "STALE_GENERATION");
+    {
+        let page = host
+            .browsers()
+            .lookup(&fence["page"], "local-desktop", "project")
+            .unwrap();
+        page.input_pending.set(true);
+        write(&mut socket, close(fence)).await;
+        assert_eq!(read(&mut socket).await["error"]["code"], "CONTROL_BUSY");
+        page.input_pending.set(false);
+    }
+    {
+        let profile = host.browsers().profile("project");
+        let _lock = profile.exclusive.try_lock().unwrap();
+        write(&mut socket, close(fence)).await;
+        assert_eq!(read(&mut socket).await["error"]["code"], "CONTROL_BUSY");
+    }
+    let command = close(fence);
+    write(&mut socket, command.clone()).await;
+    let answer = read(&mut socket).await;
+    let result = &answer["result"];
+    assert_eq!(result["commandId"], command["commandId"], "{answer}");
+    write(&mut socket, command).await;
+    assert_eq!(read(&mut socket).await, answer);
+    write(&mut socket, open()).await;
+    let reopened = read(&mut socket).await;
+    if confirmed {
+        assert_eq!(result["state"]["cleanupConfirmed"], true);
+        assert_eq!(result["admissionState"], "accepted");
+        let next = &reopened["result"]["state"];
+        assert_eq!(next["phase"], "ready", "{reopened}");
+        assert_ne!(next["fence"]["page"], fence["page"]);
+        write(&mut socket, close(fence)).await;
+        assert_eq!(read(&mut socket).await["error"]["code"], "FORBIDDEN");
+        let mut stale = close(&next["fence"]);
+        stale["params"]["fence"]["pageGeneration"] = json!(99);
+        write(&mut socket, stale).await;
+        assert_eq!(read(&mut socket).await["error"]["code"], "STALE_GENERATION");
+    } else {
+        assert_eq!(result["admissionState"], "unknown");
+        assert_eq!(result["submissionUnknown"], true);
+        assert_eq!(reopened["error"]["code"], "CONTROL_BUSY");
+    }
+    assert_eq!(*calls.borrow(), vec![fence["page"].clone()]);
 }
