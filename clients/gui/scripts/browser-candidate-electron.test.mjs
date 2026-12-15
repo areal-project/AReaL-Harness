@@ -117,13 +117,23 @@ export async function electronCandidate({
     await assert.rejects(preview({ operation: "claim", pageId }));
     await page.evaluate((id) => window.mount(id), pageId);
     await page.waitForFunction(() => document.querySelector("canvas")?.width === 800);
-    const button = page.getByRole("button").first();
-    await button.click();
-    await page.waitForFunction(() => /交还|Return control/.test(document.body.innerText));
+    const press = (name) => page.getByRole("button", { name }).click();
+    const returnControl = page.getByRole("button", { name: /^(交还控制权|Return control)$/ });
+    const openTools = async () => {
+      await press(/^(更多操作|More actions)$/);
+      await page.getByRole("menuitem", { name: /^(页面工具|Page tools)$/ }).click();
+      await returnControl.waitFor();
+    };
+    await openTools();
+    assert.equal((await preview({ operation: "state" })).browser.control, "human");
+    await press(/^(关闭详情|Close details)$/);
     const reloaded = await preview({ operation: "reload", pageId });
     assert.equal(reloaded.documentGeneration, 2);
     await assert.rejects(preview({ operation: "devtools", pageId }));
     await page.waitForFunction(() => document.querySelector("canvas")?.width === 800);
+    const picker = { name: /^(选择页面元素给 AI|Select elements to edit with AI)$/ };
+    await page.getByRole("button", { ...picker, pressed: false }).click();
+    await page.getByRole("button", { ...picker, pressed: true }).waitFor();
     const box = await page.locator("canvas").boundingBox();
     assert.ok(box);
     const scale = Math.min(box.width / 800, box.height / 600);
@@ -131,7 +141,8 @@ export async function electronCandidate({
       box.x + (box.width - 800 * scale) / 2 + 20 * scale,
       box.y + (box.height - 600 * scale) / 2 + 20 * scale,
     );
-    const press = (name) => page.getByRole("button", { name }).click();
+    await page.getByRole("button", { ...picker, pressed: false }).waitFor();
+    await openTools();
     await press(/选择元素并试改|Select an element and try changes/);
     await page.getByRole("textbox", { name: /试改值|New value/ }).fill("#278abc");
     await press(/^应用$|^Apply$/);
@@ -140,7 +151,8 @@ export async function electronCandidate({
     await press(/截取试改结果|Capture result/);
     await page.getByText(/已截取|Captured/).waitFor();
     await press(/结束选择|End selection/);
-    await page.getByRole("textbox", { name: /试改值|New value/ }).waitFor({ state: "detached" });
+    await page.locator('.browser-resources input[name="value"]').waitFor({ state: "detached" });
+    await press(/^(关闭详情|Close details)$/);
     for (const method of ["browser.annotation.command", "browser.annotation.query"])
       assert(calls.includes(method));
     const { captureId, mediaRef } = await preview({ operation: "captureRegion", pageId });
@@ -196,8 +208,12 @@ export async function electronCandidate({
       viewport: { mode: "device", width: 800, height: 600 },
     });
     await page.waitForFunction(() => document.querySelector("canvas")?.width === 800);
-    await button.click();
-    await page.waitForFunction(() => /接管|Take control/.test(document.body.innerText));
+    await openTools();
+    await returnControl.click();
+    await returnControl.waitFor({ state: "hidden" });
+    await page.getByRole("button", { ...picker, disabled: false }).waitFor();
+    assert.equal((await preview({ operation: "state" })).browser.control, "agent");
+    assert(calls.includes("browser.control.release"));
     await page.waitForFunction(() => document.querySelector("canvas").width === 800);
     await page.screenshot({ path: join(root, "candidate.png") });
     await page.evaluate(() => window.mount(null));

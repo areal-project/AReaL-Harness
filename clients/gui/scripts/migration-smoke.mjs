@@ -1607,13 +1607,12 @@ try {
       await button("关闭面板").click();
       checks.push("real Runtime PTY with input/output");
       await openPanel("预览");
-      const { openHostPreview } = await import("./conversation-native.mjs");
+      const { openHostPreview, closeHostPreview } = await import("./conversation-native.mjs");
       await openHostPreview(page, previewUrl);
       await waitForSnapshot(() => previewLoads.length, "isolated page loaded");
       assert.deepEqual(previewLoads, ["/preview/loaded/undefined"]);
       await shot("06-preview");
-      await button("关闭面板").click();
-      await page.locator(".preview-panel canvas").waitFor({ state: "hidden" });
+      await closeHostPreview(page);
       checks.push("Host browser renders local page with no desktop bridge");
       await button("设置").click();
       await button("手机连接").click();

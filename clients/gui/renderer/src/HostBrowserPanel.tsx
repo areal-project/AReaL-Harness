@@ -318,13 +318,13 @@ export function HostBrowserPanel({
     });
     setPicking(false);
   }
-  const error = failure ? presentBrowserError(t, failure) : undefined;
+  const presented = failure ? presentBrowserError(t, failure) : undefined;
   const message =
-    snapshot?.phase === "failed" && (!error || error.code === "CONTROL_BUSY")
+    snapshot?.phase === "failed" && (!presented || presented.code === "CONTROL_BUSY")
       ? t("errors.PROVIDER_LOST")
-      : error && !error.code && !(failure instanceof UiMessageError)
+      : presented && !presented.code && !(failure instanceof UiMessageError)
         ? t("browser.candidate.failed")
-        : (error?.message ?? notice);
+        : (presented?.message ?? notice);
   return (
     <section className="browser-surface">
       <BrowserToolbar
@@ -393,8 +393,11 @@ export function HostBrowserPanel({
             {t("browser.chrome.helper")}
           </div>
         )}
-        {tools && human && (
-          <div className="browser-resources">
+        {((tools && human) || selection) && (
+          <div
+            className="browser-resources"
+            hidden={!tools || !human || snapshot?.phase !== "ready"}
+          >
             <Button size="xs" variant="ghost" onClick={() => setTools(false)}>
               {t("browser.details.close")}
             </Button>
@@ -412,8 +415,10 @@ export function HostBrowserPanel({
             >
               {t("browser.candidate.claim")}
             </Button>
-            {services.hostBrowser && <HumanResources {...owner} services={services} />}
-            {transfer.panel({ ...owner, services })}
+            {tools && human && services.hostBrowser && (
+              <HumanResources {...owner} services={services} />
+            )}
+            {tools && human && transfer.panel({ ...owner, services })}
             {selection &&
               selection.pageId === selected &&
               selection.documentGeneration === documentGeneration && (
@@ -428,7 +433,7 @@ export function HostBrowserPanel({
           </div>
         )}
         {message && (
-          <TitleTooltip title={error?.detail}>
+          <TitleTooltip title={presented?.detail}>
             <div role="alert" className="browser-alert">
               {message}
             </div>
