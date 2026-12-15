@@ -402,11 +402,11 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await select("B");
         await selected("p0", "B");
         for (const keyboard of [false, true]) {
-          if (keyboard) await page.keyboard.press("Meta+[");
+          if (keyboard) await page.keyboard.press("ControlOrMeta+[");
           else await button("后退").click();
           await selected("p2", "H");
           assert.equal(await button("前进").isEnabled(), true);
-          if (keyboard) await page.keyboard.press("Meta+]");
+          if (keyboard) await page.keyboard.press("ControlOrMeta+]");
           else await button("前进").click();
           await selected("p0", "B");
           assert.equal(await button("前进").isDisabled(), true);
