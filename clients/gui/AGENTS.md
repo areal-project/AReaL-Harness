@@ -7,6 +7,8 @@
 - 修改桌面 Host 归属与退出时，核对[后台生命周期](../../docs/design/backend-lifecycle.md)及[共享停止回执向量](../../schemas/host-lifecycle-contract-vectors.json)。
 - 共享业务旅程优先跑网页的 `test:web-journeys`。原生窗口、焦点、工具连接及生命周期用隔离 Electron 验证。启动与数据隔离见 [GUI 指南](README.md)。为替换现装 GUI 打包时，按[候选构建与安装包验收](README.md#候选构建与安装包验收)核对现装源码、待合入提交和成品旅程。
 
+- 改桌面布局、动效、阅读位置或输入栏交互，开 PR 前用已安装的 `ux-verifier` 加 `--always-l3-fast` 跑受影响旅程。涉及输入法、原生窗口控件或触控板时，再用 `orca computer` 跑轻量原生窗口冒烟（native-smoke.mjs / areal-native-smoke.mjs）。合并前核对最新改动的结果，注明跳过项。
+
 ## Code Review Rules
 
 - 查迟到结果是否按原连接、代际和 viewId 核对归属，Main 断连是否撤销原生工具及资源。查未经登记的 IPC、第三方页面访问 bridge，以及桌面与网页遗漏同一共享行为的情况。

@@ -160,7 +160,16 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
                     id: "m",
                     type: "agentMessage",
                     phase: "final_answer",
-                    text: mode === "history" ? "History " + id : "History",
+                    text:
+                      mode === "reading"
+                        ? Array.from({ length: 42 }, (_, i) =>
+                            i >= 10 && i < 25
+                              ? `Session ${id} paragraph ${i + 1}. A short reading landmark.`
+                              : `Session ${id} paragraph ${i + 1}. Reading continuity verifies that layout locks, width changes, and streaming updates keep the visible reading anchor steady across breakpoints.`,
+                          ).join("\n\n")
+                        : mode === "history"
+                          ? "History " + id
+                          : "History",
                   },
                 ],
               },

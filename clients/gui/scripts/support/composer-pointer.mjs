@@ -58,6 +58,7 @@ export async function checkComposerPointer(browser, url, evidence) {
       document.body.append(external);
       const probe = window.composerProbe;
       probe.clicks = [];
+      probe.actionClicks = [];
       probe.contexts = 0;
       probe.composition = [];
       for (const kind of ["compositionstart", "compositionend"])
@@ -67,7 +68,15 @@ export async function checkComposerPointer(browser, url, evidence) {
         "click",
         (e) => {
           const button = e.target.closest("button");
-          if (button && card.contains(button)) probe.clicks.push(button.ariaLabel);
+          if (button && card.contains(button)) {
+            probe.clicks.push(button.ariaLabel);
+            if (button.dataset.actionMode)
+              probe.actionClicks.push({
+                mode: button.dataset.actionMode,
+                time: e.timeStamp,
+                detail: e.detail,
+              });
+          }
         },
         true,
       );
@@ -83,6 +92,9 @@ export async function checkComposerPointer(browser, url, evidence) {
       const rect = card.getBoundingClientRect();
       const button = card.querySelector('[type="submit"]').getBoundingClientRect();
       return {
+        grid: [band.top + 4, band.top + band.height / 2, band.bottom - 4].flatMap((y) =>
+          [band.left + 4, band.left + band.width / 2, band.right - 4].map((x) => [x, y]),
+        ),
         left: [band.left + 4, line.top + 10],
         right: [band.right - 4, line.bottom - 10],
         top: [band.left + 53, band.top - 6],
@@ -155,6 +167,20 @@ export async function checkComposerPointer(browser, url, evidence) {
     await outside.click();
     await page.mouse.click(...points.gap);
     assert.equal((await state())[0], false);
+    for (const point of points.grid) {
+      await outside.click();
+      assert.equal((await state())[0], false);
+      assert.equal(
+        await page.evaluate(
+          ([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor,
+          point,
+        ),
+        "text",
+        String(point),
+      );
+      await page.mouse.click(...point);
+      assert.equal((await state())[0], true, String(point));
+    }
     for (const key of ["left", "right", "top", "bottom"]) {
       await select();
       await outside.click();
@@ -217,6 +243,32 @@ export async function checkComposerPointer(browser, url, evidence) {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.imeSetComposition", { text: "中文", selectionStart: 2, selectionEnd: 2 });
     const composing = await state();
+    // 候选确认只派发按键，不注入额外的换行字符。
+    await input.evaluate((el) =>
+      el.addEventListener(
+        "keydown",
+        (e) => (window.composerProbe.imeKey = [e.key, e.isComposing]),
+        { once: true },
+      ),
+    );
+    for (const type of ["rawKeyDown", "keyUp"])
+      await cdp.send("Input.dispatchKeyEvent", {
+        type,
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode: 13,
+      });
+    assert.deepEqual(await page.evaluate(() => window.composerProbe.imeKey), ["Enter", true]);
+    assert.deepEqual(await state(), composing);
+    assert.deepEqual(await page.evaluate(() => window.composerProbe.composition), [
+      "compositionstart",
+    ]);
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.composerProbe.events.filter((n) => ["send", "enqueue", "steer"].includes(n)),
+      ),
+      ["send"],
+    );
     for (const key of ["top", "bottom", "left", "right"]) {
       await page.mouse.click(...points[key]);
       assert.deepEqual(await state(), composing, key);
@@ -297,6 +349,60 @@ export async function checkComposerPointer(browser, url, evidence) {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.composerProbe.events.includes("stop"));
     assert.deepEqual(await actions(), ["send", "send", "stop"]);
+    // 两次独立发送，防止第一击消耗 guard 后，长间隔用例无条件通过。
+    for (const delay of [150, 400]) {
+      await page.evaluate(() => window.composerProbe.complete());
+      await send.waitFor();
+      await input.fill("hi");
+      const previous = await actions();
+      const box = await send.boundingBox();
+      const x = Math.round(box.x + box.width / 2),
+        y = Math.round(box.y + box.height / 2);
+      // CDP 事件时间戳排除调度和回执耗时。两个节点各自收到 detail=1 的真实指针事件。
+      const start = Date.now() / 1000;
+      const click = async (timestamp) => {
+        for (const type of ["mousePressed", "mouseReleased"])
+          await cdp.send("Input.dispatchMouseEvent", {
+            type,
+            x,
+            y,
+            button: "left",
+            clickCount: 1,
+            timestamp,
+          });
+      };
+      await click(start);
+      await wait("receipt");
+      await project();
+      await release("receipt");
+      await stop.waitFor();
+      assert.equal(
+        await page.evaluate(
+          ([x, y]) => document.elementFromPoint(x, y).closest("button")?.dataset.actionMode,
+          [x, y],
+        ),
+        "stop",
+      );
+      await click(start + delay / 1000);
+      const pair = await page.evaluate(() => window.composerProbe.actionClicks.slice(-2));
+      assert.deepEqual(
+        pair.map((c) => [c.mode, c.detail]),
+        [
+          ["send", 1],
+          ["stop", 1],
+        ],
+      );
+      assert.ok(Math.abs(pair[1].time - pair[0].time - delay) < 2, JSON.stringify(pair));
+      if (delay === 150) {
+        assert.equal(await stop.isEnabled(), true);
+        assert.deepEqual(await actions(), [...previous, "send"]);
+      } else {
+        await page.waitForFunction(
+          () => window.composerProbe.events.filter((n) => n === "stop").length === 2,
+        );
+        assert.deepEqual(await actions(), [...previous, "send", "stop"]);
+      }
+    }
     assert.deepEqual(errors, []);
     return result;
   } finally {
