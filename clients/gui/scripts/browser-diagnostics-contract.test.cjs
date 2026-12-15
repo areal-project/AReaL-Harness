@@ -2,6 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { validToolInput } = require("../packages/browser-automation/dist/host-tool.cjs");
+require("../packages/browser-automation/acceptance/crash-tail.test.cjs");
 
 test("browser_v1 exposes a bounded diagnostics read without script or unbounded options", () => {
   const pageId = "12345678-1234-1234-1234-123456789abc";

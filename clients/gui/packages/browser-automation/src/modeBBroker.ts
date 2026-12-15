@@ -102,6 +102,36 @@ export function workerEnvironment(config: Deployment, platform = process.platfor
   );
 }
 
+// stderr 不可信。只投影固定原因码，不保留路径、参数或原文，也不累积未换行的长输出。
+function workerTail() {
+  const codes: string[] = [];
+  const line = Buffer.alloc(1024);
+  let size = 0;
+  function finishLine() {
+    if (!size) return;
+    const text = line.toString("utf8", 0, size);
+    size = 0;
+    const reason =
+      /\b(EACCES|EPERM|ENOENT|ENOMEM|ENOSPC|EMFILE|EPIPE|EADDRINUSE|Unavailable|PermissionDenied|ResourceExhausted)\b/.exec(
+        text,
+      )?.[1];
+    if (codes.length === 32) codes.shift();
+    codes.push(reason ?? "redacted");
+  }
+  return {
+    append(chunk: Buffer) {
+      for (const byte of chunk) {
+        if (byte === 10) finishLine();
+        else if (size < line.length) line[size++] = byte;
+      }
+    },
+    report(stage: "startup" | "exit" | "crash") {
+      finishLine();
+      process.stderr.write(`browser-worker ${stage} ${codes.join(",") || "empty"}\n`);
+    },
+  };
+}
+
 function launch(config: Deployment) {
   const child = spawn(
     config.runtime,
@@ -109,9 +139,13 @@ function launch(config: Deployment) {
     {
       env: workerEnvironment(config),
       detached: false,
-      stdio: ["pipe", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", "pipe"],
     },
   );
+  const tail = workerTail();
+  child.stderr.on("data", tail.append);
+  let launched = false;
+  let failure: "startup" | "crash" | undefined;
   let generation = 1;
   const lines = createInterface({ input: child.stdout });
   const pending = new Map<string, (result: Result) => void>();
@@ -120,6 +154,9 @@ function launch(config: Deployment) {
   const finished = new Promise<boolean>((resolve) => {
     child.once("error", () => resolve(false));
     child.once("close", (code) => {
+      if (!launched) tail.report("startup");
+      else if (failure) tail.report(failure);
+      else if (code !== 0 || !clean) tail.report("exit");
       ready = false;
       for (const reply of pending.values()) reply({ error: "lost" });
       resolve(code === 0 && clean);
@@ -133,6 +170,7 @@ function launch(config: Deployment) {
         return;
       }
       if (line === "READY" || line === "READY TEST") {
+        launched = true;
         ready = true;
         resolve(true);
         return;
@@ -167,7 +205,16 @@ function launch(config: Deployment) {
     async send(request: Request): Promise<Result> {
       if (!(await started) || !ready || !child.stdin.writable || pending.size >= 8) throw Error();
       return new Promise((resolve) => {
-        pending.set(request.id, resolve);
+        pending.set(request.id, (result) => {
+          if (result?.crashed === true) failure = "crash";
+          else if (
+            request.method === "browser.session.open" &&
+            !result?.confirmed &&
+            !result?.rejected
+          )
+            failure = "startup";
+          resolve(result);
+        });
         child.stdin.write(JSON.stringify(request) + "\n");
       });
     },

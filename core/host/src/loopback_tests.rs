@@ -2844,18 +2844,74 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     host.browsers().stop_provider().unwrap();
 }
 
+#[test]
+fn host_log_diagnostics_are_timestamped_and_redacted() {
+    // 用子进程读取实际 stderr，避免改写并发测试的全局输出目标。
+    if std::env::var_os("AREAL_TEST_LOG_PROBE").is_some() {
+        let err = crate::wire::staged_error(
+            "CLOUD_AUTH_REJECTED",
+            "cloud_connect",
+            "failure",
+            Some("Authorization: Bearer sensitive".into()),
+            false,
+        );
+        read_error_for(&err, "session.open", None);
+        loopback_error(&json!({"method":"browser.close"}), &err);
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "host_log_diagnostics_are_timestamped_and_redacted",
+            "--nocapture",
+        ])
+        .env("AREAL_TEST_LOG_PROBE", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let log = String::from_utf8(output.stderr).unwrap();
+    assert!(!log.contains("sensitive"));
+    for (label, method) in [("read", "session.open"), ("command", "browser.close")] {
+        let line = log
+            .lines()
+            .find(|line| line.contains(&format!("Host {label} failed: diagnosticId=")))
+            .unwrap();
+        let stamp = line.split_whitespace().next().unwrap();
+        assert_eq!(stamp.len(), 24, "{line}");
+        assert!(stamp.ends_with('Z') && chrono::DateTime::parse_from_rfc3339(stamp).is_ok());
+        assert!(line.contains(&format!(" method={method} project=- code=CLOUD_AUTH_REJECTED stage=cloud_connect cause=redacted transport error")),"{line}");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BrowserHistory {
+    Agent,
+    Human,
+    FrameCrash,
+    TakeDisconnect,
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn failed_browser_close_requires_confirmed_cleanup_before_reopen() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for confirmed in [true, false] {
-                failed_browser_close(confirmed).await;
+            // 枚举控制权与故障入口、未确认次数和两个临时阻塞的顺序。
+            for history in [
+                BrowserHistory::Agent,
+                BrowserHistory::Human,
+                BrowserHistory::FrameCrash,
+                BrowserHistory::TakeDisconnect,
+            ] {
+                for unknown in 0..=3 {
+                    for lock_first in [false, true] {
+                        failed_browser_close(history, unknown, lock_first).await;
+                    }
+                }
             }
         })
         .await;
 }
 
-async fn failed_browser_close(confirmed: bool) {
+async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_first: bool) {
     let mut fixture = Fixture::start().await;
     let workspace = browser_project(&mut fixture).await;
     let host = &fixture.host;
@@ -2878,11 +2934,15 @@ async fn failed_browser_close(confirmed: bool) {
             let Some(req) = crate::wire::read(&mut reader).await.unwrap() else { continue };
             let result = match req["method"].as_str().unwrap() {
                 "browser.session.open" => json!({"confirmed":true}),
+                "item/tool/call" => json!({"success":true}),
+                "browser.control.take" if history == BrowserHistory::TakeDisconnect => continue,
                 "browser.control.take" => json!({"confirmed":true,"drained":true}),
                 "frame" => json!({"crashed":true}),
                 "browser.close" => {
                     observed.borrow_mut().push(req["fence"]["page"].clone());
-                    json!({"confirmed":true,"cleanupConfirmed":confirmed})
+                    let n = observed.borrow().len();
+                    if n <= unknown && n % 2 == 0 { continue; }
+                    json!({"confirmed":true,"cleanupConfirmed":n > unknown})
                 }
                 method => panic!("unexpected browser method {method}"),
             };
@@ -2910,77 +2970,124 @@ async fn failed_browser_close(confirmed: bool) {
     let opened = read(&mut socket).await;
     assert_eq!(opened["result"]["state"]["owner"], "agent", "{opened}");
     let initial = &opened["result"]["state"]["fence"];
-    write(
-        &mut socket,
-        request(
-            "browser.control.take",
-            json!({"fence":initial,"userIntent":true}),
-        ),
-    )
-    .await;
-    let taken = read(&mut socket).await;
-    assert_eq!(taken["result"]["state"]["owner"], "human", "{taken}");
-    let fence = &taken["result"]["state"]["fence"];
-    let mut show = request(
-        "browser.session.subscribe",
-        json!({"page":fence["page"],"frames":true}),
-    );
-    show.as_object_mut().unwrap().remove("commandId");
-    write(&mut socket, show).await;
-    assert!(read(&mut socket).await["result"]["stream"].is_object());
-    let event = read(&mut socket).await;
-    let failed = &event["params"]["state"];
-    assert_eq!(failed["phase"], "failed", "{event}");
-    assert_eq!(failed["cleanupConfirmed"], false);
-    assert_eq!(failed["fence"], *fence);
+    let service = host.browsers();
+    let page = service
+        .lookup(&initial["page"], "local-desktop", "project")
+        .unwrap();
+    let lease = service.leases.borrow()["project"].clone();
+    let action = || async {
+        service
+            .tool(
+                host,
+                "project",
+                &lease,
+                "item/tool/call",
+                &json!({"threadId":"thread","arguments":{"operation":"describe"}}),
+            )
+            .await
+    };
+    assert_eq!(action().await.unwrap()["success"], true);
+    if history != BrowserHistory::Agent {
+        write(
+            &mut socket,
+            request(
+                "browser.control.take",
+                json!({"fence":initial,"userIntent":true}),
+            ),
+        )
+        .await;
+        let taken = read(&mut socket).await;
+        if history == BrowserHistory::TakeDisconnect {
+            assert_eq!(taken["result"]["admissionState"], "unknown");
+            assert_eq!(page.snapshot()["phase"], "failed");
+        } else {
+            assert_eq!(taken["result"]["state"]["owner"], "human", "{taken}");
+        }
+        assert_eq!(action().await.unwrap_err().to_string(), "CONTROL_BUSY");
+    }
+    let fence = &page.snapshot()["fence"];
+    if history == BrowserHistory::FrameCrash {
+        let mut show = request(
+            "browser.session.subscribe",
+            json!({"page":fence["page"],"frames":true}),
+        );
+        show.as_object_mut().unwrap().remove("commandId");
+        write(&mut socket, show).await;
+        assert!(read(&mut socket).await["result"]["stream"].is_object());
+        let event = read(&mut socket).await;
+        let failed = &event["params"]["state"];
+        assert_eq!(failed["phase"], "failed", "{event}");
+        assert_eq!(failed["cleanupConfirmed"], false);
+        assert_eq!(failed["fence"], *fence);
+    }
     let close = |key: &Value| {
         request(
             "browser.close",
             json!({"fence":key,"scope":"page","userIntent":true}),
         )
     };
-    write(&mut socket, close(initial)).await;
+    let mut stale_epoch = fence.clone();
+    stale_epoch["controlEpoch"] = json!(0);
+    write(&mut socket, close(&stale_epoch)).await;
     assert_eq!(read(&mut socket).await["error"]["code"], "STALE_EPOCH");
-    write(
-        &mut socket,
-        request(
-            "browser.control.take",
-            json!({"fence":fence,"userIntent":true}),
-        ),
-    )
-    .await;
-    assert_eq!(read(&mut socket).await["error"]["code"], "CONTROL_BUSY");
+    if history != BrowserHistory::Agent {
+        write(
+            &mut socket,
+            request(
+                "browser.control.take",
+                json!({"fence":fence,"userIntent":true}),
+            ),
+        )
+        .await;
+        assert_eq!(read(&mut socket).await["error"]["code"], "CONTROL_BUSY");
+    }
     let mut stale_service = close(fence);
     stale_service["context"]["serviceGeneration"] = json!("retired");
     stale_service["params"]["fence"]["page"]["target"]["serviceGeneration"] = json!("retired");
     write(&mut socket, stale_service).await;
     assert_eq!(read(&mut socket).await["error"]["code"], "STALE_GENERATION");
-    {
-        let page = host
-            .browsers()
-            .lookup(&fence["page"], "local-desktop", "project")
-            .unwrap();
-        page.input_pending.set(true);
-        write(&mut socket, close(fence)).await;
-        assert_eq!(read(&mut socket).await["error"]["code"], "CONTROL_BUSY");
-        page.input_pending.set(false);
-    }
-    {
-        let profile = host.browsers().profile("project");
-        let _lock = profile.exclusive.try_lock().unwrap();
-        write(&mut socket, close(fence)).await;
-        assert_eq!(read(&mut socket).await["error"]["code"], "CONTROL_BUSY");
-    }
-    let command = close(fence);
-    write(&mut socket, command.clone()).await;
-    let answer = read(&mut socket).await;
-    let result = &answer["result"];
-    assert_eq!(result["commandId"], command["commandId"], "{answer}");
-    write(&mut socket, command).await;
-    assert_eq!(read(&mut socket).await, answer);
-    write(&mut socket, open()).await;
-    let reopened = read(&mut socket).await;
-    if confirmed {
+    let profile = service.profile("project");
+    let mut receipts = Vec::new();
+    for attempt in 0..=unknown {
+        let state = page.snapshot();
+        let current = &state["fence"];
+        assert_eq!(current["page"], fence["page"]);
+        for lock in [lock_first, !lock_first] {
+            let _guard = lock.then(|| profile.exclusive.try_lock().unwrap());
+            page.input_pending.set(!lock);
+            write(&mut socket, close(current)).await;
+            assert_eq!(read(&mut socket).await["error"]["code"], "CONTROL_BUSY");
+            page.input_pending.set(false);
+            assert_eq!(page.snapshot(), state);
+        }
+        assert!(
+            service
+                .lookup(&current["page"], "another-owner", "project")
+                .is_err()
+        );
+        let command = close(current);
+        write(&mut socket, command.clone()).await;
+        let answer = read(&mut socket).await;
+        let result = &answer["result"];
+        assert_eq!(
+            result["commandId"], command["commandId"],
+            "{history:?} {answer}"
+        );
+        write(&mut socket, command.clone()).await;
+        assert_eq!(read(&mut socket).await, answer);
+        receipts.push((command, answer.clone()));
+        write(&mut socket, open()).await;
+        let reopened = read(&mut socket).await;
+        if attempt < unknown {
+            assert_eq!(result["admissionState"], "unknown");
+            assert_eq!(result["submissionUnknown"], true);
+            assert_eq!(reopened["error"]["code"], "CONTROL_BUSY");
+            assert_eq!(page.snapshot()["phase"], "failed");
+            assert_eq!(page.snapshot()["cleanupConfirmed"], false);
+            write(&mut socket, close(current)).await;
+            assert_eq!(read(&mut socket).await["error"]["code"], "STALE_EPOCH");
+            continue;
+        }
         assert_eq!(result["state"]["cleanupConfirmed"], true);
         assert_eq!(result["admissionState"], "accepted");
         let next = &reopened["result"]["state"];
@@ -2992,10 +3099,18 @@ async fn failed_browser_close(confirmed: bool) {
         stale["params"]["fence"]["pageGeneration"] = json!(99);
         write(&mut socket, stale).await;
         assert_eq!(read(&mut socket).await["error"]["code"], "STALE_GENERATION");
-    } else {
-        assert_eq!(result["admissionState"], "unknown");
-        assert_eq!(result["submissionUnknown"], true);
-        assert_eq!(reopened["error"]["code"], "CONTROL_BUSY");
+        for (request, receipt) in &receipts {
+            write(&mut socket, request.clone()).await;
+            assert_eq!(read(&mut socket).await, *receipt);
+        }
+        assert_eq!(
+            service
+                .lookup(&next["fence"]["page"], "local-desktop", "project")
+                .unwrap()
+                .snapshot(),
+            *next
+        );
+        assert_eq!(action().await.unwrap()["success"], true);
     }
-    assert_eq!(*calls.borrow(), vec![fence["page"].clone()]);
+    assert_eq!(*calls.borrow(), vec![fence["page"].clone(); unknown + 1]);
 }

@@ -23,6 +23,7 @@ pub(super) fn feature(group: &str) -> Option<&'static Feature> {
 
 mod bundled;
 mod control;
+mod crash_tail;
 mod lifecycle;
 mod provider;
 pub(super) mod runtime_store;

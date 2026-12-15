@@ -737,7 +737,11 @@ impl Session {
                     &session.generation,
                 ) {
                     use std::io::Write;
-                    let _ = writeln!(std::io::stderr().lock(), "{diagnostic}");
+                    let _ = writeln!(
+                        std::io::stderr().lock(),
+                        "{} {diagnostic}",
+                        crate::log_timestamp()
+                    );
                 }
                 let response = session.format_error_response(&request, &error.into());
                 wire::write_json(&mut writer, &serde_json::to_vec(&response)?, limits).await?;

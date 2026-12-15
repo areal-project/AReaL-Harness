@@ -49,9 +49,18 @@ impl Fixture {
 import base64, json, os, select, socket, sys
 assert not any(k.startswith("NODE_") for k in os.environ)
 m=json.loads(sys.stdin.readline())
+probe=os.path.join(m["scratch"],"probe")
+if os.path.exists(probe):
+    mode=open(probe).read()
+    print("EACCES", "x"*200000, sep="\n", file=sys.stderr)
+    print("Cookie: sensitive\n"*80, end="", file=sys.stderr)
+    print("Authorization: Bearer sensitive https://site/?ticket=sensitive", file=sys.stderr)
+    print("browser-worker crash redacted,ENOSPC" if mode=="worker" else "Error: ENOSPC password=sensitive", file=sys.stderr)
+    if mode=="startup": sys.exit(1)
 s=socket.socket(socket.AF_UNIX)
 s.bind(m["socket"])
 s.listen(64)
+if os.path.exists(probe) and mode=="exit": sys.exit(2)
 while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
     with s.accept()[0] as client:
         line = client.makefile("rb").readline()
@@ -67,6 +76,7 @@ while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
             assert request["method"] == "browser.session.open"
             reply["result"] = {"confirmed": True}
         client.sendall((json.dumps(reply) + "\n").encode())
+        if os.path.exists(probe) and mode=="disconnect": sys.exit(3)
 "#
             } else {
                 "fixture"
@@ -734,5 +744,128 @@ impl super::super::BrowserService {
         fs::write(&descriptor, fixture.request().descriptor).unwrap();
         let params = json!({"userIntent":true,"commandId":super::super::uuid(),"archive":fixture.archive,"descriptor":descriptor});
         (fixture._temp, params)
+    }
+}
+
+#[tokio::test]
+async fn provider_crash_tail_is_bounded_and_failure_only() {
+    if let Ok(mode) = std::env::var("AREAL_TEST_PROVIDER_PROBE") {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let f = Fixture::new();
+                let host = f.host();
+                let scratch = host.home.join("browser");
+                fs::DirBuilder::new().mode(0o700).create(&scratch).unwrap();
+                fs::write(scratch.join("probe"), &mode).unwrap();
+                let service = host.browsers();
+                let installed = service.install_runtime(&host, f.request()).await;
+                assert_eq!(installed.is_err(), mode == "startup");
+                if installed.is_ok() {
+                    assert_eq!(service.stop_provider().is_err(), mode == "exit");
+                }
+            })
+            .await;
+        return;
+    }
+    for mode in ["startup", "exit", "clean", "worker"] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "provider_crash_tail_is_bounded_and_failure_only",
+                "--nocapture",
+            ])
+            .env("AREAL_TEST_PROVIDER_PROBE", mode)
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        assert!(!log.contains("sensitive") && !log.contains("EACCES"));
+        let lines: Vec<_> = log
+            .lines()
+            .filter(|l| l.contains("Browser failure:"))
+            .collect();
+        assert_eq!(lines.len(), usize::from(mode != "clean"), "{mode} {log}");
+        if mode == "worker" {
+            assert!(lines[0].ends_with("component=worker stage=crash tail=redacted,ENOSPC"));
+        } else if mode != "clean" {
+            assert!(lines[0].ends_with(&format!(
+                "component=provider stage={mode} tail={}ENOSPC",
+                "redacted,".repeat(31)
+            )));
+        }
+    }
+}
+
+#[tokio::test]
+async fn provider_exit_fences_old_pages_and_reopens_only_after_restart() {
+    tokio::task::LocalSet::new()
+        .run_until(restart_after_provider_exit())
+        .await;
+}
+
+async fn restart_after_provider_exit() {
+    use super::super::Authority;
+    let f = Fixture::new();
+    let probe = f.root.join("home/browser/probe");
+    let mut previous: Option<Value> = None;
+    for crash in [true, false] {
+        let host = f.host();
+        let service = host.browsers();
+        if crash {
+            create(probe.parent().unwrap()).unwrap();
+            fs::write(&probe, "disconnect").unwrap();
+            service.install_runtime(&host, f.request()).await.unwrap();
+        } else {
+            fs::remove_file(&probe).unwrap();
+            service.init(&host);
+        }
+        let mut status = service.lifecycle.status.subscribe();
+        let deployment = service.deployment().unwrap();
+        deployment
+            .bundled
+            .as_ref()
+            .unwrap()
+            .bind("project", &f.root.join("workspace"))
+            .unwrap();
+        let params = json!({"target":{"projectId":"project","threadId":"thread","serviceGeneration":"service"},"viewport":{"width":800,"height":600,"scale":1}});
+        let page = service
+            .reserve(
+                "local-desktop",
+                "project",
+                "lease".into(),
+                Authority::default(),
+                &params,
+            )
+            .unwrap();
+        let fence = &page.snapshot()["fence"];
+        if let Some(old) = previous.as_ref() {
+            assert_ne!(
+                fence["page"]["providerGeneration"],
+                old["providerGeneration"]
+            );
+            assert!(service.lookup(old, "local-desktop", "project").is_err());
+        }
+        let result = deployment
+            .request_checked("browser.session.open", fence, &params, || {
+                deployment.current()
+            })
+            .await
+            .unwrap();
+        assert_eq!(result["confirmed"], true);
+        if crash {
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                status.wait_for(|s| s.restart_required),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(page.snapshot()["phase"], "failed");
+            assert_eq!(page.snapshot()["cleanupConfirmed"], false);
+            assert!(service.pages.borrow().is_empty());
+            assert!(service.deployment().is_err());
+            previous = Some(fence["page"].clone());
+        } else {
+            service.stop_provider().unwrap();
+        }
     }
 }

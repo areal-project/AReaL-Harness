@@ -433,7 +433,11 @@ pub(crate) fn format_panic_stderr_line(role: &str, diagnostic_id: &str) -> Strin
 /// 尽力向 stderr 写入脱敏后的单行 panic 摘要；写入失败（例如磁盘满 ENOSPC 或管道关闭 EPIPE）必须静默吞掉，
 /// 绝不能像 `eprintln!` 那样在 panic 处理期间二次 panic 导致进程 abort。
 fn write_panic_stderr_best_effort(writer: &mut impl Write, role: &str, diag_id: &str) {
-    let line = format!("{}\n", format_panic_stderr_line(role, diag_id));
+    let line = format!(
+        "{} {}\n",
+        crate::log_timestamp(),
+        format_panic_stderr_line(role, diag_id)
+    );
     let _ = writer.write_all(line.as_bytes());
 }
 

@@ -196,7 +196,7 @@ async function preserveHostDiagnostics() {
   diagnostics.host = log
     .split("\n")
     .filter((line) =>
-      /^Host (execution preparation failed:|Core attach unavailable:|workspace admission failed:|workspace admission connection:|activity unavailable:|service observation incomplete:|GUI (network|hook|resource) preparation unavailable; using history-only Core$)/.test(
+      /^(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z )?Host (execution preparation failed:|Core attach unavailable:|workspace admission failed:|workspace admission connection:|activity unavailable:|service observation incomplete:|GUI (network|hook|resource) preparation unavailable; using history-only Core$)/.test(
         line,
       ),
     )
