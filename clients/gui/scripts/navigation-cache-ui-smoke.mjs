@@ -289,7 +289,8 @@ try {
     }
   }
   if (!baseline) {
-    report.panelMotion = await checkPanelMotion(browser, page.url());
+    report.panelMotion = await checkPanelMotion(browser, page.url(), "ready");
+    report.loadingPanelMotion = await checkPanelMotion(browser, page.url(), "loading");
     report.blockers = await checkBlockers(browser, page.url(), evidence);
     report.boundaries = await checkComposerBoundaries(browser, page.url(), evidence);
     report.composer = await checkComposerTransitions(browser, page.url(), evidence);
@@ -566,18 +567,35 @@ async function checkBlockers(browser, url, evidence) {
 }
 
 // 在真实工作台中停住同一批 WAAPI 动画，按进度采样，慢机器也不会漏掉断点。
-async function checkPanelMotion(browser, url) {
+async function checkPanelMotion(browser, url, phase) {
   const page = await browser.newPage({
     viewport: { width: 1320, height: 850 },
     reducedMotion: "no-preference",
   });
   try {
+    // 在退出动画暂停后才放行模块，覆盖首次加载和已经挂载的两种内容。
+    if (phase === "loading") {
+      const gate = Promise.withResolvers();
+      let moduleUrl;
+      await page.route("**/WorkspacePanelContent.tsx*", async (route) => {
+        moduleUrl = route.request().url();
+        await gate.promise;
+        await route.continue();
+      });
+      await page.exposeFunction("resumePanel", () => {
+        gate.resolve();
+        assert.ok(moduleUrl, "Expected a pending workspace panel module");
+        return moduleUrl;
+      });
+    }
     await page.goto(url + "?composer=history");
     await page.getByTestId("task-item-B").first().click();
     await page.getByText("History B", { exact: true }).first().waitFor();
     await page.keyboard.press("Control+Shift+g");
     const close = page.getByRole("button", { name: "关闭面板", exact: true });
     await close.waitFor();
+    if (phase === "loading") await page.locator('.panel-content > [role="status"]').waitFor();
+    else await page.getByTestId("workspace-review").waitFor();
     await page.locator(".work-surface:not([data-panel-transition])").waitFor();
     const { frames, focused } = await page.evaluate(async () => {
       const surface = document.querySelector(".work-surface");
@@ -617,10 +635,15 @@ async function checkPanelMotion(browser, url) {
               a.effect.getKeyframes().some((frame) => frame.maxWidth)),
         );
       for (const animation of animations) animation.pause();
+      if (window.resumePanel) await import(await window.resumePanel());
+      // 加载完成后给 React 留出实际退出时长，避免按帧快进跳过异步提交。
+      const start = performance.now();
+      const duration = motion.effect.getTiming().duration;
       for (const fraction of [0, 0.1, 0.2, 0.25, 0.3, 0.4, 0.6, 0.8, 0.98]) {
-        for (const animation of animations)
-          animation.currentTime = fraction * motion.effect.getTiming().duration;
-        await new Promise(requestAnimationFrame);
+        for (const animation of animations) animation.currentTime = fraction * duration;
+        do {
+          await new Promise(requestAnimationFrame);
+        } while (window.resumePanel && performance.now() - start < fraction * duration);
         frames.push({ ...read(), progress: motion.effect.getComputedTiming().progress });
       }
       for (const animation of animations) animation.finish();
@@ -640,7 +663,10 @@ async function checkPanelMotion(browser, url) {
     for (const [i, frame] of frames.entries()) {
       assert.deepEqual(frame.nav, first.nav);
       if (i === 0 || i === frames.length - 1) continue;
-      assert.ok(frame.disabled && frame.retained && frame.clipped);
+      assert.ok(
+        frame.disabled && frame.retained && frame.clipped,
+        JSON.stringify({ phase, i, frame }),
+      );
       assert.equal(frame.pane[1], first.pane[1]);
       assert.ok(Math.abs(frame.pane[0] - frame.surface[0] - frame.surface[1]) <= 1);
       assert.ok(Math.abs(frame.opacity - (1 - frame.progress)) <= 0.001);
@@ -652,6 +678,10 @@ async function checkPanelMotion(browser, url) {
           assert.ok(value >= frames[i - 1].columns[j][k] - 0.02);
         }),
       );
+    }
+    if (phase === "loading") {
+      await page.keyboard.press("Control+Shift+g");
+      await page.getByTestId("workspace-review").waitFor();
     }
     return frames;
   } finally {
