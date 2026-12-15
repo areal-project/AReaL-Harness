@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { callHost, hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
@@ -249,7 +250,7 @@ async function settings() {
 try {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [fixtureApp],
+    args: testBrowserArgs([fixtureApp]),
     env,
     timeout: 120_000,
   });

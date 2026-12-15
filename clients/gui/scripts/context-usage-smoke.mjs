@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callHost } from "./support/host-command-test-helper.mts";
 import {
   createFixtureThread,
@@ -379,7 +380,7 @@ let originalHost;
 async function launch() {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [fixture.path],
+    args: testBrowserArgs([fixture.path]),
     env,
     timeout: 120000,
   });

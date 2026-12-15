@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { until as observeUntil } from "./support/desktop-fixture.mjs";
 import { readCoreThread as observeCoreThread, listCoreSides } from "./support/core-observation.mjs";
@@ -375,7 +376,7 @@ async function readCoreThread(threadId) {
 async function launch() {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [fixture.path],
+    args: testBrowserArgs([fixture.path]),
     env,
     timeout: 120000,
   });

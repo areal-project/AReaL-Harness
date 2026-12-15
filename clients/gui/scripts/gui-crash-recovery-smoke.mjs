@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -117,7 +118,7 @@ const capture = async (name) => {
 const launch = async () => {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [application.path],
+    args: testBrowserArgs([application.path]),
     env,
     timeout: 120000,
   });

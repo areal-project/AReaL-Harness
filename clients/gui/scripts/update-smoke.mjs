@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -54,7 +55,7 @@ async function launch(executable, name, reopen = false) {
   if (executable) delete env.AREAL_CORE_BIN;
   const app = await electron.launch({
     executablePath: executable || read("electron"),
-    args: executable ? [] : [join(gui, "app")],
+    args: testBrowserArgs(executable ? [] : [join(gui, "app")]),
     env,
   });
   const page = await app.firstWindow();

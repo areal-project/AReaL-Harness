@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -75,7 +76,7 @@ export async function electronCandidate({
   );
   const electron = await _electron.launch({
     executablePath: app("electron"),
-    args: [script],
+    args: testBrowserArgs([script]),
     env: {
       ...process.env,
       AREAL_GUI_USER_DATA: root,

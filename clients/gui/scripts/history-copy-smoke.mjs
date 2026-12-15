@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { until } from "./support/desktop-fixture.mjs";
@@ -379,7 +380,8 @@ try {
   await assertApplicationStopped(binary, env, { pid: setupHostPid });
   assert.equal(await unchanged(join(scratch, "core"), copyHashes), true);
   app = await electron.launch({
-    ...(executablePath ? { executablePath, args: [] } : { args: [join(gui, "app")] }),
+    ...(executablePath ? { executablePath } : {}),
+    args: testBrowserArgs(executablePath ? [] : [join(gui, "app")]),
     env,
     timeout: 120000,
   });

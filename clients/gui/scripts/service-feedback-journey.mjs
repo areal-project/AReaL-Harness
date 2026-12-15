@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { feedbackWindowBootstrap } from "./service-feedback-smoke.mjs";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { until } from "./support/desktop-fixture.mjs";
@@ -134,7 +135,7 @@ stage("launching Electron and attaching to its initial document");
 try {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [fixture.path],
+    args: testBrowserArgs([fixture.path]),
     env,
     timeout: 120000,
   });

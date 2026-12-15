@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -146,7 +147,7 @@ const model = createServer(async (req, res) => {
 async function launch() {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [fixture.path],
+    args: testBrowserArgs([fixture.path]),
     env,
     timeout: 120000,
   });

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { preparePrivateFixtureDirectories } from "./support/desktop-fixture.mjs";
 import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
@@ -361,7 +362,7 @@ if (command === "doctor") {
   async function launch() {
     app = await electron.launch({
       executablePath: packageExecutable ?? require("electron"),
-      args: packageExecutable ? [] : [application.path],
+      args: testBrowserArgs(packageExecutable ? [] : [application.path]),
       env,
       timeout: 120000,
     });

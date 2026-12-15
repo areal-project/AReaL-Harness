@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { makeTempDir } from "./support/temp.mjs";
 // Actual Electron/Core hook definition review, no implicit execution and durable response-loss recovery.
@@ -257,7 +258,7 @@ console.log("Plugin hooks evidence:", scratch);
 try {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [join(gui, "app")],
+    args: testBrowserArgs([join(gui, "app")]),
     env,
     timeout: 120_000,
   });

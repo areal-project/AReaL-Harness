@@ -1,3 +1,4 @@
+const { testBrowserArgs } = require("./support/test-browser-args.mts");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
@@ -43,7 +44,7 @@ const electron = appRequire("electron");
   try {
     app = await _electron.launch({
       executablePath: electron,
-      args: [join(gui, "app")],
+      args: testBrowserArgs([join(gui, "app")]),
       env,
       timeout: 30000,
     });

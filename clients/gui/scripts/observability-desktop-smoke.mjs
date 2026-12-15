@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
@@ -110,7 +111,7 @@ const activeThread = async () => {
 const launch = async () => {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [application.path],
+    args: testBrowserArgs([application.path]),
     env,
     timeout: 120000,
   });

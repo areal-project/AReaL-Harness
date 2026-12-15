@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -119,7 +120,7 @@ async function capture(name, action) {
 try {
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [join(gui, "app")],
+    args: testBrowserArgs([join(gui, "app")]),
     env,
     timeout: 120000,
   });

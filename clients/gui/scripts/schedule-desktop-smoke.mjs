@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { readHostSnapshot } from "./support/host-observation.mts";
@@ -235,7 +236,7 @@ const control = async (id, operation, runId) => {
 async function launch() {
   app = await electron.launch({
     executablePath: process.env.AREAL_ELECTRON_EXECUTABLE || require("electron"),
-    args: [join(gui, "app")],
+    args: testBrowserArgs([join(gui, "app")]),
     env,
     timeout: 120000,
   });

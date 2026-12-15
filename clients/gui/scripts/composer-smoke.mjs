@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { packagedJourneyIdentity } from "./verification-build.mjs";
 import { readCoreThread as observeCoreThread } from "./support/core-observation.mjs";
 import { desktopBridge } from "./support/desktop-fixture.mjs";
@@ -318,7 +319,7 @@ async function shot(name) {
 async function launch() {
   app = await electron.launch({
     executablePath: process.env.AREAL_GUI_EXECUTABLE || require("electron"),
-    args: process.env.AREAL_GUI_EXECUTABLE ? [] : [launchApp],
+    args: testBrowserArgs(process.env.AREAL_GUI_EXECUTABLE ? [] : [launchApp]),
     env,
     timeout: 120000,
   });

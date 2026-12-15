@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { startReadingFrameProbe, checkPauseFrames } from "./support/reading-frame-probe.mjs";
 import { openProjectInDesktop } from "./support/journey-fixture.mjs";
 import { readHostSnapshot, readNativeState } from "./support/host-observation.mts";
@@ -248,7 +249,7 @@ try {
   application = await applicationFixture(gui, join(scratch, "app"), bootstrap);
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [application.path],
+    args: testBrowserArgs([application.path]),
     env,
     timeout: 120000,
   });

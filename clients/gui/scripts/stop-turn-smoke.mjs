@@ -1,3 +1,4 @@
+import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { startReadingFrameProbe, checkPauseFrames } from "./support/reading-frame-probe.mjs";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
@@ -380,7 +381,7 @@ try {
   application = await applicationFixture(gui, join(scratch, "app"), bootstrap);
   app = await electron.launch({
     executablePath: require("electron"),
-    args: [application.path],
+    args: testBrowserArgs([application.path]),
     env,
     timeout: 120000,
   });
@@ -409,7 +410,7 @@ try {
     await assertApplicationStopped(binary, env, null);
     app = await electron.launch({
       executablePath: require("electron"),
-      args: [application.path],
+      args: testBrowserArgs([application.path]),
       env,
       timeout: 120000,
     });
