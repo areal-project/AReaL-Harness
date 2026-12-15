@@ -71,6 +71,72 @@ describe("preserveReadingPosition width-reflow anchor", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["previous line", "next paragraph start"])(
+    "anchors the next full line when a paragraph gap snaps to the %s",
+    (hit) => {
+      const rootNode = {};
+      const container = makeFakeElement({ rect: () => makeRect(0, 800), rootNode });
+      const section = makeFakeElement({
+        parentElement: container,
+        dataset: { turnId: "turn" },
+        rect: () => makeRect(0, 500),
+        rootNode,
+      });
+      const makeParagraph = (top: number) => {
+        const closestMap: Record<string, HTMLElement> = { "section[data-turn-id]": section };
+        const paragraph = makeFakeElement({
+          parentElement: section,
+          closestMap,
+          matchesSet: new Set(["p"]),
+          rect: () => makeRect(top, 40),
+          rootNode,
+        });
+        closestMap.p = paragraph;
+        return paragraph;
+      };
+      const previous = makeParagraph(63.67);
+      const next = makeParagraph(115.67);
+      Object.assign(previous, { nextElementSibling: next });
+      const text = (parentElement: HTMLElement) => ({
+        nodeType: 3,
+        isConnected: true,
+        parentElement,
+        data: "A visible word and a line end.",
+        textContent: "A visible word and a line end.",
+        getRootNode: () => rootNode,
+      });
+      const before = text(previous);
+      const after = text(next);
+      const snapped = hit === "previous line" ? before : after;
+      let reflow = false;
+      vi.stubGlobal("Node", { TEXT_NODE: 3, ELEMENT_NODE: 1 });
+      vi.stubGlobal("getComputedStyle", () => ({ lineHeight: "20.02px" }));
+      vi.stubGlobal("document", {
+        caretPositionFromPoint: (_x: number, y: number) =>
+          y >= 117.67 && y < 133.67
+            ? { offsetNode: after, offset: 10 }
+            : { offsetNode: snapped, offset: snapped === before ? 25 : 0 },
+        createRange: () => {
+          let top = 0;
+          return {
+            setStart(node: Text, offset: number) {
+              // Linux 上字形底边 101.66px 刚好越过 100px 探测点，上一段尾行会在缩窄后多偏移一行。
+              const word = node === after && offset === 10;
+              top = (node === before ? 85.66 : 117.67) + (reflow ? (word ? 120 : 140.375) : 0);
+            },
+            setEnd() {},
+            getBoundingClientRect: () => makeRect(top, 16),
+          };
+        },
+      });
+      const anchor = captureReflowReadingAnchor(container);
+      expect(anchor?.kind).toBe("text-range");
+      reflow = true;
+      expect(resolveReflowAnchorDelta(container, anchor!).deltaPx).toBeCloseTo(120);
+      expect(anchor).toMatchObject({ textOffset: 10, viewportTop: 117.67 });
+    },
+  );
+
   it("keeps the original word pinned across a continuous pixel-width drag burst without cumulative drift, then settles after 200ms", () => {
     const rootNode = {};
     let currentWidth = 720;

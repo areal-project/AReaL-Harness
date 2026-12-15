@@ -143,6 +143,15 @@ export async function checkComposerPointer(browser, url, evidence) {
     await page.mouse.click(...points.word, { button: "right" });
     assert.equal(await page.evaluate(() => window.composerProbe.contexts), 1);
     assert.equal((await state())[1], "bravo");
+    await select();
+    const beforeGap = await state();
+    assert.equal(beforeGap[0], true);
+    await page.mouse.click(...points.gap);
+    assert.deepEqual(
+      await state(),
+      beforeGap,
+      "Toolbar whitespace must preserve selection and focus",
+    );
     await outside.click();
     await page.mouse.click(...points.gap);
     assert.equal((await state())[0], false);

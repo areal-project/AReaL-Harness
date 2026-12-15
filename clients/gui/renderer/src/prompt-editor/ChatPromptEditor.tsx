@@ -672,6 +672,18 @@ export function ChatPromptEditor({
         toolbar={
           <ComposerToolbar
             ref={toolbarRef}
+            onMouseDown={(event) => {
+              if (
+                event.button === 0 &&
+                event.target instanceof Element &&
+                (event.target === event.currentTarget ||
+                  event.target.matches(
+                    "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions]",
+                  ))
+              ) {
+                event.preventDefault();
+              }
+            }}
             onClickCapture={guardSendClick}
             leading={
               <>
