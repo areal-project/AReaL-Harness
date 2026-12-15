@@ -214,7 +214,7 @@ export function DraftComposer(props: DraftComposerProps) {
         if (mounted.current) setUnknown(requestId);
       } else {
         safeRemoveItem(`${key}:pending-create-request`);
-        if (mounted.current) setDraftError(recoveryMessage(failure));
+        if (mounted.current) return { issue: "rejected" };
       }
     },
   });

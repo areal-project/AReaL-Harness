@@ -1,4 +1,7 @@
-import { checkComposerTransitions } from "./support/composer-transitions.mjs";
+import {
+  checkComposerTransitions,
+  checkComposerBoundaries,
+} from "./support/composer-transitions.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
@@ -180,11 +183,14 @@ try {
     report.presses = {};
     const press = async (button) => {
       await button.hover();
+      // 设置打开后侧栏退出无障碍树，六帧始终测量按下的同一个真实节点。
+      const pressed = await button.elementHandle();
       const sample = (count) =>
-        button.evaluate(async (el, count) => {
+        pressed.evaluate(async (el, count) => {
           const frames = [];
           for (let i = 0; i < count; i++) {
             await new Promise(requestAnimationFrame);
+            if (!el.isConnected) throw new Error("Pressed sidebar button was replaced");
             const nodes = [
               el,
               el.querySelector("svg"),
@@ -257,7 +263,12 @@ try {
     await press(sidebar.getByTestId("task-new-button"));
     await press(link("设置"));
     assert.deepEqual(Object.keys(report.presses).sort(), triggers.sort(), "Unsampled sidebar row");
+    const settings = page.getByRole("dialog", { name: "设置", exact: true });
+    await settings.waitFor();
+    assert.equal(await shell.evaluate((el) => el.inert), true);
     await page.keyboard.press("Escape");
+    await settings.waitFor({ state: "hidden" });
+    await link("设置").waitFor();
     await page.setViewportSize({ width: 420, height: 800 });
     for (const [name, view, selector] of pages) {
       await toggle("展开侧栏").click();
@@ -272,6 +283,7 @@ try {
     }
   }
   if (!baseline) {
+    report.boundaries = await checkComposerBoundaries(browser, page.url(), evidence);
     report.composer = await checkComposerTransitions(browser, page.url(), evidence);
     assert.equal(Object.keys(report.presses).length, 5);
     for (const [name, deltas] of Object.entries(report.presses))

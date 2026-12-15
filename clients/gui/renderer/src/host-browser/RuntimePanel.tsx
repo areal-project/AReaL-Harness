@@ -71,32 +71,36 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
   });
   const missing = status?.phase === "missing";
   const ready = status?.phase === "ready";
+  // 未配置受信任安装介质的本机构建不会投影摘要。摘要只用于说明原因，不能授予管理能力。
+  const unavailable = missing && !status.canManage && !status.digest;
   const error = failed || (missing && status.reason && status.reason !== "cancelled");
   return (
     <section className="flex min-w-0 flex-col gap-3 p-3">
       <h3>{t("browserRuntime.title")}</h3>
-      {status?.schedulePreflight && (
+      {status?.schedulePreflight && status.canManage && (
         <FeedbackNotice tone="warning" message={t("browserRuntime.schedule")} />
       )}
       {error && <FeedbackNotice tone="error" message={t("browserRuntime.error")} />}
       <p role="status" className="break-words text-ui-base text-foreground-subtle">
         {ready
           ? t("browserRuntime.ready", { version: status.version ?? "" })
-          : missing
-            ? t("browserRuntime.sizes", {
-                download: mib(status.bytes) || 193,
-                installed: mib(status.expandedBytes) || 466,
-              })
-            : installing
-              ? t("browserRuntime.installing", {
-                  received: mib(status.received),
-                  total: mib(status.bytes) || 193,
+          : unavailable
+            ? t("browserRuntime.unsupportedBuild")
+            : missing
+              ? t("browserRuntime.sizes", {
+                  download: mib(status.bytes) || 193,
+                  installed: mib(status.expandedBytes) || 466,
                 })
-              : status?.restartRequired
-                ? t("browserRuntime.restart")
-                : t("browserRuntime.checking")}
+              : installing
+                ? t("browserRuntime.installing", {
+                    received: mib(status.received),
+                    total: mib(status.bytes) || 193,
+                  })
+                : status?.restartRequired
+                  ? t("browserRuntime.restart")
+                  : t("browserRuntime.checking")}
       </p>
-      {status && !status.canManage && <p>{t("browserRuntime.readOnly")}</p>}
+      {status && !status.canManage && !unavailable && <p>{t("browserRuntime.readOnly")}</p>}
       {missing && status.canManage && !offline && status.reason === "blocked" && (
         <Input
           aria-label={t("browserRuntime.mirror")}
@@ -126,6 +130,7 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
           <>
             {offline ? (
               <Button
+                variant="default"
                 disabled={busy || !archive || !descriptor}
                 onClick={() => void run({ action: "import", archive, descriptor })}
               >
@@ -133,6 +138,7 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
               </Button>
             ) : (
               <Button
+                variant="default"
                 disabled={busy}
                 onClick={() =>
                   void run({
@@ -151,19 +157,20 @@ export function RuntimePanel({ request, projectId, threadId, open, cancel }: Run
         )}
         {installing && status.canManage && status.operationId && (
           <Button
+            variant="default"
             disabled={busy}
             onClick={() => void run({ action: "cancel", operationId: status.operationId! })}
           >
             {t("browserRuntime.stop")}
           </Button>
         )}
-        {missing && cancel && (
+        {missing && status.canManage && cancel && (
           <Button variant="ghost" disabled={busy} onClick={cancel}>
             {t("browserRuntime.cancel")}
           </Button>
         )}
         {ready && open && (
-          <Button disabled={busy} onClick={() => void open()}>
+          <Button variant="default" disabled={busy} onClick={() => void open()}>
             {t("browser.open")}
           </Button>
         )}

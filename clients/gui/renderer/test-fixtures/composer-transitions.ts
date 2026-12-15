@@ -62,6 +62,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   localStorage.setItem(key + ":model", "test/" + shortModel);
   localStorage.setItem(key + ":efforts", JSON.stringify({ ["test/" + longModel]: "high" }));
   localStorage.setItem(key + ":permission", "ask");
+  const mode = new URLSearchParams(location.search).get("composer");
   const projects = [["A", "B", "N"], ["C", "D"], ["H"]].map((ids, index) => ({
     id: "p" + index,
     root: "/fixture/p" + index,
@@ -88,7 +89,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
     configurations: {},
     outcomes: {},
     profiles: [],
-    models: [longModel, shortModel].map((modelId) => ({
+    models: (mode === "no-model" ? [] : [longModel, shortModel]).map((modelId) => ({
       providerId: "test",
       modelId,
       isDefault: modelId === longModel,
@@ -243,10 +244,24 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
     ...base,
     reads,
     capabilities: {
-      native: true,
+      native: mode !== "web",
       mutations: true,
       conversationSubmit: true,
       conversationCreate: true,
+    },
+    async browserRuntime(projectId, threadId, input) {
+      events.push(input.action + ":" + projectId + ":" + threadId);
+      return {
+        phase: "missing",
+        bytes: 0,
+        expandedBytes: 0,
+        received: 0,
+        restartRequired: false,
+        schedulePreflight: false,
+        installedVersions: [],
+        canManage: mode === "desktop",
+        ...(mode === "unpinned" ? {} : { digest: "a".repeat(64) }),
+      };
     },
     snapshot: async () => snapshot,
     onState(listener) {
@@ -263,6 +278,28 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       },
     },
     async command(name, params) {
+      if (
+        name === "workspace" &&
+        "operation" in params &&
+        ["search", "list"].includes(String(params.operation))
+      )
+        return {
+          ok: true,
+          value: {
+            path: "",
+            total: 1,
+            entries: [
+              { name: "README.md", path: "README.md", dir: false, size: 10, hidden: false },
+            ],
+            truncated: false,
+          },
+        };
+      if (["create", "send", "enqueue", "steer"].includes(name)) events.push(name);
+      if (name === "create" && (mode === "no-model" || mode === "rejected"))
+        return {
+          ok: false,
+          error: { code: "INVALID_PARAMS", message: "命令未受理，请刷新状态后检查草稿" },
+        };
       if (name === "media" && "operation" in params && params.operation === "upload") {
         await hold("upload");
         return { ok: false, error: { code: "ATTACHMENT_UNSUPPORTED", message: "binary file" } };

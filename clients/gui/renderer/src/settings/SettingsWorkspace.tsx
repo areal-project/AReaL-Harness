@@ -1,4 +1,5 @@
-import type { ComponentProps } from "react";
+import { Dialog } from "@base-ui/react/dialog";
+import type { ComponentProps, ReactNode } from "react";
 import { SettingsNavigation as View } from "@areal/ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useNavigationBusy } from "./UnsavedChanges.js";
@@ -33,5 +34,30 @@ export function SettingsNavigation(
         empty: t("settings.settingsWorkspace.noMatchingSettings"),
       }}
     />
+  );
+}
+
+export function SettingsModal({ children, onClose }: { children: ReactNode; onClose(): void }) {
+  const { t } = useI18n();
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Viewport className="settings-modal-overlay" data-settings-modal="true">
+          <Dialog.Popup
+            className="settings-modal-dialog"
+            aria-label={t("settings.title")}
+            aria-modal="true"
+            finalFocus={false}
+          >
+            {children}
+          </Dialog.Popup>
+        </Dialog.Viewport>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

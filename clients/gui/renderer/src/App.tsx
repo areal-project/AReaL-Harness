@@ -17,7 +17,7 @@ import { type Data, type PlatformServices } from "./services.js";
 import { useApplicationPreferences } from "./settings/applicationPreferences.js";
 import { settingsNavigationGroups } from "./settings/settingsNavigation.js";
 import { labsAvailable, useLabsFeature } from "./settings/labsFeatures.js";
-import { SettingsNavigation } from "./settings/SettingsWorkspace.js";
+import { SettingsModal, SettingsNavigation } from "./settings/SettingsWorkspace.js";
 import { useGuardedQuit, useNavigationBusy } from "./settings/UnsavedChanges.js";
 import { useTrajectoryPolling } from "./settings/useTrajectoryPolling.js";
 import { useNavigationWorkspace } from "./state/navigationWorkspace.js";
@@ -142,17 +142,6 @@ function AppContent({ services }: { services: PlatformServices }) {
   const navigationWorkspace = useNavigationWorkspace();
   const navigation = navigationWorkspace.workspace;
   useEffect(surfaces.restoreSettingsFocus, [settingsOpen]);
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (document.querySelector("[data-settings-modal] [data-popup-open]")) return;
-      event.preventDefault();
-      requestNavigation(() => setSettingsOpen(false));
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [settingsOpen, requestNavigation, setSettingsOpen]);
   const fork = useConversationFork(
     project,
     thread,
@@ -599,6 +588,7 @@ function AppContent({ services }: { services: PlatformServices }) {
       openSettings={panelNavigation.openSettings}
     >
       <WorkbenchShell
+        inert={settingsOpen && (initialReleased || projectFailureReady)}
         data-view={
           settingsOpen
             ? "settings"
@@ -887,78 +877,62 @@ function AppContent({ services }: { services: PlatformServices }) {
               </main>
             )}
             {settingsOpen && (
-              <div
-                role="presentation"
-                className="settings-modal-overlay"
-                data-settings-modal="true"
-                onMouseDown={(event) => {
-                  if (event.target === event.currentTarget) {
-                    requestNavigation(() => setSettingsOpen(false));
-                  }
-                }}
-              >
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label={t("settings.title")}
-                  className="settings-modal-dialog"
-                >
-                  <SettingsNavigation
-                    variant="modal"
-                    activeId={["Skills", "MCP"].includes(settingsTab) ? "plugins" : settingsTab}
-                    onSelect={setSettingsTab}
-                    onBack={() => requestNavigation(() => setSettingsOpen(false))}
-                    groups={settingsNavigationGroups
-                      .map((group) => ({
-                        ...group,
-                        label: t(group.label),
-                        items: group.items
-                          .filter((item) =>
-                            item.id === "Labs"
-                              ? labsAvailable
-                              : services.capabilities?.settings === undefined ||
-                                services.capabilities.settings.includes(item.id),
-                          )
-                          .map((item) => ({
-                            ...item,
-                            keywords: "keywords" in item ? t(item.keywords) : undefined,
-                            label: t(
-                              item.id === "trajectory" && trajectoryAttention
-                                ? "settings.trajectory.attentionTitle"
-                                : item.label,
-                            ),
-                          })),
-                      }))
-                      .filter((group) => group.items.length > 0)}
-                  />
-                  <div className="settings-modal-body">
-                    <div className="settings-modal-close">
-                      <Button
-                        type="button"
-                        variant="ghost-subtle"
-                        size="icon-sm"
-                        disabled={navigationBusy}
-                        aria-label={t("settings.settingsWorkspace.backToApp")}
-                        title={t("settings.settingsWorkspace.backToApp")}
-                        onClick={() => requestNavigation(() => setSettingsOpen(false))}
-                      >
-                        <DismissIcon size={16} />
-                      </Button>
-                    </div>
-                    {surfaces.pluginSettingsOpen ? (
-                      <WorkbenchPlugins
-                        surface="settings"
-                        active={true}
-                        session={session}
-                        surfaces={surfaces}
-                        navigationCommands={navigationCommands}
-                      />
-                    ) : (
-                      settingsPage
-                    )}
+              <SettingsModal onClose={() => setSettingsOpen(false)}>
+                <SettingsNavigation
+                  variant="modal"
+                  activeId={["Skills", "MCP"].includes(settingsTab) ? "plugins" : settingsTab}
+                  onSelect={setSettingsTab}
+                  onBack={() => setSettingsOpen(false)}
+                  groups={settingsNavigationGroups
+                    .map((group) => ({
+                      ...group,
+                      label: t(group.label),
+                      items: group.items
+                        .filter((item) =>
+                          item.id === "Labs"
+                            ? labsAvailable
+                            : services.capabilities?.settings === undefined ||
+                              services.capabilities.settings.includes(item.id),
+                        )
+                        .map((item) => ({
+                          ...item,
+                          keywords: "keywords" in item ? t(item.keywords) : undefined,
+                          label: t(
+                            item.id === "trajectory" && trajectoryAttention
+                              ? "settings.trajectory.attentionTitle"
+                              : item.label,
+                          ),
+                        })),
+                    }))
+                    .filter((group) => group.items.length > 0)}
+                />
+                <div className="settings-modal-body">
+                  <div className="settings-modal-close">
+                    <Button
+                      type="button"
+                      variant="ghost-subtle"
+                      size="icon-sm"
+                      disabled={navigationBusy}
+                      aria-label={t("settings.settingsWorkspace.backToApp")}
+                      title={t("settings.settingsWorkspace.backToApp")}
+                      onClick={() => setSettingsOpen(false)}
+                    >
+                      <DismissIcon size={16} />
+                    </Button>
                   </div>
+                  {surfaces.pluginSettingsOpen ? (
+                    <WorkbenchPlugins
+                      surface="settings"
+                      active={true}
+                      session={session}
+                      surfaces={surfaces}
+                      navigationCommands={navigationCommands}
+                    />
+                  ) : (
+                    settingsPage
+                  )}
                 </div>
-              </div>
+              </SettingsModal>
             )}
             {fork.dialog}
           </>
