@@ -28,6 +28,13 @@ struct Worker {
     profile: Option<WorkspaceProfile>,
     headed: bool,
 }
+fn presentation(headed: bool) -> &'static [&'static str] {
+    if headed {
+        &["--start-minimized", "--no-startup-window"]
+    } else {
+        &["--headless=new", "--force-device-scale-factor=2"]
+    }
+}
 fn lost() -> Error {
     Error::new(ErrorCode::Unavailable, "browser worker unavailable")
 }
@@ -59,11 +66,7 @@ impl Backend for Worker {
         let socket = e.cwd.join("pipe");
         let listener = UnixListener::bind(&socket).map_err(|_| lost())?;
         let mut chrome = Command::new(&e.builtin_executables[0]);
-        if self.headed {
-            chrome.args(["--start-minimized", "--no-startup-window"]);
-        } else {
-            chrome.arg("--headless");
-        }
+        chrome.args(presentation(self.headed));
         // 本机隔离验收不允许访问系统钥匙串。
         if cfg!(debug_assertions) && std::env::var_os("AREAL_BROWSER_TEST_KEYCHAIN").is_some() {
             chrome.arg("--use-mock-keychain");
@@ -430,4 +433,13 @@ async fn browser_reaps_detached_linux_descendants_before_unlock() {
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::ESRCH)
     );
+}
+
+#[test]
+fn desktop_worker_defaults_to_hidden_retina() {
+    assert_eq!(
+        presentation(false),
+        &["--headless=new", "--force-device-scale-factor=2"]
+    );
+    assert!(presentation(true).contains(&"--no-startup-window"));
 }

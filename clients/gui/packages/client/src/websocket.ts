@@ -235,7 +235,8 @@ export async function connectWebSocket(
   signal.addEventListener("abort", close, { once: true });
   const transport = { request, write, close };
   let connected = false,
-    browserNegotiated = false;
+    browserNegotiated = false,
+    browserInteractive = false;
   let connectionIdentity: ReadConnectionIdentity | undefined;
   await new Promise<void>((resolve, reject) => {
     const deadline = setTimeout(() => {
@@ -277,7 +278,9 @@ export async function connectWebSocket(
               "gui-read-v1",
               "gui-write-v1",
               ...browserOffers,
-              ...(browser ? ["browserFramesV1"] : []),
+              ...(browser
+                ? ["browserFramesV1", ...(options.browserChannel ? ["browserInteractiveV1"] : [])]
+                : []),
               "persistedHistoryV1",
               "sessionOpenAutoV1",
               "activationErrorV1",
@@ -312,6 +315,8 @@ export async function connectWebSocket(
             record(value.writeLimits);
           if (browser && value.negotiatedCapabilities.includes("browserServiceV1")) {
             browserNegotiated = true;
+            browserInteractive =
+              writable && value.negotiatedCapabilities.includes("browserInteractiveV1");
             if (Array.isArray(value.methods))
               for (const m of value.methods)
                 if (typeof m === "string" && !m.startsWith("browser.runtime.")) browserReads.add(m);
@@ -474,6 +479,7 @@ export async function connectWebSocket(
       browser?.connect(
         { request, close, ...(connectionIdentity.writeMethods ? { write } : {}) },
         new Set([...browserReads, ...browserWrites]),
+        browserInteractive,
       );
     return { transport, status, identity: connectionIdentity };
   } catch (error) {

@@ -114,13 +114,20 @@ export const profile = {
     )
       throw Error("FORBIDDEN");
     const result = await browser.profileCommand({ op, fence });
+    const step =
+      op === "devtools" &&
+      browser.interactive &&
+      "state" in result &&
+      result.state?.fence.pageGeneration === fence.pageGeneration + 1
+        ? 1
+        : 0;
     if (
       !("state" in result) ||
       !result.state ||
       result.state.owner !== "human" ||
-      result.state.fence.controlEpoch !== fence.controlEpoch ||
-      result.state.fence.pageGeneration !== fence.pageGeneration ||
-      result.state.fence.documentGeneration !== fence.documentGeneration
+      result.state.fence.controlEpoch !== fence.controlEpoch + step ||
+      result.state.fence.pageGeneration !== fence.pageGeneration + step ||
+      result.state.fence.documentGeneration !== fence.documentGeneration + step
     )
       throw Error("STALE_GENERATION");
     if (op === "external")

@@ -2,6 +2,8 @@
 
 # 共享 Host 协议
 
+只有经当代 `areal-ui://app` 一次性票据验证、同时具备读写、页面和帧能力的桌面连接可协商 `browserInteractiveV1`。Unix、HTTP 页面、配对设备和远程网关均无此授权。该连接可显式订阅 `codec=hybrid`，沿用同一帧头，增加 CSS `viewport`。每帧按 `codec` 解码 JPEG 或 PNG，最大 3840×2160、8388608 字节、每秒 60 帧。仅此本机人工画面展示浏览器原生密码掩码。工具、媒体与其他订阅沿用原有隐私过滤。
+
 **本机人工发现。** 协商 `browserTransferV1` 后，`browser.transfer.command` 的两个封闭操作均要求当前人工独占的 fence、`userIntent: true`、本机工作台授权和新的命令 ID。`discoverFrames` 最多返回 64 个跨源直属子帧，每行只有 `frameId`、精确的 HTTP(S) 来源、`revision` 和 `documentGeneration`。授权、重载、撤销都绑定选中的行。`registerDocument` 接受工作区内 HTML 文件的相对路径和明确的 `exactHtml` 或 `workspaceDirectory` 范围，仅返回绑定项目、线程与当前代际的 `documentRef`。拒绝绝对路径、目录穿越、符号链接、已变化的文件和超过 20 MiB 的入口。`openDocument` 继续执行 MIME 白名单与 CSP。Agent 工具和配对设备均无权调用这两个操作。
 
 **BrowserService。** [浏览器契约](browser.md) 的写操作要求 submit、实时项目授权和完整代次上下文。Host 先持久准入，按原主体、Host、项目和 commandId 去重。相同请求取原回执，摘要冲突返回 ID_CONFLICT。丢响应后以 `command.read` 查询 browserResult。observe 不授予像素，manage 不授予 submit，userIntent 不能替代授权。
@@ -10,7 +12,7 @@
 
 浏览器请求的 `context` 必含 projectId、serviceGeneration、gatewayGeneration 和 grantRevision。Unix 将 context 与写入专用的 UUID commandId 放在 params 内，远程和回环放在顶层。两个新增查询禁止 commandId，回环使用有界查询队列，无需写协商。恢复仍使用原项目上下文和原 commandId 调用 `command.read`。
 
-只有同一已认证的 `/host/socket` 协商 `gui-read-v1`、`browserServiceV1`、`browserFramesV1` 并获得 capture 权限后才能订阅帧，写入另需 `gui-write-v1`。订阅响应后发送 Binary，依次为四字节大端头长、最多 2048 字节的 UTF-8 BrowserFrameHeader、最多 524288 字节的 JPEG。客户端核对总长、streamId、订阅、fence、序号和解码尺寸。上限 1920×1080，每秒默认 5 帧、最多 10 帧，每连接两路。拉取背压允许丢帧，命令回执优先，慢写两秒断开。
+默认 JPEG 模式下，只有同一已认证的 `/host/socket` 协商 `gui-read-v1`、`browserServiceV1`、`browserFramesV1` 并获得 capture 权限后才能订阅帧，写入另需 `gui-write-v1`。订阅响应后发送 Binary，依次为四字节大端头长、最多 2048 字节的 UTF-8 BrowserFrameHeader、最多 524288 字节的 JPEG。客户端核对总长、streamId、订阅、fence、序号和解码尺寸。上限 1920×1080，每秒默认 5 帧、最多 10 帧，每连接两路。拉取背压允许丢帧，命令回执优先，慢写两秒断开。
 
 本机 WebSocket 的单个响应受 1 MiB 上限约束。响应超限时，仅原请求返回 `LIMIT_EXCEEDED` 与 `reason:responseTooLarge`，连接继续可用；这不证明写入未受理，已有 commandId 仍须查询原回执。后台工作区改动摘要使用 `workspace.review` 的 `summaryOnly:true`，省略 diff 与行级 hunks，保留文件增删统计；完整审查仍按普通请求读取。
 

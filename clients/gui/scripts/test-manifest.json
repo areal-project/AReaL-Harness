@@ -415,8 +415,12 @@
     "platforms": ["darwin", "linux"],
     "areas": ["history", "navigation", "conversation"],
     "requires": ["browser", "gui-build", "git"],
-    "testFiles": ["scripts/support/composer-transitions.mjs", "scripts/support/ui-geometry.mjs"],
-    "notes": "Real React App in Chrome with isolated PlatformServices; checks directory reuse, snapshot invalidation, sidebar geometry and Composer transitions frame by frame."
+    "testFiles": [
+      "scripts/support/composer-transitions.mjs",
+      "scripts/support/composer-pointer.mjs",
+      "scripts/support/ui-geometry.mjs"
+    ],
+    "notes": "Real React App in Chrome with isolated PlatformServices; checks directory reuse, snapshot invalidation, sidebar geometry, Composer pointer gestures and frame-by-frame transitions."
   },
   {
     "script": "test:message-derivation",

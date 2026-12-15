@@ -40,7 +40,7 @@ async function start() {
     projectId: "",
     workspace: "",
     workspaces,
-    headed: true,
+    headed: false,
     authorize(request) {
       const { authority, workspace } = request;
       const project = request.fence.page?.target.projectId ?? request.fence.workspaceId;

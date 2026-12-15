@@ -1,3 +1,4 @@
+import { checkComposerPointer } from "./support/composer-pointer.mjs";
 import {
   checkComposerTransitions,
   checkComposerBoundaries,
@@ -25,6 +26,10 @@ const sources = [
   "renderer/test-fixtures/navigation-cache.tsx",
   "renderer/test-fixtures/composer-transitions.ts",
   "scripts/support/composer-transitions.mjs",
+  "scripts/support/composer-pointer.mjs",
+  "renderer/src/prompt-editor/useComposerFocus.ts",
+  "renderer/src/prompt-editor/useSendClickGuard.ts",
+  "packages/ui/src/conversation/composer-surface/composer-surface.css",
   "scripts/support/ui-geometry.mjs",
 ];
 const sourceHashes = Object.fromEntries(
@@ -284,9 +289,11 @@ try {
     }
   }
   if (!baseline) {
+    report.panelMotion = await checkPanelMotion(browser, page.url());
     report.blockers = await checkBlockers(browser, page.url(), evidence);
     report.boundaries = await checkComposerBoundaries(browser, page.url(), evidence);
     report.composer = await checkComposerTransitions(browser, page.url(), evidence);
+    report.pointer = await checkComposerPointer(browser, page.url(), evidence);
     assert.equal(Object.keys(report.presses).length, 5);
     for (const [name, deltas] of Object.entries(report.presses))
       assert.ok(
@@ -554,6 +561,100 @@ async function checkBlockers(browser, url, evidence) {
     return boxes;
   } finally {
     await page.screenshot({ path: join(evidence, "blocker-final.png") });
+    await page.close();
+  }
+}
+
+// 在真实工作台中停住同一批 WAAPI 动画，按进度采样，慢机器也不会漏掉断点。
+async function checkPanelMotion(browser, url) {
+  const page = await browser.newPage({
+    viewport: { width: 1320, height: 850 },
+    reducedMotion: "no-preference",
+  });
+  try {
+    await page.goto(url + "?composer=history");
+    await page.getByTestId("task-item-B").first().click();
+    await page.getByText("History B", { exact: true }).first().waitFor();
+    await page.keyboard.press("Control+Shift+g");
+    const close = page.getByRole("button", { name: "关闭面板", exact: true });
+    await close.waitFor();
+    await page.locator(".work-surface:not([data-panel-transition])").waitFor();
+    const { frames, focused } = await page.evaluate(async () => {
+      const surface = document.querySelector(".work-surface");
+      const pane = document.querySelector('.workspace-side-panel[data-open="true"]');
+      const content = pane.querySelector(".panel-content").firstElementChild;
+      const nav = document.querySelector(".sidebar");
+      const rect = (node) => {
+        const { x, width } = node.getBoundingClientRect();
+        return [x, width];
+      };
+      const read = () => ({
+        nav: rect(nav),
+        surface: rect(surface),
+        pane: rect(pane),
+        columns: [".message-column", ".composer-dock"].map((selector) =>
+          rect(surface.querySelector(selector)),
+        ),
+        opacity: Number(getComputedStyle(pane).opacity),
+        clipped: getComputedStyle(surface.parentElement).overflow === "clip",
+        disabled: pane.inert && getComputedStyle(pane).pointerEvents === "none",
+        retained: !!content && pane.contains(content),
+      });
+      const frames = [read()];
+      const button = pane.querySelector('[aria-label="关闭面板"]');
+      button.focus();
+      button.click();
+      await Promise.resolve();
+      const motion = surface.getAnimations()[0];
+      if (!motion) throw Error("Missing split panel transition");
+      const animations = document
+        .getAnimations()
+        .filter(
+          (a) =>
+            a === motion ||
+            a.id === "panel-motion" ||
+            (a.effect.target.closest(".work-surface") &&
+              a.effect.getKeyframes().some((frame) => frame.maxWidth)),
+        );
+      for (const animation of animations) animation.pause();
+      for (const fraction of [0, 0.1, 0.2, 0.25, 0.3, 0.4, 0.6, 0.8, 0.98]) {
+        for (const animation of animations)
+          animation.currentTime = fraction * motion.effect.getTiming().duration;
+        await new Promise(requestAnimationFrame);
+        frames.push({ ...read(), progress: motion.effect.getComputedTiming().progress });
+      }
+      for (const animation of animations) animation.finish();
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      frames.push(read());
+      return {
+        frames,
+        focused: document.activeElement === document.querySelector('[data-testid="chat-input"]'),
+      };
+    });
+    const first = frames[0],
+      last = frames.at(-1);
+    assert.ok(first.surface[1] < 820 && last.surface[1] > 820);
+    assert.equal(last.pane[1], 0);
+    assert.ok(focused, "Closing the review returns focus to the conversation");
+    for (const [i, frame] of frames.entries()) {
+      assert.deepEqual(frame.nav, first.nav);
+      if (i === 0 || i === frames.length - 1) continue;
+      assert.ok(frame.disabled && frame.retained && frame.clipped);
+      assert.equal(frame.pane[1], first.pane[1]);
+      assert.ok(Math.abs(frame.pane[0] - frame.surface[0] - frame.surface[1]) <= 1);
+      assert.ok(Math.abs(frame.opacity - (1 - frame.progress)) <= 0.001);
+      frame.columns.forEach((column, j) =>
+        column.forEach((value, k) => {
+          const from = first.columns[j][k],
+            to = last.columns[j][k];
+          assert.ok(Math.abs(value - (from + (to - from) * frame.progress)) <= 1);
+          assert.ok(value >= frames[i - 1].columns[j][k] - 0.02);
+        }),
+      );
+    }
+    return frames;
+  } finally {
     await page.close();
   }
 }

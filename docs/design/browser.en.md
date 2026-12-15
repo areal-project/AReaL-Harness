@@ -2,6 +2,8 @@
 
 # Shared Browser: a joint GUI and Harness environment
 
+Workspace Chromium runs headless by default. The verified desktop sizes the CSS viewport to the sidebar at 2× scale, keeps only the latest motion JPEG and requests a lossless PNG after about 140 ms without changes. Idle views emit no duplicates. Human frames are acquired separately from protected captures. Explicit DevTools handoff requires a single tab. After confirmed shutdown it starts a visible window with the same workspace profile, reloads the address and advances page, document and control generations. Unsaved form state may be lost.
+
 Core owns approvals, tool history and thread media. Host BrowserService owns the workspace lease, connection and page identity, control epochs, grants and command receipts. Runtime supervises a pinned Chromium worker. Electron renders the authorized stream and sends requests through Host. Main retains application lifecycle, notifications and the safe OS opener. A lost provider stops dispatch. Recover the original receipt and preserve UNKNOWN if proof is missing.
 
 Each workspace has a separate persistent profile. No data migrates automatically from the shared Electron profile. After draining activity, clearCache preserves sign-ins and clearAll removes this workspace’s site data. Host checks the profile generation and rejects stale writes. Local DevTools requires manage authority and exclusive human takeover. It pauses Agent actions, frames and capture. Releasing control closes DevTools and the target must be verified before resuming.

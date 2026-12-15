@@ -52,6 +52,11 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   const hits = new Map();
   const site = createServer((req, res) => {
     hits.set(req.url, req.headers["user-agent"]);
+    if (req.url === "/desktop") {
+      res.setHeader("content-type", "text/html;charset=utf-8");
+      return res.end(`<body style="margin:0;height:4000px"><input style="height:40px" type=password>
+      <script>document.querySelector("input").oninput=e=>fetch("/typed/"+e.target.value.length+"/"+devicePixelRatio+"/"+innerWidth);onscroll=()=>{fetch("/scroll");document.body.animate([{backgroundColor:"red"},{backgroundColor:"blue"}],600)};</script>`);
+    }
     res.end("ready");
   });
   site.listen(0, "127.0.0.1");
@@ -59,7 +64,7 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   t.after(() => site.close());
 
   const seen = new Set();
-  async function exercise(t, pins, probe) {
+  async function exercise(t, pins, probe, hidden = false) {
     const socket = join(root, randomUUID());
     const generation = randomUUID();
     const target = {
@@ -74,7 +79,7 @@ test("sealed browser worker confines Playwright artifacts to one session", async
       workspace,
       scratch,
       principal: "local-desktop",
-      headed: true,
+      headed: !hidden,
       displaySession: { AREAL_BROWSER_TEST_KEYCHAIN: "1" },
       controlPorts: () => [1],
       node: pin("node"),
@@ -100,7 +105,8 @@ test("sealed browser worker confines Playwright artifacts to one session", async
       for await (const chunk of client) data += chunk;
       assert.ok(data, "Missing broker response for " + method);
       const { result } = JSON.parse(data);
-      assert.equal(result.confirmed, true, JSON.stringify(result));
+      if (method !== "frame" && method !== "browser.capture")
+        assert.equal(result.confirmed, true, JSON.stringify(result));
       return result;
     }
     await call("browser.session.open", { viewport: { width: 800, height: 600, scale: 1 } });
@@ -114,17 +120,90 @@ test("sealed browser worker confines Playwright artifacts to one session", async
     const files = await readdir(tmp);
     assert(files.some((name) => name.startsWith("playwright-artifacts-")));
     if (probe) assert(files.some((name) => name.startsWith("probe-")));
-    const path = "/" + randomUUID();
+    const path = hidden ? "/desktop" : "/" + randomUUID();
     const navigation = await call("browser.page.command", {
       op: "navigate",
       url: "http://127.0.0.1:" + site.address().port + path,
     });
     assert.match(hits.get(path), /Chrome\//);
+    if (hidden) {
+      assert.match(hits.get(path), /HeadlessChrome/);
+      const send = (event) => call("desktopInput", event, navigation.next);
+      await send({ kind: "resize", width: 480, height: 320 });
+      const stream = { streamId: randomUUID(), codec: "hybrid" };
+      const frame = () => call("frame", stream, navigation.next);
+      async function until(fn) {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          const value = await fn();
+          if (value) return value;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        assert.fail("missing desktop event");
+      }
+      const seen = new Set();
+      const png = await until(async () => {
+        const value = await frame();
+        if (value.codec) seen.add(value.codec);
+        return value.codec === "png" && value;
+      });
+      assert.ok(seen.has("jpeg"));
+      assert.deepEqual([png.width, png.height], [960, 640]);
+      assert.equal(Buffer.from(png.bytes, "base64").readUInt32BE(0), 0x89504e47);
+      assert.equal((await frame()).idle, true);
+      assert.equal((await call("frame", {}, navigation.next)).blocked, true);
+      assert.equal(
+        (await call("browser.capture", { mode: "viewport" }, navigation.next)).blocked,
+        true,
+      );
+      for (const action of ["mousePressed", "mouseReleased"]) {
+        await send({
+          kind: "mouse",
+          action,
+          x: 14,
+          y: 14,
+          button: "left",
+          buttons: action === "mousePressed" ? 1 : 0,
+          clickCount: 1,
+          modifiers: 0,
+        });
+      }
+      await send({ kind: "insertText", text: "中文" });
+      await until(() => hits.has("/typed/2/2/480"));
+      const key = (action, code, key, keyCode, modifiers) =>
+        send({ kind: "key", code, key, keyCode, modifiers, action, repeat: false });
+      await key("rawKeyDown", "KeyA", "a", 65, 4);
+      await key("keyUp", "KeyA", "a", 65, 4);
+      for (const action of ["rawKeyDown", "char", "keyUp"]) await key(action, "KeyB", "b", 66, 0);
+      await until(() => hits.has("/typed/1/2/480"));
+      await frame();
+      await send({ kind: "wheel", deltaX: 0, deltaY: 230, x: 200, y: 180, modifiers: 0 });
+      await until(() => hits.has("/scroll"));
+      const motion = [];
+      await until(async () => {
+        const value = await frame();
+        if (value.codec === "jpeg") motion.push(performance.now());
+        return motion.length > 1 && value.codec === "png";
+      });
+      t.diagnostic(
+        `motion ${motion.length} JPEGs, ${Math.round(((motion.length - 1) * 1000) / (motion.at(-1) - motion[0]))} fps, PNG after ${Math.round(performance.now() - motion.at(-1))} ms`,
+      );
+      assert.equal((await frame()).idle, true);
+      const inspector = await call("browser.profile.command", { op: "devtools" }, navigation.next);
+      assert.equal(inspector.devtools, true);
+      assert.equal(inspector.next.pageGeneration, navigation.next.pageGeneration + 1);
+      assert.equal((await call("frame", stream, inspector.next)).blocked, true);
+      navigation.next = inspector.next;
+    }
     const close = await call("browser.close", {}, navigation.next);
     assert.equal(close.cleanupConfirmed, true);
     await assert.rejects(stat(session), { code: "ENOENT" });
   }
 
+  await t.test(
+    "hidden desktop streams sharp frames, keeps tool pixels private and accepts input",
+    (t) => exercise(t, original, false, true),
+  );
   await t.test("sealed CDP attach, HTTP navigation and cleanup", (t) =>
     exercise(t, original, false),
   );
@@ -137,4 +216,15 @@ test("sealed browser worker confines Playwright artifacts to one session", async
     );
     await exercise(t, await writeBrowserPins(bundle), true);
   });
+});
+
+test("hidden persistent Chromium can use the isolated macOS keychain without a display", () => {
+  const { workerEnvironment } = require("../packages/browser-automation/dist/modeBBroker.cjs");
+  assert.deepEqual(
+    workerEnvironment(
+      { headed: false, displaySession: { AREAL_BROWSER_TEST_KEYCHAIN: "1", DISPLAY: "forbidden" } },
+      "darwin",
+    ),
+    { AREAL_BROWSER_TEST_KEYCHAIN: "1" },
+  );
 });

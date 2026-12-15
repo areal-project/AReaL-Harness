@@ -24,6 +24,10 @@ impl Subscriptions {
                 "LIMIT_EXCEEDED"
             );
             result["stream"] = json!({"streamId":uuid(),"codec":"jpeg","maxBytes":524288,"maxFps":params["maxFps"].as_u64().unwrap_or(5)});
+            if params["codec"] == "hybrid" {
+                result["stream"]["codec"] = json!("hybrid");
+                result["stream"]["maxBytes"] = json!(8388608);
+            }
             stream = Some(result["stream"].clone());
         }
         self.0.insert(

@@ -43,6 +43,7 @@ import { usePromptEditorDragState } from "@/prompt-editor/usePromptEditorDragSta
 import { ChatPromptActionMenu } from "@/prompt-editor/ChatPromptActionMenu.js";
 import { ComposerCatalogTrigger } from "./ComposerCatalogTrigger.js";
 import type { ComposerCatalogData } from "./ComposerCatalog.js";
+import { useSendClickGuard } from "./useSendClickGuard.js";
 import { useComposerToolbarFit } from "@/prompt-editor/useComposerToolbarFit.js";
 
 function runAfterFrame(callback: () => void) {
@@ -219,6 +220,7 @@ export function ChatPromptEditor({
     return () => clearTimeout(timer);
   }, [submitting]);
   const toolbarRef = useComposerToolbarFit();
+  const guardSendClick = useSendClickGuard();
   const internalInputApiRef = useRef<LexicalChatInputHandle | null>(null);
   const resolvedInputApiRef = inputApiRef ?? internalInputApiRef;
   const catalogSelection = useRef<ReturnType<LexicalChatInputHandle["getEditorState"]> | undefined>(
@@ -670,6 +672,7 @@ export function ChatPromptEditor({
         toolbar={
           <ComposerToolbar
             ref={toolbarRef}
+            onClickCapture={guardSendClick}
             leading={
               <>
                 {composerCatalog ? (
@@ -745,6 +748,7 @@ export function ChatPromptEditor({
                     <span className="inline-flex">
                       <ComposerActionButton
                         type="submit"
+                        mode="send"
                         size="icon"
                         disabled={submitDisabled || pendingReferences > 0}
                         aria-disabled={submitPending || undefined}

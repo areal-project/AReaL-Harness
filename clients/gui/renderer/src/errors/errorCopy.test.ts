@@ -86,6 +86,8 @@ test("submission-unknown flags and UI-authored messages keep their meaning", () 
 test("browser errors distinguish busy, failed and unknown outcomes in both locales", () => {
   for (const locale of ["zh-CN", "en"] as const) {
     const t: Translate = (id) => catalogs[locale][id];
+    const input = new UiMessageError({ id: "browser.candidate.failed" });
+    expect(presentBrowserError(t, input)).toEqual(presentError(t, input));
     const busy = presentBrowserError(t, {
       code: "CONTROL_BUSY",
       message: "Host 操作失败",

@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { observeResize } from "../../lib/observe-resize.js";
+import { usePanelMotion } from "./panel-motion.js";
 import { cn } from "../../lib/utils.js";
 
 /** Layout only: the host owns navigation, preferred width and persistence. */
@@ -47,72 +48,7 @@ export function WorkSurface({
   reducedMotion?: boolean;
 }) {
   const surface = useRef<HTMLDivElement>(null);
-  const previous = useRef<{ panelOpen: boolean; split: boolean; width: number } | null>(null);
-  const animation = useRef<Animation | null>(null);
-  const clearTransition = () => {
-    animation.current?.cancel();
-    animation.current = null;
-    surface.current?.removeAttribute("data-panel-transition");
-    surface.current?.parentElement?.style.removeProperty("--panel-transition-width");
-  };
-  useLayoutEffect(() => {
-    const element = surface.current;
-    if (!element) return;
-    const prior = previous.current;
-    const from = animation.current ? element.getBoundingClientRect().width : prior?.width;
-    clearTransition();
-    const width = element.getBoundingClientRect().width;
-    previous.current = { panelOpen, split, width };
-    if (
-      !prior ||
-      !prior.split ||
-      !split ||
-      prior.panelOpen === panelOpen ||
-      reducedMotion ||
-      from === undefined ||
-      Math.abs(from - width) < 1
-    )
-      return;
-    const pane = element.parentElement?.querySelector<HTMLElement>(
-      ":scope > .workspace-side-panel",
-    );
-    element.parentElement?.style.setProperty(
-      "--panel-transition-width",
-      `${pane?.getBoundingClientRect().width ?? 0}px`,
-    );
-    element.dataset.panelTransition = "true";
-    const rootStyle = getComputedStyle(document.documentElement);
-    const parsedSlow = Number.parseFloat(rootStyle.getPropertyValue("--motion-slow"));
-    const duration = Number.isFinite(parsedSlow) && parsedSlow > 0 ? parsedSlow : 240;
-    const easing =
-      rootStyle.getPropertyValue("--ease-spring").trim() || "cubic-bezier(0.16, 1, 0.3, 1)";
-    const current = element.animate(
-      [
-        { width: `${from}px`, flex: "0 0 auto" },
-        { width: `${width}px`, flex: "0 0 auto" },
-      ],
-      { duration, easing },
-    );
-    animation.current = current;
-    current.onfinish = () => {
-      if (animation.current === current) clearTransition();
-    };
-  }, [panelOpen, split, reducedMotion]);
-  useLayoutEffect(() => {
-    const element = surface.current;
-    if (!element) return;
-    const stop = observeResize(
-      element,
-      () => {
-        if (previous.current) previous.current.width = element.getBoundingClientRect().width;
-      },
-      { flush: "none" },
-    );
-    return () => {
-      stop();
-      clearTransition();
-    };
-  }, []);
+  usePanelMotion(surface, panelOpen, split, reducedMotion);
   return (
     <div ref={surface} className="work-surface">
       {children}

@@ -553,7 +553,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         .max_message_size(Some(wire::MAX_FRAME))
         .max_frame_size(Some(wire::MAX_FRAME))
         .write_buffer_size(0)
-        .max_write_buffer_size(wire::MAX_FRAME + 1024);
+        .max_write_buffer_size(8388608 + 4096);
     let mut socket =
         WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
     let first = tokio::time::timeout(TIMEOUT, socket.next())
@@ -668,8 +668,16 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             desktop.clone(),
         )
     });
+    let interactive = browser.as_ref().is_some_and(|client| client.frames)
+        && methods.contains(&"browser.page.command")
+        && hello
+            .capabilities
+            .iter()
+            .any(|v| v == "browserInteractiveV1")
+        && host.browsers().enable_interactive(&connection_id, &host);
     let mut streams = super::browser_service::Streams::default();
-    let mut stream_tick = tokio::time::interval(Duration::from_millis(50));
+    let mut stream_tick =
+        tokio::time::interval(Duration::from_millis(if interactive { 8 } else { 50 }));
     stream_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let result = protocol::LoopbackHelloResult {
         version: VERSION.into(),
@@ -740,6 +748,12 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             .as_array_mut()
             .unwrap()
             .push(json!("browser.runtime.status"));
+    }
+    if interactive {
+        result["negotiatedCapabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("browserInteractiveV1"));
     }
     if browser_enabled {
         result["negotiatedCapabilities"]

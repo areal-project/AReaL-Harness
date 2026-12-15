@@ -252,6 +252,7 @@ export function presentError(t: Translate, cause: unknown): PresentedError {
 }
 
 export function presentBrowserError(t: Translate, cause: unknown): PresentedError {
+  if (cause instanceof UiMessageError) return presentError(t, cause);
   // 清理未确认时，内部的 PROVIDER_LOST 只作诊断，不能把未知结果说成已经关闭。
   const code = receiptErrorCode(cause, field(cause, "kind")) ?? errorCode(cause);
   const shown = presentError(
