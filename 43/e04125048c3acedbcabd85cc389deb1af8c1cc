@@ -1,0 +1,26 @@
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_85c37d0d33b567::t_ba9eea1c492615 175-179,185,256,259-262
+clients/gui/renderer/src/errors/errorCopy.test.ts
+  s_85c37d0d33b567::t_ba9eea1c492615 102-104
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_85c37d0d33b567::t_ba9eea1c492615 147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "43e04125048c3acedbcabd85cc389deb1af8c1cc",
+  "prompts": {},
+  "sessions": {
+    "s_85c37d0d33b567": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278cf-f888-77b3-869c-746170670a31",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ba9eea1c492615": 2
+  }
+}
