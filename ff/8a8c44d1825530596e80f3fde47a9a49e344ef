@@ -1,0 +1,21 @@
+clients/gui/renderer/src/messages/preserveReadingPosition.test.ts
+  s_ae628ab3024671::t_10eac177583b2d 74-139
+clients/gui/renderer/src/messages/preserveReadingPosition.ts
+  s_ae628ab3024671::t_afebb381e34927 237-252
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ff8a8c44d1825530596e80f3fde47a9a49e344ef",
+  "prompts": {},
+  "sessions": {
+    "s_ae628ab3024671": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27921-8a70-73e0-8498-bc912c0a29e5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
