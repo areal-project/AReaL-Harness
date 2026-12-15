@@ -1,0 +1,23 @@
+clients/gui/packages/ui/src/components/feedback-notice/feedback-notice.tsx
+  s_1ffa09471c86c6::t_c308d4ec8a1fbc 165
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_1ffa09471c86c6::t_1832f289b11f48 176
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_1ffa09471c86c6::t_22a9da4ba5ba56 390-395
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "96e4211175e8acfff6ab766a7c3f8c09b06d05e7",
+  "prompts": {},
+  "sessions": {
+    "s_1ffa09471c86c6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27855-68b6-7212-8b71-e9f8fffb48c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
