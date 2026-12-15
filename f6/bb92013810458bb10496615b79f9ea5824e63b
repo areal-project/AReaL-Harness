@@ -1,0 +1,42 @@
+clients/gui/scripts/package.mjs
+  s_331f0eeebcd75c::t_1218081512c27a 23,156,388,390-391
+clients/gui/scripts/browser-runtime.mts
+  s_331f0eeebcd75c::t_d5865befbdba4d 80-81
+  s_331f0eeebcd75c::t_1218081512c27a 67-79,82-89
+docs/development/releasing.md
+  s_331f0eeebcd75c::t_c3da7883f2996a 149-151
+docs/development/releasing.en.md
+  s_331f0eeebcd75c::t_c3da7883f2996a 146-148
+clients/gui/scripts/browser-runtime.test.mjs
+  s_331f0eeebcd75c::t_4cac49a3bf557f 10,29-37,41-42,46,57-60
+  s_331f0eeebcd75c::t_c3da7883f2996a 38-40,43-45,47-56
+  s_331f0eeebcd75c::t_b96210667291d5 61
+core/host/src/browser_service/runtime_store/media.rs
+  s_331f0eeebcd75c::t_97f7353c703a1c 16-62,74-79,94,176
+core/host/src/browser_service/runtime_store/tests.rs
+  s_331f0eeebcd75c::t_d5865befbdba4d 409-419,428-444
+  s_331f0eeebcd75c::t_c3da7883f2996a 420-427
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f6bb92013810458bb10496615b79f9ea5824e63b",
+  "prompts": {},
+  "sessions": {
+    "s_331f0eeebcd75c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27788-a386-7b91-ace5-869f0da100d2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1218081512c27a": 3,
+    "t_4cac49a3bf557f": 3,
+    "t_97f7353c703a1c": 3,
+    "t_c3da7883f2996a": 3,
+    "t_d5865befbdba4d": 3
+  }
+}
