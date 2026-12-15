@@ -86,7 +86,24 @@ test("backend service settings keep lifecycle details and controls outside chat"
       assert.match(html, /book-demo/);
       assert.match(html, /后台仍在运行/);
       assert.ok(html.includes(label), html);
-      assert.match(html, /<details[^>]*>[\s\S]*original-1/);
+      // 操作回执只在收起的诊断面板里，工作区路径仍由原生设置折叠项承载。
+      assert.match(html, /data-layout="stacked"/);
+      const toggle = html.match(/<button[^>]*aria-label="详情"[^>]*>/)?.[0];
+      assert.ok(toggle);
+      assert.match(toggle, /aria-expanded="false"/);
+      const panelId = toggle.match(/aria-controls="([^"]+)"/)?.[1];
+      assert.ok(panelId);
+      const panel = html.match(/<div[^>]*class="areal-disclosure-panel"[^>]*>/)?.[0];
+      assert.ok(panel?.includes(`id="${panelId}"`));
+      assert.match(panel, /\shidden\b/);
+      const [visible, collapsed] = html.split(panel);
+      assert.doesNotMatch(visible, /original-1|stop-1/);
+      assert.match(collapsed, /class="feedback-detail">stop-1[^<]*original-1[^<]*<\/div>/);
+      assert.match(collapsed, /复制诊断/);
+      assert.match(
+        html,
+        /<details[^>]*><summary aria-expanded="false"[^>]*>[\s\S]*查看工作区[\s\S]*\/tmp\/book-demo[\s\S]*<\/details>/,
+      );
       assert.doesNotMatch(html, /<details[^>]* open/);
       if (stage === "dispatchStarted") assert.doesNotMatch(html, /重新检查原操作|重试|重新发送/);
     }
