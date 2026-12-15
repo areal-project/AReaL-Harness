@@ -1,0 +1,66 @@
+schemas/areal-host-protocol-v1.json
+  s_019b29d90282e2::t_8d2dd7021dc230 55852-55881,55898-55900
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_019b29d90282e2::t_8d2dd7021dc230 2,90,115
+core/protocol/generated/host_protocol.rs
+  s_019b29d90282e2::t_8d2dd7021dc230 2,1564-1578,3603-3609
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_019b29d90282e2::t_5d35cdd3424239 206-207,457-458,460-478,485-487,489
+clients/gui/packages/client/src/browser.ts
+  s_019b29d90282e2::t_77ee8b4ca38d2b 190,212,223-228,231,261
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_019b29d90282e2::t_0d4b2a71402273 271-281,385-389
+clients/gui/renderer/src/app-shell/useBrowserWorkspace.ts
+  s_019b29d90282e2::t_9eda944ae6f718 136-139
+clients/gui/renderer/src/errors/errorCopy.test.ts
+  s_019b29d90282e2::t_7b45482c2002cd 109-116
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_019b29d90282e2::t_e4d3d6d6458fb6 17
+clients/gui/renderer/src/host-browser/BrowserToolbar.tsx
+  s_019b29d90282e2::t_b405ebff61b12b 2,81-84
+clients/gui/renderer/src/host-browser/address.test.ts
+  s_019b29d90282e2::t_b2bbf6217c260d 19-31
+clients/gui/renderer/src/host-browser/address.ts
+  s_019b29d90282e2::t_e9dbfaf362ae04 21-28
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_019b29d90282e2::t_0003eb51f386cf 23-30
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_019b29d90282e2::t_21c88da9a84e2a 196-199
+clients/gui/renderer/src/state/useWorkspacePanels.test.tsx
+  s_019b29d90282e2::t_07be27d6413460 153-169
+clients/gui/renderer/src/state/useWorkspacePanels.ts
+  s_019b29d90282e2::t_dcb6e0da1859a3 171-173
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_019b29d90282e2::t_60acdca1139876 2,403
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_019b29d90282e2::t_cb2cc1613baa3a 81-85,90,98,231-258,336
+clients/gui/scripts/browser-worker.test.mjs
+  s_019b29d90282e2::t_010b774bd3b144 55-58,61,195-226,245-247
+core/host/src/browser_service/capture.rs
+  s_019b29d90282e2::t_ab15437df17db8 251-255
+core/host/src/browser_service/session.rs
+  s_019b29d90282e2::t_6c9849652b6aba 9,13-55,84,112-126,128-129
+docs/api/browser.en.md
+  s_019b29d90282e2::t_61847c1b05a7eb 7-8
+docs/api/browser.md
+  s_019b29d90282e2::t_463d22c847ff77 7-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "987667a25bc3411b2048fc9bb3c8dc560bae6e2b",
+  "prompts": {},
+  "sessions": {
+    "s_019b29d90282e2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a3f-6949-7222-877b-296130517c56",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8d2dd7021dc230": 1
+  }
+}
