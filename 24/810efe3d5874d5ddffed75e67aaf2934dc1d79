@@ -1,0 +1,26 @@
+clients/gui/renderer/src/host-browser-preview.ts
+  h_6273be3493c652 16,20-24,26-32,139-142,159-166,192-196
+clients/gui/renderer/src/host-browser/RuntimePanel.tsx
+  h_6273be3493c652 207-216
+clients/gui/renderer/src/host-browser/requests.ts
+  h_6273be3493c652 82
+clients/gui/renderer/src/host-browser/useBrowserLaunch.ts
+  h_6273be3493c652 91,128
+clients/gui/renderer/src/user-feedback.css
+  h_6273be3493c652 16,20-24
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  h_6273be3493c652 153-159,172-190,256-266,277,339-348,360,1149,1189,1201,1247-1319
+clients/gui/scripts/reading-layout.test.mjs
+  h_6273be3493c652 513-514,808-809
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "24810efe3d5874d5ddffed75e67aaf2934dc1d79",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
