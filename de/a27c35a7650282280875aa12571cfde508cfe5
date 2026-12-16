@@ -1,0 +1,28 @@
+clients/gui/scripts/browser-candidate-electron.test.mjs
+  s_552e37447fd2be::t_6ba02fbcaddbca 76
+clients/gui/scripts/browser-startup-benchmark.mjs
+  s_552e37447fd2be::t_6ba02fbcaddbca 217-222,260
+  s_552e37447fd2be::t_419e1251a64d7e 51-55,61-63,261,271,341
+  s_552e37447fd2be::t_9a8922d2c5c81b 56-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "dea27c35a7650282280875aa12571cfde508cfe5",
+  "prompts": {},
+  "sessions": {
+    "s_552e37447fd2be": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ede-9fc1-7742-bf55-0f86e3b9990e",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_419e1251a64d7e": 1,
+    "t_6ba02fbcaddbca": 1,
+    "t_9a8922d2c5c81b": 1
+  }
+}
