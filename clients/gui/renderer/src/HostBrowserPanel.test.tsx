@@ -66,7 +66,7 @@ vi.mock("./host-browser/BrowserToolbar.js", () => ({
   },
 }));
 
-async function openPicker() {
+async function pickerPanel(initialControl = "human") {
   const keyboard = new EventTarget();
   vi.stubGlobal("window", keyboard);
   const image = { width: 800, height: 600 } as ImageBitmap;
@@ -76,8 +76,10 @@ async function openPicker() {
     getContext: () => ({ drawImage() {} }),
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
   };
-  let control = "human",
-    phase = "ready";
+  let control = initialControl,
+    phase = "ready",
+    controlEpoch = 1;
+  let finishTakeover!: () => void;
   let refresh = () => {};
   let frame: (image?: ImageBitmap) => void = () => {};
   let complete!: (result: { captureId: string }) => void;
@@ -91,12 +93,21 @@ async function openPicker() {
     async preview(request: PreviewRequest) {
       operations.push(request.operation);
       if (request.operation === "captureRegion") return capture;
+      if (request.operation === "takeover") {
+        controlEpoch++;
+        await new Promise<void>((resolve) => {
+          finishTakeover = resolve;
+        });
+        control = "human";
+        phase = "ready";
+      }
       return {
+        interactive: false,
         phase,
         browser: control ? { pageId: "page", control } : null,
         pageGeneration: 1,
         documentGeneration: 1,
-        controlEpoch: 1,
+        controlEpoch,
       };
     },
     browserFrames(listener) {
@@ -139,13 +150,12 @@ async function openPicker() {
   frame(image);
   await Promise.resolve();
   render();
-  hooks.pick();
-  await Promise.resolve();
-  expect(render()).toContain("browser-helper");
   return {
     keyboard,
     frame,
-    click,
+    image,
+    click: () => click(),
+    finishTakeover: () => finishTakeover(),
     reject,
     complete,
     operations,
@@ -165,10 +175,55 @@ async function openPicker() {
   };
 }
 
+async function openPicker() {
+  const panel = await pickerPanel();
+  hooks.pick();
+  await Promise.resolve();
+  expect(panel.render()).toContain("browser-helper");
+  return panel;
+}
+
+test("picker survives takeover until the new control epoch delivers its first JPEG", async () => {
+  const panel = await pickerPanel("agent");
+  hooks.pick();
+  expect(panel.operations).toContain("takeover");
+  panel.frame();
+  await panel.update("transferring", "draining");
+  expect(hooks.busy).toBe(true);
+  panel.finishTakeover();
+  await vi.waitFor(() => {
+    panel.render();
+    expect(hooks.busy).toBe(false);
+  });
+  expect(panel.render()).toContain("browser-helper");
+  panel.click();
+  expect(panel.operations).not.toContain("captureRegion");
+  panel.frame(panel.image);
+  panel.render();
+  expect(panel.render()).toContain('data-picking="true"');
+  expect(hooks.picking).toBe(true);
+  panel.frame();
+  await panel.expectExit();
+});
+
+test.each(["agent", "human"])(
+  "cannot start picking without a frame under %s control",
+  async (owner) => {
+    const panel = await pickerPanel(owner);
+    panel.frame();
+    panel.render();
+    hooks.pick();
+    await Promise.resolve();
+    expect(panel.operations).not.toContain("takeover");
+    await panel.expectExit();
+  },
+);
+
 test.each([
   ["agent", "ready"],
   ["closed", "ready"],
   ["human", "failed"],
+  ["human", "closing"],
   ["", "ready"],
 ])("picker exits on control '%s' and phase %s", async (owner, phase) => {
   const panel = await openPicker();
@@ -188,6 +243,7 @@ test.each(["rejection", "control loss"])(
   async (reason) => {
     const panel = await openPicker();
     panel.click();
+    panel.frame();
     await panel.update("transferring", "draining");
     expect(panel.render()).toContain('data-picking="true"');
     expect(hooks.picking).toBe(true);
