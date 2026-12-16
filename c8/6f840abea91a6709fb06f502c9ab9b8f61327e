@@ -1,0 +1,158 @@
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1392-1393
+clients/gui/renderer/src/AgentHistoryPane.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 7-28,31-57
+clients/gui/scripts/host-activation-smoke.mjs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 10,23-34,131,160-174,179-188,196-207
+clients/gui/renderer/test-fixtures/cold-panels.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1-105
+clients/gui/renderer/src/ExecutableSideChatPane.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 113-115,123-125,204,208,210,212-219,223,225,464,471-474,517-524,565-568,595,612-614,616
+clients/gui/packages/client/src/websocket.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 120-123,125,288,297,355
+clients/gui/scripts/support/cockpit/scenario.mts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 16,20,23-24,73-77,173-178,186,196,198-202,205-212,219-233
+core/protocol/generated/host_protocol.rs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 2,14842-14843,15303-15330,15341
+clients/gui/renderer/test-fixtures/cold-navigation.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 66,87-100,128-137,188-189,194
+clients/gui/packages/remote-client/src/connection.mjs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 67
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 24,92,109-113,120-122,134-141,153-156
+clients/gui/renderer/src/TaskRunConversations.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 68,84,86,88,93,101,120,136-142,168,175-178,198,252,256-261,270,287,307
+clients/gui/scripts/support/cockpit/test-fixtures/projection.mts
+  s_c8577fa70cd43d::t_4e78ca97117a95 7,35,265,268-269,295
+  s_c8577fa70cd43d::t_eb0bc1b8b17ecd 178-180
+clients/gui/renderer/src/host-snapshot.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 106,746-757,791,793,810-812,822-825,971-973
+clients/gui/renderer/src/views/WorkspacePanels.test.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1-62
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 18,198-201,203
+clients/gui/scripts/support/cockpit/cleanup.mts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 4-8,11-12,17,24,29,46-47,53-54,57-70,83-85,88,97,105
+clients/gui/renderer/src/resilience/feedbackLinks.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 321,442
+clients/gui/scripts/support/cockpit/provider.mts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 6-8,12,42-46,83-90
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 2,413,424-425
+core/host/src/loopback.rs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 596-600,721-724,833-839,878-898,1026-1027,1038-1049,1087-1097,1101,1110,1122-1139
+clients/gui/renderer/src/AgentConversationPane.test.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 21,25,27-28,56,65-66,68-70,86,115,123-126
+clients/gui/scripts/support/cockpit/report.mts
+  s_c8577fa70cd43d::t_08914c0a6675cd 315-318,330
+  s_c8577fa70cd43d::t_58b43c4b895ee5 8-16,51-52,89-93,95-103,112,114-117,121-137,174,201,217,222,233,235,248,260,262-277,291,302
+clients/gui/renderer/src/services.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 97,193-194,269-271,273
+clients/gui/app/package.json
+  s_c8577fa70cd43d::t_58b43c4b895ee5 3
+clients/gui/renderer/src/state/projectExecution.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 35-56
+clients/gui/renderer/src/host-services.test.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 4561-4575,4579,4618-4620,4643-4645,4656-4659,4711,4716-4765,4799
+clients/gui/renderer/src/views/ConversationWorkspace.test.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 61-72,75-76,87,92,161-163
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1,33-34,127
+clients/gui/scripts/support/cockpit/router.mts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 39-57,66-68,92-104,111,160-210,244,257-259,274-277,279,299,333,335-360,365,367,384
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 12,114
+clients/gui/scripts/host-client.test.mjs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1411,1512,1520-1781
+  s_c8577fa70cd43d::t_26bc2310d5d3c1 1782
+clients/gui/renderer/src/pendingMessage.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 30
+clients/gui/packages/client/src/index.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 71,311-313,456,556-561
+clients/gui/scripts/support/cold-panels.mjs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1-124
+clients/gui/scripts/support/cockpit/live-faults.mts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1-423
+docs/api/host.md
+  s_c8577fa70cd43d::t_58b43c4b895ee5 48,331
+schemas/areal-host-protocol-v1.json
+  s_c8577fa70cd43d::t_58b43c4b895ee5 14004-14005,14952-14974,15625
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 303-310
+clients/gui/renderer/src/SideChatPane.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 61-62,71-90,93-94,102-103,112,114-115,117,150,202,213-214,217,252,268,377-383,448-452,454,458-469,623,690-696,699-704,717-718,723-741,743,813-814,819-824,828-853,866-867,871,873-891,930,934-939,941-947,1051,1195,1310,1339-1359,1388-1392,1464-1465,1468
+clients/gui/package.json
+  s_c8577fa70cd43d::t_58b43c4b895ee5 3
+clients/gui/renderer/src/host-watched-history.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 4,45-49,71-72,77-79,83-90,112-114,135
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 257-271
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 93-94,96
+clients/gui/scripts/support/cockpit/contracts.test.mts
+  s_c8577fa70cd43d::t_08914c0a6675cd 10
+  s_c8577fa70cd43d::t_58b43c4b895ee5 5-6,191-263,299-304,308,316-364,414,425-503,578-635
+clients/gui/renderer/src/ScheduledTaskConversation.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 70,74-75,87-92,166-172,184
+clients/gui/packages/client/src/watched-sessions.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1,23-29,54-57,67,73,78,83-93,98,104-106,108,113-117,120,139-152,158-165,168,194,236-246,248,253-262,266-273,275-280,283,288,290-295,301,308-331,345-355,357-359,362-370,372,375-376,391-395
+clients/gui/renderer/src/AgentConversationPane.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 4,38-42,44-45,64,68-69,71,79,101,113,133-135,137
+clients/gui/scripts/support/cockpit/live.mts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 10-16,63,109-115,168,212,271-272,298-299,303,323
+clients/gui/renderer/src/host-services.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 1,169,670-685,1285-1287,1292-1331,1334-1339,1342-1343,1346-1351,1353,1356,1359,1368-1369,1378-1381,1386-1387,1437,1442-1453,1455,1661-1671,1675-1676,1678,1682,1685-1686,1693-1694,1749-1753,1765-1766,1800-1802,1806-1813,1819,1837-1838,1850,1887,2006
+clients/gui/renderer/src/state/useRecoveryNotices.ts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 226-229
+docs/api/host.en.md
+  s_c8577fa70cd43d::t_58b43c4b895ee5 48,331
+Cargo.toml
+  s_c8577fa70cd43d::t_58b43c4b895ee5 7
+clients/gui/renderer/src/Composer.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 21,163,252-254,269,273-281,348-352,355-357,359
+core/host/src/loopback_tests.rs
+  s_c8577fa70cd43d::t_58b43c4b895ee5 480-482,540-542,545,547,549-553,566-575,1580,1614-1621,1641-1644,2751-2755,2769-2877
+  s_c8577fa70cd43d::t_614523d8ef4538 2878
+clients/gui/scripts/test-manifest.json
+  s_c8577fa70cd43d::t_58b43c4b895ee5 429
+  s_c8577fa70cd43d::t_08914c0a6675cd 1245
+clients/gui/scripts/support/cockpit/plan.mts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 3-11,30-60,62,85-90,94-118,122,145-149
+clients/gui/scripts/support/cockpit/test-fixtures/cli.mts
+  s_c8577fa70cd43d::t_08914c0a6675cd 4,55
+  s_c8577fa70cd43d::t_58b43c4b895ee5 40,45-47
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 173-193,313-314,330-331,358
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_c8577fa70cd43d::t_58b43c4b895ee5 244-245,247,253-263
+clients/gui/scripts/support/cockpit/worker.mts
+  s_c8577fa70cd43d::t_58b43c4b895ee5 11,15,47-54,60-70,145-165
+Cargo.lock
+  s_c8577fa70cd43d::t_2b645c4a8fbb10 151,181,210,220,237,282,333,355,386,411,421,444,458,472,492,502,512,530,562,582,605
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_c8577fa70cd43d::t_0a09677eb5c75a 69,99
+clients/nsh/verification/Cargo.lock
+  s_c8577fa70cd43d::t_4acdbeda08647b 128,158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c86f840abea91a6709fb06f502c9ab9b8f61327e",
+  "prompts": {},
+  "sessions": {
+    "s_c8577fa70cd43d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ea8-2c5d-7340-b7bc-8c9589c62f2f",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08914c0a6675cd": 3,
+    "t_4e78ca97117a95": 3,
+    "t_58b43c4b895ee5": 3,
+    "t_eb0bc1b8b17ecd": 3
+  }
+}
