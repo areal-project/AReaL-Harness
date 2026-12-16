@@ -1,0 +1,69 @@
+clients/gui/scripts/support/cockpit/projection.mts
+  s_c8577fa70cd43d::t_0168866a614ca5 38,73-74,78,89,96,142-144,181-182,186,227,229,346-347,356
+  s_c8577fa70cd43d::t_5e9ca039d05f5e 1-2,4-8,10-23,33-37,39-42,44-45,47-54,62-65,67-72,75-76,94-95,97,99-110,123-124,135-138,140-141,160-161,163-180,187-189,191-193,200-202,210-221,225,232-237,241-248,254-269,278-295,303-304,309,316-319,325-337,342-345,348,351-354,357-362,380-384
+  s_c8577fa70cd43d::t_b0add63950e0c5 3,9,66,98,125-134,139,145-146,270-277,305-308
+  s_c8577fa70cd43d::t_5ddb967f1fefc3 24-32,43,46,55-61,77,79-88,90-93,111-122,147-159,162,183-185,190,194-199,203-209,222-224,226,228,230-231,238-240,249-253,296-302,310-315,320-324,338-341,349-350,355,363-379
+clients/gui/scripts/support/cockpit/report.mts
+  s_c8577fa70cd43d::t_5ddb967f1fefc3 90-95,99-101,270-273
+  s_c8577fa70cd43d::t_93f6eca07c9972 12,96,261-269,277
+clients/gui/scripts/support/cockpit/contracts.test.mts
+  s_c8577fa70cd43d::t_034502b8f95e8f 88-106
+  s_c8577fa70cd43d::t_c3dd7a5be8125a 2-3,52,84-86,110-114
+  s_c8577fa70cd43d::t_5ddb967f1fefc3 39-45,54-60,64-70,72-82,87,107-108
+  s_c8577fa70cd43d::t_ce19eb917dc5a3 11-12,16-38,46-51,53,61-63,83,109,115
+  s_c8577fa70cd43d::t_f14231c16eca57 71
+  s_c8577fa70cd43d::t_a02857bbf2212c 116
+clients/gui/renderer/test-fixtures/cockpit.html
+  s_c8577fa70cd43d::t_5ddb967f1fefc3 3-5
+  s_c8577fa70cd43d::t_2e54ab0acd48c4 1-2,6-10
+clients/gui/scripts/support/cockpit/scorecard.mts
+  s_c8577fa70cd43d::t_034502b8f95e8f 58,67-69
+  s_c8577fa70cd43d::t_7337675d6ea166 2,55-56,59-61,63-66,70-73
+  s_c8577fa70cd43d::t_5ddb967f1fefc3 46-48,50
+  s_c8577fa70cd43d::t_f14231c16eca57 30,49
+  s_c8577fa70cd43d::t_900e684e0bd347 1,3-29,31-45,51-54,57,62,74-76
+clients/gui/scripts/support/cockpit/cli.mts
+  s_c8577fa70cd43d::t_5ddb967f1fefc3 28-29
+  s_c8577fa70cd43d::t_2d7974c328f236 6,18,25-27,45-47,52
+clients/gui/renderer/test-fixtures/cockpit.tsx
+  s_c8577fa70cd43d::t_e3facce08eff61 1-3,5-21,26-27,31-35,44-46,53-60,65-80,91-129,133-135,140-146,148-163,171-177,186-194,197-206,210-211,213,220-232,246-250,254-255
+  s_c8577fa70cd43d::t_0168866a614ca5 136-139
+  s_c8577fa70cd43d::t_31aa340e933d58 4,196
+  s_c8577fa70cd43d::t_5ddb967f1fefc3 23-25,28-30,36-43,47-52,61-64,81-90,130-132,165-170,178-185,207-209,214-219,233-245,251-253
+  s_c8577fa70cd43d::t_d414569bfea7fe 22,147,164,195,212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0904d48bc83189aacdb567d3230cc14be2ae633f",
+  "prompts": {},
+  "sessions": {
+    "s_c8577fa70cd43d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ea8-2c5d-7340-b7bc-8c9589c62f2f",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0168866a614ca5": 1,
+    "t_034502b8f95e8f": 1,
+    "t_2d7974c328f236": 1,
+    "t_2e54ab0acd48c4": 1,
+    "t_31aa340e933d58": 1,
+    "t_5ddb967f1fefc3": 1,
+    "t_5e9ca039d05f5e": 1,
+    "t_7337675d6ea166": 1,
+    "t_900e684e0bd347": 1,
+    "t_93f6eca07c9972": 1,
+    "t_ab05228bed457b": 1,
+    "t_b0add63950e0c5": 1,
+    "t_c3dd7a5be8125a": 1,
+    "t_ce19eb917dc5a3": 1,
+    "t_d414569bfea7fe": 1,
+    "t_e3facce08eff61": 1,
+    "t_f14231c16eca57": 1
+  }
+}
