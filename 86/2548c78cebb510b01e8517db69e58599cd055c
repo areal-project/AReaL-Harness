@@ -1,0 +1,106 @@
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_6c796a52582d56::t_bd168bf5d1cc85 432-433,550
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_6c796a52582d56::t_67b8053171f922 1,31-32,124
+clients/gui/renderer/src/views/StartupScreen.test.tsx
+  s_6c796a52582d56::t_33e52143b99f7a 60-61,71-72,75
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_6c796a52582d56::t_67b8053171f922 15,149-220,229-231,236,278,301-303,545-547,639-641,757,762,775
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_6c796a52582d56::t_24da4e9d411c2d 596
+clients/gui/renderer/src/services.ts
+  s_6c796a52582d56::t_d9b3a3e74ab9b1 179-180,262-268
+clients/gui/renderer/src/host-services.ts
+  s_6c796a52582d56::t_24da4e9d411c2d 640,659,664-667,683,688-693,1175-1203,1217,1248-1253,1267-1270,1272-1274,1278-1291,1302-1303,1339-1342,1344-1357,1468,1657,1719-1722,1733,1770
+  s_6c796a52582d56::t_43208d150d2317 1254-1265,1271,1275-1277,1292-1301
+clients/gui/renderer/src/App.tsx
+  s_6c796a52582d56::t_67b8053171f922 498,537
+clients/gui/renderer/src/host-services.test.ts
+  s_6c796a52582d56::t_17dc0b7abf26eb 4566,4620-4621,4637,4708-4720
+clients/gui/renderer/src/composer/types.ts
+  s_6c796a52582d56::t_b8a2275738fb86 3,13
+clients/gui/renderer/src/pendingMessage.ts
+  s_6c796a52582d56::t_1661722b02c712 11,45
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_6c796a52582d56::t_c30a33d862bdc7 14-17
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_6c796a52582d56::t_266bd154bdb8b0 853-856
+clients/gui/renderer/src/state/useRecoveryNotices.ts
+  s_6c796a52582d56::t_eb6d952dff97f2 224-229
+clients/gui/renderer/src/ComposerSubmission.ts
+  s_6c796a52582d56::t_df95aa8beadd8a 71,92
+clients/gui/renderer/src/Composer.tsx
+  s_6c796a52582d56::t_24da4e9d411c2d 262
+  s_6c796a52582d56::t_43208d150d2317 263-267
+  s_6c796a52582d56::t_67b8053171f922 1,7-12,25,89,139-140,161-163,169-173,251-261,268-271,273,284-299,303,310-316,326-338,367
+clients/gui/renderer/src/composer/ComposerDock.tsx
+  s_6c796a52582d56::t_67b8053171f922 88-89
+clients/gui/renderer/test-fixtures/cold-navigation.ts
+  s_6c796a52582d56::t_a29380af419b30 9,90,121-125
+  s_6c796a52582d56::t_d2e515d24c56b3 108-112,114-115
+  s_6c796a52582d56::t_67b8053171f922 1-8,10-89,91-107,116-120,126-153,155-182
+  s_6c796a52582d56::t_dc0072447d0b08 113
+  s_6c796a52582d56::t_43208d150d2317 154
+clients/gui/renderer/src/views/conversationLoadState.ts
+  s_6c796a52582d56::t_793448f22ddd0f 50,62
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_6c796a52582d56::t_67b8053171f922 314
+  s_6c796a52582d56::t_e69ae97fa05993 253-254,256-257,339
+  s_6c796a52582d56::t_d2e515d24c56b3 81-83,315-319
+  s_6c796a52582d56::t_abcbe5ccb88cdc 17-22,255
+clients/gui/renderer/src/state/useSessionNavigation.test.tsx
+  s_6c796a52582d56::t_faaa38cc8843eb 1104,1133-1134,1136-1139,1141,1144-1148
+clients/gui/scripts/support/reading-frame-probe.mjs
+  s_6c796a52582d56::t_24da4e9d411c2d 925,928,999-1005,1076-1079
+  s_6c796a52582d56::t_67b8053171f922 918-924,929-965,969-998,1006,1008-1023,1025-1026,1031-1041,1043-1049,1051-1059,1063,1066-1067,1070-1075,1080-1087,1089-1091,1099-1112
+  s_6c796a52582d56::t_0d912551b5e26c 1027-1030
+  s_6c796a52582d56::t_e00d102c3a3eea 966-968
+  s_6c796a52582d56::t_a29380af419b30 1007,1024,1042,1060-1062,1064-1065,1088,1096
+  s_6c796a52582d56::t_43208d150d2317 926-927,1050,1092-1095,1097-1098
+  s_6c796a52582d56::t_d2e515d24c56b3 1068-1069
+clients/gui/renderer/src/UserMessageBody.tsx
+  s_6c796a52582d56::t_d29d5eb8b30bee 10,194-198
+clients/gui/renderer/src/views/StartupScreen.tsx
+  s_6c796a52582d56::t_d0b8baa28fdcb8 157-163
+clients/gui/renderer/src/composer/ComposerEditor.tsx
+  s_6c796a52582d56::t_1fb2f9fa1bbd50 63
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_6c796a52582d56::t_b4df81e0ec14f4 7,93,117,259-320
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_6c796a52582d56::t_e69ae97fa05993 30
+  s_6c796a52582d56::t_abcbe5ccb88cdc 51-53
+  s_6c796a52582d56::t_dc0072447d0b08 49
+  s_6c796a52582d56::t_67b8053171f922 45
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_6c796a52582d56::t_e13e049964c158 244-247,255
+clients/gui/renderer/src/views/ConversationWorkspace.test.tsx
+  s_6c796a52582d56::t_6d1d3d5b85b07d 151-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "862548c78cebb510b01e8517db69e58599cd055c",
+  "prompts": {},
+  "sessions": {
+    "s_6c796a52582d56": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dab-e462-72c1-b3d9-78912f6733be",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_0d912551b5e26c": 2,
+    "t_24da4e9d411c2d": 2,
+    "t_43208d150d2317": 2,
+    "t_67b8053171f922": 2,
+    "t_a29380af419b30": 2,
+    "t_abcbe5ccb88cdc": 2,
+    "t_d2e515d24c56b3": 2,
+    "t_dc0072447d0b08": 2,
+    "t_e00d102c3a3eea": 2,
+    "t_e69ae97fa05993": 2
+  }
+}
