@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { planFor, validatePlan, OracleFailure } from "./plan.mts";
 import { cancelHeld, startProvider, firstDelta, answer } from "./provider.mts";
@@ -6,8 +8,111 @@ import { router } from "./router.mts";
 import { scenarioHandles } from "./cleanup.mts";
 import { originalReceipt, resendOnRecovery, timedOut } from "./scenario.mts";
 import { identity, verdict } from "./report.mts";
+import { advance, projectionPlan } from "./projection.mts";
+import { measure, summarize, type Sample } from "./scorecard.mts";
 import { duplicateDetected, minimizePlan } from "./minimize.mts";
 import type { Result } from "./live.mts";
+
+test("projection recipes have bounded, seed-specific history and no live capabilities", () => {
+  const plan = projectionPlan("long-history", 17, false);
+  assert.deepEqual(plan.history, { count: 1041, anchor: 277, size: 25 });
+  for (const seed of [0, 3072, 0xffffffff]) {
+    const history = projectionPlan("long-history", seed, false).history!;
+    assert(history.count >= 1024 && history.count <= 4096);
+    assert(history.anchor > 0 && history.anchor < history.count - 1);
+    assert(history.size > 0 && history.size <= 64);
+  }
+  for (const name of ["split-panel", "failed-page"]) {
+    const recipe = projectionPlan(name, 17, true);
+    assert.equal(recipe.mode, "projection");
+    assert.equal(recipe.history, undefined);
+    assert.throws(() => validatePlan(recipe));
+  }
+  for (const name of [undefined, "lost-send-stream", "../live", "constructor"])
+    assert.throws(() => projectionPlan(name, 17, false));
+  for (const seed of [-1, Infinity, 0.5, 2 ** 32])
+    assert.throws(() => projectionPlan("long-history", seed, false));
+});
+
+test("renderer clock rejects invalid advances before touching the page", async () => {
+  const times: number[] = [];
+  const page = {
+    clock: {
+      async runFor(ms: number) {
+        times.push(ms);
+      },
+    },
+  };
+  for (const ms of [NaN, Infinity, -1, 0, 0.5, 6001]) await assert.rejects(advance(page, ms));
+  await advance(page, 5999);
+  await advance(page, 1);
+  assert.deepEqual(times, [5999, 1]);
+});
+
+test("scorecard keeps the first failure, counts missed mutations and stops on failed cleanup", async (t) => {
+  const failure = { kind: "business", action: "control", assertionId: "selection" } as const;
+  const sample: Sample = {
+    failure,
+    durationMs: 90,
+    mutation: "missed",
+    cleanupFailures: 0,
+    releaseExclusionClean: true,
+  };
+  const caught: Sample = { ...sample, failure: null, durationMs: 30, mutation: "caught" };
+  assert.equal(summarize([caught]).warmMs, null);
+  assert.equal(summarize([sample, sample]).firstFailureRepro, true);
+  assert.deepEqual(
+    summarize([
+      sample,
+      caught,
+      { ...caught, durationMs: 20, cleanupFailures: 1, releaseExclusionClean: false },
+    ]),
+    {
+      durationsMs: [90, 30, 20],
+      coldMs: { n: 1, p50: 90, p95: 90 },
+      warmMs: { n: 2, p50: 20, p95: 30 },
+      mutationCatchRate: { caught: 2, total: 3 },
+      firstFailureRepro: false,
+      flakeCount: 2,
+      cleanupFailures: 1,
+      releaseExclusionClean: false,
+    },
+  );
+  for (const runs of ["", "0", "01", "-1", "11", "1.5"])
+    await assert.rejects(measure(runs, async () => 0));
+  let calls = 0;
+  const out = await mkdtemp("/tmp/ck-score-");
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const path = join(out, "report.json");
+  assert.equal(
+    await measure(
+      "3",
+      async ({ samples, reportPath }) => {
+        calls++;
+        assert(reportPath);
+        await mkdir(dirname(reportPath));
+        samples.push(calls === 1 ? sample : { ...caught, cleanupFailures: 1 });
+        await writeFile(
+          reportPath,
+          JSON.stringify({
+            firstFailure: samples.at(-1)?.failure,
+            facts: [{ evidence: ["attempt.json"] }],
+            cleanup: { evidence: ["cleanup.json"] },
+          }),
+        );
+        return calls === 1 ? 1 : 0;
+      },
+      path,
+    ),
+    1,
+  );
+  assert.equal(calls, 2);
+  const report = JSON.parse(await readFile(path, "utf8"));
+  assert.deepEqual(report.firstFailure, failure);
+  assert.deepEqual(report.facts[0].evidence, ["run-1/attempt.json"]);
+  assert.deepEqual(report.cleanup.evidence, ["run-1/cleanup.json"]);
+  assert.equal(report.scorecard.cleanupFailures, 1);
+});
 
 test("bounded data-only plans reject drift, projection, injections and missing dependencies", () => {
   const plan = planFor(17);
