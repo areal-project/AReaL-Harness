@@ -10,7 +10,7 @@ import { readHostSnapshot } from "../host-observation.mts";
 import { releasedLocks, settle } from "./cleanup.mts";
 import { alive } from "./live.mts";
 import { type Fault, oracle } from "./plan.mts";
-import { answer, firstDelta, retryScript } from "./provider.mts";
+import { answer, firstDelta, retryScript, setupAnswer } from "./provider.mts";
 import { resendOnRecovery, originalReceipt, type Live } from "./scenario.mts";
 
 type Prepared = Live & {
@@ -31,35 +31,38 @@ type Prepared = Live & {
 };
 
 export async function liveFault(name: Fault, mutate: boolean, live: Prepared) {
-  switch (name) {
-    case "error-propagation":
-      return historyFailure(live, mutate);
-    case "empty-stream-retry":
-      return emptyRetry(live, mutate);
-    case "loopback-dead-page":
-      return deadPage(live, mutate);
-    case "host-restart-retirement":
-      return restart(live, mutate);
+  try {
+    switch (name) {
+      case "error-propagation":
+        return await historyFailure(live);
+      case "empty-stream-retry":
+        return await emptyRetry(live);
+      case "loopback-dead-page":
+        return await deadPage(live, mutate);
+      case "host-restart-retirement":
+        return await restart(live, mutate);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      const waits: Record<string, string> = {
+        "read-alert": "visibleReadFailure",
+        "visible-failure": "visibleFailure",
+        "healthy-answer": "healthyTurn",
+        "dead-page": "deadPage",
+        "healthy-page": "healthyPage",
+        "retire-send": "retirement",
+      };
+      const assertion = waits[live.result.stage];
+      if (assertion) oracle(false, assertion);
+    }
+    throw error;
   }
 }
 
-async function historyFailure(
-  { page, wire, target, wait, record, result }: Prepared,
-  mutate: boolean,
-) {
-  const item = page
-    .locator("[data-history-item-id]")
-    .filter({ has: page.getByRole("button", { name: "加载完整内容" }) })
-    .first();
-  result.stage = "deferred-item";
-  await item.waitFor();
-  const alert = item.getByRole("alert");
-  assert.equal(await alert.count(), 0);
-  wire.armHistory(target, mutate);
-  await item.getByRole("button", { name: "加载完整内容" }).click();
+async function historyFailure({ page, wire, target, wait, record, result }: Prepared) {
   await wait("history-reply", () => wire.stats.hits);
   const error = wire.historyError;
-  const native = error?.coreError;
+  const native = wire.nativeRead;
   oracle(
     native?.code === -32012 &&
       native.data?.reason === "HISTORY_CURSOR_STALE" &&
@@ -68,36 +71,59 @@ async function historyFailure(
     "nativeRead",
   );
   record("HISTORY_CURSOR_STALE", "core");
-  oracle(error?.code === "HISTORY_CURSOR_STALE" && error.retryable === false, "typedRead");
-  record("HISTORY_CURSOR_STALE", "wire");
+  const typed = error?.code === "HISTORY_CURSOR_STALE" && error.retryable === false;
+  record(typed ? "HISTORY_CURSOR_STALE" : "wrongReadCode", "wire");
   result.stage = "read-alert";
-  await alert.filter({ hasText: "历史内容加载失败，请重试。" }).waitFor();
-  record("visibleReadFailure", "renderer");
+  const stale = page.getByText("历史位置已变化，请刷新这段对话。草稿已保留。", { exact: true });
+  const fallback = page
+    .getByText(/暂时无法加载|加载对话需要处理/)
+    .or(page.getByText(setupAnswer, { exact: true }));
+  await stale.or(fallback).first().waitFor();
+  const visible = await stale.first().isVisible();
+  record(visible ? "visibleReadFailure" : "wrongReadPresentation", "renderer");
+  oracle(typed, "typedRead");
+  oracle(visible, "visibleReadFailure");
 }
 
-async function emptyRetry(
-  { page, provider, wire, send, stream, previous, read, wait, record, result }: Prepared,
-  mutate: boolean,
-) {
+async function emptyRetry({
+  page,
+  provider,
+  wire,
+  send,
+  stream,
+  previous,
+  read,
+  wait,
+  record,
+  result,
+}: Prepared) {
   await send(stream);
+  let sawStop = false;
   const failed = await wait("retry-terminal", async () => {
     const { turns } = await read();
     wire.stats.hits = provider.records.filter(
-      (request) => request.action === "empty" && request.finished,
+      (request) =>
+        (request.action === "empty" || request.action === "emptyStop") && request.finished,
     ).length;
+    if (!sawStop && provider.records[2]?.action === "emptyStop" && provider.records[2].finished) {
+      sawStop = true;
+      record("emptyStop", "provider");
+    }
+    if (provider.records.length > 4) record("fourthAttempt", "provider");
     oracle(provider.records.length <= 4, "retryCeiling");
     assert(turns[0].id === previous && turns.length <= 2);
     if (turns[1] && turns[1].status !== "inProgress") return turns[1];
   });
   const actions = () => provider.records.map((r) => r.action);
-  assert.deepEqual(actions(), retryScript.slice(0, 4));
-  assert(provider.records.every((r) => r.closed && r.finished));
-  record("threeEmptyResponses", "provider");
   oracle(
     failed.status === "failed" &&
       (failed.error?.outcome?.code ?? failed.error?.code) === "LLM_RESPONSE_FAILED",
     "failedTurn",
   );
+  oracle(provider.records.length === 4 && wire.stats.hits === 3, "retryCeiling");
+  assert.deepEqual(actions(), retryScript.slice(0, 4));
+  assert(provider.records.every((r) => r.closed && r.finished));
+  record("threeEmptyResponses", "provider");
   record("failedTurn", "core");
   result.stage = "visible-failure";
   const notice = page.locator(
@@ -106,17 +132,6 @@ async function emptyRetry(
   await notice.first().waitFor();
   oracle((await notice.first().innerText()).trim().length > 0, "visibleFailure");
   record("visibleFailure", "renderer");
-  if (mutate) {
-    // 在单独的根内模拟多余的第四次请求，计数来自提供方实际收到的 HTTP 请求。
-    const response = await fetch("http://127.0.0.1:" + provider.port + "/v1/chat/completions", {
-      method: "POST",
-      body: "{}",
-      signal: AbortSignal.timeout(5000),
-    });
-    await response.text();
-    assert(response.ok && provider.records.length === 5);
-    record("extraRequest", "provider");
-  }
   oracle(provider.records.length === 4, "retryCeiling");
   await send("recover-" + stream);
   const healthy = await wait("healthy-turn", async () => {
@@ -151,31 +166,27 @@ async function deadPage({ page, host, provider, record, wire, result }: Prepared
   const require = createRequire(import.meta.url);
   const { NetworkPolicy } =
     require("../../../packages/browser-automation/dist/modeBPolicy.cjs") as typeof import("../../../packages/browser-automation/src/modeBPolicy.js");
-  // 两个包锁定的 Playwright 小版本不同。ModeBSidecar.tab 仅依赖共享上下文的这三个接口。
-  type TabContext = Pick<ReturnType<typeof page.context>, "newPage" | "newCDPSession" | "browser">;
-  const { Pages } = require("../../../packages/browser-automation/dist/modeBPages.cjs") as {
-    Pages: new (
-      context: TabContext,
-      policy: InstanceType<typeof NetworkPolicy>,
-    ) => import("../../../packages/browser-automation/src/modeBPages.js").Pages;
-  };
+  const { Pages } =
+    require("../../../packages/browser-automation/dist/modeBPages.cjs") as typeof import("../../../packages/browser-automation/src/modeBPages.js");
   let broken = 0,
     healthy = 0;
-  let pending: import("node:http").ServerResponse | undefined;
+
   const server = createServer((req, res) => {
     if (req.url === "/broken") {
       broken++;
-      res.writeHead(200, {
-        "Content-Type": "text/html",
-        "Content-Length": 4096,
-        Connection: "close",
-      });
-      res.write("<!doctype html><h1>Incomplete</h1>");
-      pending = res;
+      wire.stats.hits++;
+      record("brokenDocument", "driver");
+      // 主文档无内容时 Chromium 在提交前中止导航，原有页面应继续可用。
+      res.writeHead(204).end();
     } else if (req.url === "/start")
       res.writeHead(200, { "Content-Type": "text/html" }).end("<h1>Start</h1>");
     else if (req.url === "/healthy") {
       healthy++;
+      if (mutate) {
+        record("staleRedirect", "driver");
+        res.writeHead(302, { Location: "/start" }).end();
+        return;
+      }
       res.writeHead(200, { "Content-Type": "text/html" }).end("<h1>Recovered page</h1>");
     } else res.writeHead(404).end();
   });
@@ -186,66 +197,69 @@ async function deadPage({ page, host, provider, record, wire, result }: Prepared
     assert(endpoint && typeof endpoint !== "string");
     const origin = "http://127.0.0.1:" + endpoint.port;
     const policy = new NetworkPolicy(async () => [host.port, provider.port]);
-    const pages = new Pages(page.context(), policy);
-    const id = randomUUID();
-    const tab = await pages.add(id, { width: 800, height: 600, scale: 1 });
-    const target = tab.side.page;
+    const context = await page.context().browser()!.newContext({ serviceWorkers: "block" });
     try {
-      result.stage = "start-page";
-      await pages.command(id, { op: "navigate", url: origin + "/start" });
-      await target.getByRole("heading", { name: "Start" }).waitFor();
-      await target.waitForLoadState("load");
-      result.stage = "dead-page";
-      // 等到浏览器已提交文档再截断正文，排除连接失败时 Chromium 的自动重试。
-      const [request, committed] = await Promise.all([
-        target.waitForEvent(
-          "requestfailed",
-          (request) =>
-            request.isNavigationRequest() &&
-            request.frame() === target.mainFrame() &&
-            request.url() === origin + "/broken",
-        ),
-        pages.command(id, { op: "navigate", url: origin + "/broken" }).then((selected) => {
-          assert(pending && selected === id);
-          pending.end();
-          return selected;
-        }),
-      ]);
-      assert(broken === 1 && pages.tabs.get(id) === tab);
-      wire.stats.hits++;
-      record("brokenDocument", "driver");
-      const network = request.failure()?.errorText;
-      oracle(network === "net::ERR_CONTENT_LENGTH_MISMATCH", "deadPage");
-      record(network, "renderer");
-      const failed = { pageId: mutate ? randomUUID() : committed, request };
-      if (mutate) record("wrongPage", "driver");
-      oracle(
-        pages.tabs.get(failed.pageId)?.side.page === failed.request.frame().page() &&
-          failed.request.failure()?.errorText === "net::ERR_CONTENT_LENGTH_MISMATCH",
-        "deadPage",
-      );
-      await pages.command(id, { op: "stop" });
-      assert(!tab.loading);
-      record("deadPage", "renderer");
-      result.stage = "healthy-page";
-      const generation = tab.generation;
-      const selected = await pages.command(id, { op: "navigate", url: origin + "/healthy" });
-      await target.getByRole("heading", { name: "Recovered page" }).waitFor();
-      await target.waitForLoadState("load");
-      oracle(
-        selected === id &&
-          pages.tabs.get(id) === tab &&
-          tab.generation > generation &&
-          !tab.loading &&
-          target.url() === origin + "/healthy" &&
-          healthy === 1,
-        "healthyPage",
-      );
-      record("healthyPage", "renderer");
+      // 两个包锁定的 Playwright 小版本不同，生产适配器共用这个隔离上下文。
+      const managed = context as unknown as ConstructorParameters<typeof Pages>[0];
+      await policy.install(managed);
+      const pages = new Pages(managed, policy);
+      const id = randomUUID();
+      const tab = await pages.add(id, { width: 800, height: 600, scale: 1 });
+      const target = tab.side.page;
+      try {
+        result.stage = "start-page";
+        await pages.command(id, { op: "navigate", url: origin + "/start" });
+        await target.getByRole("heading", { name: "Start" }).waitFor();
+        await target.waitForLoadState("load");
+        result.stage = "dead-page";
+        const [request, failure] = await Promise.all([
+          target.waitForEvent(
+            "requestfailed",
+            (request) =>
+              request.isNavigationRequest() &&
+              request.frame() === target.mainFrame() &&
+              request.url() === origin + "/broken",
+          ),
+          pages.command(id, { op: "navigate", url: origin + "/broken" }).then(
+            () => undefined,
+            (error: Error) => error.message,
+          ),
+        ]);
+        assert(broken === 1 && pages.tabs.get(id) === tab);
+        const network = request.failure()?.errorText;
+        if (network === "net::ERR_ABORTED") record(network, "renderer");
+        if (failure === "net::ERR_ABORTED") record("navigationAborted", "driver");
+        oracle(
+          failure === "net::ERR_ABORTED" &&
+            network === failure &&
+            !tab.loading &&
+            request.frame().page() === target &&
+            target.url() === origin + "/start",
+          "deadPage",
+        );
+        record("deadPage", "renderer");
+        result.stage = "healthy-page";
+        const generation = tab.generation;
+        const selected = await pages.command(id, { op: "navigate", url: origin + "/healthy" });
+        await target.waitForLoadState("load");
+        oracle(
+          selected === id &&
+            pages.tabs.get(id) === tab &&
+            tab.generation > generation &&
+            !tab.loading &&
+            target.url() === origin + "/healthy" &&
+            healthy === 1 &&
+            (await target.getByRole("heading", { name: "Recovered page" }).isVisible()),
+          "healthyPage",
+        );
+        record("healthyPage", "renderer");
+      } finally {
+        await tab.side.closePage();
+        assert(target.isClosed());
+        record("tabClosed", "driver");
+      }
     } finally {
-      await tab.side.closePage();
-      assert(target.isClosed());
-      record("tabClosed", "driver");
+      await context.close();
     }
   } finally {
     const closed = once(server, "close");
@@ -303,23 +317,31 @@ async function restart(live: Prepared, mutate: boolean) {
         current.hostId === old.hostId,
     );
     if (crash) {
-      process.kill(old.pid, "SIGKILL");
+      live.crash(old.pid);
       await wait("crash-exit", () => !alive(old.pid));
       const receipt = await readFile(stop, "utf8")
         .then(JSON.parse)
         .catch((error) => {
           if (error.code !== "ENOENT") throw error;
         });
-      oracle(
-        receipt?.generation !== old.generation && releasedLocks(env, true) === 1,
-        "retirement",
-      );
+      oracle(receipt?.generation !== old.generation, "retirement");
+      let released;
+      try {
+        released = releasedLocks(env, true);
+      } catch {
+        oracle(false, "retirement");
+      }
+      oracle(released === 1, "retirement");
       record("crashExitNoReceiptLockReleased", "driver");
       await host.close();
     } else {
       await host.close();
       const evidence = { ...result.cleanup };
-      await settle(env, evidence, old);
+      try {
+        await settle(env, evidence, old);
+      } catch {
+        oracle(false, "retirement");
+      }
       oracle(
         !alive(old.pid) && evidence.receipt === "completed" && evidence.locksReleased,
         "retirement",
@@ -339,8 +361,8 @@ async function restart(live: Prepared, mutate: boolean) {
         next.gatewayGeneration !== identity.gatewayGeneration,
       "retirement",
     );
-    wire.release();
-    record("retiredReplyDiscarded", "wire");
+    oracle(!wire.release(), "retirement");
+    record("retiredSocketClosed", "wire");
     host = fresh;
     record("freshSourceAndConnection", "wire");
     result.stage = "activate";

@@ -20,6 +20,7 @@ import type { Page } from "../../../app/node_modules/playwright-core/index.js";
 export type Live = {
   page: Page;
   host: Awaited<ReturnType<typeof startWebWorkbenchHost>>;
+  crash: (pid: number) => void;
   relaunch: () => ReturnType<typeof startWebWorkbenchHost>;
   workspace: string;
   wire: ReturnType<typeof router>;
@@ -69,6 +70,11 @@ export function timedOut(name: string, withhold: boolean): never {
   if (name === "command-read" && withhold) throw Error("missing-withheld-read");
   if (name === "command-read" || name === "projection-accepted") oracle(false, "originalReceipt");
   if (name === "projection-unknown" || name === "withheld-recheck") oracle(false, "unknown");
+  if (name === "retry-terminal") oracle(false, "failedTurn");
+  if (name === "healthy-turn") oracle(false, "healthyTurn");
+  if (name === "fresh-receipt") oracle(false, "originalReceipt");
+  if (["crash-exit", "fresh-hello", "reopen-project", "retire-send", "stream-close"].includes(name))
+    oracle(false, "retirement");
   if (name === "terminal") oracle(false, "terminalAnswer");
   throw Error(name);
 }
@@ -167,8 +173,7 @@ export async function scenario(plan: Plan, live: Live) {
       input: [
         {
           type: "text",
-          text:
-            "setup-" + plan.seed + (plan.case === "error-propagation" ? "x".repeat(150000) : ""),
+          text: "setup-" + plan.seed,
         },
       ],
     });
@@ -190,15 +195,21 @@ export async function scenario(plan: Plan, live: Live) {
     const { turns } = await read();
     if (turns.length === 1 && turns[0].status === "completed") return turns[0].id;
   });
+  record("existingThread", "core");
+  if (plan.case === "error-propagation") {
+    result.step = plan.steps[1].ref;
+    wire.armHistory({ ...target, threadId }, plan.variant === "mutation");
+  }
   result.stage = "select-thread";
   await page.locator('.navigation-task-row[data-thread-id="' + threadId + '"]').click();
-  await wait("selection", async () => (await board.getAttribute("data-thread-id")) === threadId);
-  await page
-    .locator('[data-turn-status="completed"]')
-    .filter({ hasText: setupAnswer })
-    .first()
-    .waitFor();
-  record("existingThread", "core");
+  if (plan.case !== "error-propagation") {
+    await wait("selection", async () => (await board.getAttribute("data-thread-id")) === threadId);
+    await page
+      .locator('[data-turn-status="completed"]')
+      .filter({ hasText: setupAnswer })
+      .first()
+      .waitFor();
+  }
   await wait(
     "setup-requests",
     () => provider.records.length === 1 && provider.records.every((r) => r.finished),

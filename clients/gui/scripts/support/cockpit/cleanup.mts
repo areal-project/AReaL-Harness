@@ -1,25 +1,32 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { readFixtureHost, settleFixtureHostAfterQuit } from "../../application-cleanup.mjs";
+import {
+  assertApplicationStopped,
+  readFixtureHost,
+  settleFixtureHostAfterQuit,
+} from "../../application-cleanup.mjs";
 import { coreBin } from "../journey-fixture.mjs";
+
+export type HostGeneration = { pid: number; hostId: string; generation: string };
 
 export type CleanupEvidence = {
   completed: string[];
   failures: string[];
   receipt?: "completed";
+  crashExit?: true;
   processesExited?: boolean;
   locksReleased?: number;
   removed?: boolean;
   status: "passed" | "failed";
 };
 
-export function validCleanup(evidence: CleanupEvidence, required: string[]) {
+export function validCleanup(evidence: CleanupEvidence, required: string[], allowCrash = false) {
   return (
     evidence.failures?.length === 0 &&
     evidence.completed?.length === required.length &&
     required.every((name, index) => evidence.completed[index] === name) &&
-    evidence.receipt === "completed" &&
+    (evidence.receipt === "completed" || (allowCrash && evidence.crashExit === true)) &&
     evidence.processesExited &&
     (evidence.locksReleased ?? 0) > 0 &&
     evidence.removed === true
@@ -36,16 +43,31 @@ export const scenarioHandles = [
   "provider",
 ];
 
-export function cleanScenario(evidence: CleanupEvidence) {
-  return evidence?.status === "passed" && validCleanup(evidence, scenarioHandles);
+export function cleanScenario(evidence: CleanupEvidence, allowCrash = false) {
+  return evidence?.status === "passed" && validCleanup(evidence, scenarioHandles, allowCrash);
 }
 
 export async function settle(
   env: NodeJS.ProcessEnv,
   evidence: CleanupEvidence,
-  original?: Awaited<ReturnType<typeof readFixtureHost>>,
+  original?: HostGeneration,
+  crashed?: HostGeneration,
 ) {
   const host = original ?? (await readFixtureHost(env));
+  if (
+    crashed &&
+    (!host ||
+      (host.pid === crashed.pid &&
+        host.hostId === crashed.hostId &&
+        host.generation === crashed.generation))
+  ) {
+    // 强杀的本代无法产生正常停止回执。等待生命周期管道关闭后逐个核验项目进程和锁。
+    await assertApplicationStopped(coreBin, env, { hostPid: crashed.pid });
+    evidence.processesExited = true;
+    evidence.locksReleased = releasedLocks(env);
+    evidence.crashExit = true;
+    return;
+  }
   assert(host);
   const receipt = await settleFixtureHostAfterQuit(coreBin, env, env.HOME, {
     host,

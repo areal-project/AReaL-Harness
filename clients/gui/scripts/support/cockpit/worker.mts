@@ -8,7 +8,7 @@ import {
   playwright,
   startWebWorkbenchHost,
 } from "../journey-fixture.mjs";
-import { cleanupStack, contextCloser, settle } from "./cleanup.mts";
+import { cleanupStack, contextCloser, settle, type HostGeneration } from "./cleanup.mts";
 import { negativeLaunch } from "./release.mts";
 import { startProvider } from "./provider.mts";
 import { router } from "./router.mts";
@@ -46,15 +46,20 @@ async function run() {
   result.stage = "provider";
   const provider = await startProvider(
     Number(process.argv[3]),
-    isFault(plan?.case) ? faults[plan.case].script : undefined,
+    plan?.case === "empty-stream-retry" && plan.variant === "mutation"
+      ? faults[plan.case].mutationScript
+      : isFault(plan?.case)
+        ? faults[plan.case].script
+        : undefined,
   );
   result.requests = provider.records;
   stack.defer("provider", () => provider.close());
   const env: NodeJS.ProcessEnv = await scene.environment("web", provider.port);
   signal.throwIfAborted();
   result.stage = "host";
-  let original: Awaited<ReturnType<typeof readFixtureHost>>;
-  stack.defer("host", () => settle(env, stack.evidence, original));
+  let original: HostGeneration | undefined;
+  let crashed: HostGeneration | undefined;
+  stack.defer("host", () => settle(env, stack.evidence, original, crashed));
   const launch = () =>
     startWebWorkbenchHost({
       env,
@@ -137,7 +142,15 @@ async function run() {
     await scenario(plan, {
       page,
       host,
+      crash(pid) {
+        assert(plan.case === "host-restart-retirement" && original?.pid === pid && pid > 1);
+        const { hostId, generation } = original;
+        process.kill(pid, "SIGKILL");
+        crashed = { pid, hostId, generation };
+        process.send!({ crashed });
+      },
       async relaunch() {
+        signal.throwIfAborted();
         original = undefined;
         host = await launch();
         original = await readFixtureHost(env);

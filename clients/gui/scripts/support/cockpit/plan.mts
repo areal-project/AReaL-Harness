@@ -6,6 +6,7 @@ import {
   firstDelta,
   answer,
   retryScript,
+  retryMutation,
   restartScript,
 } from "./provider.mts";
 
@@ -41,15 +42,16 @@ export const faults = {
   },
   "empty-stream-retry": {
     script: retryScript,
-    mutation: "extraRequest",
+    mutationScript: retryMutation,
+    mutation: "emptyStop",
     oracle: "retryCeiling",
     checks: ["failedTurn", "visibleFailure", "healthyTurn"],
   },
   "loopback-dead-page": {
     script: ["finish"],
-    mutation: "wrongPage",
-    oracle: "deadPage",
-    checks: ["healthyPage"],
+    mutation: "staleRedirect",
+    oracle: "healthyPage",
+    checks: ["deadPage"],
   },
 } as const;
 export type Fault = keyof typeof faults;

@@ -77,11 +77,21 @@ async function builds(name: string) {
   }
 }
 
+function expectedHits(name: string) {
+  return name === "host-restart-retirement" ? 2 : name === "empty-stream-retry" ? 3 : 1;
+}
+
 export function verdict(result: Result, name = "lost-send-stream"): Failure | null {
   const stats = result.stats;
-  const clean = cleanScenario(result.cleanup);
-  const hits = name === "host-restart-retirement" ? 2 : name === "empty-stream-retry" ? 3 : 1;
-  if (!clean || !stats || stats.invalid || stats.hits !== hits)
+  const clean = cleanScenario(
+    result.cleanup,
+    name === "host-restart-retirement" && !result.passed && stats?.hits === 2,
+  );
+  const hits = expectedHits(name);
+  // 早停时只要求本次已命中。完整通过仍须覆盖所有故障阶段。
+  const earlyFailure =
+    result.failure?.kind === "business" && stats && stats.hits >= 1 && stats.hits < hits;
+  if (!clean || !stats || stats.invalid || (stats.hits !== hits && !earlyFailure))
     return {
       kind: "infrastructure",
       assertionId: !clean ? "cleanup" : "fault",
@@ -104,10 +114,15 @@ export function detected(name: Fault, result: Result) {
   const fault = faults[name];
   return (
     !result.passed &&
+    result.stats?.hits === expectedHits(name) &&
     failure?.kind === "business" &&
     failure.action === "V" &&
     failure.assertionId === fault.oracle &&
-    result.events?.filter((event) => event.event === fault.mutation).length === 1
+    result.events?.filter((event) => event.event === fault.mutation).length === 1 &&
+    (name !== "error-propagation" ||
+      result.events.some((e) => e.source === "renderer" && e.event === "wrongReadPresentation")) &&
+    (name !== "empty-stream-retry" ||
+      result.events.some((e) => e.source === "provider" && e.event === "fourthAttempt"))
   );
 }
 
@@ -284,7 +299,11 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
         : { kind: "infrastructure", action: stage, assertionId: id };
   }
   await write("cleanup.json", cleanups);
-  const clean = cleanups.length > 0 && cleanups.every(cleanScenario);
+  const clean =
+    cleanups.length > 0 &&
+    cleanups.every((cleanup) =>
+      cleanScenario(cleanup, inputs[0].case === "host-restart-retirement"),
+    );
   report.cleanup = { status: clean ? "passed" : "failed", evidence: ["cleanup.json"] };
   report.status =
     report.firstFailure?.kind === "infrastructure"
