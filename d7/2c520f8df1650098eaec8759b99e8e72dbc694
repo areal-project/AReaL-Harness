@@ -1,0 +1,22 @@
+clients/gui/package.json
+  s_552e37447fd2be::t_ca985299e7905a 175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d72c520f8df1650098eaec8759b99e8e72dbc694",
+  "prompts": {},
+  "sessions": {
+    "s_552e37447fd2be": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ede-9fc1-7742-bf55-0f86e3b9990e",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ca985299e7905a": 1
+  }
+}
