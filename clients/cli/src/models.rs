@@ -237,9 +237,10 @@ fn paths_match(a: &Path, b: &Path) -> bool {
     ca == cb
 }
 
-/// 按 Host `uses_shared_host_config` 与 `shared_credential_source` 规则做只读来源判定：
+/// 按 Host `uses_shared_host_config`、`shared_credential_source` 与 `subscription_owner` 规则做只读来源判定：
 /// 仅当所选配置就是 `<service_home>/config.toml` 且 `<service_home>/host/imports` 下恰好存在
-/// 唯一就绪来源时，才承认该来源对应的 `providerCredential` 槽位；外部配置、隔离宿主或多来源歧义一律保守视为不可用。
+/// 唯一就绪来源时，才承认该来源对应的 `providerCredential` 与已登记订阅主体的 `subscriptionTransport` 槽位；
+/// 外部配置、隔离宿主或多来源歧义一律保守视为不可用。
 fn read_eligible_vault_credential_references(
     service_home: Option<&Path>,
     selected_config: &Path,
@@ -255,6 +256,10 @@ fn read_eligible_vault_credential_references(
     let Some(sole_source) = sole_ready_credential_source(home) else {
         return refs;
     };
+    let has_subscription_owner = home
+        .join("host/subscription-owners")
+        .join(format!("{sole_source}.json"))
+        .is_file();
     let slots_dir = home.join("host/vault-slots");
     let Ok(entries) = std::fs::read_dir(&slots_dir) else {
         return refs;
@@ -284,6 +289,11 @@ fn read_eligible_vault_credential_references(
             && !reference.is_empty()
         {
             refs.insert(reference.to_owned());
+        } else if slot["kind"] == "subscriptionTransport"
+            && slot["sourceId"].as_str() == Some(sole_source.as_str())
+            && has_subscription_owner
+        {
+            refs.insert("AREAL_CREDENTIAL_areal_openai".to_owned());
         }
     }
     refs
@@ -519,5 +529,66 @@ models = [{ id = "alpha" }]
             !multi.models[0].available,
             "multiple ready sources are ambiguous and must not be claimed as available"
         );
+    }
+
+    #[test]
+    fn recognizes_subscription_transport_slot_with_sole_ready_source_and_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            r#"
+schema_version = 1
+[model]
+catalog_version = 1
+provider = "openai"
+name = "gpt-5"
+
+[model.providers.openai]
+name = "OpenAI Subscription"
+endpoint = "http://127.0.0.1:9/v1/responses"
+protocol = "chat-completions"
+api_key_env = "AREAL_CREDENTIAL_areal_openai"
+models = [{ id = "gpt-5" }]
+"#,
+        )
+        .unwrap();
+        write_ready_import(&home, "req-sub", "source-sub");
+        let slots = home.join("host/vault-slots");
+        std::fs::create_dir_all(&slots).unwrap();
+        std::fs::write(
+            slots.join("sub.json"),
+            serde_json::to_vec(&json!({
+                "slot": {
+                    "kind": "subscriptionTransport",
+                    "sourceId": "source-sub"
+                },
+                "revision": 1,
+                "entryId": "sub-entry-1",
+                "receipt": null
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let mut env = BTreeMap::new();
+        env.insert(
+            OsString::from("AREAL_HARNESS_HOME"),
+            home.as_os_str().to_owned(),
+        );
+
+        // 缺少 subscription-owners/<source>.json 时保守报告不可用。
+        let without_owner = collect_models(root.path(), Some(root.path()), &env, None).unwrap();
+        assert_eq!(without_owner.models.len(), 1);
+        assert!(!without_owner.models[0].available);
+
+        // 存在有效订阅主体与唯一来源时，识别 AREAL_CREDENTIAL_areal_openai 为可用。
+        let owners = home.join("host/subscription-owners");
+        std::fs::create_dir_all(&owners).unwrap();
+        std::fs::write(owners.join("source-sub.json"), r#"{"owner":"nativeV1"}"#).unwrap();
+        let with_owner = collect_models(root.path(), Some(root.path()), &env, None).unwrap();
+        assert_eq!(with_owner.models.len(), 1);
+        assert!(with_owner.models[0].available);
     }
 }

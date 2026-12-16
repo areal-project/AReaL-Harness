@@ -7,12 +7,13 @@ use crate::{
     rpc::{EventReceiver, RpcClient},
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
 
 pub(super) struct SessionCreatedPayload {
     pub session_id: String,
     pub cwd: PathBuf,
+    pub data_dir: PathBuf,
     pub rpc: RpcClient,
     pub events: EventReceiver,
     pub perm_caps: CorePermissionCapabilities,
@@ -61,6 +62,7 @@ pub(super) struct WarmForkContext {
     pub current_model: Option<String>,
     pub current_effort: String,
     pub current_mode: String,
+    pub config_options: Value,
     pub append_instructions: Option<String>,
     pub last_completed_turn_id: Option<String>,
 }
@@ -74,6 +76,7 @@ pub(super) enum SessionOpOutcome {
     Closed {
         rpc_id: Value,
         session_id: String,
+        conn_gen: Option<u64>,
         result: Result<(), RpcFailure>,
     },
 }
@@ -168,11 +171,12 @@ pub(super) fn spawn_session_new(
                 .as_str()
                 .unwrap_or("default")
                 .to_owned();
-            let effective_mode = infer_mode_from_config(&effective, &mode);
+            let effective_mode = infer_mode_from_config(&effective, &mode, connected.perm_caps);
 
             Ok(Box::new(SessionCreatedPayload {
                 session_id,
                 cwd: connected.cwd,
+                data_dir: connected.data_dir,
                 rpc: connected.rpc,
                 events: connected.events,
                 perm_caps: connected.perm_caps,
@@ -349,8 +353,11 @@ pub(super) fn spawn_session_resume(
             let config = &thread["desktop"]["configuration"];
             let revision = config["revision"].as_u64().unwrap_or(1);
             let options_val = config.get("options").cloned().unwrap_or_else(|| json!({}));
-            let current_mode =
-                infer_mode_from_config(config, backend.default_mode(connected.perm_caps));
+            let current_mode = infer_mode_from_config(
+                config,
+                backend.default_mode(connected.perm_caps),
+                connected.perm_caps,
+            );
             let current_effort = config["parameters"]["reasoningEffort"]
                 .as_str()
                 .unwrap_or("default")
@@ -379,7 +386,8 @@ pub(super) fn spawn_session_resume(
                     )
                     .await
                     .map_err(RpcFailure::from_core)?;
-                    let eff_mode = infer_mode_from_config(&effective, &current_mode);
+                    let eff_mode =
+                        infer_mode_from_config(&effective, &current_mode, connected.perm_caps);
                     (
                         effective["revision"].as_u64().unwrap_or(revision),
                         effective.get("options").cloned().unwrap_or(options_val),
@@ -393,6 +401,7 @@ pub(super) fn spawn_session_resume(
             Ok(Box::new(SessionCreatedPayload {
                 session_id,
                 cwd: connected.cwd,
+                data_dir: connected.data_dir,
                 rpc: connected.rpc,
                 events: connected.events,
                 perm_caps: connected.perm_caps,
@@ -481,9 +490,9 @@ pub(super) fn spawn_session_fork(
                 .await
                 .map_err(RpcFailure::from_core)?;
             let source_thread = &read["thread"];
-            // 先找本地已完成轮次；若本地轮次为空（例如二次分叉 A->B->C），则解析继承分叉快照中的最后一个终端轮次。
+            // 先找本地已完成轮次；若本地为空但有继承历史，则精确解析锚点（绝不静默截断，无法解析时显式失败）。
             let anchor_turn = resolve_fork_anchor_turn(read_rpc, &source_id, source_thread)
-                .await
+                .await?
                 .or_else(|| warm.as_ref().and_then(|w| w.last_completed_turn_id.clone()));
 
             let catalog = connected
@@ -494,6 +503,55 @@ pub(super) fn spawn_session_fork(
             let models = protocol::parse_model_catalog(&catalog);
             let auth_missing = !models.iter().any(|m| m.available);
 
+            // 一次性选定源会话的目标策略（热分叉优先内存最新配置，冷分叉取 Core 当前源配置），
+            // 避免子会话冻结旧锚点权限或空源克隆丢失 Plan/参数/指令。
+            let source_config = &source_thread["desktop"]["configuration"];
+            let source_options = warm
+                .as_ref()
+                .map(|w| w.config_options.clone())
+                .or_else(|| source_config.get("options").cloned())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}));
+            let default_mode = backend.default_mode(connected.perm_caps);
+            let intended_mode = warm
+                .as_ref()
+                .map(|w| w.current_mode.clone())
+                .unwrap_or_else(|| {
+                    infer_mode_from_config(source_config, default_mode, connected.perm_caps)
+                });
+            let intended_effort = warm
+                .as_ref()
+                .map(|w| w.current_effort.clone())
+                .unwrap_or_else(|| {
+                    source_config["parameters"]["reasoningEffort"]
+                        .as_str()
+                        .unwrap_or("default")
+                        .to_owned()
+                });
+            let intended_model = warm
+                .as_ref()
+                .and_then(|w| w.current_model.clone())
+                .or_else(|| format_effective_model(source_config))
+                .or_else(|| {
+                    protocol::pick_default_model(
+                        &models,
+                        catalog.get("lastAcceptedModel"),
+                        None,
+                        None,
+                    )
+                    .map(|m| m.id)
+                });
+            let source_append = warm
+                .as_ref()
+                .and_then(|w| w.append_instructions.clone())
+                .or_else(|| {
+                    source_options["appendInstructions"]
+                        .as_str()
+                        .map(str::to_owned)
+                });
+            let intended_append = explicit_append.clone().or(source_append);
+
+            let is_empty_clone = anchor_turn.is_none();
             let forked_thread = if let Some(turn_id) = anchor_turn {
                 connected
                     .rpc
@@ -512,11 +570,9 @@ pub(super) fn spawn_session_fork(
                     .await
                     .map_err(RpcFailure::from_core)?
             } else {
-                // 仅在源会话完全没有任何本地或继承轮次时，克隆为空的新线程并保留其原配置。
-                let source_config = &source_thread["desktop"]["configuration"];
-                let model_ref = warm
-                    .as_ref()
-                    .and_then(|w| w.current_model.as_deref())
+                // 源会话完全无任何本地或继承轮次时克隆新线程，随后使用子线程自身 revision 复制源选项与参数。
+                let model_ref = intended_model
+                    .as_deref()
                     .and_then(|id| models.iter().find(|m| m.id == id))
                     .and_then(ModelChoice::core_model_ref)
                     .or_else(|| {
@@ -540,112 +596,114 @@ pub(super) fn spawn_session_fork(
                 .as_str()
                 .ok_or_else(|| RpcFailure::internal("Core fork did not return a thread id"))?
                 .to_owned();
-            // 优先保留分叉后 Core 冻结的有效配置，冷分叉绝不以默认 full-access 覆盖原 plan/ask 权限。
             let forked_config = &forked_thread["thread"]["desktop"]["configuration"];
-            let source_config = &source_thread["desktop"]["configuration"];
-            let effective_base_config = if forked_config.is_object() {
-                forked_config
-            } else {
-                source_config
-            };
-            let revision = effective_base_config["revision"].as_u64().unwrap_or(1);
-            let base_options = effective_base_config
+            let forked_revision = forked_config["revision"].as_u64().unwrap_or(1);
+            let forked_options = forked_config
                 .get("options")
+                .filter(|v| v.is_object())
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            let forked_mode =
+                infer_mode_from_config(forked_config, default_mode, connected.perm_caps);
+            let forked_effort = forked_config["parameters"]["reasoningEffort"]
+                .as_str()
+                .unwrap_or("default")
+                .to_owned();
+            let forked_model = format_effective_model(forked_config);
+            let forked_append = forked_options["appendInstructions"]
+                .as_str()
+                .map(str::to_owned);
+            let forked_auto_name = forked_options["automaticSessionName"].as_bool();
 
-            let preserved_mode = warm
-                .as_ref()
-                .map(|w| w.current_mode.clone())
-                .unwrap_or_else(|| {
-                    infer_mode_from_config(
-                        effective_base_config,
-                        backend.default_mode(connected.perm_caps),
-                    )
-                });
-            let preserved_effort = warm
-                .as_ref()
-                .map(|w| w.current_effort.clone())
-                .unwrap_or_else(|| {
-                    effective_base_config["parameters"]["reasoningEffort"]
-                        .as_str()
-                        .unwrap_or("default")
-                        .to_owned()
-                });
-            let preserved_model = warm
-                .as_ref()
-                .and_then(|w| w.current_model.clone())
-                .or_else(|| format_effective_model(effective_base_config))
-                .or_else(|| {
-                    protocol::pick_default_model(
-                        &models,
-                        catalog.get("lastAcceptedModel"),
-                        None,
-                        None,
-                    )
-                    .map(|m| m.id)
-                });
-
-            let append_to_apply = explicit_append
-                .clone()
-                .or_else(|| warm.as_ref().and_then(|w| w.append_instructions.clone()));
-            let needs_configure = explicit_append.is_some()
-                || backend.options.no_session_name
-                || forked_thread["thread"]["conversation"].is_null();
-
-            let (final_revision, final_options, final_mode, final_effort) = if needs_configure {
-                let model_ref = preserved_model
-                    .as_deref()
-                    .and_then(|id| models.iter().find(|m| m.id == id))
-                    .and_then(ModelChoice::core_model_ref);
-                let effective = configure_thread(
-                    &connected.rpc,
-                    ThreadConfigPatch {
-                        thread_id: &new_session_id,
-                        expected_revision: revision,
-                        base_options: Some(&base_options),
-                        append_instructions: append_to_apply.as_deref(),
-                        no_session_name: backend.options.no_session_name.then_some(true),
-                        mode: &preserved_mode,
-                        perm_caps: connected.perm_caps,
-                        model_ref: model_ref.as_ref(),
-                        reasoning_effort: Some(&preserved_effort),
-                    },
-                )
-                .await
-                .map_err(RpcFailure::from_core)?;
-                (
-                    effective["revision"].as_u64().unwrap_or(revision + 1),
-                    effective.get("options").cloned().unwrap_or(base_options),
-                    infer_mode_from_config(&effective, &preserved_mode),
-                    effective["parameters"]["reasoningEffort"]
-                        .as_str()
-                        .unwrap_or(&preserved_effort)
-                        .to_owned(),
-                )
-            } else {
-                (revision, base_options, preserved_mode, preserved_effort)
+            // 当子线程在 Core 上实际冻结的配置与目标源策略有任何不一致（或属于空源克隆/显式指令覆盖）时，
+            // 必须向 Core 显式应用目标策略，并仅回报 Core 生效后的子配置。
+            let append_differs = match (&intended_append, &forked_append) {
+                (Some(want), Some(have)) => want != have,
+                (Some(want), None) => !want.is_empty(),
+                (None, _) => false,
             };
+            let needs_configure = is_empty_clone
+                || explicit_append.is_some()
+                || forked_mode != intended_mode
+                || forked_effort != intended_effort
+                || (intended_model.is_some() && forked_model != intended_model)
+                || append_differs
+                || (backend.options.no_session_name && forked_auto_name != Some(false));
+
+            let (final_revision, final_options, final_mode, final_effort, final_model) =
+                if needs_configure {
+                    let model_ref = intended_model
+                        .as_deref()
+                        .and_then(|id| models.iter().find(|m| m.id == id))
+                        .and_then(ModelChoice::core_model_ref);
+                    let base_for_child = if is_empty_clone {
+                        &source_options
+                    } else {
+                        &forked_options
+                    };
+                    let effective = configure_thread(
+                        &connected.rpc,
+                        ThreadConfigPatch {
+                            thread_id: &new_session_id,
+                            expected_revision: forked_revision,
+                            base_options: Some(base_for_child),
+                            append_instructions: intended_append.as_deref(),
+                            no_session_name: backend.options.no_session_name.then_some(true),
+                            mode: &intended_mode,
+                            perm_caps: connected.perm_caps,
+                            model_ref: model_ref.as_ref(),
+                            reasoning_effort: Some(&intended_effort),
+                        },
+                    )
+                    .await
+                    .map_err(RpcFailure::from_core)?;
+                    (
+                        effective["revision"]
+                            .as_u64()
+                            .unwrap_or(forked_revision + 1),
+                        effective
+                            .get("options")
+                            .cloned()
+                            .unwrap_or_else(|| base_for_child.clone()),
+                        infer_mode_from_config(&effective, default_mode, connected.perm_caps),
+                        effective["parameters"]["reasoningEffort"]
+                            .as_str()
+                            .unwrap_or("default")
+                            .to_owned(),
+                        format_effective_model(&effective).or(intended_model),
+                    )
+                } else {
+                    (
+                        forked_revision,
+                        forked_options,
+                        forked_mode,
+                        forked_effort,
+                        forked_model.or(intended_model),
+                    )
+                };
 
             let _ = backend.record_session(&new_session_id, &connected.cwd, &connected.data_dir);
             let last_turn =
                 resolve_fork_anchor_turn(&connected.rpc, &new_session_id, &forked_thread["thread"])
-                    .await;
+                    .await
+                    .ok()
+                    .flatten();
 
             Ok(Box::new(SessionCreatedPayload {
                 session_id: new_session_id,
                 cwd: connected.cwd,
+                data_dir: connected.data_dir,
                 rpc: connected.rpc,
                 events: connected.events,
                 perm_caps: connected.perm_caps,
                 bounded_retry_enforced: connected.bounded_retry_enforced,
                 models,
-                current_model: preserved_model,
+                current_model: final_model,
                 current_effort: final_effort,
                 current_mode: final_mode,
                 config_revision: final_revision,
                 config_options: final_options,
-                append_instructions: append_to_apply,
+                append_instructions: intended_append,
                 auth_missing,
                 last_completed_turn_id: last_turn,
                 emit_commands: true,
@@ -663,8 +721,8 @@ pub(super) fn spawn_session_fork(
 pub(super) fn spawn_close_or_delete_open(
     backend: Arc<Backend>,
     rpc: RpcClient,
-    event_pump: tokio::task::JoinHandle<()>,
     session_id: String,
+    conn_gen: u64,
     rpc_id: Value,
     is_delete: bool,
     tx: mpsc::UnboundedSender<SessionOpOutcome>,
@@ -672,7 +730,6 @@ pub(super) fn spawn_close_or_delete_open(
     tokio::spawn(async move {
         let result = async {
             close_and_maybe_archive(&rpc, &session_id, is_delete).await?;
-            event_pump.abort();
             if is_delete {
                 backend.remove_session(&session_id);
             }
@@ -682,6 +739,7 @@ pub(super) fn spawn_close_or_delete_open(
         let _ = tx.send(SessionOpOutcome::Closed {
             rpc_id,
             session_id,
+            conn_gen: Some(conn_gen),
             result,
         });
     });
@@ -724,6 +782,7 @@ pub(super) fn spawn_delete_indexed(
         let _ = tx.send(SessionOpOutcome::Closed {
             rpc_id,
             session_id,
+            conn_gen: None,
             result,
         });
     });
@@ -734,18 +793,13 @@ async fn close_and_maybe_archive(
     session_id: &str,
     is_delete: bool,
 ) -> Result<(), RpcFailure> {
-    if let Err(error) = rpc
-        .call(
-            "areal/thread/closeResources",
-            json!({"threadId": session_id}),
-        )
-        .await
-    {
-        if is_delete {
-            return Err(RpcFailure::from_core(error));
-        }
-        eprintln!("AReaL ACP: closeResources failed for {session_id}: {error:#}");
-    }
+    // 无论是普通 session/close 还是 session/delete，closeResources 失败均必须向客户端显式报错，不谎称关闭成功。
+    rpc.call(
+        "areal/thread/closeResources",
+        json!({"threadId": session_id}),
+    )
+    .await
+    .map_err(RpcFailure::from_core)?;
     if is_delete {
         let request_id = uuid::Uuid::new_v4().to_string();
         if let Err(error) = rpc
@@ -776,27 +830,44 @@ async fn close_and_maybe_archive(
 
 /// 解析用于 `areal/thread/fork` 的最后一个已完成轮次 ID：
 /// 1. 优先读取本地 `thread.turns`；
-/// 2. 若本地为空但存在 `conversation.historySeed`，分页读取 `areal/conversation/history (view="inherited")`
-///    以支持二次分叉（A -> B -> C），必要时回落到 `conversation.origin.sourceTurnId`。
+/// 2. 若本地为空但存在 `conversation.historySeed`：
+///    - 对于 `origin.boundary == "after"`，直接使用精确的 `origin.sourceTurnId`（不受页数上限截断）；
+///    - 否则完整分页读取 `areal/conversation/history (view="inherited")` 直至 `complete == true`（无静默 64 页截断）；
+///    - 分页错误、游标循环或有继承轮次但无法解析锚点时一律显式报错，绝不静默丢弃尾部历史。
 pub(super) async fn resolve_fork_anchor_turn(
     rpc: &RpcClient,
     thread_id: &str,
     thread: &Value,
-) -> Option<String> {
+) -> Result<Option<String>, RpcFailure> {
     if let Some(local) = last_terminal_turn_id(thread) {
-        return Some(local);
+        return Ok(Some(local));
     }
-    let conversation = thread.get("conversation")?;
+    let Some(conversation) = thread.get("conversation").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
     let turn_count = conversation
         .pointer("/historySeed/turnCount")
         .and_then(Value::as_u64)
         .unwrap_or(0);
     if turn_count == 0 {
-        return None;
+        return Ok(None);
     }
+    if conversation
+        .pointer("/origin/boundary")
+        .and_then(Value::as_str)
+        == Some("after")
+        && let Some(origin_turn) = conversation
+            .pointer("/origin/sourceTurnId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(origin_turn.to_owned()));
+    }
+
     let mut cursor: Option<String> = None;
+    let mut seen_cursors: HashSet<String> = HashSet::new();
     let mut last_inherited: Option<String> = None;
-    for _ in 0..64 {
+    loop {
         let mut params = json!({
             "threadId": thread_id,
             "view": "inherited",
@@ -804,9 +875,10 @@ pub(super) async fn resolve_fork_anchor_turn(
         if let Some(ref c) = cursor {
             params["cursor"] = json!(c);
         }
-        let Ok(page) = rpc.call("areal/conversation/history", params).await else {
-            break;
-        };
+        let page = rpc
+            .call("areal/conversation/history", params)
+            .await
+            .map_err(RpcFailure::from_core)?;
         if let Some(entries) = page["data"].as_array() {
             for entry in entries {
                 if entry["sourceTurnStatus"].as_str() != Some("inProgress")
@@ -821,23 +893,27 @@ pub(super) async fn resolve_fork_anchor_turn(
             break;
         }
         match page["nextCursor"].as_str() {
-            Some(next) if !next.is_empty() => cursor = Some(next.to_owned()),
-            _ => break,
+            Some(next) if !next.is_empty() => {
+                if !seen_cursors.insert(next.to_owned()) {
+                    return Err(RpcFailure::internal(
+                        "Inherited conversation history pagination encountered a cursor cycle",
+                    ));
+                }
+                cursor = Some(next.to_owned());
+            }
+            _ => {
+                return Err(RpcFailure::internal(
+                    "Inherited conversation history returned incomplete page without nextCursor",
+                ));
+            }
         }
     }
-    last_inherited.or_else(|| {
-        (conversation
-            .pointer("/origin/boundary")
-            .and_then(Value::as_str)
-            == Some("after"))
-        .then(|| {
-            conversation
-                .pointer("/origin/sourceTurnId")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .flatten()
+    last_inherited.ok_or_else(|| {
+        RpcFailure::internal(format!(
+            "Failed to resolve fork anchor for thread '{thread_id}' with {turn_count} inherited turns"
+        ))
     })
+    .map(Some)
 }
 
 pub(super) fn format_effective_model(config: &Value) -> Option<String> {
@@ -847,15 +923,21 @@ pub(super) fn format_effective_model(config: &Value) -> Option<String> {
     Some(format!("{provider_id}:{model_id}"))
 }
 
-pub(super) fn infer_mode_from_config(config: &Value, default_mode: &str) -> String {
+pub(super) fn infer_mode_from_config(
+    config: &Value,
+    default_mode: &str,
+    perm_caps: CorePermissionCapabilities,
+) -> String {
     let options = &config["options"];
     if config["readOnly"] == true || options["readOnly"] == true {
         return "plan".into();
     }
     match options["permissionPreset"].as_str() {
         Some("ask") => return "ask".into(),
-        Some("autoReview") => return "auto".into(),
-        Some("fullAccess") => return "full-access".into(),
+        Some("autoReview") if perm_caps.supports_mode("auto") => return "auto".into(),
+        Some("fullAccess") if perm_caps.supports_mode("full-access") => {
+            return "full-access".into();
+        }
         _ => {}
     }
     if options["approvalTools"]
@@ -864,7 +946,11 @@ pub(super) fn infer_mode_from_config(config: &Value, default_mode: &str) -> Stri
     {
         return "ask".into();
     }
-    default_mode.to_owned()
+    if perm_caps.supports_mode(default_mode) {
+        default_mode.to_owned()
+    } else {
+        "ask".into()
+    }
 }
 
 pub(super) fn last_terminal_turn_id(thread: &Value) -> Option<String> {

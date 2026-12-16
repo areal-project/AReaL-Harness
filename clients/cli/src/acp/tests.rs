@@ -34,6 +34,8 @@ enum TurnBehavior {
     QuestionThenComplete,
     SlowStreamForCancel,
     DelayedStartWithForeignEvents,
+    DelayedConflictWithForeignTurn,
+    PersistThenDropSocketBeforeReply,
     WatchdogRetryLoop,
     RateLimited429 {
         retry_after_ms: u64,
@@ -51,15 +53,27 @@ struct FakeCoreState {
     bounded_retry_enforced: bool,
     threads: Arc<Mutex<HashMap<String, Value>>>,
     inherited_history: Arc<Mutex<HashMap<String, Vec<Value>>>>,
+    inherited_page_size: Arc<AtomicU64>,
+    fail_history_on_page: Arc<AtomicU64>,
+    fork_freezes_anchor_config: Arc<AtomicBool>,
+    turn_frozen_configs: Arc<Mutex<HashMap<String, Value>>>,
+    request_receipts: Arc<Mutex<HashMap<String, Value>>>,
     next_behavior: Arc<Mutex<TurnBehavior>>,
     reject_archive: Arc<AtomicBool>,
+    reject_close_resources: Arc<AtomicBool>,
+    reject_interrupt: Arc<AtomicBool>,
     reject_interaction_respond: Arc<AtomicBool>,
     emit_compacted_event: Arc<AtomicBool>,
+    compact_reply_first: Arc<AtomicBool>,
+    context_read_disconnect_once: Arc<AtomicBool>,
+    close_resources_gate: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
+    close_resources_entered: Arc<tokio::sync::Notify>,
     delay_start_ms: Arc<AtomicU64>,
     broadcast_tx: tokio::sync::broadcast::Sender<Value>,
     recorded_configures: Arc<Mutex<Vec<Value>>>,
     recorded_interactions: Arc<Mutex<Vec<Value>>>,
     recorded_interrupts: Arc<Mutex<Vec<Value>>>,
+    recorded_request_reads: Arc<Mutex<Vec<Value>>>,
     recorded_forks: Arc<Mutex<Vec<Value>>>,
     recorded_compacts: Arc<Mutex<Vec<Value>>>,
     recorded_closes: Arc<Mutex<Vec<Value>>>,
@@ -80,15 +94,27 @@ impl FakeCoreState {
             bounded_retry_enforced: true,
             threads: Arc::new(Mutex::new(HashMap::new())),
             inherited_history: Arc::new(Mutex::new(HashMap::new())),
+            inherited_page_size: Arc::new(AtomicU64::new(0)),
+            fail_history_on_page: Arc::new(AtomicU64::new(0)),
+            fork_freezes_anchor_config: Arc::new(AtomicBool::new(false)),
+            turn_frozen_configs: Arc::new(Mutex::new(HashMap::new())),
+            request_receipts: Arc::new(Mutex::new(HashMap::new())),
             next_behavior: Arc::new(Mutex::new(TurnBehavior::FullTurnWithTools)),
             reject_archive: Arc::new(AtomicBool::new(false)),
+            reject_close_resources: Arc::new(AtomicBool::new(false)),
+            reject_interrupt: Arc::new(AtomicBool::new(false)),
             reject_interaction_respond: Arc::new(AtomicBool::new(false)),
             emit_compacted_event: Arc::new(AtomicBool::new(true)),
+            compact_reply_first: Arc::new(AtomicBool::new(false)),
+            context_read_disconnect_once: Arc::new(AtomicBool::new(false)),
+            close_resources_gate: Arc::new(Mutex::new(None)),
+            close_resources_entered: Arc::new(tokio::sync::Notify::new()),
             delay_start_ms: Arc::new(AtomicU64::new(0)),
             broadcast_tx,
             recorded_configures: Arc::new(Mutex::new(Vec::new())),
             recorded_interactions: Arc::new(Mutex::new(Vec::new())),
             recorded_interrupts: Arc::new(Mutex::new(Vec::new())),
+            recorded_request_reads: Arc::new(Mutex::new(Vec::new())),
             recorded_forks: Arc::new(Mutex::new(Vec::new())),
             recorded_compacts: Arc::new(Mutex::new(Vec::new())),
             recorded_closes: Arc::new(Mutex::new(Vec::new())),
@@ -148,10 +174,11 @@ struct LoopbackCoreConnector {
 }
 
 impl WorkspaceConnector for LoopbackCoreConnector {
-    fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()> {
+    fn shutdown<'a>(&'a self) -> BoxFuture<'a, Result<()>> {
         let called = self.state.shutdown_called.clone();
         Box::pin(async move {
             called.store(true, Ordering::SeqCst);
+            Ok(())
         })
     }
 
@@ -302,15 +329,53 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                         .get(tid)
                                         .cloned()
                                         .unwrap_or_default();
+                                    let page_size = server_state.inherited_page_size.load(Ordering::SeqCst) as usize;
+                                    let offset: usize = params["cursor"]
+                                        .as_str()
+                                        .and_then(|c| c.strip_prefix("page-"))
+                                        .and_then(|n| n.parse().ok())
+                                        .unwrap_or(0);
+                                    let page_num = if page_size > 0 { offset / page_size + 1 } else { 1 };
+                                    let fail_on = server_state.fail_history_on_page.load(Ordering::SeqCst) as usize;
+                                    if fail_on > 0 && page_num == fail_on {
+                                        if let Some(id) = id {
+                                            let err = json!({
+                                                "id": id,
+                                                "error": {"code": -32603, "message": "simulated history read failure"}
+                                            });
+                                            let _ = ws.send(Wire::Text(err.to_string().into())).await;
+                                        }
+                                        continue;
+                                    }
+                                    let (slice, complete, next_cursor) = if page_size > 0 && offset < entries.len() {
+                                        let end = (offset + page_size).min(entries.len());
+                                        let done = end >= entries.len();
+                                        let next = if done { Value::Null } else { json!(format!("page-{end}")) };
+                                        (entries[offset..end].to_vec(), done, next)
+                                    } else {
+                                        (entries.clone(), true, Value::Null)
+                                    };
                                     if let Some(frame) = reply(
                                         id,
                                         json!({
                                             "snapshotId": if entries.is_empty() { Value::Null } else { json!("snap-1") },
-                                            "data": entries,
-                                            "complete": true,
-                                            "nextCursor": Value::Null,
+                                            "data": slice,
+                                            "complete": complete,
+                                            "nextCursor": next_cursor,
                                         }),
                                     ) {
+                                        let _ = ws.send(Wire::Text(frame.to_string().into())).await;
+                                    }
+                                }
+                                "areal/request/read" => {
+                                    server_state.recorded_request_reads.lock().await.push(params.clone());
+                                    let req_id = params["requestId"].as_str().unwrap_or("");
+                                    let found = server_state.request_receipts.lock().await.get(req_id).cloned();
+                                    let data = match found {
+                                        Some(entry) => vec![entry],
+                                        None => Vec::new(),
+                                    };
+                                    if let Some(frame) = reply(id, json!({"data": data, "capacity": 1024})) {
                                         let _ = ws.send(Wire::Text(frame.to_string().into())).await;
                                     }
                                 }
@@ -383,11 +448,19 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                     let source = server_state.threads.lock().await.get(source_id).cloned();
                                     let n = server_state.seq.fetch_add(1, Ordering::Relaxed);
                                     let new_id = format!("thread-fork-{n}");
-                                    // 严格模拟真实 Core：fork 线程本地 turns 为空，历史在 conversation.historySeed + inherited_history 中！
-                                    let source_cfg = source
-                                        .as_ref()
-                                        .and_then(|s| s.pointer("/desktop/configuration"))
-                                        .cloned()
+                                    // 可选模拟真实 Core：fork 冻结锚点 Turn 时的配置，即使源线程之后切了 mode！
+                                    let frozen_cfg = if server_state.fork_freezes_anchor_config.load(Ordering::SeqCst) {
+                                        server_state.turn_frozen_configs.lock().await.get(&anchor_tid).cloned()
+                                    } else {
+                                        None
+                                    };
+                                    let source_cfg = frozen_cfg
+                                        .or_else(|| {
+                                            source
+                                                .as_ref()
+                                                .and_then(|s| s.pointer("/desktop/configuration"))
+                                                .cloned()
+                                        })
                                         .unwrap_or_else(|| json!({"revision": 1, "options": {}, "parameters": {}}));
                                     let mut inherited = server_state
                                         .inherited_history
@@ -444,6 +517,20 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                 }
                                 "areal/thread/closeResources" => {
                                     server_state.recorded_closes.lock().await.push(params.clone());
+                                    if let Some(gate) = server_state.close_resources_gate.lock().await.clone() {
+                                        server_state.close_resources_entered.notify_waiters();
+                                        gate.notified().await;
+                                    }
+                                    if server_state.reject_close_resources.load(Ordering::SeqCst) {
+                                        if let Some(id) = id {
+                                            let err = json!({
+                                                "id": id,
+                                                "error": {"code": -32603, "message": "failed to close managed process from old runtime epoch"}
+                                            });
+                                            let _ = ws.send(Wire::Text(err.to_string().into())).await;
+                                        }
+                                        continue;
+                                    }
                                     if let Some(frame) = reply(id, json!({})) {
                                         let _ = ws.send(Wire::Text(frame.to_string().into())).await;
                                     }
@@ -467,6 +554,14 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                     }
                                 }
                                 "areal/context/read" => {
+                                    if server_state
+                                        .context_read_disconnect_once
+                                        .swap(false, Ordering::SeqCst)
+                                    {
+                                        // 模拟 turn/completed 之后、可选 usage 查询期间 WebSocket 立刻断开。
+                                        let _ = ws.close(None).await;
+                                        break;
+                                    }
                                     if let Some(frame) = reply(
                                         id,
                                         json!({
@@ -483,35 +578,88 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                 "areal/context/compact" => {
                                     server_state.recorded_compacts.lock().await.push(params.clone());
                                     let tid = params["threadId"].as_str().unwrap_or("").to_owned();
-                                    // 模拟真实 Core：先广播权威通知 `areal/context/compacted`，再返回 `context_read` 快照！
-                                    if server_state.emit_compacted_event.load(Ordering::SeqCst) {
-                                        let ev = json!({
-                                            "method": "areal/context/compacted",
-                                            "params": {
-                                                "threadId": tid,
-                                                "beforeBytes": 4096,
-                                                "afterBytes": 1024,
-                                                "durationMs": 12
-                                            }
-                                        });
-                                        let _ = ws.send(Wire::Text(ev.to_string().into())).await;
-                                    }
-                                    if let Some(frame) = reply(
+                                    let ev = json!({
+                                        "method": "areal/context/compacted",
+                                        "params": {
+                                            "threadId": tid,
+                                            "beforeBytes": 4096,
+                                            "afterBytes": 1024,
+                                            "durationMs": 12
+                                        }
+                                    });
+                                    let reply_frame = reply(
                                         id,
                                         json!({
                                             "budget": {"estimatedInputTokens": 120, "windowTokens": 128000},
                                             "view": []
                                         }),
-                                    ) {
-                                        let _ = ws.send(Wire::Text(frame.to_string().into())).await;
+                                    );
+                                    if server_state.compact_reply_first.load(Ordering::SeqCst) {
+                                        // 模拟回执先于广播事件到达的乱序场景！
+                                        if let Some(frame) = reply_frame {
+                                            let _ = ws.send(Wire::Text(frame.to_string().into())).await;
+                                        }
+                                        if server_state.emit_compacted_event.load(Ordering::SeqCst) {
+                                            let _ = ws.send(Wire::Text(ev.to_string().into())).await;
+                                        }
+                                    } else {
+                                        if server_state.emit_compacted_event.load(Ordering::SeqCst) {
+                                            let _ = ws.send(Wire::Text(ev.to_string().into())).await;
+                                        }
+                                        if let Some(frame) = reply_frame {
+                                            let _ = ws.send(Wire::Text(frame.to_string().into())).await;
+                                        }
                                     }
                                 }
                                 "areal/turn/start" => {
                                     let tid = params["threadId"].as_str().unwrap_or("").to_owned();
+                                    let req_id = params["requestId"].as_str().unwrap_or("").to_owned();
                                     let n = server_state.seq.fetch_add(1, Ordering::Relaxed);
                                     let turn_id = format!("turn-{n}");
                                     let behavior = server_state.next_behavior.lock().await.clone();
                                     let delay = server_state.delay_start_ms.load(Ordering::SeqCst);
+
+                                    if matches!(behavior, TurnBehavior::DelayedConflictWithForeignTurn) {
+                                        // 模拟共享线程已有外部客户端运行中的 Turn；本连接 start 延迟后返回冲突，无回执落盘！
+                                        if let Some(t) = server_state.threads.lock().await.get_mut(&tid) {
+                                            t["turns"]
+                                                .as_array_mut()
+                                                .unwrap()
+                                                .push(json!({"id": "foreign-active-turn", "status": "inProgress"}));
+                                        }
+                                        tokio::time::sleep(Duration::from_millis(delay.max(250))).await;
+                                        if let Some(id) = id {
+                                            let err = json!({
+                                                "id": id,
+                                                "error": {"code": -32009, "message": "CONFLICT: another turn is active"}
+                                            });
+                                            let _ = ws.send(Wire::Text(err.to_string().into())).await;
+                                        }
+                                        continue;
+                                    }
+
+                                    if matches!(behavior, TurnBehavior::PersistThenDropSocketBeforeReply) {
+                                        // 模拟 Core 已持久化受理回执并激活 Turn，但在发回执前断开了 WebSocket！
+                                        if !req_id.is_empty() {
+                                            server_state.request_receipts.lock().await.insert(
+                                                req_id.clone(),
+                                                json!({
+                                                    "threadId": tid,
+                                                    "requestId": req_id,
+                                                    "method": "areal/turn/start",
+                                                    "result": {"turn": {"id": turn_id}}
+                                                }),
+                                            );
+                                        }
+                                        if let Some(t) = server_state.threads.lock().await.get_mut(&tid) {
+                                            t["turns"]
+                                                .as_array_mut()
+                                                .unwrap()
+                                                .push(json!({"id": turn_id, "status": "inProgress"}));
+                                        }
+                                        let _ = ws.close(None).await;
+                                        break;
+                                    }
 
                                     if matches!(behavior, TurnBehavior::DelayedStartWithForeignEvents) {
                                         // 先推送属于外部客户端轮次的事件 + 本轮提前到达的事件，再延迟返回 turn/start 回执！
@@ -552,7 +700,24 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                     if delay > 0 {
                                         tokio::time::sleep(Duration::from_millis(delay)).await;
                                     }
+                                    if !req_id.is_empty() {
+                                        server_state.request_receipts.lock().await.insert(
+                                            req_id.clone(),
+                                            json!({
+                                                "threadId": tid,
+                                                "requestId": req_id,
+                                                "method": "areal/turn/start",
+                                                "result": {"turn": {"id": turn_id}}
+                                            }),
+                                        );
+                                    }
                                     if let Some(t) = server_state.threads.lock().await.get_mut(&tid) {
+                                        let cfg_snapshot = t["desktop"]["configuration"].clone();
+                                        server_state
+                                            .turn_frozen_configs
+                                            .lock()
+                                            .await
+                                            .insert(turn_id.clone(), cfg_snapshot);
                                         t["turns"].as_array_mut().unwrap().push(json!({"id": turn_id, "status": "inProgress"}));
                                     }
                                     if let Some(frame) = reply(id, json!({"turn": {"id": turn_id}})) {
@@ -738,7 +903,11 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                             });
                                             let _ = ws.send(Wire::Text(ev.to_string().into())).await;
                                         }
-                                        TurnBehavior::DelayedStartWithForeignEvents => unreachable!(),
+                                        TurnBehavior::DelayedStartWithForeignEvents
+                                        | TurnBehavior::DelayedConflictWithForeignTurn
+                                        | TurnBehavior::PersistThenDropSocketBeforeReply => {
+                                            unreachable!()
+                                        }
                                     }
                                 }
                                 "areal/interaction/respond" => {
@@ -770,10 +939,23 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                 }
                                 "turn/interrupt" => {
                                     server_state.recorded_interrupts.lock().await.push(params.clone());
+                                    if server_state.reject_interrupt.load(Ordering::SeqCst) {
+                                        if let Some(id) = id {
+                                            let err = json!({
+                                                "id": id,
+                                                "error": {"code": -32004, "message": "control permits exhausted"}
+                                            });
+                                            let _ = ws.send(Wire::Text(err.to_string().into())).await;
+                                        }
+                                        continue;
+                                    }
                                     if let Some(frame) = reply(id, json!({})) {
                                         let _ = ws.send(Wire::Text(frame.to_string().into())).await;
                                     }
-                                    if let Some((tid, turn_id)) = waiting_cancel_turn.take() {
+                                    if let Some((tid, turn_id)) = waiting_cancel_turn
+                                        .take()
+                                        .or_else(|| pending_turn_after_interaction.take())
+                                    {
                                         let done = json!({
                                             "method": "turn/completed",
                                             "params": {
@@ -924,7 +1106,7 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
     let session_id = created["result"]["sessionId"].as_str().unwrap().to_owned();
     let _ = client.recv().await; // available_commands_update
 
-    // 1. Full turn with tools, diffs, usage
+    // 1. Full turn with tools, diffs, thought, message, exit code, and usage values (Blocker 11 restored!)
     let (prompt_res, updates) = client
         .call_collecting(
             3,
@@ -933,19 +1115,54 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         )
         .await;
     assert_eq!(prompt_res["result"]["stopReason"], "end_turn");
-    assert!(
-        updates
-            .iter()
-            .any(|u| u["params"]["update"]["sessionUpdate"] == "plan")
-    );
-    assert!(
-        updates
-            .iter()
-            .any(|u| u["params"]["update"]["sessionUpdate"] == "usage_update")
-    );
+    assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "plan"
+            && u["params"]["update"]["entries"][0]["content"] == "Inspect and edit"
+    }));
+    assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "agent_thought_chunk"
+            && u["params"]["update"]["content"]["text"] == "Planning edits..."
+    }));
+    assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            && u["params"]["update"]["content"]["text"] == "All done."
+    }));
+    assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "tool_call"
+            && u["params"]["update"]["kind"] == "execute"
+            && u["params"]["update"]["status"] == "in_progress"
+    }));
+    assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "tool_call_update"
+            && u["params"]["update"]["kind"] == "execute"
+            && u["params"]["update"]["status"] == "completed"
+            && u["params"]["update"]["rawOutput"]["exitCode"] == 0
+            && u["params"]["update"]["rawOutput"]["stdout"] == "hello\n"
+    }));
+    assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "tool_call_update"
+            && u["params"]["update"]["kind"] == "edit"
+            && u["params"]["update"]["content"][0]["type"] == "diff"
+            && u["params"]["update"]["content"][0]["path"] == "note.txt"
+            && u["params"]["update"]["content"][0]["oldText"].is_null()
+            && u["params"]["update"]["content"][0]["newText"] == "v1\n"
+    }));
+    assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "tool_call_update"
+            && u["params"]["update"]["kind"] == "edit"
+            && u["params"]["update"]["content"][0]["type"] == "diff"
+            && u["params"]["update"]["content"][0]["oldText"] == "v1"
+            && u["params"]["update"]["content"][0]["newText"] == "v2"
+    }));
+    assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "usage_update"
+            && u["params"]["update"]["used"] == 420
+            && u["params"]["update"]["size"] == 128000
+    }));
 
-    // 2. Finding 12: /compact emits EXACTLY ONE compaction_update with stable string compactionId
-    let (compact_res, compact_updates) = client
+    // 2. Blocker 9: /compact emits EXACTLY ONE compaction_update in BOTH event-first AND reply-first orderings,
+    // verified including trailing frames via a barrier RPC!
+    let (compact_res, mut compact_updates) = client
         .call_collecting(
             4,
             "session/prompt",
@@ -953,6 +1170,10 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         )
         .await;
     assert_eq!(compact_res["result"]["stopReason"], "end_turn");
+    let (_, after_event_first) = client
+        .call_collecting(40, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    compact_updates.extend(after_event_first);
     let compactions: Vec<&Value> = compact_updates
         .iter()
         .filter(|u| u["params"]["update"]["sessionUpdate"] == "compaction_update")
@@ -960,7 +1181,7 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
     assert_eq!(
         compactions.len(),
         1,
-        "manual /compact must emit exactly one compaction_update"
+        "event-first /compact must emit exactly one compaction_update including trailing frames"
     );
     assert!(
         compactions[0]["params"]["update"]["compactionId"]
@@ -968,6 +1189,99 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
             .is_some_and(|id| !id.is_empty())
     );
     assert_eq!(compactions[0]["params"]["update"]["beforeBytes"], 4096);
+
+    // Reply-first ordering: RPC reply arrives BEFORE delayed areal/context/compacted notification!
+    state.compact_reply_first.store(true, Ordering::SeqCst);
+    let (compact_res2, mut compact_updates2) = client
+        .call_collecting(
+            41,
+            "session/prompt",
+            json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "/compact"}]}),
+        )
+        .await;
+    assert_eq!(compact_res2["result"]["stopReason"], "end_turn");
+    // Flush the Core event pump by issuing a real Core RPC barrier (set_config_option) so any late notification would surface!
+    let (_, after_reply_first) = client
+        .call_collecting(
+            42,
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": "mode", "value": "full-access"}),
+        )
+        .await;
+    let _ = client.recv().await; // config_option_update
+    compact_updates2.extend(after_reply_first);
+    let compactions2: Vec<&Value> = compact_updates2
+        .iter()
+        .filter(|u| u["params"]["update"]["sessionUpdate"] == "compaction_update")
+        .collect();
+    assert_eq!(
+        compactions2.len(),
+        1,
+        "reply-first /compact must suppress late duplicate compaction_update: {compactions2:?}"
+    );
+    state.compact_reply_first.store(false, Ordering::SeqCst);
+
+    // 2b. Blocker 11: Real session/cancel test holding stream until Core receives turn/interrupt for admitted turn!
+    *state.next_behavior.lock().await = TurnBehavior::SlowStreamForCancel;
+    let interrupts_before = state.recorded_interrupts.lock().await.len();
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 43, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hold stream"}]}}))
+        .await;
+    let first_chunk = client.recv().await;
+    assert_eq!(
+        first_chunk["params"]["update"]["sessionUpdate"],
+        "agent_message_chunk"
+    );
+    assert_eq!(
+        first_chunk["params"]["update"]["content"]["text"],
+        "Starting..."
+    );
+    assert_eq!(
+        state.recorded_interrupts.lock().await.len(),
+        interrupts_before,
+        "stream must stay held until session/cancel triggers turn/interrupt"
+    );
+    client
+        .send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}}))
+        .await;
+    let cancel_res = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(43)) {
+            break f;
+        }
+    };
+    assert_eq!(cancel_res["result"]["stopReason"], "cancelled");
+    let interrupts_after = state.recorded_interrupts.lock().await.clone();
+    assert_eq!(interrupts_after.len(), interrupts_before + 1);
+    assert_eq!(interrupts_after.last().unwrap()["threadId"], session_id);
+    assert!(
+        interrupts_after.last().unwrap()["turnId"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("turn-"))
+    );
+
+    // 2c. Blocker 11: Restored wrong-cwd and unknown session/resume assertions!
+    let other_workspace = dir.path().join("other-workspace");
+    std::fs::create_dir_all(&other_workspace).unwrap();
+    let (unknown_res, _) = client
+        .call_collecting(
+            44,
+            "session/resume",
+            json!({"sessionId": "nonexistent-session", "cwd": workspace}),
+        )
+        .await;
+    assert_eq!(unknown_res["error"]["data"]["code"], "session_not_found");
+    let (wrong_cwd_res, _) = client
+        .call_collecting(
+            45,
+            "session/resume",
+            json!({"sessionId": session_id, "cwd": other_workspace}),
+        )
+        .await;
+    assert_eq!(
+        wrong_cwd_res["error"]["data"]["code"],
+        "session_in_other_folder"
+    );
 
     // 3. Finding 13: set alpha to medium -> switch to beta (which only allows low/high/max) resets effort cleanly
     let (set_med, _) = client
@@ -1112,10 +1426,81 @@ async fn finding1_mandatory_one_time_approval_never_becomes_blanket_grant_and_re
         "allowSession"
     );
 
-    // Additional note: rejected interaction respond (e.g. >4096B form) surfaces error cleanly without hanging!
+    // Blocker 11 restored: full allow_once, reject_once, and accepted elicitation round-trips!
+    *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
+        tool: "run_command".into(),
+        remember_allowed: false,
+    };
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 100, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "allow once"}]}}))
+        .await;
+    let p_once = client.recv().await;
+    assert_eq!(p_once["method"], "session/request_permission");
+    client
+        .send(json!({"jsonrpc": "2.0", "id": p_once["id"], "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}}))
+        .await;
+    let res_once = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(100)) {
+            break f;
+        }
+    };
+    assert_eq!(res_once["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        state.recorded_interactions.lock().await.last().unwrap()["decision"],
+        "allowOnce"
+    );
+
+    *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
+        tool: "run_command".into(),
+        remember_allowed: false,
+    };
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 101, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "reject once"}]}}))
+        .await;
+    let p_rej = client.recv().await;
+    assert_eq!(p_rej["method"], "session/request_permission");
+    client
+        .send(json!({"jsonrpc": "2.0", "id": p_rej["id"], "result": {"outcome": {"outcome": "selected", "optionId": "reject_once"}}}))
+        .await;
+    let res_rej = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(101)) {
+            break f;
+        }
+    };
+    assert_eq!(res_rej["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        state.recorded_interactions.lock().await.last().unwrap()["decision"],
+        "deny"
+    );
+
+    *state.next_behavior.lock().await = TurnBehavior::QuestionThenComplete;
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 102, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "accept elicit"}]}}))
+        .await;
+    let q_ok = client.recv().await;
+    assert_eq!(q_ok["method"], "elicitation/create");
+    client
+        .send(json!({"jsonrpc": "2.0", "id": q_ok["id"], "result": {"action": "accept", "content": {"env": "staging"}}}))
+        .await;
+    let res_q = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(102)) {
+            break f;
+        }
+    };
+    assert_eq!(res_q["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        state.recorded_interactions.lock().await.last().unwrap()["answers"]["env"],
+        "staging"
+    );
+
+    // Additional note + Blocker 5: rejected interaction respond (>4096B form) interrupts Core turn and waits for turn/completed before surfacing error!
     state
         .reject_interaction_respond
         .store(true, Ordering::SeqCst);
+    let interrupts_before_reject = state.recorded_interrupts.lock().await.len();
     *state.next_behavior.lock().await = TurnBehavior::QuestionThenComplete;
     client
         .send(json!({"jsonrpc": "2.0", "id": 12, "method": "session/prompt", "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "ask big"}]}}))
@@ -1125,12 +1510,21 @@ async fn finding1_mandatory_one_time_approval_never_becomes_blanket_grant_and_re
     client
         .send(json!({"jsonrpc": "2.0", "id": q["id"], "result": {"action": "accept", "content": {"env": "x".repeat(5000)}}}))
         .await;
-    let err_frame = client.recv().await;
-    assert_eq!(err_frame["id"], 12);
+    let err_frame = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(12)) {
+            break f;
+        }
+    };
     assert_eq!(err_frame["error"]["code"], protocol::ERR_INVALID_PARAMS);
     assert_eq!(
         err_frame["error"]["data"]["code"],
         "interaction_response_rejected"
+    );
+    assert_eq!(
+        state.recorded_interrupts.lock().await.len(),
+        interrupts_before_reject + 1,
+        "Core turn must be confirmed interrupted before settling interaction_response_rejected"
     );
 
     client.close().await;
@@ -1176,7 +1570,16 @@ async fn finding3_idle_observer_ignores_foreign_interaction_and_buffers_until_st
             }
         }
     }));
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    // Deterministic barrier (no sleep): issue a real Core RPC on the same WebSocket so the event pump flushes!
+    let (barrier_res, _) = client
+        .call_collecting(
+            20,
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": "mode", "value": "full-access"}),
+        )
+        .await;
+    assert!(barrier_res["result"].is_object());
+    let _ = client.recv().await;
     assert!(
         state.recorded_interrupts.lock().await.is_empty(),
         "idle ACP observer must NEVER interrupt another client's turn"
@@ -1245,22 +1648,58 @@ async fn finding4_and_5_close_settles_prompt_once_rejects_busy_resume_and_delete
     assert_eq!(busy_res["id"], 11);
     assert_eq!(busy_res["error"]["data"]["code"], "session_busy");
 
-    // 2. Send session/close while prompt 10 is active -> prompt 10 settles ONCE (cancelled) BEFORE close 12 replies!
+    // 2. Send session/close while prompt 10 is active -> prompt 10 settles ONCE (cancelled) STRICTLY BEFORE close 12 replies!
     client
         .send(json!({"jsonrpc": "2.0", "id": 12, "method": "session/close", "params": {"sessionId": session_id}}))
         .await;
-    let mut got_prompt = None;
-    let mut got_close = None;
-    while got_prompt.is_none() || got_close.is_none() {
+    let mut replies = Vec::new();
+    while !replies
+        .iter()
+        .any(|f: &Value| f.get("id") == Some(&json!(12)))
+    {
         let f = client.recv().await;
-        if f.get("id") == Some(&json!(10)) {
-            got_prompt = Some(f);
-        } else if f.get("id") == Some(&json!(12)) {
-            got_close = Some(f);
+        if f.get("method").is_none() {
+            replies.push(f);
         }
     }
-    assert_eq!(got_prompt.unwrap()["result"]["stopReason"], "cancelled");
-    assert!(got_close.unwrap()["result"].is_object());
+    // Barrier RPC to prove no late duplicate prompt/close reply was queued!
+    let (_, trailing) = client
+        .call_collecting(120, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    for f in trailing {
+        if f.get("method").is_none() {
+            replies.push(f);
+        }
+    }
+    let prompt_indices: Vec<usize> = replies
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| (f.get("id") == Some(&json!(10))).then_some(i))
+        .collect();
+    let close_indices: Vec<usize> = replies
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| (f.get("id") == Some(&json!(12))).then_some(i))
+        .collect();
+    assert_eq!(
+        prompt_indices.len(),
+        1,
+        "prompt must settle exactly once: {replies:?}"
+    );
+    assert_eq!(
+        close_indices.len(),
+        1,
+        "close must reply exactly once: {replies:?}"
+    );
+    assert!(
+        prompt_indices[0] < close_indices[0],
+        "prompt reply must precede close reply: {replies:?}"
+    );
+    assert_eq!(
+        replies[prompt_indices[0]]["result"]["stopReason"],
+        "cancelled"
+    );
+    assert!(replies[close_indices[0]]["result"].is_object());
 
     // 3. Finding 5: close -> delete resolves indexed session; archive refusal returns error & keeps index!
     state.reject_archive.store(true, Ordering::SeqCst);
@@ -1491,7 +1930,22 @@ async fn finding8_9_10_capability_gating_persistent_watchdog_bound_and_auth_refr
     let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
     let _ = client.recv().await;
 
-    // Finding 8: selecting unsupported 'auto' fails without issuing any configure call!
+    // Blocker 7: false/false capabilities must hide AND reject BOTH 'auto' and 'full-access' (defaulting to 'ask')!
+    let mode_opt = created["result"]["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "mode")
+        .unwrap();
+    assert_eq!(mode_opt["currentValue"], "ask");
+    let offered_modes: Vec<&str> = mode_opt["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| o["value"].as_str())
+        .collect();
+    assert_eq!(offered_modes, vec!["ask", "plan"]);
+
     let before_cfgs = state.recorded_configures.lock().await.len();
     let (auto_err, _) = client
         .call_collecting(
@@ -1501,6 +1955,14 @@ async fn finding8_9_10_capability_gating_persistent_watchdog_bound_and_auth_refr
         )
         .await;
     assert_eq!(auto_err["error"]["code"], protocol::ERR_INVALID_PARAMS);
+    let (full_err, _) = client
+        .call_collecting(
+            30,
+            "session/set_config_option",
+            json!({"sessionId": sid, "configId": "mode", "value": "full-access"}),
+        )
+        .await;
+    assert_eq!(full_err["error"]["code"], protocol::ERR_INVALID_PARAMS);
     assert_eq!(state.recorded_configures.lock().await.len(), before_cfgs);
 
     // Finding 10: selecting unavailable provider model returns -32000 Authentication required!
@@ -1541,18 +2003,18 @@ async fn finding8_9_10_capability_gating_persistent_watchdog_bound_and_auth_refr
     assert!(now_ok["result"].is_object());
     let _ = client.recv().await;
 
-    // Finding 9: persistent shared Core emitting watchdogRetry >= 5 is bounded by ACP and returns rate_limit_exceeded!
+    // Blocker 8: generic persistent watchdogRetry (transport/timeout without 429 evidence) must NOT be misclassified as rate_limit_exceeded!
     *state.next_behavior.lock().await = TurnBehavior::WatchdogRetryLoop;
-    let (rl_err, _) = client
+    let (net_err, _) = client
         .call_collecting(
             7,
             "session/prompt",
-            json!({"sessionId": sid, "prompt": [{"type": "text", "text": "loop 429"}]}),
+            json!({"sessionId": sid, "prompt": [{"type": "text", "text": "loop transport failure"}]}),
         )
         .await;
-    assert_eq!(rl_err["error"]["code"], protocol::ERR_INTERNAL);
-    assert_eq!(rl_err["error"]["data"]["code"], "rate_limit_exceeded");
-    assert_eq!(rl_err["error"]["data"]["permanent"], false);
+    assert_eq!(net_err["error"]["code"], protocol::ERR_INTERNAL);
+    assert_eq!(net_err["error"]["data"]["code"], "network_retry_exhausted");
+    assert_eq!(net_err["error"]["data"]["permanent"], false);
 
     client.close().await;
 }
@@ -1669,6 +2131,465 @@ async fn error_classification_auth_rate_limit_quota_and_stop_reasons() {
         )
         .await;
     assert_eq!(tok["result"]["stopReason"], "max_tokens");
+
+    client.close().await;
+}
+
+#[tokio::test]
+async fn blocker2_warm_mode_change_fork_cold_empty_plan_fork_and_long_or_failing_inherited_history()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    let data_dir = dir.path().join("data");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    // 启用真实 Core 冻结锚点配置的行为：Turn 完成时记录 Full Access，后续切 Plan 后 fork 子线程初始仍冻结 Full Access。
+    state
+        .fork_freezes_anchor_config
+        .store(true, Ordering::SeqCst);
+
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(data_dir.clone()),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let _ = client
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd": workspace}))
+        .await;
+    let id_a = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+
+    // 1. Complete Full Access turn in A, then switch A to Plan WITHOUT another turn, then warm-fork A -> B.
+    let (t1, _) = client
+        .call_collecting(
+            3,
+            "session/prompt",
+            json!({"sessionId": id_a, "prompt": [{"type": "text", "text": "writable turn"}]}),
+        )
+        .await;
+    assert_eq!(t1["result"]["stopReason"], "end_turn");
+    let (set_plan, _) = client
+        .call_collecting(
+            4,
+            "session/set_config_option",
+            json!({"sessionId": id_a, "configId": "mode", "value": "plan"}),
+        )
+        .await;
+    assert!(set_plan["result"].is_object());
+    let _ = client.recv().await;
+
+    let (fork_b, _) = client
+        .call_collecting(
+            5,
+            "session/fork",
+            json!({"sessionId": id_a, "cwd": workspace}),
+        )
+        .await;
+    let id_b = fork_b["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+    // 子线程在 Core 上实际生效的配置必须同步为 readOnly=true（Plan），绝不允许表面报 Plan 实际跑 Full Access！
+    let b_cfg = state.threads.lock().await[&id_b]["desktop"]["configuration"].clone();
+    assert_eq!(
+        b_cfg["options"]["readOnly"], true,
+        "child B must be configured readOnly=true in Core: {b_cfg}"
+    );
+    let b_mode = fork_b["result"]["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "mode")
+        .unwrap()["currentValue"]
+        .as_str()
+        .unwrap();
+    assert_eq!(b_mode, "plan");
+
+    // 2. Cold-fork an EMPTY (0-turn) Plan session with custom effort & instructions -> child copies source options & params!
+    let (created_empty, _) = client
+        .call_collecting(6, "session/new", json!({"cwd": workspace}))
+        .await;
+    let id_empty = created_empty["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = client.recv().await;
+    let _ = client
+        .call_collecting(
+            7,
+            "session/set_config_option",
+            json!({"sessionId": id_empty, "configId": "mode", "value": "plan"}),
+        )
+        .await;
+    let _ = client.recv().await;
+    let _ = client
+        .call_collecting(
+            8,
+            "session/set_config_option",
+            json!({"sessionId": id_empty, "configId": "reasoning_effort", "value": "high"}),
+        )
+        .await;
+    let _ = client.recv().await;
+    client.close().await;
+
+    let mut cold = AcpTestHarness::start(
+        Options {
+            data_dir: Some(data_dir.clone()),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let _ = cold
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (cold_empty_fork, _) = cold
+        .call_collecting(
+            2,
+            "session/fork",
+            json!({"sessionId": id_empty, "cwd": workspace}),
+        )
+        .await;
+    let id_empty_child = cold_empty_fork["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = cold.recv().await;
+    let empty_child_cfg =
+        state.threads.lock().await[&id_empty_child]["desktop"]["configuration"].clone();
+    assert_eq!(empty_child_cfg["options"]["readOnly"], true);
+    assert_eq!(empty_child_cfg["parameters"]["reasoningEffort"], "high");
+
+    // 3. Long inherited history (>64 pages, non-"after" boundary) must paginate COMPLETELY without silent 64-page truncation,
+    //    and a mid-pagination RPC error must fail explicitly!
+    let long_id = "thread-long-inherited";
+    let entries: Vec<Value> = (1..=70)
+        .map(|i| {
+            json!({
+                "sourceThreadId": "root",
+                "sourceTurnId": format!("turn-{i}"),
+                "sourceTurnStatus": "completed"
+            })
+        })
+        .collect();
+    state
+        .inherited_history
+        .lock()
+        .await
+        .insert(long_id.into(), entries);
+    state.inherited_page_size.store(1, Ordering::SeqCst);
+    state.threads.lock().await.insert(
+        long_id.into(),
+        json!({
+            "id": long_id,
+            "cwd": workspace.canonicalize().unwrap().to_string_lossy(),
+            "turns": [],
+            "conversation": {
+                "kind": "fork",
+                "version": 1,
+                "origin": {"sourceThreadId": "root", "sourceTurnId": "turn-70", "boundary": "before", "snapshotId": "s"},
+                "historySeed": {"snapshotId": "s", "turnCount": 70, "itemCount": 70, "logicalBytes": 1000}
+            },
+            "desktop": {"configuration": {"revision": 1, "options": {"readOnly": true}, "parameters": {}}}
+        }),
+    );
+    let (long_ok, _) = cold
+        .call_collecting(
+            3,
+            "session/fork",
+            json!({"sessionId": long_id, "cwd": workspace}),
+        )
+        .await;
+    assert!(
+        long_ok["result"].is_object(),
+        "70-page fork must succeed: {long_ok}"
+    );
+    let _ = cold.recv().await;
+    assert_eq!(
+        state.recorded_forks.lock().await.last().unwrap()["anchor"]["turnId"],
+        "turn-70",
+        "must resolve turn-70 beyond page 64 without truncation"
+    );
+
+    // Mid-pagination error after a nonempty prefix must fail explicitly (never truncate to page 2)!
+    state.fail_history_on_page.store(3, Ordering::SeqCst);
+    let (long_err, _) = cold
+        .call_collecting(
+            4,
+            "session/fork",
+            json!({"sessionId": long_id, "cwd": workspace}),
+        )
+        .await;
+    assert!(
+        long_err.get("error").is_some(),
+        "mid-pagination error must fail explicitly instead of silently truncating history"
+    );
+    cold.close().await;
+}
+
+#[tokio::test]
+async fn blocker3_shutdown_reconciles_request_read_never_interrupts_foreign_turn_and_catches_lost_reply()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    // Case A: Delayed conflict while a FOREIGN client has an inProgress turn -> shutdown MUST NOT interrupt the foreign turn!
+    let state_a = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut c1 = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data-a")),
+            ..Options::default()
+        },
+        state_a.clone(),
+    );
+    let _ = c1
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (created, _) = c1
+        .call_collecting(2, "session/new", json!({"cwd": workspace}))
+        .await;
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = c1.recv().await;
+
+    *state_a.next_behavior.lock().await = TurnBehavior::DelayedConflictWithForeignTurn;
+    state_a.delay_start_ms.store(300, Ordering::SeqCst);
+    c1.send(json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "conflicts"}]}}))
+        .await;
+    // Close stdin immediately while start_task is in flight!
+    c1.close().await;
+    assert!(
+        state_a.recorded_interrupts.lock().await.is_empty(),
+        "shutdown must NEVER guess thread/read and interrupt a foreign client's inProgress turn: {:?}",
+        *state_a.recorded_interrupts.lock().await
+    );
+
+    // Case B: Lost reply AFTER Core persisted areal/turn/start receipt -> reconnects, calls areal/request/read, and interrupts proven turn!
+    let state_b = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut c2 = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data-b")),
+            ..Options::default()
+        },
+        state_b.clone(),
+    );
+    let _ = c2
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (created2, _) = c2
+        .call_collecting(2, "session/new", json!({"cwd": workspace}))
+        .await;
+    let sid2 = created2["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = c2.recv().await;
+
+    *state_b.next_behavior.lock().await = TurnBehavior::PersistThenDropSocketBeforeReply;
+    let (res2, _) = c2
+        .call_collecting(
+            3,
+            "session/prompt",
+            json!({"sessionId": sid2, "prompt": [{"type": "text", "text": "persist then drop"}]}),
+        )
+        .await;
+    assert_eq!(res2["error"]["data"]["code"], "core_disconnected");
+    assert!(res2["error"]["data"]["requestId"].is_string());
+    let proven_turn = res2["error"]["data"]["turnId"]
+        .as_str()
+        .expect("reconciled disconnect must surface proven turnId")
+        .to_owned();
+    assert!(
+        !state_b.recorded_request_reads.lock().await.is_empty(),
+        "must reconcile via areal/request/read"
+    );
+    assert!(
+        state_b
+            .recorded_interrupts
+            .lock()
+            .await
+            .iter()
+            .any(|i| i["turnId"] == proven_turn),
+        "must interrupt the proven persisted turn after reconnecting"
+    );
+    c2.close().await;
+}
+
+#[tokio::test]
+async fn blocker4_disconnect_after_turn_completed_delivers_sole_reply_and_close_generation_is_fenced()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let _ = client
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd": workspace}))
+        .await;
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+
+    // 1. Disconnect immediately after turn/completed while optional areal/context/read is in flight -> prompt STILL gets sole end_turn reply!
+    state
+        .context_read_disconnect_once
+        .store(true, Ordering::SeqCst);
+    *state.next_behavior.lock().await = TurnBehavior::FullTurnWithTools;
+    let (prompt_res, _) = client
+        .call_collecting(
+            3,
+            "session/prompt",
+            json!({"sessionId": sid, "prompt": [{"type": "text", "text": "disconnect during usage"}]}),
+        )
+        .await;
+    assert_eq!(
+        prompt_res["result"]["stopReason"], "end_turn",
+        "disconnect during optional usage fetch must never drop the sole terminal reply: {prompt_res}"
+    );
+    // Barrier to confirm no duplicate reply arrives for id=3
+    let (_, trailing) = client
+        .call_collecting(4, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    assert!(!trailing.iter().any(|f| f.get("id") == Some(&json!(3))));
+
+    // 2. Barrier around closeResources on a live connection: overlapping session/resume during close MUST be rejected as session_busy!
+    let (created2, _) = client
+        .call_collecting(40, "session/new", json!({"cwd": workspace}))
+        .await;
+    let sid2 = created2["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *state.close_resources_gate.lock().await = Some(gate.clone());
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 5, "method": "session/close", "params": {"sessionId": sid2}}))
+        .await;
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        state.close_resources_entered.notified(),
+    )
+    .await
+    .expect("closeResources should enter barrier");
+    let (busy_resume, _) = client
+        .call_collecting(
+            6,
+            "session/resume",
+            json!({"sessionId": sid2, "cwd": workspace}),
+        )
+        .await;
+    assert_eq!(busy_resume["error"]["data"]["code"], "session_busy");
+    gate.notify_waiters();
+    *state.close_resources_gate.lock().await = None;
+    let close_ok = client.recv().await;
+    assert_eq!(close_ok["id"], 5);
+    assert!(close_ok["result"].is_object());
+
+    client.close().await;
+}
+
+#[tokio::test]
+async fn blocker5_failed_interrupt_preserves_ownership_cancel_beats_rejected_respond_and_close_propagates_error()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let _ = client
+        .call_collecting(
+            1,
+            "initialize",
+            json!({"protocolVersion": 1, "clientCapabilities": {"elicitation": {"form": {}}}}),
+        )
+        .await;
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd": workspace}))
+        .await;
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+
+    // 1. Rejected turn/interrupt during session/close -> close returns interrupt_failed AND active turn ownership is retained!
+    state.reject_interrupt.store(true, Ordering::SeqCst);
+    *state.next_behavior.lock().await = TurnBehavior::SlowStreamForCancel;
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 10, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "slow"}]}}))
+        .await;
+    let _ = client.recv().await; // first delta
+    let (close_err, _) = client
+        .call_collecting(11, "session/close", json!({"sessionId": sid}))
+        .await;
+    assert_eq!(close_err["error"]["data"]["code"], "interrupt_failed");
+    // Now allow interrupt and retry cancel -> retained active_prompt settles cleanly as cancelled!
+    state.reject_interrupt.store(false, Ordering::SeqCst);
+    client
+        .send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}))
+        .await;
+    let prompt_cancelled = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(10)) {
+            break f;
+        }
+    };
+    assert_eq!(prompt_cancelled["result"]["stopReason"], "cancelled");
+
+    // 2. Cancel racing with rejected in-flight interaction respond -> preserves stopReason: cancelled (never turns into -32602)!
+    state
+        .reject_interaction_respond
+        .store(true, Ordering::SeqCst);
+    *state.next_behavior.lock().await = TurnBehavior::QuestionThenComplete;
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 12, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "race cancel"}]}}))
+        .await;
+    let q = client.recv().await;
+    assert_eq!(q["method"], "elicitation/create");
+    // Send cancel first, then answer (simulating in-flight respond rejected after cancel won!)
+    client
+        .send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}))
+        .await;
+    client
+        .send(json!({"jsonrpc": "2.0", "id": q["id"], "result": {"action": "accept", "content": {"env": "staging"}}}))
+        .await;
+    let race_res = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(12)) {
+            break f;
+        }
+    };
+    assert_eq!(
+        race_res["result"]["stopReason"], "cancelled",
+        "cancellation must win over rejected in-flight answer: {race_res}"
+    );
+    state
+        .reject_interaction_respond
+        .store(false, Ordering::SeqCst);
+
+    // 3. Ordinary session/close MUST propagate closeResources error (never claim success)!
+    state.reject_close_resources.store(true, Ordering::SeqCst);
+    let (close_fail, _) = client
+        .call_collecting(13, "session/close", json!({"sessionId": sid}))
+        .await;
+    assert!(
+        close_fail.get("error").is_some(),
+        "ordinary session/close must propagate closeResources failure: {close_fail}"
+    );
+    // Once closeResources succeeds, retrying close works because session remained tracked!
+    state.reject_close_resources.store(false, Ordering::SeqCst);
+    let (close_ok, _) = client
+        .call_collecting(14, "session/close", json!({"sessionId": sid}))
+        .await;
+    assert!(close_ok["result"].is_object());
 
     client.close().await;
 }

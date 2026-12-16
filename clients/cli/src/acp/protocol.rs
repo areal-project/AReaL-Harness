@@ -32,8 +32,8 @@ impl CorePermissionCapabilities {
         match mode {
             "ask" | "plan" => true,
             "auto" => self.permission_presets,
-            // 若 Core 启用受限作用域预设（restrictedScopeIsolation），full-access 必须由 permissionFullAccess 显式授权。
-            "full-access" => !self.permission_presets || self.permission_full_access,
+            // Full Access 必须由 Core/Runtime 显式同时声明 permissionPresets 与 permissionFullAccess。
+            "full-access" => self.permission_presets && self.permission_full_access,
             _ => false,
         }
     }
@@ -261,13 +261,23 @@ pub fn pick_default_model(
     if let Some(found) = models.iter().find(|m| m.is_default && m.available) {
         return Some(found.clone());
     }
-    if let Some(last) = last_accepted
-        && let Some(model_id) = last["modelId"].as_str()
-    {
-        let provider_id = last["providerId"].as_str();
-        if let Some(found) = models.iter().find(|m| {
-            m.available && m.model_id == model_id && m.provider_id.as_deref() == provider_id
-        }) {
+    if let Some(last) = last_accepted {
+        // Core `AcceptedModelSelection` 将 providerId 放在 `model.providerId` 下，同时保留顶层 `modelId`。
+        let model_id = last
+            .pointer("/model/modelId")
+            .and_then(Value::as_str)
+            .or_else(|| last["modelId"].as_str());
+        let provider_id = last
+            .pointer("/model/providerId")
+            .and_then(Value::as_str)
+            .or_else(|| last["providerId"].as_str());
+        if let Some(model_id) = model_id
+            && let Some(found) = models.iter().find(|m| {
+                m.available
+                    && m.model_id == model_id
+                    && (provider_id.is_none() || m.provider_id.as_deref() == provider_id)
+            })
+        {
             return Some(found.clone());
         }
     }
@@ -1348,13 +1358,18 @@ mod tests {
             ]
         });
         let models = parse_model_catalog(&no_default);
-        let picked = pick_default_model(
-            &models,
-            Some(&json!({"providerId": "p2", "modelId": "m2"})),
-            None,
-            None,
-        )
+        // 使用真实 Core `AcceptedModelSelection` 嵌套结构验证 second provider 优先选中。
+        let accepted = serde_json::to_value(areal_protocol::desktop::AcceptedModelSelection {
+            accepted_at: 1,
+            model: Some(areal_protocol::desktop::ModelRef {
+                provider_id: "p2".into(),
+                model_id: "m2".into(),
+            }),
+            model_id: "m2".into(),
+            reasoning_effort: None,
+        })
         .unwrap();
+        let picked = pick_default_model(&models, Some(&accepted), None, None).unwrap();
         assert_eq!(picked.id, "p2:m2");
         let picked = pick_default_model(&models, None, None, None).unwrap();
         assert_eq!(picked.id, "p1:m1");
@@ -1426,7 +1441,9 @@ mod tests {
             .iter()
             .filter_map(|o| o["value"].as_str())
             .collect();
-        assert!(!mode_vals.contains(&"auto"));
+        assert_eq!(mode_vals, vec!["ask", "plan"]);
+        assert!(!caps_no_presets.supports_mode("auto"));
+        assert!(!caps_no_presets.supports_mode("full-access"));
 
         // 有 permissionPresets 但无 fullAccess 时：提供 ask/auto/plan，省略 full-access
         let caps_restricted = CorePermissionCapabilities {
@@ -1442,6 +1459,22 @@ mod tests {
             .filter_map(|o| o["value"].as_str())
             .collect();
         assert_eq!(mode_vals2, vec!["ask", "auto", "plan"]);
+        assert!(!caps_restricted.supports_mode("full-access"));
+
+        // 同时具备 permissionPresets 与 permissionFullAccess 时才提供 full-access
+        let caps_full = CorePermissionCapabilities {
+            permission_presets: true,
+            permission_full_access: true,
+        };
+        let opts3 = build_config_options(&models, Some("p:plain"), "default", "ask", caps_full);
+        let mode_vals3: Vec<&str> = opts3[1]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["value"].as_str())
+            .collect();
+        assert_eq!(mode_vals3, vec!["ask", "auto", "full-access", "plan"]);
+        assert!(caps_full.supports_mode("full-access"));
     }
 
     #[test]
