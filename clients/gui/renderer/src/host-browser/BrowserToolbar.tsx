@@ -63,6 +63,8 @@ export function BrowserToolbar({
   run,
   fullAddress,
   draft,
+  onCancelDraft,
+  addressFailed,
   starting,
   canClear,
   canOpen,
@@ -74,12 +76,15 @@ export function BrowserToolbar({
   run: (action: BrowserAction, value?: string) => void;
   fullAddress?: boolean;
   draft?: AddressDraft;
+  onCancelDraft?: () => void;
+  addressFailed?: boolean;
   starting?: boolean;
   canClear: boolean;
   canOpen: boolean;
 }) {
   const { t } = useI18n();
   const [confirm, setConfirm] = useState(false);
+  const [editing, setEditing] = useState(false);
   const page = snapshot?.browser;
   const url = snapshot?.url === "about:blank" ? "" : (snapshot?.url ?? "");
   const disabled = busy || !page || snapshot?.phase !== "ready";
@@ -131,7 +136,11 @@ export function BrowserToolbar({
           if (!starting) input.blur();
         }}
       >
-        {url.startsWith("https://") ? <LockKeyhole /> : <Globe />}
+        {!starting && !editing && draft?.value === undefined && url.startsWith("https://") ? (
+          <LockKeyhole />
+        ) : (
+          <Globe />
+        )}
         <Input
           unstyled
           key={draft ? "draft" : url}
@@ -140,6 +149,7 @@ export function BrowserToolbar({
           defaultValue={draft?.value ?? blurred}
           onChange={(event) => {
             if (draft) draft.value = event.currentTarget.value;
+            else setEditing(true);
           }}
           onSelect={(event) => {
             const { selectionStart, selectionEnd } = event.currentTarget;
@@ -150,7 +160,7 @@ export function BrowserToolbar({
           autoComplete="off"
           aria-label={label("address")}
           placeholder={label("address")}
-          disabled={!starting && disabled && !(draft && !snapshot)}
+          disabled={addressFailed || (!starting && disabled && !(draft && !snapshot))}
           onFocus={(e) => {
             if (draft) draft.focused = true;
             if (draft?.value !== undefined) return;
@@ -158,12 +168,19 @@ export function BrowserToolbar({
             e.currentTarget.select();
           }}
           onBlur={(e) => {
+            setEditing(false);
             if (draft) draft.focused = false;
             if (draft?.value !== undefined) return;
             e.currentTarget.value = blurred;
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") e.currentTarget.blur();
+            if (e.key !== "Escape") return;
+            if (draft) {
+              draft.value = undefined;
+              draft.selection = undefined;
+              onCancelDraft?.();
+            }
+            e.currentTarget.blur();
           }}
         />
       </form>

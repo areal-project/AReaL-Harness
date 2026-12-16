@@ -752,6 +752,44 @@ impl super::super::BrowserService {
 }
 
 #[tokio::test]
+async fn scope_rechecks_pins_before_each_worker_entry() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new();
+            let host = f.host();
+            let service = host.browsers();
+            service.install_runtime(&host, f.request()).await.unwrap();
+            let deployment = service.deployment().unwrap();
+            let provider = deployment.bundled.as_ref().unwrap();
+            provider.bind("project", &f.root.join("workspace")).unwrap();
+            let fence = json!({"workspaceId":"project"});
+            let scope = |method: &str| provider.scope(&mut json!({"method":method}), &fence);
+            let methods = [
+                "browser.profile.query",
+                "browser.profile.command",
+                "browser.session.open",
+            ];
+            for method in methods {
+                scope(method).unwrap();
+            }
+            fs::write(
+                f.store().current().join(APP).join(BASE).join("node"),
+                "swapped",
+            )
+            .unwrap();
+            for method in methods {
+                assert_eq!(
+                    scope(method).unwrap_err().to_string(),
+                    "FORBIDDEN",
+                    "{method}"
+                );
+            }
+            service.stop_provider().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn provider_crash_tail_is_bounded_and_failure_only() {
     if let Ok(mode) = std::env::var("AREAL_TEST_PROVIDER_PROBE") {
         tokio::task::LocalSet::new()

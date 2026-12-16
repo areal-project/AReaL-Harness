@@ -199,7 +199,10 @@ impl Bundled {
         Ok(())
     }
     pub fn scope(&self, message: &mut Value, fence: &Value) -> Result<()> {
-        if message["method"] == "browser.session.open" {
+        if matches!(
+            message["method"].as_str(),
+            Some("browser.session.open" | "browser.profile.query" | "browser.profile.command")
+        ) {
             // 仅复用本代 Host 自己读过的文件。每会话新进程仍独立验证，不接受跳过校验的参数。
             self.verified.borrow_mut().recheck()?;
         }

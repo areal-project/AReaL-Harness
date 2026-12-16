@@ -253,7 +253,11 @@ async function run(page, origin) {
         });
         await page.getByRole("button", { name: /打开侧边面板标签页|Open side panel tab/ }).click();
         const address = page.locator('.browser-surface:not(:has(canvas)) input[name="url"]');
-        await address.focus();
+        assert(
+          await address.evaluate(
+            (input) => document.activeElement === input && input.name === "url",
+          ),
+        );
         await page.keyboard.insertText(origin + path);
         await page.keyboard.press("Enter");
         await page.waitForFunction(() => {

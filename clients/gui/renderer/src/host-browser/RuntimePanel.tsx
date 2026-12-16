@@ -105,7 +105,10 @@ export function RuntimePanel({
             errorCode: "BROWSER_OPEN_FAILED",
             cause,
           });
-          if (mounted.current && openingToken.current === currentOpen) setUnconfirmed(true);
+          if (mounted.current && openingToken.current === currentOpen) {
+            setQueued(false);
+            setUnconfirmed(true);
+          }
         } finally {
           if (openingToken.current === currentOpen) {
             activeOpens.current = Math.max(0, activeOpens.current - 1);
@@ -184,46 +187,15 @@ export function RuntimePanel({
     (status.phase !== "installing" || (status.bytes > 0 && status.received >= status.bytes));
   const readOnly = (missing || status?.phase === "installing") && !status.canManage && !unavailable;
   const readyLabel = t("browserRuntime.ready", { version: status?.version ?? "" }).trim();
-  const retryOpening = async (submission?: { url: string; value: string }) => {
+  const retryOpening = (submission?: { url: string; value: string }) => {
     setSlowDiagnosticLogged(false);
     setOpeningSlow(false);
     setOpeningAttempt((value) => value + 1);
-    if (!launch) {
-      setUnconfirmed(false);
-      void run({ action: "status" });
-      return;
-    }
-    // 若当前归属的打开仍在途，直接汇合并继续等待其落定，绝不清空或发起第二次打开写入。
-    if (launch.isOpening()) {
-      setUnconfirmed(false);
-      launch.retry();
-      return;
-    }
-    // 重排 create 意图前先核对原未决打开是否已迟到落定；若页面已存在则直接选中并消费原意图，避免建重复标签页。
-    if (unconfirmed) {
-      try {
-        if (await launch.reconcile()) {
-          if (mounted.current) setUnconfirmed(false);
-          return;
-        }
-      } catch (cause) {
-        // 原未决打开经显式核对仍处于未确认（Case D）时保持锁定，不继续发重复写入。
-        recordRendererError({
-          source: "session-observation",
-          scope: "browser.runtime.open",
-          errorCode: "BROWSER_OPEN_FAILED",
-          cause,
-        });
-        if (mounted.current) setUnconfirmed(true);
-        return;
-      }
-      if (!mounted.current) return;
-    }
     setUnconfirmed(false);
-    const mode = launch.retry(submission);
-    setQueued(!!submission);
+    // ready 会在写入前显式核对原打开，重试期间的 Enter 也归到同一意图。
+    const mode = launch?.retry(submission);
+    if (submission) setQueued(true);
     if (mode === "joined") return;
-    pending.current = false;
     void run({ action: "status" });
   };
   const refreshStatus = async () => {
@@ -254,20 +226,24 @@ export function RuntimePanel({
       variant="default"
       disabled={busy}
       onClick={() => {
-        if (unconfirmed || launch.address?.value !== undefined) void retryOpening();
+        if (unconfirmed || launch.address) retryOpening();
         else launch.queue();
       }}
     >
       {t("browser.open")}
     </Button>
   );
-  if (launch && !failed && (!status || ready)) {
+  if (launch && !failed && (!status || ready || installing)) {
+    const host = displayHost(launch.targetUrl);
+    const percent = status?.bytes
+      ? Math.min(100, Math.floor((status.received * 100) / status.bytes))
+      : 0;
     const submit = (value: string) => {
       try {
         const url = browserAddress(value);
         setInvalid(false);
         if (launch.submit(url)) setQueued(true);
-        else void retryOpening({ url, value });
+        else retryOpening({ url, value });
       } catch {
         setInvalid(true);
       }
@@ -287,104 +263,92 @@ export function RuntimePanel({
           canClear={false}
           canOpen={false}
         />
-        <div className="browser-view">
-          <div className="browser-center">
+        {installing ? (
+          <section className="browser-center browser-preparing">
             <div className="browser-orb">
-              <Globe />
+              <Download />
             </div>
-            <strong>{t("browser.chrome.address")}</strong>
-            <p>{t("browser.chrome.intro")}</p>
+            <strong>{t("browser.chrome.preparing")}</strong>
+            <progress
+              max={100}
+              value={status.bytes ? percent : undefined}
+              aria-label={t("browser.chrome.preparing")}
+            />
+            <div role="status">
+              {verifying
+                ? t("browserRuntime.verifying")
+                : t("browser.chrome.progress", {
+                    received: mib(status.received),
+                    total: mib(status.bytes) || 193,
+                    percent,
+                  })}
+              {host && <p>{t("browser.chrome.target", { host })}</p>}
+              {queued && <p>{t("browserRuntime.queued")}</p>}
+            </div>
             {invalid && (
               <FeedbackNotice tone="warning" message={t("browserRuntime.invalidAddress")} />
             )}
-            {unconfirmed ? (
-              <FeedbackNotice tone="warning" message={t("browser.candidate.failed")} />
-            ) : (
-              <p role="status">
-                {queued && (opening || !status)
-                  ? t("browserRuntime.queued")
-                  : !status
-                    ? t("browserRuntime.checking")
-                    : opening
-                      ? t("browserRuntime.opening")
-                      : readyLabel}
-              </p>
-            )}
-            {opening && openingSlow && (
-              <>
-                <p>{t("browserRuntime.openingSlow")}</p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => void retryOpening()}>
-                    {t("browserRuntime.retryOpen")}
-                  </Button>
-                  {cancel && (
-                    <Button variant="ghost" size="sm" onClick={cancelOpening}>
-                      {t("browserRuntime.cancelOpen")}
-                    </Button>
-                  )}
-                </div>
-              </>
-            )}
-            {openButton}
-            {unconfirmed && (
-              <Button variant="ghost" disabled={busy} onClick={() => void refreshStatus()}>
-                {t("browserRuntime.refresh")}
+            {readOnly && <p>{t("browserRuntime.readOnly")}</p>}
+            {status.canManage && status.operationId && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => void run({ action: "cancel", operationId: status.operationId! })}
+              >
+                {t("browser.chrome.cancel")}
               </Button>
             )}
+          </section>
+        ) : (
+          <div className="browser-view">
+            <div className="browser-center">
+              <div className="browser-orb">
+                <Globe />
+              </div>
+              <strong>{t("browser.chrome.address")}</strong>
+              <p>{t("browser.chrome.intro")}</p>
+              {invalid && (
+                <FeedbackNotice tone="warning" message={t("browserRuntime.invalidAddress")} />
+              )}
+              {unconfirmed ? (
+                <FeedbackNotice tone="warning" message={t("browser.candidate.failed")} />
+              ) : (
+                <p role="status">
+                  {queued && (busy || opening || !status)
+                    ? t("browserRuntime.queued")
+                    : !status
+                      ? t("browserRuntime.checking")
+                      : opening
+                        ? t("browserRuntime.opening")
+                        : readyLabel}
+                </p>
+              )}
+              {opening && openingSlow && (
+                <>
+                  <p>{t("browserRuntime.openingSlow")}</p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => retryOpening()}>
+                      {t("browserRuntime.retryOpen")}
+                    </Button>
+                    {cancel && (
+                      <Button variant="ghost" size="sm" onClick={cancelOpening}>
+                        {t("browserRuntime.cancelOpen")}
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+              {openButton}
+              {unconfirmed && (
+                <Button variant="ghost" disabled={busy} onClick={() => void refreshStatus()}>
+                  {t("browserRuntime.refresh")}
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </section>
-    );
-  }
-  if (launch && installing && !failed) {
-    const host = displayHost(launch.targetUrl);
-    const percent = status.bytes
-      ? Math.min(100, Math.floor((status.received * 100) / status.bytes))
-      : 0;
-    return (
-      <div className="browser-surface">
-        <BrowserToolbar
-          address={address}
-          snapshot={{ url: launch.targetUrl }}
-          busy
-          picking={false}
-          run={() => {}}
-          canClear={false}
-          canOpen={false}
-        />
-        <section className="browser-center browser-preparing">
-          <div className="browser-orb">
-            <Download />
-          </div>
-          <strong>{t("browser.chrome.preparing")}</strong>
-          <progress
-            max={100}
-            value={status.bytes ? percent : undefined}
-            aria-label={t("browser.chrome.preparing")}
-          />
-          <div role="status">
-            {verifying
-              ? t("browserRuntime.verifying")
-              : t("browser.chrome.progress", {
-                  received: mib(status.received),
-                  total: mib(status.bytes) || 193,
-                  percent,
-                })}
-            {host && <p>{t("browser.chrome.target", { host })}</p>}
-          </div>
-          {readOnly && <p>{t("browserRuntime.readOnly")}</p>}
-          {status.canManage && status.operationId && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => void run({ action: "cancel", operationId: status.operationId! })}
-            >
-              {t("browser.chrome.cancel")}
-            </Button>
-          )}
-        </section>
-      </div>
     );
   }
   return (

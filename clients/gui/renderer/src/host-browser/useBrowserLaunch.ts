@@ -17,7 +17,15 @@ type Intent = {
   targetUrl?: string;
   kind: "create" | "resume";
   retrying?: boolean;
+  priorPageIds?: Set<string>;
 };
+
+function settledPage(intent: Intent | null, value: Data): string | undefined {
+  const pageId = value.workspace?.selectedPageId;
+  if (intent?.kind === "create" && (!intent.priorPageIds || intent.priorPageIds.has(pageId)))
+    return undefined;
+  return pageId;
+}
 
 function queuedAddress(intent: Intent) {
   return intent.queuedUrl?.url;
@@ -75,6 +83,18 @@ export function useBrowserLaunch(
     setSequence((value) => value + 1);
   }
 
+  function currentIntent() {
+    const intent = lastIntent.current;
+    const owner = ownerRef.current;
+    if (
+      owner.projectId === projectId &&
+      owner.threadId === threadId &&
+      intent?.projectId === projectId &&
+      intent.threadId === threadId
+    )
+      return intent;
+  }
+
   function isOpening() {
     return (
       !!opening.current &&
@@ -89,28 +109,23 @@ export function useBrowserLaunch(
    * 若前次尝试已确定失败，则沿用原 URL 与 create/resume 意图重新排队（不递增 sequence 避免双重重挂）。
    */
   function retry(submission?: Intent["queuedUrl"]): "joined" | "queued" {
-    if (isOpening()) return "joined";
-    if (!pending.current) {
-      const prior = lastIntent.current;
-      const preserved =
-        prior &&
-        prior.projectId === ownerRef.current.projectId &&
-        prior.threadId === ownerRef.current.threadId
-          ? prior
-          : {
-              projectId: ownerRef.current.projectId,
-              threadId: ownerRef.current.threadId,
-              kind: "resume" as const,
-              address: {},
-            };
-      pending.current = {
-        ...preserved,
-        queuedUrl: submission,
-        controller: new AbortController(),
-        retrying: true,
-      };
-      lastIntent.current = pending.current;
+    const prior = currentIntent();
+    if (prior && (opening.current === prior || pending.current === prior)) {
+      if (submission) prior.queuedUrl = submission;
+      return opening.current === prior ? "joined" : "queued";
     }
+    const intent: Intent = {
+      projectId,
+      threadId,
+      kind: "resume",
+      address: {},
+      ...prior,
+      queuedUrl: submission,
+      controller: new AbortController(),
+      retrying: true,
+    };
+    pending.current = intent;
+    lastIntent.current = intent;
     return "queued";
   }
 
@@ -132,7 +147,7 @@ export function useBrowserLaunch(
 
   /** 刷新状态或重试前核对当前工作区是否已有迟到落定的页面，有则直接选中并消费原意图，不触发新写入。 */
   async function reconcile(): Promise<boolean> {
-    if (isOpening()) return false;
+    if (pending.current || isOpening()) return false;
     const owner = ownerRef.current;
     const intent = lastIntent.current;
     const signal = intent?.controller.signal;
@@ -146,7 +161,7 @@ export function useBrowserLaunch(
       ownerRef.current.threadId !== owner.threadId
     )
       return false;
-    const pageId = value.workspace?.selectedPageId;
+    const pageId = settledPage(intent, value);
     if (!pageId) return false;
     pending.current = null;
     selectPage(pageId, intent);
@@ -178,12 +193,15 @@ export function useBrowserLaunch(
         let value = await ownerRef.current.request({ operation: "state", reconcile: "explicit" });
         if (!stillOwned()) return;
         const url = intent.targetUrl;
-        if (intent.retrying && value.workspace?.selectedPageId) {
-          // 重试前原未决打开已在后台迟到落定：直接选中原页面并消费重试意图，避免重复开新标签与二次导航。
-          selectPage(value.workspace.selectedPageId, intent);
-          return;
-        }
-        if (intent.kind === "create" || !value.workspace?.selectedPageId) {
+        const recovered = intent.retrying && settledPage(intent, value);
+        // 只把建页前不存在的标签视作迟到结果。显式新提交仍须走下方的导航队列。
+        if (!recovered && (intent.kind === "create" || !value.workspace?.selectedPageId)) {
+          if (intent.kind === "create") {
+            const pages = value.workspace?.pages ?? [];
+            intent.priorPageIds = new Set(pages.map((page: { pageId: string }) => page.pageId));
+            if (value.workspace?.selectedPageId)
+              intent.priorPageIds.add(value.workspace.selectedPageId);
+          }
           value = await ownerRef.current.request(
             url
               ? { operation: "openLink", url }
@@ -193,7 +211,7 @@ export function useBrowserLaunch(
                   signal: intent.controller.signal,
                 },
           );
-        } else if (url && value.browser?.pageId) {
+        } else if (!recovered && url && value.browser?.pageId) {
           value = await ownerRef.current.request({
             operation: "navigate",
             pageId: value.browser.pageId,
@@ -201,7 +219,7 @@ export function useBrowserLaunch(
           });
         }
         if (!stillOwned()) return;
-        const pageId = value.workspace?.selectedPageId;
+        const pageId = settledPage(intent, value);
         if (!pageId) throw Error("UNKNOWN");
         // 先消费再派发。导航响应丢失时只保留草稿，不在刷新或重试打开时重放。
         while (intent.queuedUrl) {
@@ -240,27 +258,20 @@ export function useBrowserLaunch(
     inFlightPromise.current = runAttempt;
     return runAttempt;
   }
-  const intent = lastIntent.current;
-  const active =
-    intent?.projectId === projectId && intent.threadId === threadId ? intent : undefined;
+  const active = currentIntent();
   return {
     address: active?.address,
     addressFor,
     submit(url: string) {
-      if (
-        !active ||
-        active !== lastIntent.current ||
-        (pending.current !== active && opening.current !== active)
-      )
-        return false;
-      active.queuedUrl = { url, value: active.address.value };
+      const intent = currentIntent();
+      if (!intent || (pending.current !== intent && opening.current !== intent)) return false;
+      intent.queuedUrl = { url, value: intent.address.value };
       return true;
     },
     queue,
     ready,
     retry,
     reconcile,
-    isOpening,
     clear,
     sequence,
     targetUrl: active?.targetUrl,

@@ -4,7 +4,7 @@
 
 New desktop tabs accept address input locally while showing a blank guide during startup. The draft belongs to one project, thread and open intent. Enter queues one navigation for the confirmed page and document generation. Switching threads or closing the panel cancels unsent navigation. An unconfirmed open retains the draft and refresh checks the original operation.
 
-For the current deployment the Host caches executable checks by canonical path, device, inode, size, nanosecond modification and change times, mode and expected SHA-256. Standalone runtime inventory verification seeds the launch checks. Each session open checks the files again by handle and recomputes hashes on changes. Each new Rust worker independently verifies Node, the worker script and Chromium.
+For the current deployment the Host caches executable checks by canonical path, device, inode, size, nanosecond modification and change times, mode and expected SHA-256. Standalone runtime inventory verification seeds the launch checks. Before each session open, profile query or profile command, the Host rechecks the files by handle and recomputes hashes on changes. Each new Rust worker independently verifies Node, the worker script and Chromium.
 
 After building Core and the GUI, run `AREAL_TEST_BIN_DIR="$PWD/target/debug" pnpm --dir clients/gui bench:browser-startup` for 30 pairs of fresh sessions and same-session tabs in isolated Electron. Timings start at the plus click and include a separate menu-selection-to-input interval. Worker READY includes delivery to the renderer.
 
