@@ -7,7 +7,13 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { coreBin, gui, playwright } from "../journey-fixture.mjs";
 import { makeFixtureDirectoriesWritable, readFixtureHost } from "../../application-cleanup.mjs";
-import { scenarioHandles, settle, validCleanup, type CleanupEvidence } from "./cleanup.mts";
+import {
+  scenarioHandles,
+  settle,
+  validCleanup,
+  type CleanupEvidence,
+  type HostGeneration,
+} from "./cleanup.mts";
 
 import { validatePlan, type Plan, type Failure, type Observation } from "./plan.mts";
 
@@ -54,7 +60,7 @@ const isolation = mac
     ]
   : linuxIsolation;
 
-export async function preflight() {
+export async function preflight(name?: string) {
   assert(process.getuid?.() !== 0, "unprivileged-user-required");
   const directory = dirname(coreBin);
   const files = [
@@ -100,6 +106,13 @@ export async function preflight() {
   await access(join(gui, "renderer/dist/index.html")).catch(() => {
     throw Error("missing-gui-build");
   });
+  if (name === "loopback-dead-page") {
+    for (const module of ["modeBPages", "modeBPolicy"]) {
+      await access(join(gui, "packages/browser-automation/dist", module + ".cjs")).catch(() => {
+        throw Error("missing-browser-pages");
+      });
+    }
+  }
 }
 
 export function environment(root: string, negative = false) {
@@ -152,7 +165,7 @@ export type Result = {
   port?: number;
 };
 
-function alive(pid: number) {
+export function alive(pid: number) {
   try {
     process.kill(pid, 0);
     return true;
@@ -196,6 +209,7 @@ export async function attempt(
   let interrupted = false;
   let browserPid: number | undefined;
   let workerPid: number | undefined;
+  let crashed: HostGeneration | undefined;
   try {
     for (const dir of [env.HOME, env.TMPDIR, env.XDG_RUNTIME_DIR])
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -254,6 +268,8 @@ export async function attempt(
             process.kill(browserPid, "SIGSTOP");
             child.kill("SIGKILL");
           }
+        } else if (plan?.case === "host-restart-retirement" && "crashed" in message) {
+          crashed = message.crashed as HostGeneration;
         } else if ("cleanup" in message) result = message as Result;
       });
       const code = await new Promise<number | null>((done, fail) => {
@@ -279,11 +295,12 @@ export async function attempt(
         evidence.failures.push("browser-exit");
       }
     } else if (evidence.completed.includes("browser")) evidence.failures.push("browser-pid");
-    if (!evidence.receipt) {
+    const allowCrash = !!crashed && !result.passed;
+    if (!evidence.receipt && !(allowCrash && evidence.crashExit)) {
       evidence.failures.push("missing-receipt");
       try {
         const host = await readFixtureHost(env);
-        if (host) await settle(env, evidence, host);
+        if (host || crashed) await settle(env, evidence, host, crashed);
       } catch {
         evidence.failures.push("fallback-stop");
       }
@@ -303,7 +320,7 @@ export async function attempt(
     const required = plan
       ? scenarioHandles
       : [...(kind === "partial" ? [] : ["context", "browser"]), "source", "host", "provider"];
-    evidence.status = validCleanup(evidence, required) ? "passed" : "failed";
+    evidence.status = validCleanup(evidence, required, allowCrash) ? "passed" : "failed";
     if (evidence.status === "failed") result.passed = false;
   }
   return { ...result, root };

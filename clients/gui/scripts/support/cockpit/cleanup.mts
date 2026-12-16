@@ -1,25 +1,32 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { readFixtureHost, settleFixtureHostAfterQuit } from "../../application-cleanup.mjs";
+import {
+  assertApplicationStopped,
+  readFixtureHost,
+  settleFixtureHostAfterQuit,
+} from "../../application-cleanup.mjs";
 import { coreBin } from "../journey-fixture.mjs";
+
+export type HostGeneration = { pid: number; hostId: string; generation: string };
 
 export type CleanupEvidence = {
   completed: string[];
   failures: string[];
   receipt?: "completed";
+  crashExit?: true;
   processesExited?: boolean;
   locksReleased?: number;
   removed?: boolean;
   status: "passed" | "failed";
 };
 
-export function validCleanup(evidence: CleanupEvidence, required: string[]) {
+export function validCleanup(evidence: CleanupEvidence, required: string[], allowCrash = false) {
   return (
     evidence.failures?.length === 0 &&
     evidence.completed?.length === required.length &&
     required.every((name, index) => evidence.completed[index] === name) &&
-    evidence.receipt === "completed" &&
+    (evidence.receipt === "completed" || (allowCrash && evidence.crashExit === true)) &&
     evidence.processesExited &&
     (evidence.locksReleased ?? 0) > 0 &&
     evidence.removed === true
@@ -36,16 +43,31 @@ export const scenarioHandles = [
   "provider",
 ];
 
-export function cleanScenario(evidence: CleanupEvidence) {
-  return evidence?.status === "passed" && validCleanup(evidence, scenarioHandles);
+export function cleanScenario(evidence: CleanupEvidence, allowCrash = false) {
+  return evidence?.status === "passed" && validCleanup(evidence, scenarioHandles, allowCrash);
 }
 
 export async function settle(
   env: NodeJS.ProcessEnv,
   evidence: CleanupEvidence,
-  original?: Awaited<ReturnType<typeof readFixtureHost>>,
+  original?: HostGeneration,
+  crashed?: HostGeneration,
 ) {
   const host = original ?? (await readFixtureHost(env));
+  if (
+    crashed &&
+    (!host ||
+      (host.pid === crashed.pid &&
+        host.hostId === crashed.hostId &&
+        host.generation === crashed.generation))
+  ) {
+    // 强杀的本代无法产生正常停止回执。等待生命周期管道关闭后逐个核验项目进程和锁。
+    await assertApplicationStopped(coreBin, env, { hostPid: crashed.pid });
+    evidence.processesExited = true;
+    evidence.locksReleased = releasedLocks(env);
+    evidence.crashExit = true;
+    return;
+  }
   assert(host);
   const receipt = await settleFixtureHostAfterQuit(coreBin, env, env.HOME, {
     host,
@@ -58,9 +80,12 @@ export async function settle(
   );
   evidence.receipt = receipt.state;
   evidence.processesExited = true;
+  evidence.locksReleased = releasedLocks(env);
+}
+export function releasedLocks(env: NodeJS.ProcessEnv, hostOnly = false) {
   const lock = join(env.AREAL_HARNESS_SERVICE_HOME!, "host.lock");
   // Rust 的独占锁退出后文件仍在。用非阻塞 flock 验证本代所有锁。
-  evidence.locksReleased = Number(
+  return Number(
     execFileSync(
       "python3",
       [
@@ -69,7 +94,7 @@ export async function settle(
         `
 import fcntl, os, sys
 paths = {sys.argv[1]}
-for root, dirs, files in os.walk(sys.argv[2]):
+for root, dirs, files in os.walk(sys.argv[2]) if len(sys.argv)>2 else []:
     paths.update(os.path.join(root, name) for name in files if name in ("service.lock","owner.lock"))
 for path in paths:
     fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -77,7 +102,7 @@ for path in paths:
     os.close(fd)
 print(len(paths))`,
         lock,
-        join(env.HOME!, "../.."),
+        ...(hostOnly ? [] : [join(env.HOME!, "../..")]),
       ],
       { env, timeout: 5000, encoding: "utf8" },
     ),

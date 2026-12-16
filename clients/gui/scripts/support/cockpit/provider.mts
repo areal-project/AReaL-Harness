@@ -3,10 +3,13 @@ import { createServer, type ServerResponse } from "node:http";
 import { once } from "node:events";
 
 export const script = ["finish", "hold"] as const;
+export const retryScript = ["finish", "empty", "empty", "empty", "recover"] as const;
+export const retryMutation = ["finish", "empty", "emptyStop", "empty", "recover"] as const;
+export const restartScript = ["finish", "finish", "hold"] as const;
 export const setupAnswer = "Fixture session";
 export const firstDelta = "AREAL_SYNTHETIC_DELTA";
 export const answer = firstDelta + " AREAL_SYNTHETIC_ANSWER";
-type Action = "finish" | "hold" | "cancel";
+type Action = "finish" | "hold" | "cancel" | "empty" | "emptyStop" | "recover";
 type Record = {
   attempt: number;
   ordinal: number;
@@ -36,7 +39,11 @@ export function cancelHeld(held: Map<number, { destroyed: boolean; destroy(): vo
 
 export async function startProvider(attempt: number, actions: readonly Action[] = script) {
   assert(Number.isSafeInteger(attempt) && attempt > 0 && actions.length > 0 && actions.length <= 8);
-  assert(actions.every((action) => ["finish", "hold", "cancel"].includes(action)));
+  assert(
+    actions.every((action) =>
+      ["finish", "hold", "cancel", "empty", "emptyStop", "recover"].includes(action),
+    ),
+  );
   const records: Record[] = [];
   const held = new Map<number, ServerResponse>();
   let overflow = false;
@@ -73,7 +80,14 @@ export async function startProvider(attempt: number, actions: readonly Action[] 
         return;
       }
       res.writeHead(200, { "content-type": "text/event-stream" });
-      if (action === "finish") res.end(chunk(setupAnswer) + chunk("", "stop") + "data: [DONE]\n\n");
+      if (action === "empty") res.end();
+      else if (action === "emptyStop") res.end(chunk("", "stop") + "data: [DONE]\n\n");
+      else if (action === "finish" || action === "recover")
+        res.end(
+          chunk(action === "finish" ? setupAnswer : answer) +
+            chunk("", "stop") +
+            "data: [DONE]\n\n",
+        );
       else {
         res.write(chunk(firstDelta));
         held.set(ordinal, res);
