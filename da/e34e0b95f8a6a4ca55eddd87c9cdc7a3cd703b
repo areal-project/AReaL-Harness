@@ -1,0 +1,31 @@
+clients/gui/scripts/journey-manifest.json
+  s_ad5d88e8d7266b::t_16dc19eba23e54 129-131,136,158,164-165
+clients/gui/scripts/support/reading-frame-probe.mjs
+  s_ad5d88e8d7266b::t_16dc19eba23e54 37,66-70,80
+clients/gui/scripts/reading-capability.test.mjs
+  s_ad5d88e8d7266b::t_16dc19eba23e54 40-41
+scripts/tests/test_ci_scope.py
+  s_ad5d88e8d7266b::t_abf3681aef1dff 27-44,46-48,54-57,60
+  s_ad5d88e8d7266b::t_ec1f1d13abb27a 49-52,58-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "dae34e0b95f8a6a4ca55eddd87c9cdc7a3cd703b",
+  "prompts": {},
+  "sessions": {
+    "s_ad5d88e8d7266b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d14-395f-7453-82b2-337889d832c0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_16dc19eba23e54": 2,
+    "t_abf3681aef1dff": 2,
+    "t_ec1f1d13abb27a": 2
+  }
+}
