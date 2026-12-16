@@ -66,6 +66,14 @@ areal host stop --request-id UUID --expected-generation GENERATION --json
 areal host operation UUID --json
 ```
 
+## ACP clients
+
+`areal acp` speaks ACP v1 over stdio. Select `model-setup` in clients with terminal authentication or run `areal acp --setup`. Enter a provider ID, full Chat Completions URL, model ID and key environment variable name. Set the key in the ACP launch environment first. Leave the variable name blank for endpoints that require no authentication. Reconnect after saving the catalog. With an empty catalog, `session/new` returns `-32000`.
+
+A scheduler can launch `areal acp --data-dir /private/task-state --task-credential-command /opt/bin/task`. Repeat the flag for additional trusted executables outside the workspace. Each process owns one task identity and leases the data directory exclusively. Runtime supplies allowlisted task variables only to direct calls such as `{"argv":["/opt/bin/task","status"]}` whose absolute executable path resolves to a trusted program. Shell commands, plugins, their descendants and MCP servers receive none of these credentials. Cancellation ends the current turn. To rotate identities, wait for the ACP process to exit, restart with the new environment and the same directory, then call `session/resume`. Concurrent owners are rejected.
+
+The `session/prompt` result reports turn input, output, total and known cache counts in `usage`. Input includes cache reads. The `usage_update` notification tracks context occupancy. HTTP MCP accepts empty headers or one `Authorization: Bearer …` header. Other headers return `-32602`.
+
 ## Web controls and appearance
 
 Web uses a neutral workbench layout: a collapsible 240px sidebar, a task heading with view tabs, centered conversation content, and a rounded composer. Its light and dark appearance follows the AReaL Harness workbench. It follows the system by default; use “Settings → Appearance” at the bottom of the sidebar to override it. The preference is stored in the current browser. Narrow screens use a dismissible navigation drawer.

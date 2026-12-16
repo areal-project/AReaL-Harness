@@ -52,6 +52,7 @@ pub struct SessionIndexEntry {
 struct OwnedIsolatedHost {
     client: areal_host::Client,
     owned_generation: String,
+    stop_request_id: String,
     data_dir: PathBuf,
     host_home: PathBuf,
     _lease: File,
@@ -656,24 +657,47 @@ impl HostConnector {
             let host_home = data_dir.join("host-home");
             // 若上次隔离停止未确认完成且同代 Host 仍在运行，在接管前先核实并清理残留代际。
             let marker_path = data_dir.join("acp-host-unresolved.json");
-            if marker_path.is_file()
-                && let Ok(bytes) = std::fs::read(&marker_path)
-                && let Ok(marker) = serde_json::from_slice::<UnresolvedShutdownMarker>(&bytes)
-                && let Ok(existing) = areal_host::Client::connect_at(host_home.clone()).await
-                && existing.identity().generation == marker.generation
-            {
-                let api = LiveHostStopApi {
-                    client: existing,
-                    host_home: host_home.clone(),
-                };
-                stop_owned_host_and_verify(&api, &marker.request_id, &marker.generation, data_dir)
+            let marker = match std::fs::read(&marker_path) {
+                Ok(bytes) => Some(serde_json::from_slice::<UnresolvedShutdownMarker>(&bytes)?),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            // 以最终连接的代际为准，瞬时连接失败不能清除旧任务的停止记录。
+            let mut client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
+            if let Some(marker) = marker {
+                if client.identity().generation == marker.generation {
+                    let api = LiveHostStopApi {
+                        client,
+                        host_home: host_home.clone(),
+                    };
+                    stop_owned_host_and_verify(
+                        &api,
+                        &marker.request_id,
+                        &marker.generation,
+                        data_dir,
+                    )
                     .await?;
-            } else {
-                let _ = std::fs::remove_file(&marker_path);
+                    client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
+                } else {
+                    std::fs::remove_file(&marker_path)?;
+                }
             }
-            let client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
             let owned_generation = client.identity().generation.clone();
+            let stop_request_id = uuid::Uuid::new_v4().to_string();
+            if !self.options.task_credential_command.is_empty() {
+                // 在交付凭据前记录本代退出请求。进程意外终止后，下个租约持有者先清理旧代。
+                write_json_atomic(
+                    &marker_path,
+                    &UnresolvedShutdownMarker {
+                        request_id: stop_request_id.clone(),
+                        generation: owned_generation.clone(),
+                        state: "taskActive".into(),
+                        message: String::new(),
+                    },
+                )?;
+            }
             *guard = Some(OwnedIsolatedHost {
+                stop_request_id,
                 client: client.clone(),
                 owned_generation,
                 data_dir: data_dir.clone(),
@@ -691,7 +715,6 @@ impl WorkspaceConnector for HostConnector {
         Box::pin(async move {
             let owned = self.isolated_host.lock().await.take();
             if let Some(owned) = owned {
-                let request_id = uuid::Uuid::new_v4().to_string();
                 let api = LiveHostStopApi {
                     client: owned.client,
                     host_home: owned.host_home,
@@ -699,7 +722,7 @@ impl WorkspaceConnector for HostConnector {
                 // 租约锁在停止回执核实与目标代际进程退出后才释放。
                 let result = stop_owned_host_and_verify(
                     &api,
-                    &request_id,
+                    &owned.stop_request_id,
                     &owned.owned_generation,
                     &owned.data_dir,
                 )
@@ -742,7 +765,8 @@ impl WorkspaceConnector for HostConnector {
             let config_path = self.effective_config_path(&canonical_cwd);
 
             // 先校验 MCP 环境变量与 Host/模型凭据冲突，在打开 Host 前快速失败。
-            let (mcp_entries, mcp_env) = parse_acp_mcp_servers(&canonical_cwd, mcp_servers)?;
+            let (mcp_entries, mcp_env) =
+                parse_acp_mcp_servers(&canonical_cwd, mcp_servers).context(InvalidMcpParams)?;
             let mut protected_creds = collect_model_credential_names(
                 &canonical_cwd,
                 homedir.as_deref(),
@@ -760,6 +784,7 @@ impl WorkspaceConnector for HostConnector {
                 data_dir: state_dir,
                 config: config_path.clone(),
                 permissions: self.options.permissions.clone(),
+                task_credential_command: self.options.task_credential_command.clone(),
                 allow_concurrent_writes: true,
                 ..Default::default()
             };
@@ -1128,6 +1153,43 @@ fn insert_mcp_env(env: &mut BTreeMap<String, String>, name: String, value: Strin
     Ok(())
 }
 
+#[derive(Debug)]
+pub(super) struct InvalidMcpParams;
+
+impl std::fmt::Display for InvalidMcpParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Invalid MCP server parameters")
+    }
+}
+
+fn mcp_bearer(headers: &Value) -> Result<Option<&str>> {
+    const ERROR: &str = "HTTP MCP headers support only one Authorization: Bearer <token>";
+    let (name, value) = match headers {
+        Value::Array(list) if list.is_empty() => return Ok(None),
+        Value::Object(map) if map.is_empty() => return Ok(None),
+        Value::Array(list) if list.len() == 1 => {
+            (list[0]["name"].as_str().context(ERROR)?, &list[0]["value"])
+        }
+        Value::Object(map) if map.len() == 1 => {
+            let (name, value) = map.iter().next().context(ERROR)?;
+            (name.as_str(), value)
+        }
+        _ => bail!(ERROR),
+    };
+    ensure!(name.eq_ignore_ascii_case("authorization"), ERROR);
+    let (scheme, token) = value
+        .as_str()
+        .and_then(|v| v.split_once(' '))
+        .context(ERROR)?;
+    ensure!(
+        scheme.eq_ignore_ascii_case("bearer")
+            && !token.is_empty()
+            && token.bytes().all(|b| b.is_ascii_graphic()),
+        ERROR
+    );
+    Ok(Some(token))
+}
+
 fn parse_acp_mcp_servers(workspace: &Path, servers: &[Value]) -> Result<ParsedMcpServers> {
     let mut entries = Vec::new();
     let mut env = BTreeMap::new();
@@ -1191,27 +1253,12 @@ fn parse_acp_mcp_servers(workspace: &Path, servers: &[Value]) -> Result<ParsedMc
             && let Some(url) = obj.get("url").and_then(Value::as_str)
         {
             let mut bearer = None;
-            if let Some(headers) = obj.get("headers") {
-                let auth_value = if let Some(list) = headers.as_array() {
-                    list.iter()
-                        .find(|h| {
-                            h["name"]
-                                .as_str()
-                                .is_some_and(|n| n.eq_ignore_ascii_case("authorization"))
-                        })
-                        .and_then(|h| h["value"].as_str())
-                } else if let Some(map) = headers.as_object() {
-                    map.iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
-                        .and_then(|(_, v)| v.as_str())
-                } else {
-                    None
-                };
-                if let Some(secret) = auth_value.and_then(|s| s.strip_prefix("Bearer ")) {
-                    let var_name = format!("AREAL_ACP_MCP_{}", entries.len());
-                    insert_mcp_env(&mut env, var_name.clone(), secret.to_owned())?;
-                    bearer = Some(var_name);
-                }
+            if let Some(headers) = obj.get("headers")
+                && let Some(secret) = mcp_bearer(headers)?
+            {
+                let var_name = format!("AREAL_ACP_MCP_{}", entries.len());
+                insert_mcp_env(&mut env, var_name.clone(), secret.to_owned())?;
+                bearer = Some(var_name);
             }
             let transport = json!({
                 "type": "streamableHttp",
@@ -1239,6 +1286,24 @@ fn is_reserved_mcp_env(name: &str) -> bool {
 mod tests {
     use super::*;
     use crate::acp::protocol;
+
+    #[test]
+    fn rejects_unsupported_http_headers_without_echoing_values() {
+        for headers in [
+            json!([{"name":"Authorization","value":"Bearer private"},{"name":"X-Probe","value":"private"}]),
+            json!({"Authorization":"Basic private"}),
+            json!({"X-Key":"private"}),
+            json!({"Authorization":"Bearer "}),
+            json!({"Authorization":"Bearer private","authorization":"Bearer private"}),
+            json!([{"name":"authorization","value":42}]),
+            json!("private"),
+        ] {
+            let server = json!({"name":"remote","type":"http","url":"https://example.org","headers":headers});
+            let error = parse_acp_mcp_servers(Path::new("/"), &[server]).unwrap_err();
+            assert!(error.to_string().contains("Bearer"));
+            assert!(!error.to_string().contains("private"));
+        }
+    }
 
     #[test]
     fn parses_acp_stdio_and_http_mcp_servers() {
@@ -1381,11 +1446,8 @@ mod tests {
             permission_full_access: false,
         };
         let backend = Backend::new(Options {
-            append_system_prompt_file: None,
-            data_dir: None,
-            config: None,
             permissions: Some("ASK_PERMISSIONS".into()),
-            no_session_name: false,
+            ..Options::default()
         });
         assert_eq!(backend.default_mode(caps_all), "ask");
         let default_backend = Backend::new(Options::default());

@@ -66,6 +66,14 @@ areal host stop --request-id UUID --expected-generation GENERATION --json
 areal host operation UUID --json
 ```
 
+## ACP 客户端
+
+`areal acp` 在标准输入输出上使用 ACP v1。支持终端认证的客户端可选择 `model-setup`，或手动运行 `areal acp --setup`。输入供应商 ID、完整的 Chat Completions 地址、模型 ID 和密钥环境变量名。先在 ACP 启动环境中设置密钥，免认证端点可留空变量名。配置写入模型目录后重新连接。空目录下 `session/new` 返回 `-32000`。
+
+任务调度器可启动 `areal acp --data-dir /private/task-state --task-credential-command /opt/bin/task`。参数可重复，程序须位于工作区外。每个进程使用一个任务身份并独占数据目录。仅直接调用（例如 `{"argv":["/opt/bin/task","status"]}`）且绝对路径规范化后命中受信名单的程序接收 Runtime 白名单中的任务环境变量。普通 shell、插件及其后代、MCP 服务均无法继承这些凭据。取消当前轮次后，结束 ACP 进程并等待退出，再用新环境和同一目录启动，调用 `session/resume` 更换任务身份。并发占用同一目录会被拒绝。
+
+`session/prompt` 结果的 `usage` 报告本轮输入、输出、总量和已知缓存计数。缓存读取已计入输入。`usage_update` 表示上下文占用。HTTP MCP 仅支持空头列表或单个 `Authorization: Bearer …`，其他请求头返回 `-32602`。
+
 ## Web 操作与外观
 
 Web 采用中性灰工作台布局：240px 可收起侧栏、任务标题与视图标签、居中会话内容，以及圆角输入框。浅色和深色外观对齐 AReaL Harness 的工作台；默认跟随系统，也可在侧栏底部「设置 → 外观」切换，偏好保存在当前浏览器。窄屏使用可关闭的任务导航抽屉。

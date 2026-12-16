@@ -122,9 +122,35 @@ pub fn jsonrpc_request(id: Value, method: &str, params: Value) -> Value {
     })
 }
 
-pub fn initialize_result() -> Value {
+pub const AUTH_GUIDANCE: &str =
+    "Authentication required. Run areal acp --setup in a terminal and reconnect.";
+pub const SETUP_METHOD: &str = "model-setup";
+
+pub fn auth_required_data() -> Value {
+    json!({"code": "authentication_required", "methodId": SETUP_METHOD})
+}
+
+pub fn initialize_result(capabilities: &Value, config: Option<&std::path::Path>) -> Value {
+    let terminal = capabilities["auth"]["terminal"]
+        .as_bool()
+        .unwrap_or_else(|| capabilities["_meta"]["terminal-auth"] == true);
+    let mut methods = Vec::new();
+    if terminal {
+        let mut env = json!({});
+        if let Some(path) = config {
+            env["AREAL_HARNESS_CONFIG"] = json!(path);
+        }
+        methods.push(json!({
+            "type": "terminal",
+            "id": SETUP_METHOD,
+            "name": "Set up a model in the terminal",
+            "args": ["--setup"],
+            "env": env,
+        }));
+    }
     json!({
         "protocolVersion": ACP_PROTOCOL_VERSION,
+        "authMethods": methods,
         "agentInfo": {
             "name": "areal",
             "title": "AReaL Harness",
@@ -911,6 +937,46 @@ pub fn plan_update(session_id: &str, plan: &Value) -> Value {
     )
 }
 
+pub fn prompt_response(
+    id: Value,
+    resolution: TurnResolution,
+    turn: &Value,
+    model: Option<&str>,
+) -> Value {
+    let reason = match resolution {
+        TurnResolution::StopReason(reason) => reason,
+        TurnResolution::RpcError {
+            code,
+            message,
+            data,
+        } => return jsonrpc_error(id, code, message, data),
+    };
+    let mut result = json!({"stopReason": reason});
+    let usage = &turn["usage"];
+    if let (Some(input), Some(output)) = (
+        usage["inputTokens"].as_u64(),
+        usage["outputTokens"].as_u64(),
+    ) {
+        // 缓存命中已计入输入。Core 未报告的缓存写入量保持未知。
+        let mut counts = json!({
+            "inputTokens": input,
+            "outputTokens": output,
+            "totalTokens": input.saturating_add(output),
+        });
+        if let Some(read) = usage["cachedInputTokens"].as_u64() {
+            counts["cachedReadTokens"] = json!(read);
+        }
+        if let Some(write) = usage["cachedWriteTokens"].as_u64() {
+            counts["cachedWriteTokens"] = json!(write);
+        }
+        result["usage"] = counts;
+        if let Some(model) = model {
+            result["_meta"] = json!({"modelId": model});
+        }
+    }
+    jsonrpc_result(id, result)
+}
+
 pub fn usage_update(session_id: &str, used: u64, size: u64) -> Value {
     session_update(
         session_id,
@@ -1335,6 +1401,45 @@ fn extract_retry_after_ms(details: &Value) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_auth_requires_client_support_and_preserves_explicit_config() {
+        assert_eq!(
+            initialize_result(&json!({}), None)["authMethods"],
+            json!([])
+        );
+        let init = initialize_result(
+            &json!({"auth":{"terminal":true}}),
+            Some(std::path::Path::new("/config.toml")),
+        );
+        assert_eq!(
+            init["authMethods"][0]["env"]["AREAL_HARNESS_CONFIG"],
+            "/config.toml"
+        );
+    }
+
+    #[test]
+    fn prompt_reports_only_known_turn_usage() {
+        let response = |usage: Value| {
+            prompt_response(
+                json!(1),
+                TurnResolution::StopReason("end_turn"),
+                &json!({"usage":usage}),
+                Some("p:m"),
+            )
+        };
+        for unknown in [Value::Null, json!({"inputTokens":22})] {
+            assert!(response(unknown)["result"].get("usage").is_none());
+        }
+        let result = &response(
+            json!({"inputTokens":41,"outputTokens":7,"cachedInputTokens":11,"cachedWriteTokens":3}),
+        )["result"];
+        assert_eq!(
+            result["usage"],
+            json!({"inputTokens":41,"outputTokens":7,"totalTokens":48,"cachedReadTokens":11,"cachedWriteTokens":3})
+        );
+        assert_eq!(result["_meta"]["modelId"], "p:m");
+    }
 
     #[test]
     fn auto_picks_default_then_last_accepted_then_first_available_model() {

@@ -2230,9 +2230,11 @@ async fn task_credentials_are_scoped_to_canonical_deployment_executable() {
     let executor = Executor::new(false);
     let mut config = Config::read_only(workspace.path().into());
     config.task_credential_commands.push(program.clone());
-    config
-        .task_environment
-        .insert("MULTICA_TOKEN".into(), "test-task-secret".into());
+    let task_environment = areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT
+        .into_iter()
+        .map(|name| (name.to_owned(), format!("test-task-secret-{name}")))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    config.task_environment = task_environment.clone();
     let runtime = Supervisor::new(config, executor.clone()).unwrap();
     let root = runtime.connection_info().root_scope_id;
     let mut ordinary = process(&runtime, &root);
@@ -2256,8 +2258,10 @@ async fn task_credentials_are_scoped_to_canonical_deployment_executable() {
     );
     let executions = executor.executions.lock().unwrap().clone();
     assert_eq!(executions.len(), 2);
-    assert!(!executions[0].env.contains_key("MULTICA_TOKEN"));
-    assert_eq!(executions[1].env["MULTICA_TOKEN"], "test-task-secret");
+    for (name, value) in &task_environment {
+        assert!(!executions[0].env.contains_key(name));
+        assert_eq!(&executions[1].env[name], value);
+    }
     assert_eq!(executions[1].trusted_executable.as_ref(), Some(&program));
     assert_eq!(executions[1].argv[0], program.to_string_lossy());
     // Planned boundary: package-owned hooks cannot inherit task-provider credentials
@@ -2265,14 +2269,23 @@ async fn task_credentials_are_scoped_to_canonical_deployment_executable() {
     let mut hook_scope = child(&runtime, &root);
     hook_scope.owner.plugin_instance_id = Some("hook:fixture:package-digest".into());
     let hook_scope = runtime.create_scope(hook_scope).unwrap();
-    let mut hook_command = process(&runtime, &hook_scope.scope_id);
-    hook_command.argv = vec![program.to_string_lossy().into_owned()];
-    runtime.start(hook_command).await.unwrap();
-    assert!(
-        !executor.executions.lock().unwrap()[2]
-            .env
-            .contains_key("MULTICA_TOKEN")
-    );
+    let descendant = runtime
+        .create_scope(child(&runtime, &hook_scope.scope_id))
+        .unwrap();
+    for scope in [hook_scope, descendant] {
+        let mut hook_command = process(&runtime, &scope.scope_id);
+        hook_command.argv = vec![program.to_string_lossy().into_owned()];
+        runtime.start(hook_command).await.unwrap();
+    }
+    let executions = executor.executions.lock().unwrap().clone();
+    assert_eq!(executions.len(), 4);
+    for execution in &executions[2..] {
+        assert!(
+            task_environment
+                .keys()
+                .all(|name| !execution.env.contains_key(name))
+        );
+    }
     let mut forged = process(&runtime, &root);
     forged.env.insert("MULTICA_TOKEN".into(), "forged".into());
     assert_eq!(

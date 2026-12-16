@@ -102,7 +102,12 @@ impl ResolveProject {
             .collect();
         if !args.task_credential_command.is_empty() {
             // 任务凭据仅交给显式声明的程序，值沿内存凭据通道传递，不进入启动记录。
-            references.extend(areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT);
+            let task_names = areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT;
+            ensure!(
+                !task_names.iter().any(|name| references.contains(name)),
+                "task credentials cannot also be model credentials"
+            );
+            references.extend(task_names);
         }
         for name in references {
             if let Some(value) = context.environment.get(std::ffi::OsStr::new(name)) {
