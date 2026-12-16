@@ -145,6 +145,31 @@ function fixture(
 }
 
 describe("Composer reading intent across unknown boundaries", () => {
+  it("keeps the editor available before the selected thread has a turn or configuration", () => {
+    const thread = { id: "opening", turns: [] };
+    renderToStaticMarkup(
+      createElement(Composer, {
+        project: {
+          id: crypto.randomUUID(),
+          root: "/preview",
+          pending: [],
+          models: [],
+          configurations: {},
+          core: { features: { promptPrediction: true } },
+          state: { connected: true, threads: { opening: thread } },
+        },
+        thread,
+        action: () => {
+          throw new Error("Unexpected command while rendering an opening thread");
+        },
+        executionBlocked: false,
+        onPanel: () => {},
+        onNew: () => {},
+      }),
+    );
+    expect(observed.composer?.disabled).toBe(false);
+    expect(observed.composer?.nextPrompt).toBeUndefined();
+  });
   it("marks only the current turn's stop control as busy while awaiting a receipt", () => {
     const f = fixture(false, false, true);
     const markup = () => {

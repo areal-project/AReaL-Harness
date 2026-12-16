@@ -139,6 +139,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     const draftVersion = () => composerDraftStorage.getItem(`${key}:version`) ?? "0";
     const submittedDraftVersion = draftVersion();
     let configurationRequestId: string | undefined;
+    let submissionPrepared = false;
     let sendStarted = false;
     const sideCommand = parseSideSlashCommand(
       submittedInput.text,
@@ -270,7 +271,11 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         controller && context.stageSend?.(project.id, thread.id, sendRequestId, dispatch);
       const submission = submitMessage(action, project.id, thread.id, value, [...draft.files], {
         requestId: sendRequestId,
-        onSendStart: release ? () => controller?.signal.throwIfAborted() : dispatch,
+        onSendStart: () => {
+          controller?.signal.throwIfAborted();
+          submissionPrepared = true;
+          if (!release) dispatch();
+        },
         uploadOwner: draft.uploadOwner,
         steer,
         expectedTurnId: running?.id,
@@ -327,7 +332,8 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         controller &&
         !sendStarted &&
         !isUnknown &&
-        (controller.signal.aborted || !draft.files.length || error.activationIntent === "submit")
+        // 插件、技能和附件准备失败时保留具体原因，不能按附件数量推断唤醒失败。
+        (controller.signal.aborted || submissionPrepared || error.activationIntent === "submit")
       ) {
         if (!controller.signal.aborted || controller.signal.reason.name === "TimeoutError")
           setDeliveryNotice({
