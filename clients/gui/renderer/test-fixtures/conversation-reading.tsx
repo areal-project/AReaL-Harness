@@ -11,6 +11,7 @@ import {
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ThreadFindBar } from "@areal/ui/compositions";
+import type { ReadTransport } from "@areal/client";
 import { Messages } from "../src/Messages";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import { TooltipProvider } from "../src/components/ui/tooltip";
@@ -118,6 +119,23 @@ let customActionHandler: Action | undefined;
 const clientId = crypto.randomUUID();
 const projectId = "reading-project";
 const threadId = "reading-thread";
+const query = new URLSearchParams(location.search);
+const catalogMode = query.get("catalog");
+const catalogCalls: number[] = [];
+let releaseCatalog: (() => void) | undefined;
+const writeCatalog: NonNullable<ReadTransport["write"]> = async (method, _params, context) => {
+  if (method !== "project.models" || context?.projectId !== projectId)
+    throw Error(`Unexpected fixture query ${method}`);
+  catalogCalls.push(performance.now());
+  if (catalogMode !== "no-fault") {
+    if (catalogCalls.length === 1)
+      throw Object.assign(Error("scheduleHostUnavailable"), { code: "scheduleHostUnavailable" });
+    await new Promise<void>((resolve) => {
+      releaseCatalog = resolve;
+    });
+  }
+  return { models: [], features: { forkPreview: catalogMode !== "always-false" } };
+};
 const post = async (path: string, value: unknown) => {
   const response = await fetch(path, {
     method: "POST",
@@ -180,11 +198,13 @@ const services = createHostReadServices(undefined, {
     return {
       identity: {
         hostId: "reading-host",
+        ...(catalogMode ? { writeMethods: ["project.models"] } : {}),
         hostGeneration: "reading-host-generation",
         connectionId: clientId,
         gatewayGeneration: "reading-gateway",
       },
       transport: {
+        ...(catalogMode ? { write: writeCatalog } : {}),
         close: () => stream.close(),
         request: (method, params) => post("/__reading/host", { method, params }),
       },
@@ -364,13 +384,20 @@ function Fixture() {
   }, []);
 
   useEffect(() => {
+    if (catalogMode) {
+      setReadOnly(false);
+      if (query.get("split") === "1") setCustomWidth(420);
+    }
     const receive = () => setFixture(metadata);
     updates.addEventListener("fixture", receive);
     receive();
     let selected = false;
     const accept = (state: Snapshot) => {
       setSnapshot(state);
-      if (selected || !state.projects.some((project) => project.id === projectId)) return;
+      const target = state.projects.find((project) => project.id === projectId);
+      if (selected || !target) return;
+      // 无故障对照从首帧起即有能力，避免把订阅与目录回包的竞争带入对照组。
+      if (catalogMode === "no-fault" && target.core?.features?.forkPreview !== true) return;
       selected = true;
       void reads.selectSession({ projectId, threadId });
     };
@@ -553,6 +580,7 @@ function Fixture() {
             color: "var(--color-foreground)",
           }}
           data-fixture-revision={fixture?.revision}
+          data-fork-preview={catalogMode ? project?.core?.features?.forkPreview : undefined}
           data-fixture-history={JSON.stringify(thread?.displayHistory)}
           data-fixture-resident-window={JSON.stringify(residentWindow)}
           data-fixture-history-calls={fixture?.calls ?? 0}
@@ -627,6 +655,7 @@ function Fixture() {
                     action,
                     dark,
                     readOnly,
+                    onFork: catalogMode ? noop : undefined,
                     onLink: noop,
                     onFile: noop,
                     onReview: noop,
@@ -651,6 +680,10 @@ root.render(<Fixture />);
 Object.assign(window, {
   rerenderReadingFixture: () => flushSync(() => root.render(<Fixture />)),
   readingFixture: {
+    catalogCalls,
+    get releaseCatalog() {
+      return releaseCatalog;
+    },
     getResidentWindow: () => {
       const domMounted = Array.from(
         document.querySelectorAll<HTMLElement>(".messages section[data-turn-id]"),

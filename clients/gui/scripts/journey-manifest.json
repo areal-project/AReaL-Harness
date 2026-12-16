@@ -118,11 +118,50 @@
       "boundaries": ["request-admission", "host-lifecycle", "history-projection"]
     },
     {
+      "id": "browser-open-recovery",
+      "title": "打开浏览器，核对加载状态和导航失败后的页面可用性",
+      "surfaces": ["desktop"],
+      "paths": [
+        "clients/gui/renderer/src/host-browser/useBrowserLaunch.ts",
+        "clients/gui/renderer/src/host-browser/RuntimePanel.tsx",
+        "clients/gui/renderer/src/host-browser/desktop.ts",
+        "clients/gui/renderer/src/host-browser-preview.ts",
+        "clients/gui/packages/client/src/browser.ts",
+        "clients/gui/packages/client/src/websocket.ts",
+        "core/host/src/gateway/browser.rs",
+        "core/host/src/browser_service/**",
+        "clients/gui/packages/browser-automation/src/modeBBroker.ts",
+        "clients/gui/packages/browser-automation/src/modeBProvider.ts",
+        "clients/gui/scripts/browser-runtime-ux.test.mjs",
+        "clients/gui/scripts/browser-host-loading.mjs",
+        "clients/gui/scripts/host-cold-wake.test.mjs"
+      ],
+      "authorities": ["renderer", "host"],
+      "terminalFacts": ["singlePendingOpen", "loadingVisible", "pageUsableAfterNavigationFailure"],
+      "checks": [
+        "gui-regressions",
+        "smoke:test:browser-runtime-ux",
+        "smoke:test:browser-navigation"
+      ]
+    },
+    {
       "id": "reading-continuity",
       "title": "翻阅历史时保留阅读位置，回到底部后继续跟随",
       "surfaces": ["web", "desktop"],
       "paths": [
         "clients/gui/renderer/src/Messages.tsx",
+        "clients/gui/renderer/src/host-auxiliary-reads.ts",
+        "clients/gui/renderer/src/host-snapshot.ts",
+        "clients/gui/renderer/src/messages/renderTranscriptTurn.tsx",
+        "clients/gui/renderer/src/messages/turnHeightCache.ts",
+        "clients/gui/renderer/src/UserFeedback.tsx",
+        "clients/gui/renderer/src/MessageActions.tsx",
+        "clients/gui/renderer/src/ConversationTimeline.tsx",
+        "clients/gui/renderer/src/workbench.css",
+        "clients/gui/renderer/src/user-feedback.css",
+        "clients/gui/renderer/test-fixtures/conversation-reading.tsx",
+        "clients/gui/scripts/conversation-reading-fixture.mjs",
+        "clients/gui/scripts/reading-capability.test.mjs",
         "clients/gui/renderer/src/messages/useOlderHistory.ts",
         "clients/gui/renderer/src/messages/useReadingPosition.ts",
         "clients/gui/renderer/src/messages/useReadingLayout.ts",

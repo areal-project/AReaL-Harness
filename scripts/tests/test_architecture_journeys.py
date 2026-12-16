@@ -746,6 +746,8 @@ class ArchitectureAndJourneys(unittest.TestCase):
                 expected = ["connection-recovery"]
                 if path.endswith("/useSessionNavigation.ts"):
                     expected.append("shell-transitions")
+                if path.endswith("/host-snapshot.ts"):
+                    expected.append("reading-continuity")
                 self.assertEqual(plan["affectedJourneys"], expected)
                 contract = plan["journeyEvidence"]["connection-recovery"]
                 self.assertEqual(contract["check"], "smoke:test:connection-recovery")
@@ -773,7 +775,7 @@ class ArchitectureAndJourneys(unittest.TestCase):
         visual_plan = scope.build_plan(
             ["clients/gui/renderer/src/workbench.css"], {"baseRevision": "base"}, manifest
         )
-        self.assertEqual(visual_plan["affectedJourneys"], ["ui-visual-audit"])
+        self.assertEqual(visual_plan["affectedJourneys"], ["reading-continuity", "ui-visual-audit"])
         self.assertEqual(
             visual_plan["journeyEvidence"]["ui-visual-audit"]["check"], "smoke:test:ui-audit"
         )
