@@ -1,0 +1,52 @@
+clients/gui/scripts/support/cockpit/live.mts
+  s_4f6eb7f6a7e6f3::t_2835205a7d51bc 11-14,19-27,30-34,40-50,54-55,58-59,61-68,70-73,75-80,83-93,96-97,99-120,125-127,132-139,142-148,150-151,154-157,159-162,164-166,168,172,177,181-185,187,190-194,196-203,205
+  s_4f6eb7f6a7e6f3::t_ec8fa0bcf654c5 15-17
+  s_4f6eb7f6a7e6f3::t_3581616d589939 7
+  s_4f6eb7f6a7e6f3::t_3ea928139ba51e 1-6,8-10,18,28-29,35-39,51-53,56-57,60,69,74,81-82,94-95,98,121-124,128-131,140-141,149,152-153,158,163,167,169-171,173-176,178-180,186,188-189,195,204,206
+clients/gui/scripts/support/journey-fixture.mjs
+  s_4f6eb7f6a7e6f3::t_2835205a7d51bc 322-324,355-365
+  s_4f6eb7f6a7e6f3::t_3ea928139ba51e 319-321,325-328,346,354,398-399,407-408,412,429
+  s_4f6eb7f6a7e6f3::t_c36e6ad0a21090 366-367
+clients/gui/package.json
+  s_4f6eb7f6a7e6f3::t_3581616d589939 212
+clients/gui/scripts/support/cockpit/worker.mts
+  s_4f6eb7f6a7e6f3::t_3581616d589939 16,35
+  s_4f6eb7f6a7e6f3::t_2835205a7d51bc 5-11,17-25,27-32,34,36-48,50-64,66,68-78,80,82-83,85-87,89,92-93,96-100,102
+  s_4f6eb7f6a7e6f3::t_3ea928139ba51e 1-4,12-15,26,33,49,65,67,79,81,84,88,90-91,94-95,101,103-106
+clients/gui/scripts/support/cockpit/release.mts
+  s_4f6eb7f6a7e6f3::t_3581616d589939 16-20,26
+  s_4f6eb7f6a7e6f3::t_2835205a7d51bc 32,34,38,43,53-54,56-57,60,63,68-69,71-73,77,79-80,83-85,88-93,96
+  s_4f6eb7f6a7e6f3::t_3ea928139ba51e 1-15,21-25,27-31,33,35-37,39-42,44-52,55,58-59,61-62,64-67,70,74-76,78,81-82,86-87,94-95,97
+clients/gui/scripts/support/cockpit/boot.test.mts
+  s_4f6eb7f6a7e6f3::t_2835205a7d51bc 8,10-11,14-30,32-34,37-39,42-51,55,57-60,63-66
+  s_4f6eb7f6a7e6f3::t_0137daa57203ac 1-7,9,12-13,31,35-36,40-41,52-54,56,61-62
+clients/gui/scripts/support/cockpit/cleanup.mts
+  s_4f6eb7f6a7e6f3::t_3ea928139ba51e 1-17,26-27,34,41-44,52-59,67-69,72-73,78-85,87-88
+  s_4f6eb7f6a7e6f3::t_2835205a7d51bc 18-25,28-33,35-40,45-51,60-66,70-71,74-77,86
+clients/gui/scripts/test-manifest.json
+  s_4f6eb7f6a7e6f3::t_3581616d589939 1239-1245
+  s_4f6eb7f6a7e6f3::t_0b3a2d39d2941c 1238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a1f5c5e45af27f5a7cf61e481f0e09cc66104fd5",
+  "prompts": {},
+  "sessions": {
+    "s_4f6eb7f6a7e6f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27e3c-74e3-7313-880d-18106f47cd5a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0137daa57203ac": 1,
+    "t_2835205a7d51bc": 1,
+    "t_3581616d589939": 1,
+    "t_3ea928139ba51e": 1,
+    "t_ec8fa0bcf654c5": 1
+  }
+}
