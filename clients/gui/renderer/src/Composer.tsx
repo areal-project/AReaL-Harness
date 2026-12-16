@@ -1,9 +1,15 @@
+import { scheduleDelayedTask } from "./lib/scheduleIdle.js";
 import { renderComposerEditor } from "./composer/ComposerEditor.js";
 import { useComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
 import type { Translate } from "./i18n/uiMessage.js";
 import { persistComposerSend, submitMessage } from "./ComposerSubmission.js";
 import { requestTurnStart, cancelTurnStart } from "./readingViews.js";
-import { acceptPendingMessage, setPendingMessage, userMessageIds } from "./pendingMessage.js";
+import {
+  acceptPendingMessage,
+  getPendingMessage,
+  setPendingMessage,
+  userMessageIds,
+} from "./pendingMessage.js";
 import { runningCompaction } from "./conversationEvents.js";
 import { parseSideSlashCommand } from "./sideSlashCommand.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
@@ -16,7 +22,7 @@ import { UiMessageError } from "./i18n/IntlProvider.js";
 import { presentError, type PresentedError } from "./errors/errorCopy.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { wasReported } from "./errors/reported.js";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { shouldSteer } from "./settings/applicationSettings.js";
 import { planModeOptions } from "./permissions.js";
 import { Button } from "./components/ui/button.js";
@@ -80,6 +86,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   const { project, thread, action, readAction, onSide } = context;
   const { key, t, disabled, readOnly, queueEditor, running, config, setDeliveryNotice, draft } =
     session;
+  useLayoutEffect(() => () => getPendingMessage(key)?.cancel?.(), [key]);
   const isSide = thread.conversation?.kind === "side";
   const submit = async (value: string, invert = false, approvePlan = false) => {
     if (
@@ -129,8 +136,10 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     markSending(key, true);
     draft.setGoalError("");
     setDeliveryNotice(null);
-    const submittedDraftVersion = composerDraftStorage.getItem(`${key}:version`) ?? "0";
+    const draftVersion = () => composerDraftStorage.getItem(`${key}:version`) ?? "0";
+    const submittedDraftVersion = draftVersion();
     let configurationRequestId: string | undefined;
+    let submissionPrepared = false;
     let sendStarted = false;
     const sideCommand = parseSideSlashCommand(
       submittedInput.text,
@@ -150,11 +159,19 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       !sideCommand && !draft.creatingGoal && !steer && !enqueue
         ? requestTurnStart(project.id, thread.id, thread.turns?.at(-1)?.id)
         : undefined;
+    const controller =
+      context.stageSend && turnStart && !approvePlan && !isSide ? new AbortController() : undefined;
+    let cancelTimeout: (() => void) | undefined;
     if (!sideCommand && !draft.creatingGoal && !enqueue) {
       setPendingMessage(key, {
         text: submittedInput.text,
         files: submittedInput.files,
         previousUserIds: userMessageIds(thread.turns),
+        cancel: controller
+          ? () => {
+              if (!sendStarted) controller.abort();
+            }
+          : undefined,
       });
       // 与待发气泡同一帧清空编辑器，失败时在 catch 中恢复原文；只跳过本次程序清空的空值回写。
       draft.clearingPending.current = true;
@@ -232,14 +249,32 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         configurationRequestId = undefined;
       }
       const sendRequestId = crypto.randomUUID();
-      const sent = await submitMessage(action, project.id, thread.id, value, draft.files, {
+      const dispatch = () => {
+        controller?.signal.throwIfAborted();
+        if (draftVersion() !== submittedDraftVersion)
+          throw new UiMessageError({ id: "chat.submission.retained" });
+        persistComposerSend(key, sendRequestId);
+        preDispatchPendingId = sendRequestId;
+        preDispatchKeyKind = "send";
+        safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
+        sendStarted = true;
+        cancelTimeout?.();
+        const preview = getPendingMessage(key);
+        if (preview?.cancel)
+          setPendingMessage(key, {
+            ...preview,
+            cancel: undefined,
+            previousUserIds: userMessageIds(session.threadRef.current.turns),
+          });
+      };
+      const release =
+        controller && context.stageSend?.(project.id, thread.id, sendRequestId, dispatch);
+      const submission = submitMessage(action, project.id, thread.id, value, [...draft.files], {
         requestId: sendRequestId,
         onSendStart: () => {
-          persistComposerSend(key, sendRequestId);
-          preDispatchPendingId = sendRequestId;
-          preDispatchKeyKind = "send";
-          safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
-          sendStarted = true;
+          controller?.signal.throwIfAborted();
+          submissionPrepared = true;
+          if (!release) dispatch();
         },
         uploadOwner: draft.uploadOwner,
         steer,
@@ -251,18 +286,39 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           unavailable: t("chat.composer.pluginReferenceUnavailable"),
           intent: (name: string) => t("chat.composer.pluginReferenceIntent", { name }),
         },
-      });
+      }).finally(release);
+      // 唤醒可以被其他读取者共享。取消只终止本次意图，迟到的准备结果仍须通过 dispatch 检查。
+      const sent = controller
+        ? await Promise.race([
+            submission,
+            new Promise<never>((_, reject) => {
+              controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
+                once: true,
+              });
+              cancelTimeout = scheduleDelayedTask(
+                () => controller.abort(new DOMException("Timeout", "TimeoutError")),
+                30000,
+              );
+            }),
+          ])
+        : await submission;
       safeRemoveItem(`${key}:pending`);
       safeRemoveItem(`${key}:pending-draft-version`);
       preDispatchPendingId = undefined;
-      session.clear();
+      if (draftVersion() === submittedDraftVersion) session.clear();
       if (sent?.queued) {
         setPendingMessage(key);
         cancelTurnStart(turnStart);
       } else acceptPendingMessage(key);
     } catch (e) {
       setPendingMessage(key);
-      if (!sideCommand && !draft.creatingGoal && !enqueue && value)
+      if (
+        !sideCommand &&
+        !draft.creatingGoal &&
+        !enqueue &&
+        value &&
+        draftVersion() === submittedDraftVersion
+      )
         draft.api.current?.setText(value);
       const error = e as RecoveryFailure;
       const isUnknown = Boolean(error.submissionUnknown);
@@ -272,7 +328,20 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         : undefined;
       if (!sendStarted || !isUnknown) cancelTurnStart(turnStart);
       else if (turnStart) turnStart.requestId = resolvedRequestId;
-      if (draft.creatingGoal) draft.setGoalError(goalControlError(error));
+      if (
+        controller &&
+        !sendStarted &&
+        !isUnknown &&
+        // 插件、技能和附件准备失败时保留具体原因，不能按附件数量推断唤醒失败。
+        (controller.signal.aborted || submissionPrepared || error.activationIntent === "submit")
+      ) {
+        if (!controller.signal.aborted || controller.signal.reason.name === "TimeoutError")
+          setDeliveryNotice({
+            inline: true,
+            message: t("chat.submission.retained"),
+            detail: presentError(t, error).detail,
+          });
+      } else if (draft.creatingGoal) draft.setGoalError(goalControlError(error));
       else if (!(isUnknown && resolvedRequestId)) {
         if (draft.files.length > 0) {
           draft.setAdmissionAttempt((attempt) => attempt + 1);
@@ -301,6 +370,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         safeRemoveItem(`${key}:pending-draft-version`);
       }
     } finally {
+      cancelTimeout?.();
       draft.messageSendingRef.current = false;
       markSending(key, false);
     }

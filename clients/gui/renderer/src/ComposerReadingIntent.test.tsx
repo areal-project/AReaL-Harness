@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { Composer, attachmentDrafts, sending } from "./Composer.js";
 import type { ConversationComposer } from "./ConversationComposer.js";
 import { readingViews, cancelTurnStart } from "./readingViews.js";
-import { setPendingMessage, usePendingMessage } from "./pendingMessage.js";
+import { getPendingMessage, setPendingMessage, usePendingMessage } from "./pendingMessage.js";
 import { setApplicationPreferences } from "./settings/applicationPreferences.js";
 import { planModeOptions } from "./permissions.js";
 import type { Action } from "./services.js";
@@ -90,7 +90,7 @@ function fixture(
   );
   const pending: { method: string; params: { threadId: string; turnId: string } }[] = [];
   const queues: Record<string, { paused: boolean; pauseReason: string }> = {};
-  const render = () => {
+  const render = (stageSend?: ComponentProps<typeof Composer>["stageSend"]) => {
     observed.approve = undefined;
     observed.reconcile = undefined;
     const composer = createElement(Composer, {
@@ -114,6 +114,7 @@ function fixture(
       },
       thread,
       action: action as Action,
+      stageSend,
       executionBlocked: false,
       onPanel: () => {},
       onNew: () => {},
@@ -144,6 +145,31 @@ function fixture(
 }
 
 describe("Composer reading intent across unknown boundaries", () => {
+  it("keeps the editor available before the selected thread has a turn or configuration", () => {
+    const thread = { id: "opening", turns: [] };
+    renderToStaticMarkup(
+      createElement(Composer, {
+        project: {
+          id: crypto.randomUUID(),
+          root: "/preview",
+          pending: [],
+          models: [],
+          configurations: {},
+          core: { features: { promptPrediction: true } },
+          state: { connected: true, threads: { opening: thread } },
+        },
+        thread,
+        action: () => {
+          throw new Error("Unexpected command while rendering an opening thread");
+        },
+        executionBlocked: false,
+        onPanel: () => {},
+        onNew: () => {},
+      }),
+    );
+    expect(observed.composer?.disabled).toBe(false);
+    expect(observed.composer?.nextPrompt).toBeUndefined();
+  });
   it("marks only the current turn's stop control as busy while awaiting a receipt", () => {
     const f = fixture(false, false, true);
     const markup = () => {
@@ -253,6 +279,68 @@ describe("Composer reading intent across unknown boundaries", () => {
       expect(suppressed.action.mock.calls[0][0]).toBe("send");
       await vi.waitFor(() => expect(sending.has(suppressed.key)).toBe(false));
       readingViews.delete(suppressed.owner);
+    },
+  );
+  it.each(["cancel", "timeout", "new draft", "unknown"] as const)(
+    "fences a staged send after %s and keeps the original command for unknown outcomes",
+    async (outcome) => {
+      vi.useFakeTimers();
+      const f = fixture(false, false, false, false, false, true);
+      try {
+        const text = "中文";
+        localStorage.setItem(f.key, text);
+        let dispatch!: () => void;
+        let commandId!: string;
+        const release = vi.fn();
+        f.render((projectId, threadId, id, commit) => {
+          expect(f.key).toBe(`areal-gui:draft:${projectId}:${threadId}`);
+          commandId = id;
+          dispatch = commit;
+          return release;
+        });
+        let resume!: () => void;
+        const wake = new Promise<void>((resolve) => {
+          resume = resolve;
+        });
+        const sent = vi.fn();
+        f.action.mockImplementationOnce(async () => {
+          await wake;
+          dispatch();
+          sent();
+          throw Object.assign(Error("lost"), { submissionUnknown: true, requestId: commandId });
+        });
+        observed.submit!(text);
+        observed.submit!(text);
+        expect(getPendingMessage(f.key)?.text).toBe(text);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(f.action).toHaveBeenCalledOnce();
+        expect(localStorage.getItem(f.key + ":pending")).toBeNull();
+        if (outcome === "cancel") getPendingMessage(f.key)!.cancel!();
+        if (outcome === "timeout") await vi.advanceTimersByTimeAsync(30000);
+        if (outcome === "new draft") {
+          localStorage.setItem(f.key + ":version", "2");
+          localStorage.setItem(f.key, "new");
+        }
+        await vi.advanceTimersByTimeAsync(1);
+        if (outcome === "cancel" || outcome === "timeout") expect(sending.has(f.key)).toBe(false);
+        resume();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(release).toHaveBeenCalledOnce();
+        expect(sent).toHaveBeenCalledTimes(outcome === "unknown" ? 1 : 0);
+        expect(localStorage.getItem(f.key)).toBe(outcome === "new draft" ? "new" : text);
+        expect(localStorage.getItem(f.key + ":pending")).toBe(
+          outcome === "unknown" ? commandId : null,
+        );
+        if (outcome === "unknown") {
+          f.render();
+          observed.submit!(text);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(f.action).toHaveBeenCalledOnce();
+        }
+      } finally {
+        readingViews.delete(f.owner);
+        vi.useRealTimers();
+      }
     },
   );
   it("keeps the editable draft after a definitive activation block", async () => {

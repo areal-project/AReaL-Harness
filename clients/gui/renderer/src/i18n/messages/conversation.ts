@@ -11,6 +11,10 @@ export const conversationMessages = {
     en: "Reattach or remove missing files before sending. Your draft has been kept.",
   },
   "chat.submission.starting": { "zh-CN": "正在启动聊天", en: "Starting your chat" },
+  "chat.submission.retained": {
+    "zh-CN": "消息尚未提交，草稿已保留。",
+    en: "Message not submitted. Your draft has been saved.",
+  },
   "chat.submission.sending": { "zh-CN": "正在发送消息", en: "Sending your message" },
   "chat.submission.context": { "zh-CN": "附加的上下文", en: "Attached context" },
   "chat.activity.waitingForResponse": {

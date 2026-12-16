@@ -1,6 +1,6 @@
 import type { ConversationReference } from "../ConversationReferences.js";
 import type { ImageAnnotationTarget } from "../imageAnnotations.js";
-import type { Data, Action } from "../services.js";
+import type { Data, Action, PlatformServices } from "../services.js";
 
 export interface ComposerProps {
   surfaceLayout?: "default" | "compact";
@@ -10,6 +10,7 @@ export interface ComposerProps {
   project: Data;
   thread: Data;
   executionBlocked: boolean;
+  stageSend?: NonNullable<PlatformServices["writes"]>["stageSend"];
   action: Action;
   readAction?: Action;
   onPanel: (name: string) => void;

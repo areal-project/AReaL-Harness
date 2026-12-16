@@ -176,6 +176,8 @@ export interface PlatformReadServices {
   hasCachedSession?(target: { projectId: string; threadId: string }): boolean;
   subscribe(listener: () => void): () => void;
   refreshProjects?(): Promise<void>;
+  /** connect 返回前已核对本次启动的目录代次。 */
+  connectRefreshesProjects?: boolean;
   selectSession(
     target: {
       projectId: string;
@@ -257,6 +259,13 @@ export interface PlatformServices {
   reads?: PlatformReadServices;
   /** 写开关打开时由 Host 接管的命令；返回 undefined 表示仍走桌面原路径。 */
   writes?: {
+    /** 仅本地有效。捕获发送目标，等到真正派发前才登记回执身份。 */
+    stageSend?(
+      projectId: string,
+      threadId: string,
+      requestId: string,
+      dispatch: () => void,
+    ): () => void;
     route(
       name: string,
       params: Record<string, unknown>,

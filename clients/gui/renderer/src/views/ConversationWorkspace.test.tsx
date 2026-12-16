@@ -148,7 +148,11 @@ it.each(["draft", "saved history", "loading"] as const)("renders offline %s", (v
   );
   if (view === "loading") {
     expect(html).not.toContain('class="composer-dock" aria-hidden="true"');
-    expect(html).toContain('data-testid="composer-placeholder"');
+    expect(html).not.toMatch(
+      /composer-placeholder|conversation-loading-editor|正在启动|正在加载对话/,
+    );
+    expect(html).toContain("Send follow-up");
+    expect(html).not.toContain("Saved conversation");
     expect(html).not.toContain("完全访问");
   } else if (thread) {
     expect(html).toContain("Saved conversation");

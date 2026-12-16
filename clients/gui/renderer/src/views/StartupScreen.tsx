@@ -154,17 +154,14 @@ export function StartupScreen({
             />
           ) : (
             <>
-              {!actionable && (
-                <div className="startup-progress" aria-hidden="true">
-                  <span className="startup-progress-bar" />
-                </div>
+              {(actionable || delayed) && (
+                <p
+                  className={actionable ? "startup-status startup-status-error" : "startup-status"}
+                  role={actionable ? "alert" : "status"}
+                >
+                  {t(actionable ? "startup.failed" : "startup.delayed")}
+                </p>
               )}
-              <p
-                className={actionable ? "startup-status startup-status-error" : "startup-status"}
-                role={actionable ? "alert" : "status"}
-              >
-                {t(actionable ? "startup.failed" : delayed ? "startup.delayed" : "startup.loading")}
-              </p>
               {actionable &&
                 state.connection?.state === "unavailable" &&
                 state.connection.message && (

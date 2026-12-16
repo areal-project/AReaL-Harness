@@ -593,7 +593,7 @@ export function ConversationHeader({
             </Button>
             {thread?.worktree && project && (
               <WorktreeActions
-                key={`${project.id}:${thread.id}`}
+                key={`worktree:${panelOwner}`}
                 projectId={project.id}
                 threadId={thread.id}
                 worktree={thread.worktree}

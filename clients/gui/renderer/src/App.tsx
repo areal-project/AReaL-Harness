@@ -495,7 +495,7 @@ function AppContent({ services }: { services: PlatformServices }) {
       ? currentRow.isUntitledFallback
         ? t("common.navigation.newConversation")
         : currentRow.title
-      : t("startup.loadingConversation")
+      : thread?.title || t("chat.summary.currentConversation")
     : t("common.navigation.newConversation");
   const workspaceFileTree =
     filesOpen && project ? (
@@ -534,6 +534,7 @@ function AppContent({ services }: { services: PlatformServices }) {
   );
   const pendingMessage = usePendingMessage(`areal-gui:draft:${project?.id}:${threadId}`);
   const empty =
+    (!threadId || !!thread) &&
     !(thread && (admitting || pendingMessage)) &&
     thread?.conversation?.kind !== "fork" &&
     !thread?.turns?.some((turn: Data) => turn.items?.length || turn.status === "inProgress");

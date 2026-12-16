@@ -87,31 +87,6 @@ pre {
   gap: var(--spacing-inline);
   margin-top: calc(var(--spacing-inline) / 2);
 }
-.startup-progress {
-  position: relative;
-  width: calc(var(--spacing-inline) * 14);
-  height: calc(var(--border-width-default) * 2);
-  border-radius: var(--radius-pill);
-  background: var(--color-border-hairline);
-  overflow: hidden;
-  margin-top: calc(var(--spacing-inline) / 2);
-}
-.startup-progress-bar {
-  display: block;
-  width: 38%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--color-foreground-subtle);
-  animation: startup-progress-scan var(--motion-cycle-slow) var(--ease-in-out) var(--motion-loop);
-}
-@keyframes startup-progress-scan {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(265%);
-  }
-}
 @keyframes startup-recovery-in {
   from {
     opacity: 0;
@@ -123,11 +98,6 @@ pre {
   }
 }
 @scope (:root[data-reduced-motion="true"]) {
-  .startup-progress-bar {
-    width: 100%;
-    opacity: var(--opacity-resting);
-    animation: none;
-  }
   .startup-recovery {
     animation: none;
   }
@@ -1768,10 +1738,6 @@ button.composer-project:hover > svg,
 .conversation-loading-body {
   flex: 1;
 }
-.conversation-loading-editor {
-  min-height: calc(var(--spacing-inline) * 5);
-}
-
 .composer-add-menu:focus-visible {
   outline: none;
 }

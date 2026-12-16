@@ -14,7 +14,12 @@ import { useComposerPrediction } from "../useComposerPrediction.js";
 import { isOrdinaryConversation, interruptedConversationTurn } from "../ordinaryConversation.js";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useApplicationPreferences } from "../settings/applicationPreferences.js";
-import { canExecutePlan, permissionMode, planModeOptions } from "../permissions.js";
+import {
+  canExecutePlan,
+  permissionChoices,
+  permissionMode,
+  planModeOptions,
+} from "../permissions.js";
 import { useComposerQueueEdit } from "../useComposerQueueEdit.js";
 import { useComposerConfiguration } from "../useComposerConfiguration.js";
 import { useComposerPlugins } from "../ComposerPlugins.js";
@@ -73,10 +78,9 @@ export function useComposerSession({
     message: string;
     attempt: number;
   } | null>(null);
-  const [deliveryNotice, setDeliveryNotice] = useState<Pick<
-    PresentedError,
-    "message" | "detail"
-  > | null>(null);
+  const [deliveryNotice, setDeliveryNotice] = useState<
+    (Pick<PresentedError, "message" | "detail"> & { inline?: boolean }) | null
+  >(null);
   // 已有专门说明的失败（待确认、需要设置等）用 recoveryMessage，原始文字只进详情。
   const showDeliveryNotice = (cause: unknown) => {
     if (wasReported(cause)) return;
@@ -246,6 +250,11 @@ export function useComposerSession({
         options: planModeOptions(false, config?.options),
       })
     : permission;
+  // 持久快照可能只有请求的预设。仅展示已知偏好，执行权限仍由实时配置确认。
+  const cachedPermission =
+    executionPermission === "unsupported" && (thread.persistedHistory || thread.staleHistory)
+      ? permissionChoices.find((choice) => choice.id === config?.options?.permissionPreset)?.id
+      : undefined;
   const planReady = canExecutePlan(config ?? {}, thread, project.state?.queues?.[thread.id]);
   const clear = () =>
     draft.clear(() => {
@@ -302,7 +311,12 @@ export function useComposerSession({
     draftDisabled,
     editorDisabled,
     controlsDisabled,
-    selectorsLocked: awaitingProjection || !!running || !!queueEditor.edit,
+    selectorsLocked:
+      awaitingProjection ||
+      !!running ||
+      !!queueEditor.edit ||
+      thread.persistedHistory === true ||
+      thread.staleHistory === true,
     disabled,
     compatibilityDescription,
     desktopUnsupported,
@@ -322,6 +336,7 @@ export function useComposerSession({
     canContinue,
     planActive,
     executionPermission,
+    cachedPermission,
     planReady,
     clear,
   };

@@ -850,7 +850,10 @@ export const commonMessages = {
   },
   "recovery.checkOriginal": { "zh-CN": "检查操作状态", en: "Check request status" },
   "recovery.checkingOriginal": { "zh-CN": "正在检查状态…", en: "Checking request status…" },
-  "startup.loading": { "zh-CN": "正在启动…", en: "Starting…" },
+  "startup.historySlow": {
+    "zh-CN": "历史读取较慢，可先输入",
+    en: "History is taking longer than usual. You can start typing.",
+  },
   "startup.openSettings": { "zh-CN": "打开设置", en: "Open settings" },
   "startup.elapsedHint": {
     "zh-CN": "启动时间比平时稍长，可打开设置查看状态。",
@@ -890,7 +893,6 @@ export const commonMessages = {
     "zh-CN": "原请求已保留。查看仅查询结果，不会重复创建会话。",
     en: "The original request is kept. Checking only looks up the result and never creates another conversation.",
   },
-  "startup.loadingConversation": { "zh-CN": "正在加载对话…", en: "Loading conversation…" },
   "recovery.loadingView": {
     "zh-CN": "正在重新加载对话，历史和草稿已保留…",
     en: "Reloading the conversation. Your history and draft are saved…",

@@ -12,14 +12,13 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { DelayedVisible, Skeleton } from "@areal/ui";
+import { DelayedVisible } from "@areal/ui";
 import { ThreadFindBar, ThreadSummaryItem, ThreadSummaryPanel } from "@areal/ui/compositions";
 import { Check, Cloud } from "lucide-react";
 import { matchesWorkspaceShortcut, useWorkspaceShortcuts } from "../settings/workspaceShortcuts.js";
 import { canWakeForChat, projectUserState } from "../state/userStates.js";
 import { useCloudConfigStatus } from "../state/useCloudConfigStatus.js";
 import { flushComposerDrafts } from "../composerDraftStorage.js";
-import { ComposerSurface, ComposerToolbar } from "../prompt-editor/ComposerSurface.js";
 import { Button } from "../components/ui/button.js";
 import {
   DropdownMenu,
@@ -147,6 +146,78 @@ function ConversationContent() {
   const loadState = conversationLoadState(project, startup, !!settings);
 
   const { t } = useI18n();
+  const historyFallback = !thread && (
+    <div className="conversation-loading" role="status" aria-busy={loadState.kind !== "failed"}>
+      <div
+        className={
+          pendingMessage
+            ? "messages conversation-loading-body"
+            : "settings-empty conversation-loading-body"
+        }
+      >
+        {pendingMessage && (
+          <div className="message-column">
+            <PendingMessageView
+              message={pendingMessage}
+              fileReferenceRoot={project?.root}
+              theme={dark ? "dark" : "light"}
+            />
+          </div>
+        )}
+        {(!pendingMessage || loadState.kind === "failed") &&
+          (loadState.kind === "failed" ? (
+            <FeedbackNotice
+              layout="inline"
+              tone="error"
+              message={loadState.detail || t(loadState.message)}
+              detail={viewFailure ? diagnosticDetail(viewFailure) : undefined}
+            />
+          ) : loadState.kind === "starting" && startup.isCloudSession ? (
+            <p>{t(loadState.message)}</p>
+          ) : (
+            <DelayedVisible key={JSON.stringify([project?.id, threadId])} active>
+              {!conversationSubmitReadOnly && <p>{t(loadState.message)}</p>}
+            </DelayedVisible>
+          ))}
+        {loadState.kind === "failed" && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            onClick={() => void retryRestoration()}
+          >
+            {startup.isCloudSession ? t("cloud.reconnect") : t("recovery.retryView")}
+          </Button>
+        )}
+        {loadState.kind === "failed" && loadState.settings && settings && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-3"
+            onClick={() => {
+              surfaces.setSettingsTab(settings);
+              surfaces.setSettingsOpen(true);
+            }}
+          >
+            {settings === "Cloud" ? t("cloud.openSettings") : t("recovery.checkSettings")}
+          </Button>
+        )}
+        {loadState.kind === "failed" && !settings && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-3"
+            onClick={() => {
+              surfaces.setSettingsTab("diagnostics");
+              surfaces.setSettingsOpen(true);
+            }}
+          >
+            {t("recovery.details")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
   return (
     <div className="workspace-content">
       <div className="conversation-column">
@@ -155,103 +226,14 @@ function ConversationContent() {
           className={`conversation-pane ${empty ? "draft-pane" : ""}`}
           data-testid="chat-view"
         >
-          {thread && project ? (
-            <ActiveConversation />
+          {project &&
+          (thread || (threadId && !startup.isCloudSession && !conversationSubmitReadOnly)) ? (
+            <ActiveConversation historyFallback={historyFallback} />
           ) : threadId ||
             (project &&
               (conversationCreateReadOnly || conversationSubmitReadOnly) &&
               (restorationFailed || viewRefreshing || loadState.kind !== "reading")) ? (
-            <div
-              className="conversation-loading"
-              role="status"
-              aria-busy={loadState.kind !== "failed"}
-            >
-              <div
-                className={
-                  pendingMessage
-                    ? "messages conversation-loading-body"
-                    : "settings-empty conversation-loading-body"
-                }
-              >
-                {pendingMessage && (
-                  <div className="message-column">
-                    <PendingMessageView
-                      message={pendingMessage}
-                      fileReferenceRoot={project?.root}
-                      theme={dark ? "dark" : "light"}
-                    />
-                  </div>
-                )}
-                {(!pendingMessage || loadState.kind === "failed") &&
-                  (loadState.kind === "failed" ? (
-                    <FeedbackNotice
-                      layout="inline"
-                      tone="error"
-                      message={loadState.detail || t(loadState.message)}
-                      detail={viewFailure ? diagnosticDetail(viewFailure) : undefined}
-                    />
-                  ) : loadState.kind === "starting" && startup.isCloudSession ? (
-                    <p>{t(loadState.message)}</p>
-                  ) : (
-                    <DelayedVisible active>
-                      <p>{t(loadState.message)}</p>
-                    </DelayedVisible>
-                  ))}
-                {loadState.kind === "failed" && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-3"
-                    onClick={() => void retryRestoration()}
-                  >
-                    {startup.isCloudSession ? t("cloud.reconnect") : t("recovery.retryView")}
-                  </Button>
-                )}
-                {loadState.kind === "failed" && loadState.settings && settings && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="mt-3"
-                    onClick={() => {
-                      surfaces.setSettingsTab(settings);
-                      surfaces.setSettingsOpen(true);
-                    }}
-                  >
-                    {settings === "Cloud" ? t("cloud.openSettings") : t("recovery.checkSettings")}
-                  </Button>
-                )}
-                {loadState.kind === "failed" && !settings && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="mt-3"
-                    onClick={() => {
-                      surfaces.setSettingsTab("diagnostics");
-                      surfaces.setSettingsOpen(true);
-                    }}
-                  >
-                    {t("recovery.details")}
-                  </Button>
-                )}
-              </div>
-              <div className="composer-dock" aria-busy={loadState.kind !== "failed"}>
-                <ComposerSurface
-                  editor={<div className="conversation-loading-editor" />}
-                  toolbar={
-                    <ComposerToolbar
-                      data-testid="composer-placeholder"
-                      leading={<Skeleton shape="pill" className="w-20" />}
-                      trailing={
-                        <>
-                          <Skeleton shape="pill" className="w-32" />
-                          <Skeleton shape="pill" className="min-h-control w-control" />
-                        </>
-                      }
-                    />
-                  }
-                />
-              </div>
-            </div>
+            historyFallback
           ) : conversationCreateReadOnly || conversationSubmitReadOnly ? null : (
             <DraftConversation />
           )}
@@ -293,7 +275,7 @@ function ConversationContent() {
     </div>
   );
 }
-function ActiveConversation() {
+function ActiveConversation({ historyFallback }: { historyFallback: React.ReactNode }) {
   const {
     session,
     services,
@@ -316,7 +298,9 @@ function ActiveConversation() {
     readTurnReview,
     setError,
   } = useConversationContext();
-  const { project, thread, threadId, library, snapshot, resourceAction } = session;
+  const { project, threadId, library, snapshot, resourceAction } = session;
+  // 首帧仅给编辑器绑定草稿归属。历史、工具和执行权限仍由实际会话提供。
+  const thread: NonNullable<typeof session.thread> = session.thread ?? { id: threadId, turns: [] };
   const platformReadOnly = useReadOnly();
   const readOnly = platformReadOnly || session.readOnly;
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();
@@ -558,8 +542,9 @@ function ActiveConversation() {
     locateFindMatch(findMatches[next] ?? null);
   };
   const pendingSide =
-    project && thread ? sideChats.pendingCreation(project.id, thread.id) : undefined;
-  const sideError = project && thread ? sideChats.creationError(project.id, thread.id) : undefined;
+    project && session.thread ? sideChats.pendingCreation(project.id, thread.id) : undefined;
+  const sideError =
+    project && session.thread ? sideChats.creationError(project.id, thread.id) : undefined;
   if (!project || !thread) return null;
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
   const pendingApprovals = Array.isArray(thread.approvals) ? thread.approvals.length : 0;
@@ -651,7 +636,9 @@ function ActiveConversation() {
           </Button>
         </div>
       )}
-      {empty ? (
+      {!session.thread ? (
+        historyFallback
+      ) : empty ? (
         <div className="draft-greeting">
           <ConversationDraftEmptyState
             projectName={
@@ -767,10 +754,12 @@ function ActiveConversation() {
                 surfacePlacement={empty ? "home" : "thread"}
                 onAnnotate={openImageAnnotation}
                 key={`${project.id}:${thread.id}`}
+                stageSend={services.writes?.stageSend}
                 conversationReferences={conversationReferences}
                 project={project}
                 thread={thread}
                 executionBlocked={
+                  (!session.thread && (!services.writes?.stageSend || startup.restorationFailed)) ||
                   snapshot.connection?.state !== "ready" ||
                   (viewRefreshing &&
                     !canWakeForChat(project) &&
@@ -783,7 +772,7 @@ function ActiveConversation() {
                 readAction={resourceAction}
                 onPanel={showPanel}
                 onSide={
-                  (!readOnly || dormantWritable) && canCreateSide
+                  session.thread && (!readOnly || dormantWritable) && canCreateSide
                     ? async (text) => {
                         await createSide(text);
                       }

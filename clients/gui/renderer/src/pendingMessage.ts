@@ -8,6 +8,7 @@ export type PendingMessage = {
   previousUserIds: readonly string[];
   starting?: boolean;
   accepted?: boolean;
+  cancel?: () => void;
   status?: MessageId;
   /** 实时计时起始时间戳（ms），用于云端沙箱启动等长耗时阶段。 */
   startedAt?: number;
@@ -41,6 +42,7 @@ export function userMessageIds(turns: Turns | undefined) {
 }
 /** 投影里出现了提交前没有的用户消息，说明这次提交已被历史接管。 */
 export function pendingMessageProjected(turns: Turns | undefined, message: PendingMessage) {
+  if (message.cancel) return false;
   return userMessageIds(turns).some((id) => !message.previousUserIds.includes(id));
 }
 export function acceptPendingMessage(key: string) {
