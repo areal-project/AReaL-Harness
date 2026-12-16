@@ -1236,6 +1236,14 @@
     "notes": "Release hibernates an idle Core with a future schedule; Host timer wakes it and Core completes exactly one original occurrence without Workbench."
   },
   {
+    "script": "test:cockpit-boot",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["testing", "lifecycle"],
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "notes": "Elective isolated headless Web boot, production exclusion and partial-start teardown."
+  },
+  {
     "script": "test:connection-recovery",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
