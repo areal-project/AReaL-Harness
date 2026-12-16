@@ -14,6 +14,31 @@ pub const ERR_INTERNAL: i64 = -32603;
 pub const ERR_AUTH_REQUIRED: i64 = -32000;
 pub const ERR_SESSION_ERROR: i64 = -32002;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CorePermissionCapabilities {
+    pub permission_presets: bool,
+    pub permission_full_access: bool,
+}
+
+impl CorePermissionCapabilities {
+    pub fn from_capabilities_response(value: &Value) -> Self {
+        Self {
+            permission_presets: value["features"]["permissionPresets"] == true,
+            permission_full_access: value["features"]["permissionFullAccess"] == true,
+        }
+    }
+
+    pub fn supports_mode(self, mode: &str) -> bool {
+        match mode {
+            "ask" | "plan" => true,
+            "auto" => self.permission_presets,
+            // 若 Core 启用受限作用域预设（restrictedScopeIsolation），full-access 必须由 permissionFullAccess 显式授权。
+            "full-access" => !self.permission_presets || self.permission_full_access,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelChoice {
     pub id: String,
@@ -22,6 +47,7 @@ pub struct ModelChoice {
     pub name: String,
     pub is_default: bool,
     pub available: bool,
+    pub supports_reasoning: bool,
     pub reasoning_efforts: Vec<String>,
 }
 
@@ -31,6 +57,13 @@ impl ModelChoice {
             .as_ref()
             .filter(|provider| !provider.is_empty())
             .map(|provider| json!({"providerId": provider, "modelId": self.model_id}))
+    }
+
+    pub fn supports_effort(&self, effort: &str) -> bool {
+        if effort == "default" {
+            return true;
+        }
+        self.supports_reasoning && self.reasoning_efforts.iter().any(|opt| opt == effort)
     }
 }
 
@@ -175,7 +208,7 @@ pub fn parse_model_catalog(catalog: &Value) -> Vec<ModelChoice> {
             .to_owned();
         let is_default = entry["isDefault"] == true;
         let available = entry["available"] != false;
-        let reasoning_efforts = parse_reasoning_efforts(entry);
+        let (supports_reasoning, reasoning_efforts) = parse_reasoning_efforts(entry);
         result.push(ModelChoice {
             id,
             provider_id,
@@ -183,15 +216,16 @@ pub fn parse_model_catalog(catalog: &Value) -> Vec<ModelChoice> {
             name,
             is_default,
             available,
+            supports_reasoning,
             reasoning_efforts,
         });
     }
     result
 }
 
-fn parse_reasoning_efforts(entry: &Value) -> Vec<String> {
+fn parse_reasoning_efforts(entry: &Value) -> (bool, Vec<String>) {
     if entry["capabilities"]["reasoning"] == false {
-        return Vec::new();
+        return (false, Vec::new());
     }
     if let Some(options) = entry["reasoningEffortOptions"].as_array()
         && !options.is_empty()
@@ -202,12 +236,15 @@ fn parse_reasoning_efforts(entry: &Value) -> Vec<String> {
                 efforts.push(option.to_owned());
             }
         }
-        return efforts;
+        return (true, efforts);
     }
-    ALL_REASONING_EFFORTS
-        .iter()
-        .map(|effort| (*effort).to_owned())
-        .collect()
+    (
+        true,
+        ALL_REASONING_EFFORTS
+            .iter()
+            .map(|effort| (*effort).to_owned())
+            .collect(),
+    )
 }
 
 pub fn pick_default_model(
@@ -267,21 +304,38 @@ pub fn find_model<'a>(
         .or_else(|| models.iter().find(|m| m.model_id == requested))
 }
 
+/// 仅向在线选择器暴露可用模型；若当前选中的模型不可用（例如目录均缺凭据），保留其展示并标注 `(unavailable)`。
+fn visible_models<'a>(
+    models: &'a [ModelChoice],
+    current_model: Option<&str>,
+) -> Vec<&'a ModelChoice> {
+    let any_available = models.iter().any(|m| m.available);
+    models
+        .iter()
+        .filter(|m| m.available || !any_available || current_model == Some(m.id.as_str()))
+        .collect()
+}
+
 pub fn build_config_options(
     models: &[ModelChoice],
     current_model: Option<&str>,
     current_effort: &str,
     current_mode: &str,
+    perm_caps: CorePermissionCapabilities,
 ) -> Value {
-    let model_options: Vec<Value> = models
+    let shown = visible_models(models, current_model);
+    let model_options: Vec<Value> = shown
         .iter()
         .map(|m| {
-            let label = match &m.provider_id {
+            let mut label = match &m.provider_id {
                 Some(provider) if !provider.is_empty() && m.name == m.model_id => {
                     format!("{} ({provider})", m.name)
                 }
                 _ => m.name.clone(),
             };
+            if !m.available {
+                label.push_str(" (unavailable)");
+            }
             json!({
                 "value": m.id,
                 "name": label,
@@ -290,67 +344,102 @@ pub fn build_config_options(
         .collect();
     let current_model_value = current_model
         .map(str::to_owned)
-        .or_else(|| models.first().map(|m| m.id.clone()))
+        .or_else(|| shown.first().map(|m| m.id.clone()))
         .unwrap_or_default();
 
-    let effort_values: Vec<&str> = current_model
+    let selected_model = current_model
         .and_then(|id| models.iter().find(|m| m.id == id))
-        .filter(|m| !m.reasoning_efforts.is_empty())
-        .map(|m| m.reasoning_efforts.iter().map(String::as_str).collect())
-        .unwrap_or_else(|| ALL_REASONING_EFFORTS.to_vec());
+        .or_else(|| shown.first().copied());
 
-    let effort_options: Vec<Value> = effort_values
-        .iter()
-        .map(|effort| {
-            json!({
-                "value": effort,
-                "name": effort_display_name(effort),
+    let mut config_options = vec![json!({
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": current_model_value,
+        "options": model_options,
+    })];
+
+    // 若所选模型声明 reasoning=false，则完全省略 reasoning_effort 选择器，避免暴露不可用档位。
+    let show_effort =
+        selected_model.is_none_or(|m| m.supports_reasoning && !m.reasoning_efforts.is_empty());
+    if show_effort {
+        let effort_values: Vec<&str> = selected_model
+            .map(|m| m.reasoning_efforts.iter().map(String::as_str).collect())
+            .unwrap_or_else(|| ALL_REASONING_EFFORTS.to_vec());
+        let effective_effort = if effort_values.contains(&current_effort) {
+            current_effort
+        } else {
+            "default"
+        };
+        let effort_options: Vec<Value> = effort_values
+            .iter()
+            .map(|effort| {
+                json!({
+                    "value": effort,
+                    "name": effort_display_name(effort),
+                })
             })
-        })
-        .collect();
-
-    let mode_options = vec![
-        json!({"value": "ask", "name": "Ask", "description": "Prompt before running tools"}),
-        json!({"value": "auto", "name": "Auto", "description": "Auto-review tool permissions"}),
-        json!({"value": "full-access", "name": "Full Access", "description": "Allow workspace tools without prompting"}),
-        json!({"value": "plan", "name": "Plan", "description": "Read-only exploration and planning"}),
-    ];
-
-    json!([
-        {
-            "id": "model",
-            "name": "Model",
-            "category": "model",
-            "type": "select",
-            "currentValue": current_model_value,
-            "options": model_options,
-        },
-        {
+            .collect();
+        config_options.push(json!({
             "id": "reasoning_effort",
             "name": "Reasoning effort",
             "category": "thought_level",
             "type": "select",
-            "currentValue": current_effort,
+            "currentValue": effective_effort,
             "options": effort_options,
-        },
-        {
-            "id": "mode",
-            "name": "Mode",
-            "category": "mode",
-            "type": "select",
-            "currentValue": current_mode,
-            "options": mode_options,
-        },
-    ])
+        }));
+    }
+
+    let mut mode_options = vec![json!({
+        "value": "ask",
+        "name": "Ask",
+        "description": "Prompt before running tools",
+    })];
+    if perm_caps.supports_mode("auto") {
+        mode_options.push(json!({
+            "value": "auto",
+            "name": "Auto",
+            "description": "Auto-review tool permissions",
+        }));
+    }
+    if perm_caps.supports_mode("full-access") {
+        mode_options.push(json!({
+            "value": "full-access",
+            "name": "Full Access",
+            "description": "Allow workspace tools without prompting",
+        }));
+    }
+    mode_options.push(json!({
+        "value": "plan",
+        "name": "Plan",
+        "description": "Read-only exploration and planning",
+    }));
+
+    config_options.push(json!({
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": current_mode,
+        "options": mode_options,
+    }));
+
+    Value::Array(config_options)
 }
 
 pub fn build_models_state(models: &[ModelChoice], current_model: Option<&str>) -> Value {
-    let available_models: Vec<Value> = models
+    let shown = visible_models(models, current_model);
+    let available_models: Vec<Value> = shown
         .iter()
         .map(|m| {
+            let mut name = m.name.clone();
+            if !m.available {
+                name.push_str(" (unavailable)");
+            }
             json!({
                 "modelId": m.id,
-                "name": m.name,
+                "name": name,
             })
         })
         .collect();
@@ -823,10 +912,16 @@ pub fn usage_update(session_id: &str, used: u64, size: u64) -> Value {
     )
 }
 
-pub fn compaction_update(session_id: &str, params: &Value) -> Value {
+pub fn compaction_update(
+    session_id: &str,
+    compaction_id: &str,
+    status: &str,
+    params: &Value,
+) -> Value {
     let mut update = json!({
         "sessionUpdate": "compaction_update",
-        "status": "completed",
+        "compactionId": compaction_id,
+        "status": status,
     });
     if let Some(before) = params["beforeBytes"].as_u64() {
         update["beforeBytes"] = json!(before);
@@ -859,26 +954,28 @@ pub fn permission_request_params(session_id: &str, interaction: &Value) -> Value
     if !locations.is_empty() {
         tool_call["locations"] = json!(locations);
     }
+    let mut options = vec![json!({
+        "optionId": "allow_once",
+        "name": "Allow once",
+        "kind": "allow_once",
+    })];
+    // 仅当 Core 明确允许记住本次授权时才暴露 allow_always，禁止对强制一次性审批提供宽泛记住选项。
+    if interaction["effectivePermissions"]["rememberAllowed"] == true {
+        options.push(json!({
+            "optionId": "allow_always",
+            "name": "Allow for session",
+            "kind": "allow_always",
+        }));
+    }
+    options.push(json!({
+        "optionId": "reject_once",
+        "name": "Reject",
+        "kind": "reject_once",
+    }));
     json!({
         "sessionId": session_id,
         "toolCall": tool_call,
-        "options": [
-            {
-                "optionId": "allow_once",
-                "name": "Allow once",
-                "kind": "allow_once",
-            },
-            {
-                "optionId": "allow_always",
-                "name": "Allow for session",
-                "kind": "allow_always",
-            },
-            {
-                "optionId": "reject_once",
-                "name": "Reject",
-                "kind": "reject_once",
-            },
-        ],
+        "options": options,
     })
 }
 
@@ -1041,8 +1138,25 @@ pub fn classify_turn_completion(turn: &Value, cancel_requested: bool) -> TurnRes
 }
 
 pub fn classify_core_error(error_text: &str) -> (i64, String, Option<Value>) {
+    // 优先解析 Core JSON-RPC 错误体（`Core: {"code":...,"message":...,"data":{"reason":...}}`）。
+    let parsed_core = error_text
+        .strip_prefix("Core: ")
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let mut extra_labels = Vec::new();
+    let mut structured_code = "";
+    if let Some(ref err_val) = parsed_core {
+        for ptr in ["/data/reason", "/data/code", "/data/errorType"] {
+            if let Some(val) = err_val.pointer(ptr).and_then(Value::as_str) {
+                extra_labels.push(val.trim().to_ascii_lowercase());
+            }
+        }
+        if let Some(reason) = err_val.pointer("/data/reason").and_then(Value::as_str) {
+            structured_code = reason;
+        }
+    }
+
     let lower = error_text.to_ascii_lowercase();
-    if is_auth_error("", None, &[], error_text)
+    if is_auth_error(structured_code, None, &extra_labels, error_text)
         || lower.contains("default api model unavailable")
         || lower.contains("no configured model")
         || lower.contains("no available model")
@@ -1057,7 +1171,7 @@ pub fn classify_core_error(error_text: &str) -> (i64, String, Option<Value>) {
             })),
         );
     }
-    if is_permanent_quota_error("", &[], error_text) {
+    if is_permanent_quota_error(structured_code, &extra_labels, error_text) {
         return (
             ERR_INTERNAL,
             error_text.to_owned(),
@@ -1067,7 +1181,7 @@ pub fn classify_core_error(error_text: &str) -> (i64, String, Option<Value>) {
             })),
         );
     }
-    if is_rate_limit_error(None, &[], error_text) {
+    if is_rate_limit_error(None, &extra_labels, error_text) {
         return (
             ERR_INTERNAL,
             error_text.to_owned(),
@@ -1075,6 +1189,16 @@ pub fn classify_core_error(error_text: &str) -> (i64, String, Option<Value>) {
                 "code": "rate_limit_exceeded",
                 "permanent": false,
             })),
+        );
+    }
+    if lower.contains("permission_presets_unavailable")
+        || lower.contains("full_access_unavailable")
+        || lower.contains("model_reasoning_effort_unsupported")
+    {
+        return (
+            ERR_INVALID_PARAMS,
+            error_text.to_owned(),
+            Some(json!({"code": "unsupported_option"})),
         );
     }
     (ERR_INTERNAL, error_text.to_owned(), None)
@@ -1095,7 +1219,10 @@ fn is_auth_error(
     labels: &[String],
     message: &str,
 ) -> bool {
-    if outcome_code == "MODEL_CREDENTIAL_UNAVAILABLE" {
+    if matches!(
+        outcome_code,
+        "MODEL_CREDENTIAL_UNAVAILABLE" | "CREDENTIAL_UNAVAILABLE"
+    ) {
         return true;
     }
     if matches!(http_status, Some(401 | 403)) {
@@ -1104,7 +1231,9 @@ fn is_auth_error(
     if labels.iter().any(|l| {
         matches!(
             l.as_str(),
-            "authentication_error"
+            "credential_unavailable"
+                | "model_credential_unavailable"
+                | "authentication_error"
                 | "invalid_api_key"
                 | "unauthorized"
                 | "unauthenticated"
@@ -1118,6 +1247,7 @@ fn is_auth_error(
     }
     let lower = message.to_ascii_lowercase();
     lower.contains("model_credential_unavailable")
+        || lower.contains("credential_unavailable")
         || lower.contains("authentication_error")
         || lower.contains("invalid_api_key")
         || lower.contains("http 401")
@@ -1211,7 +1341,6 @@ mod tests {
             pick_default_model(&models, Some(&catalog["lastAcceptedModel"]), None, None).unwrap();
         assert_eq!(picked.id, "p2:m2");
 
-        // 无显式默认时按 lastAcceptedModel，再回落到第一个可用模型。
         let no_default = json!({
             "data": [
                 {"providerId": "p1", "modelId": "m1", "isDefault": false, "available": true},
@@ -1229,6 +1358,110 @@ mod tests {
         assert_eq!(picked.id, "p2:m2");
         let picked = pick_default_model(&models, None, None, None).unwrap();
         assert_eq!(picked.id, "p1:m1");
+    }
+
+    #[test]
+    fn permission_request_omits_allow_always_when_remember_disallowed() {
+        let disallowed = permission_request_params(
+            "s1",
+            &json!({
+                "callId": "c1",
+                "tool": "run_command",
+                "effectiveArguments": {"command": "echo hi"},
+                "effectivePermissions": {"rememberAllowed": false}
+            }),
+        );
+        let ids: Vec<&str> = disallowed["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["optionId"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["allow_once", "reject_once"]);
+
+        let allowed = permission_request_params(
+            "s1",
+            &json!({
+                "callId": "c2",
+                "tool": "run_command",
+                "effectiveArguments": {"command": "echo hi"},
+                "effectivePermissions": {"rememberAllowed": true}
+            }),
+        );
+        let ids: Vec<&str> = allowed["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["optionId"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["allow_once", "allow_always", "reject_once"]);
+    }
+
+    #[test]
+    fn omits_effort_picker_for_non_reasoning_and_hides_unavailable_models_and_gates_modes() {
+        let catalog = json!({
+            "data": [
+                {"providerId": "p", "modelId": "plain", "displayName": "Plain", "available": true, "capabilities": {"reasoning": false}},
+                {"providerId": "p", "modelId": "missing-key", "displayName": "No Key", "available": false, "capabilities": {"reasoning": true}}
+            ]
+        });
+        let models = parse_model_catalog(&catalog);
+        let caps_no_presets = CorePermissionCapabilities {
+            permission_presets: false,
+            permission_full_access: false,
+        };
+        let opts =
+            build_config_options(&models, Some("p:plain"), "default", "ask", caps_no_presets);
+        let arr = opts.as_array().unwrap();
+        // reasoning=false 省略 reasoning_effort，只剩 model 和 mode
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["id"], "model");
+        // 有可用模型时隐藏不可用模型
+        assert_eq!(arr[0]["options"].as_array().unwrap().len(), 1);
+        assert_eq!(arr[0]["options"][0]["value"], "p:plain");
+        assert_eq!(arr[1]["id"], "mode");
+        let mode_vals: Vec<&str> = arr[1]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["value"].as_str())
+            .collect();
+        assert!(!mode_vals.contains(&"auto"));
+
+        // 有 permissionPresets 但无 fullAccess 时：提供 ask/auto/plan，省略 full-access
+        let caps_restricted = CorePermissionCapabilities {
+            permission_presets: true,
+            permission_full_access: false,
+        };
+        let opts2 =
+            build_config_options(&models, Some("p:plain"), "default", "ask", caps_restricted);
+        let mode_vals2: Vec<&str> = opts2[1]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["value"].as_str())
+            .collect();
+        assert_eq!(mode_vals2, vec!["ask", "auto", "plan"]);
+    }
+
+    #[test]
+    fn classifies_core_credential_unavailable_and_compaction_id() {
+        let (code, msg, data) = classify_core_error(
+            r#"Core: {"code":-32602,"message":"CREDENTIAL_UNAVAILABLE: missing key","data":{"reason":"CREDENTIAL_UNAVAILABLE"}}"#,
+        );
+        assert_eq!(code, ERR_AUTH_REQUIRED);
+        assert_eq!(msg, "Authentication required");
+        assert_eq!(data.unwrap()["code"], "authentication_required");
+
+        let cu = compaction_update(
+            "sess-1",
+            "cmp-123",
+            "completed",
+            &json!({"beforeBytes": 1000, "afterBytes": 200, "durationMs": 5}),
+        );
+        assert_eq!(cu["params"]["update"]["sessionUpdate"], "compaction_update");
+        assert_eq!(cu["params"]["update"]["compactionId"], "cmp-123");
+        assert_eq!(cu["params"]["update"]["status"], "completed");
     }
 
     #[test]

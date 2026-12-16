@@ -1,25 +1,25 @@
-//! 真实 `areal` 二进制集成契约测试：`areal acp` 严格 JSON-RPC stdout 帧封装与 `areal models --json` 只读快速目录。
+//! 真实 `areal` 二进制集成契约测试：`areal acp` 严格 stdout 帧封装、SIGTERM 保持 stdin 打开快速退出与 `areal models --json` 来源隔离。
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     path::Path,
     process::{Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
-fn invoke_areal(
+fn spawn_areal(
     cwd: &Path,
     home: &Path,
     args: &[&str],
-    stdin_payload: Option<&str>,
     env: &[(&str, &str)],
-) -> Output {
+) -> std::process::Child {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = Command::new("/usr/bin/python3");
         command.args([
             "-c",
-            "import subprocess,sys; r=subprocess.run(sys.argv[1:]); sys.exit(r.returncode if r.returncode >= 0 else 128-r.returncode)",
+            "import signal,subprocess,sys\np=subprocess.Popen(sys.argv[1:])\nsignal.signal(signal.SIGTERM, lambda s,f: p.terminate())\nrc=p.wait()\nsys.exit(rc if rc >= 0 else 128-rc)",
             env!("CARGO_BIN_EXE_areal"),
         ]);
         command
@@ -27,7 +27,7 @@ fn invoke_areal(
     #[cfg(not(target_os = "macos"))]
     let mut command = Command::new(env!("CARGO_BIN_EXE_areal"));
 
-    let mut child = command
+    command
         .current_dir(cwd)
         .env_clear()
         .env("AREAL_HARNESS_HOME", home)
@@ -37,8 +37,17 @@ fn invoke_areal(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .unwrap();
+        .unwrap()
+}
 
+fn invoke_areal(
+    cwd: &Path,
+    home: &Path,
+    args: &[&str],
+    stdin_payload: Option<&str>,
+    env: &[(&str, &str)],
+) -> Output {
+    let mut child = spawn_areal(cwd, home, args, env);
     if let Some(payload) = stdin_payload {
         child
             .stdin
@@ -104,7 +113,6 @@ fn acp_initialize_framing_has_zero_non_json_bytes_on_stdout() {
     let stdout = String::from_utf8(output.stdout).expect("stdout must be UTF-8");
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 3, "unexpected stdout lines: {stdout}");
-    // 每一行都必须是严格合法的 JSON-RPC 2.0 帧，不能夹杂任何日志或横幅文本。
     let frames: Vec<Value> = lines
         .iter()
         .map(|line| serde_json::from_str(line).expect("non-JSON line on stdout"))
@@ -142,7 +150,6 @@ fn acp_initialize_framing_has_zero_non_json_bytes_on_stdout() {
         false
     );
 
-    // 未配置凭据时 authenticate 返回 -32000 Authentication required
     assert_eq!(frames[1]["id"], 2);
     assert_eq!(frames[1]["error"]["code"], -32000);
     assert_eq!(
@@ -150,11 +157,9 @@ fn acp_initialize_framing_has_zero_non_json_bytes_on_stdout() {
         "authentication_required"
     );
 
-    // 未知方法返回 -32601
     assert_eq!(frames[2]["id"], 3);
     assert_eq!(frames[2]["error"]["code"], -32601);
 
-    // 隔离运行不污染默认 AREAL_HARNESS_HOME
     assert!(
         !home.exists(),
         "acp handshake must not create home directory"
@@ -162,7 +167,53 @@ fn acp_initialize_framing_has_zero_non_json_bytes_on_stdout() {
 }
 
 #[test]
-fn areal_models_json_is_fast_read_only_and_reflects_config_and_vault_slots() {
+fn acp_exits_promptly_on_sigterm_while_parent_holds_stdin_open() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let mut child = spawn_areal(root.path(), &home, &["acp", "--no-session-name"], &[]);
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}})
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let init: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(init["result"]["protocolVersion"], 1);
+
+    // 刻意保持 stdin 写端打开，然后发送 SIGTERM；进程必须在 2 秒内干净退出而不能被阻塞 stdin 卡死。
+    let pid = child.id() as libc::pid_t;
+    let rc = unsafe { libc::kill(pid, libc::SIGTERM) };
+    assert_eq!(rc, 0, "failed to send SIGTERM");
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut exited = None;
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait().unwrap() {
+            exited = Some(status);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // 先断言在 stdin 仍保持打开时已退出，最后再 drop(stdin)。
+    let status = exited.unwrap_or_else(|| {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("areal acp hung on SIGTERM while stdin pipe remained open");
+    });
+    assert!(status.success(), "expected exit 0 on SIGTERM, got {status}");
+    drop(stdin);
+}
+
+#[test]
+fn areal_models_json_is_read_only_and_source_aware() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
 
@@ -178,8 +229,19 @@ fn areal_models_json_is_fast_read_only_and_reflects_config_and_vault_slots() {
     assert!(empty_json["defaultModel"].is_null());
     assert_eq!(empty_json["models"], json!([]));
 
-    // 2. 配置目录 + vault-slots 元数据：正确展示可用性与推理档位，且不回显密钥
+    // 2. 配置目录 + 唯一就绪来源 + vault-slots 元数据
     fs::create_dir_all(home.join("host/vault-slots")).unwrap();
+    fs::create_dir_all(home.join("host/imports/imp-1")).unwrap();
+    fs::write(
+        home.join("host/imports/imp-1/record.json"),
+        serde_json::to_vec(&json!({
+            "requestId": "imp-1",
+            "sourceId": "source-1",
+            "phase": "registered"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let config_text = r#"
 schema_version = 1
 [model]
@@ -203,7 +265,7 @@ models = [
         serde_json::to_vec(&json!({
             "slot": {
                 "kind": "providerCredential",
-                "sourceId": "default",
+                "sourceId": "source-1",
                 "reference": "AREAL_CREDENTIAL_VAULT_TEST"
             },
             "revision": 1,
@@ -236,7 +298,26 @@ models = [
     assert_eq!(models[1]["available"], true);
     assert_eq!(models[1]["reasoningEfforts"], json!([]));
 
-    // 3. 非 JSON 表格输出正常
+    // 3. 外部 --config 不能误认共享保险库槽位
+    let external_cfg = root.path().join("external-config.toml");
+    fs::write(&external_cfg, config_text).unwrap();
+    let ext_out = invoke_areal(
+        root.path(),
+        &home,
+        &[
+            "models",
+            "--json",
+            "--config",
+            external_cfg.to_str().unwrap(),
+        ],
+        None,
+        &[],
+    );
+    assert!(ext_out.status.success());
+    let ext_parsed: Value = serde_json::from_slice(&ext_out.stdout).unwrap();
+    assert_eq!(ext_parsed["models"][0]["available"], false);
+
+    // 4. 非 JSON 表格输出正常
     let table_out = invoke_areal(root.path(), &home, &["models"], None, &[]);
     assert!(table_out.status.success());
     let table = String::from_utf8(table_out.stdout).unwrap();

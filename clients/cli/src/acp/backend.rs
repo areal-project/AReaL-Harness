@@ -1,14 +1,15 @@
-//! ACP 会话后端：管理 Core/Host 连接、工作区隔离（`--data-dir`）、MCP 透传与会话索引。
+//! ACP 会话后端：管理 Core/Host 连接、工作区隔离（`--data-dir` 独占租约）、MCP 凭据边界与会话索引。
 use crate::{
-    acp::Options,
+    acp::{Options, protocol::CorePermissionCapabilities},
     rpc::{EventReceiver, Rpc, RpcClient},
 };
 use anyhow::{Context, Result, ensure};
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     future::Future,
     io::Write,
     path::{Path, PathBuf},
@@ -39,6 +40,12 @@ pub struct SessionIndexEntry {
     pub data_dir: Option<String>,
 }
 
+struct OwnedIsolatedHost {
+    client: areal_host::Client,
+    owned_generation: String,
+    _lease: File,
+}
+
 pub struct Backend {
     pub options: Options,
     connector: Arc<dyn WorkspaceConnector>,
@@ -46,7 +53,7 @@ pub struct Backend {
 
 struct HostConnector {
     options: Options,
-    isolated_host: Mutex<Option<areal_host::Client>>,
+    isolated_host: Mutex<Option<OwnedIsolatedHost>>,
 }
 
 pub struct ConnectedCore {
@@ -54,6 +61,8 @@ pub struct ConnectedCore {
     pub events: EventReceiver,
     pub cwd: PathBuf,
     pub data_dir: PathBuf,
+    pub perm_caps: CorePermissionCapabilities,
+    pub bounded_retry_enforced: bool,
 }
 
 impl Backend {
@@ -69,7 +78,7 @@ impl Backend {
         Arc::new(Self { options, connector })
     }
 
-    pub fn default_mode(&self) -> &'static str {
+    pub fn default_mode(&self, perm_caps: CorePermissionCapabilities) -> &'static str {
         if self
             .options
             .permissions
@@ -77,16 +86,29 @@ impl Backend {
             .is_some_and(|p| p.to_ascii_uppercase().contains("ASK"))
         {
             "ask"
-        } else {
+        } else if perm_caps.supports_mode("full-access") {
             "full-access"
+        } else {
+            "ask"
         }
     }
 
-    pub fn load_append_instructions(&self, meta: Option<&Value>) -> Result<String> {
+    /// 加载附加系统指令；返回 `Ok(None)` 表示调用方未提供任何指令覆盖，
+    /// 返回 `Ok(Some(""))` 表示显式提供了空文件或空元数据（应清除既有指令），
+    /// 缺失/非法 UTF-8/超限错误一律向上传播，不静默回落。
+    pub fn load_append_instructions(&self, meta: Option<&Value>) -> Result<Option<String>> {
+        let mut supplied = false;
         let mut parts = Vec::new();
         if let Some(path) = &self.options.append_system_prompt_file {
+            supplied = true;
             ensure!(
-                std::fs::metadata(path)?.len() <= 32768,
+                std::fs::metadata(path)
+                    .with_context(|| format!(
+                        "instruction file not accessible: {}",
+                        path.display()
+                    ))?
+                    .len()
+                    <= 32768,
                 "instruction file exceeds 32 KiB"
             );
             let text = std::fs::read_to_string(path)
@@ -95,19 +117,31 @@ impl Backend {
                 parts.push(text);
             }
         }
-        if let Some(meta_append) = meta
-            .and_then(|m| m.pointer("/areal/systemPrompt/append"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            parts.push(meta_append.to_owned());
+        if let Some(meta_val) = meta.and_then(|m| m.pointer("/areal/systemPrompt/append")) {
+            let meta_append = meta_val
+                .as_str()
+                .context("_meta.areal.systemPrompt.append must be a string")?;
+            supplied = true;
+            if !meta_append.is_empty() {
+                parts.push(meta_append.to_owned());
+            }
+        }
+        if !supplied {
+            return Ok(None);
         }
         let joined = parts.join("\n\n");
         ensure!(
             joined.len() <= 32768,
             "combined append instructions exceed 32 KiB"
         );
-        Ok(joined)
+        Ok(Some(joined))
+    }
+
+    pub fn service_home_override(&self) -> Option<PathBuf> {
+        self.options
+            .data_dir
+            .as_ref()
+            .map(|dir| dir.join("host-home"))
     }
 
     fn sessions_dir(&self) -> Result<PathBuf> {
@@ -195,11 +229,31 @@ impl HostConnector {
         if let Some(data_dir) = &self.options.data_dir {
             let mut guard = self.isolated_host.lock().await;
             if let Some(existing) = guard.as_ref() {
-                return Ok(existing.clone());
+                return Ok(existing.client.clone());
             }
+            // 在激活隔离 Host 前获取独占目录租约，避免第二个进程复用并强停第一个进程的隔离 Host。
+            std::fs::create_dir_all(data_dir)?;
+            let lease_path = data_dir.join("acp-host.lock");
+            let lease = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lease_path)?;
+            lease.try_lock_exclusive().with_context(|| {
+                format!(
+                    "data-dir is already owned by another active areal acp process: {}",
+                    data_dir.display()
+                )
+            })?;
             let host_home = data_dir.join("host-home");
             let client = areal_host::Client::connect_or_start_at(host_home).await?;
-            *guard = Some(client.clone());
+            let owned_generation = client.identity().generation.clone();
+            *guard = Some(OwnedIsolatedHost {
+                client: client.clone(),
+                owned_generation,
+                _lease: lease,
+            });
             return Ok(client);
         }
         areal_host::Client::connect_or_start().await
@@ -209,13 +263,22 @@ impl HostConnector {
 impl WorkspaceConnector for HostConnector {
     fn shutdown<'a>(&'a self) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let host = self.isolated_host.lock().await.take();
-            if let Some(host) = host {
-                let generation = host.identity().generation.clone();
+            let owned = self.isolated_host.lock().await.take();
+            if let Some(owned) = owned {
                 let request_id = uuid::Uuid::new_v4().to_string();
-                let _ = host
-                    .stop(&request_id, &generation, areal_host::StopStrategy::Cancel)
+                let stopped = owned
+                    .client
+                    .stop(
+                        &request_id,
+                        &owned.owned_generation,
+                        areal_host::StopStrategy::Cancel,
+                    )
                     .await;
+                if let Err(error) = stopped {
+                    eprintln!("AReaL ACP: isolated Host shutdown error: {error:#}");
+                }
+                // 租约锁在停止结算后释放，确保退出收尾期间无并发第二所有者抢占。
+                drop(owned._lease);
             }
         })
     }
@@ -230,6 +293,9 @@ impl WorkspaceConnector for HostConnector {
             let canonical_cwd = cwd.canonicalize().with_context(|| {
                 format!("workspace directory not accessible: {}", cwd.display())
             })?;
+            // 先校验 MCP 环境变量与凭据冲突，在打开 Host 前快速失败。
+            let (mcp_entries, mcp_env) = parse_acp_mcp_servers(&canonical_cwd, mcp_servers)?;
+
             let state_dir = explicit_data_dir
                 .or_else(|| self.options.data_dir.as_ref().map(|dir| dir.join("state")));
             let temp_root = if let Some(dir) = &self.options.data_dir {
@@ -243,7 +309,6 @@ impl WorkspaceConnector for HostConnector {
                     .tempdir()?
             };
 
-            let (mcp_entries, mcp_env) = parse_acp_mcp_servers(&canonical_cwd, mcp_servers)?;
             let local_args = areal_local_service::LocalArgs {
                 workspace: Some(canonical_cwd.clone()),
                 data_dir: state_dir,
@@ -258,11 +323,22 @@ impl WorkspaceConnector for HostConnector {
                 let path = dir.join("host-home");
                 path.canonicalize().unwrap_or(path)
             });
-            let build_input = || -> Result<areal_host::ResolveProject> {
+
+            let user_set_retry_mode =
+                std::env::var_os("AREAL_HARNESS_NETWORK_RETRY_MODE").is_some_and(|v| !v.is_empty());
+
+            let build_input = |inject_bounded_retry: bool| -> Result<areal_host::ResolveProject> {
                 let mut input = areal_host::ResolveProject::from_local_args(&local_args)?;
                 // 使用 `--data-dir` 隔离时将 config_home 指向已准备好的临时宿主目录，避免 Core 在默认 ~/.areal 下创建 plugins/ 等目录。
                 if let Some(host_home) = &isolated_host_home {
                     input.launch_inputs.config_home = host_home.clone();
+                }
+                // ACP 自启的 Core 默认使用有界网络重试（bounded），确保连续 429 在有限重试后收敛为结构化错误，不改变 TUI/Web/exec 默认值。
+                if inject_bounded_retry && !user_set_retry_mode {
+                    input
+                        .launch_inputs
+                        .environment
+                        .insert("AREAL_HARNESS_NETWORK_RETRY_MODE".into(), "bounded".into());
                 }
                 if !mcp_entries.is_empty() {
                     let mut extensions = match &input.tool_extensions_file {
@@ -299,16 +375,27 @@ impl WorkspaceConnector for HostConnector {
                 Ok(input)
             };
 
-            let input = build_input()?;
+            let mut bounded_retry_enforced = !user_set_retry_mode;
+            let input = build_input(bounded_retry_enforced)?;
             let data_dir = input.registration.data_dir.clone();
             let opened = match host.open(input).await {
                 Err(error)
-                    if !mcp_entries.is_empty()
-                        && format!("{error:#}")
-                            .contains(areal_local_service::CONFIGURATION_CONFLICT) =>
+                    if format!("{error:#}")
+                        .contains(areal_local_service::CONFIGURATION_CONFLICT) =>
                 {
-                    host.restart(build_input()?, areal_host::StopStrategy::IfIdle)
+                    if !mcp_entries.is_empty() {
+                        host.restart(
+                            build_input(bounded_retry_enforced)?,
+                            areal_host::StopStrategy::IfIdle,
+                        )
                         .await?
+                    } else if bounded_retry_enforced {
+                        // 共享工作区服务已由其他客户端以默认策略运行：先尝试平滑连接既有服务，由 ACP 侧监控 watchdogRetry 有界兜底。
+                        bounded_retry_enforced = false;
+                        host.open(build_input(false)?).await?
+                    } else {
+                        return Err(error);
+                    }
                 }
                 result => result?,
             };
@@ -330,12 +417,19 @@ impl WorkspaceConnector for HostConnector {
             .await?;
             rpc.send(json!({"method": "initialized", "params": {}}))
                 .await?;
+            let capabilities = rpc
+                .call("areal/capabilities", json!({"apiVersion": "areal.core.v1"}))
+                .await
+                .unwrap_or_else(|_| json!({}));
+            let perm_caps = CorePermissionCapabilities::from_capabilities_response(&capabilities);
             let (client, events) = rpc.split();
             Ok(ConnectedCore {
                 rpc: client,
                 events,
                 cwd: canonical_cwd,
                 data_dir,
+                perm_caps,
+                bounded_retry_enforced,
             })
         })
     }
@@ -346,121 +440,99 @@ pub struct ThreadConfigPatch<'a> {
     pub expected_revision: u64,
     pub base_options: Option<&'a Value>,
     pub append_instructions: Option<&'a str>,
-    pub no_session_name: bool,
+    pub no_session_name: Option<bool>,
     pub mode: &'a str,
+    pub perm_caps: CorePermissionCapabilities,
     pub model_ref: Option<&'a Value>,
     pub reasoning_effort: Option<&'a str>,
-    pub preapproved_tools: &'a [String],
 }
 
 pub async fn configure_thread(rpc: &RpcClient, patch: ThreadConfigPatch<'_>) -> Result<Value> {
-    let build_payload = |use_preset: bool| {
-        let mut options = patch
-            .base_options
-            .filter(|v| v.is_object())
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        if let Some(append) = patch.append_instructions {
-            options["appendInstructions"] = json!(append);
-        }
-        if patch.no_session_name {
-            options["automaticSessionName"] = json!(false);
-        }
-        match patch.mode {
-            "ask" => {
-                // Core 内置交互/计划/只读元数据工具不执行宿主副作用，在 ask 模式下免除多余审批提示。
-                let mut preapproved = vec![
-                    "ask_user_question".to_owned(),
-                    "plan_update".to_owned(),
-                    "plan_read".to_owned(),
-                    "skill_list".to_owned(),
-                    "skill_load".to_owned(),
-                    "skill_resource_read".to_owned(),
-                    "read_history".to_owned(),
-                    "read_tool_result".to_owned(),
-                    "read_conversation_context".to_owned(),
-                    "tool_search".to_owned(),
-                    "goal_read".to_owned(),
-                    "goal_update".to_owned(),
-                    "task_state".to_owned(),
-                ];
-                for tool in patch.preapproved_tools {
-                    if !preapproved.contains(tool) {
-                        preapproved.push(tool.clone());
-                    }
-                }
-                options["readOnly"] = json!(false);
-                options["approvalTools"] = json!(["*"]);
-                options["preapprovedTools"] = json!(preapproved);
-                options["permissionPreset"] = if use_preset {
-                    json!("ask")
-                } else {
-                    Value::Null
-                };
-            }
-            "auto" => {
-                options["readOnly"] = json!(false);
-                options["approvalTools"] = json!([]);
-                options["preapprovedTools"] = json!(patch.preapproved_tools);
-                options["permissionPreset"] = if use_preset {
-                    json!("autoReview")
-                } else {
-                    Value::Null
-                };
-            }
-            "plan" => {
-                options["readOnly"] = json!(true);
-                options["approvalTools"] = json!([]);
-                options["preapprovedTools"] = json!([]);
-                options["permissionPreset"] = Value::Null;
-            }
-            _ => {
-                // full-access
-                options["readOnly"] = json!(false);
-                options["approvalTools"] = json!([]);
-                options["preapprovedTools"] = json!(patch.preapproved_tools);
-                options["permissionPreset"] = if use_preset {
-                    json!("fullAccess")
-                } else {
-                    Value::Null
-                };
-            }
-        }
-        let mut payload = json!({
-            "threadId": patch.thread_id,
-            "expectedRevision": patch.expected_revision,
-            "options": options,
-        });
-        if let Some(model) = patch.model_ref {
-            payload["model"] = model.clone();
-        }
-        if let Some(effort) = patch.reasoning_effort {
-            let value = if effort == "default" {
-                Value::Null
-            } else {
-                json!(effort)
-            };
-            payload["parameters"] = json!({"reasoningEffort": value});
-        }
-        payload
-    };
-
-    let want_preset = matches!(patch.mode, "ask" | "auto" | "full-access");
-    match rpc
-        .call("areal/thread/configure", build_payload(want_preset))
-        .await
-    {
-        Ok(effective) => Ok(effective),
-        Err(error)
-            if want_preset
-                && (format!("{error:#}").contains("PERMISSION_PRESETS_UNAVAILABLE")
-                    || format!("{error:#}").contains("FULL_ACCESS_UNAVAILABLE")) =>
-        {
-            rpc.call("areal/thread/configure", build_payload(false))
-                .await
-        }
-        Err(error) => Err(error),
+    ensure!(
+        patch.perm_caps.supports_mode(patch.mode),
+        "unsupported permission mode '{}' for this Core/Runtime deployment",
+        patch.mode
+    );
+    let mut options = patch
+        .base_options
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if let Some(append) = patch.append_instructions {
+        options["appendInstructions"] = json!(append);
     }
+    if let Some(no_session_name) = patch.no_session_name {
+        options["automaticSessionName"] = json!(!no_session_name);
+    }
+    match patch.mode {
+        "ask" => {
+            // Core 内置交互/计划/只读元数据工具不执行宿主副作用，在 ask 模式下免除多余审批提示。
+            let preapproved = vec![
+                "ask_user_question",
+                "plan_update",
+                "plan_read",
+                "skill_list",
+                "skill_load",
+                "skill_resource_read",
+                "read_history",
+                "read_tool_result",
+                "read_conversation_context",
+                "tool_search",
+                "goal_read",
+                "goal_update",
+                "task_state",
+            ];
+            options["readOnly"] = json!(false);
+            options["approvalTools"] = json!(["*"]);
+            options["preapprovedTools"] = json!(preapproved);
+            options["permissionPreset"] = if patch.perm_caps.permission_presets {
+                json!("ask")
+            } else {
+                Value::Null
+            };
+        }
+        "auto" => {
+            options["readOnly"] = json!(false);
+            options["approvalTools"] = json!([]);
+            options["preapprovedTools"] = json!([]);
+            options["permissionPreset"] = json!("autoReview");
+        }
+        "plan" => {
+            options["readOnly"] = json!(true);
+            options["approvalTools"] = json!([]);
+            options["preapprovedTools"] = json!([]);
+            options["permissionPreset"] = Value::Null;
+        }
+        _ => {
+            // full-access
+            options["readOnly"] = json!(false);
+            options["approvalTools"] = json!([]);
+            options["preapprovedTools"] = json!([]);
+            options["permissionPreset"] = if patch.perm_caps.permission_presets {
+                json!("fullAccess")
+            } else {
+                Value::Null
+            };
+        }
+    }
+    let mut payload = json!({
+        "threadId": patch.thread_id,
+        "expectedRevision": patch.expected_revision,
+        "options": options,
+    });
+    if let Some(model) = patch.model_ref {
+        payload["model"] = model.clone();
+    }
+    if let Some(effort) = patch.reasoning_effort {
+        let value = if effort == "default" {
+            Value::Null
+        } else {
+            json!(effort)
+        };
+        payload["parameters"] = json!({"reasoningEffort": value});
+    }
+    // 严格透传 Core 返回的权限不支持错误，绝不静默回落到更弱策略。
+    rpc.call("areal/thread/configure", payload).await
 }
 
 fn is_safe_session_id(id: &str) -> bool {
@@ -499,6 +571,16 @@ fn read_auth_token(path: &Path) -> Result<String> {
 
 type ParsedMcpServers = (Vec<(String, Value)>, BTreeMap<String, String>);
 
+fn insert_mcp_env(env: &mut BTreeMap<String, String>, name: String, value: String) -> Result<()> {
+    if let Some(old) = env.insert(name.clone(), value.clone()) {
+        ensure!(
+            old == value,
+            "conflicting MCP environment variable '{name}' across servers"
+        );
+    }
+    Ok(())
+}
+
 fn parse_acp_mcp_servers(workspace: &Path, servers: &[Value]) -> Result<ParsedMcpServers> {
     let mut entries = Vec::new();
     let mut env = BTreeMap::new();
@@ -512,6 +594,10 @@ fn parse_acp_mcp_servers(workspace: &Path, servers: &[Value]) -> Result<ParsedMc
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("acp-mcp-{idx}"));
+        ensure!(
+            !entries.iter().any(|(existing, _)| existing == &id),
+            "duplicate MCP server name '{id}'"
+        );
         let kind = obj.get("type").and_then(Value::as_str);
         if let Some(command) = obj.get("command").and_then(Value::as_str) {
             let mut env_names = Vec::new();
@@ -520,18 +606,23 @@ fn parse_acp_mcp_servers(workspace: &Path, servers: &[Value]) -> Result<ParsedMc
                     for pair in list {
                         if let (Some(name), Some(value)) =
                             (pair["name"].as_str(), pair["value"].as_str())
-                            && !is_reserved_mcp_env(name)
                         {
-                            env.insert(name.to_owned(), value.to_owned());
+                            ensure!(
+                                !is_reserved_mcp_env(name),
+                                "MCP config cannot override reserved variable '{name}'"
+                            );
+                            insert_mcp_env(&mut env, name.to_owned(), value.to_owned())?;
                             env_names.push(name.to_owned());
                         }
                     }
                 } else if let Some(map) = raw_env.as_object() {
                     for (name, value) in map {
-                        if let Some(value) = value.as_str()
-                            && !is_reserved_mcp_env(name)
-                        {
-                            env.insert(name.clone(), value.to_owned());
+                        if let Some(value) = value.as_str() {
+                            ensure!(
+                                !is_reserved_mcp_env(name),
+                                "MCP config cannot override reserved variable '{name}'"
+                            );
+                            insert_mcp_env(&mut env, name.clone(), value.to_owned())?;
                             env_names.push(name.clone());
                         }
                     }
@@ -571,7 +662,7 @@ fn parse_acp_mcp_servers(workspace: &Path, servers: &[Value]) -> Result<ParsedMc
                 };
                 if let Some(secret) = auth_value.and_then(|s| s.strip_prefix("Bearer ")) {
                     let var_name = format!("AREAL_ACP_MCP_{}", entries.len());
-                    env.insert(var_name.clone(), secret.to_owned());
+                    insert_mcp_env(&mut env, var_name.clone(), secret.to_owned())?;
                     bearer = Some(var_name);
                 }
             }
@@ -637,7 +728,103 @@ mod tests {
     }
 
     #[test]
-    fn protocol_mode_defaults_follow_permissions_flag() {
+    fn rejects_conflicting_mcp_env_and_bearer_collisions_across_servers() {
+        let workspace = Path::new("/tmp/workspace");
+        // 两个 stdio 服务在同名环境变量下提供不同凭据必须被拒绝。
+        let conflict_stdio = parse_acp_mcp_servers(
+            workspace,
+            &[
+                json!({
+                    "name": "srv-a",
+                    "command": "node",
+                    "env": [{"name": "API_TOKEN", "value": "token-a"}]
+                }),
+                json!({
+                    "name": "srv-b",
+                    "command": "node",
+                    "env": {"API_TOKEN": "token-b"}
+                }),
+            ],
+        );
+        assert!(conflict_stdio.is_err());
+        assert!(
+            format!("{:#}", conflict_stdio.unwrap_err()).contains("conflicting MCP environment")
+        );
+
+        // stdio 变量与 HTTP 自动生成的 AREAL_ACP_MCP_* 冲突也必须被拒绝。
+        let conflict_bearer = parse_acp_mcp_servers(
+            workspace,
+            &[
+                json!({
+                    "name": "srv-a",
+                    "command": "node",
+                    "env": {"AREAL_ACP_MCP_1": "from-stdio"}
+                }),
+                json!({
+                    "name": "srv-http",
+                    "type": "http",
+                    "url": "https://example.invalid/mcp",
+                    "headers": [{"name": "Authorization", "value": "Bearer from-http"}]
+                }),
+            ],
+        );
+        assert!(conflict_bearer.is_err());
+
+        // 同名同值允许共享。
+        let identical = parse_acp_mcp_servers(
+            workspace,
+            &[
+                json!({"name": "srv-a", "command": "node", "env": [{"name": "API_TOKEN", "value": "same"}]}),
+                json!({"name": "srv-b", "command": "node", "env": {"API_TOKEN": "same"}}),
+            ],
+        );
+        assert!(identical.is_ok());
+    }
+
+    #[test]
+    fn load_append_instructions_distinguishes_omitted_empty_and_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty_file = dir.path().join("empty.txt");
+        std::fs::write(&empty_file, "").unwrap();
+        let missing_file = dir.path().join("missing.txt");
+        let oversized_file = dir.path().join("oversized.txt");
+        std::fs::write(&oversized_file, "a".repeat(32769)).unwrap();
+
+        let none_backend = Backend::new(Options::default());
+        assert_eq!(none_backend.load_append_instructions(None).unwrap(), None);
+
+        let empty_backend = Backend::new(Options {
+            append_system_prompt_file: Some(empty_file),
+            ..Options::default()
+        });
+        assert_eq!(
+            empty_backend.load_append_instructions(None).unwrap(),
+            Some(String::new())
+        );
+
+        let missing_backend = Backend::new(Options {
+            append_system_prompt_file: Some(missing_file),
+            ..Options::default()
+        });
+        assert!(missing_backend.load_append_instructions(None).is_err());
+
+        let big_backend = Backend::new(Options {
+            append_system_prompt_file: Some(oversized_file),
+            ..Options::default()
+        });
+        assert!(big_backend.load_append_instructions(None).is_err());
+    }
+
+    #[test]
+    fn protocol_mode_defaults_follow_permissions_flag_and_capabilities() {
+        let caps_all = CorePermissionCapabilities {
+            permission_presets: true,
+            permission_full_access: true,
+        };
+        let caps_no_full = CorePermissionCapabilities {
+            permission_presets: true,
+            permission_full_access: false,
+        };
         let backend = Backend::new(Options {
             append_system_prompt_file: None,
             data_dir: None,
@@ -645,9 +832,12 @@ mod tests {
             permissions: Some("ASK_PERMISSIONS".into()),
             no_session_name: false,
         });
-        assert_eq!(backend.default_mode(), "ask");
+        assert_eq!(backend.default_mode(caps_all), "ask");
         let default_backend = Backend::new(Options::default());
-        assert_eq!(default_backend.default_mode(), "full-access");
-        assert!(protocol::is_valid_mode(default_backend.default_mode()));
+        assert_eq!(default_backend.default_mode(caps_all), "full-access");
+        assert_eq!(default_backend.default_mode(caps_no_full), "ask");
+        assert!(protocol::is_valid_mode(
+            default_backend.default_mode(caps_all)
+        ));
     }
 }

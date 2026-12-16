@@ -2,6 +2,7 @@
 mod backend;
 pub mod protocol;
 mod server;
+mod session_ops;
 #[cfg(test)]
 mod tests;
 
@@ -28,5 +29,5 @@ pub struct Options {
 }
 
 pub async fn run(options: Options) -> Result<()> {
-    server::serve_io(tokio::io::stdin(), tokio::io::stdout(), options).await
+    server::serve_stdio(options).await
 }

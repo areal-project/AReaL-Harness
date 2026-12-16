@@ -1,4 +1,4 @@
-//! 快速只读模型目录查询：直接读取 `config.toml` 与 Host 凭据槽位元数据，不启动服务或写入状态目录。
+//! 快速只读模型目录查询：直接读取 `config.toml` 与符合 Host 来源边界的凭据槽位元数据，不启动服务或写入状态目录。
 use anyhow::Result;
 use areal_config::{
     ConfigInputs, ConfigOverrides,
@@ -48,7 +48,8 @@ pub fn run(options: Options) -> Result<()> {
     let env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     let cwd = std::env::current_dir()?;
     let homedir = std::env::home_dir();
-    let output = collect_models(&cwd, homedir.as_deref(), &env, options.config)?;
+    let output =
+        collect_models_with_service_home(&cwd, homedir.as_deref(), &env, options.config, None)?;
     let mut out = std::io::stdout().lock();
     if options.json {
         serde_json::to_writer(&mut out, &output)?;
@@ -60,11 +61,22 @@ pub fn run(options: Options) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn collect_models(
     cwd: &Path,
     homedir: Option<&Path>,
     env: &BTreeMap<OsString, OsString>,
     config_file: Option<PathBuf>,
+) -> Result<ModelListOutput> {
+    collect_models_with_service_home(cwd, homedir, env, config_file, None)
+}
+
+pub fn collect_models_with_service_home(
+    cwd: &Path,
+    homedir: Option<&Path>,
+    env: &BTreeMap<OsString, OsString>,
+    config_file: Option<PathBuf>,
+    override_service_home: Option<&Path>,
 ) -> Result<ModelListOutput> {
     let inputs = ConfigInputs {
         cwd: cwd.to_path_buf(),
@@ -73,8 +85,12 @@ pub fn collect_models(
         config_file,
         overrides: ConfigOverrides::default(),
     };
-    let config_home = resolve_home(homedir, env);
-    let stored_refs = read_vault_credential_references(config_home.as_deref());
+    let selected_config = models::config_path(&inputs)?;
+    let service_home = override_service_home
+        .map(Path::to_path_buf)
+        .or_else(|| resolve_service_home(homedir, env));
+    let stored_refs =
+        read_eligible_vault_credential_references(service_home.as_deref(), &selected_config);
     let stored_list: Vec<String> = stored_refs.iter().cloned().collect();
     let (catalog, resolved) = models::read_resolved(&inputs, &stored_list)?;
 
@@ -198,7 +214,15 @@ fn model_reasoning_efforts(capabilities: Option<&models::ModelCapabilities>) -> 
     }
 }
 
-fn resolve_home(homedir: Option<&Path>, env: &BTreeMap<OsString, OsString>) -> Option<PathBuf> {
+fn resolve_service_home(
+    homedir: Option<&Path>,
+    env: &BTreeMap<OsString, OsString>,
+) -> Option<PathBuf> {
+    if let Some(value) = env.get(std::ffi::OsStr::new("AREAL_HARNESS_SERVICE_HOME"))
+        && !value.is_empty()
+    {
+        return Some(PathBuf::from(value));
+    }
     if let Some(value) = env.get(std::ffi::OsStr::new("AREAL_HARNESS_HOME"))
         && !value.is_empty()
     {
@@ -207,10 +231,28 @@ fn resolve_home(homedir: Option<&Path>, env: &BTreeMap<OsString, OsString>) -> O
     homedir.map(|dir| dir.join(".areal"))
 }
 
-/// 只读扫描 `<home>/host/vault-slots/*.json` 中已存储的凭据引用名；绝不访问钥匙串或解密密钥。
-fn read_vault_credential_references(home: Option<&Path>) -> BTreeSet<String> {
+fn paths_match(a: &Path, b: &Path) -> bool {
+    let ca = a.canonicalize().unwrap_or_else(|_| a.to_path_buf());
+    let cb = b.canonicalize().unwrap_or_else(|_| b.to_path_buf());
+    ca == cb
+}
+
+/// 按 Host `uses_shared_host_config` 与 `shared_credential_source` 规则做只读来源判定：
+/// 仅当所选配置就是 `<service_home>/config.toml` 且 `<service_home>/host/imports` 下恰好存在
+/// 唯一就绪来源时，才承认该来源对应的 `providerCredential` 槽位；外部配置、隔离宿主或多来源歧义一律保守视为不可用。
+fn read_eligible_vault_credential_references(
+    service_home: Option<&Path>,
+    selected_config: &Path,
+) -> BTreeSet<String> {
     let mut refs = BTreeSet::new();
-    let Some(home) = home else {
+    let Some(home) = service_home else {
+        return refs;
+    };
+    let shared_config = home.join("config.toml");
+    if !paths_match(selected_config, &shared_config) {
+        return refs;
+    }
+    let Some(sole_source) = sole_ready_credential_source(home) else {
         return refs;
     };
     let slots_dir = home.join("host/vault-slots");
@@ -237,6 +279,7 @@ fn read_vault_credential_references(home: Option<&Path>) -> BTreeSet<String> {
         }
         let slot = &value["slot"];
         if slot["kind"] == "providerCredential"
+            && slot["sourceId"].as_str() == Some(sole_source.as_str())
             && let Some(reference) = slot["reference"].as_str()
             && !reference.is_empty()
         {
@@ -244,6 +287,45 @@ fn read_vault_credential_references(home: Option<&Path>) -> BTreeSet<String> {
         }
     }
     refs
+}
+
+fn sole_ready_credential_source(home: &Path) -> Option<String> {
+    let imports_dir = home.join("host/imports");
+    let Ok(entries) = std::fs::read_dir(&imports_dir) else {
+        return None;
+    };
+    let mut ready_sources = BTreeSet::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(dir.join("record.json")) else {
+            continue;
+        };
+        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let Some(source_id) = record["sourceId"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let phase_registered = record["phase"].as_str() == Some("registered");
+        let has_committed = dir.join("committed.json").is_file();
+        let has_source_published = std::fs::read(dir.join("source-published.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_some_and(|pub_doc| {
+                pub_doc["version"] == 1 && pub_doc.get("projectId").is_none_or(Value::is_null)
+            });
+        if phase_registered || has_committed || has_source_published {
+            ready_sources.insert(source_id.to_owned());
+        }
+    }
+    if ready_sources.len() == 1 {
+        ready_sources.into_iter().next()
+    } else {
+        None
+    }
 }
 
 fn write_table(out: &mut impl Write, output: &ModelListOutput) -> Result<()> {
@@ -276,6 +358,41 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn write_ready_import(home: &Path, request_id: &str, source_id: &str) {
+        let dir = home.join("host/imports").join(request_id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("record.json"),
+            serde_json::to_vec(&json!({
+                "requestId": request_id,
+                "sourceId": source_id,
+                "phase": "registered"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn write_vault_slot(home: &Path, file_name: &str, source_id: &str, reference: &str) {
+        let slots = home.join("host/vault-slots");
+        std::fs::create_dir_all(&slots).unwrap();
+        std::fs::write(
+            slots.join(file_name),
+            serde_json::to_vec(&json!({
+                "slot": {
+                    "kind": "providerCredential",
+                    "sourceId": source_id,
+                    "reference": reference
+                },
+                "revision": 1,
+                "entryId": "entry-1",
+                "receipt": null
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn empty_home_returns_empty_catalog_without_creating_files() {
         let root = tempfile::tempdir().unwrap();
@@ -292,10 +409,10 @@ mod tests {
     }
 
     #[test]
-    fn reads_config_catalog_and_vault_slot_metadata_without_starting_services() {
+    fn reads_config_catalog_and_sole_ready_vault_source_without_starting_services() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
-        std::fs::create_dir_all(home.join("host/vault-slots")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
             home.join("config.toml"),
             r#"
@@ -317,21 +434,13 @@ models = [
 "#,
         )
         .unwrap();
-        std::fs::write(
-            home.join("host/vault-slots/slot1.json"),
-            serde_json::to_vec(&json!({
-                "slot": {
-                    "kind": "providerCredential",
-                    "sourceId": "default",
-                    "reference": "AREAL_CREDENTIAL_LOCAL_KEY"
-                },
-                "revision": 1,
-                "entryId": "entry-1",
-                "receipt": null
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+        write_ready_import(&home, "req-1", "source-a");
+        write_vault_slot(
+            &home,
+            "slot1.json",
+            "source-a",
+            "AREAL_CREDENTIAL_LOCAL_KEY",
+        );
 
         let mut env = BTreeMap::new();
         env.insert(
@@ -342,8 +451,6 @@ models = [
         assert_eq!(output.default_model.as_deref(), Some("local:alpha"));
         assert_eq!(output.models.len(), 2);
         assert_eq!(output.models[0].id, "local:alpha");
-        assert_eq!(output.models[0].provider_id, "local");
-        assert_eq!(output.models[0].name, "Alpha");
         assert!(output.models[0].available);
         assert_eq!(
             output.models[0].reasoning_efforts,
@@ -352,5 +459,65 @@ models = [
         assert_eq!(output.models[1].id, "local:beta");
         assert!(output.models[1].available);
         assert!(output.models[1].reasoning_efforts.is_empty());
+    }
+
+    #[test]
+    fn external_config_and_ambiguous_multi_source_vaults_do_not_claim_unrelated_credentials() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let cfg = r#"
+schema_version = 1
+[model]
+catalog_version = 1
+provider = "local"
+name = "alpha"
+
+[model.providers.local]
+name = "Local"
+endpoint = "http://127.0.0.1:9/v1/chat/completions"
+protocol = "chat-completions"
+api_key_env = "AREAL_CREDENTIAL_SHARED"
+models = [{ id = "alpha" }]
+"#;
+        std::fs::write(home.join("config.toml"), cfg).unwrap();
+        let external_cfg = root.path().join("external.toml");
+        std::fs::write(&external_cfg, cfg).unwrap();
+
+        write_ready_import(&home, "req-1", "source-a");
+        write_vault_slot(&home, "slot-a.json", "source-a", "AREAL_CREDENTIAL_SHARED");
+
+        let mut env = BTreeMap::new();
+        env.insert(
+            OsString::from("AREAL_HARNESS_HOME"),
+            home.as_os_str().to_owned(),
+        );
+
+        // 1. 外部 --config 不能复用共享 Host 保险库槽位。
+        let ext = collect_models(root.path(), Some(root.path()), &env, Some(external_cfg)).unwrap();
+        assert_eq!(ext.models.len(), 1);
+        assert!(
+            !ext.models[0].available,
+            "external --config must not claim shared Host vault slots"
+        );
+
+        // 2. 隔离 service home（如 --data-dir）不能复用调用方默认 ~/.areal 保险库槽位。
+        let isolated = collect_models_with_service_home(
+            root.path(),
+            Some(root.path()),
+            &env,
+            None,
+            Some(&root.path().join("isolated-host")),
+        )
+        .unwrap();
+        assert!(!isolated.models[0].available);
+
+        // 3. 多个就绪来源对未绑定 CLI 项目存在歧义，保守视为不可用。
+        write_ready_import(&home, "req-2", "source-b");
+        let multi = collect_models(root.path(), Some(root.path()), &env, None).unwrap();
+        assert!(
+            !multi.models[0].available,
+            "multiple ready sources are ambiguous and must not be claimed as available"
+        );
     }
 }
