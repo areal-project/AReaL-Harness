@@ -1,0 +1,66 @@
+clients/cli/src/rpc.rs
+  h_247f0d3940ae9c 5,7-8,14,22-203,215,224-226,229,240
+clients/cli/src/run.rs
+  h_247f0d3940ae9c 279,634,662,664-665,677
+clients/cli/src/run/recovery.rs
+  h_247f0d3940ae9c 6,8-21,179,181
+clients/tui/src/client.rs
+  h_247f0d3940ae9c 7-11,16,25-236,240,261-268,284,286-287,296-304,326,382,415
+clients/tui/src/client/transport_tests.rs
+  h_247f0d3940ae9c 330-462
+clients/tui/src/headless.rs
+  h_247f0d3940ae9c 4,6-24,137-377,387,394-405,429,438,441-442,447-449,452-483,490-491,529,538-539,544,546,549,557,576-580,610-727,734-745,751,760,763-764,770-771,773-803,809-810,817-820,825,835-837,856,902,904
+clients/tui/src/headless/interaction_identity_tests.rs
+  h_247f0d3940ae9c 1-368
+clients/tui/src/headless/tests.rs
+  h_247f0d3940ae9c 1-283
+clients/tui/src/lib.rs
+  h_247f0d3940ae9c 189-198,225-250,252,258,263,269,277,283
+core/app-server/src/catalog_tests.rs
+  h_247f0d3940ae9c 7
+core/app-server/src/connection_transport.rs
+  h_247f0d3940ae9c 2,5,7-8,11,15-226,331,349,367,432-434,436,447,464,498-555
+core/app-server/src/dynamic_tools.rs
+  h_247f0d3940ae9c 23,29,33
+core/app-server/src/lib.rs
+  h_247f0d3940ae9c 41,346,354-358,363,381,425,999,1003-1004,1010,1033,1046,1066,1440,1857,1973,2002,2026,2099,2116
+core/app-server/src/task_mode.rs
+  h_247f0d3940ae9c 471
+core/app-server/src/task_mode/manual_tests.rs
+  h_247f0d3940ae9c 46-49,133,290
+core/app-server/tests/contracts.rs
+  h_247f0d3940ae9c 1631-1883
+core/engine/src/dormant.rs
+  h_247f0d3940ae9c 193-194,200,205-207
+core/engine/src/execution_trace.rs
+  h_247f0d3940ae9c 220-221,225-241
+core/engine/src/lib.rs
+  h_247f0d3940ae9c 13
+core/engine/src/model/decoder/mod.rs
+  h_247f0d3940ae9c 54-58,175-235
+core/engine/src/model/decoder/sse.rs
+  h_247f0d3940ae9c 28-37,40-42,62,68-72
+core/engine/src/model/decoder/tests.rs
+  h_247f0d3940ae9c 419-468
+core/engine/src/trajectory.rs
+  h_247f0d3940ae9c 199-208,218,239,286-307,311-312,330-345,1173-1215
+core/host/src/schedule_connection.rs
+  h_247f0d3940ae9c 1370-1372,1378
+core/local-service/src/client.rs
+  h_247f0d3940ae9c 1153-1157
+docs/api/core.en.md
+  h_247f0d3940ae9c 65
+docs/api/core.md
+  h_247f0d3940ae9c 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "024e853a35fe06615a5537d70e768f7210a2e35f",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
