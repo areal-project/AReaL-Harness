@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { HostBrowser, decodeBrowserFrame, viewportPoint } from "@areal/client";
+import { HostBrowser, decodeBrowserFrame, viewportPoint, type ReadTransport } from "@areal/client";
 import type { BrowserSessionSubscribeResult } from "@areal/client/protocol";
 import { candidatePreview } from "./host-browser-preview.js";
 import { buttonOrder } from "../../packages/browser-automation/src/modeBAx.ts";
@@ -438,7 +438,7 @@ test("a later document replaces the new-tab empty state even without an address 
   expect((await preview({ ...target, operation: "state" })).url).not.toBe("about:blank");
 });
 
-function liveDesktop() {
+function liveDesktop(write?: ReadTransport["write"]) {
   const browser = new HostBrowser({ target });
   const view = candidatePreview(browser);
   const state = { ...sub.state, owner: "human" as const };
@@ -446,6 +446,7 @@ function liveDesktop() {
     {
       close() {},
       request: async () => ({ ...sub, state, stream: { ...sub.stream, codec: "hybrid" } }),
+      write,
     },
     undefined,
     true,
@@ -525,6 +526,120 @@ test("a rejected handoff preserves the desktop frame but changing generation cle
   expect(clears).toBe(0);
   update({ state: { ...state, revision: 4, fence: { ...fence, pageGeneration: 2 } } });
   expect(clears).toBe(1);
+});
+
+test.each(["capture", "annotation"] as const)(
+  "a rejected %s settles before the next input without a ready event",
+  async (kind) => {
+    const browser = new HostBrowser({ target });
+    const { preview } = candidatePreview(browser);
+    const ready = { ...sub.state, owner: "human" as const, revision: 3 };
+    let subscriptions = 0;
+    const writes: string[] = [];
+    browser.connect(
+      {
+        close() {},
+        async request(method) {
+          if (method === "subscription.close") return {};
+          expect(method).toBe("browser.session.subscribe");
+          subscriptions++;
+          return { ...sub, state: subscriptions === 1 ? { ...ready, revision: 1 } : ready };
+        },
+        async write(method, params, _, commandId) {
+          writes.push(method);
+          if (params.op === "input")
+            return {
+              method,
+              op: "input",
+              commandId,
+              admissionState: "accepted",
+              submissionUnknown: false,
+              state: ready,
+            };
+          browser.event({
+            event: "browser.updated",
+            cause: "control",
+            subscriptionId: sub.subscriptionId,
+            sequence: 1,
+            state: { ...ready, owner: "transferring", phase: "draining", revision: 2 },
+          });
+          return {
+            commandId,
+            admissionState: "rejected",
+            submissionUnknown: false,
+            error: { code: "CAPTURE_BLOCKED" },
+            ...(kind === "capture" ? { state: ready } : {}),
+          };
+        },
+      },
+      undefined,
+      true,
+    );
+    browser.pages = [page];
+    await browser.show(fence);
+    const attempt =
+      kind === "capture"
+        ? browser.capture({ mode: "viewport", fence, userIntent: true })
+        : browser.command("browser.annotation.command", {
+            op: "captureStyleTrialAfter",
+            fence,
+            trialId: crypto.randomUUID(),
+            revision: 1,
+            userIntent: true,
+          });
+    await expect(attempt).rejects.toMatchObject({ code: "CAPTURE_BLOCKED" });
+    expect(await preview({ ...target, operation: "state" })).toMatchObject({
+      phase: "ready",
+      browser: { control: "human" },
+    });
+    await preview({
+      ...target,
+      operation: "input",
+      pageId: page.pageId,
+      documentGeneration: 1,
+      pageGeneration: 1,
+      event: { kind: "insertText", text: "a" },
+    });
+    expect(subscriptions).toBe(kind === "capture" ? 1 : 2);
+    expect(writes).toEqual([
+      kind === "capture" ? "browser.capture" : "browser.annotation.command",
+      "browser.page.command",
+    ]);
+  },
+);
+
+test("a late rejected capture cannot restore the previous document or control owner", async () => {
+  const started = gate();
+  const release = gate();
+  const { browser, state, update, read } = liveDesktop(async (_, __, ___, commandId) => {
+    started.resolve();
+    await release.promise;
+    return {
+      commandId,
+      admissionState: "rejected",
+      submissionUnknown: false,
+      error: { code: "CAPTURE_BLOCKED" },
+      state: { ...state, revision: 5 },
+    };
+  });
+  await browser.show(fence);
+  const pending = browser.capture({ mode: "viewport", fence, userIntent: true });
+  await started.promise;
+  update({
+    state: {
+      ...state,
+      revision: 4,
+      owner: "agent",
+      fence: { ...fence, documentGeneration: 2, controlEpoch: 2 },
+    },
+  });
+  release.resolve();
+  await expect(pending).rejects.toMatchObject({ code: "CAPTURE_BLOCKED" });
+  expect(await read()).toMatchObject({
+    browser: { control: "agent" },
+    documentGeneration: 2,
+    controlEpoch: 2,
+  });
 });
 
 test("a stale input rejection after createTab never selects the old page", async () => {

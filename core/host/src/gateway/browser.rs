@@ -1,6 +1,7 @@
 use super::*;
 use crate::server::browser_service::{
-    Permission, Permissions, feature, id, is_read, permissions, uuid, validate_uuid,
+    Permission, Permissions, feature, id, is_read, permissions, request_permissions, uuid,
+    validate_uuid,
 };
 use areal_protocol::host as protocol;
 
@@ -398,7 +399,7 @@ impl Session {
                 "hostId":self.host_peer,"devicePeerId":self.peer,"projectId":target["projectId"],
                 "commandId":request["commandId"],"method":method,"capability":"submit",
                 "admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,
-                "target":target,"op":op,"required_permissions":permissions(method,op,false),
+                "target":target,"op":op,"required_permissions":request_permissions(method,params),
                 "target_identity":identity
             }
         });
@@ -409,6 +410,16 @@ impl Session {
     }
     fn browser_access(&self, alias: &str, required: &Permissions) -> Result<()> {
         self.authorize(Some(alias), "observe")?;
+        if required.contains(&Permission::InteractiveCapture) {
+            ensure!(
+                self.host
+                    .browsers()
+                    .client(&self.connection)
+                    .is_some_and(|c| c.interactive)
+                    && self.browser_authority().interactive(&self.host, &self.peer),
+                "FORBIDDEN"
+            );
+        }
         if required.contains(&Permission::Submit) {
             self.authorize(Some(alias), "submit")?;
         }
@@ -682,7 +693,7 @@ impl Session {
                 "FORBIDDEN"
             );
         }
-        let required = permissions(method, op, params["frames"] == true);
+        let required = request_permissions(method, params);
         ensure!(params["frames"] != true || client.frames, "FORBIDDEN");
         ensure!(
             request.get("commandId").is_some() == write,
@@ -967,7 +978,10 @@ impl Session {
                 {
                     let mut a = Self::command_ack(&key, "rejected");
                     a["error"] = json!({"code":"CAPTURE_BLOCKED"});
-                    a["state"] = page.snapshot();
+                    // 扩展命令的拒绝回执遵循 BrowserUnconfirmed，附带 state 会使回执校验失败。
+                    if extension(&operation).is_none() {
+                        a["state"] = page.snapshot();
+                    }
                     a
                 }
                 Err(_) => {
@@ -1073,6 +1087,46 @@ mod tests {
             }
             p["userIntent"] = json!(true);
             assert!(validate("browser.transfer.command", &p).is_ok());
+        }
+    }
+    #[test]
+    fn browser_pick_intent_requires_an_explicit_supported_capture() {
+        let page = json!({"target":{"projectId":"p","threadId":"t","serviceGeneration":"s"},"pageId":uuid(),"providerGeneration":uuid(),"sessionId":uuid()});
+        let fence = json!({"page":page,"documentGeneration":1,"pageGeneration":1,"controlEpoch":1});
+        for (method, mut params, supported) in [
+            (
+                "browser.capture",
+                json!({"mode":"viewport","fence":fence}),
+                true,
+            ),
+            (
+                "browser.capture",
+                json!({"mode":"element","selectionId":uuid(),"fence":fence}),
+                true,
+            ),
+            (
+                "browser.capture",
+                json!({"mode":"region","rect":{"x":0,"y":0,"width":50,"height":20},"fence":fence}),
+                false,
+            ),
+            (
+                "browser.annotation.command",
+                json!({"op":"captureStyleTrialAfter","trialId":uuid(),"revision":1,"fence":fence}),
+                true,
+            ),
+            (
+                "browser.annotation.command",
+                json!({"op":"undoStyleTrial","trialId":uuid(),"revision":1,"fence":fence}),
+                false,
+            ),
+        ] {
+            assert!(validate(method, &params).is_ok());
+            params["userIntent"] = json!(false);
+            assert!(validate(method, &params).is_err());
+            params["userIntent"] = json!(true);
+            assert_eq!(validate(method, &params).is_ok(), supported);
+            params["interactiveCapture"] = json!(true);
+            assert!(validate(method, &params).is_err());
         }
     }
     #[test]

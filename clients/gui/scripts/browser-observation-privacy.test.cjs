@@ -453,6 +453,7 @@ test("approved Ref Enter binds one native GET navigation and clears on the next 
       const plan = await send("areal/browser/prepare");
       assert(!JSON.stringify(plan).includes(query));
       const response = await send("item/tool/call", { plan });
+      if (operation === "capture") return response;
       assert(response.success);
       return JSON.parse(response.contentItems[0].text);
     };
@@ -467,6 +468,12 @@ test("approved Ref Enter binds one native GET navigation and clears on the next 
     assert(title({ result: after })?.ref);
     assert.equal(after.url, "https://search.example/search");
     assert.equal((await side.captureFrame("png")).code, "capture_blocked");
+    const blocked = await execute("capture", { scope: "viewport" });
+    assert.equal(blocked.structuredContent.code, "capture_blocked");
+    assert.equal(blocked.bytes, undefined);
+    assert.equal(blocked.mediaRef, undefined);
+    for (const key of ["interactiveCapture", "userIntent", "humanPick", "userConsent"])
+      await assert.rejects(execute("capture", { scope: "viewport", [key]: true }), /plan_stale/);
     await page.reload();
     hidden({ result: await execute("observe") });
   } finally {

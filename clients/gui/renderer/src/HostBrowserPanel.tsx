@@ -45,7 +45,8 @@ export function HostBrowserPanel({
   const address = useRef<HTMLInputElement>(null);
   const [tools, setTools] = useState(false);
   const [notice, setNotice] = useState("");
-  const [picking, setPicking] = useState(false);
+  const [pickMode, setPickMode] = useState<"waiting" | "active">();
+  const picking = pickMode !== undefined;
   const [snapshot, setSnapshot] = useState<Data>();
   const selected = snapshot?.workspace?.selectedPageId ?? pageId;
   const human = snapshot?.browser?.control === "human";
@@ -140,16 +141,33 @@ export function HostBrowserPanel({
       e.preventDefault();
       e.stopPropagation();
       selectionAttempt.current++;
-      setPicking(false);
+      setPickMode(undefined);
     }
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
   }, [picking]);
   useEffect(() => {
     selectionAttempt.current++;
-    setPicking(false);
+    setPickMode(undefined);
     setTools(false);
-  }, [selected, snapshot?.documentGeneration]);
+  }, [selected, snapshot?.pageGeneration, snapshot?.documentGeneration]);
+  const control = snapshot?.browser?.control;
+  // 接管回执可能先于新控制代际的首帧。见到首帧后才将清屏视为掉帧。
+  const pickUnavailable =
+    !snapshot?.browser ||
+    snapshot.phase === "failed" ||
+    snapshot.phase === "closing" ||
+    control === "agent" ||
+    control === "closed" ||
+    (pickMode === "active" && !ready && !(busy && !interactive));
+  useEffect(() => {
+    if (pickUnavailable) {
+      selectionAttempt.current++;
+      setPickMode(undefined);
+    } else if (pickMode === "waiting" && ready) {
+      setPickMode((mode) => (mode === "waiting" ? "active" : mode));
+    }
+  }, [pickUnavailable, pickMode, ready]);
   const documentGeneration = snapshot?.documentGeneration,
     pageGeneration = snapshot?.pageGeneration;
   useEffect(() => {
@@ -228,17 +246,18 @@ export function HostBrowserPanel({
     try {
       await fn();
     } catch (cause) {
+      setPickMode(undefined);
       setFailure(cause);
     } finally {
       setBusy(false);
     }
   }
   function run(op: BrowserAction, value?: string) {
-    if (op === "pick" && picking) {
-      setPicking(false);
+    if (op === "pick" && (picking || !ready)) {
+      setPickMode(undefined);
       return;
     }
-    setPicking(false);
+    setPickMode(undefined);
     void perform(async () => {
       if (op === "cache") {
         const result = await services.browserProfile?.({
@@ -260,7 +279,7 @@ export function HostBrowserPanel({
       if (op === "pause") return;
       if (op === "pick") {
         setTools(false);
-        setPicking(true);
+        setPickMode(human ? "active" : "waiting");
         return;
       }
       if (op === "resources") {
@@ -300,7 +319,11 @@ export function HostBrowserPanel({
   }
   async function pick(point: { x: number; y: number }) {
     const attempt = ++selectionAttempt.current;
-    const { captureId } = await services.preview({ ...owner, operation: "captureRegion" });
+    const { captureId } = await services.preview({
+      ...owner,
+      operation: "captureRegion",
+      userIntent: true,
+    });
     if (attempt !== selectionAttempt.current) return;
     const { elementId, rect } = await services.preview({
       ...owner,
@@ -308,6 +331,7 @@ export function HostBrowserPanel({
       captureId,
       ...point,
     });
+    if (attempt !== selectionAttempt.current) return;
     const check = await services.preview({
       ...owner,
       operation: "checkElement",
@@ -326,7 +350,7 @@ export function HostBrowserPanel({
       controlEpoch: snapshot?.controlEpoch,
       pageGeneration,
     });
-    setPicking(false);
+    setPickMode(undefined);
   }
   const presented = failure ? presentBrowserError(t, failure) : undefined;
   const message =
@@ -370,7 +394,7 @@ export function HostBrowserPanel({
           aria-label={t("browser.details.label")}
           data-picking={picking || undefined}
           onClick={(event) => {
-            if (!human || !ready || !picking || busy) return;
+            if (!event.isTrusted || !human || !ready || !picking || busy) return;
             const target = event.currentTarget;
             const point = viewportPoint(
               target.getBoundingClientRect(),

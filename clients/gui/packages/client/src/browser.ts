@@ -653,6 +653,7 @@ export class HostBrowser {
       result = { admissionState: "unknown", commandId };
     }
     if (!record(result)) throw Error("Invalid browser receipt");
+    const ack = result as BrowserAck;
     const decision = commandDecision(result, "admit");
     if (decision.kind !== "continue") {
       if (method === "browser.session.open" && commandId) {
@@ -669,15 +670,29 @@ export class HostBrowser {
           );
         }
       }
-      // 拒绝回执没有 state，重新订阅读取已结算的状态，避免下一条操作读到 draining。
+      // 拒绝回执可能先于 ready 事件到达。只结算原连接、原页面和原控制代际。
       if (
-        method === "browser.page.command" &&
-        "fence" in params &&
         result.admissionState === "rejected" &&
-        this.subscription &&
-        connection === this.connection
-      )
-        await this.show(params.fence, Boolean(this.subscription.stream), true);
+        ack.commandId === commandId &&
+        connection === this.connection &&
+        "fence" in params &&
+        this.state &&
+        equal(this.state.fence, params.fence) &&
+        equal(params.fence.page.target, this.config.target)
+      ) {
+        const state = ack.state;
+        if (
+          state?.phase === "ready" &&
+          state.owner === "human" &&
+          state.cleanupConfirmed === false &&
+          equal(state.fence, params.fence) &&
+          Number.isSafeInteger(state.revision) &&
+          state.revision > this.state.revision
+        )
+          this.publish(state);
+        else if (state === undefined && method.endsWith(".command") && this.subscription)
+          await this.show(params.fence, Boolean(this.subscription.stream), true);
+      }
       throw Object.assign(Error("Browser command failed"), decision, { error: result.error });
     }
     if (
@@ -700,7 +715,6 @@ export class HostBrowser {
         throw Error("Browser profile command unconfirmed");
       return result as Result<M>;
     }
-    const ack = result as BrowserAck;
     const tabChange =
       method === "browser.page.command" &&
       "op" in params &&

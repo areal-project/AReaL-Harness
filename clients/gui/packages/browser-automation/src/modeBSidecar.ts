@@ -428,6 +428,7 @@ export class ModeBSidecar {
   async pixels(
     type: "jpeg" | "png",
     clip?: { x: number; y: number; width: number; height: number },
+    policy: "strict" | "localPick" = "strict",
   ) {
     const { identity, owner } = this.snapshot();
     if (owner !== "human" && !(owner === "agent" && type === "jpeg")) return;
@@ -437,7 +438,9 @@ export class ModeBSidecar {
       !this.inspector &&
       this.snapshot().owner === owner &&
       this.snapshot().identity.controlEpoch === identity.controlEpoch;
-    return this.track(() => guardedCapture(this.page, type, valid, clip, false, this.input));
+    return this.track(() =>
+      guardedCapture(this.page, type, valid, clip, false, this.input, policy),
+    );
   }
 
   async submitSearch(frameId: string, backendNodeId: number, valid: () => void) {

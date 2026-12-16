@@ -113,7 +113,11 @@ export function HostSelection({ selection, services, action, done }: Props) {
     const result = await services.preview(
       op === "applyStyleTrial"
         ? { ...scope, operation: op, property, value }
-        : { ...scope, operation: op },
+        : {
+            ...scope,
+            operation: op,
+            ...(op === "captureStyleTrialAfter" ? { userIntent: true as const } : {}),
+          },
     );
     if (op === "captureStyleTrialAfter") await show(result);
     await refresh(trial.trialId);
@@ -222,10 +226,13 @@ export function HostSelection({ selection, services, action, done }: Props) {
             {t("browser.trial.redo")}
           </Button>
           <Button
+            variant="default"
             size="sm"
             type="button"
             disabled={busy || trial.stale}
-            onClick={() => void perform(() => edit("captureStyleTrialAfter"))}
+            onClick={(event) => {
+              if (event.isTrusted) void perform(() => edit("captureStyleTrialAfter"));
+            }}
           >
             {t("browser.trial.after")}
           </Button>
@@ -236,13 +243,22 @@ export function HostSelection({ selection, services, action, done }: Props) {
             {t("browser.details.styleTrial")}
           </Button>
           <Button
+            variant="default"
             size="sm"
             disabled={busy || saved}
-            onClick={() =>
+            onClick={(event) => {
+              if (!event.isTrusted) return;
               void perform(async () =>
-                show(await services.preview({ ...owner, operation: "captureElement", elementId })),
-              )
-            }
+                show(
+                  await services.preview({
+                    ...owner,
+                    operation: "captureElement",
+                    elementId,
+                    userIntent: true,
+                  }),
+                ),
+              );
+            }}
           >
             {t("browser.trial.element")}
           </Button>

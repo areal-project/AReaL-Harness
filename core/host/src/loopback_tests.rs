@@ -2662,6 +2662,7 @@ async fn browser_socket(ticket: &LocalWebTicketResult) -> ClientSocket {
         "browserServiceV1",
         "browserFramesV1",
         "browserPageV1",
+        "browserAnnotationV1",
         "browserProfileV1",
         "browserInteractiveV1"
     ]);
@@ -2928,16 +2929,25 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     assert!(!authority.interactive(host, local));
     let hybrid = json!({"version":1,"id":"hybrid","method":"browser.session.subscribe","context":context,
         "params":{"page":state["fence"]["page"],"frames":true,"codec":"hybrid","maxFps":60}});
+    let pick = json!({"version":1,"id":"pick","method":"browser.capture","context":context,"commandId":uuid::Uuid::new_v4(),
+        "params":{"fence":state["fence"],"mode":"viewport","userIntent":true}});
+    let trial = json!({"version":1,"id":"trial","method":"browser.annotation.command","context":context,"commandId":uuid::Uuid::new_v4(),
+        "params":{"fence":state["fence"],"op":"captureStyleTrialAfter","trialId":uuid::Uuid::new_v4(),"revision":1,"userIntent":true}});
     {
         let connection = uuid::Uuid::new_v4().to_string();
         let _client = host.browsers().connect(
             &connection,
             false,
-            vec!["browser.page.command", "browser.session.subscribe"],
+            vec![
+                "browser.page.command",
+                "browser.session.subscribe",
+                "browser.capture",
+                "browser.annotation.command",
+            ],
         );
         let mut unix =
             super::super::gateway_owner::LocalSession::new(host.clone(), connection).unwrap();
-        for denied in [&resize, &hybrid] {
+        for denied in [&resize, &hybrid, &pick, &trial] {
             let mut body = denied["params"].clone();
             body["context"] = context.clone();
             if let Some(command) = denied.get("commandId") {
@@ -2953,6 +2963,8 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     }
     assert_non_desktop_denied(&fixture, &hybrid).await;
     assert_non_desktop_denied(&fixture, &resize).await;
+    assert_non_desktop_denied(&fixture, &pick).await;
+    assert_non_desktop_denied(&fixture, &trial).await;
     write(&mut socket, resize.clone()).await;
     let resized = read(&mut socket).await;
     assert_eq!(resized["result"]["admissionState"], "accepted", "{resized}");

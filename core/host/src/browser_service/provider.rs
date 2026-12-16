@@ -226,7 +226,9 @@ impl Deployment {
         required: &Permissions,
     ) -> Result<Value> {
         ensure!(
-            !required.contains(&Permission::DesktopInput) || authority.interactive(host, principal),
+            !(required.contains(&Permission::DesktopInput)
+                || required.contains(&Permission::InteractiveCapture))
+                || authority.interactive(host, principal),
             "FORBIDDEN"
         );
         if !self.candidate {

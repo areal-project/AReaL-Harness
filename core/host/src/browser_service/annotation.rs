@@ -95,7 +95,7 @@ async fn handle(host: &Host, page: &Page, params: &Value, result: &Value) -> Res
             extra["revision"] = result["revision"].clone();
         }
         "captureStyleTrialAfter" => {
-            let required = permissions("browser.annotation.command", op, false);
+            let required = request_permissions("browser.annotation.command", params);
             page.authorized(host, &required)?;
             // 复用原线程上传路径，但试改截图不是新选区，不能覆盖单独冻结的底图。
             let capture = page.capture.borrow().clone();

@@ -1,7 +1,7 @@
 import type { Page, CDPSession } from "playwright-core";
 
 // 在隔离世界执行，页面脚本不能替换观察器、篡改检测结果或清除变更标记。
-function startGuard() {
+function startGuard(localPick: boolean) {
   let changed = false;
   const observer = new MutationObserver(() => {
     changed = true;
@@ -9,6 +9,23 @@ function startGuard() {
   const roots = new Set<Document | ShadowRoot>();
   const sensitive =
     /password|passcode|secret|token|api.?key|credit.?card|cvv|authorization|one.?time.?code|\botp\b|credential/i;
+  function protectedField(element: Element) {
+    if (element.matches('input[type="password" i]')) return true;
+    if (!element.matches("input,textarea,[contenteditable],[role=textbox i],[role=searchbox i]"))
+      return false;
+    // 显示密码后 type 可能已变成 text。按完整的自动填充词及实际遮蔽样式判断。
+    const tokens = element
+      .getAttribute("autocomplete")
+      ?.toLowerCase()
+      .split(/[\t\n\f\r ]+/);
+    return (
+      tokens?.some((token) =>
+        ["current-password", "new-password", "one-time-code", "cc-number", "cc-csc"].includes(
+          token,
+        ),
+      ) || getComputedStyle(element).getPropertyValue("-webkit-text-security") !== "none"
+    );
+  }
   function scan(root: Document | ShadowRoot, initial: boolean): boolean {
     if (initial) {
       roots.add(root);
@@ -21,10 +38,15 @@ function startGuard() {
     } else if (!roots.has(root)) return false;
     for (const element of root.querySelectorAll("*")) {
       if (
-        element.matches("input,textarea,select,[contenteditable],[role=textbox],[role=searchbox]")
+        localPick
+          ? protectedField(element)
+          : element.matches(
+              "input,textarea,select,[contenteditable],[role=textbox],[role=searchbox]",
+            )
       )
         return false;
       if (
+        !localPick &&
         !element.matches("script,style,template,noscript") &&
         [...element.childNodes].some(
           (child) => child.nodeType === Node.TEXT_NODE && sensitive.test(child.textContent ?? ""),
@@ -70,6 +92,7 @@ export async function guardedCapture(
   clip?: { x: number; y: number; width: number; height: number },
   fullPage = false,
   viewportSession?: CDPSession,
+  policy: "strict" | "localPick" = "strict",
 ) {
   if (!valid()) return;
   const active = pending.get(page) ?? new Set<() => void>();
@@ -92,6 +115,7 @@ export async function guardedCapture(
       clip,
       fullPage,
       viewportSession,
+      policy === "localPick" && type === "png" && !fullPage,
     )
       .catch(() => undefined)
       .then((bytes) => {
@@ -109,9 +133,10 @@ async function inspect(
   type: "jpeg" | "png",
   valid: () => boolean,
   signal: AbortSignal,
-  clip?: { x: number; y: number; width: number; height: number },
-  fullPage = false,
-  viewportSession?: CDPSession,
+  clip: { x: number; y: number; width: number; height: number } | undefined,
+  fullPage: boolean,
+  viewportSession: CDPSession | undefined,
+  localPick: boolean,
 ) {
   if (!valid()) return;
   const frames = page.frames().map((frame) => ({ frame, url: frame.url() }));
@@ -174,7 +199,7 @@ async function inspect(
         loading = state === "interactive";
       }
       const { result } = await session.send("Runtime.evaluate", {
-        expression: `(${startGuard.toString()})()`,
+        expression: `(${startGuard.toString()})(${localPick})`,
         contextId: executionContextId,
       });
       if (result.type !== "function" || !result.objectId) return;
@@ -221,6 +246,8 @@ async function inspect(
       bytes = await page.screenshot({
         type,
         scale: "css",
+        // Playwright 默认隐藏光标会改写输入框的 style，触发本次截图的 DOM 变更保护。
+        caret: localPick ? "initial" : "hide",
         fullPage,
         timeout: 2000,
         clip,
