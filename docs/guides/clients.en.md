@@ -14,6 +14,8 @@ The product command is `areal`. Use `target/debug/areal` after a source build; a
 | `areal version` / `areal --version` | Show the product version without starting services |
 | `areal upgrade [--check]` | Check or upgrade a complete installed bundle; see [installation](installation.en.md) |
 | `areal exec [PROMPT]` | Run noninteractively with text, JSON or stream-json output |
+| `areal acp` | Run the ACP v1 (Agent Client Protocol) stdio JSON-RPC 2.0 server |
+| `areal models [--json]` | List configured models read-only without starting services |
 | `areal serve` | Start foreground Core + Runtime with cleanup owned by the launcher |
 | `areal app-server` | Start Core directly; Runtime connections require explicit deployment |
 | `areal config show/validate` | Inspect redacted configuration or validate it without starting services |

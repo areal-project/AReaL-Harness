@@ -208,10 +208,68 @@ struct Pending {
     end: Option<&'static str>,
 }
 
-pub struct Rpc {
+#[derive(Clone)]
+pub struct RpcClient {
     out: mpsc::Sender<Value>,
     pending: Arc<Mutex<Pending>>,
-    sequence: AtomicU64,
+    sequence: Arc<AtomicU64>,
+}
+
+impl RpcClient {
+    pub async fn disconnect_reason(&self) -> &'static str {
+        self.pending
+            .lock()
+            .await
+            .end
+            .unwrap_or("transport worker ended")
+    }
+
+    pub async fn send(&self, value: Value) -> Result<()> {
+        if self.out.send(value).await.is_err() {
+            bail!(
+                "Core RPC {}: request was not queued",
+                self.disconnect_reason().await
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut state = self.pending.lock().await;
+            if let Some(reason) = state.end {
+                bail!("Core RPC {reason}: request was not queued");
+            }
+            state.calls.insert(id, tx);
+        }
+        if let Err(error) = self
+            .send(json!({"id":id,"method":method,"params":params}))
+            .await
+        {
+            self.pending.lock().await.calls.remove(&id);
+            return Err(error);
+        }
+        let result = tokio::time::timeout(Duration::from_secs(65), rx).await;
+        self.pending.lock().await.calls.remove(&id);
+        let v =
+            match result.context("Core response deadline; query request receipt before retry")? {
+                Ok(v) => v,
+                Err(_) => bail!(
+                    "Core RPC {}; acceptance is UNKNOWN; query the original receipt before retry",
+                    self.disconnect_reason().await
+                ),
+            };
+        if let Some(error) = v.get("error") {
+            bail!("Core: {error}");
+        }
+        Ok(v["result"].clone())
+    }
+}
+
+pub struct Rpc {
+    client: RpcClient,
     pub events: EventReceiver,
 }
 
@@ -230,6 +288,10 @@ impl Rpc {
         )
         .await??;
         Ok(Self::from_socket(socket))
+    }
+
+    pub fn split(self) -> (RpcClient, EventReceiver) {
+        (self.client, self.events)
     }
 
     fn from_socket<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
@@ -309,23 +371,21 @@ impl Rpc {
             }
         });
         Self {
-            out,
-            pending,
-            sequence: AtomicU64::new(1),
+            client: RpcClient {
+                out,
+                pending,
+                sequence: Arc::new(AtomicU64::new(1)),
+            },
             events,
         }
     }
 
     pub async fn disconnect_reason(&self) -> &'static str {
-        self.pending
-            .lock()
-            .await
-            .end
-            .unwrap_or("transport worker ended")
+        self.client.disconnect_reason().await
     }
 
     pub async fn close(mut self) {
-        drop(self.out);
+        drop(self.client);
         // 正常退出要让写入者发完 Close；保持事件接收端可用，不让排队的通知阻塞收尾。
         let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
             while self.events.recv().await.is_some() {}
@@ -334,46 +394,11 @@ impl Rpc {
     }
 
     pub async fn send(&self, value: Value) -> Result<()> {
-        if self.out.send(value).await.is_err() {
-            bail!(
-                "Core RPC {}: request was not queued",
-                self.disconnect_reason().await
-            );
-        }
-        Ok(())
+        self.client.send(value).await
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut state = self.pending.lock().await;
-            if let Some(reason) = state.end {
-                bail!("Core RPC {reason}: request was not queued");
-            }
-            state.calls.insert(id, tx);
-        }
-        if let Err(error) = self
-            .send(json!({"id":id,"method":method,"params":params}))
-            .await
-        {
-            self.pending.lock().await.calls.remove(&id);
-            return Err(error);
-        }
-        let result = tokio::time::timeout(Duration::from_secs(65), rx).await;
-        self.pending.lock().await.calls.remove(&id);
-        let v =
-            match result.context("Core response deadline; query request receipt before retry")? {
-                Ok(v) => v,
-                Err(_) => bail!(
-                    "Core RPC {}; acceptance is UNKNOWN; query the original receipt before retry",
-                    self.disconnect_reason().await
-                ),
-            };
-        if let Some(error) = v.get("error") {
-            bail!("Core: {error}");
-        }
-        Ok(v["result"].clone())
+        self.client.call(method, params).await
     }
 }
 

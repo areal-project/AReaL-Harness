@@ -14,6 +14,8 @@
 | `areal version` / `areal --version` | 显示当前产品版本，不启动服务 |
 | `areal upgrade [--check]` | 检查或升级已安装的完整发行包；详见[安装指南](installation.md) |
 | `areal exec [PROMPT]` | 非交互执行，支持文本、JSON 和 stream-json |
+| `areal acp` | 启动 ACP v1（Agent Client Protocol）stdio JSON-RPC 2.0 服务端 |
+| `areal models [--json]` | 只读列出已配置的模型目录，不启动服务或修改配置 |
 | `areal serve` | 前台启动 Core + Runtime，由同一 launcher 负责清理 |
 | `areal app-server` | 直接启动 Core 服务，Runtime 连接需显式部署 |
 | `areal config show/validate` | 查看脱敏配置或校验配置，不启动服务 |
