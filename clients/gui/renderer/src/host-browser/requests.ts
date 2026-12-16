@@ -67,7 +67,6 @@ export type OwnedPreviewRequest = PreviewOwner &
           | "forward"
           | "reload"
           | "stop"
-          | "state"
           | "external"
           | "standalone"
           | "devtools"
@@ -80,6 +79,7 @@ export type OwnedPreviewRequest = PreviewOwner &
           | "subscribe"
           | "unsubscribe";
       }
+    | { operation: "state"; reconcile?: "explicit" }
     | {
         operation: "input";
         pageId: string;

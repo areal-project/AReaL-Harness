@@ -18,8 +18,20 @@ export const browserHostMessages = {
     en: "Verifying and installing the browser…",
   },
   "browserRuntime.opening": {
-    "zh-CN": "浏览器已安装，正在请求授权并打开页面…",
-    en: "Browser installed. Authorizing and opening the page…",
+    "zh-CN": "正在启动浏览器页面…",
+    en: "Starting browser page…",
+  },
+  "browserRuntime.openingSlow": {
+    "zh-CN": "启动时间比预期略长，可继续等待、重试或关闭面板。",
+    en: "Starting is taking longer than expected. Keep waiting, retry, or close this panel.",
+  },
+  "browserRuntime.retryOpen": {
+    "zh-CN": "重试打开",
+    en: "Retry opening",
+  },
+  "browserRuntime.cancelOpen": {
+    "zh-CN": "关闭面板",
+    en: "Close panel",
   },
   "browserRuntime.title": { "zh-CN": "浏览器运行时", en: "Browser runtime" },
   "browserRuntime.ready": { "zh-CN": "浏览器已安装 {version}", en: "Browser installed {version}" },

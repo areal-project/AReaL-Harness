@@ -147,12 +147,20 @@ impl BrowserService {
             return Ok(());
         };
         let generation = deployment.generation;
+        let version = deployment
+            .bundled
+            .as_ref()
+            .and_then(|bundled| bundled.version())
+            .map(str::to_owned);
         self.deployment
             .set(deployment)
             .map_err(|_| anyhow::anyhow!("blocked"))?;
         self.lifecycle.status.send_modify(|s| {
             s.phase = Phase::Ready;
             s.reason = None;
+            if let Some(version) = version {
+                s.version = Some(version);
+            }
         });
         let owner = host.identity.generation.clone();
         let weak = Rc::downgrade(host);

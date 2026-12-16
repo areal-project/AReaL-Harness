@@ -13,7 +13,9 @@ const { outputFiles } = await build({
     loader: "tsx",
     contents: `
 import { createRoot } from "react-dom/client";
-import { useState } from "react";
+import { useState, useMemo } from "react";
+import { HostBrowser } from "../packages/client/src/browser";
+import { candidatePreview } from "./src/host-browser-preview";
 import { ApplicationIntlProvider } from "./src/i18n/IntlProvider";
 import { setApplicationPreferences } from "./src/settings/applicationPreferences";
 import { BrowserSettings } from "./src/settings/BrowserSettings";
@@ -24,10 +26,16 @@ import { useWorkspacePanels } from "./src/state/useWorkspacePanels";
 import { SidePane } from "./src/app-shell/SidePane";
 import { readConversationSelections, conversationSelectionScope } from "./src/conversationSelectionReference";
 import { useBrowserPrefetch } from "./src/host-browser/useBrowserPrefetch";
+import {
+  clearRendererErrorRecords,
+  getRendererErrorRecords,
+} from "./src/resilience/rendererErrorBuffer";
 
 window.calls = [];
 window.opens = [];
 window.errors = [];
+window.getDiagnostics = getRendererErrorRecords;
+window.clearDiagnostics = clearRendererErrorRecords;
 window.statusData = { phase: "missing", digest:"a".repeat(64), canManage:true, canPrefetch:true,
   bytes: 10485760, received: 5242880, installedVersions: [], operationId: undefined };
 const services = {
@@ -41,11 +49,23 @@ const services = {
   },
   browserFrames: listener => { window.frame=listener; return () => {window.frame=undefined} },
   preview: async input => {
+    if(input.operation==="subscribe" && window.blockSubscribe){
+      await new Promise(() => {});
+    }
     if(input.operation==="newPage" || input.operation==="openLink"){
+      if(window.openingInFlight) throw Error("Page already opening");
+      window.openingInFlight = true;
       window.opens.push(input);
-      await new Promise(resolve => {window.finish=resolve});
-      if(window.unknown) throw Error("UNKNOWN");
-      return { workspace:{selectedPageId:"page"} };
+      try {
+        await new Promise(resolve => {window.finish=resolve});
+        if(window.unknown) throw Error("UNKNOWN");
+        return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
+      } finally {
+        window.openingInFlight = false;
+      }
+    }
+    if(input.operation==="state" && window.opens.length > 0 && window.stateWorkspaceAfterNewPage){
+      return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
     }
     return {browser:null};
   }
@@ -54,15 +74,22 @@ function Fixture(){
   const [projectId, change] = useState("p");
   const [ready, start] = useState(false);
   const [settings, showSettings] = useState(false);
+  const [restorationTick, setRestorationTick] = useState(0);
+  const [requestVersion, setRequestVersion] = useState(0);
   const panels=useWorkspacePanels();
-  const session={projectId, project:{id:projectId},threadId:"t", restorationOwner:{projectId}};
+  const session={projectId, project:{id:projectId},threadId:"t", restorationOwner:{projectId, tick: restorationTick}};
   const preview=useWorkspacePreview(services,session,panels,e=>window.errors.push(e),!settings);
   useBrowserPrefetch(services,ready,projectId,"t");
+  const runtimeRequest = requestVersion === 0
+    ? services.browserRuntime
+    : (p, t, input) => services.browserRuntime(p, t, input);
   window.controls={start,change,showSettings,link:preview.onLink,open:preview.openBrowser,
+    bumpRestoration:()=>setRestorationTick(v=>v+1),
+    swapRequest:()=>setRequestVersion(v=>v+1),
     close:panels.hidePanel,restore:()=>panels.selectPanel("preview"),setApplicationPreferences};
   const owner={projectId,threadId:"t"};
   if(settings) return <BrowserSettings prefetchAllowed />;
-  if(panels.view.panel==="preview") return <RuntimePanel key={projectId+preview.launch.sequence} {...owner} request={services.browserRuntime} launch={preview.launch} cancel={panels.hidePanel}/>;
+  if(panels.view.panel==="preview") return <RuntimePanel key={projectId+preview.launch.sequence} {...owner} request={runtimeRequest} launch={preview.launch} cancel={panels.hidePanel} slowDiagnosticMs={window.slowDiagnosticMs} slowOpenMs={window.slowOpenMs}/>;
   if(panels.view.panel==="browser:page") return <HostBrowserPanel {...owner} services={services} pageId="page" />;
   return <input aria-label="Draft" autoFocus/>;
 }
@@ -115,7 +142,270 @@ function Panel(){
     render={()=>tool?<div>{tool}</div>:mode==="prep"?<RuntimePanel {...owner} request={async()=>({...window.statusData,phase:"installing",operationId:"op",received:124*1048576,bytes:193*1048576})} launch={{targetUrl:url}}/>:
       <HostBrowserPanel key={mode} {...owner} services={api} thread={thread}/>}/>}</>;
 }
-createRoot(document.getElementById("root")).render(<ApplicationIntlProvider>{location.search ? <Panel/> : <Fixture/>}</ApplicationIntlProvider>);
+function DesktopFixture() {
+  const target = useMemo(() => ({ projectId: "p", threadId: "t", serviceGeneration: "sg-1" }), []);
+  const providerGeneration = "11111111-1111-4111-8111-111111111111";
+  const sessionId = "22222222-2222-4222-8222-222222222222";
+  const pageId1 = "33333333-3333-4333-8333-333333333333";
+  const pageId2 = "44444444-4444-4444-8444-444444444444";
+  const desktopServices = useMemo(() => {
+    window.rpcWrites = [];
+    window.lateReadResolvers = [];
+    window.resolveLateOpen = () => {
+      while (window.lateReadResolvers.length) {
+        const next = window.lateReadResolvers.shift();
+        next();
+      }
+    };
+    const browser = new HostBrowser({ target });
+    let openCount = 0;
+    let lastOpenUrl = "about:blank";
+    let currentState = undefined;
+    const makeFence = (pid, epoch = 1) => ({
+      page: { target, pageId: pid, providerGeneration, sessionId },
+      controlEpoch: epoch,
+      pageGeneration: 1,
+      documentGeneration: 1,
+    });
+    const transport = {
+      close() {},
+      request: async (method, params) => {
+        if (method === "browser.session.subscribe") {
+          return {
+            subscriptionId: "55555555-5555-4555-8555-555555555555",
+            sequence: 0,
+            ...(params?.frames
+              ? {
+                  stream: {
+                    streamId: "66666666-6666-4666-8666-666666666666",
+                    codec: "hybrid",
+                    maxBytes: 8388608,
+                  },
+                }
+              : {}),
+            state: currentState,
+          };
+        }
+        return {};
+      },
+      write: async (method, params, _context, commandId) => {
+        window.rpcWrites.push({ method, params, commandId });
+        if (method === "browser.session.open") {
+          openCount++;
+          lastOpenUrl = params.initialUrl || "about:blank";
+          const mode = window.desktopMode;
+          if (mode === "cleaned" && openCount === 1) {
+            return {
+              commandId,
+              admissionState: "unknown",
+              submissionUnknown: true,
+              error: { code: "PROVIDER_LOST" },
+              state: {
+                fence: makeFence(pageId1),
+                revision: 2,
+                owner: "closed",
+                phase: "failed",
+                cleanupConfirmed: true,
+                url: lastOpenUrl,
+              },
+            };
+          }
+          if (mode === "unconfirmed") {
+            return {
+              commandId,
+              admissionState: "unknown",
+              submissionUnknown: true,
+              error: { code: "PROVIDER_LOST" },
+            };
+          }
+          if (mode === "late-agent" || mode === "late-human") {
+            throw Object.assign(new Error("timed out"), { clientCode: "TIMEOUT" });
+          }
+          currentState = {
+            fence: makeFence(pageId1),
+            revision: 1,
+            owner: "agent",
+            phase: "ready",
+            cleanupConfirmed: false,
+            url: lastOpenUrl,
+          };
+          return {
+            commandId,
+            admissionState: "accepted",
+            submissionUnknown: false,
+            state: currentState,
+          };
+        }
+        if (method === "command.read") {
+          const mode = window.desktopMode;
+          if (mode === "unconfirmed") {
+            return {
+              commandId: params.commandId,
+              admissionState: "unknown",
+              browserResult: {
+                commandId: params.commandId,
+                admissionState: "unknown",
+                submissionUnknown: true,
+                error: { code: "PROVIDER_LOST" },
+              },
+            };
+          }
+          if (mode === "late-agent" || mode === "late-human") {
+            const owner = mode === "late-human" ? "human" : "agent";
+            return await new Promise((resolve) => {
+              window.lateReadResolvers.push(() => {
+                if (!currentState) {
+                  currentState = {
+                    fence: makeFence(pageId1),
+                    revision: 1,
+                    owner,
+                    phase: "ready",
+                    cleanupConfirmed: false,
+                    url: lastOpenUrl,
+                  };
+                }
+                resolve({
+                  commandId: params.commandId,
+                  method: "browser.session.open",
+                  browserResult: {
+                    commandId: params.commandId,
+                    admissionState: "accepted",
+                    submissionUnknown: false,
+                    state: currentState,
+                  },
+                });
+              });
+            });
+          }
+          return { admissionState: "notFound", commandId: params.commandId };
+        }
+        if (method === "browser.session.subscribe") {
+          return {
+            subscriptionId: "55555555-5555-4555-8555-555555555555",
+            sequence: 0,
+            state: currentState,
+          };
+        }
+        if (method === "browser.control.take") {
+          currentState = {
+            ...currentState,
+            fence: { ...currentState.fence, controlEpoch: currentState.fence.controlEpoch + 1 },
+            revision: currentState.revision + 1,
+            owner: "human",
+          };
+          return {
+            commandId,
+            admissionState: "accepted",
+            submissionUnknown: false,
+            state: currentState,
+          };
+        }
+        if (method === "browser.page.command") {
+          if (params.op === "createTab") {
+            const nextFence = makeFence(pageId2, currentState.fence.controlEpoch);
+            currentState = {
+              fence: nextFence,
+              revision: currentState.revision + 1,
+              owner: "human",
+              phase: "ready",
+              cleanupConfirmed: false,
+              url: "about:blank",
+            };
+            return {
+              commandId,
+              method,
+              op: "createTab",
+              admissionState: "accepted",
+              submissionUnknown: false,
+              pages: [makeFence(pageId1).page, nextFence.page],
+              state: currentState,
+            };
+          }
+          if (params.op === "navigate") {
+            currentState = {
+              ...currentState,
+              revision: currentState.revision + 1,
+              url: params.url,
+            };
+            return {
+              commandId,
+              method,
+              op: "navigate",
+              admissionState: "accepted",
+              submissionUnknown: false,
+              state: currentState,
+            };
+          }
+          if (params.op === "input") {
+            return {
+              commandId,
+              method,
+              op: "input",
+              admissionState: "accepted",
+              submissionUnknown: false,
+              state: currentState,
+            };
+          }
+        }
+        throw new Error("unexpected " + method);
+      },
+    };
+    browser.connect(
+      transport,
+      new Set(["browser.session.open", "browser.session.subscribe", "browser.control.take", "browser.page.command"]),
+      true,
+    );
+    const previewApi = candidatePreview(browser);
+    window.desktopBrowser = browser;
+    window.desktopSnapshot = () => previewApi.preview({ operation: "state", projectId: "p", threadId: "t" });
+    return {
+      browserPrefetchAllowed: false,
+      browserRuntime: async (_p, _t, input) => {
+        window.calls.push(input.action);
+        return { ...window.statusData, phase: "ready", canManage: false };
+      },
+      ...previewApi,
+    };
+  }, [target]);
+  const panels = useWorkspacePanels();
+  const session = { projectId: "p", project: { id: "p" }, threadId: "t", restorationOwner: { projectId: "p", tick: 0 } };
+  const preview = useWorkspacePreview(desktopServices, session, panels, (e) => window.errors.push(e), true);
+  window.controls = {
+    link: preview.onLink,
+    open: preview.openBrowser,
+    close: panels.hidePanel,
+    setApplicationPreferences,
+  };
+  const owner = { projectId: "p", threadId: "t" };
+  if (panels.view.panel === "preview") {
+    return (
+      <RuntimePanel
+        key={"p" + preview.launch.sequence}
+        {...owner}
+        request={desktopServices.browserRuntime}
+        launch={preview.launch}
+        cancel={panels.hidePanel}
+        slowDiagnosticMs={60000}
+        slowOpenMs={60000}
+      />
+    );
+  }
+  if (panels.view.panel.startsWith("browser:")) {
+    return (
+      <HostBrowserPanel
+        {...owner}
+        services={desktopServices}
+        pageId={panels.view.panel.slice(8)}
+      />
+    );
+  }
+  return <input aria-label="Draft" autoFocus />;
+}
+createRoot(document.getElementById("root")).render(
+  <ApplicationIntlProvider>
+    {location.search === "?panel" ? <Panel /> : location.search === "?desktop" ? <DesktopFixture /> : <Fixture />}
+  </ApplicationIntlProvider>,
+);
 `,
   },
   bundle: true,
@@ -149,8 +439,9 @@ try {
       ? route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' })
       : route.abort(),
   );
-  async function reset(panel = false) {
-    await page.goto("https://fixture.invalid/" + (panel ? "?panel" : ""));
+  async function reset(mode = false) {
+    const query = mode === true ? "?panel" : typeof mode === "string" ? mode : "";
+    await page.goto("https://fixture.invalid/" + query);
     await page.addStyleTag({ content: css.join("\n") });
     await page.addScriptTag({ type: "module", content: outputFiles[0].text });
     await page.waitForFunction(() => window.controls);
@@ -603,7 +894,7 @@ try {
   await page.evaluate(() => (window.statusData.phase = "verified"));
   await label("正在验证").waitFor();
   await page.evaluate(() => (window.statusData.phase = "ready"));
-  await label("正在请求授权").waitFor();
+  await label("正在启动浏览器页面").waitFor();
   await shot("opening");
   await page.waitForFunction(() => window.finish);
   assert.deepEqual(await page.evaluate(() => window.opens), [
@@ -688,9 +979,347 @@ try {
   await label("Prepare browser automatically").waitFor();
   await page.evaluate(() => new Promise((resolve) => requestIdleCallback(resolve)));
   assert.deepEqual(await page.evaluate(() => window.calls), []);
+
+  // Bug 1 regression 1: slow-open threshold surfaces recovery actions and records BROWSER_OPEN_SLOW diagnostic.
+  await reset();
+  await page.evaluate(() => {
+    window.controls.setApplicationPreferences({ locale: "zh-CN" });
+    window.clearDiagnostics();
+    window.slowDiagnosticMs = 40;
+    window.slowOpenMs = 120;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.open();
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.getByRole("button", { name: "重试打开" }).waitFor();
+  await page.getByRole("button", { name: "关闭面板" }).waitFor();
+  const slowCodes = await page.evaluate(() =>
+    window.getDiagnostics().map((entry) => entry.errorCode),
+  );
+  assert(
+    slowCodes.includes("BROWSER_OPEN_SLOW"),
+    `expected BROWSER_OPEN_SLOW diagnostic, got ${JSON.stringify(slowCodes)}`,
+  );
+  await page.getByRole("button", { name: "关闭面板" }).click();
+  await page.getByLabel("Draft").waitFor();
+
+  // Bug 1 regression 2: mid-flight restorationOwner refresh AND blocked subscribe do not prevent panel switch.
+  await reset();
+  await page.evaluate(() => {
+    window.slowDiagnosticMs = 3000;
+    window.slowOpenMs = 6000;
+    window.blockSubscribe = true;
+    window.stateWorkspaceAfterNewPage = true;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.open();
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.evaluate(() => {
+    window.controls.bumpRestoration();
+  });
+  await page.waitForTimeout(30);
+  await page.evaluate(() => window.finish());
+  await label("等待首帧").waitFor();
+
+  // Bug 1 regression 3: stale-token re-effect during pending launch still clears opening cleanly.
+  await reset();
+  await page.evaluate(() => {
+    window.blockSubscribe = false;
+    window.stateWorkspaceAfterNewPage = false;
+    window.unknown = true;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.open();
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.evaluate(() => {
+    window.controls.swapRequest();
+  });
+  await page.waitForTimeout(30);
+  await page.evaluate(() => window.finish());
+  await label("页面操作未确认").waitFor();
+
+  // Bug 1 regression 4: clicking Retry during slow open joins the active in-flight open
+  // without issuing a second write, remounting, or triggering extra status calls, and selects
+  // the accepted browser panel when the slow open completes late.
+  await reset();
+  await page.evaluate(() => {
+    window.controls.setApplicationPreferences({ locale: "zh-CN" });
+    window.clearDiagnostics();
+    window.unknown = false;
+    window.slowDiagnosticMs = 40;
+    window.slowOpenMs = 100;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.link("https://fixture.invalid/slow-retry");
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.getByRole("button", { name: "重试打开" }).waitFor();
+  const beforeRetry = await page.evaluate(() => ({
+    calls: window.calls.length,
+    opens: window.opens.length,
+  }));
+  assert.equal(beforeRetry.opens, 1);
+  await page.getByRole("button", { name: "重试打开" }).click();
+  await page.waitForTimeout(40);
+  const duringRetry = await page.evaluate(() => ({
+    calls: window.calls.length,
+    opens: window.opens.length,
+    errors: window.errors.length,
+    failedCodes: window
+      .getDiagnostics()
+      .map((entry) => entry.errorCode)
+      .filter((code) => code === "BROWSER_OPEN_FAILED"),
+  }));
+  assert.equal(duringRetry.opens, 1, "Retry during slow open must not issue a second open write");
+  assert.equal(
+    duringRetry.calls,
+    beforeRetry.calls,
+    "Joining active open must not issue extra status calls",
+  );
+  assert.equal(duringRetry.errors, 0);
+  assert.deepEqual(duringRetry.failedCodes, []);
+  await page.evaluate(() => window.finish());
+  await label("等待首帧").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.opens), [
+    {
+      operation: "openLink",
+      url: "https://fixture.invalid/slow-retry",
+      projectId: "p",
+      threadId: "t",
+    },
+  ]);
+
+  // Bug 1 regression 5: after a settled failure, Retry preserves original link intent and issues 1 status trigger.
+  await reset();
+  await page.evaluate(() => {
+    window.controls.setApplicationPreferences({ locale: "zh-CN" });
+    window.unknown = true;
+    window.slowDiagnosticMs = 5000;
+    window.slowOpenMs = 5000;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.link("https://fixture.invalid/preserve-url");
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.evaluate(() => window.finish());
+  await label("页面操作未确认").waitFor();
+  const callsBeforeReopen = await page.evaluate(() => window.calls.length);
+  await page.evaluate(() => {
+    window.unknown = false;
+    window.finish = undefined;
+  });
+  await page.getByRole("button", { name: "打开浏览器" }).click();
+  await page.waitForFunction(() => window.finish);
+  assert.equal(
+    await page.evaluate(() => window.calls.length),
+    callsBeforeReopen + 1,
+    "Retry after settled failure must issue exactly 1 status trigger",
+  );
+  await page.evaluate(() => window.finish());
+  await label("等待首帧").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.opens), [
+    {
+      operation: "openLink",
+      url: "https://fixture.invalid/preserve-url",
+      projectId: "p",
+      threadId: "t",
+    },
+    {
+      operation: "openLink",
+      url: "https://fixture.invalid/preserve-url",
+      projectId: "p",
+      threadId: "t",
+    },
+  ]);
+
+  // Round 3 Blocker 1 E2E (real HostBrowser + candidatePreview + React launch path):
+  // 1a. Confirmed cleanup (unknown + state.cleanupConfirmed=true) unblocks explicit retry with 0 background command.read polls.
+  await reset("?desktop");
+  await page.evaluate(() => {
+    window.controls.setApplicationPreferences({ locale: "zh-CN" });
+    window.desktopMode = "cleaned";
+    window.controls.open();
+  });
+  await label("页面操作未确认").waitFor();
+  await page.waitForTimeout(1150);
+  assert.deepEqual(
+    await page.evaluate(() => window.rpcWrites.filter((w) => w.method === "command.read")),
+    [],
+    "confirmed cleanup must trigger 0 background command.read polls",
+  );
+  await page.getByRole("button", { name: "打开浏览器" }).click();
+  await label("准备就绪，开始浏览").waitFor();
+  const cleanedSummary = await page.evaluate(() => ({
+    opens: window.rpcWrites.filter((w) => w.method === "browser.session.open").length,
+    reads: window.rpcWrites.filter((w) => w.method === "command.read").length,
+    pages: window.desktopBrowser.pages.length,
+  }));
+  assert.deepEqual(cleanedSummary, { opens: 2, reads: 0, pages: 1 });
+
+  // 1b. Unconfirmed Case D (unknown WITHOUT cleanupConfirmed): 0 background command.read polls, explicit retry stays locked.
+  await reset("?desktop");
+  await page.evaluate(() => {
+    window.controls.setApplicationPreferences({ locale: "zh-CN" });
+    window.desktopMode = "unconfirmed";
+    window.controls.open();
+  });
+  await label("页面操作未确认").waitFor();
+  await page.waitForTimeout(1200);
+  assert.equal(
+    await page.evaluate(() => window.rpcWrites.filter((w) => w.method === "command.read").length),
+    0,
+    "settled unconfirmed UNKNOWN must not spin background command.read polling",
+  );
+  await page.getByRole("button", { name: "打开浏览器" }).click();
+  await label("页面操作未确认").waitFor();
+  const lockedSummary = await page.evaluate(() => ({
+    opens: window.rpcWrites.filter((w) => w.method === "browser.session.open").length,
+    reads: window.rpcWrites.filter((w) => w.method === "command.read").length,
+    pages: window.desktopBrowser.pages.length,
+  }));
+  assert.equal(lockedSummary.opens, 1, "unconfirmed Case D must stay locked on retry");
+  assert.equal(lockedSummary.pages, 0);
+  assert.equal(lockedSummary.reads, 1, "explicit retry performs bounded single command.read");
+
+  // Round 3 Blocker 2 E2E (real HostBrowser + candidatePreview + React launch path):
+  // Delayed acceptance past 10s deadline (both agent-owned and human-owned), clicking 打开浏览器 or 刷新状态
+  // must select the recovered page with 1 URL load and 0 extra control.take / createTab / navigate writes.
+  for (const [mode, buttonName] of [
+    ["late-agent", "打开浏览器"],
+    ["late-human", "打开浏览器"],
+    ["late-agent", "刷新状态"],
+    ["late-human", "刷新状态"],
+  ]) {
+    await reset("?desktop");
+    const lateUrl = `https://fixture.invalid/late-${mode}-${buttonName === "刷新状态" ? "refresh" : "open"}`;
+    await page.evaluate(
+      ({ mode, lateUrl }) => {
+        window.controls.setApplicationPreferences({ locale: "zh-CN" });
+        window.desktopMode = mode;
+        window.controls.link(lateUrl);
+      },
+      { mode, lateUrl },
+    );
+    await page.waitForFunction(() => window.lateReadResolvers.length >= 1);
+    await label("页面操作未确认").waitFor({ timeout: 15000 });
+    // Deliver late accepted command.read (simulating 10.5s acceptance after 10s foreground bound).
+    await page.evaluate(() => window.resolveLateOpen());
+    await page.waitForFunction(() => window.desktopBrowser.pages.length === 1);
+    await page.getByRole("button", { name: buttonName }).click();
+    await label("等待首帧").waitFor();
+    const writes = await page.evaluate(() =>
+      window.rpcWrites.map((w) => ({
+        method: w.method,
+        op: w.params?.op,
+        initialUrl: w.params?.initialUrl,
+      })),
+    );
+    assert.deepEqual(
+      writes.filter((w) => w.method === "browser.session.open"),
+      [{ method: "browser.session.open", op: undefined, initialUrl: lateUrl }],
+      `${mode}/${buttonName}: must issue exactly 1 open with the link URL`,
+    );
+    assert.deepEqual(
+      writes.filter(
+        (w) =>
+          w.method === "browser.control.take" ||
+          (w.method === "browser.page.command" && (w.op === "createTab" || w.op === "navigate")),
+      ),
+      [],
+      `${mode}/${buttonName}: must issue 0 duplicate takeover/createTab/navigate writes`,
+    );
+    // Independent explicit new-tab request on the recovered workspace still creates a tab.
+    if (mode === "late-agent" && buttonName === "打开浏览器") {
+      await page.evaluate(() => window.controls.open(true));
+      await page.waitForFunction(() =>
+        window.rpcWrites.some(
+          (w) => w.method === "browser.page.command" && w.params?.op === "createTab",
+        ),
+      );
+      const createTabs = await page.evaluate(
+        () =>
+          window.rpcWrites.filter(
+            (w) => w.method === "browser.page.command" && w.params?.op === "createTab",
+          ).length,
+      );
+      assert.equal(createTabs, 1, "explicit new tab must still create a tab");
+    }
+  }
+
+  // Post-Round-3 Final Finding E2E: independent link B or explicit open(true) triggered BEFORE A's late
+  // receipt resolves must NOT consume B as A or overwrite A's URL — A keeps its original ID & URL and
+  // B creates exactly 1 new tab (and navigates once for link B, or blank for open(true)).
+  for (const kind of ["linkB", "blankTab"]) {
+    await reset("?desktop");
+    await page.evaluate(() => {
+      window.controls.setApplicationPreferences({ locale: "zh-CN" });
+      window.desktopMode = "late-agent";
+      window.controls.link("https://first.example/one");
+    });
+    await page.waitForFunction(() => window.lateReadResolvers.length >= 1);
+    await label("页面操作未确认").waitFor({ timeout: 15000 });
+    // Trigger independent request BEFORE releasing A's late receipt.
+    await page.evaluate((kind) => {
+      if (kind === "linkB") window.controls.link("https://second.example/two");
+      else window.controls.open(true);
+    }, kind);
+    await page.waitForFunction(() => window.lateReadResolvers.length >= 2);
+    // Now release both deferred command.read callbacks in order with A's accepted receipt.
+    await page.evaluate(() => window.resolveLateOpen());
+    if (kind === "linkB") {
+      await label("等待首帧").waitFor();
+      await page.waitForFunction(
+        () => document.querySelector('input[name="url"]')?.value === "second.example",
+      );
+    } else {
+      await label("准备就绪，开始浏览").waitFor();
+    }
+    const result = await page.evaluate(async () => {
+      const snap = await window.desktopSnapshot();
+      const input = document.querySelector('input[name="url"]');
+      return {
+        selectedPageId: snap.workspace?.selectedPageId,
+        pages: snap.workspace?.pages?.map((p) => ({ pageId: p.pageId, url: p.url })),
+        addressValue: input?.value ?? null,
+        opens: window.rpcWrites.filter((w) => w.method === "browser.session.open").length,
+        createTabs: window.rpcWrites.filter(
+          (w) => w.method === "browser.page.command" && w.params?.op === "createTab",
+        ).length,
+        navigates: window.rpcWrites
+          .filter((w) => w.method === "browser.page.command" && w.params?.op === "navigate")
+          .map((w) => w.params?.url),
+      };
+    });
+    assert.equal(result.opens, 1, `${kind}: must issue only 1 session.open (for A)`);
+    assert.equal(result.createTabs, 1, `${kind}: must issue exactly 1 createTab for B`);
+    assert.equal(
+      result.selectedPageId,
+      "44444444-4444-4444-8444-444444444444",
+      `${kind}: must select new page B`,
+    );
+    assert.deepEqual(
+      result.pages,
+      [
+        {
+          pageId: "33333333-3333-4333-8333-333333333333",
+          url: "https://first.example/one",
+        },
+        {
+          pageId: "44444444-4444-4444-8444-444444444444",
+          url: kind === "linkB" ? "https://second.example/two" : "about:blank",
+        },
+      ],
+      `${kind}: page A must keep original ID & URL while B holds its own URL`,
+    );
+    if (kind === "linkB") {
+      assert.deepEqual(result.navigates, ["https://second.example/two"]);
+      assert.equal(result.addressValue, "second.example");
+    } else {
+      assert.deepEqual(result.navigates, []);
+    }
+  }
+
   assert.deepEqual(errors, []);
   console.log(
-    "Browser runtime UX passed: idle, link, first frame, close, switch, cancel, unknown, retry, preferences",
+    "Browser runtime UX passed: idle, link, first frame, close, switch, cancel, unknown, retry, preferences, slow-open recovery, restorationOwner resilience, non-blocking subscribe",
   );
 } finally {
   await browser.close();

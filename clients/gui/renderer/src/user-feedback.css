@@ -10,6 +10,42 @@
 .message-actions:has(.user-feedback-anchor[data-open="true"]) {
   opacity: 1;
 }
+/* 助手消息底部动作行保持单行等高（--spacing-control-sm），能力异步到达挂载「分支」按钮时零垂直高度跳变。 */
+.message-actions.message-actions-row {
+  flex-wrap: nowrap;
+  min-height: var(--spacing-control-sm);
+  min-width: 0;
+}
+.message-actions.message-actions-row > :not(.turn-usage-slot) {
+  flex: none;
+}
+.message-actions.message-actions-row > .message-branch-meta button,
+.message-actions.message-actions-row > .turn-usage-slot > button {
+  padding-inline: calc(var(--spacing-inline) / 2);
+}
+.message-actions.message-actions-row > .turn-usage-slot {
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.message-actions.message-actions-row > .turn-usage-slot > button {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.message-unresolved-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-inline);
+  min-width: 0;
+}
+.message-unresolved-notice > .notice {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .feedback-inline-error {
   color: var(--color-destructive);
   font-size: var(--text-ui-caption);

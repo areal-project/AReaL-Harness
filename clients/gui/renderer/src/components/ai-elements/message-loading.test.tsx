@@ -13,6 +13,7 @@ describe("message rendering before Markdown is ready", () => {
       </MessageResponse>,
     );
     expect(html).toContain("data-reading-pending");
+    expect(html).toContain("tracking-conversation");
     expect(html.match(/<p [^>]*>(.*?)<\/p>/gs)?.map((p) => p.replace(/<[^>]*>/g, ""))).toEqual([
       "First\nline",
       "Second",

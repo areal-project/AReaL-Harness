@@ -92,13 +92,17 @@ class MessageResponseBoundary extends Component<
   }
 }
 
-// 仅在懒加载占位实际挂载时分段，沿用正文段距，避免切回会话时同一滚动位置落在另一段。
+// 仅在懒加载占位实际挂载时分段，沿用 MarkdownSurface 的单层容器与字距（用户气泡由 .user-message-body > div 重置为 normal），避免冷加载落定前后的换行与高度跳变。
 function PendingText({ children }: { children: string }) {
-  return children.split(/\r?\n\r?\n/).map((paragraph, index) => (
-    <p key={index} className="m-0 whitespace-pre-wrap break-words">
-      {paragraph}
-    </p>
-  ));
+  return (
+    <div className="tracking-conversation">
+      {children.split(/\r?\n\r?\n/).map((paragraph, index) => (
+        <p key={index} className="m-0 whitespace-pre-wrap break-words">
+          {paragraph}
+        </p>
+      ))}
+    </div>
+  );
 }
 
 export const MessageResponse = memo(function MessageResponse(props: MessageResponseProps) {

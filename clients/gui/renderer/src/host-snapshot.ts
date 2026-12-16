@@ -453,7 +453,10 @@ export function createHostSnapshotProjector(
   ids: Map<string, string>,
   threadTargets: Map<string, string>,
   creationTargets: Map<string, string>,
-  catalogs: Map<string, { identity: string; value?: Record<string, unknown> }>,
+  catalogs: Map<
+    string,
+    { identity: string; scope?: string; connectionId?: string; value?: Record<string, unknown> }
+  >,
   inspections: Map<
     string,
     { identity: string; scope?: string; value?: Record<string, unknown> }
@@ -544,7 +547,32 @@ export function createHostSnapshotProjector(
     const canonical = (id: string) => ids.get(id) ?? id;
     const rows = (shell?.snapshot.projects ?? []).map((project) => {
       const id = canonical(project.projectId);
-      const auxiliary = catalogs.get(project.projectId)?.value;
+      const catalogEntry = catalogs.get(project.projectId);
+      const connectionId =
+        connection.connection === "ready" ? connection.identity.connectionId : undefined;
+      const currentCatalogScope = connectionId
+        ? JSON.stringify([connectionId, project.serviceGeneration])
+        : undefined;
+      const sameCatalogScope =
+        !!catalogEntry &&
+        !!currentCatalogScope &&
+        catalogEntry.scope === currentCatalogScope &&
+        catalogEntry.connectionId === connectionId;
+      const sameCatalogConnection =
+        !!catalogEntry && !!connectionId && catalogEntry.connectionId === connectionId;
+      const rawAuxiliary = catalogEntry?.value;
+      const auxiliary =
+        rawAuxiliary && sameCatalogScope
+          ? rawAuxiliary
+          : rawAuxiliary && sameCatalogConnection
+            ? {
+                // Core 换代尚未完成本代目录读取（含优先槽位排队期）时，只保留稳定模型列表与默认配置档，不暴露旧代能力。
+                models: rawAuxiliary.models,
+                ...(rawAuxiliary.defaultProfile !== undefined
+                  ? { defaultProfile: rawAuxiliary.defaultProfile }
+                  : {}),
+              }
+            : undefined;
       const projectTasks = tasks.get(project.projectId);
       const sideThreads = watched.get(project.projectId) ?? [];
       const bound = !!navigation?.bindings.some(

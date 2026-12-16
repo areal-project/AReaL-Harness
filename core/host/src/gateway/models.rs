@@ -916,4 +916,65 @@ mod tests {
             json!({"models":[]})
         );
     }
+
+    #[test]
+    fn public_features_emits_complete_schema_and_omitted_features_deserializes() {
+        let caps = json!({
+            "methods": ["thread/start", "turn/start", "areal/thread/fork", "areal/conversation/history"],
+            "features": {
+                "conversationDerivationV1": {
+                    "workspaceModes": ["sharedCurrent"],
+                    "sideWorkspaceAccess": ["none", "readOnly"]
+                },
+                "permissionPresets": true
+            }
+        });
+        let features = public_features(&caps);
+        assert_eq!(features.as_object().unwrap().len(), 14);
+        let typed_features: areal_protocol::host::RemoteProjectModelsResultFieldFeatures =
+            serde_json::from_value(features.clone())
+                .expect("public_features must emit all 14 required booleans");
+        assert!(typed_features.fork_preview);
+        assert!(typed_features.conversation);
+        assert!(typed_features.permission_presets);
+        assert!(!typed_features.permission_full_access);
+
+        // 完整 features 与省略 features 均符合 RemoteProjectModelsResult 协议；部分 features（如仅 forkPreview）必须被协议类型拒绝。
+        let with_features = json!({
+            "projectId": "p1",
+            "gatewayGeneration": "gw-1",
+            "grantRevision": 1,
+            "serviceGeneration": "svc-1",
+            "models": [],
+            "features": features,
+        });
+        let parsed_live: areal_protocol::host::RemoteProjectModelsResult =
+            serde_json::from_value(with_features).expect("live catalog with full features");
+        assert!(parsed_live.features.unwrap().fork_preview);
+
+        let omitted_features = json!({
+            "projectId": "p1",
+            "gatewayGeneration": "gw-1",
+            "grantRevision": 1,
+            "models": [],
+        });
+        let parsed_cold: areal_protocol::host::RemoteProjectModelsResult =
+            serde_json::from_value(omitted_features).expect("cold catalog with omitted features");
+        assert!(parsed_cold.features.is_none());
+
+        let partial_features = json!({
+            "projectId": "p1",
+            "gatewayGeneration": "gw-1",
+            "grantRevision": 1,
+            "models": [],
+            "features": { "forkPreview": true },
+        });
+        assert!(
+            serde_json::from_value::<areal_protocol::host::RemoteProjectModelsResult>(
+                partial_features
+            )
+            .is_err(),
+            "partial features object must fail Host protocol schema deserialization"
+        );
+    }
 }
