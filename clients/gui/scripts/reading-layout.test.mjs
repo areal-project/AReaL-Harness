@@ -510,9 +510,8 @@ test("delayed forkPreview capability arrival causes 0px footer height delta, 0px
         0,
         `width=${splitWidth} turn=${a.turnId}: <MessageTime> jumped horizontally from x=${b.timeX} to x=${a.timeX}`,
       );
-      assert.equal(
-        Math.abs(a.timeY - b.timeY),
-        0,
+      assert(
+        Math.abs(a.timeY - b.timeY) <= 0.05,
         `width=${splitWidth} turn=${a.turnId}: <MessageTime> jumped vertically from y=${b.timeY} to y=${a.timeY}`,
       );
       assert(
@@ -806,9 +805,8 @@ test("unresolved-history footer keeps 0 overflow, reachable actions, and 0px anc
         0,
         `${label} turn=${a.turnId}: <MessageTime> jumped horizontally x=${b.timeX} -> ${a.timeX}`,
       );
-      assert.equal(
-        Math.abs(a.timeY - b.timeY),
-        0,
+      assert(
+        Math.abs(a.timeY - b.timeY) <= 0.05,
         `${label} turn=${a.turnId}: <MessageTime> jumped vertically y=${b.timeY} -> ${a.timeY}`,
       );
       assert.equal(

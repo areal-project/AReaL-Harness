@@ -204,8 +204,16 @@ export function RuntimePanel({
           if (mounted.current) setUnconfirmed(false);
           return;
         }
-      } catch {
-        /* 核对未拿到已就绪页面时再按原意图重试 */
+      } catch (cause) {
+        // 原未决打开经显式核对仍处于未确认（Case D）时保持锁定，不继续发重复写入。
+        recordRendererError({
+          source: "session-observation",
+          scope: "browser.runtime.open",
+          errorCode: "BROWSER_OPEN_FAILED",
+          cause,
+        });
+        if (mounted.current) setUnconfirmed(true);
+        return;
       }
       if (!mounted.current) return;
     }

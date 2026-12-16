@@ -88,7 +88,7 @@ export function useBrowserLaunch(
     if (isOpening()) return false;
     const owner = ownerRef.current;
     if (!owner.awaiting || !owner.projectId || !owner.threadId) return false;
-    const value = await owner.request({ operation: "state" });
+    const value = await owner.request({ operation: "state", reconcile: "explicit" });
     if (
       !ownerRef.current.awaiting ||
       ownerRef.current.projectId !== owner.projectId ||
@@ -125,7 +125,7 @@ export function useBrowserLaunch(
       ownerRef.current.threadId === intent.threadId;
     const runAttempt = (async () => {
       try {
-        let value = await ownerRef.current.request({ operation: "state" });
+        let value = await ownerRef.current.request({ operation: "state", reconcile: "explicit" });
         if (!stillOwned()) return;
         const url = intent.targetUrl;
         if (intent.retrying && value.workspace?.selectedPageId) {

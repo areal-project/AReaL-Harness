@@ -150,7 +150,13 @@ function DesktopFixture() {
   const pageId2 = "44444444-4444-4444-8444-444444444444";
   const desktopServices = useMemo(() => {
     window.rpcWrites = [];
-    window.resolveLateOpen = undefined;
+    window.lateReadResolvers = [];
+    window.resolveLateOpen = () => {
+      while (window.lateReadResolvers.length) {
+        const next = window.lateReadResolvers.shift();
+        next();
+      }
+    };
     const browser = new HostBrowser({ target });
     let openCount = 0;
     let lastOpenUrl = "about:blank";
@@ -163,7 +169,25 @@ function DesktopFixture() {
     });
     const transport = {
       close() {},
-      request: async () => ({}),
+      request: async (method, params) => {
+        if (method === "browser.session.subscribe") {
+          return {
+            subscriptionId: "55555555-5555-4555-8555-555555555555",
+            sequence: 0,
+            ...(params?.frames
+              ? {
+                  stream: {
+                    streamId: "66666666-6666-4666-8666-666666666666",
+                    codec: "hybrid",
+                    maxBytes: 8388608,
+                  },
+                }
+              : {}),
+            state: currentState,
+          };
+        }
+        return {};
+      },
       write: async (method, params, _context, commandId) => {
         window.rpcWrites.push({ method, params, commandId });
         if (method === "browser.session.open") {
@@ -229,15 +253,17 @@ function DesktopFixture() {
           if (mode === "late-agent" || mode === "late-human") {
             const owner = mode === "late-human" ? "human" : "agent";
             return await new Promise((resolve) => {
-              window.resolveLateOpen = () => {
-                currentState = {
-                  fence: makeFence(pageId1),
-                  revision: 1,
-                  owner,
-                  phase: "ready",
-                  cleanupConfirmed: false,
-                  url: lastOpenUrl,
-                };
+              window.lateReadResolvers.push(() => {
+                if (!currentState) {
+                  currentState = {
+                    fence: makeFence(pageId1),
+                    revision: 1,
+                    owner,
+                    phase: "ready",
+                    cleanupConfirmed: false,
+                    url: lastOpenUrl,
+                  };
+                }
                 resolve({
                   commandId: params.commandId,
                   method: "browser.session.open",
@@ -248,7 +274,7 @@ function DesktopFixture() {
                     state: currentState,
                   },
                 });
-              };
+              });
             });
           }
           return { admissionState: "notFound", commandId: params.commandId };
@@ -310,6 +336,16 @@ function DesktopFixture() {
               state: currentState,
             };
           }
+          if (params.op === "input") {
+            return {
+              commandId,
+              method,
+              op: "input",
+              admissionState: "accepted",
+              submissionUnknown: false,
+              state: currentState,
+            };
+          }
         }
         throw new Error("unexpected " + method);
       },
@@ -321,6 +357,7 @@ function DesktopFixture() {
     );
     const previewApi = candidatePreview(browser);
     window.desktopBrowser = browser;
+    window.desktopSnapshot = () => previewApi.preview({ operation: "state", projectId: "p", threadId: "t" });
     return {
       browserPrefetchAllowed: false,
       browserRuntime: async (_p, _t, input) => {
@@ -1109,7 +1146,7 @@ try {
     "confirmed cleanup must trigger 0 background command.read polls",
   );
   await page.getByRole("button", { name: "打开浏览器" }).click();
-  await label("等待首帧").waitFor();
+  await label("准备就绪，开始浏览").waitFor();
   const cleanedSummary = await page.evaluate(() => ({
     opens: window.rpcWrites.filter((w) => w.method === "browser.session.open").length,
     reads: window.rpcWrites.filter((w) => w.method === "command.read").length,
@@ -1149,6 +1186,7 @@ try {
     ["late-agent", "打开浏览器"],
     ["late-human", "打开浏览器"],
     ["late-agent", "刷新状态"],
+    ["late-human", "刷新状态"],
   ]) {
     await reset("?desktop");
     const lateUrl = `https://fixture.invalid/late-${mode}-${buttonName === "刷新状态" ? "refresh" : "open"}`;
@@ -1160,7 +1198,7 @@ try {
       },
       { mode, lateUrl },
     );
-    await page.waitForFunction(() => typeof window.resolveLateOpen === "function");
+    await page.waitForFunction(() => window.lateReadResolvers.length >= 1);
     await label("页面操作未确认").waitFor({ timeout: 15000 });
     // Deliver late accepted command.read (simulating 10.5s acceptance after 10s foreground bound).
     await page.evaluate(() => window.resolveLateOpen());
@@ -1203,6 +1241,79 @@ try {
           ).length,
       );
       assert.equal(createTabs, 1, "explicit new tab must still create a tab");
+    }
+  }
+
+  // Post-Round-3 Final Finding E2E: independent link B or explicit open(true) triggered BEFORE A's late
+  // receipt resolves must NOT consume B as A or overwrite A's URL — A keeps its original ID & URL and
+  // B creates exactly 1 new tab (and navigates once for link B, or blank for open(true)).
+  for (const kind of ["linkB", "blankTab"]) {
+    await reset("?desktop");
+    await page.evaluate(() => {
+      window.controls.setApplicationPreferences({ locale: "zh-CN" });
+      window.desktopMode = "late-agent";
+      window.controls.link("https://first.example/one");
+    });
+    await page.waitForFunction(() => window.lateReadResolvers.length >= 1);
+    await label("页面操作未确认").waitFor({ timeout: 15000 });
+    // Trigger independent request BEFORE releasing A's late receipt.
+    await page.evaluate((kind) => {
+      if (kind === "linkB") window.controls.link("https://second.example/two");
+      else window.controls.open(true);
+    }, kind);
+    await page.waitForFunction(() => window.lateReadResolvers.length >= 2);
+    // Now release both deferred command.read callbacks in order with A's accepted receipt.
+    await page.evaluate(() => window.resolveLateOpen());
+    if (kind === "linkB") {
+      await label("等待首帧").waitFor();
+      await page.waitForFunction(
+        () => document.querySelector('input[name="url"]')?.value === "second.example",
+      );
+    } else {
+      await label("准备就绪，开始浏览").waitFor();
+    }
+    const result = await page.evaluate(async () => {
+      const snap = await window.desktopSnapshot();
+      const input = document.querySelector('input[name="url"]');
+      return {
+        selectedPageId: snap.workspace?.selectedPageId,
+        pages: snap.workspace?.pages?.map((p) => ({ pageId: p.pageId, url: p.url })),
+        addressValue: input?.value ?? null,
+        opens: window.rpcWrites.filter((w) => w.method === "browser.session.open").length,
+        createTabs: window.rpcWrites.filter(
+          (w) => w.method === "browser.page.command" && w.params?.op === "createTab",
+        ).length,
+        navigates: window.rpcWrites
+          .filter((w) => w.method === "browser.page.command" && w.params?.op === "navigate")
+          .map((w) => w.params?.url),
+      };
+    });
+    assert.equal(result.opens, 1, `${kind}: must issue only 1 session.open (for A)`);
+    assert.equal(result.createTabs, 1, `${kind}: must issue exactly 1 createTab for B`);
+    assert.equal(
+      result.selectedPageId,
+      "44444444-4444-4444-8444-444444444444",
+      `${kind}: must select new page B`,
+    );
+    assert.deepEqual(
+      result.pages,
+      [
+        {
+          pageId: "33333333-3333-4333-8333-333333333333",
+          url: "https://first.example/one",
+        },
+        {
+          pageId: "44444444-4444-4444-8444-444444444444",
+          url: kind === "linkB" ? "https://second.example/two" : "about:blank",
+        },
+      ],
+      `${kind}: page A must keep original ID & URL while B holds its own URL`,
+    );
+    if (kind === "linkB") {
+      assert.deepEqual(result.navigates, ["https://second.example/two"]);
+      assert.equal(result.addressValue, "second.example");
+    } else {
+      assert.deepEqual(result.navigates, []);
     }
   }
 
