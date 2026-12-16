@@ -73,7 +73,7 @@ fn acp_initialize_framing_has_zero_non_json_bytes_on_stdout() {
             "method": "initialize",
             "params": {
                 "protocolVersion": 1,
-                "clientCapabilities": {"elicitation": {"form": {}}}
+                "clientCapabilities": {"_meta":{"terminal-auth":true},"elicitation": {"form": {}}}
             }
         }),
         json!({
@@ -122,6 +122,7 @@ fn acp_initialize_framing_has_zero_non_json_bytes_on_stdout() {
     assert_eq!(frames[0]["id"], 1);
     assert_eq!(frames[0]["result"]["protocolVersion"], 1);
     assert_eq!(frames[0]["result"]["agentInfo"]["name"], "areal");
+    assert_eq!(frames[0]["result"]["authMethods"][0]["type"], "terminal");
     assert_eq!(
         frames[0]["result"]["agentInfo"]["version"],
         env!("CARGO_PKG_VERSION")
@@ -210,6 +211,43 @@ fn acp_exits_promptly_on_sigterm_while_parent_holds_stdin_open() {
     });
     assert!(status.success(), "expected exit 0 on SIGTERM, got {status}");
     drop(stdin);
+}
+
+#[test]
+fn terminal_setup_accepts_appended_and_replacement_args_and_saves_only_a_reference() {
+    for args in [&["acp", "--setup"][..], &["--setup"][..]] {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let input = "local\nhttps://example.org/v1/chat/completions\nfixture\nTEST_MODEL_KEY\n";
+        let env = &[("TEST_MODEL_KEY", "synthetic-model-credential")];
+        let output = invoke_areal(root.path(), &home, args, Some(input), env);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let config = fs::read_to_string(home.join("config.toml")).unwrap();
+        assert!(config.contains("TEST_MODEL_KEY"));
+        assert!(!config.contains("synthetic-model-credential"));
+        let result = invoke_areal(root.path(), &home, &["models", "--json"], None, env);
+        let models: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(models["defaultModel"], "local:fixture");
+        assert_eq!(models["models"][0]["available"], true);
+    }
+}
+
+#[test]
+fn task_credentials_require_an_exclusive_acp_home() {
+    let root = tempfile::tempdir().unwrap();
+    let result = invoke_areal(
+        root.path(),
+        root.path(),
+        &["acp", "--task-credential-command", "/opt/bin/task"],
+        None,
+        &[],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--data-dir"));
 }
 
 #[test]

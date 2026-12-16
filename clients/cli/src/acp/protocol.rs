@@ -122,9 +122,47 @@ pub fn jsonrpc_request(id: Value, method: &str, params: Value) -> Value {
     })
 }
 
-pub fn initialize_result() -> Value {
+pub const AUTH_GUIDANCE: &str =
+    "Authentication required. Run areal acp --setup in a terminal and reconnect.";
+pub const SETUP_METHOD: &str = "model-setup";
+
+pub fn auth_required_data() -> Value {
+    json!({"code": "authentication_required", "methodId": SETUP_METHOD})
+}
+
+pub fn auth_required_detail(detail: &str) -> Value {
+    let mut data = auth_required_data();
+    data["detail"] = json!(detail);
+    data
+}
+
+fn terminal_setup(config: Option<&std::path::Path>) -> Option<Value> {
+    let mut env = json!({});
+    if let Some(path) = config {
+        // 终端可能从另一目录启动。无法准确传递配置路径时，避免误写默认目录。
+        let absolute = std::path::absolute(path).ok()?;
+        env["AREAL_HARNESS_CONFIG"] = json!(absolute.to_str()?);
+    }
+    Some(json!({
+        "type":"terminal",
+        "id":SETUP_METHOD,
+        "name":"Set up a model in the terminal",
+        "args":["--setup"],
+        "env":env,
+    }))
+}
+
+pub fn initialize_result(capabilities: &Value, config: Option<&std::path::Path>) -> Value {
+    let terminal = capabilities["auth"]["terminal"]
+        .as_bool()
+        .unwrap_or_else(|| capabilities["_meta"]["terminal-auth"] == true);
+    let mut methods = Vec::new();
+    if terminal && let Some(method) = terminal_setup(config) {
+        methods.push(method);
+    }
     json!({
         "protocolVersion": ACP_PROTOCOL_VERSION,
+        "authMethods": methods,
         "agentInfo": {
             "name": "areal",
             "title": "AReaL Harness",
@@ -181,9 +219,7 @@ pub fn parse_model_catalog(catalog: &Value) -> Vec<ModelChoice> {
     };
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
-    // 优先采用带 providerId 的正式目录项，避免旧默认别名与具体供应商重复。
-    let has_provider_entries = entries.iter().any(|entry| entry["providerId"].is_string());
-    for entry in entries {
+    for entry in areal_protocol::desktop::model_candidates(entries) {
         let Some(model_id) = entry["modelId"].as_str().filter(|id| !id.is_empty()) else {
             continue;
         };
@@ -191,9 +227,6 @@ pub fn parse_model_catalog(catalog: &Value) -> Vec<ModelChoice> {
             .as_str()
             .filter(|id| !id.is_empty())
             .map(str::to_owned);
-        if provider_id.is_none() && has_provider_entries {
-            continue;
-        }
         let id = match &provider_id {
             Some(provider) => format!("{provider}:{model_id}"),
             None => format!("default:{model_id}"),
@@ -911,6 +944,46 @@ pub fn plan_update(session_id: &str, plan: &Value) -> Value {
     )
 }
 
+pub fn prompt_response(
+    id: Value,
+    resolution: TurnResolution,
+    turn: &Value,
+    model: Option<&str>,
+) -> Value {
+    let reason = match resolution {
+        TurnResolution::StopReason(reason) => reason,
+        TurnResolution::RpcError {
+            code,
+            message,
+            data,
+        } => return jsonrpc_error(id, code, message, data),
+    };
+    let mut result = json!({"stopReason": reason});
+    let usage = &turn["usage"];
+    if let (Some(input), Some(output)) = (
+        usage["inputTokens"].as_u64(),
+        usage["outputTokens"].as_u64(),
+    ) {
+        // 缓存命中已计入输入。Core 未报告的缓存写入量保持未知。
+        let mut counts = json!({
+            "inputTokens": input,
+            "outputTokens": output,
+            "totalTokens": input.saturating_add(output),
+        });
+        if let Some(read) = usage["cachedInputTokens"].as_u64() {
+            counts["cachedReadTokens"] = json!(read);
+        }
+        if let Some(write) = usage["cachedWriteTokens"].as_u64() {
+            counts["cachedWriteTokens"] = json!(write);
+        }
+        result["usage"] = counts;
+        if let Some(model) = model {
+            result["_meta"] = json!({"modelId": model});
+        }
+    }
+    jsonrpc_result(id, result)
+}
+
 pub fn usage_update(session_id: &str, used: u64, size: u64) -> Value {
     session_update(
         session_id,
@@ -1098,10 +1171,7 @@ pub fn classify_turn_completion(turn: &Value, cancel_requested: bool) -> TurnRes
         return TurnResolution::RpcError {
             code: ERR_AUTH_REQUIRED,
             message: "Authentication required".into(),
-            data: Some(json!({
-                "code": "authentication_required",
-                "detail": message,
-            })),
+            data: Some(auth_required_detail(&message)),
         };
     }
 
@@ -1175,10 +1245,7 @@ pub fn classify_core_error(error_text: &str) -> (i64, String, Option<Value>) {
         return (
             ERR_AUTH_REQUIRED,
             "Authentication required".into(),
-            Some(json!({
-                "code": "authentication_required",
-                "detail": error_text,
-            })),
+            Some(auth_required_detail(error_text)),
         );
     }
     if is_permanent_quota_error(structured_code, &extra_labels, error_text) {
@@ -1337,6 +1404,81 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terminal_auth_requires_client_support_and_preserves_explicit_config() {
+        assert_eq!(
+            initialize_result(&json!({}), None)["authMethods"],
+            json!([])
+        );
+        let init = initialize_result(
+            &json!({"auth":{"terminal":true}}),
+            Some(std::path::Path::new("/config.toml")),
+        );
+        assert_eq!(
+            init["authMethods"][0]["env"]["AREAL_HARNESS_CONFIG"],
+            "/config.toml"
+        );
+    }
+
+    #[test]
+    fn terminal_setup_resolves_relative_config_without_lossy_paths() {
+        let caps = json!({"auth":{"terminal":true}});
+        let relative = std::path::Path::new("./local.toml");
+        let init = initialize_result(&caps, Some(relative));
+        assert_eq!(
+            init["authMethods"][0]["env"]["AREAL_HARNESS_CONFIG"],
+            std::env::current_dir()
+                .unwrap()
+                .join("local.toml")
+                .to_str()
+                .unwrap()
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/tmp/\xff.toml"));
+            let init = initialize_result(&caps, Some(path));
+            assert_eq!(init["authMethods"], json!([]));
+        }
+    }
+
+    #[test]
+    fn catalog_keeps_distinct_environment_models_and_deduplicates_default_aliases() {
+        let models = parse_model_catalog(&json!({"data":[
+            {"providerId":null,"modelId":"env"},
+            {"providerId":null,"modelId":"alias"},
+            {"providerId":"p","modelId":"alias","isDefault":true}
+        ]}));
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["default:env", "p:alias"]
+        );
+    }
+
+    #[test]
+    fn prompt_reports_only_known_turn_usage() {
+        let response = |usage: Value| {
+            prompt_response(
+                json!(1),
+                TurnResolution::StopReason("end_turn"),
+                &json!({"usage":usage}),
+                Some("p:m"),
+            )
+        };
+        for unknown in [Value::Null, json!({"inputTokens":22})] {
+            assert!(response(unknown)["result"].get("usage").is_none());
+        }
+        let result = &response(
+            json!({"inputTokens":41,"outputTokens":7,"cachedInputTokens":11,"cachedWriteTokens":3}),
+        )["result"];
+        assert_eq!(
+            result["usage"],
+            json!({"inputTokens":41,"outputTokens":7,"totalTokens":48,"cachedReadTokens":11,"cachedWriteTokens":3})
+        );
+        assert_eq!(result["_meta"]["modelId"], "p:m");
+    }
+
+    #[test]
     fn auto_picks_default_then_last_accepted_then_first_available_model() {
         let catalog = json!({
             "data": [
@@ -1484,7 +1626,9 @@ mod tests {
         );
         assert_eq!(code, ERR_AUTH_REQUIRED);
         assert_eq!(msg, "Authentication required");
-        assert_eq!(data.unwrap()["code"], "authentication_required");
+        let data = data.unwrap();
+        assert_eq!(data["code"], "authentication_required");
+        assert_eq!(data["methodId"], SETUP_METHOD);
 
         let cu = compaction_update(
             "sess-1",
@@ -1586,6 +1730,7 @@ mod tests {
                 message: "Authentication required".into(),
                 data: Some(json!({
                     "code": "authentication_required",
+                    "methodId": SETUP_METHOD,
                     "detail": "MODEL_CREDENTIAL_UNAVAILABLE: missing key"
                 })),
             }

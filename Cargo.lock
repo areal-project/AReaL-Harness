@@ -335,6 +335,7 @@ dependencies = [
  "anyhow",
  "areal-config",
  "areal-protocol",
+ "areal-runtime-host-tools",
  "clap",
  "fs2",
  "futures-util",

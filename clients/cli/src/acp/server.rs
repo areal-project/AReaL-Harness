@@ -39,9 +39,8 @@ enum StartOutcome {
 
 #[derive(Clone, Debug)]
 struct PendingSettlement {
-    rpc_id: Value,
     turn_id: Option<String>,
-    resolution: TurnResolution,
+    response: Value,
 }
 
 struct ActivePrompt {
@@ -165,7 +164,7 @@ enum InternalEvent {
         rpc_id: Value,
         turn_id: Option<String>,
         usage: Option<(u64, u64)>,
-        resolution: TurnResolution,
+        response: Value,
     },
     CompactFinished {
         session_id: String,
@@ -451,7 +450,7 @@ where
                                 .is_some_and(|v| v.is_object() || v == &Value::Bool(true));
                             let _ = out_tx.send(protocol::jsonrpc_result(
                                 id,
-                                protocol::initialize_result(),
+                                protocol::initialize_result(&params["clientCapabilities"], backend.options.config.as_deref()),
                             ));
                         }
                     }
@@ -466,8 +465,8 @@ where
                                     let _ = out_tx.send(protocol::jsonrpc_error(
                                         id,
                                         protocol::ERR_AUTH_REQUIRED,
-                                        "Authentication required",
-                                        Some(json!({"code": "authentication_required"})),
+                                        protocol::AUTH_GUIDANCE,
+                                        Some(protocol::auth_required_data()),
                                     ));
                                 }
                             } else {
@@ -1042,7 +1041,7 @@ where
                         rpc_id,
                         turn_id,
                         usage,
-                        resolution,
+                        response,
                     } => {
                         let mut should_emit = false;
                         let mut finish_close = false;
@@ -1070,26 +1069,7 @@ where
                                 let _ =
                                     out_tx.send(protocol::usage_update(&session_id, used, size));
                             }
-                            match resolution {
-                                TurnResolution::StopReason(reason) => {
-                                    let _ = out_tx.send(protocol::jsonrpc_result(
-                                        rpc_id,
-                                        json!({"stopReason": reason}),
-                                    ));
-                                }
-                                TurnResolution::RpcError {
-                                    code,
-                                    message,
-                                    data,
-                                } => {
-                                    let _ = out_tx.send(protocol::jsonrpc_error(
-                                        rpc_id,
-                                        code,
-                                        message,
-                                        data,
-                                    ));
-                                }
-                            }
+                            let _ = out_tx.send(response);
                         }
                         if finish_close {
                             finalize_pending_close(
@@ -1407,8 +1387,8 @@ where
                             let _ = out_tx.send(protocol::jsonrpc_error(
                                 rpc_id,
                                 protocol::ERR_AUTH_REQUIRED,
-                                "Authentication required",
-                                Some(json!({"code": "authentication_required"})),
+                                protocol::AUTH_GUIDANCE,
+                                Some(protocol::auth_required_data()),
                             ));
                         }
                     }
@@ -1431,11 +1411,7 @@ where
                                         state.last_completed_turn_id = Some(tid);
                                     }
                                     state.active_prompt = None;
-                                    emit_turn_resolution(
-                                        &out_tx,
-                                        settlement.rpc_id,
-                                        settlement.resolution,
-                                    );
+                                    let _ = out_tx.send(settlement.response);
                                     finish_close = state.closing.is_some();
                                 } else if active.turn_id.is_none() && !active.reconciling_disconnect {
                                     // 准入回执丢失：通过原 requestId 对账 Core，必要时重连查询 areal/request/read。
@@ -1752,28 +1728,6 @@ pub(super) fn is_explicit_core_rejection(error_text: &str) -> bool {
     )
 }
 
-fn emit_turn_resolution(
-    out_tx: &mpsc::UnboundedSender<Value>,
-    rpc_id: Value,
-    resolution: TurnResolution,
-) {
-    match resolution {
-        TurnResolution::StopReason(reason) => {
-            let _ = out_tx.send(protocol::jsonrpc_result(
-                rpc_id,
-                json!({"stopReason": reason}),
-            ));
-        }
-        TurnResolution::RpcError {
-            code,
-            message,
-            data,
-        } => {
-            let _ = out_tx.send(protocol::jsonrpc_error(rpc_id, code, message, data));
-        }
-    }
-}
-
 enum ReconcileOutcome {
     Admitted(String, RpcClient, Option<PathBuf>),
     Unknown(String),
@@ -2068,11 +2022,11 @@ fn handle_set_config_option(
                 let _ = out_tx.send(protocol::jsonrpc_error(
                     rpc_id,
                     protocol::ERR_AUTH_REQUIRED,
-                    "Authentication required",
-                    Some(json!({
-                        "code": "authentication_required",
-                        "detail": format!("Model '{}' is unavailable because its provider credential is missing", found.id),
-                    })),
+                    protocol::AUTH_GUIDANCE,
+                    Some(protocol::auth_required_detail(&format!(
+                        "Model '{}' is unavailable because its provider credential is missing",
+                        found.id
+                    ))),
                 ));
                 return;
             }
@@ -2277,8 +2231,8 @@ fn handle_session_prompt(
         let _ = out_tx.send(protocol::jsonrpc_error(
             rpc_id,
             protocol::ERR_AUTH_REQUIRED,
-            "Authentication required",
-            Some(json!({"code": "authentication_required"})),
+            protocol::AUTH_GUIDANCE,
+            Some(protocol::auth_required_data()),
         ));
         return;
     }
@@ -2677,10 +2631,16 @@ fn handle_core_event(
                 protocol::classify_turn_completion(&turn, false)
             };
             // 在发送唯一客户端回复之前保留终态结果：若 usage 查询期间断连，CoreDisconnected 直接发出该回复。
+            let model = format_effective_model(&turn["configuration"]);
+            let response = protocol::prompt_response(
+                rpc_id.clone(),
+                resolution,
+                &turn,
+                model.as_deref().or(state.current_model.as_deref()),
+            );
             active.pending_settlement = Some(PendingSettlement {
-                rpc_id: rpc_id.clone(),
                 turn_id: turn_id.clone(),
-                resolution: resolution.clone(),
+                response: response.clone(),
             });
             pending_reverse
                 .retain(|_, req| !(req.session_id == session_id && req.conn_gen == conn_gen));
@@ -2695,7 +2655,7 @@ fn handle_core_event(
                     rpc_id,
                     turn_id,
                     usage,
-                    resolution,
+                    response,
                 });
             });
         }

@@ -69,23 +69,27 @@ pub struct ResolveProject {
 }
 impl ResolveProject {
     pub fn from_local_args(args: &LocalArgs) -> Result<Self> {
-        let spec = LaunchSpec::resolve(args)?;
+        Self::from_spec(args, LaunchSpec::resolve(args)?)
+    }
+
+    fn from_spec(args: &LocalArgs, spec: LaunchSpec) -> Result<Self> {
         let context = spec.context.as_ref().unwrap();
-        let (config, _) = areal_config::load_service_config(&areal_config::ConfigInputs {
-            cwd: context.cwd.clone(),
-            homedir: context.homedir.clone(),
-            env: context.environment.clone(),
-            config_file: spec.args.config.clone(),
-            overrides: areal_config::ConfigOverrides {
-                data_dir: args.data_dir.clone(),
-                api_key_env: args.api_key_env.clone(),
-                model: args.model.clone(),
-                model_provider: args.model_provider.clone(),
-                model_endpoint: args.model_endpoint.clone(),
-                model_protocol: args.model_protocol.clone(),
-                ..Default::default()
-            },
-        })?;
+        let (config, execution_error) =
+            areal_config::load_service_config(&areal_config::ConfigInputs {
+                cwd: context.cwd.clone(),
+                homedir: context.homedir.clone(),
+                env: context.environment.clone(),
+                config_file: spec.args.config.clone(),
+                overrides: areal_config::ConfigOverrides {
+                    data_dir: args.data_dir.clone(),
+                    api_key_env: args.api_key_env.clone(),
+                    model: args.model.clone(),
+                    model_provider: args.model_provider.clone(),
+                    model_endpoint: args.model_endpoint.clone(),
+                    model_protocol: args.model_protocol.clone(),
+                    ..Default::default()
+                },
+            })?;
         let mut credentials = BTreeMap::new();
         let mut names = Vec::new();
         let mut references: std::collections::BTreeSet<_> = config
@@ -100,9 +104,14 @@ impl ResolveProject {
             )
             .map(String::as_str)
             .collect();
-        if !args.task_credential_command.is_empty() {
+        if execution_error.is_none() && !spec.args.task_credential_command.is_empty() {
             // 任务凭据仅交给显式声明的程序，值沿内存凭据通道传递，不进入启动记录。
-            references.extend(areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT);
+            let task_names = areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT;
+            ensure!(
+                !task_names.iter().any(|name| references.contains(name)),
+                "task credentials cannot also be model credentials"
+            );
+            references.extend(task_names);
         }
         for name in references {
             if let Some(value) = context.environment.get(std::ffi::OsStr::new(name)) {
@@ -1204,6 +1213,51 @@ mod tests {
             registration,
             inputs,
         }
+    }
+
+    #[test]
+    fn task_credentials_reject_model_collisions_and_skip_failed_execution_config() {
+        let fixture = managed_launch_fixture();
+        let config = fixture.home.with_extension("toml");
+        std::fs::write(&config, "schema_version = 1").unwrap();
+        let names = areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT;
+        let context = LaunchContext {
+            cwd: fixture.registration.workspace.clone(),
+            home: fixture.home.clone(),
+            homedir: fixture.inputs.homedir.clone(),
+            environment: names
+                .iter()
+                .map(|name| ((*name).into(), "fixture".into()))
+                .collect(),
+        };
+        let mut args = LocalArgs {
+            config: Some(config.clone()),
+            data_dir: Some(fixture.registration.data_dir.clone()),
+            model: Some("fixture".into()),
+            model_endpoint: Some("http://127.0.0.1:1/v1/chat/completions".into()),
+            task_credential_command: vec![fixture.bin.join("areal")],
+            ..Default::default()
+        };
+        let spec = LaunchSpec::in_context(&args, fixture.bin.clone(), &context).unwrap();
+        assert!(!spec.args.history_only);
+        let active = ResolveProject::from_spec(&args, spec.clone()).unwrap();
+        assert_eq!(active.credentials.len(), names.len());
+        args.api_key_env = Some(names[0].into());
+        let error = ResolveProject::from_spec(&args, spec.clone())
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("cannot also be model credentials")
+        );
+
+        // 解析启动参数后，配置文件可能在收集凭据前损坏。
+        args.api_key_env = None;
+        std::fs::write(&config, "[model").unwrap();
+        let degraded = ResolveProject::from_spec(&args, spec).unwrap();
+        assert!(degraded.credentials.is_empty());
+        assert!(degraded.launch_inputs.credential_names.is_empty());
     }
 
     #[test]

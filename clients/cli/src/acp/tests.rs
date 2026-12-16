@@ -832,7 +832,7 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                                 json!({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"type": "dynamicToolCall", "id": "tc2", "callId": "call-create", "tool": "fs_create", "arguments": {"path": "note.txt", "text": "v1\n"}, "success": true, "contentItems": [{"type": "inputText", "text": "{\"created\":true}"}]}}}),
                                                 json!({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"type": "dynamicToolCall", "id": "tc3", "callId": "call-patch", "tool": "fs_apply_patches", "arguments": {"path": "note.txt", "patches": [{"oldText": "v1", "newText": "v2"}]}, "success": true, "contentItems": [{"type": "inputText", "text": "{\"applied\":1}"}]}}}),
                                                 json!({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": turn_id, "itemId": "m1", "delta": "All done."}}),
-                                                json!({"method": "turn/completed", "params": {"threadId": tid, "turnId": turn_id, "turn": {"id": turn_id, "status": "completed", "items": [{"type": "agentMessage", "text": "All done."}], "usage": {"inputTokens": 100, "outputTokens": 20}}}}),
+                                                json!({"method": "turn/completed", "params": {"threadId": tid, "turnId": turn_id, "turn": {"id": turn_id, "status": "completed", "items": [{"type": "agentMessage", "text": "All done."}], "usage": {"inputTokens": 100, "outputTokens": 20, "cachedInputTokens": 30}}}}),
                                             ];
                                             for ev in events {
                                                 let _ = ws.send(Wire::Text(ev.to_string().into())).await;
@@ -1247,9 +1247,8 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         Options {
             append_system_prompt_file: Some(prompt_file),
             data_dir: Some(data_dir.clone()),
-            config: None,
-            permissions: None,
             no_session_name: true,
+            ..Options::default()
         },
         state.clone(),
     );
@@ -1258,11 +1257,13 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         .call_collecting(
             1,
             "initialize",
-            json!({"protocolVersion": 1, "clientCapabilities": {"elicitation": {"form": {}}}}),
+            json!({"protocolVersion": 1, "clientCapabilities": {"auth":{"terminal":true},"elicitation": {"form": {}}}}),
         )
         .await;
     assert_eq!(init["result"]["protocolVersion"], 1);
     assert_eq!(init["result"]["agentInfo"]["name"], "areal");
+    assert_eq!(init["result"]["authMethods"][0]["type"], "terminal");
+    assert_eq!(init["result"]["authMethods"][0]["args"], json!(["--setup"]));
 
     let (created, _) = client
         .call_collecting(2, "session/new", json!({"cwd": workspace}))
@@ -1323,6 +1324,12 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         )
         .await;
     assert_eq!(prompt_res["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        prompt_res["result"]["usage"],
+        json!({
+            "inputTokens":100, "outputTokens":20, "totalTokens":120, "cachedReadTokens":30
+        })
+    );
     assert!(updates.iter().any(|u| {
         u["params"]["update"]["sessionUpdate"] == "plan"
             && u["params"]["update"]["entries"][0]["content"] == "Inspect and edit"
@@ -2221,6 +2228,10 @@ async fn finding8_9_10_capability_gating_persistent_watchdog_bound_and_auth_refr
         .await;
     assert_eq!(unavail_err["error"]["code"], protocol::ERR_AUTH_REQUIRED);
     assert_eq!(
+        unavail_err["error"]["data"]["methodId"],
+        protocol::SETUP_METHOD
+    );
+    assert_eq!(
         unavail_err["error"]["data"]["code"],
         "authentication_required"
     );
@@ -2699,6 +2710,7 @@ async fn blocker4_disconnect_after_turn_completed_delivers_sole_reply_and_close_
         prompt_res["result"]["stopReason"], "end_turn",
         "disconnect during optional usage fetch must never drop the sole terminal reply: {prompt_res}"
     );
+    assert_eq!(prompt_res["result"]["usage"]["totalTokens"], 120);
     // Barrier to confirm no duplicate reply arrives for id=3
     let (_, trailing) = client
         .call_collecting(4, "initialize", json!({"protocolVersion": 1}))
@@ -3460,5 +3472,95 @@ async fn r3_finding7_compaction_rejection_adjacent_ops_and_stalled_close() {
     assert_ne!(op_b_id, op_a_id, "Op B must have a distinct compactionId");
     assert_eq!(b_compactions[0]["params"]["update"]["beforeBytes"], 4096);
 
+    client.close().await;
+}
+
+#[tokio::test]
+async fn session_new_validates_environment_model_against_the_full_catalog() {
+    // 在独立进程设置环境，避免并发测试共享模型覆盖。
+    if std::env::var_os("AREAL_TEST_ACP_MODEL").is_none() {
+        let executable = std::env::current_exe().unwrap();
+        #[cfg(target_os = "macos")]
+        let mut child = {
+            let mut child = std::process::Command::new("/usr/bin/python3");
+            child
+                .args([
+                    "-c",
+                    "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))",
+                ])
+                .arg(executable);
+            child
+        };
+        #[cfg(not(target_os = "macos"))]
+        let mut child = std::process::Command::new(executable);
+        let output = child
+            .args([
+                "--exact",
+                "acp::tests::session_new_validates_environment_model_against_the_full_catalog",
+            ])
+            .env("AREAL_TEST_ACP_MODEL", "1")
+            .env("AREAL_HARNESS_MODEL", "temporary")
+            .env("AREAL_HARNESS_MODEL_ENDPOINT", "http://127.0.0.1:1")
+            .env_remove("AREAL_HARNESS_MODEL_PROVIDER")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let (invalid, _) = client
+        .call_collecting(1, "session/new", json!({"cwd":dir.path()}))
+        .await;
+    assert_eq!(invalid["error"]["code"], protocol::ERR_INVALID_PARAMS);
+    assert!(state.threads.lock().await.is_empty());
+
+    state.catalog.lock().await["data"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"providerId": null, "modelId":"temporary", "available":true}));
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd":dir.path()}))
+        .await;
+    assert_eq!(
+        created["result"]["models"]["currentModelId"], "default:temporary",
+        "{created}"
+    );
+    client.close().await;
+}
+
+#[tokio::test]
+async fn empty_model_catalog_reports_terminal_setup_before_thread_creation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(json!({"data":[]}));
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let (created, _) = client
+        .call_collecting(1, "session/new", json!({"cwd": dir.path()}))
+        .await;
+    assert_eq!(created["error"]["code"], protocol::ERR_AUTH_REQUIRED);
+    assert_eq!(created["error"]["data"]["methodId"], protocol::SETUP_METHOD);
+    assert!(
+        created["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--setup")
+    );
+    assert!(state.recorded_configures.lock().await.is_empty());
     client.close().await;
 }

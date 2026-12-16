@@ -40,6 +40,12 @@ struct MultitoolCli {
 enum Command {
     /// 启动 ACP v1（Agent Client Protocol）stdio JSON-RPC 2.0 服务端。
     Acp(acp::Options),
+    /// 在终端配置模型，供替换启动参数的 ACP 客户端使用。
+    #[command(long_flag = "setup")]
+    Setup {
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
     /// 只读列出已配置的模型目录，不启动服务或修改配置。
     Models(models::Options),
     /// 按需安装或检查本机浏览器。
@@ -246,6 +252,7 @@ async fn main() {
             println!("{}", areal_server::build_info());
             return;
         }
+        Some(Command::Setup { config }) => acp::setup::run(config),
         Some(Command::Acp(options)) => acp::run(options).await,
         Some(Command::Models(options)) => models::run(options),
         Some(Command::Space(options)) => space::run(options).await,

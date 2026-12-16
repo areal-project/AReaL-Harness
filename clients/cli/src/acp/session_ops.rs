@@ -47,6 +47,13 @@ impl RpcFailure {
 
     pub fn from_core(error: anyhow::Error) -> Self {
         let text = format!("{error:#}");
+        if error.is::<super::backend::InvalidMcpParams>() {
+            return Self {
+                code: protocol::ERR_INVALID_PARAMS,
+                message: text,
+                data: None,
+            };
+        }
         let (code, message, data) = protocol::classify_core_error(&text);
         Self {
             code,
@@ -119,6 +126,27 @@ pub(super) fn spawn_session_new(
                 .or_else(|_| std::env::var("AREAL_MODEL"))
                 .ok();
             let env_provider = std::env::var("AREAL_HARNESS_MODEL_PROVIDER").ok();
+            if let Some(requested) = env_model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                && protocol::find_model(&models, requested, env_provider.as_deref()).is_none()
+            {
+                backend.release_workspace_binding(&connected.data_dir).await;
+                return Err(RpcFailure {
+                    code: protocol::ERR_INVALID_PARAMS,
+                    message: "Requested model is not in the configured model catalog".into(),
+                    data: None,
+                });
+            }
+            if models.is_empty() {
+                backend.release_workspace_binding(&connected.data_dir).await;
+                return Err(RpcFailure {
+                    code: protocol::ERR_AUTH_REQUIRED,
+                    message: protocol::AUTH_GUIDANCE.into(),
+                    data: Some(protocol::auth_required_data()),
+                });
+            }
             let picked = protocol::pick_default_model(
                 &models,
                 catalog.get("lastAcceptedModel"),

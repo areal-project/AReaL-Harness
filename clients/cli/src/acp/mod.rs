@@ -3,6 +3,7 @@ mod backend;
 pub mod protocol;
 mod server;
 mod session_ops;
+pub mod setup;
 #[cfg(test)]
 mod tests;
 
@@ -23,11 +24,24 @@ pub struct Options {
     /// 覆盖默认权限模式（例如 ASK_PERMISSIONS 或 YOLO）。
     #[arg(long)]
     pub permissions: Option<String>,
+    /// 仅允许指定的受信程序直调读取任务凭据。每个任务进程独占数据目录。
+    #[arg(long, requires = "data_dir")]
+    pub task_credential_command: Vec<PathBuf>,
+    /// 在终端配置模型，然后退出。
+    #[arg(long)]
+    pub setup: bool,
     /// 关闭自动会话命名请求，保留历史与恢复能力。
     #[arg(long)]
     pub no_session_name: bool,
 }
 
-pub async fn run(options: Options) -> Result<()> {
+pub async fn run(mut options: Options) -> Result<()> {
+    // 显式配置相对启动目录解析，与各会话的工作区无关。
+    if let Some(path) = &mut options.config {
+        *path = std::path::absolute(&*path)?;
+    }
+    if options.setup {
+        return setup::run(options.config);
+    }
     server::serve_stdio(options).await
 }
