@@ -94,6 +94,7 @@ export type HostPrerequisite = {
   retryLabel: string;
   requestedMessage: string;
 };
+export type WatchedTarget = { projectId: string; threadId: string; parentThreadId?: string };
 export interface Snapshot {
   projects: Data[];
   providerRevision?: string;
@@ -189,7 +190,8 @@ export interface PlatformReadServices {
     } | null,
   ): Promise<void>;
   /** 在选中会话之外再观察一个会话（侧边讨论）；返回的函数结束观察。 */
-  watch?(target: { projectId: string; threadId: string }): () => void;
+  watch?(target: WatchedTarget): () => void;
+  readWatched?(target: WatchedTarget): Promise<Snapshot>;
   history(
     options: {
       view: "own" | "inherited" | "reference";
@@ -264,8 +266,11 @@ export interface PlatformServices {
       projectId: string,
       threadId: string,
       requestId: string,
-      dispatch: () => void,
+      dispatch: (previousUserIds: readonly string[]) => void,
+      signal?: AbortSignal,
+      side?: boolean,
     ): () => void;
+    isPreparingSend?(requestId: string): boolean;
     route(
       name: string,
       params: Record<string, unknown>,

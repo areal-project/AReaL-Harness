@@ -18,11 +18,14 @@ vi.mock("./Messages.js", () => ({
 }));
 
 describe("agent conversation observation", () => {
-  it("shows the watched child's live turn and releases the observation on close", async () => {
+  it.each(["ready", "stopped"])("observes the child independently while %s", async (state) => {
     const page = new EventTarget();
     vi.stubGlobal("window", page);
     effects.length = 0;
+    const persisted = state === "stopped";
     const connection = {
+      persistedHistory: true,
+      persistedWatch: true,
       hostId: "host",
       hostGeneration: "host-gen",
       connectionId: "connection",
@@ -50,7 +53,7 @@ describe("agent conversation observation", () => {
                       projectId: "project",
                       workspace: "/project",
                       projectless: false,
-                      state: "ready",
+                      state,
                       serviceGeneration: "core-gen",
                       summaries: { state: "fresh", items: [] },
                       attention: { state: "unknown" },
@@ -59,8 +62,12 @@ describe("agent conversation observation", () => {
                   navigation: [],
                 },
               };
-            if (method === "session.watch")
+            if (method === "session.watch") {
+              expect(params.mode).toBe(persisted ? "persisted" : undefined);
               return {
+                ...(persisted
+                  ? { access: { kind: "persisted", readOnly: true, snapshotId: "disk" } }
+                  : {}),
                 ...connection,
                 ...context,
                 subscriptionId: "child-sub",
@@ -76,6 +83,7 @@ describe("agent conversation observation", () => {
                   history: { snapshotId: "history", complete: true, nextCursor: null },
                 },
               };
+            }
             if (method === "subscription.close") closed.push(String(params.subscriptionId));
             return { closed: true };
           },
@@ -104,7 +112,7 @@ describe("agent conversation observation", () => {
     };
     try {
       await vi.waitFor(async () => expect((await services.snapshot()).projects).toHaveLength(1));
-      expect(await render()).toContain("正在读取子对话");
+      expect(await render()).not.toMatch(/正在读取子对话|连接不可用/);
       const cleanup = effects.map((effect) => effect());
       await vi.waitFor(async () =>
         expect(Object.keys((await services.snapshot()).projects[0].state.threads)).toContain(
@@ -112,6 +120,10 @@ describe("agent conversation observation", () => {
         ),
       );
       await vi.waitFor(async () => expect(await render()).toContain("inProgress"));
+      expect(
+        (await services.snapshot()).projects[0].state.threads.child.persistedHistory === true,
+      ).toBe(persisted);
+      expect(action).not.toHaveBeenCalled();
       cleanup.forEach((release) => release?.());
       await vi.waitFor(() => expect(closed).toContain("child-sub"));
     } finally {

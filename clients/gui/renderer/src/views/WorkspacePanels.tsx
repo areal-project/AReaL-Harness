@@ -1,6 +1,5 @@
 import React from "react";
 import { browserTabTitle } from "../host-browser/address.js";
-import { projectUserState } from "../state/userStates.js";
 import { presentBrowserError } from "../errors/errorCopy.js";
 import { currentErrorText, currentTranslate } from "../errors/currentErrorText.js";
 import { agentAssignment, agentName } from "../AgentIdentity.js";
@@ -16,7 +15,7 @@ import { SidebarToggleIcon } from "../homeChromeIcons.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { ImageAnnotationPane } from "../ImageAnnotationViews.js";
 import { type PlatformServices } from "../services.js";
-import { projectExecutionBlocked } from "../state/projectExecution.js";
+import { projectExecutionBlocked, projectForExecution } from "../state/projectExecution.js";
 import { useSessionNavigation } from "../state/useSessionNavigation.js";
 import { useSideConversations } from "../state/useSideConversations.js";
 import { useWorkbenchSurfaces } from "../state/useWorkbenchSurfaces.js";
@@ -196,19 +195,12 @@ function retainedSidePanels(
   return sideChats.tabs.flatMap((tab) => {
     const owner = snapshot.projects.find((item) => item.id === tab.projectId);
     if (!owner) return [];
-    const execution = owner.state?.threads?.[tab.childId];
+    const execution =
+      owner.state?.watchedThreads?.[tab.childId] ??
+      owner.state?.threads?.[tab.parentId] ??
+      owner.summaries?.find((item: { id: string }) => item.id === tab.parentId);
     const ownerProject = execution?.worktree?.directory
-      ? {
-          ...owner,
-          logicalRoot: owner.root,
-          root: execution.worktree.directory,
-          core: { ...owner.core, ...execution.executionCore },
-          state: {
-            ...owner.state,
-            connected: execution.executionConnected ?? projectUserState(owner).canAct,
-          },
-          error: execution.executionError ?? owner.error,
-        }
+      ? projectForExecution(owner, execution)
       : owner;
     const resource = parseSideResourceTab(panel);
     const selected =

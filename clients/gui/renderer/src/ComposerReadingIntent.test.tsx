@@ -170,6 +170,27 @@ describe("Composer reading intent across unknown boundaries", () => {
     expect(observed.composer?.disabled).toBe(false);
     expect(observed.composer?.nextPrompt).toBeUndefined();
   });
+  it.each(["persistedHistory", "staleHistory"])(
+    "stages normal sends despite an in-progress turn and compaction in %s",
+    async (history) => {
+      const f = fixture(false, false, true);
+      Object.assign(f.thread, { [history]: true });
+      Object.assign(f.thread.turns[0], {
+        trace: { activities: [{ kind: "compaction", status: "running" }] },
+      });
+      const stage = vi.fn(() => () => {});
+      localStorage.setItem(f.key, "continue");
+      f.render(stage);
+      expect(observed.composer?.submitDisabled).toBe(false);
+      observed.submit!("continue");
+      await vi.waitFor(() => expect(f.action).toHaveBeenCalledOnce());
+      expect(stage).toHaveBeenCalledOnce();
+      expect(f.action.mock.calls[0][0]).toBe("send");
+      await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
+      readingViews.delete(f.owner);
+    },
+  );
+
   it("marks only the current turn's stop control as busy while awaiting a receipt", () => {
     const f = fixture(false, false, true);
     const markup = () => {
@@ -289,7 +310,8 @@ describe("Composer reading intent across unknown boundaries", () => {
       try {
         const text = "中文";
         localStorage.setItem(f.key, text);
-        let dispatch!: () => void;
+        let dispatch!: (previousUserIds: string[]) => void;
+        let prior: readonly string[] | undefined;
         let commandId!: string;
         const release = vi.fn();
         f.render((projectId, threadId, id, commit) => {
@@ -305,7 +327,8 @@ describe("Composer reading intent across unknown boundaries", () => {
         const sent = vi.fn();
         f.action.mockImplementationOnce(async () => {
           await wake;
-          dispatch();
+          dispatch(["prior"]);
+          prior = getPendingMessage(f.key)?.previousUserIds;
           sent();
           throw Object.assign(Error("lost"), { submissionUnknown: true, requestId: commandId });
         });
@@ -332,6 +355,7 @@ describe("Composer reading intent across unknown boundaries", () => {
           outcome === "unknown" ? commandId : null,
         );
         if (outcome === "unknown") {
+          expect(prior).toEqual(["prior"]);
           f.render();
           observed.submit!(text);
           await vi.advanceTimersByTimeAsync(1);

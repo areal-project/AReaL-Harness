@@ -58,11 +58,22 @@ vi.mock("../Messages.js", () => ({
 }));
 
 vi.mock("../Composer.js", () => ({
-  Composer: ({ executionBlocked }: { executionBlocked: boolean }) =>
-    createElement("button", { disabled: executionBlocked }, "Send follow-up"),
+  Composer: ({
+    executionBlocked,
+    thread,
+  }: {
+    executionBlocked: boolean;
+    thread: { desktop?: { archived?: boolean } };
+  }) =>
+    createElement(
+      "button",
+      { disabled: executionBlocked, "data-archived": thread.desktop?.archived },
+      "Send follow-up",
+    ),
 }));
 
-it.each(["draft", "saved history", "loading"] as const)("renders offline %s", (view) => {
+const offlineViews = ["draft", "saved history", "loading", "archived"] as const;
+it.each(offlineViews)("renders offline %s", (view) => {
   const thread = view === "saved history" ? { id: "t1", persistedHistory: true } : undefined;
   const html = renderToStaticMarkup(
     createElement(
@@ -73,11 +84,12 @@ it.each(["draft", "saved history", "loading"] as const)("renders offline %s", (v
           project: {
             id: "p1",
             root: "/tmp/demo",
+            summaries: [{ id: "t1", desktop: { archived: view === "archived" } }],
             models: [{ providerId: "fixture", modelId: "saved-model" }],
             state: { connected: false, threads: {} },
           },
           thread,
-          threadId: view === "loading" ? "t1" : (thread?.id ?? ""),
+          threadId: view === "loading" || view === "archived" ? "t1" : (thread?.id ?? ""),
           readOnly: !!thread,
           projects: [{ id: "p1", root: "/tmp/demo" }],
           library: { projects: {}, threads: {}, projectOrder: [], settings: {} },
@@ -146,7 +158,9 @@ it.each(["draft", "saved history", "loading"] as const)("renders offline %s", (v
       }),
     ),
   );
-  if (view === "loading") {
+  if (view === "archived") {
+    expect(html).toContain('data-archived="true"');
+  } else if (view === "loading") {
     expect(html).not.toContain('class="composer-dock" aria-hidden="true"');
     expect(html).not.toMatch(
       /composer-placeholder|conversation-loading-editor|正在启动|正在加载对话/,

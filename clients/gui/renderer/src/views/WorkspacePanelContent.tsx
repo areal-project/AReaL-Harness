@@ -21,7 +21,7 @@ import { Queue } from "../Queue.js";
 import { SavedPermissionsPane } from "../SavedPermissionsPane.js";
 import { type Action, type PlatformServices } from "../services.js";
 import { McpSettings, TaskSkillsSettings } from "../settings/ResourceSettings.js";
-import { SideChatPane } from "../SideChatPane.js";
+import { SideChatPane, hasSelectedSide } from "../SideChatPane.js";
 import { projectExecutionBlocked } from "../state/projectExecution.js";
 import type { usePanelNavigation } from "../state/usePanelNavigation.js";
 import type { useSessionNavigation } from "../state/useSessionNavigation.js";
@@ -89,6 +89,7 @@ export function WorkspacePanelContent({
   const { filesOpen } = workspacePanels.view;
   const queue = project?.state?.queues[threadId];
   const { t } = useI18n();
+  const agentParents = React.useMemo(() => new Map<string, string>(), [panelOwner]);
   const toolJumpEpochRef = React.useRef(0);
   const activeTargetRef = React.useRef({ projectId: project?.id ?? "", threadId });
   activeTargetRef.current = { projectId: project?.id ?? "", threadId };
@@ -105,14 +106,20 @@ export function WorkspacePanelContent({
   if (
     (panel === "side-chat" || panel === "side-chat-history") &&
     thread &&
-    project.core?.features?.sidePreview === true &&
+    (project.core?.features?.sidePreview === true ||
+      (project.core?.features?.sidePreview === undefined &&
+        snapshot.sideConnectionId &&
+        services.reads?.readWatched &&
+        hasSelectedSide(snapshot.sideConnectionId, project.id, thread.id))) &&
     !thread.parentThreadId &&
     thread.conversation?.kind !== "side"
   ) {
     return (
       <SideChatPane
         onPanel={showPanel}
-        key={`${project.core?.instanceId}:${project.id}:${thread.id}:side`}
+        key={`${snapshot.sideConnectionId ?? project.core?.instanceId}:${project.id}:${thread.id}:side`}
+        ownerId={snapshot.sideConnectionId}
+        stageSend={services.writes?.stageSend}
         project={project}
         source={thread}
         executionBlocked={projectExecutionBlocked(snapshot.lifecycle, project.id)}
@@ -124,8 +131,14 @@ export function WorkspacePanelContent({
   if (isSideChatTab(panel) || parseSideResourceTab(panel)) return null;
   if ((panel === "subagents" || panel.startsWith("agent:")) && thread) {
     const childId = panel.startsWith("agent:") ? panel.slice(6) : undefined;
-    const parent = childId && project.state?.threads[childId]?.parentThreadId;
-    const ownerThread = (parent && project.state?.threads[parent]) || thread;
+    // 打开孙会话后父观察会释放，只保留导航建立的归属关系。
+    const parent =
+      childId && (agentParents.get(childId) ?? project.state?.threads?.[childId]?.parentThreadId);
+    const ownerThread =
+      parent && parent !== thread.id
+        ? (project.state?.watchedThreads?.[parent] ??
+          project.state?.threads?.[parent] ?? { id: parent })
+        : thread;
     return (
       <AgentHistoryPane
         key={`${panelOwner}:${panel}`}
@@ -137,7 +150,10 @@ export function WorkspacePanelContent({
         onLink={onLink}
         onFile={openFile}
         onClose={hidePanel}
-        onAgent={(id) => showPanel(`agent:${id}`)}
+        onAgent={(id, parentId) => {
+          agentParents.set(id, parentId);
+          showPanel(`agent:${id}`);
+        }}
         onReview={(id, turnId) => {
           setReviewRequest({ owner: panelOwner, threadId: id, turnId });
           showPanel("changes");

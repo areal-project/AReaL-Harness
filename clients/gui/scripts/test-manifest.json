@@ -426,6 +426,7 @@
     "areas": ["history", "navigation", "conversation"],
     "requires": ["browser", "gui-build", "git"],
     "testFiles": [
+      "scripts/support/cold-panels.mjs",
       "scripts/support/composer-transitions.mjs",
       "scripts/support/composer-pointer.mjs",
       "scripts/support/ui-geometry.mjs"

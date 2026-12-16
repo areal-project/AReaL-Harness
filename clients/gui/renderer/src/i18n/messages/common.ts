@@ -1389,16 +1389,12 @@ export const commonMessages = {
     en: "Closing and waiting for execution to settle…",
   },
   "chat.side.inspectClose": { "zh-CN": "查看关闭状态", en: "Inspect close status" },
-  "chat.side.reading": { "zh-CN": "正在读取侧边聊天…", en: "Loading Side Chat…" },
+  "chat.side.cancelSend": { "zh-CN": "取消发送", en: "Cancel send" },
+  "chat.side.checkSend": { "zh-CN": "查看发送结果", en: "Check submission" },
   "chat.side.noneSent": { "zh-CN": "暂无已发送的侧边聊天", en: "No Side Chats sent yet" },
   "chat.side.ownerMismatch": {
     "zh-CN": "侧边聊天的归属与当前来源不一致。",
     en: "This Side Chat does not belong to the current source.",
-  },
-  "chat.side.restoring": { "zh-CN": "正在恢复侧边聊天…", en: "Restoring Side Chat…" },
-  "chat.side.checkingOwner": {
-    "zh-CN": "正在确认这个侧边聊天属于哪段对话…",
-    en: "Checking Side Chat ownership…",
   },
   "chat.side.staleSource": {
     "zh-CN": "原对话之后又有了新内容，下面的文字还是创建时的版本。",

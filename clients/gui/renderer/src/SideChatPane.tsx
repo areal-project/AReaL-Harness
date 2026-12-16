@@ -58,7 +58,8 @@ import { composerDraftStorage } from "./composerDraftStorage.js";
 import { sideStartConfiguration } from "./side-model-intent.js";
 import { createSideRestore, type SideRestoreState } from "./side-restore.js";
 import { usePlatformReads } from "./PlatformReadContext.js";
-import type { Action, Data } from "./services.js";
+import { scheduleDelayedTask } from "./lib/scheduleIdle.js";
+import type { Action, Data, PlatformServices } from "./services.js";
 import {
   attachedReviewComments,
   consumeReviewComments,
@@ -67,8 +68,30 @@ import {
   useReviewComments,
 } from "./reviewComments.js";
 
+type StageSend = NonNullable<PlatformServices["writes"]>["stageSend"];
+
+function sideWorkspace(instanceId: string, projectId: string, sourceThreadId: string) {
+  return new SideDraftWorkspace(localStorage, {
+    instanceId,
+    projectId,
+    sourceThreadId,
+    randomId: () => crypto.randomUUID(),
+  });
+}
+
+// 休眠清空了 Core 能力，只有本次 Host 连接上已选择的讨论可以先恢复观察。
+export function hasSelectedSide(instanceId: string, projectId: string, sourceThreadId: string) {
+  return (
+    safeReadString(sideWorkspace(instanceId, projectId, sourceThreadId).selectionKey)?.startsWith(
+      "side:",
+    ) === true
+  );
+}
+
 // 编辑器按服务、来源和具体草稿或 Side 隔离；切换目标会卸载旧编辑器。
 export function SideChatPane({
+  ownerId,
+  stageSend,
   project,
   source,
   executionBlocked,
@@ -76,6 +99,8 @@ export function SideChatPane({
   dark,
   onPanel,
 }: {
+  stageSend?: StageSend;
+  ownerId?: string;
   project: Data;
   source: Data;
   executionBlocked: boolean;
@@ -84,16 +109,12 @@ export function SideChatPane({
   onPanel: (name: string) => void;
 }) {
   const { t } = useI18n();
+  const instanceId = ownerId ?? project.core?.instanceId ?? "unknown";
   const workspace = useMemo(
-    () =>
-      new SideDraftWorkspace(localStorage, {
-        instanceId: project.core?.instanceId ?? "unknown",
-        projectId: project.id,
-        sourceThreadId: source.id,
-        randomId: () => crypto.randomUUID(),
-      }),
-    [project.core?.instanceId, project.id, source.id],
+    () => sideWorkspace(instanceId, project.id, source.id),
+    [instanceId, project.id, source.id],
   );
+  const canDraft = project.core?.features?.sidePreview === true;
   const [selected, setSelected] = useState(() => workspace.current());
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
@@ -126,6 +147,7 @@ export function SideChatPane({
             variant="ghost"
             size="icon"
             aria-label={t("chat.side.new")}
+            disabled={!canDraft}
             onClick={() => choose(workspace.newDraft())}
           >
             <AddPanelIcon />
@@ -177,6 +199,7 @@ export function SideChatPane({
                     data-slot={undefined}
                     type="button"
                     key={draft.id}
+                    disabled={!canDraft}
                     onClick={() => choose(workspace.selectDraft(draft.id))}
                   >
                     {safeReadString(workspace.pendingKey(draft)) ? "待核对的讨论" : "未发送的草稿"}
@@ -187,10 +210,11 @@ export function SideChatPane({
         </Popover>
       </div>
       <SideChatEditor
-        key={`${workspace.owner(selected)}:${project.core?.connectionGeneration ?? 0}`}
+        key={workspace.owner(selected)}
+        stageSend={stageSend}
         project={project}
         source={source}
-        executionBlocked={executionBlocked}
+        executionBlocked={executionBlocked || (selected.kind !== "side" && !canDraft)}
         action={action}
         dark={dark}
         workspace={workspace}
@@ -225,6 +249,7 @@ function subscribeSideConfigureFlights(listener: () => void) {
 }
 
 function SideChatEditor({
+  stageSend,
   project,
   source,
   executionBlocked,
@@ -240,6 +265,7 @@ function SideChatEditor({
   executionBlocked: boolean;
   action: Action;
   dark: boolean;
+  stageSend?: StageSend;
   workspace: SideDraftWorkspace;
   selected: { kind: string; id: string };
   onSelected: (next: { kind: string; id: string }) => void;
@@ -348,8 +374,13 @@ function SideChatEditor({
     ],
   );
   useEffect(() => {
-    if (sideId) return platformReads?.watch?.({ projectId: project.id, threadId: sideId });
-  }, [platformReads, project.id, sideId]);
+    if (sideId)
+      return platformReads?.watch?.({
+        projectId: project.id,
+        threadId: sideId,
+        parentThreadId: source.id,
+      });
+  }, [platformReads, project.id, sideId, source.id]);
   const reviewKey = reviewCommentKey(project.id, sideId || "new");
   const reviewDraft = useReviewComments(reviewKey);
   const reviewComments = attachedReviewComments(reviewDraft.draft);
@@ -414,12 +445,28 @@ function SideChatEditor({
   }, [owner, error]);
   const [bringResult, setBringResult] = useState("");
   const mounted = useRef(true);
-  const side = sideId ? project.state?.threads?.[sideId] : undefined;
+  const side = sideId
+    ? (platformReads?.readWatched ? project.state?.watchedThreads : project.state?.threads)?.[
+        sideId
+      ]
+    : undefined;
   const validSide =
+    side?.id === sideId &&
     side?.conversation?.kind === "side" &&
     side.conversation.policy?.kind === "sideReadOnlyV1" &&
     side.conversation.origin?.sourceThreadId === source.id;
-  const active = validSide && side.turns?.some((turn: Data) => turn.status === "inProgress");
+  const canSend =
+    (validSide
+      ? (side.executionConnected ?? project.state?.connected)
+      : project.state?.connected) ||
+    (validSide && !!stageSend && side.persistedHistory === true);
+  const sending = useRef<AbortController | null>(null);
+  const [pendingText, setPendingText] = useState("");
+  const active =
+    validSide &&
+    !side.persistedHistory &&
+    !side.staleHistory &&
+    side.turns?.some((turn: Data) => turn.status === "inProgress");
   // 按讨论身份跨连接代际共享在途与 UNKNOWN 状态，避免重连重挂载后漏掉旧请求的未确认屏障。
   const configureFlightKey = sideId ? `${project.id}:${sideId}` : "";
   const configureFlight = useSyncExternalStore(subscribeSideConfigureFlights, () =>
@@ -573,6 +620,7 @@ function SideChatEditor({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      sending.current?.abort();
     };
   }, []);
   useEffect(() => {
@@ -639,10 +687,21 @@ function SideChatEditor({
     }
   };
   useEffect(() => {
-    if (!sideId || validSide || side || restoreState !== "idle" || !project.state?.connected)
+    if (
+      !sideId ||
+      validSide ||
+      side ||
+      restoreState !== "idle" ||
+      (!platformReads?.readWatched && !project.state?.connected)
+    )
       return;
     void restore.load(
-      () => action("open", { projectId: project.id, threadId: sideId }),
+      () =>
+        platformReads?.readWatched?.({
+          projectId: project.id,
+          threadId: sideId,
+          parentThreadId: source.id,
+        }) ?? action("open", { projectId: project.id, threadId: sideId }),
       (state, message) => {
         if (!mounted.current) return;
         setRestoreState(state);
@@ -655,12 +714,33 @@ function SideChatEditor({
     side,
     restoreState,
     restore,
+    platformReads,
+    source.id,
     project.id,
     project.state?.connected,
     action,
   ]);
+  useEffect(() => {
+    if (!sideId || !pendingId || busy) return;
+    const result = recoveredOutcome(project, pendingId, sideId, {
+      method: "turn/start",
+      requestId: pendingId,
+      target: { kind: "thread", threadId: sideId },
+    });
+    if (!result) return;
+    safeRemoveItem(pendingKey);
+    setPendingId("");
+    if (result.status === "failed" || result.accepted === false)
+      setError(t("chat.submission.retained"));
+    else {
+      safeRemoveItem(draftKey);
+      setText("");
+      api.current?.clear();
+      setError("");
+    }
+  }, [project, sideId, pendingId, busy, pendingKey, draftKey, t]);
   const recover = useCallback(async () => {
-    if (!pendingId || busy) return;
+    if (!pendingId || busy || sideId) return;
     const token = workspace.capture(generation);
     setBusy(true);
     setError("");
@@ -730,14 +810,47 @@ function SideChatEditor({
       pendingId ||
       unsettled ||
       active ||
-      !project.state?.connected ||
+      sending.current ||
+      !canSend ||
       (sideId && (!validSide || side.desktop?.archived))
     )
       return;
     const token = workspace.capture(generation);
+    const controller = new AbortController();
+    sending.current = controller;
+    const requestId = crypto.randomUUID();
+    let dispatched = false;
+    let release: (() => void) | undefined;
+    let clearTimer: (() => void) | undefined;
     setBusy(true);
     setError("");
     try {
+      if (sideId && stageSend) {
+        setPendingText(value);
+        clearTimer = scheduleDelayedTask(
+          () => controller.abort(new DOMException("Timeout", "TimeoutError")),
+          30_000,
+        );
+        release = stageSend(
+          project.id,
+          sideId,
+          requestId,
+          () => {
+            controller.signal.throwIfAborted();
+            if (
+              !workspace.isCurrent(token, generation) ||
+              !writeSubmissionIdentity(pendingKey, requestId).ok
+            )
+              throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
+            dispatched = true;
+            clearTimer?.();
+            setPendingText("");
+            setPendingId(requestId);
+          },
+          controller.signal,
+          true,
+        );
+      }
       const references = await revalidateComposerPlugins(
         action,
         pluginContext,
@@ -750,15 +863,33 @@ function SideChatEditor({
       );
       if (intent) question += `\n\n${intent}`;
       if (sideId) {
-        await action("side", {
+        controller.signal.throwIfAborted();
+        const params = {
           projectId: project.id,
-          operation: "send",
           threadId: sideId,
           text: question,
+          requestId,
           ...(reviewComments.length ? { contextParts: reviewContextParts(reviewComments) } : {}),
-        });
+        };
+        if (release) {
+          const submission = action("send", params).finally(release);
+          release = undefined;
+          await Promise.race([
+            submission,
+            new Promise<never>((_, reject) =>
+              controller.signal.addEventListener(
+                "abort",
+                () => {
+                  if (!dispatched) reject(controller.signal.reason);
+                },
+                { once: true },
+              ),
+            ),
+          ]);
+          safeRemoveItem(pendingKey);
+          if (mounted.current) setPendingId("");
+        } else await action("side", { ...params, operation: "send" });
       } else {
-        const requestId = crypto.randomUUID();
         if (!writeSubmissionIdentity(pendingKey, requestId).ok) {
           throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
         }
@@ -796,13 +927,24 @@ function SideChatEditor({
     } catch (cause) {
       const failure = cause as Error & { submissionUnknown?: boolean };
       if (!mounted.current || !workspace.isCurrent(token, generation)) return;
-      if (!failure.submissionUnknown && !sideId) {
+      if (!failure.submissionUnknown && (!sideId || dispatched)) {
         safeRemoveItem(pendingKey);
         setPendingId("");
       }
-      setError(errorText(t, failure));
+      if (controller.signal.aborted && controller.signal.reason.name === "AbortError") return;
+      setError(
+        sideId && stageSend && !dispatched && !(failure instanceof UiMessageError)
+          ? t("chat.submission.retained")
+          : errorText(t, failure),
+      );
     } finally {
-      if (mounted.current && workspace.isCurrent(token, generation)) setBusy(false);
+      clearTimer?.();
+      release?.();
+      sending.current = null;
+      if (mounted.current && workspace.isCurrent(token, generation)) {
+        setBusy(false);
+        setPendingText("");
+      }
     }
   };
   const configure = async (values: Data) => {
@@ -906,7 +1048,7 @@ function SideChatEditor({
       }).catch((cause: Error) => setError(errorText(t, cause)));
   };
   const editorDisabled =
-    !project.state?.connected ||
+    !canSend ||
     busy ||
     !!pendingId ||
     unsettled ||
@@ -1050,15 +1192,7 @@ function SideChatEditor({
               )}
             </section>
           )}
-          {sideId && !validSide && (
-            <p role="status">
-              {side
-                ? t("chat.side.ownerMismatch")
-                : loading
-                  ? t("chat.side.restoring")
-                  : t("chat.side.checkingOwner")}
-            </p>
-          )}
+          {sideId && side && !validSide && <p role="alert">{t("chat.side.ownerMismatch")}</p>}
           {validSide && side.desktop?.archived && (
             <p role="status">这段讨论已归档；请在相关讨论中显式恢复后继续。</p>
           )}
@@ -1173,7 +1307,7 @@ function SideChatEditor({
             unstyled
             data-slot={undefined}
             type="button"
-            disabled={!project.state?.connected}
+            disabled={!platformReads?.readWatched && !project.state?.connected}
             onClick={() => {
               if (restore.retry()) {
                 setError("");
@@ -1202,7 +1336,27 @@ function SideChatEditor({
             </Button>
           </p>
         )}
-        {pendingId && (
+        {pendingText && (
+          <p role="status">
+            {pendingText}{" "}
+            <Button size="sm" variant="ghost" onClick={() => sending.current?.abort()}>
+              {t("chat.side.cancelSend")}
+            </Button>
+          </p>
+        )}
+        {sideId && pendingId && !busy && (
+          <Button
+            variant="ghost"
+            onClick={() =>
+              void action("reconcile", { projectId: project.id, requestId: pendingId }).catch(
+                (cause) => setError(errorText(t, cause)),
+              )
+            }
+          >
+            {t("chat.side.checkSend")}
+          </Button>
+        )}
+        {!sideId && pendingId && (
           <Button
             unstyled
             data-slot={undefined}
@@ -1231,7 +1385,11 @@ function SideChatEditor({
             modelConfig={config}
             fallbackModelConfig={!sideId ? project.configurations?.[source.id] : undefined}
             modelDisabled={
-              editorDisabled || !!active || (!!sideId && (executionBlocked || !config))
+              editorDisabled ||
+              !!active ||
+              !!side?.persistedHistory ||
+              !!side?.staleHistory ||
+              (!!sideId && (executionBlocked || !config))
             }
             modelPending={configureBusy}
             onConfigureModel={(values) => configure(values)}
@@ -1303,11 +1461,11 @@ function SideChatEditor({
               return false;
             }}
             onCancel={active ? stop : undefined}
-            promptHistory={(side?.turns ?? []).flatMap((turn: Data) =>
-              (turn.items ?? [])
+            promptHistory={(Array.isArray(side?.turns) ? side.turns : []).flatMap((turn: Data) =>
+              (Array.isArray(turn.items) ? turn.items : [])
                 .filter((item: Data) => item.type === "userMessage")
                 .map((item: Data) =>
-                  (item.content ?? [])
+                  (Array.isArray(item.content) ? item.content : [])
                     .filter((part: Data) => part.type === "text")
                     .map((part: Data) => part.text)
                     .join("\n"),

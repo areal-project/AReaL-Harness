@@ -223,7 +223,10 @@ export function useRecoveryNotices(
         const failure = cause as RecoveryFailure;
         const composerRefusal =
           name === "send" &&
-          (failure.outcome?.kind === "rejected" ||
+          (("requestId" in request &&
+            typeof request.requestId === "string" &&
+            services.writes?.isPreparingSend?.(request.requestId)) ||
+            failure.outcome?.kind === "rejected" ||
             failure.activationIntent === "submit" ||
             (cause instanceof DOMException &&
               (cause.name === "AbortError" || cause.name === "TimeoutError")));

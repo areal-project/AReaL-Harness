@@ -9,6 +9,7 @@ import {
   type RecoveryFailure,
   type RestorationOwner,
 } from "../recoveryPresentation.js";
+import { projectForExecution } from "./projectExecution.js";
 import { call, type Action, type PlatformServices, type Snapshot } from "../services.js";
 import { conversationCatalog } from "./conversationCatalog.js";
 import { markRendererStartup } from "./startupTiming.js";
@@ -110,24 +111,7 @@ function conversationProject(project: Snapshot["projects"][number] | undefined, 
   const execution =
     project?.state?.threads[threadId] ??
     project?.summaries?.find((summary: { id: string }) => summary.id === threadId);
-  return project && (execution?.executionRoot || execution?.worktree?.directory)
-    ? {
-        ...project,
-        logicalRoot: project.root,
-        root: execution.executionRoot ?? execution.worktree.directory,
-        core: { ...project.core, ...execution.executionCore },
-        scheduling:
-          typeof execution.executionSchedulingSuppressed === "boolean"
-            ? { ...project.scheduling, suppressed: execution.executionSchedulingSuppressed }
-            : project.scheduling,
-        state: {
-          ...project.state,
-          connected: execution.executionConnected ?? project.state?.connected,
-          hostState: execution.executionHostState ?? project.state?.hostState,
-        },
-        error: execution.executionError ?? project.error,
-      }
-    : project;
+  return project && projectForExecution(project, execution);
 }
 
 export function useSessionNavigation(
