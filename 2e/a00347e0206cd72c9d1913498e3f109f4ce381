@@ -1,0 +1,32 @@
+clients/gui/renderer/src/useComposerPrediction.ts
+  s_6c796a52582d56::t_dbf068820a63c1 4-15,21-22,24-30,39-60
+clients/gui/renderer/src/Composer.tsx
+  s_6c796a52582d56::t_de97e3c90bcc7f 142,274-278,335-336
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_6c796a52582d56::t_6c3ac7b0dd5570 162-164
+  s_6c796a52582d56::t_3f9a3f8a780000 154-155,165
+  s_6c796a52582d56::t_837b2857aef17f 148-153,156-161,166-172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2ea00347e0206cd72c9d1913498e3f109f4ce381",
+  "prompts": {},
+  "sessions": {
+    "s_6c796a52582d56": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dab-e462-72c1-b3d9-78912f6733be",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_3f9a3f8a780000": 3,
+    "t_6c3ac7b0dd5570": 3,
+    "t_837b2857aef17f": 3,
+    "t_dbf068820a63c1": 3,
+    "t_de97e3c90bcc7f": 3
+  }
+}
