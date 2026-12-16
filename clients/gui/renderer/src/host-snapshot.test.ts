@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { HostClient, ShellRead } from "@areal/client";
+import type { HostClient, ShellProject, ShellRead } from "@areal/client";
 import { createHostSnapshotProjector, hostCommandOutcome } from "./host-snapshot.js";
+import { refreshModelCatalogs } from "./host-auxiliary-reads.js";
 import { connectWebSocket } from "../../packages/client/src/websocket.ts";
 
 describe("hostCommandOutcome", () => {
@@ -408,5 +409,201 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
     expect(folded1?.hasUnknownMemberSummaries).toBe(true);
     // 网页端与桌面端一致暴露当前 ready 连接 ID，断连后可本地释放旧 Side Chat 标签。
     expect(first.snapshot.sideConnectionId).toBe("conn-1");
+  });
+
+  it("fences g1 catalog features and profiles immediately on g2 shell update even while priority slot is occupied", async () => {
+    const allTrueFeatures = {
+      conversation: true,
+      promptPrediction: true,
+      ordinaryTurnSubmit: true,
+      editLastMessage: true,
+      permissionPresets: true,
+      permissionFullAccess: true,
+      forkPreview: true,
+      sideExecutableV2: true,
+      sidePreview: true,
+      sideWorkspaceRead: true,
+      goals: true,
+      tasks: true,
+      processes: true,
+      executions: true,
+    };
+    const allFalseFeatures = Object.fromEntries(
+      Object.keys(allTrueFeatures).map((k) => [k, false]),
+    );
+    const pending = new Map<string, (value: unknown) => void>();
+    const dispatches: string[] = [];
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const client = {
+      snapshot: () => ({
+        connection: "ready",
+        identity: {
+          hostId: "host-1",
+          hostGeneration: "gen-1",
+          connectionId: "conn-1",
+          gatewayGeneration: "gw-1",
+          preferredSourceId: "src-1",
+        },
+      }),
+      readsSnapshot: () => ({
+        shell: { state: "fresh" },
+        session: { state: "fresh" },
+        sessionTarget: undefined,
+      }),
+      query: vi.fn((_method: string, projectId: string) => {
+        dispatches.push(projectId);
+        inFlight++;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        return new Promise((resolve) => {
+          pending.set(projectId, (value) => {
+            inFlight--;
+            resolve(value);
+          });
+        });
+      }),
+    } as unknown as HostClient;
+
+    const catalogs = new Map<
+      string,
+      { identity: string; scope?: string; connectionId?: string; value?: Record<string, unknown> }
+    >();
+    const projector = createHostSnapshotProjector(
+      client,
+      undefined,
+      { origin: "areal-ui://app", preferredSourceId: "src-1", bootstrap: async () => ({}) },
+      new Map(),
+      new Map(),
+      new Map(),
+      catalogs,
+      new Map(),
+    );
+
+    const makeProjects = (p15Gen: string): ShellProject[] =>
+      Array.from({ length: 16 }, (_, i) => ({
+        projectId: `p${i}`,
+        workspace: `/tmp/p${i}`,
+        state: "ready",
+        serviceGeneration: i === 15 ? p15Gen : "g1",
+        summaries: { items: [], freshness: "fresh" },
+      })) as unknown as ShellProject[];
+
+    const makeShell = (projects: ShellProject[]): ShellRead =>
+      ({
+        connectionId: "conn-1",
+        gatewayGeneration: "gw-1",
+        snapshot: {
+          projects,
+          navigation: [
+            {
+              sourceId: "src-1",
+              state: "available",
+              bindings: projects.map((p) => ({
+                projectId: p.projectId,
+                alias: p.projectId,
+                owned: true,
+              })),
+              projects: {},
+              threads: {},
+              projectOrder: projects.map((p) => p.projectId),
+              sections: [],
+              sidebarThreadOrder: [],
+              sidebarRevision: 1,
+              preferences: {},
+              settings: {},
+            },
+          ],
+        },
+      }) as unknown as ShellRead;
+
+    let projects = makeProjects("g1");
+    let activeProjectId = "p15";
+    const refresh = () =>
+      refreshModelCatalogs(client, projects, catalogs, refresh, undefined, activeProjectId);
+
+    // 1. Occupy p0/p1 (2 background slots) by starting without active first, then select p15 to resolve g1 on priority slot.
+    refreshModelCatalogs(client, projects, catalogs, refresh, undefined, undefined);
+    expect(dispatches).toEqual(["p0", "p1"]);
+    expect(inFlight).toBe(2);
+
+    refresh();
+    expect(dispatches).toEqual(["p0", "p1", "p15"]);
+    expect(peakInFlight).toBe(3);
+
+    pending.get("p15")?.({
+      models: [{ providerId: "fixture", modelId: "m-g1" }],
+      profiles: [{ id: "old-profile", revision: "r1" }],
+      features: allTrueFeatures,
+    });
+    await vi.waitFor(() => expect(catalogs.get("p15")?.value?.features).toEqual(allTrueFeatures));
+
+    // Verify g1 snapshot shows g1 features & profile.
+    const snapG1 = projector(makeShell(projects), true, undefined, undefined, {
+      watched: new Map(),
+      tasks: new Map(),
+      historyVersion: 1,
+      commandOutcomes: new Map(),
+    });
+    const p15G1 = snapG1.snapshot.projects.find((p) => p.id === "p15");
+    expect(p15G1?.core?.features).toEqual(allTrueFeatures);
+    expect(p15G1?.profiles).toEqual([{ id: "old-profile", revision: "r1" }]);
+
+    // 2. Sweep p2..p14 so p2 occupies the single priority slot.
+    for (let i = 2; i <= 14; i++) {
+      activeProjectId = `p${i}`;
+      refresh();
+    }
+    expect(dispatches).toEqual(["p0", "p1", "p15", "p2"]);
+    expect(peakInFlight).toBe(3);
+
+    // 3. Select p15 again and advance its shell generation to g2 while p2 still holds the priority slot.
+    activeProjectId = "p15";
+    projects = makeProjects("g2");
+
+    // Very first projected g2 snapshot BEFORE refreshModelCatalogs even runs MUST NOT expose g1 features or old profile.
+    const firstSnapG2 = projector(makeShell(projects), true, undefined, undefined, {
+      watched: new Map(),
+      tasks: new Map(),
+      historyVersion: 2,
+      commandOutcomes: new Map(),
+    });
+    const firstP15G2 = firstSnapG2.snapshot.projects.find((p) => p.id === "p15");
+    expect(firstP15G2?.core?.serviceGeneration).toBe("g2");
+    expect(firstP15G2?.core?.features).toBeUndefined();
+    expect(firstP15G2?.profiles).toEqual([]);
+    expect(firstP15G2?.models).toEqual([{ providerId: "fixture", modelId: "m-g1" }]);
+
+    // Running refreshModelCatalogs while p2 holds the priority slot MUST also strip cached g1 features/profiles immediately.
+    refresh();
+    expect(dispatches).toEqual(["p0", "p1", "p15", "p2"]);
+    expect(catalogs.get("p15")?.value?.features).toBeUndefined();
+    expect(catalogs.get("p15")?.value?.profiles).toBeUndefined();
+    expect(catalogs.get("p15")?.value?.models).toEqual([
+      { providerId: "fixture", modelId: "m-g1" },
+    ]);
+    expect(peakInFlight).toBe(3);
+
+    // 4. Releasing p2 dispatches p15 (g2) next, keeps peak concurrency at 3, and installs g2 false capabilities.
+    pending.get("p2")?.({ models: [] });
+    await vi.waitFor(() => expect(dispatches).toEqual(["p0", "p1", "p15", "p2", "p15"]));
+    expect(peakInFlight).toBe(3);
+
+    pending.get("p15")?.({
+      models: [{ providerId: "fixture", modelId: "m-g2" }],
+      profiles: [],
+      features: allFalseFeatures,
+    });
+    await vi.waitFor(() => expect(catalogs.get("p15")?.value?.features).toEqual(allFalseFeatures));
+
+    const finalSnapG2 = projector(makeShell(projects), true, undefined, undefined, {
+      watched: new Map(),
+      tasks: new Map(),
+      historyVersion: 3,
+      commandOutcomes: new Map(),
+    });
+    const finalP15G2 = finalSnapG2.snapshot.projects.find((p) => p.id === "p15");
+    expect(finalP15G2?.core?.features).toEqual(allFalseFeatures);
+    expect(finalP15G2?.profiles).toEqual([]);
+    expect(finalP15G2?.models).toEqual([{ providerId: "fixture", modelId: "m-g2" }]);
   });
 });

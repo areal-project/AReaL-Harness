@@ -236,14 +236,12 @@ impl Backend for Worker {
                 }
             }
             if let Some(mut c) = child {
-                let stopped = if timeout(Duration::from_secs(2), c.wait()).await.is_ok() {
+                let stopped = if wait_proven(timeout(Duration::from_secs(2), c.wait()).await) {
                     true
                 } else {
                     // start_kill() 非阻塞发 SIGKILL，随后只做一次有界 wait，避免 kill().await 内部无界等待。
                     let _ = c.start_kill();
-                    timeout(Duration::from_secs(3), c.wait())
-                        .await
-                        .is_ok_and(|res| res.is_ok())
+                    wait_proven(timeout(Duration::from_secs(3), c.wait()).await)
                 };
                 exited &= stopped;
                 #[cfg(target_os = "linux")]
@@ -462,6 +460,41 @@ async fn browser_reaps_detached_linux_descendants_before_unlock() {
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::ESRCH)
     );
+}
+
+/// 只有进程实际退出且无 OS wait 错误时才视为已证实退出；超时或 OS wait 错误均不得宣称清理完成。
+fn wait_proven(
+    result: std::result::Result<
+        std::io::Result<std::process::ExitStatus>,
+        tokio::time::error::Elapsed,
+    >,
+) -> bool {
+    matches!(result, Ok(Ok(_)))
+}
+
+#[test]
+fn wait_proven_requires_ok_exit_status_not_io_error_or_timeout() {
+    let ok_status = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .status()
+        .unwrap();
+    assert!(wait_proven(Ok(Ok(ok_status))));
+    assert!(!wait_proven(Ok(Err(std::io::Error::other(
+        "waitpid failed"
+    )))));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let elapsed = rt.block_on(async {
+        timeout(
+            Duration::from_millis(1),
+            std::future::pending::<std::io::Result<std::process::ExitStatus>>(),
+        )
+        .await
+        .unwrap_err()
+    });
+    assert!(!wait_proven(Err(elapsed)));
 }
 
 #[test]

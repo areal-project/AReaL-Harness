@@ -7,6 +7,7 @@ type Intent = {
   threadId: string;
   targetUrl?: string;
   kind: "create" | "resume";
+  retrying?: boolean;
 };
 
 export function useBrowserLaunch(
@@ -76,13 +77,13 @@ export function useBrowserLaunch(
               threadId: ownerRef.current.threadId,
               kind: "resume" as const,
             };
-      pending.current = { ...preserved };
+      pending.current = { ...preserved, retrying: true };
       lastIntent.current = pending.current;
     }
     return "queued";
   }
 
-  /** 刷新状态时仅核对当前工作区是否已有迟到落定的页面，有则直接选中且不触发新写入。 */
+  /** 刷新状态或重试前核对当前工作区是否已有迟到落定的页面，有则直接选中并消费原意图，不触发新写入。 */
   async function reconcile(): Promise<boolean> {
     if (isOpening()) return false;
     const owner = ownerRef.current;
@@ -96,6 +97,8 @@ export function useBrowserLaunch(
       return false;
     const pageId = value.workspace?.selectedPageId;
     if (!pageId) return false;
+    pending.current = null;
+    lastIntent.current = null;
     ownerRef.current.select(pageId);
     return true;
   }
@@ -125,6 +128,12 @@ export function useBrowserLaunch(
         let value = await ownerRef.current.request({ operation: "state" });
         if (!stillOwned()) return;
         const url = intent.targetUrl;
+        if (intent.retrying && value.workspace?.selectedPageId) {
+          // 重试前原未决打开已在后台迟到落定：直接选中原页面并消费重试意图，避免重复开新标签与二次导航。
+          lastIntent.current = null;
+          ownerRef.current.select(value.workspace.selectedPageId);
+          return;
+        }
         if (intent.kind === "create" || !value.workspace?.selectedPageId) {
           value = await ownerRef.current.request(
             url
@@ -141,6 +150,7 @@ export function useBrowserLaunch(
         if (!stillOwned()) return;
         const pageId = value.workspace?.selectedPageId;
         if (!pageId) throw Error("UNKNOWN");
+        lastIntent.current = null;
         ownerRef.current.select(pageId);
       } finally {
         if (opening.current === intent) {

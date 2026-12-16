@@ -82,6 +82,33 @@ export function refreshModelCatalogs(
           ...projects.filter((p) => p.projectId !== activeProjectId),
         ]
       : projects;
+  // 先按当前 (connectionId, serviceGeneration) 立即失效旧代能力与配置档；
+  // 即使优先槽位正被占用导致本项排队，也不能让旧代 features/profiles 残留到新代投影中。
+  for (const project of ordered) {
+    const scope = JSON.stringify([connection.identity.connectionId, project.serviceGeneration]);
+    const previous = catalogs.get(project.projectId);
+    if (!previous || previous.scope === scope) continue;
+    if (previous.retryTimer !== undefined) {
+      clearTimeout(previous.retryTimer);
+      previous.retryTimer = undefined;
+    }
+    if (previous.connectionId === connection.identity.connectionId && previous.value) {
+      catalogs.set(project.projectId, {
+        identity: "",
+        scope,
+        connectionId: connection.identity.connectionId,
+        state: project.state,
+        value: {
+          models: previous.value.models,
+          ...(previous.value.defaultProfile !== undefined
+            ? { defaultProfile: previous.value.defaultProfile }
+            : {}),
+        },
+      });
+    } else {
+      catalogs.delete(project.projectId);
+    }
+  }
   for (const project of ordered) {
     // 过渡：到 0.2.0 删；0.1.23 首次公开发布完成一次停机导入后移除隔离状态。
     if (project.state === "legacyPending") continue;

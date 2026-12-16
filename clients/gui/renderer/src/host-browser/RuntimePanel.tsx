@@ -182,16 +182,34 @@ export function RuntimePanel({
     (status.phase !== "installing" || (status.bytes > 0 && status.received >= status.bytes));
   const readOnly = (missing || status?.phase === "installing") && !status.canManage && !unavailable;
   const readyLabel = t("browserRuntime.ready", { version: status?.version ?? "" }).trim();
-  const retryOpening = () => {
+  const retryOpening = async () => {
     setSlowDiagnosticLogged(false);
     setOpeningSlow(false);
-    setUnconfirmed(false);
     setOpeningAttempt((value) => value + 1);
     if (!launch) {
+      setUnconfirmed(false);
       void run({ action: "status" });
       return;
     }
     // 若当前归属的打开仍在途，直接汇合并继续等待其落定，绝不清空或发起第二次打开写入。
+    if (launch.isOpening()) {
+      setUnconfirmed(false);
+      launch.retry();
+      return;
+    }
+    // 重排 create 意图前先核对原未决打开是否已迟到落定；若页面已存在则直接选中并消费原意图，避免建重复标签页。
+    if (unconfirmed) {
+      try {
+        if (await launch.reconcile()) {
+          if (mounted.current) setUnconfirmed(false);
+          return;
+        }
+      } catch {
+        /* 核对未拿到已就绪页面时再按原意图重试 */
+      }
+      if (!mounted.current) return;
+    }
+    setUnconfirmed(false);
     const mode = launch.retry();
     if (mode === "joined") return;
     pending.current = false;
@@ -200,7 +218,10 @@ export function RuntimePanel({
   const refreshStatus = async () => {
     if (launch && unconfirmed) {
       try {
-        if (await launch.reconcile()) return;
+        if (await launch.reconcile()) {
+          if (mounted.current) setUnconfirmed(false);
+          return;
+        }
       } catch {
         /* 继续刷新运行时状态 */
       }
@@ -222,7 +243,7 @@ export function RuntimePanel({
       variant="default"
       disabled={busy}
       onClick={() => {
-        if (unconfirmed) retryOpening();
+        if (unconfirmed) void retryOpening();
         else launch.queue();
       }}
     >
@@ -244,7 +265,7 @@ export function RuntimePanel({
           <>
             <p>{t("browserRuntime.openingSlow")}</p>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button variant="secondary" size="sm" onClick={retryOpening}>
+              <Button variant="secondary" size="sm" onClick={() => void retryOpening()}>
                 {t("browserRuntime.retryOpen")}
               </Button>
               {cancel && (

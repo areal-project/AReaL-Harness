@@ -1003,13 +1003,21 @@ impl Session {
                                 page.fail();
                             }
                         }
-                        if page.snapshot()["cleanupConfirmed"] == true {
+                        let snapshot = page.snapshot();
+                        if snapshot["cleanupConfirmed"] == true {
                             host.browsers().remove(&page);
+                            let mut ack = Self::command_ack(&key, "unknown");
+                            if page.authorized(&host, &policy).is_ok() {
+                                ack["state"] = snapshot;
+                            }
+                            ack
+                        } else {
+                            Self::command_ack(&key, "unknown")
                         }
                     } else {
                         page.fail();
+                        Self::command_ack(&key, "unknown")
                     }
-                    Self::command_ack(&key, "unknown")
                 }
             };
             Self::finish_browser(&host, &scope, &record, value)

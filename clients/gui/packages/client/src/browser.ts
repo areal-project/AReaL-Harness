@@ -172,6 +172,17 @@ export function decodeBrowserFrame(
   }
 }
 
+type PendingOpen = {
+  commandId: string;
+  connection: ReadTransport;
+  context: { projectId: string; serviceGeneration: string };
+  settledUnknown: boolean;
+  autoReads: number;
+  lateReadPending: boolean;
+  inFlight?: Promise<BrowserAck | undefined>;
+  adopted?: BrowserAck;
+};
+
 export class HostBrowser {
   private connection?: ReadTransport;
   private negotiated?: ReadonlySet<string>;
@@ -181,11 +192,7 @@ export class HostBrowser {
   private decoding = false;
   private queued?: ArrayBuffer;
   private showing?: Promise<void>;
-  private pendingOpen?: {
-    commandId: string;
-    connection: ReadTransport;
-    context: { projectId: string; serviceGeneration: string };
-  };
+  private pendingOpen?: PendingOpen;
   interactive = false;
   private state?: BrowserState;
   pages: BrowserFence["page"][] = [];
@@ -218,17 +225,32 @@ export class HostBrowser {
     this.onFrame?.();
     this.onState?.();
   }
-  private adoptOpenResult(
-    commandId: string,
-    connection: ReadTransport,
-    raw: unknown,
-  ): BrowserAck | undefined {
-    if (this.connection !== connection || !record(raw)) return undefined;
+  private isCleanedOpenResult(commandId: string, raw: unknown): boolean {
+    if (!record(raw)) return false;
+    const candidate = record(raw.browserResult) ? raw.browserResult : raw;
+    if (!record(candidate) || candidate.commandId !== commandId) return false;
+    if (candidate.admissionState === "rejected" || candidate.admissionState === "notFound") {
+      return true;
+    }
+    const state = candidate.state;
+    return (
+      record(state) &&
+      state.cleanupConfirmed === true &&
+      (state.phase === "failed" || state.phase === "closed") &&
+      record(state.fence) &&
+      record(state.fence.page) &&
+      equal(state.fence.page.target, this.config.target)
+    );
+  }
+  private adoptOpenResult(tracked: PendingOpen, raw: unknown): BrowserAck | undefined {
+    if (this.pendingOpen !== tracked || this.connection !== tracked.connection || !record(raw)) {
+      return undefined;
+    }
     const candidate = record(raw.browserResult) ? raw.browserResult : raw;
     if (commandDecision(candidate, "admit").kind !== "continue") return undefined;
     const ack = candidate as BrowserAck;
     if (
-      ack.commandId !== commandId ||
+      ack.commandId !== tracked.commandId ||
       !ack.state ||
       !equal(ack.state.fence.page.target, this.config.target) ||
       ack.state.phase !== "ready"
@@ -240,89 +262,149 @@ export class HostBrowser {
       ack.state.revision < this.state.revision
     )
       return undefined;
-    if (this.pendingOpen?.commandId === commandId) this.pendingOpen = undefined;
+    this.pendingOpen = undefined;
+    tracked.adopted = ack;
     this.pages = [ack.state.fence.page];
     this.publish(ack.state);
     return ack;
+  }
+  private attachLateRead(tracked: PendingOpen, lateRead: Promise<unknown>) {
+    tracked.lateReadPending = true;
+    void lateRead.then(
+      (lateReceipt) => {
+        tracked.lateReadPending = false;
+        if (this.pendingOpen !== tracked || this.connection !== tracked.connection) return;
+        if (this.adoptOpenResult(tracked, lateReceipt)) return;
+        if (this.isCleanedOpenResult(tracked.commandId, lateReceipt)) {
+          this.pendingOpen = undefined;
+          return;
+        }
+        if (record(lateReceipt)) {
+          const state = record(lateReceipt.browserResult)
+            ? lateReceipt.browserResult.admissionState
+            : lateReceipt.admissionState;
+          if (state === "unknown") tracked.settledUnknown = true;
+        }
+      },
+      () => {
+        tracked.lateReadPending = false;
+      },
+    );
   }
   private trackUnresolvedOpen(
     commandId: string,
     connection: ReadTransport,
     context: { projectId: string; serviceGeneration: string },
+    settledUnknown: boolean,
     lateRead?: Promise<unknown>,
   ) {
     if (this.connection !== connection) return;
-    const tracked = { commandId, connection, context };
+    const tracked: PendingOpen =
+      this.pendingOpen &&
+      this.pendingOpen.commandId === commandId &&
+      this.pendingOpen.connection === connection
+        ? this.pendingOpen
+        : {
+            commandId,
+            connection,
+            context,
+            settledUnknown,
+            autoReads: 0,
+            lateReadPending: false,
+          };
+    if (settledUnknown) tracked.settledUnknown = true;
     this.pendingOpen = tracked;
-    if (!lateRead) return;
-    void lateRead.then(
-      (lateReceipt) => {
-        if (this.pendingOpen !== tracked || this.connection !== connection) return;
-        const adopted = this.adoptOpenResult(commandId, connection, lateReceipt);
-        if (adopted) return;
-        if (
-          record(lateReceipt) &&
-          (lateReceipt.admissionState === "rejected" || lateReceipt.admissionState === "notFound")
-        ) {
-          this.pendingOpen = undefined;
-        }
-      },
-      () => {},
-    );
+    if (lateRead) this.attachLateRead(tracked, lateRead);
   }
-  async reconcileOpen(): Promise<BrowserAck | undefined> {
+  async reconcileOpen(options?: { automatic?: boolean }): Promise<BrowserAck | undefined> {
     const tracked = this.pendingOpen;
     const connection = this.connection;
     if (!tracked || tracked.connection !== connection || !connection?.write) {
       if (tracked && tracked.connection !== connection) this.pendingOpen = undefined;
       return undefined;
     }
-    const deadlineMs = 10_000;
-    const readPromise = connection.write(
-      "command.read",
-      { commandId: tracked.commandId },
-      tracked.context,
-    );
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let receipt: unknown;
-    try {
-      receipt = await Promise.race([
-        readPromise,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(
-              Object.assign(Error("Browser command recovery timed out"), { clientCode: "TIMEOUT" }),
-            );
-          }, deadlineMs);
-        }),
-      ]);
-    } catch (error) {
-      if (record(error) && error.clientCode === "TIMEOUT") {
-        this.trackUnresolvedOpen(tracked.commandId, connection, tracked.context, readPromise);
-        throw Object.assign(Error("Browser command failed"), {
-          kind: "unknown",
-          requestId: tracked.commandId,
-        });
-      }
-      throw error;
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
-    if (this.connection !== connection) throw Error("Browser disconnected");
-    const adopted = this.adoptOpenResult(tracked.commandId, connection, receipt);
-    if (adopted) return adopted;
-    if (record(receipt)) {
-      const state = record(receipt.browserResult)
-        ? receipt.browserResult.admissionState
-        : receipt.admissionState;
-      if (state === "rejected" || state === "notFound") {
-        if (this.pendingOpen === tracked) this.pendingOpen = undefined;
+    const automatic = options?.automatic === true;
+    if (tracked.inFlight) return tracked.inFlight;
+    if (automatic) {
+      // 已结算的 UNKNOWN 不再由 500ms 轮询反复刷 command.read；原读仍在途时也直接等待其回调，不发竞争读。
+      if (tracked.settledUnknown || tracked.lateReadPending || tracked.autoReads >= 3) {
         return undefined;
       }
+      tracked.autoReads += 1;
     }
-    throw Object.assign(Error("Browser command failed"), {
-      kind: "unknown",
-      requestId: tracked.commandId,
+    const write = connection.write;
+    const deadlineMs = 10_000;
+    const run = (async (): Promise<BrowserAck | undefined> => {
+      const readPromise = write("command.read", { commandId: tracked.commandId }, tracked.context);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let receipt: unknown;
+      try {
+        receipt = await Promise.race([
+          readPromise,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(
+                Object.assign(Error("Browser command recovery timed out"), {
+                  clientCode: "TIMEOUT",
+                }),
+              );
+            }, deadlineMs);
+          }),
+        ]);
+      } catch (error) {
+        // 完成路径必须先核对 tracked 仍是当前未决打开；若原读已采纳或已切换会话，绝不重新置回 pendingOpen。
+        if (this.pendingOpen !== tracked || this.connection !== connection) {
+          if (
+            tracked.adopted &&
+            this.connection === connection &&
+            this.pages.some((p) => equal(p, tracked.adopted!.state!.fence.page))
+          ) {
+            return tracked.adopted;
+          }
+          return undefined;
+        }
+        if (record(error) && error.clientCode === "TIMEOUT") {
+          this.attachLateRead(tracked, readPromise);
+          throw Object.assign(Error("Browser command failed"), {
+            kind: "unknown",
+            requestId: tracked.commandId,
+          });
+        }
+        throw error;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      if (this.connection !== connection) throw Error("Browser disconnected");
+      if (this.pendingOpen !== tracked) {
+        // 原打开已被原读或更新会话消费，绝不能用迟到的旧回执覆盖当前页面。
+        if (
+          tracked.adopted &&
+          this.pages.some((p) => equal(p, tracked.adopted!.state!.fence.page))
+        ) {
+          return tracked.adopted;
+        }
+        return undefined;
+      }
+      const adopted = this.adoptOpenResult(tracked, receipt);
+      if (adopted) return adopted;
+      if (this.isCleanedOpenResult(tracked.commandId, receipt)) {
+        this.pendingOpen = undefined;
+        return undefined;
+      }
+      if (record(receipt)) {
+        const state = record(receipt.browserResult)
+          ? receipt.browserResult.admissionState
+          : receipt.admissionState;
+        if (state === "unknown") tracked.settledUnknown = true;
+      }
+      throw Object.assign(Error("Browser command failed"), {
+        kind: "unknown",
+        requestId: tracked.commandId,
+      });
+    })();
+    tracked.inFlight = run;
+    return run.finally(() => {
+      if (tracked.inFlight === run) tracked.inFlight = undefined;
     });
   }
   private publish(state: BrowserState, navigation?: BrowserUpdated["navigation"]) {
@@ -517,6 +599,7 @@ export class HostBrowser {
       });
     };
     let lastTimedOutRead: Promise<unknown> | undefined;
+    let timedOutLocally = false;
     while (
       record(result) &&
       result.admissionState === "pending" &&
@@ -524,6 +607,7 @@ export class HostBrowser {
     ) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
+        timedOutLocally = true;
         result = { admissionState: "unknown", commandId };
         break;
       }
@@ -533,6 +617,7 @@ export class HostBrowser {
       if (this.connection !== connection) throw Error("Browser disconnected");
       const pollRemaining = deadline - Date.now();
       if (pollRemaining <= 0) {
+        timedOutLocally = true;
         result = { admissionState: "unknown", commandId };
         break;
       }
@@ -542,6 +627,7 @@ export class HostBrowser {
         receipt = await raceDeadline(readPromise, pollRemaining);
       } catch (pollError) {
         if ((record(pollError) && pollError.clientCode === "TIMEOUT") || Date.now() >= deadline) {
+          timedOutLocally = true;
           lastTimedOutRead = readPromise;
           result = { admissionState: "unknown", commandId };
           break;
@@ -550,7 +636,7 @@ export class HostBrowser {
       }
       if (!record(receipt)) throw Error("Invalid browser receipt");
       if (receipt.admissionState === "notFound" || receipt.admissionState === "unknown") {
-        result = receipt;
+        result = record(receipt.browserResult) ? receipt.browserResult : receipt;
         break;
       }
       if (
@@ -563,17 +649,24 @@ export class HostBrowser {
       result = receipt.browserResult ?? receipt;
     }
     if (record(result) && result.admissionState === "pending") {
+      timedOutLocally = true;
       result = { admissionState: "unknown", commandId };
     }
     if (!record(result)) throw Error("Invalid browser receipt");
     const decision = commandDecision(result, "admit");
     if (decision.kind !== "continue") {
       if (method === "browser.session.open" && commandId) {
-        if (result.admissionState === "rejected" || result.admissionState === "notFound") {
+        if (this.isCleanedOpenResult(commandId, result)) {
           if (this.pendingOpen?.commandId === commandId) this.pendingOpen = undefined;
         } else {
-          // 10s 前台上限到期后保留原 commandId 与连接归属，接住迟到 accepted 回执或在刷新时核对，不丢失页面句柄。
-          this.trackUnresolvedOpen(commandId, connection, context, lastTimedOutRead);
+          // 仅在未拿到清理证明时保留原 commandId；Host 已结算的 UNKNOWN 标为 settledUnknown 停止后台刷读。
+          this.trackUnresolvedOpen(
+            commandId,
+            connection,
+            context,
+            !timedOutLocally && result.admissionState === "unknown",
+            lastTimedOutRead,
+          );
         }
       }
       // 拒绝回执没有 state，重新订阅读取已结算的状态，避免下一条操作读到 draining。

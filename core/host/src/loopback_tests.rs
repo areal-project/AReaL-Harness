@@ -3482,9 +3482,41 @@ async fn failed_browser_session_open_cleans_up_and_allows_immediate_retry() {
                 })
             };
 
-            write(&mut socket, open()).await;
+            let first_cmd = uuid::Uuid::new_v4();
+            let mut first_req = open();
+            first_req["commandId"] = json!(first_cmd);
+            write(&mut socket, first_req).await;
             let first = read(&mut socket).await;
             assert_eq!(first["result"]["admissionState"], "unknown", "{first}");
+            assert_eq!(first["result"]["error"]["code"], "PROVIDER_LOST", "{first}");
+            assert_eq!(first["result"]["state"]["cleanupConfirmed"], true, "{first}");
+            assert_eq!(first["result"]["state"]["phase"], "failed", "{first}");
+            let first_ack: areal_protocol::host::BrowserAck =
+                serde_json::from_value(first["result"].clone())
+                    .expect("cleaned unknown open must conform to BrowserAck schema");
+            assert_eq!(first_ack.state.as_ref().map(|s| s.cleanup_confirmed), Some(true));
+
+            write(
+                &mut socket,
+                json!({
+                    "version": 1,
+                    "id": "read-first-cleaned",
+                    "method": "command.read",
+                    "context": {
+                        "projectId": "project",
+                        "gatewayGeneration": ticket.generation,
+                        "serviceGeneration": "service",
+                        "grantRevision": 0
+                    },
+                    "params": { "commandId": first_cmd }
+                }),
+            )
+            .await;
+            let first_read = read(&mut socket).await;
+            assert_eq!(
+                first_read["result"]["browserResult"], first["result"],
+                "command.read must preserve cleaned unknown BrowserAck"
+            );
 
             write(&mut socket, open()).await;
             let second = read(&mut socket).await;
@@ -3673,10 +3705,31 @@ async fn rejected_persistent_workspace_open_releases_only_rejected_thread_and_pr
             assert_eq!(b_reopened["result"]["admissionState"], "accepted", "{b_reopened}");
             assert_eq!(b_reopened["result"]["state"]["phase"], "ready", "{b_reopened}");
 
-            // 6. 真正未知分支（Thread D 无任何清理确认）：必须保留占位锁，重试仍报 CONTROL_BUSY。
-            write(&mut socket, open_thread("thread-d", uuid::Uuid::new_v4())).await;
+            // 6. 真正未知分支（Thread D 无任何清理确认）：必须保留占位锁、不携带 cleanupConfirmed=true，重试仍报 CONTROL_BUSY。
+            let d_cmd = uuid::Uuid::new_v4();
+            write(&mut socket, open_thread("thread-d", d_cmd)).await;
             let d_unknown = read(&mut socket).await;
             assert_eq!(d_unknown["result"]["admissionState"], "unknown", "{d_unknown}");
+            assert!(
+                d_unknown["result"].get("state").is_none(),
+                "unconfirmed unknown open must not claim cleanupConfirmed: {d_unknown}"
+            );
+            write(
+                &mut socket,
+                json!({
+                    "version": 1,
+                    "id": "read-d-unknown",
+                    "method": "command.read",
+                    "context": ctx(),
+                    "params": { "commandId": d_cmd }
+                }),
+            )
+            .await;
+            let d_read = read(&mut socket).await;
+            assert!(
+                d_read["result"]["browserResult"].get("state").is_none(),
+                "command.read for unconfirmed unknown must not claim cleanupConfirmed: {d_read}"
+            );
 
             write(&mut socket, open_thread("thread-d", uuid::Uuid::new_v4())).await;
             let d_retry = read(&mut socket).await;

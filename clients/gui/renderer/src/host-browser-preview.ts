@@ -166,7 +166,7 @@ export function candidatePreview(
       throw Error("Stale browser page");
     if (operation === "state") {
       if (!current && browser.hasPendingOpen) {
-        await browser.reconcileOpen().catch(() => {});
+        await browser.reconcileOpen({ automatic: true }).catch(() => {});
       }
       return snapshot();
     }
