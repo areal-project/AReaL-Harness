@@ -1,0 +1,23 @@
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_6c796a52582d56::t_cfb65e110b561a 1393
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "dcaeff96d6ea8ce14c0f6ec7a36e85b31efa3ebe",
+  "prompts": {},
+  "sessions": {
+    "s_6c796a52582d56": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dab-e462-72c1-b3d9-78912f6733be",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_168e02fb9badfe": 5,
+    "t_cfb65e110b561a": 5
+  }
+}
