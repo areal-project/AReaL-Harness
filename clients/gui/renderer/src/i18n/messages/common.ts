@@ -1390,7 +1390,7 @@ export const commonMessages = {
   },
   "chat.side.inspectClose": { "zh-CN": "查看关闭状态", en: "Inspect close status" },
   "chat.side.cancelSend": { "zh-CN": "取消发送", en: "Cancel send" },
-  "chat.side.checkSend": { "zh-CN": "核对受理状态", en: "Check submission" },
+  "chat.side.checkSend": { "zh-CN": "查看发送结果", en: "Check submission" },
   "chat.side.noneSent": { "zh-CN": "暂无已发送的侧边聊天", en: "No Side Chats sent yet" },
   "chat.side.ownerMismatch": {
     "zh-CN": "侧边聊天的归属与当前来源不一致。",
