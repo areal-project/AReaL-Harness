@@ -1241,7 +1241,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["testing", "conversation", "recovery"],
     "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
-    "notes": "Elective headless Web live lost-send-stream control and withheld receipt. Use --mode live --case lost-send-stream --seed 17, add --mutation to check detection and shrinking."
+    "notes": "Elective headless Web. Use --mode live --case lost-send-stream --seed 17 for control and withheld receipt or --mode projection --case long-history|split-panel|failed-page. Add --mutation for negative controls and live shrinking, --runs 1..10 for repeated measurements."
   },
   {
     "script": "test:cockpit-boot",

@@ -5,10 +5,10 @@ import test from "node:test";
 import { planFor, validatePlan, OracleFailure } from "./plan.mts";
 import { cancelHeld, startProvider, firstDelta, answer } from "./provider.mts";
 import { router } from "./router.mts";
-import { scenarioHandles } from "./cleanup.mts";
+import { cleanupStack, scenarioHandles } from "./cleanup.mts";
 import { originalReceipt, resendOnRecovery, timedOut } from "./scenario.mts";
-import { identity, verdict } from "./report.mts";
-import { advance, projectionPlan } from "./test-fixtures/projection.mts";
+import { diagnostic, execute, identity, verdict } from "./report.mts";
+import { advance, project, projectionPlan } from "./test-fixtures/projection.mts";
 import { measure, summarize, type Sample } from "./scorecard.mts";
 import { duplicateDetected, minimizePlan } from "./minimize.mts";
 import type { Result } from "./live.mts";
@@ -49,8 +49,55 @@ test("renderer clock rejects invalid advances before touching the page", async (
   assert.deepEqual(times, [5999, 1]);
 });
 
+test("aborted preflight excludes pending mutations and counts no cleanup failures", async (t) => {
+  const out = await mkdtemp("/tmp/ck-preflight-");
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const signal = AbortSignal.abort();
+  for (const mode of ["projection", "live"]) {
+    const reportPath = join(out, mode, "report.json");
+    const samples: Sample[] = [];
+    const series = { reportPath, samples };
+    const status =
+      mode === "projection"
+        ? await project(projectionPlan("failed-page", 17, true), signal, series)
+        : await execute([planFor(17), planFor(17, "mutation")], signal, true, series);
+    assert.equal(status, 2);
+    const report = JSON.parse(await readFile(reportPath, "utf8"));
+    assert.equal(report.firstFailure.assertionId, "aborted");
+    assert.deepEqual(report.unreached, ["control", "mutation"]);
+    assert.equal(report.facts[1].status, "pending");
+    assert.equal(samples[0].mutation, "absent");
+    assert.deepEqual(report.scorecard.mutationCatchRate, { caught: 0, total: 0 });
+    assert.equal(report.scorecard.cleanupFailures, 0);
+    if (mode === "projection") assert.equal(report.cleanup.status, "passed");
+  }
+});
+
+test("partial setup checks only registered handles in reverse order", async () => {
+  const stack = cleanupStack();
+  stack.defer("vite", () => {});
+  stack.defer("http", () => {});
+  assert(!stack.complete);
+  await stack.close();
+  assert.deepEqual(stack.evidence.completed, ["http", "vite"]);
+  assert(stack.complete);
+  stack.evidence.completed.reverse();
+  assert(!stack.complete);
+});
+
+test("infrastructure diagnostics retain only known error IDs", () => {
+  const { signal } = new AbortController();
+  for (const id of [
+    "production-cockpit-exposure",
+    "missing-desktop-resources",
+    "missing-release-output",
+  ])
+    assert.equal(diagnostic(Error(id), signal, "release"), id);
+  assert.equal(diagnostic(Error("missing-file /private/path"), signal, "fixture"), "fixture");
+});
+
 test("scorecard keeps the first failure, counts missed mutations and stops on failed cleanup", async (t) => {
-  const failure = { kind: "business", action: "control", assertionId: "selection" } as const;
+  const failure = { kind: "business", action: "mutation", assertionId: "mutationEscaped" } as const;
   const sample: Sample = {
     failure,
     durationMs: 90,

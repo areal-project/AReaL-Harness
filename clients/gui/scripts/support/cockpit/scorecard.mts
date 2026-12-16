@@ -11,6 +11,12 @@ export type Sample = {
   releaseExclusionClean: boolean;
 };
 
+export function mutationOutcome(facts: { id: string; status: string }[]): Sample["mutation"] {
+  const mutation = facts.find((fact) => fact.id === "mutation");
+  if (!mutation || mutation.status === "pending") return "absent";
+  return mutation.status === "passed" ? "caught" : "missed";
+}
+
 function distribution(values: number[]) {
   if (!values.length) return null;
   const sorted = values.toSorted((a, b) => a - b);

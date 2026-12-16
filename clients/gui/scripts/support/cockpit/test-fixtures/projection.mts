@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import type { Page } from "../../../../app/node_modules/playwright-core/index.js";
 import { gui, playwright } from "../../journey-fixture.mjs";
@@ -9,8 +11,8 @@ import { cleanupStack, contextCloser } from "../cleanup.mts";
 import { environment } from "../live.mts";
 import { hash, oracle, OracleFailure, type Failure } from "../plan.mts";
 import { checkRelease } from "../release.mts";
-import { identity } from "../report.mts";
-import { summarize, type Series } from "../scorecard.mts";
+import { diagnostic, identity } from "../report.mts";
+import { mutationOutcome, summarize, type Series } from "../scorecard.mts";
 
 const mutations = {
   "long-history": "readingAnchor",
@@ -178,14 +180,10 @@ async function failedPage(page: Page, mutation: boolean, observe: Observe) {
   const open = page.getByRole("button", { name: "打开浏览器" });
   await open.waitFor();
   const notice = page.getByText("页面操作未确认，请检查页面状态。", { exact: true });
-  if (mutation) {
-    assert(await notice.isVisible());
-    await notice.evaluate((node) => {
-      node.hidden = true;
-    });
-  }
+  const swallowed = await page.locator("#root").getAttribute("data-swallowed");
+  assert.equal(swallowed, mutation ? "PROVIDER_LOST" : null);
   const visible = await notice.isVisible();
-  observe("failure", { code: "PROVIDER_LOST", visible });
+  observe("failure", { code: "PROVIDER_LOST", swallowed, visible });
   oracle(visible, "failureNotice");
   oracle((await open.isEnabled()) && !(await retry.isVisible()), "retryAvailable");
   await open.click();
@@ -260,32 +258,61 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
   try {
     signal.throwIfAborted();
     release = await checkRelease();
+    signal.throwIfAborted();
+    // 独立服务模式下 Vite 收到 SIGTERM 会直接退出。由 CLI 持有监听端口，先清理再落盘。
     const vite = await createRendererSmokeServer({
       entry: "test-fixtures/cockpit.html",
-      server: { watch: null, hmr: false },
+      server: { middlewareMode: true, watch: null, hmr: false },
     });
-    stack.defer("vite", () => vite.close());
-    await vite.listen();
-    const url = "http://127.0.0.1:" + vite.httpServer.address().port;
+    stack.defer("vite", async () => {
+      try {
+        // 冷启动中断时，等预构建写完再删缓存，避免后台写入重新创建目录。
+        const deps = vite.environments.client.depsOptimizer?.metadata.discovered ?? {};
+        await Promise.all(Object.values(deps).map((dep) => dep.processing));
+      } finally {
+        await vite.close();
+      }
+    });
+    signal.throwIfAborted();
+    const server = createServer(vite.middlewares);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    stack.defer("http", () => server[Symbol.asyncDispose]());
+    signal.throwIfAborted();
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const url = "http://127.0.0.1:" + address.port;
     const scratch = await mkdtemp("/tmp/ck-projection-");
     stack.defer("scratch", () => rm(scratch, { recursive: true, force: true }));
     const env = environment(scratch);
     await mkdir(env.HOME, { recursive: true });
     await mkdir(env.TMPDIR);
+    await mkdir(env.XDG_RUNTIME_DIR, { recursive: true, mode: 0o700 });
+    signal.throwIfAborted();
     const browser = await playwright.chromium.launch({
       env,
       executablePath: env.AREAL_CHROMIUM,
       headless: true,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+      args: [
+        "--disable-background-networking",
+        "--no-proxy-server",
+        "--password-store=basic",
+        "--use-mock-keychain",
+      ],
+      timeout: 30000,
     });
     stack.defer("browser", () => browser.close());
     for (const fact of facts) {
       signal.throwIfAborted();
       stage = fact.id;
-      reached.push(stage);
-      fact.status = "failed";
       const context = await browser.newContext({ viewport, locale: "zh-CN" });
       const close = contextCloser(context);
       stack.defer(stage, close);
+      reached.push(stage);
+      fact.status = "failed";
       const abort = () => void close().catch(() => {});
       signal.addEventListener("abort", abort, { once: true });
       const watchdog = setTimeout(abort, 30000);
@@ -336,22 +363,25 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
     }
   } catch (error) {
     firstFailure =
-      error instanceof OracleFailure
+      error instanceof OracleFailure && !signal.aborted
         ? { kind: "business", action: stage, assertionId: error.message }
-        : { kind: "infrastructure", action: stage, assertionId: release ? "fixture" : "release" };
+        : {
+            kind: "infrastructure",
+            action: stage,
+            assertionId: diagnostic(error, signal, release ? "fixture" : "release"),
+          };
   } finally {
     await stack.close();
   }
   const cleanup = stack.evidence;
-  const expected = [...reached.toReversed(), "browser", "scratch", "vite"];
-  const clean = !cleanup.failures.length && cleanup.completed.join() === expected.join();
+  const clean = stack.complete;
   cleanup.status = clean ? "passed" : "failed";
   if (!firstFailure && !clean)
     firstFailure = { kind: "infrastructure", action: stage, assertionId: "cleanup" };
   const status = !firstFailure ? "passed" : firstFailure.kind === "business" ? "failed" : "blocked";
   series.samples.push({
     durationMs: Math.round(performance.now() - started),
-    mutation: !plan.mutation ? "absent" : facts[1].status === "passed" ? "caught" : "missed",
+    mutation: mutationOutcome(facts),
     failure: firstFailure,
     cleanupFailures: clean ? 0 : Math.max(1, cleanup.failures.length),
     releaseExclusionClean: Boolean(release),

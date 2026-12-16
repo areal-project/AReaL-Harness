@@ -97,8 +97,15 @@ export function cleanupStack() {
     defer(name: string, close: () => unknown) {
       handles.push({ name, close });
     },
+    get complete() {
+      return (
+        evidence.failures.length === 0 &&
+        evidence.completed.length === handles.length &&
+        handles.every(({ name }, index) => evidence.completed.at(-1 - index) === name)
+      );
+    },
     async close() {
-      for (const handle of handles.reverse()) {
+      for (const handle of handles.toReversed()) {
         try {
           await handle.close();
           evidence.completed.push(handle.name);

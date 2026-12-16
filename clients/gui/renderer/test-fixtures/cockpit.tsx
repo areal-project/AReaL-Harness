@@ -204,6 +204,15 @@ function FailedPage() {
   const { projectId, threadId } = owner("retry");
   const [page, select] = useState("");
   const launch = useBrowserLaunch(projectId, threadId, "generation", !page, open, select);
+  async function ready() {
+    try {
+      await launch.ready();
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "PROVIDER_LOST"))
+        throw error;
+      evidence.swallowed = error.code;
+    }
+  }
   useLayoutEffect(() => {
     launch.queue(true);
   }, []);
@@ -218,7 +227,12 @@ function FailedPage() {
           pageId={page}
         />
       ) : (
-        <RuntimePanel projectId={projectId} threadId={threadId} request={runtime} launch={launch} />
+        <RuntimePanel
+          projectId={projectId}
+          threadId={threadId}
+          request={runtime}
+          launch={mutation ? { ...launch, ready } : launch}
+        />
       )}
     </main>
   );

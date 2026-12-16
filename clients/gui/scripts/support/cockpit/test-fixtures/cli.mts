@@ -6,7 +6,8 @@ import { execute } from "../report.mts";
 import { measure } from "../scorecard.mts";
 
 const controller = new AbortController();
-for (const name of ["SIGINT", "SIGTERM"] as const) process.on(name, () => controller.abort());
+for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+  process.on(name, () => controller.abort());
 
 try {
   const { values, tokens } = parseArgs({

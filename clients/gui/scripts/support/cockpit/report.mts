@@ -9,7 +9,15 @@ import { hash, validatePlan, type Plan, type Failure } from "./plan.mts";
 import { duplicateDetected, minimizePlan, reproduces } from "./minimize.mts";
 import { cleanScenario } from "./cleanup.mts";
 import { checkRelease } from "./release.mts";
-import { summarize, type Series } from "./scorecard.mts";
+import { mutationOutcome, summarize, type Series } from "./scorecard.mts";
+
+export function diagnostic(error: unknown, signal: AbortSignal, fallback: string) {
+  if (signal.aborted || (error instanceof Error && error.name === "AbortError")) return "aborted";
+  return error instanceof Error &&
+    /^(missing-[a-z-]+|production-cockpit-exposure|unprivileged-user-required)$/.test(error.message)
+    ? error.message
+    : fallback;
+}
 
 export function identity() {
   const data = JSON.parse(process.env.AREAL_VERIFICATION_IDENTITY ?? "{}");
@@ -194,11 +202,13 @@ export async function execute(
   try {
     await write("plan.json", inputs[0]);
     await writeFile(events, "", { flag: "wx", mode: 0o600 });
+    signal.throwIfAborted();
     report.build = await builds();
     for (const [index, plan] of inputs.entries()) {
       stage = plan.variant;
       const name = index === 0 ? "plan.json" : stage + "-plan.json";
       if (index !== 0) await write(name, plan);
+      signal.throwIfAborted();
       report.reached.push(stage);
       report.unreached.shift();
       const fact = facts[index];
@@ -236,13 +246,7 @@ export async function execute(
     }
     signal.throwIfAborted();
   } catch (error) {
-    const id =
-      error instanceof Error &&
-      /^(missing-[a-z-]+|production-cockpit-exposure|unprivileged-user-required)$/.test(
-        error.message,
-      )
-        ? error.message
-        : "incomplete";
+    const id = diagnostic(error, signal, "incomplete");
     const cause = attempts.at(-1)?.failure;
     report.firstFailure ??=
       cause?.kind === "infrastructure"
@@ -258,11 +262,10 @@ export async function execute(
       : report.firstFailure || !clean
         ? "failed"
         : "passed";
-  const mutation = shrink && facts.find((fact) => fact.id === "mutation");
   series.samples.push({
     durationMs: Math.round(performance.now() - started),
     failure: report.firstFailure,
-    mutation: !mutation ? "absent" : mutation.status === "passed" ? "caught" : "missed",
+    mutation: shrink ? mutationOutcome(facts) : "absent",
     cleanupFailures: cleanups.filter((item) => !cleanScenario(item)).length,
     releaseExclusionClean: Boolean(report.build?.release),
   });
