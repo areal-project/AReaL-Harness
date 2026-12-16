@@ -1,0 +1,61 @@
+core/local-service/src/spec.rs
+  s_eab9d01864c048::t_434ee824a27930 590-599,606-632
+  s_eab9d01864c048::t_e51c455bbb79e6 475-477,600-605
+  s_eab9d01864c048::t_74a5263b797b88 471-474,478-479,481
+  s_eab9d01864c048::t_bbac434a9a454b 589
+core/local-service/Cargo.toml
+  s_eab9d01864c048::t_434ee824a27930 13
+clients/cli/src/acp/server.rs
+  s_eab9d01864c048::t_e51c455bbb79e6 2026-2029
+core/host/src/launch.rs
+  s_eab9d01864c048::t_434ee824a27930 72-75,1218-1221,1223-1227,1232-1235,1238-1241,1243-1245,1254-1261
+  s_eab9d01864c048::t_74a5263b797b88 107,1236-1237
+  s_eab9d01864c048::t_9739a7e9157cb7 1222,1242
+  s_eab9d01864c048::t_e51c455bbb79e6 77-92,1228-1231,1246-1253
+  s_eab9d01864c048::t_74956f0b5e2391 1262
+clients/cli/src/acp/backend.rs
+  s_eab9d01864c048::t_c851621babc974 70-94,685,689-692,1697-1729
+  s_eab9d01864c048::t_e51c455bbb79e6 693-696,1183,1311-1314
+  s_eab9d01864c048::t_d6c8146212ef2f 1307-1310,1315-1316,1730
+  s_eab9d01864c048::t_57a08185f0254b 1306,1731
+clients/cli/src/acp/tests.rs
+  s_eab9d01864c048::t_e51c455bbb79e6 2230-2233,3486-3491,3497-3500,3505-3510,3516-3520,3522-3524,3528-3537
+  s_eab9d01864c048::t_d6c8146212ef2f 3478-3485,3492-3496,3501-3504,3511-3515,3521,3525-3527,3538
+  s_eab9d01864c048::t_e22133f3ef7c6b 3539-3541
+core/service-host/src/launcher.rs
+  s_eab9d01864c048::t_e51c455bbb79e6 1276-1282
+  s_eab9d01864c048::t_434ee824a27930 359-360,363-369,939,1270-1275,1283-1285
+  s_eab9d01864c048::t_74a5263b797b88 361-362
+  s_eab9d01864c048::t_dbd61d6c2de40b 1286
+clients/cli/src/acp/mod.rs
+  s_eab9d01864c048::t_e51c455bbb79e6 38-42
+clients/cli/src/acp/protocol.rs
+  s_eab9d01864c048::t_d6c8146212ef2f 1422-1426,1435-1451,1456-1457,1629-1631,1733
+  s_eab9d01864c048::t_e51c455bbb79e6 133-154,160-161,222,1174,1248,1427-1434,1452-1455
+Cargo.lock
+  s_eab9d01864c048::t_950ff825f67ca0 338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "03a5caa617e636b79b5fbdb9551a73c74981aeb9",
+  "prompts": {},
+  "sessions": {
+    "s_eab9d01864c048": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27e42-10cb-7420-b8ea-d65c7d3ba6cc",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_434ee824a27930": 2,
+    "t_74a5263b797b88": 2,
+    "t_9739a7e9157cb7": 2,
+    "t_c851621babc974": 2,
+    "t_d6c8146212ef2f": 2,
+    "t_e51c455bbb79e6": 2
+  }
+}
