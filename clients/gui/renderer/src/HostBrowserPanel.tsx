@@ -150,6 +150,20 @@ export function HostBrowserPanel({
     setPicking(false);
     setTools(false);
   }, [selected, snapshot?.pageGeneration, snapshot?.documentGeneration]);
+  const control = snapshot?.browser?.control;
+  // 接管会先撤回旧帧，普通 JPEG 订阅也会在命令排空时暂时清屏。
+  const pickUnavailable =
+    !snapshot?.browser ||
+    snapshot.phase === "failed" ||
+    control === "agent" ||
+    control === "closed" ||
+    (!ready && !(busy && !interactive));
+  useEffect(() => {
+    if (pickUnavailable) {
+      selectionAttempt.current++;
+      setPicking(false);
+    }
+  }, [pickUnavailable]);
   const documentGeneration = snapshot?.documentGeneration,
     pageGeneration = snapshot?.pageGeneration;
   useEffect(() => {

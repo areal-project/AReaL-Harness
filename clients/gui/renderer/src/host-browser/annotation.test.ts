@@ -24,7 +24,9 @@ const mediaRef = "areal://blob/" + "a".repeat(64);
 const command = "browser.annotation.command",
   query = "browser.annotation.query";
 
-function fixture(options: { revoked?: boolean; invalid?: boolean; disabled?: boolean } = {}) {
+function fixture(
+  options: { revoked?: boolean; invalid?: boolean; disabled?: boolean; interactive?: boolean } = {},
+) {
   const writes: BrowserAnnotationCommandParams[] = [];
   const intents: string[] = [];
   const browser = new HostBrowser({
@@ -85,9 +87,26 @@ function fixture(options: { revoked?: boolean; invalid?: boolean; disabled?: boo
       },
     },
     new Set(options.disabled ? [] : [command, query]),
+    options.interactive,
   );
   return { browser, writes, intents };
 }
+
+test.each([true, false])(
+  "style capture forwards explicit intent only on interactive desktop (%s)",
+  async (interactive) => {
+    const { browser, writes } = fixture({ interactive });
+    await annotation.run(browser, fence, begin);
+    const after = { ...owner, operation: "captureStyleTrialAfter" as const, trialId };
+    await annotation.run(browser, fence, after);
+    await annotation.run(browser, fence, { ...after, userIntent: true });
+    const strict = { op: after.operation, fence, trialId, revision: 1 };
+    expect(writes.slice(1)).toEqual([
+      strict,
+      interactive ? { ...strict, userIntent: true } : strict,
+    ]);
+  },
+);
 
 test("seven fenced writes and one read-only query use confirmed trial revisions", async () => {
   const { browser, writes, intents } = fixture();

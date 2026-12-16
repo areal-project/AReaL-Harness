@@ -1090,6 +1090,46 @@ mod tests {
         }
     }
     #[test]
+    fn browser_pick_intent_requires_an_explicit_supported_capture() {
+        let page = json!({"target":{"projectId":"p","threadId":"t","serviceGeneration":"s"},"pageId":uuid(),"providerGeneration":uuid(),"sessionId":uuid()});
+        let fence = json!({"page":page,"documentGeneration":1,"pageGeneration":1,"controlEpoch":1});
+        for (method, mut params, supported) in [
+            (
+                "browser.capture",
+                json!({"mode":"viewport","fence":fence}),
+                true,
+            ),
+            (
+                "browser.capture",
+                json!({"mode":"element","selectionId":uuid(),"fence":fence}),
+                true,
+            ),
+            (
+                "browser.capture",
+                json!({"mode":"region","rect":{"x":0,"y":0,"width":50,"height":20},"fence":fence}),
+                false,
+            ),
+            (
+                "browser.annotation.command",
+                json!({"op":"captureStyleTrialAfter","trialId":uuid(),"revision":1,"fence":fence}),
+                true,
+            ),
+            (
+                "browser.annotation.command",
+                json!({"op":"undoStyleTrial","trialId":uuid(),"revision":1,"fence":fence}),
+                false,
+            ),
+        ] {
+            assert!(validate(method, &params).is_ok());
+            params["userIntent"] = json!(false);
+            assert!(validate(method, &params).is_err());
+            params["userIntent"] = json!(true);
+            assert_eq!(validate(method, &params).is_ok(), supported);
+            params["interactiveCapture"] = json!(true);
+            assert!(validate(method, &params).is_err());
+        }
+    }
+    #[test]
     fn desktop_input_is_closed_and_hybrid_is_opt_in() {
         let page = json!({"target":{"projectId":"p","threadId":"t","serviceGeneration":"s"},"pageId":uuid(),"providerGeneration":uuid(),"sessionId":uuid()});
         let fence = json!({"page":page,"documentGeneration":1,"pageGeneration":1,"controlEpoch":1});

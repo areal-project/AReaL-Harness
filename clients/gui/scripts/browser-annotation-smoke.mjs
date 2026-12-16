@@ -21,6 +21,7 @@ await withBrowserCandidate({
   },
   async run({
     human,
+    open,
     request,
     write,
     grant,
@@ -139,6 +140,22 @@ await withBrowserCandidate({
       assert.equal(forged.error?.code, "INVALID_PARAMS");
     }
     assert.equal(captureCount(), attempts);
+    // 首个页面由 Unix 连接打开。即使桌面接管并取得有效授权，也不能补发页面创建时缺失的桌面票据。
+    const localPick = { mode: "viewport", fence, userIntent: true };
+    const localKey = randomUUID();
+    await grant({ method: "browser.capture", params: localPick, commandId: localKey });
+    const refused = await request("browser.capture", localPick, context, localKey);
+    assert.equal(refused.error?.code, "FORBIDDEN");
+    assert.equal(captureCount(), attempts);
+    const ended = await write("browser.close", { fence, userIntent: true, scope: "page" });
+    assert.equal(ended.state.cleanupConfirmed, true);
+    const desktop = await write("browser.session.open", open);
+    const taken = await write("browser.control.take", {
+      fence: desktop.state.fence,
+      userIntent: true,
+    });
+    assert.equal(taken.state.owner, "human");
+    fence = taken.state.fence;
     for (const name of Object.keys(fixtures)) {
       const navigation = await write("browser.page.command", {
         op: "navigate",

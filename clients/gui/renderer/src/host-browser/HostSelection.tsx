@@ -113,7 +113,11 @@ export function HostSelection({ selection, services, action, done }: Props) {
     const result = await services.preview(
       op === "applyStyleTrial"
         ? { ...scope, operation: op, property, value }
-        : { ...scope, operation: op, userIntent: op === "captureStyleTrialAfter" },
+        : {
+            ...scope,
+            operation: op,
+            ...(op === "captureStyleTrialAfter" ? { userIntent: true as const } : {}),
+          },
     );
     if (op === "captureStyleTrialAfter") await show(result);
     await refresh(trial.trialId);

@@ -194,8 +194,8 @@ export const errorMessages = {
     en: "This item no longer exists or can't be opened right now.",
   },
   "errors.CAPTURE_BLOCKED": {
-    "zh-CN": "无法截取页面。表单中可能有密码框，或页面仍在变化。",
-    en: "Couldn't capture the page. A form may contain a password field, or the page may still be changing.",
+    "zh-CN": "无法截取页面。表单或其他内容可能受保护，或页面仍在变化。",
+    en: "Couldn't capture the page. Forms or other content may be protected, or the page may still be changing.",
   },
   "errors.CONTROL_BUSY": {
     "zh-CN": "浏览器正忙，请稍后再试。",

@@ -284,7 +284,7 @@ export async function electronCandidate({
     await pickButton();
     await page
       .getByRole("alert")
-      .filter({ hasText: /密码框|password field/ })
+      .filter({ hasText: /无法截取页面|Couldn't capture the page/ })
       .waitFor();
     assert.equal(await page.getByRole("button", picker).getAttribute("aria-pressed"), "false");
     assert.equal(await page.locator(".browser-helper").count(), 0);

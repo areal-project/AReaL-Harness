@@ -330,6 +330,33 @@ scenario(
     assert.equal(await s.pixels("png"), undefined);
     assert.equal(await s.pixels("jpeg", undefined, "localPick"), undefined);
     assert.ok((await pick())?.length);
+    await page.setContent(
+      search +
+        '<input type="password" autocomplete="section-login current-password" value="fixture">',
+    );
+    await page.locator('input[type="password"]').evaluate((input) => {
+      input.type = "text";
+    });
+    assert.equal(await pick(), undefined, "revealed password");
+    for (const field of [
+      '<input autocomplete="section-login CURRENT-password">',
+      '<textarea autocomplete="new-password"></textarea>',
+      '<div contenteditable autocomplete="one-time-code"></div>',
+      '<div role="textbox" autocomplete="billing cc-number"></div>',
+      '<input autocomplete="cc-csc">',
+      "<style>input { -webkit-text-security: disc }</style><input>",
+    ]) {
+      for (const html of [
+        field,
+        `<div id="host"></div><script>host.attachShadow({mode:"open"}).innerHTML=${JSON.stringify(field)}</script>`,
+        `<iframe srcdoc='${field}'></iframe>`,
+      ]) {
+        await page.setContent(html);
+        assert.equal(await pick(), undefined, html);
+      }
+    }
+    await page.setContent(search + '<input autocomplete="section-current-password username">');
+    assert.ok((await pick())?.length);
     for (const unsafe of [
       "<input type=PassWord>",
       '<iframe srcdoc="<input type=password>"></iframe>',

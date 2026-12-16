@@ -416,6 +416,10 @@ impl Page {
                 .await;
         }
         let mut input = params.clone();
+        input
+            .as_object_mut()
+            .context("INVALID_PARAMS")?
+            .remove("interactiveCapture");
         input["commandId"] = json!(command);
         if required.contains(&Permission::InteractiveCapture) {
             input["interactiveCapture"] = json!(true);

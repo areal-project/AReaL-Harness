@@ -9,6 +9,23 @@ function startGuard(localPick: boolean) {
   const roots = new Set<Document | ShadowRoot>();
   const sensitive =
     /password|passcode|secret|token|api.?key|credit.?card|cvv|authorization|one.?time.?code|\botp\b|credential/i;
+  function protectedField(element: Element) {
+    if (element.matches('input[type="password" i]')) return true;
+    if (!element.matches("input,textarea,[contenteditable],[role=textbox i],[role=searchbox i]"))
+      return false;
+    // 显示密码后 type 可能已变成 text。按完整的自动填充词及实际遮蔽样式判断。
+    const tokens = element
+      .getAttribute("autocomplete")
+      ?.toLowerCase()
+      .split(/[\t\n\f\r ]+/);
+    return (
+      tokens?.some((token) =>
+        ["current-password", "new-password", "one-time-code", "cc-number", "cc-csc"].includes(
+          token,
+        ),
+      ) || getComputedStyle(element).getPropertyValue("-webkit-text-security") !== "none"
+    );
+  }
   function scan(root: Document | ShadowRoot, initial: boolean): boolean {
     if (initial) {
       roots.add(root);
@@ -21,11 +38,11 @@ function startGuard(localPick: boolean) {
     } else if (!roots.has(root)) return false;
     for (const element of root.querySelectorAll("*")) {
       if (
-        element.matches(
-          localPick
-            ? 'input[type="password" i]'
-            : "input,textarea,select,[contenteditable],[role=textbox],[role=searchbox]",
-        )
+        localPick
+          ? protectedField(element)
+          : element.matches(
+              "input,textarea,select,[contenteditable],[role=textbox],[role=searchbox]",
+            )
       )
         return false;
       if (

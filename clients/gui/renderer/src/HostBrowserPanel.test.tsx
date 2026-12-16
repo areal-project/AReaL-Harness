@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { HostBrowser } from "@areal/client";
 import { profile } from "./host-browser/profile.js";
 import { HostBrowserPanel } from "./HostBrowserPanel.js";
@@ -11,10 +11,26 @@ const hooks = vi.hoisted(() => ({
   cursor: 0,
   effects: [] as (() => void)[],
   devtools: () => {},
+  pick: () => {},
+  busy: false,
+  picking: false,
 }));
+afterEach(() => {
+  hooks.slots.length = 0;
+  hooks.effects.length = 0;
+  vi.unstubAllGlobals();
+});
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
-  useEffect: (effect: () => void) => hooks.effects.push(effect),
+  useRef: (initial: unknown) => (hooks.slots[hooks.cursor++] ??= { current: initial }),
+  useEffect: (effect: () => void, deps: unknown[]) => {
+    const key = hooks.cursor++;
+    const previous = hooks.slots[key] as unknown[] | undefined;
+    if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) {
+      hooks.slots[key] = deps;
+      hooks.effects.push(effect);
+    }
+  },
   useState: (initial: unknown) => {
     const key = hooks.cursor++;
     if (!(key in hooks.slots)) hooks.slots[key] = initial;
@@ -33,11 +49,165 @@ vi.mock("@areal/ui", () => ({
   ),
 }));
 vi.mock("./host-browser/BrowserToolbar.js", () => ({
-  BrowserToolbar: ({ run }: { run: (operation: "devtools") => void }) => {
+  BrowserToolbar: ({
+    run,
+    picking,
+    busy,
+  }: {
+    run: (operation: "devtools" | "pick") => void;
+    picking: boolean;
+    busy: boolean;
+  }) => {
     hooks.devtools = () => run("devtools");
+    hooks.pick = () => run("pick");
+    hooks.picking = picking;
+    hooks.busy = busy;
     return null;
   },
 }));
+
+async function openPicker() {
+  const keyboard = new EventTarget();
+  vi.stubGlobal("window", keyboard);
+  const image = { width: 800, height: 600 } as ImageBitmap;
+  const canvas = {
+    width: 800,
+    height: 600,
+    getContext: () => ({ drawImage() {} }),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+  };
+  let control = "human",
+    phase = "ready";
+  let refresh = () => {};
+  let frame: (image?: ImageBitmap) => void = () => {};
+  let complete!: (result: { captureId: string }) => void;
+  let reject!: (cause: Error) => void;
+  const capture = new Promise<{ captureId: string }>((resolve, fail) => {
+    complete = resolve;
+    reject = fail;
+  });
+  const operations: string[] = [];
+  const services: Pick<PlatformServices, "preview" | "browserFrames" | "onPreviewEvent"> = {
+    async preview(request: PreviewRequest) {
+      operations.push(request.operation);
+      if (request.operation === "captureRegion") return capture;
+      return {
+        phase,
+        browser: control ? { pageId: "page", control } : null,
+        pageGeneration: 1,
+        documentGeneration: 1,
+        controlEpoch: 1,
+      };
+    },
+    browserFrames(listener) {
+      frame = listener;
+      return () => {};
+    },
+    onPreviewEvent(listener) {
+      refresh = () => listener({});
+      return () => {};
+    },
+  };
+  let click = () => {};
+  // 静态渲染不会挂载 DOM，给实际画布回调提供可映射的帧和尺寸。
+  function Panel() {
+    const tree = HostBrowserPanel({
+      services: services as PlatformServices,
+      projectId: "p",
+      threadId: "t",
+      pageId: "page",
+    });
+    const view = tree.props.children.find(
+      (child: React.ReactElement<{ className?: string }>) =>
+        child?.props?.className === "browser-view",
+    );
+    const element = view.props.children.find(
+      (child: React.ReactElement) => child?.type === "canvas",
+    );
+    element.props.ref.current = canvas;
+    click = () =>
+      element.props.onClick({ isTrusted: true, currentTarget: canvas, clientX: 20, clientY: 20 });
+    return tree;
+  }
+  const render = () => {
+    hooks.cursor = 0;
+    const html = renderToStaticMarkup(<Panel />);
+    for (const effect of hooks.effects.splice(0)) effect();
+    return html;
+  };
+  render();
+  frame(image);
+  await Promise.resolve();
+  render();
+  hooks.pick();
+  await Promise.resolve();
+  expect(render()).toContain("browser-helper");
+  return {
+    keyboard,
+    frame,
+    click,
+    reject,
+    complete,
+    operations,
+    render,
+    async update(owner: string, nextPhase = "ready") {
+      control = owner;
+      phase = nextPhase;
+      refresh();
+      await Promise.resolve();
+      render();
+    },
+    async expectExit() {
+      await vi.waitFor(() => expect(render()).not.toContain("data-picking"));
+      expect(hooks.picking).toBe(false);
+      expect(render()).not.toContain("browser-helper");
+    },
+  };
+}
+
+test.each([
+  ["agent", "ready"],
+  ["closed", "ready"],
+  ["human", "failed"],
+  ["", "ready"],
+])("picker exits on control '%s' and phase %s", async (owner, phase) => {
+  const panel = await openPicker();
+  await panel.update(owner, phase);
+  await panel.expectExit();
+});
+
+test.each(["frame loss", "Escape"])("picker exits on %s", async (reason) => {
+  const panel = await openPicker();
+  if (reason === "frame loss") panel.frame();
+  else panel.keyboard.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  await panel.expectExit();
+});
+
+test.each(["rejection", "control loss"])(
+  "in-flight pick survives draining and exits on %s",
+  async (reason) => {
+    const panel = await openPicker();
+    panel.click();
+    await panel.update("transferring", "draining");
+    expect(panel.render()).toContain('data-picking="true"');
+    expect(hooks.picking).toBe(true);
+    if (reason === "rejection") {
+      panel.reject(Object.assign(Error(), { code: "CAPTURE_BLOCKED" }));
+      await panel.expectExit();
+      expect(panel.render()).toContain('role="alert"');
+    } else {
+      await panel.update("agent");
+      await panel.expectExit();
+      panel.complete({ captureId: "late" });
+      await vi.waitFor(() => {
+        panel.render();
+        expect(hooks.busy).toBe(false);
+      });
+    }
+    expect(panel.operations.filter((op) => op === "captureRegion")).toHaveLength(1);
+    expect(panel.operations).not.toContain("selectElement");
+  },
+);
 
 test("failed page and profile rejection share one actionable notice", async () => {
   const target = { projectId: "p", serviceGeneration: "core", threadId: "t" };
