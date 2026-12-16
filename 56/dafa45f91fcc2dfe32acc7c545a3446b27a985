@@ -1,0 +1,25 @@
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_dd1dcde8adc917::t_93ac61a3709777 26
+clients/gui/renderer/src/app-shell/SidePane.tsx
+  s_dd1dcde8adc917::t_c9eded616d9184 122-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "56dafa45f91fcc2dfe32acc7c545a3446b27a985",
+  "prompts": {},
+  "sessions": {
+    "s_dd1dcde8adc917": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2790e-0d98-7ed2-a4db-26ca10cd8672",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_93ac61a3709777": 2,
+    "t_c9eded616d9184": 2
+  }
+}

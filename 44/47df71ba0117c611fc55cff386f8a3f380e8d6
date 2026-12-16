@@ -1,0 +1,19 @@
+clients/gui/scripts/browser-diagnostics-contract.test.cjs
+  s_e54400dd52aaed::t_d2d6ddf65f4dde 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "4447df71ba0117c611fc55cff386f8a3f380e8d6",
+  "prompts": {},
+  "sessions": {
+    "s_e54400dd52aaed": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27981-7536-7852-bb86-00c825c2bd55",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

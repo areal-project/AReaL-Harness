@@ -1,0 +1,42 @@
+clients/gui/scripts/support/acceptance-binary.test.mjs
+  s_5f0d390b301232::t_f1721423d0101e 3-4,7,37-41,43-62,64-66,68-70
+  s_5f0d390b301232::t_12b22f0eb2275b 42,63,67
+scripts/tests/test_ci_contracts.py
+  s_5f0d390b301232::t_f1721423d0101e 1032-1050,1054-1058,1061-1062,1064,1066-1076,1079-1104,1108-1115
+  s_5f0d390b301232::t_61e0693318b327 761-767,1051-1053,1059-1060,1063,1065,1077-1078,1105-1107,3202,3231-3237,3239-3240,3250,3592,3623
+scripts/tests/test_core_cache.py
+  s_5f0d390b301232::t_f1721423d0101e 798-799,1050-1053,1097-1100,1472,1477,1492
+.github/workflows/gui.yml
+  s_5f0d390b301232::t_171733c7895a47 1134-1148
+clients/gui/scripts/support/acceptance-binary.mjs
+  s_5f0d390b301232::t_6a1d2fb6ca9ef1 3,28-55
+docs/development/testing.en.md
+  s_5f0d390b301232::t_26ee8c6898a7b9 103-104
+docs/development/testing.md
+  s_5f0d390b301232::t_58280dd8ee6b7a 101-102
+scripts/ci-scope.py
+  s_5f0d390b301232::t_b87a18c803895e 416-425,438-455,460-462,780,785,795,801-808,818-819,948-949,958,975,1664-1672
+scripts/core-cache.py
+  s_5f0d390b301232::t_d9a0ef8b748f3f 89,380
+scripts/shared-host-schedule-smoke.mjs
+  s_5f0d390b301232::t_8d510002a98f7f 9,375
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b9ecd50185208bbc7e2c5b1a612b4caad7578335",
+  "prompts": {},
+  "sessions": {
+    "s_5f0d390b301232": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27964-1d11-7302-a33e-e1e6d44f24c9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_f1721423d0101e": 2
+  }
+}

@@ -1,0 +1,26 @@
+clients/gui/renderer/src/lib/streamingFrameCoalescer.ts
+  s_a797e87dc35891::t_7ded84c6f36fe2 21-22,179
+clients/gui/renderer/src/lib/streamingFrameCoalescer.test.ts
+  s_a797e87dc35891::t_7ded84c6f36fe2 173-174
+clients/gui/scripts/web-journeys.mjs
+  s_a797e87dc35891::t_7ded84c6f36fe2 693-705
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "4abe7a3766ec645bfaa9024df2071c09a47e132c",
+  "prompts": {},
+  "sessions": {
+    "s_a797e87dc35891": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277ef-0a1d-79f2-b105-d2a9ff614b8c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7ded84c6f36fe2": 1
+  }
+}

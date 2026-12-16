@@ -1,0 +1,28 @@
+clients/gui/renderer/src/host-browser-preview.test.ts
+  s_fd003b27c3a0eb::t_21847ea9f25e90 260-269,271-314,316-323,327-328,330,332-333,335,337,340-341,343,345,347-348,351-352,354,356,358-362
+  s_fd003b27c3a0eb::t_1594320d418244 270,315,324-326,329,331,334,336,338-339,342,344,346,349-350,353,355,357,363-364
+clients/gui/renderer/src/host-browser-preview.ts
+  s_fd003b27c3a0eb::t_dd7052a9a7357c 84,243-268
+  s_fd003b27c3a0eb::t_575dbe2fd3f69e 269-287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "164e5ec97e6f15d33ff374977bdf48dce9565485",
+  "prompts": {},
+  "sessions": {
+    "s_fd003b27c3a0eb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278cc-f202-7752-b02a-6b25d653242a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1594320d418244": 4,
+    "t_21847ea9f25e90": 4,
+    "t_dd7052a9a7357c": 4
+  }
+}

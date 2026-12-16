@@ -1,0 +1,72 @@
+core/engine/src/desktop/submissions/tests/concurrent_creation.rs
+  s_33ca03db6627d0::t_036d608e5cac7d 454-460
+  s_33ca03db6627d0::t_625c6fc86fe1e0 448-453,461-497
+clients/gui/README.en.md
+  s_33ca03db6627d0::t_17e441c128832e 174
+clients/gui/README.md
+  s_33ca03db6627d0::t_7258fbad4391a9 172
+clients/gui/renderer/src/host-auxiliary-reads.test.ts
+  s_33ca03db6627d0::t_a796e6c69c3441 460-494
+clients/gui/renderer/src/host-auxiliary-reads.ts
+  s_33ca03db6627d0::t_a8cac5691326bc 1,150-151,153-158,195-197
+clients/gui/renderer/src/host-snapshot.ts
+  s_019b29d90282e2::t_bc5445518fe63b 1022-1025
+clients/gui/renderer/src/host-window-side.test.ts
+  s_33ca03db6627d0::t_bb0b48d9faa514 218-227
+clients/gui/renderer/src/host-workbench.ts
+  s_33ca03db6627d0::t_9df1fd033ba8db 193,199,269,276-288
+clients/gui/renderer/src/services.ts
+  s_33ca03db6627d0::t_b106fc5c3f0e04 118
+clients/gui/renderer/src/state/useSideConversations.ts
+  s_019b29d90282e2::t_80502eda4bccbe 33
+clients/gui/renderer/src/threadArchived.ts
+  s_33ca03db6627d0::t_ed9775968f424c 1-11
+clients/gui/renderer/src/useSideChatTabs.test.ts
+  s_019b29d90282e2::t_3314b581c24262 58-59,61,66,192-236
+clients/gui/renderer/src/useSideChatTabs.ts
+  s_019b29d90282e2::t_3cd78f7a131953 1,25,51,86-93,261-267,295-296,300
+clients/gui/scripts/side-chat-parity-smoke.mjs
+  s_019b29d90282e2::t_a457226e224b68 1,1039-1055,1062-1073,1075
+clients/gui/scripts/support/host-transport-barrier.mjs
+  s_33ca03db6627d0::t_68e7888fd2ddfd 57-60
+core/engine/src/desktop/side.rs
+  s_33ca03db6627d0::t_205ea8da646f17 842-843
+core/host/src/browser_service/capture.rs
+  s_33ca03db6627d0::t_bfa7ee03f8d955 149-152,154
+core/host/src/browser_service/profile.rs
+  s_33ca03db6627d0::t_8092e05fa675a8 114-121,123-127
+core/host/src/browser_service/session.rs
+  s_33ca03db6627d0::t_f3bc52e6ccbac3 56-65
+core/host/src/loopback_tests.rs
+  s_33ca03db6627d0::t_fb49b4643c4447 2631,2892-2909,2960-2971,2973-2976,2979,3045-3113
+core/host/src/side_owners.rs
+  s_019b29d90282e2::t_48573c7265750f 630-648,654,876-908
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "1a9bd9caa408ea7ccad33df0314aa469170909ed",
+  "prompts": {},
+  "sessions": {
+    "s_019b29d90282e2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a3f-6949-7222-877b-296130517c56",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_33ca03db6627d0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a3f-8e10-76c1-ab6b-a8d2c4ecba16",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_036d608e5cac7d": 1,
+    "t_625c6fc86fe1e0": 1
+  }
+}

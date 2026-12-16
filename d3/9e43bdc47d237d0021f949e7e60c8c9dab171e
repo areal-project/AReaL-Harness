@@ -1,0 +1,42 @@
+clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.css
+  s_a3a0492b144ca4::t_d4c8ff123e3150 42-57
+clients/gui/renderer/src/LexicalChatInput.tsx
+  s_a3a0492b144ca4::t_e150a447656e75 1,1187,1198,1231
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_a3a0492b144ca4::t_361d0974f94fc4 174
+clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx
+  s_a3a0492b144ca4::t_036ea08cca9e07 46,223,675,751
+clients/gui/renderer/src/prompt-editor/useComposerFocus.ts
+  s_a3a0492b144ca4::t_ed292af773e208 1-124
+clients/gui/renderer/src/prompt-editor/useSendClickGuard.test.ts
+  s_a3a0492b144ca4::t_c0567ed9ae192c 1-17
+clients/gui/renderer/src/prompt-editor/useSendClickGuard.ts
+  s_a3a0492b144ca4::t_5d2687752e3bf8 1-35
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_a3a0492b144ca4::t_9425258ef3f28b 126-128,138-142,168,200-203,313-329
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_a3a0492b144ca4::t_49a170455373a3 1,29-32,295
+clients/gui/scripts/support/composer-pointer.mjs
+  s_a3a0492b144ca4::t_8db7cb4753d8b5 1-296
+clients/gui/scripts/support/composer-transitions.mjs
+  s_a3a0492b144ca4::t_32dbc250d8cabd 686
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d39e43bdc47d237d0021f949e7e60c8c9dab171e",
+  "prompts": {},
+  "sessions": {
+    "s_a3a0492b144ca4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278e0-4ca2-7831-871c-2e7dd45ce1ab",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_91fb7226d74ed9": 1
+  }
+}

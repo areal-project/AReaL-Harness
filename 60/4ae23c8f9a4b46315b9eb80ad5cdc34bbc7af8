@@ -1,83 +1,77 @@
-clients/gui/scripts/reading-long-active-turn-replay.test.mjs
-  s_b8a8b38e36b234::t_a7f10dda60fe75 532
-clients/gui/scripts/test-manifest.json
-  s_b8a8b38e36b234::t_a7f10dda60fe75 195
-clients/gui/renderer/src/i18n/messages/conversation.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 235
-clients/gui/renderer/src/composer/useComposerSession.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 6,88,290
-clients/gui/renderer/src/MessagesRender.test.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 60-112
-clients/gui/renderer/src/messages/renderTurnItem.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 51,57,140
-clients/gui/renderer/src/TurnActivity.test.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 353,369-370
-clients/gui/renderer/src/composer/ComposerToolbar.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 8,107-127,135-136,158,161
-  s_b8a8b38e36b234::t_1f934554b678d3 128
-  s_b8a8b38e36b234::t_66b76f76768e89 129-134
-clients/gui/scripts/conversation-continue-smoke.mjs
-  s_b8a8b38e36b234::t_a7f10dda60fe75 29,328-339,342-345,603,648,650,672-675,682,690,1216,1308-1311,1379,1383-1384,1501,1503
-clients/gui/renderer/src/messages/renderTranscriptTurn.test.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 192-194,283-285,287
-clients/gui/renderer/src/TurnProgress.test.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 267-270
-clients/gui/scripts/conversation-flow-smoke.mjs
-  s_b8a8b38e36b234::t_a7f10dda60fe75 220-236,241-254,267,280,299,367
-clients/gui/renderer/src/composer/types.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 26
-clients/gui/renderer/src/messages/turnNoticeCoalescing.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 10,43,124,225,233,243,279,294,327
 clients/gui/design-system/rule-registry.json
-  s_b8a8b38e36b234::t_a7f10dda60fe75 1763,1812,1827,1855,1890
-clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 19-23,205,221,248-249,345,364-373,375-378,453-456,483,541,559,569,585-589,596,606
-  s_b8a8b38e36b234::t_14bedfb39f8906 18
-clients/gui/scripts/quit-progress-smoke.mjs
-  s_b8a8b38e36b234::t_a7f10dda60fe75 1,286-291,298-300
-clients/gui/renderer/src/conversationPresentation.test.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 26,63-75
-  s_b8a8b38e36b234::t_d164832cd1d995 76
-clients/gui/scripts/support/reading-frame-probe.mjs
-  s_b8a8b38e36b234::t_a7f10dda60fe75 332-333,335-338,774-796
-  s_b8a8b38e36b234::t_134b9ce058c860 797
-clients/gui/renderer/src/Messages.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 1,25-30,57-61,334,1138,1234,1239-1240,1248,1277,1294,1333-1341,1478-1483
-clients/gui/scripts/stop-turn-smoke.mjs
-  s_b8a8b38e36b234::t_a7f10dda60fe75 1-2,31-203,656-659,670-679
-clients/gui/renderer/src/ComposerReadingIntent.test.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 49-52,91-92,103,105,111,134-135,146-181
-clients/gui/renderer/src/conversationPresentation.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 1551-1559
-clients/gui/renderer/src/useConversationEscape.test.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 57-59
-clients/gui/renderer/src/messages/turnPresentation.test.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 7-25,33,58,74,107,129
-clients/gui/renderer/src/messages/turnContext.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 23,77
-clients/gui/renderer/src/Messages.md
-  s_b8a8b38e36b234::t_a7f10dda60fe75 19,46,65,73,87
-clients/gui/renderer/src/TurnExecution.test.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 128-140
-clients/gui/renderer/src/conversationStop.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 1,5-12,16-21,23-42,50,52-68,70
+  s_b8a8b38e36b234::t_a32f9823a044a8 1763,1812,1827,1855,1890
 clients/gui/renderer/src/Composer.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 80,308-309,333
-clients/gui/renderer/src/TurnElapsed.tsx
-  s_b8a8b38e36b234::t_a7f10dda60fe75 13-18,101-103,111-118
-clients/gui/scripts/conversation-journey.mjs
-  s_b8a8b38e36b234::t_a7f10dda60fe75 258-260,262-267,269-279,288-289,291,948-965,1072
+  s_b8a8b38e36b234::t_be71646cec56a7 80,308-309,333
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_b8a8b38e36b234::t_e48f022ba3596a 49-52,91-92,103,105,111,134-135,146-181
 clients/gui/renderer/src/ConversationTimeline.tsx
-  s_b8a8b38e36b234::t_1f934554b678d3 349
-  s_b8a8b38e36b234::t_a7f10dda60fe75 494
+  s_b8a8b38e36b234::t_c14d30778f7fd5 349,494
+clients/gui/renderer/src/Messages.md
+  s_b8a8b38e36b234::t_ca2a21915bbda8 19,46,65,73,87
+clients/gui/renderer/src/Messages.tsx
+  s_b8a8b38e36b234::t_b90ec458468cf0 1,25-30,57-61,334,1138,1234,1239-1240,1248,1277,1294,1333-1341,1478-1483
+clients/gui/renderer/src/MessagesRender.test.tsx
+  s_b8a8b38e36b234::t_e6d7177f9d9538 60-112
+clients/gui/renderer/src/TurnActivity.test.tsx
+  s_b8a8b38e36b234::t_eb43937d7e9d92 353,369-370
+clients/gui/renderer/src/TurnElapsed.tsx
+  s_b8a8b38e36b234::t_b9220a19dc4e61 13-18,101-103,111-118
+clients/gui/renderer/src/TurnExecution.test.tsx
+  s_b8a8b38e36b234::t_7559ef81a00942 128-140
+clients/gui/renderer/src/TurnProgress.test.tsx
+  s_b8a8b38e36b234::t_0ca8f34b5ed00d 267-270
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_b8a8b38e36b234::t_54f2445e3bc188 8,107-136,158,161
+clients/gui/renderer/src/composer/types.ts
+  s_b8a8b38e36b234::t_c1ef3268668b9a 26
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_b8a8b38e36b234::t_10094d89df3b62 6,88,290
+clients/gui/renderer/src/conversationPresentation.test.ts
+  s_b8a8b38e36b234::t_5b33395d066c2a 26,63-76
+clients/gui/renderer/src/conversationPresentation.ts
+  s_b8a8b38e36b234::t_32834b9a2fa7fd 1551-1559
+clients/gui/renderer/src/conversationStop.ts
+  s_b8a8b38e36b234::t_a1b7776f2d9d91 1,5-12,16-21,23-42,50,52-68,70
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_b8a8b38e36b234::t_852c1aca714152 235
+clients/gui/renderer/src/messages/renderTranscriptTurn.test.tsx
+  s_b8a8b38e36b234::t_8348f40840b53a 192-194,283-285,287
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_b8a8b38e36b234::t_15cc123a6bc275 18-23,205,221,248-249,345,364-373,375-378,453-456,483,541,559,569,585-589,596,606
+clients/gui/renderer/src/messages/renderTurnItem.tsx
+  s_b8a8b38e36b234::t_e19042c8df99cc 51,57,140
+clients/gui/renderer/src/messages/turnContext.ts
+  s_b8a8b38e36b234::t_df3aa44ddc3001 23,77
+clients/gui/renderer/src/messages/turnNoticeCoalescing.ts
+  s_b8a8b38e36b234::t_e33c61dec5d690 10,43,124,225,233,243,279,294,327
+clients/gui/renderer/src/messages/turnPresentation.test.ts
+  s_b8a8b38e36b234::t_22ff5a14eaef68 7-25,33,58,74,107,129
 clients/gui/renderer/src/messages/useReadingLayout.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 15,17,24-92,321-326,407,421-426,428,430,432-445,454-457
+  s_b8a8b38e36b234::t_faca8b7ec770a6 15,17,24-92,321-326,407,421-426,428,430,432-445,454-457
 clients/gui/renderer/src/messages/useReadingPosition.ts
-  s_b8a8b38e36b234::t_a7f10dda60fe75 20,66-77,268-271
+  s_b8a8b38e36b234::t_af272e1fc31df6 20,66-77,268-271
+clients/gui/renderer/src/useConversationEscape.test.ts
+  s_b8a8b38e36b234::t_86fe90a96e4dd6 57-59
+clients/gui/scripts/conversation-continue-smoke.mjs
+  s_b8a8b38e36b234::t_17c474f9611d95 29,328-339,342-345,603,648,650,672-675,682,690,1216,1308-1311,1379,1383-1384,1501,1503
+clients/gui/scripts/conversation-flow-smoke.mjs
+  s_b8a8b38e36b234::t_65dcfc0ac4057b 220-236,241-254,267,280,299,367
+clients/gui/scripts/conversation-journey.mjs
+  s_b8a8b38e36b234::t_3413e22c1f4666 258-260,262-267,269-279,288-289,291,948-965,1072
+clients/gui/scripts/quit-progress-smoke.mjs
+  s_b8a8b38e36b234::t_dd79dc4de84f1a 1,286-291,298-300
+clients/gui/scripts/reading-long-active-turn-replay.test.mjs
+  s_b8a8b38e36b234::t_41ddbb66f57600 532
+clients/gui/scripts/stop-turn-smoke.mjs
+  s_b8a8b38e36b234::t_f2eddc32facd84 1-2,31-203,656-659,670-679
+clients/gui/scripts/support/reading-frame-probe.mjs
+  s_b8a8b38e36b234::t_1c2aea2f098812 332-333,335-338,774-797
+clients/gui/scripts/test-manifest.json
+  s_b8a8b38e36b234::t_2d2f917338c6f7 195
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "604ae23c8f9a4b46315b9eb80ad5cdc34bbc7af8",
   "prompts": {},
   "sessions": {
@@ -89,10 +83,5 @@ clients/gui/renderer/src/messages/useReadingPosition.ts
       },
       "human_author": "成易 <chengyi.zc@antgroup.com>"
     }
-  },
-  "trace_turns": {
-    "t_1f934554b678d3": 6,
-    "t_66b76f76768e89": 6,
-    "t_a7f10dda60fe75": 6
   }
 }

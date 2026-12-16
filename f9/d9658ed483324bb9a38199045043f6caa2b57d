@@ -1,11 +1,33 @@
 core/engine/src/turns.rs
-  s_91e3bd1d6b9f2c::t_c78b4d91cadf0f 1241-1248
+  s_91e3bd1d6b9f2c::t_71c8056dd3e5eb 1241-1248
+core/host/src/loopback_tests.rs
+  s_b8a8b38e36b234::t_85efbaba55cd7e 751
+core/host/src/schedule_connection.rs
+  s_b8a8b38e36b234::t_036dd200b988c6 1879,2143,2150
+core/host/src/schedule_connection_tests.rs
+  s_b8a8b38e36b234::t_e302f66a91b7d4 1129,1250,1257,1289-1290,1294,1296
+core/host/src/server.rs
+  s_b8a8b38e36b234::t_e53f21b689cc67 785-791,3144,3406-3422,3425,3427-3438,3443,3573-3580,3582,3656-3691,3694-3697,3699-3704,3735-3764,3838-3842,3948,3961,4064,4072,4105,4111-4115,4119
+core/host/src/workbench_route_tests.rs
+  s_52543ea7f9fcf2::t_ae4a1e18733103 3869
 core/local-service/src/lib.rs
-  s_429162caad4a4b::t_b488502f0c20fd 12
+  s_429162caad4a4b::t_23a22c045212c1 12
+docs/api/host.en.md
+  s_b8a8b38e36b234::t_33f707ae9bf9ad 258,260,262
+docs/api/host.md
+  s_b8a8b38e36b234::t_a375f0f9cf061c 258,260,262
+docs/api/local-service.en.md
+  s_52543ea7f9fcf2::t_7dfa5863aa6791 171,251
+docs/api/local-service.md
+  s_52543ea7f9fcf2::t_f121cfef70397c 171,251
+schemas/areal-core-v1.json
+  s_52543ea7f9fcf2::t_c50de3629ccac0 28035-28039
+scripts/shared-host-schedule-smoke.mjs
+  s_52543ea7f9fcf2::t_3db0c5164bd6d0 286,309-311,316,326-332,349-356
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "f9d9658ed483324bb9a38199045043f6caa2b57d",
   "prompts": {},
   "humans": {
@@ -22,11 +44,27 @@ core/local-service/src/lib.rs
       },
       "human_author": "成易 <chengyi.zc@antgroup.com>"
     },
+    "s_52543ea7f9fcf2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
     "s_91e3bd1d6b9f2c": {
       "agent_id": {
         "tool": "codex",
         "id": "01a25550-b09b-76d2-b4b8-9fe167119c1f",
         "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
       },
       "human_author": "成易 <chengyi.zc@antgroup.com>"
     }

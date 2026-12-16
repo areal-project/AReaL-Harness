@@ -1,0 +1,19 @@
+clients/gui/scripts/conversation-reading-ui-smoke.mjs
+  s_1ffa09471c86c6::t_0a6dc3e2f4498c 110-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f81e489e280e1e7e3acf402e2d8de711cd9dd170",
+  "prompts": {},
+  "sessions": {
+    "s_1ffa09471c86c6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27855-68b6-7212-8b71-e9f8fffb48c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

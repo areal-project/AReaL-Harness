@@ -1,7 +1,7 @@
 clients/gui/app/src/core/slice2-resilience.test.cjs
   h_6273be3493c652 543-544,547-552,568-576
 clients/gui/app/src/core/window-controller.ts
-  h_6273be3493c652 24,45,195-202,448
+  s_52543ea7f9fcf2::t_8e5e760e6bcee3 24,45,195-202,448
 clients/gui/renderer/src/BrowserHostAuthStatus.test.tsx
   h_6273be3493c652 80-118
 clients/gui/renderer/src/state/useStartupPresentation.ts
@@ -9,12 +9,22 @@ clients/gui/renderer/src/state/useStartupPresentation.ts
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "2603affeaf1f69cfd6325384ffeecef85e01be7b",
   "prompts": {},
   "humans": {
     "h_6273be3493c652": {
       "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "sessions": {
+    "s_52543ea7f9fcf2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
     }
   }
 }

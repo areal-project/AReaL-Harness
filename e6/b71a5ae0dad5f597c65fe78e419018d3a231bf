@@ -1,0 +1,19 @@
+scripts/ci-scope.py
+  s_5f0d390b301232::t_1dda4dda3b195d 452-457
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e6b71a5ae0dad5f597c65fe78e419018d3a231bf",
+  "prompts": {},
+  "sessions": {
+    "s_5f0d390b301232": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27964-1d11-7302-a33e-e1e6d44f24c9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

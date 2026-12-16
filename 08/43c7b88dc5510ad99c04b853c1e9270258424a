@@ -1,0 +1,22 @@
+clients/gui/renderer/src/trajectory/TrajectoryInspector.tsx
+  s_dd1dcde8adc917::t_cce84780361581 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0843c7b88dc5510ad99c04b853c1e9270258424a",
+  "prompts": {},
+  "sessions": {
+    "s_dd1dcde8adc917": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2790e-0d98-7ed2-a4db-26ca10cd8672",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_cce84780361581": 3
+  }
+}

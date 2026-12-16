@@ -1,0 +1,85 @@
+.github/workflows/gui.yml
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 1134-1148
+core/host/src/loopback_tests.rs
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 2679,2727-2732,2846-3001
+clients/gui/renderer/src/host-browser-preview.test.ts
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 191-227
+clients/gui/renderer/src/HostBrowserPanel.test.tsx
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 1-33,38-50,53,56-66,70,78-85,87,91-103
+  s_dd1dcde8adc917::t_feaacd2061e921 34-37,51-52,54-55,67-69,71-77,86,88-90
+scripts/ci-scope.py
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 416-425,438-460,465-467,785,790,800,806-813,823-824,953-954,963,980,1669-1677
+scripts/shared-host-schedule-smoke.mjs
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 9,375
+clients/gui/packages/client/src/websocket.ts
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 39-40
+scripts/tests/test_ci_contracts.py
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 761-767,1032-1115,3202,3231-3237,3239-3240,3250,3592,3623
+docs/development/testing.en.md
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 103-104
+clients/gui/renderer/src/errors/errorCopy.test.ts
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 4,85-107
+  s_dd1dcde8adc917::t_9243056860c1af 108
+clients/gui/scripts/support/acceptance-binary.mjs
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 3,28-54
+  s_dd1dcde8adc917::t_1b5bc2f9c75878 55
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 196-203
+clients/gui/renderer/src/state/useRecoveryNotices.ts
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 47,56
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_dd1dcde8adc917::t_feaacd2061e921 18-19,226,321,323,325-327,430-431
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 20,54,62,84-85,102-103,180,230-231,322,324
+  s_e54400dd52aaed::t_76e2d556f56658 432-435
+clients/gui/scripts/support/acceptance-binary.test.mjs
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 3-4,7,37-70
+docs/development/testing.md
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 101-102
+clients/gui/packages/ui/src/workbench/workbench-shell/browser.css
+  s_dd1dcde8adc917::t_feaacd2061e921 222
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 4-5,63,115-125
+clients/gui/scripts/host-client.test.mjs
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 2429-2475
+core/host/src/gateway/browser.rs
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 847-851
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 18,20,175-179,185,254-267
+  s_dd1dcde8adc917::t_bf9fb213f1069b 268
+scripts/core-cache.py
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 89,380
+scripts/tests/test_core_cache.py
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 798-799,1050-1053,1097-1100,1472,1477,1492
+core/host/src/browser_service/control.rs
+  s_dd1dcde8adc917::t_e7c32aa759b2f1 111-116,129-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "944f88fa6e13392d86c8b7700f8601f65ae61642",
+  "prompts": {},
+  "sessions": {
+    "s_dd1dcde8adc917": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2790e-0d98-7ed2-a4db-26ca10cd8672",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_e54400dd52aaed": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27981-7536-7852-bb86-00c825c2bd55",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_238c74d168dde3": 7,
+    "t_a979e820022027": 7,
+    "t_e7c32aa759b2f1": 7,
+    "t_feaacd2061e921": 7
+  }
+}

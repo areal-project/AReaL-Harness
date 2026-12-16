@@ -1,0 +1,21 @@
+clients/gui/renderer/src/views/LazyWorkspacePanelContent.tsx
+  s_dd1dcde8adc917::t_dd61e7b0ad87e3 1-2,5-10,12-44,47
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_dd1dcde8adc917::t_cac671b418940c 292-293,570,576-590,597-598,638-641,643-646,666-669,682-685
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0ce029331ae396b2d3e55b2ea64906ecb59502d0",
+  "prompts": {},
+  "sessions": {
+    "s_dd1dcde8adc917": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2790e-0d98-7ed2-a4db-26ca10cd8672",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

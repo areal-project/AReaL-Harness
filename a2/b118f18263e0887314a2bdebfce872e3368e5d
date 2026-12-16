@@ -1,0 +1,26 @@
+clients/gui/renderer/src/mentions/pluginMentionMetadata.test.ts
+  s_25123633827b76::t_9ddfae0445d500 30-33
+  s_25123633827b76::t_7cdd73b6ef1c19 6,19-29,34-39
+clients/gui/renderer/src/mentions/pluginMentionMetadata.ts
+  s_25123633827b76::t_9ddfae0445d500 1,23-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a2b118f18263e0887314a2bdebfce872e3368e5d",
+  "prompts": {},
+  "sessions": {
+    "s_25123633827b76": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274f3-4635-7ac2-a5ad-50bafa61774a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7cdd73b6ef1c19": 6,
+    "t_9ddfae0445d500": 6
+  }
+}

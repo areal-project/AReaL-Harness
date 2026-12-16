@@ -1,9 +1,13 @@
+clients/gui/app/src/core/quit-coordinator.ts
+  s_52543ea7f9fcf2::t_ad8c05aa5bb2ca 388-417
+clients/gui/scripts/host-quit.test.cjs
+  s_52543ea7f9fcf2::t_74a54e18890ab5 957-995
 core/engine/tests/lifecycle.rs
-  s_91e3bd1d6b9f2c::t_e726abc4847fc2 109,128-131,133-134,136-139,142
+  s_91e3bd1d6b9f2c::t_eb3be0880b2778 109,128-131,133-134,136-139,142
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "1a6a6868cf7999040e1d6cce3d506899398c19f5",
   "prompts": {},
   "humans": {
@@ -12,6 +16,14 @@ core/engine/tests/lifecycle.rs
     }
   },
   "sessions": {
+    "s_52543ea7f9fcf2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
     "s_91e3bd1d6b9f2c": {
       "agent_id": {
         "tool": "codex",

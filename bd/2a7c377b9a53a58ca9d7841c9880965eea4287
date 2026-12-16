@@ -1,0 +1,59 @@
+clients/gui/packages/workbench/client/desktop-contract/workspace.ts
+  s_b8a8b38e36b234::t_b71e2039fd6945 117,246-248
+clients/gui/renderer/src/App.tsx
+  s_b8a8b38e36b234::t_72c49a080e27c7 8,484
+clients/gui/renderer/src/GitPane.tsx
+  s_b8a8b38e36b234::t_50f8f77a77cac3 462
+clients/gui/renderer/src/GitPaneStatusView.test.tsx
+  s_b8a8b38e36b234::t_17ed3e6973ea6f 4,10-47
+clients/gui/renderer/src/GitPaneStatusView.tsx
+  s_b8a8b38e36b234::t_f623ed3b937acd 12,44-50,93-106
+clients/gui/renderer/src/composerPending.ts
+  s_b8a8b38e36b234::t_345a8a45ca686e 3-6
+clients/gui/renderer/src/gitReviewState.ts
+  s_b8a8b38e36b234::t_51c8c142153927 1-4
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_b8a8b38e36b234::t_83e4923aa45def 498-503,1070-1107
+clients/gui/renderer/src/state/usePanelNavigation.ts
+  s_b8a8b38e36b234::t_e6716037ba9ef9 142
+clients/gui/renderer/src/terminal/TerminalPane.test.tsx
+  s_b8a8b38e36b234::t_fbece14c2f4fe0 1-206
+clients/gui/renderer/src/terminal/TerminalPane.tsx
+  s_b8a8b38e36b234::t_bae138e22d7f79 29-30,42,51,59,136,143-144,149-152,159,187,209-210,227,236,262,283,292,305,310,312
+clients/gui/renderer/src/terminal/TerminalSession.tsx
+  s_b8a8b38e36b234::t_4b6141458bca03 34,349,536,580
+clients/gui/renderer/src/terminal/coreTerminalService.ts
+  s_b8a8b38e36b234::t_5d60fe8d249db5 15-17,80
+clients/gui/renderer/src/terminal/sidePaneTerminalSessionRegistry.ts
+  s_b8a8b38e36b234::t_02ad35aaba55f7 32,85
+clients/gui/renderer/src/terminal/terminalWorkspace.ts
+  s_b8a8b38e36b234::t_9685e77acc6018 2-5,82-134,139,144-153,160,177,179-193,208
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_b8a8b38e36b234::t_35c5de4d6417e1 273
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_b8a8b38e36b234::t_773b0ea97383e4 11,22,188,420
+clients/gui/scripts/desktop-settings-smoke.mjs
+  s_b8a8b38e36b234::t_b85e42ef7a70dd 179,186
+core/host/src/workspace_ops.rs
+  s_b8a8b38e36b234::t_b486c3fb90acef 2207-2210,2212-2216,2847,2850,2860-2869,3165,3221,3404,3696,4126,4184-4189,4195-4235
+docs/api/host.en.md
+  s_b8a8b38e36b234::t_1f6d81510b2f6d 17-18,169-170
+docs/api/host.md
+  s_b8a8b38e36b234::t_0a81d35ee39a32 17-18,169-170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "bd2a7c377b9a53a58ca9d7841c9880965eea4287",
+  "prompts": {},
+  "sessions": {
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

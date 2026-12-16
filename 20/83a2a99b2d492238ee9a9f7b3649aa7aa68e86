@@ -1,9 +1,55 @@
+clients/gui/README.en.md
+  s_52543ea7f9fcf2::t_a633f02fbe3571 204,234,236,356,388,391
+clients/gui/README.md
+  s_52543ea7f9fcf2::t_f8be970b73f939 202,234,236,328,334,386,389
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_52543ea7f9fcf2::t_306972bafe9d23 404,445
+clients/gui/app/src/core/main.cjs
+  s_52543ea7f9fcf2::t_39fd454d80941b 499-502,505,517,535-536,633
+clients/gui/app/src/core/native-host-transport.ts
+  s_52543ea7f9fcf2::t_02360aa7837f9b 117,161-164,300,308,325-332
+clients/gui/app/src/core/quit-coordinator.ts
+  s_52543ea7f9fcf2::t_f9fd717c1123bd 381-386,396,398,402,492
+clients/gui/app/src/core/service-client.cjs
+  s_52543ea7f9fcf2::t_d775c4cf2b5b9c 5,8,69,77,138,258,617,654-655,662,669-670,678-681,684,700-708,710-712,1045,1056,1069,1121-1127,1148,1214,1401,1403,1405-1406,1418
+clients/gui/app/src/core/slice2-resilience.test.cjs
+  s_52543ea7f9fcf2::t_de4de4336c09c8 705
+clients/gui/package.json
+  s_52543ea7f9fcf2::t_600dae1f3ed576 78
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_b8a8b38e36b234::t_b6e4d3ac287134 2,181
 clients/gui/renderer/src/i18n/messages/remote.ts
-  s_429162caad4a4b::t_35e7733ac1fb4c 1236-1238
+  s_429162caad4a4b::t_39449a44060894 1236-1238
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_52543ea7f9fcf2::t_67b934909cac8b 115,394,441,1930,1957,1962,2153,2157,2163
+clients/gui/scripts/host-quit.test.cjs
+  s_52543ea7f9fcf2::t_7ae71095752705 158-159,168,260-262,264,266-281,340,345,367,416,461,489-523,659,697,725,746,958
+clients/gui/scripts/stage-app.mjs
+  s_52543ea7f9fcf2::t_03ddac7ae79921 208
+clients/gui/scripts/test-manifest.json
+  s_b8a8b38e36b234::t_36585358e3c9ea 1048,1050,1053
+core/host/src/server.rs
+  s_b8a8b38e36b234::t_d96be9e4727612 337,541-574,580,631-633,716,809-812,835,839-846,850-853,922,928-930,1237,4053-4076,4121,4123
+core/protocol/generated/host_protocol.rs
+  s_b8a8b38e36b234::t_9205df22402926 2,5496-5503,5508
+docs/api/host.en.md
+  s_b8a8b38e36b234::t_7dad77ec874fed 445,453,455
+docs/api/host.md
+  s_b8a8b38e36b234::t_2358204f1dd8da 453,455
+docs/api/local-service.en.md
+  s_52543ea7f9fcf2::t_3b679daa9a99c1 106,165
+docs/api/local-service.md
+  s_52543ea7f9fcf2::t_221b20777e60d4 106,165
+docs/design/architecture.en.md
+  s_52543ea7f9fcf2::t_7bf3d33568cffe 5,211
+docs/design/architecture.md
+  s_52543ea7f9fcf2::t_be660cdab3bf3a 5,206
+schemas/areal-host-protocol-v1.json
+  s_b8a8b38e36b234::t_bd23d8dfe515fa 1627-1632
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "2083a2a99b2d492238ee9a9f7b3649aa7aa68e86",
   "prompts": {},
   "humans": {
@@ -17,6 +63,22 @@ clients/gui/renderer/src/i18n/messages/remote.ts
         "tool": "codex",
         "id": "01a25083-376a-7111-b5d1-6fd7825cbb10",
         "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_52543ea7f9fcf2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
       },
       "human_author": "成易 <chengyi.zc@antgroup.com>"
     }

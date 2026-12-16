@@ -1,0 +1,22 @@
+core/host/src/loopback_tests.rs
+  s_fd003b27c3a0eb::t_1d6ad81140470d 2795
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c9536a10110f9284fc20c8c607359a8bda063f46",
+  "prompts": {},
+  "sessions": {
+    "s_fd003b27c3a0eb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278cc-f202-7752-b02a-6b25d653242a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1d6ad81140470d": 2
+  }
+}

@@ -1,0 +1,31 @@
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_62bb3666824088::t_e31c2e84e4a726 266-269
+clients/gui/scripts/support/composer-transitions.mjs
+  s_62bb3666824088::t_e31c2e84e4a726 162,171-174,180,182-183
+  s_62bb3666824088::t_ab333425647fce 163-170,175-178
+  s_62bb3666824088::t_fe1560d4ab7bb5 179,181
+clients/gui/renderer/src/composer/useComposerDraft.ts
+  s_62bb3666824088::t_a41e7780127a59 83-84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "620303556e823986919932e06916dbc67b3d892f",
+  "prompts": {},
+  "sessions": {
+    "s_62bb3666824088": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27469-29b5-7d01-972f-3cbe7bd43086",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a41e7780127a59": 3,
+    "t_ab333425647fce": 3,
+    "t_e31c2e84e4a726": 3,
+    "t_fe1560d4ab7bb5": 3
+  }
+}

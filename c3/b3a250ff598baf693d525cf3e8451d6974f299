@@ -1,0 +1,46 @@
+runtime/exec-native/src/bin/areal-browser-worker.rs
+  s_331f0eeebcd75c::t_73564e964a5eaf 14,140-151,157
+clients/gui/scripts/browser-worker.test.mjs
+  s_331f0eeebcd75c::t_31baf048ba420c 2-14,16,50-51
+  s_331f0eeebcd75c::t_6d02a89697d352 65-76,79-84,87-98,119-120,129-137
+  s_331f0eeebcd75c::t_be6e25659d58a0 52-61,86,101-112,122,139
+  s_d8a3df1a905e1b::t_2f664d065bf3b4 1,15,17-49,62-64,77-78,85,99-100,113-118,121,123-128,138,140
+clients/gui/scripts/test-manifest.json
+  s_331f0eeebcd75c::t_c217c0dbb2d6ad 72-79
+  s_331f0eeebcd75c::t_3ce8a99eff3909 71
+clients/gui/package.json
+  s_331f0eeebcd75c::t_b0d5458cd59926 39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c3b3a250ff598baf693d525cf3e8451d6974f299",
+  "prompts": {},
+  "sessions": {
+    "s_331f0eeebcd75c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27788-a386-7b91-ace5-869f0da100d2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_d8a3df1a905e1b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2777f-cd6b-7d90-a82e-c1f4b9800b86",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_31baf048ba420c": 5,
+    "t_3d8a52c74b9716": 5,
+    "t_6d02a89697d352": 5,
+    "t_73564e964a5eaf": 5,
+    "t_be6e25659d58a0": 5,
+    "t_c217c0dbb2d6ad": 5,
+    "t_dc230f84644f83": 5
+  }
+}

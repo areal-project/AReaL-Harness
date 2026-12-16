@@ -1,0 +1,24 @@
+clients/gui/scripts/support/journey-fixture.mjs
+  s_a797e87dc35891::t_c97a2760884265 62-63
+clients/gui/scripts/web-journeys.mjs
+  s_a797e87dc35891::t_c97a2760884265 544-547
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "868c2887e462d61b08dd63ef110363249f4a531f",
+  "prompts": {},
+  "sessions": {
+    "s_a797e87dc35891": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277ef-0a1d-79f2-b105-d2a9ff614b8c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c97a2760884265": 1
+  }
+}

@@ -1,0 +1,22 @@
+clients/gui/scripts/support/composer-transitions.mjs
+  s_a98bf8c6e16523::t_094600a8aa510e 405,409
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "26f158af6c0c154fc936c48f78e68a61062635af",
+  "prompts": {},
+  "sessions": {
+    "s_a98bf8c6e16523": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27782-b208-7733-8808-5b42a2a7d5d7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_094600a8aa510e": 5
+  }
+}

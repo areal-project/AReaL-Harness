@@ -1,0 +1,21 @@
+core/host/src/browser_service/crash_tail.rs
+  s_e54400dd52aaed::t_f59f85ad6809d5 11,55,62
+core/host/src/browser_service/runtime_store/tests.rs
+  s_e54400dd52aaed::t_988bb2f7fc51c5 800-805,807-819,821-870
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ff1069a764d82f0ddb7082b8f38109efa403a493",
+  "prompts": {},
+  "sessions": {
+    "s_e54400dd52aaed": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27981-7536-7852-bb86-00c825c2bd55",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

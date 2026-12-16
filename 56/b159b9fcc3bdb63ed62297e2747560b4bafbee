@@ -1,9 +1,9 @@
 clients/gui/scripts/conversation-flow-smoke.mjs
-  s_b8a8b38e36b234::t_590c8eccd0658e 238
+  s_b8a8b38e36b234::t_662d6067acf0bb 238
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.8",
+  "git_ai_version": "1.7.9",
   "base_commit_sha": "56b159b9fcc3bdb63ed62297e2747560b4bafbee",
   "prompts": {},
   "sessions": {
@@ -15,8 +15,5 @@ clients/gui/scripts/conversation-flow-smoke.mjs
       },
       "human_author": "成易 <chengyi.zc@antgroup.com>"
     }
-  },
-  "trace_turns": {
-    "t_590c8eccd0658e": 2
   }
 }
