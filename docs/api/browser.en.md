@@ -39,6 +39,32 @@ Core owns approvals, tool history and thread media. Host BrowserService owns the
 
 The managed runtime partitions persistent profiles by workspace, project and principal. Older shared workspace profiles lack project and principal ownership and remain on disk. Users sign in again on first use of a new partition. After draining activity, clearCache preserves sign-ins and clearAll removes the current partition’s site data. Host checks the profile generation and rejects stale writes. Local DevTools requires manage authority and exclusive human takeover. It pauses Agent actions, frames and capture. Releasing control closes DevTools and the target must be verified before resuming.
 
+To remove shared sign-ins from an older managed runtime, quit the app, Host and all associated Chromium processes. Get consent from everyone who shared this workspace. Set `home` to the original Host data root and `workspace` to the original workspace path. Run this Python 3 snippet as the original OS user. It locates the old directory using the Host identity and the `local-desktop` domain and checks the directory lock.
+
+```python
+import fcntl, hashlib, json, os, stat
+from pathlib import Path
+
+home = Path("~/.areal").expanduser().resolve(strict=True)
+workspace = Path("/absolute/path/to/workspace").resolve(strict=True)
+host = json.loads((home / "host/identity.json").read_text())
+uid = os.geteuid()
+key = json.dumps([uid, host, str(workspace), "local-desktop"],
+                 ensure_ascii=False, separators=(",", ":")).encode()
+directory = home / "browser" / ("workspace-" + hashlib.sha256(key).hexdigest())
+for path in (directory.parent, directory):
+    info = path.lstat()
+    if path.resolve(strict=True) != path or info.st_uid != uid or info.st_mode != (stat.S_IFDIR | 0o700):
+        raise SystemExit("Unexpected profile path or permissions")
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+if os.path.lexists(directory / "data/SingletonLock"):
+    raise SystemExit("Chromium lock present")
+print(directory)
+```
+
+Stop if the script reports an error. Verify the printed path, keep Host offline, move only that single directory to the trash and empty it. The old directory may contain cookies and site tokens. Use `clearAll` for the current partition.
+
 ## Local HTML documents
 
 An authorized local human can register a relative HTML file within the canonical project and thread workspace. Host rejects symlinks and traversal, verifies file identity and limits the entry to 20 MiB. The opaque documentRef binds the target and generation. exactHtml and workspaceDirectory enforce MIME, private headers and CSP. Agent approval is separate and bound to the file digest. No arbitrary file URL or destination is exposed. A one-shot download requires foreground focus and human path selection. Cancel, lost focus, changed tabs, unavailable native selection and transfers above 64 MiB abort with temporary data removed.

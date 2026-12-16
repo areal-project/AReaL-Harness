@@ -46,7 +46,7 @@ impl Fixture {
         for (name, path, _) in descriptor::PINS {
             let content = if name == "node" {
                 r#"#!/usr/bin/python3 -I
-import base64, json, os, select, socket, sys
+import base64, json, os, select, socket, sys, time
 assert not any(k.startswith("NODE_") for k in os.environ)
 m=json.loads(sys.stdin.readline())
 probe=os.path.join(m["scratch"],"probe")
@@ -72,9 +72,18 @@ while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
         if request["method"] in ("standby.prepare", "standby.retire"):
             assert request["fence"]["providerGeneration"] == m["generation"]
             assert "page" not in request["fence"]
+            fence = request["fence"]
             with open(os.path.join(m["scratch"], "standby-events"), "a") as events:
-                events.write(request["method"] + " " + request["fence"]["serviceGeneration"] + "\n")
-            reply["result"] = {"confirmed": True, "cleanupConfirmed": True}
+                events.write(f'{request["method"]} {fence["workspaceId"]} {fence["serviceGeneration"]} {fence["standbyEpoch"]}\n')
+            barrier = os.path.join(m["scratch"], "hold-prepare")
+            failure = os.path.join(m["scratch"], "fail-retire-once")
+            if request["method"] == "standby.prepare":
+                for _ in range(600):
+                    if not os.path.exists(barrier): break
+                    time.sleep(0.005)
+            failed = request["method"] == "standby.retire" and os.path.exists(failure)
+            if failed: os.unlink(failure)
+            reply["result"] = {"confirmed": True, "cleanupConfirmed": not failed}
         elif request["method"] == "frame":
             frame = bytes.fromhex("ff d8 ff c0 00 07 08 02 58 03 20 ff d9")
             reply["result"] = {"bytes": base64.b64encode(frame).decode(), "width": 800, "height": 600}

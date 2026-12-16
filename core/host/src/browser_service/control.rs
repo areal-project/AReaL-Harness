@@ -423,7 +423,7 @@ impl Page {
         input["commandId"] = json!(command);
         if method == "browser.session.open" {
             input["desktopStandby"] = json!(self.authority.interactive(host, &self.principal));
-            if host.browsers().deployment()?.bundled.is_some() {
+            if !host.browsers().deployment()?.candidate {
                 input["profileDomain"] = json!(BrowserService::profile_domain(
                     &self.project,
                     &self.principal

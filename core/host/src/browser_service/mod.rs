@@ -138,7 +138,7 @@ pub(super) struct BrowserService {
     lifecycle: lifecycle::Lifecycle,
     profiles: RefCell<BTreeMap<(String, String), Rc<Profile>>>,
     pages: RefCell<BTreeMap<String, Rc<Page>>>,
-    standby: RefCell<Option<(String, String)>>,
+    standby: RefCell<standby::Standby>,
     pub leases: RefCell<BTreeMap<String, String>>,
     pub attach: tokio::sync::Mutex<()>,
 }

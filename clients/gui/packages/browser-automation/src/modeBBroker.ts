@@ -52,6 +52,7 @@ type Request = {
     controlEpoch: number;
     workspaceId?: string;
     serviceGeneration?: string;
+    standbyEpoch?: number;
     providerGeneration?: string;
     page: {
       sessionId: string;
@@ -318,6 +319,8 @@ function launch(config: Deployment) {
 
 type Worker = ReturnType<typeof launch>;
 type Standby = {
+  epoch: number;
+  claiming?: Promise<boolean>;
   workspace: string;
   principal: string;
   project: string;
@@ -388,12 +391,14 @@ export async function serveModeB(path: string, config: Deployment) {
   }
   let stopping = false;
   let standby: Standby | undefined;
+  let standbyEpoch = 0;
   function forget(slot: Standby) {
     clearTimeout(slot.timer);
     if (standby === slot) standby = undefined;
   }
-  function retire(slot = standby) {
+  function retire(slot = standby): Promise<boolean> {
     if (!slot) return Promise.resolve(true);
+    if (slot.claiming) return slot.claiming.then((claimed) => claimed || retire(slot));
     clearTimeout(slot.timer);
     // 进程树退出前保留槽位，避免回收和下一次启动同时占有资料锁。
     return (slot.retiring ??= slot.worker.stop().then((clean) => {
@@ -403,9 +408,13 @@ export async function serveModeB(path: string, config: Deployment) {
   }
   async function standbyCommand(request: Request) {
     const { workspaceId: project, serviceGeneration: service, providerGeneration } = request.fence;
+    const epoch = request.fence.standbyEpoch;
     if (
       !project ||
       !service ||
+      !epoch ||
+      !Number.isSafeInteger(epoch) ||
+      epoch < 1 ||
       providerGeneration !== config.generation ||
       request.generation !== config.generation ||
       config.principal !== "local-desktop" ||
@@ -422,23 +431,29 @@ export async function serveModeB(path: string, config: Deployment) {
       slot.service === service &&
       slot.host === host &&
       slot.workspace === workspace;
-    if (request.method === "standby.retire")
-      return { cleanupConfirmed: !matches || (await retire(slot)) };
-    if (slot)
+    // 先登记撤销代次，即使另一条连接上的准备请求稍后才到，也不能复活旧槽。
+    if (request.method === "standby.retire") {
+      standbyEpoch = Math.max(standbyEpoch, epoch);
       return {
-        confirmed:
-          !!matches &&
-          slot.principal === deployment.principal &&
-          !slot.retiring &&
-          (await slot.prepared) &&
-          standby === slot &&
-          !slot.retiring,
+        cleanupConfirmed: !matches || slot.epoch > epoch || (await retire(slot)),
       };
+    }
+    if (epoch <= standbyEpoch) return { confirmed: false };
+    standbyEpoch = epoch;
+    if (slot) {
+      if (!matches || slot.principal !== deployment.principal || slot.claiming || slot.retiring)
+        return { confirmed: false };
+      slot.epoch = epoch;
+      return {
+        confirmed: (await slot.prepared) && standby === slot && !slot.claiming && !slot.retiring,
+      };
+    }
     if (clearing.has(workspace) || users(workspace).length || sessions.size >= 8)
       return { confirmed: false };
     const worker = launch(deployment);
     const ttl = config.standbyTimeoutMs ?? 240_000;
     const next: Standby = {
+      epoch,
       workspace,
       principal: deployment.principal,
       project,
@@ -449,19 +464,24 @@ export async function serveModeB(path: string, config: Deployment) {
       prepared: blankReady(worker, "prepareBlank"),
     };
     standby = next;
-    void worker.finished.then(() => forget(next));
+    void worker.finished.then((clean) => {
+      if (clean) forget(next);
+    });
     const confirmed = await next.prepared;
+    if (next.claiming) return { confirmed: false };
     if (!confirmed || standby !== next || next.retiring) {
       if (standby === next) await retire(next);
       return { confirmed: false };
     }
     next.expires = performance.now() + ttl;
     next.timer = setTimeout(() => void retire(next), ttl);
+    next.timer.unref?.();
     return { confirmed: true };
   }
   async function acquire(deployment: Deployment, request: Request) {
     const slot = standby;
-    if (!slot || slot.workspace !== deployment.workspace) return launch(deployment);
+    if (!slot || slot.claiming || slot.workspace !== deployment.workspace)
+      return launch(deployment);
     const target = request.fence.page.target;
     if (
       !slot.retiring &&
@@ -472,13 +492,16 @@ export async function serveModeB(path: string, config: Deployment) {
       slot.host === config.hostGeneration() &&
       performance.now() < slot.expires
     ) {
-      // 同步移交唯一实例；后续异步检查期间由真实会话占有，超时回调不能再关闭它。
-      forget(slot);
-      if ((await slot.prepared) && (await blankReady(slot.worker, "checkBlank")))
+      // 探测时由真实会话独占，但在移交成功或清理确认前仍保留原进程的监督记录。
+      clearTimeout(slot.timer);
+      slot.claiming = slot.prepared.then((ready) => ready && blankReady(slot.worker, "checkBlank"));
+      if (await slot.claiming) {
+        forget(slot);
         return slot.worker;
+      }
+      slot.claiming = undefined;
     }
-    await retire(slot);
-    if (stopping) return slot.worker;
+    if (!(await retire(slot)) || stopping) throw Error();
     return launch(deployment);
   }
   async function manage(request: Request) {
@@ -498,12 +521,13 @@ export async function serveModeB(path: string, config: Deployment) {
     if (
       op === "status" &&
       standby?.workspace === workspace &&
+      !standby.claiming &&
       standby.principal === deployment.principal
     ) {
       // 读取待机资料代次时无需占用清理锁；并发打开可直接接管该进程。
       const slot = standby;
       const profileGeneration = await slot.worker.generation().catch(() => undefined);
-      if (profileGeneration && standby === slot && !slot.retiring)
+      if (profileGeneration && standby === slot && !slot.retiring && !slot.claiming)
         return { profileGeneration, busy: false };
       if (slot.retiring) await slot.retiring;
       if (stopping || clearing.has(workspace)) throw Error();
@@ -583,7 +607,13 @@ export async function serveModeB(path: string, config: Deployment) {
     }
     const session = sessions.get(key);
     if (!session || !isDeepStrictEqual(session.target, page.target)) throw Error();
-    const worker = await session.worker;
+    let worker: Worker;
+    try {
+      worker = await session.worker;
+    } catch {
+      if (sessions.get(key) === session) sessions.delete(key);
+      return { crashed: true, cleanupConfirmed: false };
+    }
     if (session.switching || stopping || sessions.get(key) !== session) throw Error();
     if (method === "browser.close") {
       const cleanupConfirmed = await worker.stop();
@@ -696,7 +726,12 @@ export async function serveModeB(path: string, config: Deployment) {
     for (const socket of sockets) socket.destroy();
     const results = await Promise.all([
       retire(),
-      ...[...sessions.values()].map(async ({ worker }) => (await worker).stop()),
+      ...[...sessions.values()].map(({ worker }) =>
+        worker.then(
+          (active) => active.stop(),
+          () => false,
+        ),
+      ),
     ]);
     await closed;
     return results.every(Boolean);

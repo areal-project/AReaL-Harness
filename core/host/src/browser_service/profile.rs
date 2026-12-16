@@ -72,7 +72,7 @@ impl BrowserService {
         let profile = self.subject_profile(project, principal);
         let provider = self.deployment()?;
         let mut input = request["params"].clone();
-        if provider.bundled.is_some() {
+        if !provider.candidate {
             input["profileDomain"] = json!(Self::profile_domain(project, principal)?);
         }
         let params = &input;

@@ -3,7 +3,17 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
@@ -50,6 +60,30 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   await stageBrowser(resources, "debug");
   await signBrowserTools({ directory: bundle, identity: "-", run: execFileSync, timestamp: false });
   const original = await verifyBrowserPins(bundle);
+  await t.test("bundled Host claims, replenishes and switches standby", async () => {
+    // 仅在隔离测试包中按真实目录布局运行 Host 测试入口，走正式 sibling 发现和哈希校验。
+    const artifacts = execFileSync(
+      "cargo",
+      ["test", "--locked", "-p", "areal-host", "--lib", "--no-run", "--message-format=json"],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    );
+    const binary = artifacts
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((item) => item.target?.name === "areal_host" && item.executable);
+    assert(binary);
+    const bin = join(resources, "areal-core", "bin");
+    await mkdir(bin, { recursive: true });
+    const executable = join(bin, "areal");
+    await copyFile(binary.executable, executable);
+    const result = execFileSync(
+      executable,
+      ["--ignored", "--exact", "server::loopback::tests::bundled_browser_standby", "--nocapture"],
+      { encoding: "utf8" },
+    );
+    assert.match(result, /test result: ok\. 1 passed/);
+  });
   const longTitle = "x".repeat(511) + "🌍";
   const hits = new Map();
   const storageReports = new Map();
@@ -122,7 +156,9 @@ test("sealed browser worker confines Playwright artifacts to one session", async
     const stop = await serveModeB(socket, deployment);
     t.after(stop);
     const scope = { workspaceId: "a", providerGeneration: generation, serviceGeneration: "g" };
+    let standbyEpoch = 0;
     async function call(method, fence = scope, params = {}) {
+      if (method.startsWith("standby.")) fence = { ...fence, standbyEpoch: ++standbyEpoch };
       const socketClient = connect(socket);
       socketClient.setTimeout(30000, () => socketClient.destroy(Error(method)));
       socketClient.write(
@@ -443,7 +479,12 @@ test("sealed browser worker confines Playwright artifacts to one session", async
         assert.equal(metadata.canGoBack, true);
         assert.equal(metadata.canGoForward, !article);
       }
-      const idle = { workspaceId: "other", providerGeneration: generation, serviceGeneration: "g" };
+      const idle = {
+        workspaceId: "other",
+        providerGeneration: generation,
+        serviceGeneration: "g",
+        standbyEpoch: 1,
+      };
       assert.equal((await call("standby.prepare", {}, idle)).confirmed, true);
       const pending = (await readdir(scratch)).filter((name) => name.startsWith("browser-"));
       assert.equal(pending.length, 2);
@@ -515,6 +556,97 @@ test("hidden persistent Chromium needs no display or keychain environment", () =
     }),
     {},
   );
+});
+
+test("standby refuses stale epochs and keeps unconfirmed cleanup under supervision", async (t) => {
+  const root = await realpath(await mkdtemp("/tmp/ab-epoch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const socket = join(root, "provider.sock");
+  const runtime = join(root, "probe.mjs");
+  const launches = join(root, "launches");
+  await writeFile(
+    runtime,
+    `#!${process.execPath}
+import { createInterface } from "node:readline";
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(launches)}, "start\\n");
+process.stdout.write("READY\\n");
+for await (const { id, method } of parse()) {
+  const result = { confirmed: method !== "checkBlank" };
+  console.log(JSON.stringify({ id, result }));
+}
+async function* parse() {
+  for await (const line of createInterface({ input: process.stdin })) yield JSON.parse(line);
+}
+process.on("SIGTERM", () => {});
+setInterval(() => {}, 1000);
+`,
+    { mode: 0o700 },
+  );
+  const generation = randomUUID();
+  const pin = { path: runtime, sha256: "0".repeat(64) };
+  const stop = await serveModeB(socket, {
+    runtime,
+    generation,
+    projectId: "a",
+    workspace: root,
+    scratch: root,
+    library: root,
+    node: pin,
+    worker: pin,
+    chromium: pin,
+    principal: "local-desktop",
+    headed: false,
+    hostGeneration: () => generation,
+    controlPorts: () => [1],
+    stopTimeoutMs: 300,
+  });
+  t.after(stop);
+  async function call(method, standbyEpoch) {
+    const target = { projectId: "a", threadId: "t", serviceGeneration: "g" };
+    const fence =
+      method === "browser.session.open"
+        ? {
+            page: {
+              target,
+              sessionId: randomUUID(),
+              pageId: randomUUID(),
+              providerGeneration: generation,
+            },
+          }
+        : {
+            workspaceId: "a",
+            serviceGeneration: "g",
+            providerGeneration: generation,
+            standbyEpoch,
+          };
+    const client = connect(socket);
+    client.write(
+      JSON.stringify({
+        method,
+        generation,
+        fence,
+        id: randomUUID(),
+        params: { desktopStandby: true },
+      }) + "\n",
+    );
+    let data = "";
+    for await (const chunk of client) data += chunk;
+    return JSON.parse(data).result;
+  }
+  assert.equal((await call("standby.retire", 1)).cleanupConfirmed, true);
+  assert.equal((await call("standby.prepare", 1)).confirmed, false);
+  assert.equal((await call("standby.prepare", 2)).confirmed, true);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.deepEqual(await call("browser.session.open"), {
+      crashed: true,
+      cleanupConfirmed: false,
+    });
+  }
+  assert.equal((await call("standby.retire", 2)).cleanupConfirmed, false);
+  assert.equal((await call("standby.prepare", 1)).confirmed, false);
+  assert.equal(await readFile(launches, "utf8"), "start\n");
+  assert.equal(await stop(), false);
 });
 
 test("serveModeB bounds hung worker startup and stop timeouts and cleans up child processes", async (t) => {

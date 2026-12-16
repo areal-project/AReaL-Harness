@@ -39,6 +39,32 @@ Core 负责审批、工具历史和线程媒体。Host BrowserService 负责工�
 
 托管运行时按工作区、项目和主体分隔持久配置。旧工作区共享配置缺少项目和主体归属，保留在原处，首次使用新分区需要重新登录。排空活动后，clearCache 保留登录状态，clearAll 删除当前分区站点数据。Host 校验配置代次并拒绝过期写入。本机开发者工具要求管理权限和人工独占，开启时暂停 Agent 操作、画面和截图。交还控制会关闭开发者工具，恢复前必须重新核验目标。
 
+如需清理旧版托管运行时的共享登录资料，先退出应用、Host 和所有相关 Chromium 实例。确认同一工作区的所有使用者都同意删除。将下方 `home` 改为原 Host 数据根目录，`workspace` 改为原工作区路径，用原系统用户运行 Python 3。脚本用原 Host 身份和 `local-desktop` 域定位旧目录并检查目录锁。
+
+```python
+import fcntl, hashlib, json, os, stat
+from pathlib import Path
+
+home = Path("~/.areal").expanduser().resolve(strict=True)
+workspace = Path("/absolute/path/to/workspace").resolve(strict=True)
+host = json.loads((home / "host/identity.json").read_text())
+uid = os.geteuid()
+key = json.dumps([uid, host, str(workspace), "local-desktop"],
+                 ensure_ascii=False, separators=(",", ":")).encode()
+directory = home / "browser" / ("workspace-" + hashlib.sha256(key).hexdigest())
+for path in (directory.parent, directory):
+    info = path.lstat()
+    if path.resolve(strict=True) != path or info.st_uid != uid or info.st_mode != (stat.S_IFDIR | 0o700):
+        raise SystemExit("Unexpected profile path or permissions")
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+if os.path.lexists(directory / "data/SingletonLock"):
+    raise SystemExit("Chromium lock present")
+print(directory)
+```
+
+如脚本报错，请停止清理。核对输出路径后，保持 Host 离线，仅将打印出的单个目录移入废纸篓并清空。旧目录可能包含 Cookie 和站点令牌。当前分区仍用 `clearAll` 清除。
+
 ## 本地 HTML 文档
 
 获授权的本机用户可在项目和线程对应的规范工作区内登记相对 HTML 路径。Host 拒绝符号链接和越界访问，核对文件身份并限制入口为 20 MiB。非透明 documentRef 绑定目标和代次。exactHtml 和 workspaceDirectory 强制执行 MIME、私有请求头及 CSP。Agent 另行审批并绑定文件摘要。不开放任意文件网址或目标路径。一次性下载要求前台焦点和用户亲自选址。取消、失焦、切换标签、系统选择器不可用或超过 64 MiB 都会中止并清理临时数据。

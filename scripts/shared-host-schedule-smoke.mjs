@@ -1339,6 +1339,7 @@ async function browserCandidate({
     if (electronCandidate) {
       const isolated = join(root, "electron");
       await mkdir(isolated);
+      let standbyEpoch = 0;
       await electronCandidate({
         root: isolated,
         standby: async () => {
@@ -1347,6 +1348,7 @@ async function browserCandidate({
             workspaceId: projectId,
             serviceGeneration: context.serviceGeneration,
             providerGeneration: generation,
+            standbyEpoch: ++standbyEpoch,
           };
           const stream = connectLocal(pipe);
           stream.setTimeout(30000, () => stream.destroy(Error("standby timeout")));
