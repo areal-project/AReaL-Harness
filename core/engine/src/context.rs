@@ -2,66 +2,16 @@ use super::*;
 use std::collections::HashMap;
 
 mod calibration;
+mod media;
 pub(crate) use calibration::{ContextRequest, UsageCalibration};
+use media::{
+    STALE_TOOL_IMAGE_TRIGGER_BYTES, STALE_TOOL_IMAGE_TRIGGER_COUNT, active_stale_tool_media,
+    plan_dehydrated_tool_media,
+};
 
 const SUMMARY_LIMIT: usize = 16 * 1024;
 
 const PROJECT_INSTRUCTION_LIMIT: usize = 32 * 1024;
-
-const RECENT_TOOL_IMAGE_ROUNDS: usize = 2;
-const MAX_RECENT_SEEN_TOOL_IMAGES: usize = 2;
-
-/// 仅在检查点创建时刻确定保留后缀中的历史工具图像脱水集；普通轮次不重新计算，保证同一检查点周期内请求前缀恒定。
-fn plan_dehydrated_tool_media(
-    thread: &Thread,
-    items: &[&Item],
-    count: usize,
-    observed_end: Option<usize>,
-) -> (Vec<String>, Vec<String>) {
-    let end = observed_end.unwrap_or(items.len()).min(items.len());
-    if count >= end {
-        return (Vec::new(), Vec::new());
-    }
-    let previously_dehydrated: HashSet<&str> = thread
-        .context_checkpoint
-        .as_ref()
-        .map(|cp| {
-            cp.dehydrated_tool_media
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut agent_rounds_seen = 0usize;
-    let mut retained_recent_seen = 0usize;
-    let mut dehydrated_rev = Vec::new();
-    let mut recent_seen_rev = Vec::new();
-    for item in items[count..end].iter().rev() {
-        if matches!(item, Item::AgentMessage { .. }) {
-            agent_rounds_seen = agent_rounds_seen.saturating_add(1);
-            continue;
-        }
-        if !crate::history::item_has_settled_tool_image(item) {
-            continue;
-        }
-        let id = item.id();
-        if previously_dehydrated.contains(id) {
-            dehydrated_rev.push(id.to_owned());
-        } else if agent_rounds_seen == 0 {
-            // 尚未交给模型求解观察的当前尾轮工具图像必须原样保留。
-        } else if agent_rounds_seen < RECENT_TOOL_IMAGE_ROUNDS
-            && retained_recent_seen < MAX_RECENT_SEEN_TOOL_IMAGES
-        {
-            retained_recent_seen += 1;
-            recent_seen_rev.push(id.to_owned());
-        } else {
-            dehydrated_rev.push(id.to_owned());
-        }
-    }
-    dehydrated_rev.reverse();
-    recent_seen_rev.reverse();
-    (dehydrated_rev, recent_seen_rev)
-}
 
 #[derive(Default)]
 struct ProjectInstructions {
@@ -1384,15 +1334,18 @@ impl Engine {
         let ceiling_byte_trigger = ceiling
             .and_then(|c| c.max_input_bytes)
             .is_some_and(|limit| estimated_wire_bytes > limit);
+        let may_send_delta = match (request, snapshot.turns.last()) {
+            (Some(request), Some(turn)) if request.may_reuse_tool_policy => {
+                model.may_send_request_delta(&snapshot.id, &turn.id).await
+            }
+            _ => false,
+        };
         let wire_byte_trigger = self.limits.context_compaction_enabled
             && self.limits.context_auto_compaction
             && wire_request_limit
                 .is_some_and(|limit| estimated_wire_bytes >= limit.saturating_mul(7) / 8)
             // 同一 Turn 可能只发送工具结果增量。前缀不匹配或连接过期时，发送方对实际全量封包重新验限。
-            && !match (request, snapshot.turns.last()) {
-                (Some(request),Some(turn)) if request.may_reuse_tool_policy => model.may_send_request_delta(&snapshot.id, &turn.id).await,
-                _ => false,
-            };
+            && !may_send_delta;
         let byte_trigger = explicit_byte_trigger || ceiling_byte_trigger || wire_byte_trigger;
         // 不可回放的推理也占用热存储；按模型窗口滚动，不让磁盘历史预算限制执行长度。
         let storage_trigger = self.limits.context_compaction_enabled
@@ -1426,11 +1379,36 @@ impl Engine {
             cell.soft_compaction_retry_tokens
                 .store(0, Ordering::Relaxed);
         }
-        self.store.save_audit(json!({"kind":"contextCompactionDecision","threadId":snapshot.id,"rawEstimatedInputTokens":raw_estimate,"calibratedEstimatedInputTokens":estimated_tokens,"outputReserveTokens":budget.reserve,"tokenTrigger":token_trigger,"byteTrigger":byte_trigger,"softTrigger":soft_trigger,"softCooldown":cooling_down,"storageTrigger":storage_trigger,"manual":force,"enabled":self.limits.context_compaction_enabled})).await?;
+        let (stale_tool_images, stale_tool_image_bytes, active_item_count) =
+            active_stale_tool_media(pages.apply(&snapshot).as_ref());
+        let tool_media_watermark = stale_tool_images >= STALE_TOOL_IMAGE_TRIGGER_COUNT
+            || stale_tool_image_bytes >= STALE_TOOL_IMAGE_TRIGGER_BYTES;
+        let tool_media_trigger = tool_media_watermark
+            && current_request.is_some()
+            && !force
+            && !token_trigger
+            && !byte_trigger
+            && !soft
+            && !may_send_delta
+            && self.limits.context_compaction_enabled
+            && self.limits.context_auto_compaction;
+        let media_retry_at = cell
+            .tool_media_compaction_retry_items
+            .load(Ordering::Relaxed);
+        let media_cooling_down = tool_media_trigger && active_item_count < media_retry_at;
+        let tool_media = tool_media_trigger && !media_cooling_down;
+        if tool_media {
+            cell.tool_media_compaction_retry_items
+                .store(active_item_count.saturating_add(4), Ordering::Relaxed);
+        } else if media_retry_at > 0 && current_request.is_some() && !tool_media_watermark {
+            cell.tool_media_compaction_retry_items
+                .store(0, Ordering::Relaxed);
+        }
+        self.store.save_audit(json!({"kind":"contextCompactionDecision","threadId":snapshot.id,"rawEstimatedInputTokens":raw_estimate,"calibratedEstimatedInputTokens":estimated_tokens,"outputReserveTokens":budget.reserve,"tokenTrigger":token_trigger,"byteTrigger":byte_trigger,"softTrigger":soft_trigger,"softCooldown":cooling_down,"toolMediaTrigger":tool_media_trigger,"toolMediaCooldown":media_cooling_down,"staleToolImages":stale_tool_images,"staleToolImageBytes":stale_tool_image_bytes,"storageTrigger":storage_trigger,"manual":force,"enabled":self.limits.context_compaction_enabled})).await?;
         let effective_ceiling_tokens = ceiling
             .and_then(|c| c.max_input_tokens)
             .map(|_| budget.input_limit);
-        if !force && !byte_trigger && !token_trigger && !storage_trigger && !soft {
+        if !force && !byte_trigger && !token_trigger && !storage_trigger && !soft && !tool_media {
             return Ok(effective_ceiling_tokens);
         }
         if !self.limits.context_compaction_enabled {
@@ -1452,7 +1430,7 @@ impl Engine {
         }
 
         // 热记录滚动不是模型压缩。保留上一次语义检查点和当前已发送的模型前缀。
-        if storage_trigger && !soft && !force && !token_trigger && !byte_trigger {
+        if storage_trigger && !soft && !tool_media && !force && !token_trigger && !byte_trigger {
             let mut state = cell.state.lock().await;
             let pending = state.active.as_ref().map(|a| &a.pending_skill_loads);
             let workspace_receipt = workspace::pending_workspace_receipt(&state);
@@ -1737,7 +1715,7 @@ impl Engine {
             }
             let saving = before_bytes.saturating_sub(projected_bytes);
             if saving < 1024 {
-                if storage_trigger && !soft && Some(*cut) == deepest.map(|v| v.0) {
+                if storage_trigger && !soft && !tool_media && Some(*cut) == deepest.map(|v| v.0) {
                     selected = Some((*cut, 1024, 1024));
                 }
                 continue;
@@ -1870,7 +1848,7 @@ impl Engine {
             let started = tokio::time::Instant::now();
             let mut usage = areal_protocol::ModelUsage::default();
             let mut accepted = None;
-            let storage_only = storage_trigger && !soft && !token_trigger && !byte_trigger && !force;
+            let storage_only = storage_trigger && !soft && !tool_media && !token_trigger && !byte_trigger && !force;
             let mut attempt = 0;
             let mut network_retries: usize = 0;
             let mut truncation_retry = false;
@@ -2083,7 +2061,7 @@ impl Engine {
                     let diagnostic = format!("{blocker}: {error}");
                     return Err(error.context(diagnostic));
                 }
-                if soft {
+                if soft || tool_media {
                     return Err(error.context(CompactionFailure("optional summary request failed")));
                 }
                 let decision = retry_state.decide(self.limits.watchdog_disable, self.limits.network_retry_mode, &error, network_retries, progressed);
@@ -2247,7 +2225,7 @@ impl Engine {
                     || (storage_trigger && (budget.window == 0 || after_tokens < budget.input_limit)),
                 CompactionFailure("candidate did not reduce input size")
             );
-            let metrics = json!({"threadId":state.thread.id,"beforeBytes":commit_before_bytes,"summaryInputBytes":before_bytes,"afterBytes":after_bytes,"beforeEstimatedTokens":estimated_tokens,"afterEstimatedTokens":after_tokens,"targetTokens":budget.target,"targetMet":budget.target == 0 || after_tokens <= budget.target,"trigger":if force {"manual"} else if token_trigger {"tokens"} else if byte_trigger {"bytes"} else if soft {"soft"} else {"storage"},"wholeLatestRound":cut == items.len(),"summaryBytes":candidate.context_checkpoint.as_ref().map(|c|c.summary.len()),"generatedSummaryBytes":generated_summary_bytes,"summaryBudgetBytes":summary_budget,"degradationReason":degradation_reason,"retainedUserMessages":after_history.iter().filter(|m|m.role == "user").count(),"durationMs":started.elapsed().as_millis() as u64,"usage":usage});
+            let metrics = json!({"threadId":state.thread.id,"beforeBytes":commit_before_bytes,"summaryInputBytes":before_bytes,"afterBytes":after_bytes,"beforeEstimatedTokens":estimated_tokens,"afterEstimatedTokens":after_tokens,"targetTokens":budget.target,"targetMet":budget.target == 0 || after_tokens <= budget.target,"trigger":if force {"manual"} else if token_trigger {"tokens"} else if byte_trigger {"bytes"} else if soft {"soft"} else if tool_media {"toolMedia"} else {"storage"},"wholeLatestRound":cut == items.len(),"summaryBytes":candidate.context_checkpoint.as_ref().map(|c|c.summary.len()),"generatedSummaryBytes":generated_summary_bytes,"summaryBudgetBytes":summary_budget,"degradationReason":degradation_reason,"retainedUserMessages":after_history.iter().filter(|m|m.role == "user").count(),"durationMs":started.elapsed().as_millis() as u64,"usage":usage});
             let mut audit = metrics.clone();
             audit["kind"] = json!("contextCompactionCandidate");
             audit["throughItemId"] = json!(candidate.context_checkpoint.as_ref().map(|c| &c.through_item_id));
@@ -2278,6 +2256,8 @@ impl Engine {
         .await?;
         if result.is_ok() {
             cell.soft_compaction_retry_tokens
+                .store(0, Ordering::Relaxed);
+            cell.tool_media_compaction_retry_items
                 .store(0, Ordering::Relaxed);
             let post = self
                 .plugin_hook_event(
@@ -2311,7 +2291,7 @@ impl Engine {
                 "checkpointPreserved":true,"windowTokens":budget.window,"outputReserveTokens":budget.reserve,
                 "inputLimitTokens":budget.input_limit,"beforeEstimatedTokens":estimated_tokens}));
         }
-        if soft
+        if (soft || tool_media)
             && !cancel.is_cancelled()
             && result.as_ref().is_err_and(|e| e.is::<CompactionFailure>())
         {

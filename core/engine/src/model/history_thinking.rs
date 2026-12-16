@@ -228,16 +228,69 @@ impl HttpModel {
                 }))
             }
             ModelProtocol::Responses => {
+                let mut instructions = None;
+                let mut messages = messages.into_iter();
                 let mut output = Vec::with_capacity(messages.len());
+                if let Some(first) = messages.next() {
+                    if let Some((static_prefix, dynamic_suffix)) =
+                        split_responses_system_instructions(&first)
+                    {
+                        instructions = Some(static_prefix);
+                        output.extend(
+                            responses_items(
+                                Message::text("system", dynamic_suffix),
+                                &mut media_budget,
+                            )
+                            .await?,
+                        );
+                    } else {
+                        output.extend(responses_items(first, &mut media_budget).await?);
+                    }
+                }
                 for message in messages {
                     output.extend(responses_items(message, &mut media_budget).await?);
                 }
-                Ok(
-                    json!({"model": self.name, "input": output, "stream": true, "store": false, "include": ["reasoning.encrypted_content"]}),
-                )
+                let mut body = json!({"model": self.name, "input": output, "stream": true, "store": false, "include": ["reasoning.encrypted_content"]});
+                if let Some(instructions) = instructions {
+                    body["instructions"] = json!(instructions);
+                }
+                Ok(body)
             }
         }
     }
+}
+
+/// 将 Core 组装的系统提示词在首条动态环境段前拆分为 Responses 顶层静态 `instructions` 与 `input[0]` 动态运行上下文。
+/// 直连调用方或辅助请求（不含 Core 执行设置尾段）保持原 `input` 结构不变。
+fn split_responses_system_instructions(message: &Message) -> Option<(String, String)> {
+    if message.role != "system"
+        || !message.tool_calls.is_empty()
+        || message.tool_call_id.is_some()
+        || message.provider_context.is_some()
+        || !message
+            .content
+            .iter()
+            .all(|part| matches!(part, ContentPart::Text(_)))
+    {
+        return None;
+    }
+    let text = message.text_content();
+    if !text.contains("\nExecution settings supplied by Core: ") {
+        return None;
+    }
+    let split_at = [
+        "\nAvailable skills: [{",
+        "\nStandalone Skill installation roots: ",
+        "\nMCP server instructions, subordinate to user instructions and Core permissions: ",
+        "\nExecution settings supplied by Core: ",
+    ]
+    .into_iter()
+    .filter_map(|marker| text.find(marker))
+    .min()?;
+    let static_prefix = text[..split_at].trim_end_matches('\n');
+    let dynamic_suffix = text[split_at..].trim_start_matches('\n');
+    (!static_prefix.trim().is_empty() && !dynamic_suffix.is_empty())
+        .then(|| (static_prefix.to_owned(), dynamic_suffix.to_owned()))
 }
 
 #[cfg(test)]

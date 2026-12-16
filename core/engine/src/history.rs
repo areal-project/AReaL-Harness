@@ -1085,7 +1085,7 @@ pub(super) fn history_with_tool_sources<'a>(
     Ok(messages)
 }
 
-pub(crate) fn item_has_settled_tool_image(item: &Item) -> bool {
+pub(crate) fn settled_tool_image_stats(item: &Item) -> Option<(usize, usize)> {
     let Item::DynamicToolCall {
         status,
         tool,
@@ -1094,7 +1094,7 @@ pub(crate) fn item_has_settled_tool_image(item: &Item) -> bool {
         ..
     } = item
     else {
-        return false;
+        return None;
     };
     if execution.parent_call_id.is_some()
         || *status == areal_protocol::ToolStatus::InProgress
@@ -1103,15 +1103,29 @@ pub(crate) fn item_has_settled_tool_image(item: &Item) -> bool {
             areal_protocol::ToolOutcome::Running | areal_protocol::ToolOutcome::Unknown
         )
     {
-        return false;
+        return None;
     }
     let preview = (tool == "tool_program")
         .then(|| crate::tools::journal_program_preview(items, execution.output_projection.as_ref()))
         .flatten();
     let items = preview.as_deref().unwrap_or(items);
-    items
-        .iter()
-        .any(|part| part["type"] == "arealMedia" && part["modality"] == "image")
+    let mut count = 0usize;
+    let mut wire_bytes = 0usize;
+    for part in items {
+        if part["type"] == "arealMedia" && part["modality"] == "image" {
+            count = count.saturating_add(1);
+            let raw_bytes = part["media"]["sizeBytes"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            wire_bytes = wire_bytes.saturating_add((16 * 1024).max(raw_bytes.div_ceil(3) * 4));
+        }
+    }
+    (count > 0).then_some((count, wire_bytes))
+}
+
+pub(crate) fn item_has_settled_tool_image(item: &Item) -> bool {
+    settled_tool_image_stats(item).is_some()
 }
 
 fn append_chat_reasoning(

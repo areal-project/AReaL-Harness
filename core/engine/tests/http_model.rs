@@ -3800,3 +3800,470 @@ async fn tool_images_keep_stable_http_prefix_within_epoch_dehydrate_at_compactio
         }
     }
 }
+
+#[tokio::test]
+async fn responses_top_level_instructions_isolate_cross_sandbox_static_prefix_and_align_summary() {
+    use areal_protocol::desktop::ThreadStart;
+
+    let captured = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let captured_clone = captured.clone();
+    let app = Router::new().route(
+        "/v1/responses",
+        post(move |Json(body): Json<Value>| {
+            let captured_clone = captured_clone.clone();
+            async move {
+                let is_naming = body["input"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|m| {
+                        m["role"] == "system"
+                            && m["content"]
+                                .to_string()
+                                .contains("Generate a concise semantic session title")
+                    });
+                if !is_naming {
+                    captured_clone.lock().unwrap().push(body.clone());
+                }
+                let text = if is_naming {
+                    "Session Title".to_owned()
+                } else if body["tool_choice"] == "none" {
+                    "Checkpoint summary preserving all verified invariants.".to_owned()
+                } else {
+                    format!("verified outcome {}", "detail ".repeat(2_200))
+                };
+                let msg = json!({"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":text}]});
+                let wire = format!(
+                    "data: {}\n\ndata: {}\n\n",
+                    json!({"type":"response.output_text.delta","delta":text}),
+                    json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[msg],"usage":{"input_tokens":120,"output_tokens":32,"total_tokens":152}}}),
+                );
+                (
+                    axum::http::StatusCode::OK,
+                    [("content-type", "text/event-stream")],
+                    wire,
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    struct DummyHost;
+    #[async_trait::async_trait]
+    impl areal_engine::tools::DynamicToolHost for DummyHost {
+        fn id(&self) -> &str {
+            "dummy"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn call(
+            &self,
+            _: Value,
+            _: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<areal_protocol::DynamicToolResponse> {
+            unreachable!()
+        }
+    }
+
+    let make_engine = |dir: &std::path::Path| {
+        let mut model = HttpModel::with_protocol(
+            endpoint.clone(),
+            "gpt-6.3-astra".into(),
+            None,
+            ModelProtocol::Responses,
+        )
+        .unwrap();
+        let limits = Limits {
+            watchdog_disable: true,
+            context_auto_compaction: true,
+            context_soft_trigger_tokens: 15_000,
+            context_soft_target_tokens: 12_000,
+            context_output_reserve_tokens: 1_024,
+            context_recent_bytes: 128,
+            ..Limits::default()
+        };
+        model = model
+            .with_options(areal_engine::model::ModelOptions {
+                context_window_tokens: Some(32_000),
+                max_output_tokens: Some(1_024),
+                ..Default::default()
+            })
+            .unwrap();
+        let engine = Engine::open(dir, Arc::new(model), limits).unwrap();
+        engine
+            .install_discovered_skill_sources(dir.to_path_buf(), Some(dir.to_path_buf()))
+            .unwrap();
+        engine
+    };
+
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let engine_a = make_engine(dir_a.path());
+    let engine_b = make_engine(dir_b.path());
+
+    let start_thread = |engine: Arc<Engine>, cwd: String| async move {
+        engine
+            .create_configured(
+                "gpt-6.3-astra".into(),
+                ThreadStart {
+                    first_input: None,
+                    prepare_task_directory: None,
+                    creation_admission: None,
+                    request_id: "req".into(),
+                    cwd: Some(cwd),
+                    options: None,
+                    admission_guard: None,
+                    agent_profile: None,
+                    model: None,
+                    parameters: Default::default(),
+                    dynamic_tools: vec![],
+                },
+                Arc::new(DummyHost),
+            )
+            .await
+            .unwrap()
+    };
+
+    let thread_a = start_thread(
+        engine_a.clone(),
+        dir_a.path().to_string_lossy().into_owned(),
+    )
+    .await;
+    let thread_b = start_thread(
+        engine_b.clone(),
+        dir_b.path().to_string_lossy().into_owned(),
+    )
+    .await;
+
+    engine_a
+        .start(
+            &thread_a.id,
+            vec![Input::text(format!(
+                "Task A round 1 {}",
+                "context ".repeat(900)
+            ))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        engine_a.wait(&thread_a.id).await.unwrap().turns[0].status,
+        TurnStatus::Completed
+    );
+    engine_b
+        .start(&thread_b.id, vec![Input::text("Task B round 1")])
+        .await
+        .unwrap();
+    assert_eq!(
+        engine_b.wait(&thread_b.id).await.unwrap().turns[0].status,
+        TurnStatus::Completed
+    );
+
+    // 再在 thread_a 上跑第二轮并触发在线软压缩，验证 Summary 请求同样复用相同的顶层 instructions 与 input 前缀。
+    engine_a
+        .start(&thread_a.id, vec![Input::text("Task A round 2")])
+        .await
+        .unwrap();
+    let finished_a2 = engine_a.wait(&thread_a.id).await.unwrap();
+    let last_turn = finished_a2.turns.last().unwrap();
+    assert_eq!(
+        last_turn.status,
+        TurnStatus::Completed,
+        "{:?}",
+        last_turn.error
+    );
+
+    engine_a.shutdown().await;
+    engine_b.shutdown().await;
+    server.abort();
+
+    let seen = captured.lock().unwrap();
+    assert!(
+        seen.len() >= 4,
+        "expected Solve A1, Solve B1, Summary A, Solve A2; got {}",
+        seen.len()
+    );
+    let req_a1 = &seen[0];
+    let req_b1 = &seen[1];
+    let summary_req = seen
+        .iter()
+        .find(|r| r["tool_choice"] == "none")
+        .expect("soft compaction must issue a prefix-aligned Summary request");
+
+    let inst_a = req_a1["instructions"]
+        .as_str()
+        .expect("Responses Solve request must populate top-level instructions");
+    let inst_b = req_b1["instructions"]
+        .as_str()
+        .expect("Responses Solve request must populate top-level instructions");
+    assert!(
+        inst_a.len() > 2_000,
+        "top-level static instructions should carry Core rules (got {} bytes)",
+        inst_a.len()
+    );
+    assert_eq!(
+        inst_a, inst_b,
+        "cross-sandbox Responses requests must emit byte-identical top-level instructions"
+    );
+    assert!(!inst_a.contains("Execution settings supplied by Core:"));
+    assert!(!inst_a.contains("Standalone Skill installation roots:"));
+    assert!(!inst_a.contains(&thread_a.id));
+    assert!(!inst_a.contains(&dir_a.path().to_string_lossy().into_owned()));
+    assert_eq!(
+        summary_req["instructions"].as_str(),
+        Some(inst_a),
+        "prefix-aligned Summary request must reuse exact top-level instructions"
+    );
+    assert_eq!(summary_req["tools"], req_a1["tools"]);
+    assert_eq!(
+        summary_req["input"].as_array().unwrap().last().unwrap()["role"],
+        "developer"
+    );
+    assert_eq!(req_a1["tools"], req_b1["tools"]);
+
+    let sys_a = req_a1["input"][0]["content"][0]["text"].as_str().unwrap();
+    let sys_b = req_b1["input"][0]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(req_a1["input"][0]["role"], "system");
+    assert!(sys_a.contains("Standalone Skill installation roots:"));
+    assert!(sys_a.contains("Execution settings supplied by Core:"));
+    assert!(sys_b.contains("Execution settings supplied by Core:"));
+    assert_ne!(
+        sys_a, sys_b,
+        "dynamic sandbox settings stay isolated in input[0]"
+    );
+}
+
+#[tokio::test]
+async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_window_overflow() {
+    use areal_protocol::{DynamicToolResponse, Modality, ToolContent, ToolDefinition};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    fn valid_png_with_tag(tag: u8, payload_len: usize) -> Vec<u8> {
+        let mut png = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, b'I', b'D', b'A', b'T', 0x08,
+            0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
+            0xb0, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        png.extend(vec![tag; payload_len]);
+        png
+    }
+
+    struct MultiScreenshotHost;
+    #[async_trait::async_trait]
+    impl areal_engine::tools::DynamicToolHost for MultiScreenshotHost {
+        fn id(&self) -> &str {
+            "multi-screenshot"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn call(
+            &self,
+            request: Value,
+            _: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<DynamicToolResponse> {
+            let idx = request["arguments"]["index"].as_u64().unwrap();
+            let png = valid_png_with_tag(b'A' + (idx as u8), 2048);
+            Ok(DynamicToolResponse {
+                raw_mcp_result: None,
+                success: true,
+                content_items: vec![
+                    ToolContent::InputText {
+                        text:
+                            json!({"path":format!("workspace://repo/shot-{idx}.png"),"index":idx})
+                                .to_string(),
+                    },
+                    ToolContent::InlineMedia {
+                        modality: Modality::Image,
+                        mime_type: "image/png".into(),
+                        data_base64: STANDARD.encode(&png),
+                    },
+                ],
+                structured_content: None,
+            })
+        }
+    }
+
+    let solve_bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let summary_count = Arc::new(AtomicUsize::new(0));
+    let solve_clone = solve_bodies.clone();
+    let summary_clone = summary_count.clone();
+    let step = Arc::new(AtomicUsize::new(0));
+    let step_clone = step.clone();
+
+    let app = Router::new().route(
+        "/v1/responses",
+        post(move |body: axum::body::Bytes| {
+            let solve_clone = solve_clone.clone();
+            let summary_clone = summary_clone.clone();
+            let step_clone = step_clone.clone();
+            async move {
+                let raw = String::from_utf8(body.to_vec()).unwrap();
+                let parsed: Value = serde_json::from_str(&raw).unwrap();
+                let is_naming = parsed["input"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|m| {
+                        m["role"] == "system"
+                            && m["content"]
+                                .to_string()
+                                .contains("Generate a concise semantic session title")
+                    });
+                let is_summary = parsed["tool_choice"] == "none"
+                    && parsed["input"].as_array().into_iter().flatten().any(|m| {
+                        (m["role"] == "developer" || m["role"] == "system")
+                            && m["content"]
+                                .to_string()
+                                .contains("dedicated checkpoint writer")
+                    });
+                if is_naming {
+                    let wire = format!(
+                        "data: {}\n\ndata: {}\n\n",
+                        json!({"type":"response.output_text.delta","delta":"Vision Title"}),
+                        json!({"type":"response.completed","response":{"id":"resp_name","status":"completed","usage":{"input_tokens":20,"output_tokens":4,"total_tokens":24}}}),
+                    );
+                    return (
+                        axum::http::StatusCode::OK,
+                        [("content-type", "text/event-stream")],
+                        wire,
+                    );
+                }
+                let wire = if is_summary {
+                    summary_clone.fetch_add(1, Ordering::SeqCst);
+                    let text = "Earlier layout screenshots verified; continue final checks.";
+                    format!(
+                        "data: {}\n\ndata: {}\n\n",
+                        json!({"type":"response.output_text.delta","delta":text}),
+                        json!({"type":"response.completed","response":{"id":"resp_sum","status":"completed","usage":{"input_tokens":80,"output_tokens":16,"total_tokens":96}}}),
+                    )
+                } else {
+                    solve_clone.lock().unwrap().push(raw);
+                    let round = step_clone.fetch_add(1, Ordering::SeqCst) + 1;
+                    if round <= 9 {
+                        let args = json!({"index":round}).to_string();
+                        let call_id = format!("call_shot_{round}");
+                        let note = format!("Checking screenshot {round}");
+                        let msg = json!({"id":format!("msg_{round}"),"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":note}]});
+                        let fc = json!({"id":format!("fc_{round}"),"type":"function_call","call_id":call_id,"name":"capture_shot","arguments":args});
+                        format!(
+                            "data: {}\n\ndata: {}\n\ndata: {}\n\n",
+                            json!({"type":"response.output_text.delta","delta":note}),
+                            json!({"type":"response.output_item.done","output_index":1,"item":fc}),
+                            json!({"type":"response.completed","response":{"id":format!("resp_{round}"),"status":"completed","output":[msg,fc],"usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120}}}),
+                        )
+                    } else {
+                        let done = "All layout screenshots verified.";
+                        let msg = json!({"id":"msg_done","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":done}]});
+                        format!(
+                            "data: {}\n\ndata: {}\n\n",
+                            json!({"type":"response.output_text.delta","delta":done}),
+                            json!({"type":"response.completed","response":{"id":"resp_done","status":"completed","output":[msg],"usage":{"input_tokens":100,"output_tokens":12,"total_tokens":112}}}),
+                        )
+                    }
+                };
+                (
+                    axum::http::StatusCode::OK,
+                    [("content-type", "text/event-stream")],
+                    wire,
+                )
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let dir = tempfile::tempdir().unwrap();
+    let model = HttpModel::with_protocol(
+        endpoint,
+        "vision-fixture".into(),
+        None,
+        ModelProtocol::Responses,
+    )
+    .unwrap()
+    .with_options(areal_engine::model::ModelOptions {
+        context_window_tokens: Some(256_000),
+        ..Default::default()
+    })
+    .unwrap();
+    let engine = Engine::open(
+        dir.path(),
+        Arc::new(model),
+        Limits {
+            watchdog_disable: true,
+            context_auto_compaction: true,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    let thread = engine
+        .create_with_tools(
+            dir.path().to_string_lossy().into(),
+            vec![ToolDefinition {
+                name: "capture_shot".into(),
+                description: "Inspect rendered screenshot".into(),
+                input_schema: json!({"type":"object","properties":{"index":{"type":"integer"}},"required":["index"]}),
+                output_schema: None,
+            }],
+            Arc::new(MultiScreenshotHost),
+        )
+        .await
+        .unwrap();
+
+    engine
+        .start(
+            &thread.id,
+            vec![Input::text("Iteratively verify 9 layout screenshots.")],
+        )
+        .await
+        .unwrap();
+    let finished =
+        tokio::time::timeout(std::time::Duration::from_secs(10), engine.wait(&thread.id))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        finished.turns[0].status,
+        TurnStatus::Completed,
+        "{:?}",
+        finished.turns[0].error
+    );
+    let checkpoint = finished
+        .context_checkpoint
+        .as_ref()
+        .expect("stale tool media watermark must create a checkpoint automatically");
+    assert!(
+        checkpoint.dehydrated_tool_media.len() >= 5,
+        "expected stale tool images in retained suffix to dehydrate, got {:?}",
+        checkpoint.dehydrated_tool_media
+    );
+    assert_eq!(
+        summary_count.load(Ordering::SeqCst),
+        1,
+        "9 screenshots should trigger exactly 1 media-watermark compaction"
+    );
+
+    let solves = solve_bodies.lock().unwrap().clone();
+    assert_eq!(solves.len(), 10);
+    let marker_b64 = |idx: usize| STANDARD.encode(valid_png_with_tag(b'A' + (idx as u8), 2048));
+    let final_wire = solves.last().unwrap();
+    for stale_idx in 1..=6 {
+        assert!(
+            !final_wire.contains(&marker_b64(stale_idx)),
+            "stale screenshot {stale_idx} base64 must be dehydrated from final Solve wire body"
+        );
+    }
+    assert!(
+        final_wire.contains(&marker_b64(9)),
+        "unobserved trailing screenshot 9 must remain materialized in final Solve wire body"
+    );
+
+    engine.shutdown().await;
+    server.abort();
+}
