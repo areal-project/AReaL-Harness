@@ -1,0 +1,19 @@
+clients/cli/src/acp/mod.rs
+  s_ad5d88e8d7266b::t_7e92cc884be777 5,32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e09e531fe3912c797f886f052888276128de22d6",
+  "prompts": {},
+  "sessions": {
+    "s_ad5d88e8d7266b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d14-395f-7453-82b2-337889d832c0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
