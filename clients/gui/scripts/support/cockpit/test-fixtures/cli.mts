@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
 import { readFileSync, fstatSync } from "node:fs";
-import { planFor, validatePlan } from "./plan.mts";
-import { execute } from "./report.mts";
-import { measure } from "./scorecard.mts";
+import { planFor, validatePlan } from "../plan.mts";
+import { execute } from "../report.mts";
+import { measure } from "../scorecard.mts";
 
 const controller = new AbortController();
 for (const name of ["SIGINT", "SIGTERM"] as const) process.on(name, () => controller.abort());

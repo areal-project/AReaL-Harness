@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { Page } from "../../../app/node_modules/playwright-core/index.js";
-import { gui, playwright } from "../journey-fixture.mjs";
-import { createRendererSmokeServer } from "../vite-smoke-server.mjs";
-import { cleanupStack, contextCloser } from "./cleanup.mts";
-import { environment } from "./live.mts";
-import { hash, oracle, OracleFailure, type Failure } from "./plan.mts";
-import { checkRelease } from "./release.mts";
-import { identity } from "./report.mts";
-import { summarize, type Series } from "./scorecard.mts";
+import type { Page } from "../../../../app/node_modules/playwright-core/index.js";
+import { gui, playwright } from "../../journey-fixture.mjs";
+import { createRendererSmokeServer } from "../../vite-smoke-server.mjs";
+import { cleanupStack, contextCloser } from "../cleanup.mts";
+import { environment } from "../live.mts";
+import { hash, oracle, OracleFailure, type Failure } from "../plan.mts";
+import { checkRelease } from "../release.mts";
+import { identity } from "../report.mts";
+import { summarize, type Series } from "../scorecard.mts";
 
 const mutations = {
   "long-history": "readingAnchor",

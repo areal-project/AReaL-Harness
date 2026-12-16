@@ -8,7 +8,7 @@ import { router } from "./router.mts";
 import { scenarioHandles } from "./cleanup.mts";
 import { originalReceipt, resendOnRecovery, timedOut } from "./scenario.mts";
 import { identity, verdict } from "./report.mts";
-import { advance, projectionPlan } from "./projection.mts";
+import { advance, projectionPlan } from "./test-fixtures/projection.mts";
 import { measure, summarize, type Sample } from "./scorecard.mts";
 import { duplicateDetected, minimizePlan } from "./minimize.mts";
 import type { Result } from "./live.mts";
