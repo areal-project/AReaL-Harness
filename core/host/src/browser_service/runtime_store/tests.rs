@@ -69,7 +69,13 @@ while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
         assert request["authority"] == m["authority"]
         assert request["generation"] == m["generation"]
         reply = {key: request[key] for key in ("generation", "id", "fence")}
-        if request["method"] == "frame":
+        if request["method"] in ("standby.prepare", "standby.retire"):
+            assert request["fence"]["providerGeneration"] == m["generation"]
+            assert "page" not in request["fence"]
+            with open(os.path.join(m["scratch"], "standby-events"), "a") as events:
+                events.write(request["method"] + " " + request["fence"]["serviceGeneration"] + "\n")
+            reply["result"] = {"confirmed": True, "cleanupConfirmed": True}
+        elif request["method"] == "frame":
             frame = bytes.fromhex("ff d8 ff c0 00 07 08 02 58 03 20 ff d9")
             reply["result"] = {"bytes": base64.b64encode(frame).decode(), "width": 800, "height": 600}
         else:
@@ -765,6 +771,7 @@ async fn scope_rechecks_pins_before_each_worker_entry() {
             let fence = json!({"workspaceId":"project"});
             let scope = |method: &str| provider.scope(&mut json!({"method":method}), &fence);
             let methods = [
+                "standby.prepare",
                 "browser.profile.query",
                 "browser.profile.command",
                 "browser.session.open",

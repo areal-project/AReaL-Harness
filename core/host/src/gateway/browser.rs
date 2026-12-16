@@ -260,7 +260,7 @@ impl Session {
         let params = &request["params"];
         let alias = id(&params["projectId"])?;
         let service = self.host.browsers();
-        let profile = service.profile(project);
+        let profile = service.subject_profile(project, &self.peer);
         let authority = self.browser_authority();
         let deployment = service.deployment()?;
         let target = json!({"projectId":alias,"serviceGeneration":params["serviceGeneration"],"workspaceId":project,"providerGeneration":deployment.generation,"profileId":profile.id});
@@ -289,7 +289,7 @@ impl Session {
         let grant = authorize()?;
         if params["op"] == "status" {
             let value = service
-                .profile_request(&self.host, request, &target, || authorize().map(drop))
+                .profile_request(&self.peer, request, &target, || authorize().map(drop))
                 .await?;
             authorize()?;
             return Ok(value);
@@ -343,7 +343,7 @@ impl Session {
             let mut ack = Self::command_ack(key, "unknown");
             if check().is_ok()
                 && let Ok(extra) = service
-                    .profile_request(&host, &input, &identity, check)
+                    .profile_request(&principal, &input, &identity, check)
                     .await
                 && check().is_ok()
                 && let Some(fields) = extra.as_object()
@@ -1045,6 +1045,14 @@ impl Session {
             self.authorize_browser_record(alias, &row)?;
         } else {
             anyhow::bail!("FORBIDDEN");
+        }
+        if client.interactive
+            && (method == "browser.close" || (method == "browser.page.command" && op == "closeTab"))
+            && result["admissionState"] == "accepted"
+            && result["state"]["cleanupConfirmed"] == true
+        {
+            self.host
+                .prepare_browser_standby(&self.connection, &project, generation);
         }
         Ok(result)
     }

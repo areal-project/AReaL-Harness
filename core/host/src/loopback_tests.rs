@@ -2877,6 +2877,78 @@ async fn exercise_pending_watches() {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_browser_standby_does_not_renew_core_idle_or_reserve_control() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = Fixture::start().await;
+            let cli = fixture.client().await;
+            let (_media, params) = fixture.host.browsers().isolated_runtime_media();
+            cli.browser_runtime("browser.runtime.import", params)
+                .await
+                .unwrap();
+            fixture.host.browsers().wait_for_activation().await;
+            browser_project(&mut fixture).await;
+            let host = &fixture.host;
+            let service = host.slots.borrow()["project"].service.clone().unwrap();
+            let close = host
+                .schedules
+                .connections
+                .connect_test_core(host.clone(), "project", service)
+                .await
+                .unwrap();
+            let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+            let mut socket = browser_socket(&ticket).await;
+            let leases = host.browsers().leases.borrow().clone();
+            let start = std::time::Instant::now();
+            let idle = |elapsed| {
+                host.slots
+                    .borrow_mut()
+                    .get_mut("project")
+                    .unwrap()
+                    .idle
+                    .observe_idle(start + Duration::from_secs(elapsed))
+            };
+            assert!(!idle(0));
+            write(
+                &mut socket,
+                json!({"version":1,"id":"chat","method":"session.open",
+            "context":{"projectId":"project","serviceGeneration":"service"},
+            "params":{"threadId":"thread","view":"conversation"}}),
+            )
+            .await;
+            let opened = read(&mut socket).await;
+            assert_eq!(opened["result"]["serviceGeneration"], "service", "{opened}");
+            let events = host.home.join("browser/standby-events");
+            let wait = |expected: &'static str| {
+                let path = events.clone();
+                tokio::time::timeout(Duration::from_secs(3), async move {
+                    while std::fs::read_to_string(&path).unwrap_or_default() != expected {
+                        tokio::task::yield_now().await;
+                    }
+                })
+            };
+            wait("standby.prepare service\n").await.unwrap();
+            assert_eq!(*host.browsers().leases.borrow(), leases);
+            assert!(
+                host.browsers()
+                    .profile("project")
+                    .exclusive
+                    .try_lock()
+                    .is_ok()
+            );
+            assert!(!idle(899));
+            assert!(idle(900));
+            host.slots.borrow_mut().get_mut("project").unwrap().state = "stopping".into();
+            wait("standby.prepare service\nstandby.retire service\n")
+                .await
+                .unwrap();
+            close();
+            host.browsers().stop_provider().unwrap();
+        })
+        .await;
+}
+
 async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     let workspace = browser_project(&mut fixture).await;
     let host = &fixture.host;

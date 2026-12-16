@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -51,8 +52,24 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   const original = await verifyBrowserPins(bundle);
   const longTitle = "x".repeat(511) + "🌍";
   const hits = new Map();
+  const storageReports = new Map();
   const site = createServer((req, res) => {
     hits.set(req.url, req.headers["user-agent"]);
+    if (req.url.startsWith("/storage/")) {
+      res.setHeader("content-type", "text/html");
+      return res.end(`<script>
+        if (location.search === "?write") {
+          localStorage.marker = "desktop";
+          document.cookie = "marker=desktop; Max-Age=3600; Path=/";
+        }
+        fetch("/report/" + location.pathname.slice(9) + "?value=" + (localStorage.marker || ""));
+      </script>`);
+    }
+    if (req.url.startsWith("/report/")) {
+      const [id, value] = req.url.slice(8).split("?value=");
+      storageReports.get(id)?.resolve([req.headers.cookie || "", value]);
+      return res.end();
+    }
     if (req.url === "/article") {
       res.setHeader("content-type", "text/html;charset=utf-8");
       return res.end("<title>" + longTitle + "end</title>");
@@ -69,6 +86,198 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   t.after(() => site.close());
 
   const seen = new Set();
+  const other = join(root, "other");
+  await mkdir(other);
+  await t.test("blank standby is single-use, workspace fenced and reaped", async (t) => {
+    const socket = join(root, "standby.sock");
+    const generation = randomUUID();
+    const pin = (key) => ({ ...original[key], path: join(bundle, original[key].path) });
+    const workers = [];
+    const events = channel("child_process");
+    const observe = ({ process: child }) => {
+      child.once("spawn", () => {
+        if (child.spawnfile === pin("runtime").path && child.spawnargs.includes("--headless"))
+          workers.push(child);
+      });
+    };
+    events.subscribe(observe);
+    t.after(() => events.unsubscribe(observe));
+    const deployment = {
+      generation,
+      hostGeneration: () => generation,
+      projectId: "a",
+      workspaces: new Map([["b", other]]),
+      workspace,
+      scratch,
+      principal: "local-desktop",
+      headed: false,
+      controlPorts: () => [1],
+      node: pin("node"),
+      worker: pin("worker"),
+      chromium: pin("chromium"),
+      runtime: pin("runtime").path,
+      library: join(bundle, "playwright-core"),
+      standbyTimeoutMs: 3000,
+    };
+    const stop = await serveModeB(socket, deployment);
+    t.after(stop);
+    const scope = { workspaceId: "a", providerGeneration: generation, serviceGeneration: "g" };
+    async function call(method, fence = scope, params = {}) {
+      const socketClient = connect(socket);
+      socketClient.setTimeout(30000, () => socketClient.destroy(Error(method)));
+      socketClient.write(
+        JSON.stringify({ method, generation, id: randomUUID(), fence, params }) + "\n",
+      );
+      let data = "";
+      for await (const chunk of socketClient) data += chunk;
+      assert.ok(data, method);
+      return JSON.parse(data).result;
+    }
+    function tree(worker) {
+      const rows = execFileSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" })
+        .trim()
+        .split("\n")
+        .map((row) => row.trim().split(/\s+/).map(Number));
+      const pids = new Set([worker.pid]);
+      for (let previous = 0; previous !== pids.size;) {
+        previous = pids.size;
+        for (const [pid, parent] of rows) if (pids.has(parent)) pids.add(pid);
+      }
+      assert(pids.size >= 3);
+      return [...pids];
+    }
+    function reaped(pids) {
+      for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    }
+    async function prepare() {
+      const before = workers.length;
+      assert.equal((await call("standby.prepare")).confirmed, true);
+      assert.equal(workers.length, before + 1);
+      return workers.at(-1);
+    }
+    async function open(projectId, desktopStandby = true, serviceGeneration = "g", input = {}) {
+      const fence = {
+        page: {
+          sessionId: randomUUID(),
+          pageId: randomUUID(),
+          providerGeneration: generation,
+          target: { projectId, serviceGeneration, threadId: randomUUID() },
+        },
+        controlEpoch: 1,
+        documentGeneration: 1,
+        pageGeneration: 1,
+      };
+      const result = await call("browser.session.open", fence, {
+        viewport: { width: 800, height: 600, scale: 2 },
+        desktopStandby,
+        ...input,
+      });
+      assert.equal(result.confirmed, true, JSON.stringify(result));
+      return fence;
+    }
+    async function close(fence) {
+      assert.equal((await call("browser.close", fence)).cleanupConfirmed, true);
+    }
+    const first = await prepare();
+    const originalTree = tree(first);
+    assert.equal((await call("standby.prepare")).confirmed, true);
+    assert.equal((await call("standby.prepare", { ...scope, workspaceId: "b" })).confirmed, false);
+    assert.equal(workers.length, 1);
+    assert.equal((await call("browser.profile.query", scope, { op: "status" })).busy, false);
+    const [a, b] = await Promise.all([open("a"), open("b")]);
+    assert.equal(workers.length, 2);
+    assert.equal(first.exitCode, null);
+    await close(a);
+    reaped(originalTree);
+    await close(b);
+    async function visit(project, expected, write = false, profileDomain) {
+      const id = randomUUID();
+      const report = Promise.withResolvers();
+      storageReports.set(id, report);
+      const initialUrl =
+        "http://127.0.0.1:" + site.address().port + "/storage/" + id + (write ? "?write" : "");
+      const fence = await open(project, !profileDomain, "g", { initialUrl, profileDomain });
+      const timer = setTimeout(() => report.reject(Error("storage report timeout")), 5000);
+      try {
+        assert.deepEqual(await report.promise, expected);
+      } finally {
+        clearTimeout(timer);
+        storageReports.delete(id);
+        await close(fence);
+      }
+    }
+    const desktop = ["marker=desktop", "desktop"];
+    await visit("a", desktop, true);
+    const privateTree = tree(await prepare());
+    await visit("a", ["", ""], false, "a".repeat(64));
+    reaped(privateTree);
+    await prepare();
+    await visit("b", ["", ""]);
+    await visit("a", desktop);
+    for (const args of [
+      ["a", false],
+      ["a", true, "next"],
+    ]) {
+      const cold = await prepare();
+      const pids = tree(cold);
+      await close(await open(...args));
+      reaped(pids);
+      assert.notEqual(workers.at(-1), cold);
+    }
+    const crashed = await prepare();
+    const crashedTree = tree(crashed);
+    // 只终止本次监督树内的 Chromium，要求监督端确认整棵树退出。
+    const chrome = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
+      .trim()
+      .split("\n")
+      .map((line) => line.trim().match(/^(\d+)\s+(.*)$/))
+      .find(
+        (match) =>
+          crashedTree.includes(Number(match[1])) && match[2].startsWith(pin("chromium").path),
+      );
+    assert(chrome);
+    process.kill(Number(chrome[1]), "SIGKILL");
+    await close(await open("a"));
+    reaped(crashedTree);
+    for (const [op, expectedProfileGeneration] of [
+      ["clearCache", 1],
+      ["clearAll", 2],
+    ]) {
+      const pids = tree(await prepare());
+      const reply = await call("browser.profile.command", scope, { op, expectedProfileGeneration });
+      assert.equal(reply.profileGeneration, expectedProfileGeneration + 1);
+      reaped(pids);
+      await visit("a", op === "clearAll" ? ["", ""] : desktop);
+    }
+    const sleeping = tree(await prepare());
+    assert.equal((await call("standby.retire")).cleanupConfirmed, true);
+    reaped(sleeping);
+    const idle = await prepare();
+    const idleTree = tree(idle);
+    await once(idle, "close", { signal: AbortSignal.timeout(10000) });
+    reaped(idleTree);
+    const shutdown = tree(await prepare());
+    const partial = connect(socket);
+    await once(partial, "connect");
+    partial.write("{");
+    const disconnected = once(partial, "close", { signal: AbortSignal.timeout(5000) });
+    assert(await stop());
+    await disconnected;
+    reaped(shutdown);
+    await assert.rejects(stat(socket), { code: "ENOENT" });
+
+    // 临时资料允许同工作区并发，两个请求只能有一个领取原进程。
+    const stopEphemeral = await serveModeB(socket, { ...deployment, ephemeral: true });
+    t.after(stopEphemeral);
+    const ready = await prepare();
+    const before = workers.length;
+    const concurrent = await Promise.all([open("a"), open("a")]);
+    assert.equal(workers.length, before + 1);
+    assert.equal(ready.exitCode, null);
+    await Promise.all(concurrent.map(close));
+    assert.equal(ready.exitCode, 0);
+    assert(await stopEphemeral());
+  });
   async function exercise(t, pins, probe, hidden = false, standalone = false) {
     const socket = join(root, randomUUID());
     const generation = randomUUID();
@@ -81,6 +290,8 @@ test("sealed browser worker confines Playwright artifacts to one session", async
     const stop = await serveModeB(socket, {
       generation,
       projectId: target.projectId,
+      workspaces: new Map([["other", other]]),
+      hostGeneration: () => generation,
       workspace,
       scratch,
       principal: "local-desktop",
@@ -232,6 +443,10 @@ test("sealed browser worker confines Playwright artifacts to one session", async
         assert.equal(metadata.canGoBack, true);
         assert.equal(metadata.canGoForward, !article);
       }
+      const idle = { workspaceId: "other", providerGeneration: generation, serviceGeneration: "g" };
+      assert.equal((await call("standby.prepare", {}, idle)).confirmed, true);
+      const pending = (await readdir(scratch)).filter((name) => name.startsWith("browser-"));
+      assert.equal(pending.length, 2);
       if (standalone) {
         const opened = await call("browser.profile.command", { op: "standalone" }, navigation.next);
         assert.equal(opened.standalone, true);
@@ -261,6 +476,8 @@ test("sealed browser worker confines Playwright artifacts to one session", async
         assert.equal(resumed.navigation.inspecting, false);
         assert.ok(resumed.bytes || (await until(async () => (await frame()).bytes)));
       }
+      for (const prior of pending)
+        await assert.rejects(stat(join(scratch, prior)), { code: "ENOENT" });
     }
     const close = await call("browser.close", {}, navigation.next);
     assert.equal(close.cleanupConfirmed, true);

@@ -129,8 +129,9 @@ export class ModeBSidecar {
   static async tab(
     context: import("playwright-core").BrowserContext,
     policy: import("./modeBPolicy.js").NetworkPolicy,
+    blank?: Page,
   ) {
-    const page = await context.newPage();
+    const page = blank ?? (await context.newPage());
     policy.manage(page);
     const input = await context.newCDPSession(page);
     const side = new ModeBSidecar(

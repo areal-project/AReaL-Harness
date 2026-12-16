@@ -1,10 +1,11 @@
 import { spawn, execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { createServer } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { stat, chmod } from "node:fs/promises";
 import { dirname } from "node:path";
 import { once } from "node:events";
+import { randomUUID } from "node:crypto";
 
 type Pin = { path: string; sha256: string };
 type Deployment = {
@@ -28,6 +29,7 @@ type Deployment = {
   projectId: string;
   startupTimeoutMs?: number;
   stopTimeoutMs?: number;
+  standbyTimeoutMs?: number;
 };
 type Request = {
   authority?: string;
@@ -39,6 +41,8 @@ type Request = {
     op?: string;
     initialUrl?: string;
     inspect?: boolean;
+    desktopStandby?: boolean;
+    profileDomain?: string;
     expectedProfileGeneration?: number;
     viewport?: { width: number; height: number; scale: number };
   };
@@ -47,12 +51,13 @@ type Request = {
     documentGeneration: number;
     controlEpoch: number;
     workspaceId?: string;
+    serviceGeneration?: string;
     providerGeneration?: string;
     page: {
       sessionId: string;
       providerGeneration: string;
       pageId: string;
-      target: { projectId: string };
+      target: { projectId: string; serviceGeneration?: string };
     };
   };
 };
@@ -246,7 +251,9 @@ function launch(config: Deployment) {
       if (!(await started) || !ready) throw Error();
       return generation;
     },
-    async send(request: Request): Promise<Result> {
+    async send(
+      request: Request | { id: string; method: "prepareBlank" | "checkBlank" },
+    ): Promise<Result> {
       if (!(await started) || !ready || !child.stdin.writable || pending.size >= 8) throw Error();
       return new Promise((resolve) => {
         pending.set(request.id, (result) => {
@@ -309,6 +316,39 @@ function launch(config: Deployment) {
   };
 }
 
+type Worker = ReturnType<typeof launch>;
+type Standby = {
+  workspace: string;
+  principal: string;
+  project: string;
+  service: string;
+  host: string;
+  worker: Worker;
+  prepared: Promise<boolean>;
+  expires: number;
+  timer?: NodeJS.Timeout;
+  retiring?: Promise<boolean>;
+};
+
+// 只探测尚未派发打开命令的空白页。派发后即使应答丢失也不能重试导航。
+async function blankReady(worker: Worker, method: "prepareBlank" | "checkBlank") {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await worker.generation();
+    const timeout = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), method === "prepareBlank" ? 3000 : 1000);
+    });
+    return await Promise.race([
+      timeout,
+      worker.send({ method, id: randomUUID() }).then((reply) => reply.confirmed === true),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // 部署方独占的私有入口，客户端不能指定进程、路径或站点。
 export async function serveModeB(path: string, config: Deployment) {
   const directory = await stat(dirname(path));
@@ -326,14 +366,17 @@ export async function serveModeB(path: string, config: Deployment) {
     {
       headed: boolean;
       switching?: boolean;
-      worker: ReturnType<typeof launch>;
+      worker: Promise<Worker>;
+      principal: string;
       target: Request["fence"]["page"]["target"];
     }
   >();
-  function workspaceConfig(project: string) {
+  function workspaceConfig(project: string, principal = config.principal) {
     if (project !== config.projectId && !config.workspaces?.has(project)) throw Error();
+    if (principal !== config.principal && !/^[a-f0-9]{64}$/.test(principal)) throw Error();
     return {
       ...config,
+      principal,
       hostId: config.hostId ?? dirname(path),
       workspace: config.workspaces?.get(project) ?? config.workspace,
     };
@@ -342,6 +385,101 @@ export async function serveModeB(path: string, config: Deployment) {
     return [...sessions.values()].filter(
       (s) => workspaceConfig(s.target.projectId).workspace === workspace,
     );
+  }
+  let stopping = false;
+  let standby: Standby | undefined;
+  function forget(slot: Standby) {
+    clearTimeout(slot.timer);
+    if (standby === slot) standby = undefined;
+  }
+  function retire(slot = standby) {
+    if (!slot) return Promise.resolve(true);
+    clearTimeout(slot.timer);
+    // 进程树退出前保留槽位，避免回收和下一次启动同时占有资料锁。
+    return (slot.retiring ??= slot.worker.stop().then((clean) => {
+      if (clean) forget(slot);
+      return clean;
+    }));
+  }
+  async function standbyCommand(request: Request) {
+    const { workspaceId: project, serviceGeneration: service, providerGeneration } = request.fence;
+    if (
+      !project ||
+      !service ||
+      providerGeneration !== config.generation ||
+      request.generation !== config.generation ||
+      config.principal !== "local-desktop" ||
+      config.headed
+    )
+      throw Error();
+    const deployment = workspaceConfig(project, request.params.profileDomain);
+    const { workspace } = deployment;
+    const host = config.hostGeneration();
+    const slot = standby;
+    const matches =
+      slot &&
+      slot.project === project &&
+      slot.service === service &&
+      slot.host === host &&
+      slot.workspace === workspace;
+    if (request.method === "standby.retire")
+      return { cleanupConfirmed: !matches || (await retire(slot)) };
+    if (slot)
+      return {
+        confirmed:
+          !!matches &&
+          slot.principal === deployment.principal &&
+          !slot.retiring &&
+          (await slot.prepared) &&
+          standby === slot &&
+          !slot.retiring,
+      };
+    if (clearing.has(workspace) || users(workspace).length || sessions.size >= 8)
+      return { confirmed: false };
+    const worker = launch(deployment);
+    const ttl = config.standbyTimeoutMs ?? 240_000;
+    const next: Standby = {
+      workspace,
+      principal: deployment.principal,
+      project,
+      service,
+      host,
+      worker,
+      expires: Infinity,
+      prepared: blankReady(worker, "prepareBlank"),
+    };
+    standby = next;
+    void worker.finished.then(() => forget(next));
+    const confirmed = await next.prepared;
+    if (!confirmed || standby !== next || next.retiring) {
+      if (standby === next) await retire(next);
+      return { confirmed: false };
+    }
+    next.expires = performance.now() + ttl;
+    next.timer = setTimeout(() => void retire(next), ttl);
+    return { confirmed: true };
+  }
+  async function acquire(deployment: Deployment, request: Request) {
+    const slot = standby;
+    if (!slot || slot.workspace !== deployment.workspace) return launch(deployment);
+    const target = request.fence.page.target;
+    if (
+      !slot.retiring &&
+      request.params.desktopStandby === true &&
+      slot.principal === deployment.principal &&
+      slot.project === target.projectId &&
+      slot.service === target.serviceGeneration &&
+      slot.host === config.hostGeneration() &&
+      performance.now() < slot.expires
+    ) {
+      // 同步移交唯一实例；后续异步检查期间由真实会话占有，超时回调不能再关闭它。
+      forget(slot);
+      if ((await slot.prepared) && (await blankReady(slot.worker, "checkBlank")))
+        return slot.worker;
+    }
+    await retire(slot);
+    if (stopping) return slot.worker;
+    return launch(deployment);
   }
   async function manage(request: Request) {
     const { workspaceId, providerGeneration } = request.fence;
@@ -354,20 +492,35 @@ export async function serveModeB(path: string, config: Deployment) {
       (op !== "status" && op !== "clearCache" && op !== "clearAll")
     )
       throw Error();
-    const deployment = workspaceConfig(workspaceId);
+    const deployment = workspaceConfig(workspaceId, request.params.profileDomain);
     const workspace = deployment.workspace;
     if (!persistent(deployment) || clearing.has(workspace)) throw Error();
-    const active = users(workspace);
+    if (
+      op === "status" &&
+      standby?.workspace === workspace &&
+      standby.principal === deployment.principal
+    ) {
+      // 读取待机资料代次时无需占用清理锁；并发打开可直接接管该进程。
+      const slot = standby;
+      const profileGeneration = await slot.worker.generation().catch(() => undefined);
+      if (profileGeneration && standby === slot && !slot.retiring)
+        return { profileGeneration, busy: false };
+      if (slot.retiring) await slot.retiring;
+      if (stopping || clearing.has(workspace)) throw Error();
+    }
+    const active = users(workspace).filter((user) => user.principal === deployment.principal);
     if (op === "status" && active.length)
-      return { profileGeneration: await active[0].worker.generation(), busy: true };
+      return { profileGeneration: await (await active[0].worker).generation(), busy: true };
     if (
       active.length ||
       (op !== "status" &&
         (!Number.isSafeInteger(expectedProfileGeneration) || !expectedProfileGeneration))
     )
       throw Error();
-    clearing.add(workspace);
+    if (op !== "status") clearing.add(workspace);
     try {
+      if (op !== "status" && !(await retire())) throw Error();
+      if (stopping) throw Error();
       const args = argumentsFor(deployment, op);
       if (op !== "status") args.push(String(expectedProfileGeneration));
       const { stdout } = await promisify(execFile)(config.runtime, args, {
@@ -381,10 +534,13 @@ export async function serveModeB(path: string, config: Deployment) {
       if (!Number.isSafeInteger(profileGeneration) || profileGeneration < 1) throw Error();
       return { profileGeneration, busy: busy === "1", confirmed: true, op };
     } finally {
-      clearing.delete(workspace);
+      if (op !== "status") clearing.delete(workspace);
     }
   }
   async function execute(request: Request) {
+    if (stopping) throw Error();
+    if (request.method === "standby.prepare" || request.method === "standby.retire")
+      return standbyCommand(request);
     if (
       request.method === "browser.profile.query" ||
       (request.method === "browser.profile.command" && !request.fence.page)
@@ -409,7 +565,7 @@ export async function serveModeB(path: string, config: Deployment) {
     }
     if (method === "browser.session.open") {
       if (sessions.has(key) || sessions.size >= 8) throw Error();
-      const deployment = workspaceConfig(page.target.projectId);
+      const deployment = workspaceConfig(page.target.projectId, request.params.profileDomain);
       if (
         clearing.has(deployment.workspace) ||
         (persistent(deployment) && users(deployment.workspace).length)
@@ -417,13 +573,18 @@ export async function serveModeB(path: string, config: Deployment) {
         rememberClosed(page);
         return { rejected: true, reason: "CONTROL_BUSY", cleanupConfirmed: true };
       }
-      const worker = launch(deployment);
-      sessions.set(key, { headed: !!deployment.headed, worker, target: page.target });
+      const worker = acquire(deployment, request);
+      sessions.set(key, {
+        headed: !!deployment.headed,
+        worker,
+        principal: deployment.principal,
+        target: page.target,
+      });
     }
     const session = sessions.get(key);
     if (!session || !isDeepStrictEqual(session.target, page.target)) throw Error();
-    if (session.switching) throw Error();
-    const { worker } = session;
+    const worker = await session.worker;
+    if (session.switching || stopping || sessions.get(key) !== session) throw Error();
     if (method === "browser.close") {
       const cleanupConfirmed = await worker.stop();
       if (cleanupConfirmed && sessions.get(key) === session) {
@@ -437,11 +598,12 @@ export async function serveModeB(path: string, config: Deployment) {
       (request.params.op === "devtools" || request.params.op === "standalone") &&
       !session.headed
     ) {
-      const deployment = workspaceConfig(page.target.projectId);
+      const deployment = workspaceConfig(page.target.projectId, session.principal);
       if (!persistent(deployment))
         return { confirmed: true, rejected: true, reason: "CAPABILITY_UNAVAILABLE" };
       session.switching = true;
       try {
+        if (!(await retire())) throw Error();
         // 原目标只提供可重开的地址。等原进程确认退出及释放资料锁后，才允许打开同一资料目录。
         const prepare = await worker.send({ ...request, method: "prepareInspector" });
         if (!prepare.confirmed || typeof prepare.initialUrl !== "string" || !prepare.viewport)
@@ -453,8 +615,9 @@ export async function serveModeB(path: string, config: Deployment) {
           documentGeneration: request.fence.documentGeneration + 1,
           controlEpoch: request.fence.controlEpoch + 1,
         };
+        if (stopping) throw Error();
         const replacement = launch({ ...deployment, headed: true });
-        session.worker = replacement;
+        session.worker = Promise.resolve(replacement);
         session.headed = true;
         const opened = await replacement
           .send({
@@ -498,7 +661,11 @@ export async function serveModeB(path: string, config: Deployment) {
     }
     return result;
   }
+  const sockets = new Set<Socket>();
   const server = createServer((socket) => {
+    if (stopping) return socket.destroy();
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
     socket.on("error", () => {});
     socket.setTimeout(32000, () => socket.destroy());
     let data = "";
@@ -522,10 +689,17 @@ export async function serveModeB(path: string, config: Deployment) {
   server.listen(path);
   await once(server, "listening");
   await chmod(path, 0o600);
-  return async () => {
-    server.close();
-    return (await Promise.all([...sessions.values()].map(({ worker }) => worker.stop()))).every(
-      Boolean,
-    );
-  };
+  let shutdown: Promise<boolean> | undefined;
+  async function stop() {
+    stopping = true;
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const socket of sockets) socket.destroy();
+    const results = await Promise.all([
+      retire(),
+      ...[...sessions.values()].map(async ({ worker }) => (await worker).stop()),
+    ]);
+    await closed;
+    return results.every(Boolean);
+  }
+  return () => (shutdown ??= stop());
 }
