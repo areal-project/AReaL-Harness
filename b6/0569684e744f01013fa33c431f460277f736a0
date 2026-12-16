@@ -1,0 +1,29 @@
+clients/gui/scripts/support/cockpit/test-fixtures/cli.mts
+  s_c8577fa70cd43d::t_51ccd73c957594 4-6
+clients/gui/package.json
+  s_c8577fa70cd43d::t_51ccd73c957594 212
+clients/gui/scripts/support/cockpit/contracts.test.mts
+  s_c8577fa70cd43d::t_51ccd73c957594 11
+clients/gui/scripts/support/cockpit/test-fixtures/projection.mts
+  s_c8577fa70cd43d::t_51ccd73c957594 5-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b60569684e744f01013fa33c431f460277f736a0",
+  "prompts": {},
+  "sessions": {
+    "s_c8577fa70cd43d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ea8-2c5d-7340-b7bc-8c9589c62f2f",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_51ccd73c957594": 1,
+    "t_cd7976edaa4e13": 1
+  }
+}
