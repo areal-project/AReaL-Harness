@@ -1636,6 +1636,147 @@ async fn stopped_project_models_are_native_redacted_and_do_not_activate_executio
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn project_models_live_stopped_waking_live_false_validates_host_protocol_schema() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            std::fs::write(
+                f.host.home.join("config.toml"),
+                "schema_version=2\n[model]\nprovider='fixture'\nname='saved-model'\n[model.providers.fixture]\nname='Saved provider'\nendpoint='https://private.example/v1/responses'\nprotocol='responses'\nmodels=[{id='saved-model',display_name='Saved model',parameters={}}]\n",
+            )
+            .unwrap();
+            let mut session = f.session("a");
+            session.gui_read = true;
+            let request = f.request("project.models", json!({}), None);
+
+            // 1. Live Core declaring forkPreview: true -> emits full 14-bool features.
+            let before_rev = f
+                .host
+                .schedules
+                .connections
+                .model_catalog_revision(&f.host, "project")
+                .unwrap();
+            let _ = session.request(&request).await.unwrap();
+            f.call("areal/model/list").await.reply(json!({
+                "data": [{"providerId": "fixture", "modelId": "live-1", "available": true}],
+                "lastAcceptedModel": null
+            }));
+            f.call("areal/capabilities").await.reply(json!({
+                "methods": ["thread/start", "turn/start", "areal/thread/fork", "areal/conversation/history"],
+                "features": {
+                    "conversationDerivationV1": { "workspaceModes": ["sharedCurrent"] }
+                }
+            }));
+            f.call("areal/profile/list")
+                .await
+                .reply(json!({"data": []}));
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while f
+                    .host
+                    .schedules
+                    .connections
+                    .model_catalog_revision(&f.host, "project")
+                    .ok()
+                    .as_deref()
+                    == Some(before_rev.as_str())
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let live_true_val = session.request(&request).await.unwrap();
+            let live_true: areal_protocol::host::RemoteProjectModelsResult =
+                serde_json::from_value(live_true_val).expect("live-true schema");
+            assert_eq!(live_true.features.as_ref().map(|f| f.fork_preview), Some(true));
+
+            // 2. Stopped project -> persisted catalog MUST omit features (no partial object, no stale carryover).
+            (f.close)();
+            let saved_service = {
+                let mut slots = f.host.slots.borrow_mut();
+                let slot = slots.get_mut("project").unwrap();
+                slot.state = "stopped".into();
+                slot.service.take()
+            };
+            let stopped_val = session.request(&request).await.unwrap();
+            assert!(stopped_val.get("features").is_none());
+            let stopped: areal_protocol::host::RemoteProjectModelsResult =
+                serde_json::from_value(stopped_val).expect("stopped schema");
+            assert!(stopped.features.is_none());
+
+            // 3. Waking (new Core generation connected before capabilities arrive) -> MUST omit features.
+            let mut waking_service = saved_service.unwrap();
+            waking_service.identity.generation = "svc-gen-2".into();
+            {
+                let mut slots = f.host.slots.borrow_mut();
+                let slot = slots.get_mut("project").unwrap();
+                slot.state = "ready".into();
+                slot.service = Some(waking_service.clone());
+            }
+            f.close = f
+                .host
+                .schedules
+                .connections
+                .connect_test_core(f.host.clone(), "project", waking_service)
+                .await
+                .unwrap();
+            let waking_rev = f
+                .host
+                .schedules
+                .connections
+                .model_catalog_revision(&f.host, "project")
+                .unwrap();
+            let waking_val = session.request(&request).await.unwrap();
+            assert!(waking_val.get("features").is_none());
+            let waking: areal_protocol::host::RemoteProjectModelsResult =
+                serde_json::from_value(waking_val).expect("waking schema");
+            assert!(waking.features.is_none());
+
+            // 4. Live Core gen-2 declaring forkPreview: false -> fresh & existing clients see forkPreview=false.
+            f.call("areal/model/list").await.reply(json!({
+                "data": [{"providerId": "fixture", "modelId": "live-2", "available": true}],
+                "lastAcceptedModel": null
+            }));
+            f.call("areal/capabilities").await.reply(json!({
+                "methods": ["thread/start", "turn/start"],
+                "features": {}
+            }));
+            f.call("areal/profile/list")
+                .await
+                .reply(json!({"data": []}));
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while f
+                    .host
+                    .schedules
+                    .connections
+                    .model_catalog_revision(&f.host, "project")
+                    .ok()
+                    .as_deref()
+                    == Some(waking_rev.as_str())
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let live_false_val = session.request(&request).await.unwrap();
+            let live_false: areal_protocol::host::RemoteProjectModelsResult =
+                serde_json::from_value(live_false_val).expect("live-false schema");
+            assert_eq!(
+                live_false.features.as_ref().map(|f| f.fork_preview),
+                Some(false)
+            );
+            let mut fresh_client = f.session("b");
+            fresh_client.gui_read = true;
+            let fresh_val = fresh_client.request(&request).await.unwrap();
+            let fresh: areal_protocol::host::RemoteProjectModelsResult =
+                serde_json::from_value(fresh_val).expect("fresh client live-false schema");
+            assert_eq!(fresh.features.as_ref().map(|f| f.fork_preview), Some(false));
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn online_model_catalog_preserves_corrupted_model_selection_file() {
     tokio::task::LocalSet::new()
         .run_until(async {

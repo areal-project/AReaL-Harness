@@ -30,6 +30,18 @@
   max-width: 100%;
   overflow: hidden;
 }
+.message-unresolved-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-inline);
+  min-width: 0;
+}
+.message-unresolved-notice > .notice {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .feedback-inline-error {
   color: var(--color-destructive);
   font-size: var(--text-ui-caption);

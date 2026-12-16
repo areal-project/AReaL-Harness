@@ -531,3 +531,291 @@ test("delayed forkPreview capability arrival causes 0px footer height delta, 0px
     }
   }
 });
+
+test("unresolved-history footer keeps 0 overflow, reachable actions, and 0px anchor shift across widths, locales, and themes", async (t) => {
+  const cases = [
+    { width: 360, locale: "en", dark: false },
+    { width: 420, locale: "en", dark: false },
+    { width: 360, locale: "zh-CN", dark: true },
+    { width: 1000, locale: "en", dark: false },
+  ];
+
+  for (const { width, locale, dark } of cases) {
+    const label = `width=${width} locale=${locale} dark=${dark}`;
+    const page = await openIsolatedPage(t, {
+      viewport: { width, height: 800 },
+      pageCount: 2,
+    });
+    await page.goto(fixture.url);
+    await page.getByText("Live output.", { exact: true }).waitFor();
+
+    // Turn 1 carries an unresolved tool execution (outcome="unknown") plus a hook run;
+    // Turn 2 inherits unresolved history and renders Copy + MessageTime + TurnHookStats +
+    // TurnUsage + UserFeedback + disabled Fork + separate Inspect source / forkReason notice.
+    fixture.replaceObservation({
+      thread: {
+        id: "reading-thread",
+        status: "active",
+        turns: [
+          {
+            id: "turn-unresolved-source",
+            status: "completed",
+            durationMs: 1800,
+            items: [
+              {
+                id: "u-src",
+                type: "userMessage",
+                content: [{ type: "text", text: "Deploy check" }],
+              },
+              {
+                id: "t-src",
+                type: "dynamicToolCall",
+                tool: "shell",
+                arguments: { command: "echo pending" },
+                status: "completed",
+                success: false,
+                execution: {
+                  outcome: "unknown",
+                  hooks: [
+                    {
+                      name: "pre-check",
+                      event: "PreToolUse",
+                      operationId: "op-hook-1",
+                      outcome: "succeeded",
+                    },
+                  ],
+                },
+                contentItems: [{ type: "inputText", text: "unknown outcome" }],
+              },
+              {
+                id: "a-src",
+                type: "agentMessage",
+                phase: "final_answer",
+                createdAt: 1765891685,
+                text: "Source turn with unresolved tool execution.",
+              },
+            ],
+          },
+          {
+            id: "turn-unresolved-descendant",
+            status: "completed",
+            durationMs: 2400,
+            usage: {
+              inputTokens: 12450,
+              cachedInputTokens: 3200,
+              outputTokens: 2130,
+              reasoningOutputTokens: 0,
+              totalTokens: 14580,
+            },
+            generation: {
+              durationMs: 42000,
+              outputTokens: 2130,
+              measuredRequests: 1,
+              unmeasuredRequests: 0,
+              usageRequests: 1,
+              missingUsageRequests: 0,
+            },
+            items: [
+              {
+                id: "u-desc",
+                type: "userMessage",
+                content: [{ type: "text", text: "Summarize status" }],
+              },
+              {
+                id: "t-desc",
+                type: "dynamicToolCall",
+                tool: "shell",
+                arguments: { command: "echo done" },
+                status: "completed",
+                success: true,
+                execution: {
+                  outcome: "succeeded",
+                  hooks: [
+                    {
+                      name: "post-check",
+                      event: "PostToolUse",
+                      operationId: "op-hook-2",
+                      outcome: "succeeded",
+                    },
+                  ],
+                },
+                contentItems: [{ type: "inputText", text: "done" }],
+              },
+              {
+                id: "a-desc",
+                type: "agentMessage",
+                phase: "final_answer",
+                createdAt: 1765891740,
+                text: "Descendant turn blocked from forking until source is inspected.",
+              },
+            ],
+          },
+        ],
+      },
+      history: { snapshotId: "unresolved-history-snap", nextCursor: null, complete: true },
+    });
+    await page
+      .getByText("Descendant turn blocked from forking until source is inspected.")
+      .waitFor();
+
+    await page.evaluate(
+      async ({ locale, dark }) => {
+        window.readingFixture.setLocale(locale);
+        window.readingFixture.setDark(dark);
+        window.readingFixture.setActionHandler(async (name) => {
+          if (name === "feedback") return { enabled: true, connected: true, opted_in: true };
+          return {};
+        });
+        window.readingFixture.setReadOnly(false);
+        window.readingFixture.setForkCapability({ enabled: true, forkPreview: undefined });
+        await document.fonts.ready;
+        for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+      },
+      { locale, dark },
+    );
+
+    await page.locator('[aria-label="点赞"], [aria-label="Thumbs up"]').first().waitFor();
+    await page.locator(".message-unresolved-notice").first().waitFor();
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    });
+
+    const measure = () =>
+      page.evaluate(() => {
+        const turns = Array.from(document.querySelectorAll("section[data-turn-id]")).map((sec) => {
+          const turnId = sec.getAttribute("data-turn-id") ?? "";
+          const secRect = sec.getBoundingClientRect();
+          const actions = sec.querySelector(":scope > .message-actions");
+          const actionsRect = actions?.getBoundingClientRect();
+          const notice = sec.querySelector(":scope > .message-unresolved-notice");
+          const noticeRect = notice?.getBoundingClientRect();
+          const timeEl = actions?.querySelector(".message-time");
+          const timeRect = timeEl?.getBoundingClientRect();
+          const usageEl = actions?.querySelector('[data-testid="turn-usage"]');
+          const usageRect = usageEl?.getBoundingClientRect();
+          const forkBtn = actions?.querySelector('[data-fork-trigger="true"]');
+          const actionButtons = actions
+            ? Array.from(actions.querySelectorAll("button")).map((btn) => {
+                const r = btn.getBoundingClientRect();
+                return {
+                  label: btn.getAttribute("aria-label") || btn.textContent?.trim() || "",
+                  disabled: btn.disabled,
+                  width: r.width,
+                  height: r.height,
+                  left: r.left,
+                  right: r.right,
+                  clippedRight: actionsRect ? r.right - actionsRect.right : 0,
+                  clippedLeft: actionsRect ? actionsRect.left - r.left : 0,
+                };
+              })
+            : [];
+          const noticeButtons = notice
+            ? Array.from(notice.querySelectorAll("button")).map((btn) => {
+                const r = btn.getBoundingClientRect();
+                return {
+                  label: btn.getAttribute("aria-label") || btn.textContent?.trim() || "",
+                  width: r.width,
+                  height: r.height,
+                  clippedRight: noticeRect ? r.right - noticeRect.right : 0,
+                  clippedLeft: noticeRect ? noticeRect.left - r.left : 0,
+                };
+              })
+            : [];
+          return {
+            turnId,
+            top: secRect.top,
+            height: secRect.height,
+            actionsHeight: actionsRect?.height ?? null,
+            actionsOverflow: actions ? actions.scrollWidth - actions.clientWidth : 0,
+            noticeOverflow: notice ? notice.scrollWidth - notice.clientWidth : 0,
+            timeX: timeRect?.x ?? null,
+            timeY: timeRect?.y ?? null,
+            usageWidth: usageRect?.width ?? null,
+            forkPresent: !!forkBtn,
+            forkDisabled: forkBtn ? forkBtn.disabled : null,
+            actionButtons,
+            noticeButtons,
+          };
+        });
+        return {
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          turns,
+        };
+      });
+
+    const before = await measure();
+    assert.equal(before.turns.length, 2, `${label}: expected 2 turns`);
+    assert(
+      before.turns.every((turn) => !turn.forkPresent && turn.noticeButtons.length === 1),
+      `${label}: unresolved notice + Inspect source must render synchronously before forkPreview arrives`,
+    );
+
+    // Flip forkPreview: undefined -> true (simulating delayed project.models).
+    await page.evaluate(async () => {
+      window.readingFixture.setForkCapability({ enabled: true, forkPreview: true });
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    });
+    await page.locator('[data-fork-trigger="true"]').first().waitFor();
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    });
+
+    const after = await measure();
+    assert(after.docOverflow <= 1, `${label}: document overflowed by ${after.docOverflow}px`);
+    for (let i = 0; i < before.turns.length; i++) {
+      const b = before.turns[i];
+      const a = after.turns[i];
+      assert.equal(a.forkPresent, true, `${label} turn=${a.turnId}: disabled Fork must mount`);
+      assert.equal(a.forkDisabled, true, `${label} turn=${a.turnId}: Fork must be disabled`);
+      assert.equal(
+        a.noticeButtons.length,
+        1,
+        `${label} turn=${a.turnId}: Inspect source button must remain in unresolved notice`,
+      );
+      assert(
+        a.actionsOverflow <= 1,
+        `${label} turn=${a.turnId}: .message-actions overflowed by ${a.actionsOverflow}px (${JSON.stringify(a.actionButtons)})`,
+      );
+      assert(
+        a.noticeOverflow <= 1,
+        `${label} turn=${a.turnId}: .message-unresolved-notice overflowed by ${a.noticeOverflow}px`,
+      );
+      for (const btn of [...a.actionButtons, ...a.noticeButtons]) {
+        assert(
+          btn.width > 0 && btn.height > 0,
+          `${label} turn=${a.turnId} btn=${btn.label}: collapsed to ${btn.width}x${btn.height}`,
+        );
+        assert(
+          btn.clippedRight <= 1 && btn.clippedLeft <= 1,
+          `${label} turn=${a.turnId} btn=${btn.label}: clipped outside container (left=${btn.clippedLeft}, right=${btn.clippedRight})`,
+        );
+      }
+      if (a.usageWidth !== null) {
+        assert(
+          a.usageWidth >= 40,
+          `${label} turn=${a.turnId}: TurnUsage pinched to ${a.usageWidth}px`,
+        );
+      }
+      assert.equal(
+        Math.abs(a.actionsHeight - b.actionsHeight),
+        0,
+        `${label} turn=${a.turnId}: .message-actions height jumped ${b.actionsHeight} -> ${a.actionsHeight}`,
+      );
+      assert.equal(
+        Math.abs(a.timeX - b.timeX),
+        0,
+        `${label} turn=${a.turnId}: <MessageTime> jumped horizontally x=${b.timeX} -> ${a.timeX}`,
+      );
+      assert.equal(
+        Math.abs(a.timeY - b.timeY),
+        0,
+        `${label} turn=${a.turnId}: <MessageTime> jumped vertically y=${b.timeY} -> ${a.timeY}`,
+      );
+      assert.equal(
+        Math.abs(a.top - b.top),
+        0,
+        `${label} turn=${a.turnId}: visible turn anchor shifted ${b.top} -> ${a.top}`,
+      );
+    }
+  }
+});

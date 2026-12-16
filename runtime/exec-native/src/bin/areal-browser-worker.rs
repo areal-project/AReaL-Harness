@@ -236,12 +236,16 @@ impl Backend for Worker {
                 }
             }
             if let Some(mut c) = child {
-                if timeout(Duration::from_secs(2), c.wait()).await.is_err() {
-                    let _ = c.kill().await;
-                }
-                exited &= timeout(Duration::from_secs(3), c.wait())
-                    .await
-                    .is_ok_and(|res| res.is_ok());
+                let stopped = if timeout(Duration::from_secs(2), c.wait()).await.is_ok() {
+                    true
+                } else {
+                    // start_kill() 非阻塞发 SIGKILL，随后只做一次有界 wait，避免 kill().await 内部无界等待。
+                    let _ = c.start_kill();
+                    timeout(Duration::from_secs(3), c.wait())
+                        .await
+                        .is_ok_and(|res| res.is_ok())
+                };
+                exited &= stopped;
                 #[cfg(target_os = "linux")]
                 {
                     exited &= reap_orphans().await;

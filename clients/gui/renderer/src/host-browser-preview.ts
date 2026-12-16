@@ -164,7 +164,12 @@ export function candidatePreview(
       request.pageId !== fence?.page.pageId
     )
       throw Error("Stale browser page");
-    if (operation === "state") return snapshot();
+    if (operation === "state") {
+      if (!current && browser.hasPendingOpen) {
+        await browser.reconcileOpen().catch(() => {});
+      }
+      return snapshot();
+    }
     if (operation === "subscribe" && fence) {
       await browser.show(fence, false);
       return snapshot();

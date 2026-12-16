@@ -143,12 +143,15 @@ function launch(config: Deployment) {
   const pending = new Map<string, (result: Result) => void>();
   let clean = false,
     ready = false;
-  const startupTimeoutMs = config.startupTimeoutMs ?? (config.headed ? 24_000 : 18_000);
-  const stopTimeoutMs = config.stopTimeoutMs ?? 6_000;
+  // 必须大于 Rust supervisor 的分段回收预算（0.5+1+2+3=6.5s）且小于 Host browser.close 的 10s 超时，
+  // 避免在合法清理 Chromium 子树并输出 CLEAN 之前提前 SIGTERM 杀掉 owner。
+  const startupTimeoutMs = config.startupTimeoutMs ?? (config.headed ? 20_000 : 18_000);
+  const stopTimeoutMs = config.stopTimeoutMs ?? 9_000;
   let startupTimer: ReturnType<typeof setTimeout> | undefined;
   let stopTermTimer: ReturnType<typeof setTimeout> | undefined;
   let stopKillTimer: ReturnType<typeof setTimeout> | undefined;
   let stopHardTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopPromise: Promise<boolean> | undefined;
   const clearStopTimers = () => {
     if (stopTermTimer !== undefined) {
       clearTimeout(stopTermTimer);
@@ -200,12 +203,8 @@ function launch(config: Deployment) {
     startupTimer = setTimeout(() => {
       failure = "startup";
       ready = false;
+      // 启动超时先通过关闭 stdin 交由 Rust owner 按分段预算回收子进程树，再由 worker.stop() 兜底升级。
       child.stdin.end();
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        /* process may already have exited */
-      }
       settle(false);
     }, startupTimeoutMs);
     startupTimer.unref?.();
@@ -264,8 +263,9 @@ function launch(config: Deployment) {
       });
     },
     stop() {
+      if (stopPromise) return stopPromise;
       child.stdin.end();
-      return new Promise<boolean>((resolve) => {
+      stopPromise = new Promise<boolean>((resolve) => {
         let settled = false;
         const done = (ok: boolean) => {
           if (settled) return;
@@ -274,11 +274,9 @@ function launch(config: Deployment) {
           resolve(ok);
         };
         void finished.then(done);
-        const termDelay = Math.max(10, Math.min(2_000, Math.floor(stopTimeoutMs / 3)));
-        const killDelay = Math.max(
-          termDelay + 10,
-          Math.min(4_500, Math.floor((stopTimeoutMs * 2) / 3)),
-        );
+        // 预留 80% 宽限给 owner 自行回收整个进程树并输出 CLEAN（默认 9s 中占 7.2s > 6.5s）。
+        const termDelay = Math.max(10, Math.floor(stopTimeoutMs * 0.8));
+        const killDelay = Math.max(termDelay + 10, Math.floor(stopTimeoutMs * 0.9));
         stopTermTimer = setTimeout(() => {
           try {
             child.kill("SIGTERM");
@@ -305,6 +303,7 @@ function launch(config: Deployment) {
         }, stopTimeoutMs);
         stopHardTimer.unref?.();
       });
+      return stopPromise;
     },
     finished,
   };

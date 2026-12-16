@@ -325,6 +325,156 @@ test("HostBrowser.call bounds TIMEOUT command.read recovery by wall-clock deadli
     const errStalled = await caughtStalled;
     expect(errStalled).toBeInstanceOf(Error);
     expect(stalledReads).toBe(1);
+    expect(browserStalled.hasPendingOpen).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("HostBrowser reconciles late accepted open past 10s deadline, prevents duplicate writes, and isolates owner change", async () => {
+  const { vi } = await import("vite-plus/test");
+  vi.useFakeTimers();
+  try {
+    const makeAcceptedOpen = (commandId: string) => ({
+      commandId,
+      method: "browser.session.open",
+      admissionState: "accepted",
+      submissionUnknown: false,
+      state: {
+        fence,
+        revision: 1,
+        phase: "ready" as const,
+        interactive: true,
+        url: "about:blank",
+        control: "human" as const,
+      },
+    });
+
+    // 1. Late acceptance at 10.5s: 10s foreground bound rejects, then late command.read adopts & publishes page.
+    let openCommandId = "";
+    let resolveLateRead: ((value: unknown) => void) | undefined;
+    const publishedStates: unknown[] = [];
+    const browserLate = browserClient();
+    browserLate.onState = (state) => {
+      if (state) publishedStates.push(state);
+    };
+    browserLate.connect({
+      request: async () => ({}),
+      write: async (method, _params, _context, commandId) => {
+        if (method === "browser.session.open") {
+          openCommandId = commandId ?? "";
+          throw Object.assign(new Error("timed out"), { clientCode: "TIMEOUT" });
+        }
+        if (method === "command.read") {
+          return await new Promise((resolve) => {
+            resolveLateRead = resolve;
+          });
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+      close() {},
+    });
+    const lateOpen = browserLate.open("about:blank").catch((err) => err);
+    await vi.advanceTimersByTimeAsync(10_100);
+    const lateErr = await lateOpen;
+    expect(lateErr).toBeInstanceOf(Error);
+    expect(browserLate.hasPendingOpen).toBe(true);
+    expect(browserLate.pages).toHaveLength(0);
+
+    // At 10.5s, the surviving command.read settles with accepted page receipt.
+    await vi.advanceTimersByTimeAsync(400);
+    resolveLateRead?.({
+      commandId: openCommandId,
+      method: "browser.session.open",
+      browserResult: makeAcceptedOpen(openCommandId),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browserLate.hasPendingOpen).toBe(false);
+    expect(browserLate.pages).toHaveLength(1);
+    expect(publishedStates).toHaveLength(1);
+
+    // 2. Single mutation across recovery: calling open() after 10s timeout reconciles original commandId via command.read.
+    let openWrites = 0;
+    let readCalls = 0;
+    let firstCommandId = "";
+    const browserReconcile = browserClient();
+    browserReconcile.connect({
+      request: async () => ({}),
+      write: async (method, params, _context, commandId) => {
+        if (method === "browser.session.open") {
+          openWrites++;
+          firstCommandId = commandId ?? "";
+          throw Object.assign(new Error("timed out"), { clientCode: "TIMEOUT" });
+        }
+        if (method === "command.read") {
+          readCalls++;
+          expect(params.commandId).toBe(firstCommandId);
+          if (readCalls === 1) {
+            return await new Promise(() => {});
+          }
+          return {
+            commandId: firstCommandId,
+            method: "browser.session.open",
+            browserResult: makeAcceptedOpen(firstCommandId),
+          };
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+      close() {},
+    });
+    const firstAttempt = browserReconcile.open("about:blank").catch((err) => err);
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(await firstAttempt).toBeInstanceOf(Error);
+    expect(browserReconcile.hasPendingOpen).toBe(true);
+
+    const recovered = await browserReconcile.open("about:blank");
+    expect(recovered.commandId).toBe(firstCommandId);
+    expect(openWrites).toBe(1);
+    expect(browserReconcile.pages).toHaveLength(1);
+    expect(browserReconcile.hasPendingOpen).toBe(false);
+
+    // 3. Owner/connection change isolation: late reply from superseded connection must be ignored.
+    let staleCommandId = "";
+    let resolveStaleRead: ((value: unknown) => void) | undefined;
+    const stalePublished: unknown[] = [];
+    const browserOwnerChange = browserClient();
+    browserOwnerChange.onState = (state) => {
+      if (state) stalePublished.push(state);
+    };
+    browserOwnerChange.connect({
+      request: async () => ({}),
+      write: async (method, _params, _context, commandId) => {
+        if (method === "browser.session.open") {
+          staleCommandId = commandId ?? "";
+          throw Object.assign(new Error("timed out"), { clientCode: "TIMEOUT" });
+        }
+        if (method === "command.read") {
+          return await new Promise((resolve) => {
+            resolveStaleRead = resolve;
+          });
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+      close() {},
+    });
+    const staleAttempt = browserOwnerChange.open("about:blank").catch((err) => err);
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(await staleAttempt).toBeInstanceOf(Error);
+    // Switch to a fresh transport before the stale connection's late read settles.
+    browserOwnerChange.connect({
+      request: async () => ({}),
+      write: async () => ({}),
+      close() {},
+    });
+    expect(browserOwnerChange.hasPendingOpen).toBe(false);
+    resolveStaleRead?.({
+      commandId: staleCommandId,
+      method: "browser.session.open",
+      browserResult: makeAcceptedOpen(staleCommandId),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browserOwnerChange.pages).toHaveLength(0);
+    expect(stalePublished).toHaveLength(0);
   } finally {
     vi.useRealTimers();
   }

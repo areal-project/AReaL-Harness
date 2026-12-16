@@ -304,8 +304,6 @@ struct Slot {
     probe_failures: u8,
     /// 去重连续相同的活动观察失败日志，避免轮询刷屏；恢复成功或状态变化时重置。
     last_activity_unavailable: Option<(&'static str, &'static str)>,
-    /// 记录本 Host 上该项目最近确认的非授权 UI 能力（forkPreview），冷重启回退持久化目录时不引发底部工具栏抖动。
-    last_fork_preview: Option<bool>,
     /// 供单测观察 `prepare_activation` 产出的投影启动输入（未进入 `before_launch` 前不会提前写盘 `inputs.json`）。
     #[cfg(test)]
     last_prepared_inputs: Option<LaunchInputs>,
@@ -372,7 +370,6 @@ impl Slot {
             live_idle_stop: None,
             probe_failures: 0,
             last_activity_unavailable: None,
-            last_fork_preview: None,
             #[cfg(test)]
             last_prepared_inputs: None,
         }

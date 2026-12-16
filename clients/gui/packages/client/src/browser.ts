@@ -181,9 +181,17 @@ export class HostBrowser {
   private decoding = false;
   private queued?: ArrayBuffer;
   private showing?: Promise<void>;
+  private pendingOpen?: {
+    commandId: string;
+    connection: ReadTransport;
+    context: { projectId: string; serviceGeneration: string };
+  };
   interactive = false;
   private state?: BrowserState;
   pages: BrowserFence["page"][] = [];
+  get hasPendingOpen() {
+    return !!this.pendingOpen && this.pendingOpen.connection === this.connection;
+  }
   supports(method: Method) {
     return this.negotiated?.has(method) ?? false;
   }
@@ -203,11 +211,119 @@ export class HostBrowser {
     this.revision++;
     this.subscription = undefined;
     this.showing = undefined;
+    this.pendingOpen = undefined;
     this.queued = undefined;
     this.pages = [];
     this.state = undefined;
     this.onFrame?.();
     this.onState?.();
+  }
+  private adoptOpenResult(
+    commandId: string,
+    connection: ReadTransport,
+    raw: unknown,
+  ): BrowserAck | undefined {
+    if (this.connection !== connection || !record(raw)) return undefined;
+    const candidate = record(raw.browserResult) ? raw.browserResult : raw;
+    if (commandDecision(candidate, "admit").kind !== "continue") return undefined;
+    const ack = candidate as BrowserAck;
+    if (
+      ack.commandId !== commandId ||
+      !ack.state ||
+      !equal(ack.state.fence.page.target, this.config.target) ||
+      ack.state.phase !== "ready"
+    )
+      return undefined;
+    if (
+      this.state &&
+      sameSession(this.state.fence.page, ack.state.fence.page) &&
+      ack.state.revision < this.state.revision
+    )
+      return undefined;
+    if (this.pendingOpen?.commandId === commandId) this.pendingOpen = undefined;
+    this.pages = [ack.state.fence.page];
+    this.publish(ack.state);
+    return ack;
+  }
+  private trackUnresolvedOpen(
+    commandId: string,
+    connection: ReadTransport,
+    context: { projectId: string; serviceGeneration: string },
+    lateRead?: Promise<unknown>,
+  ) {
+    if (this.connection !== connection) return;
+    const tracked = { commandId, connection, context };
+    this.pendingOpen = tracked;
+    if (!lateRead) return;
+    void lateRead.then(
+      (lateReceipt) => {
+        if (this.pendingOpen !== tracked || this.connection !== connection) return;
+        const adopted = this.adoptOpenResult(commandId, connection, lateReceipt);
+        if (adopted) return;
+        if (
+          record(lateReceipt) &&
+          (lateReceipt.admissionState === "rejected" || lateReceipt.admissionState === "notFound")
+        ) {
+          this.pendingOpen = undefined;
+        }
+      },
+      () => {},
+    );
+  }
+  async reconcileOpen(): Promise<BrowserAck | undefined> {
+    const tracked = this.pendingOpen;
+    const connection = this.connection;
+    if (!tracked || tracked.connection !== connection || !connection?.write) {
+      if (tracked && tracked.connection !== connection) this.pendingOpen = undefined;
+      return undefined;
+    }
+    const deadlineMs = 10_000;
+    const readPromise = connection.write(
+      "command.read",
+      { commandId: tracked.commandId },
+      tracked.context,
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let receipt: unknown;
+    try {
+      receipt = await Promise.race([
+        readPromise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              Object.assign(Error("Browser command recovery timed out"), { clientCode: "TIMEOUT" }),
+            );
+          }, deadlineMs);
+        }),
+      ]);
+    } catch (error) {
+      if (record(error) && error.clientCode === "TIMEOUT") {
+        this.trackUnresolvedOpen(tracked.commandId, connection, tracked.context, readPromise);
+        throw Object.assign(Error("Browser command failed"), {
+          kind: "unknown",
+          requestId: tracked.commandId,
+        });
+      }
+      throw error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (this.connection !== connection) throw Error("Browser disconnected");
+    const adopted = this.adoptOpenResult(tracked.commandId, connection, receipt);
+    if (adopted) return adopted;
+    if (record(receipt)) {
+      const state = record(receipt.browserResult)
+        ? receipt.browserResult.admissionState
+        : receipt.admissionState;
+      if (state === "rejected" || state === "notFound") {
+        if (this.pendingOpen === tracked) this.pendingOpen = undefined;
+        return undefined;
+      }
+    }
+    throw Object.assign(Error("Browser command failed"), {
+      kind: "unknown",
+      requestId: tracked.commandId,
+    });
   }
   private publish(state: BrowserState, navigation?: BrowserUpdated["navigation"]) {
     if (
@@ -400,6 +516,7 @@ export class HostBrowser {
         if (timer !== undefined) clearTimeout(timer);
       });
     };
+    let lastTimedOutRead: Promise<unknown> | undefined;
     while (
       record(result) &&
       result.admissionState === "pending" &&
@@ -420,13 +537,12 @@ export class HostBrowser {
         break;
       }
       let receipt: unknown;
+      const readPromise = connection.write("command.read", { commandId }, context);
       try {
-        receipt = await raceDeadline(
-          connection.write("command.read", { commandId }, context),
-          pollRemaining,
-        );
+        receipt = await raceDeadline(readPromise, pollRemaining);
       } catch (pollError) {
         if ((record(pollError) && pollError.clientCode === "TIMEOUT") || Date.now() >= deadline) {
+          lastTimedOutRead = readPromise;
           result = { admissionState: "unknown", commandId };
           break;
         }
@@ -452,6 +568,14 @@ export class HostBrowser {
     if (!record(result)) throw Error("Invalid browser receipt");
     const decision = commandDecision(result, "admit");
     if (decision.kind !== "continue") {
+      if (method === "browser.session.open" && commandId) {
+        if (result.admissionState === "rejected" || result.admissionState === "notFound") {
+          if (this.pendingOpen?.commandId === commandId) this.pendingOpen = undefined;
+        } else {
+          // 10s 前台上限到期后保留原 commandId 与连接归属，接住迟到 accepted 回执或在刷新时核对，不丢失页面句柄。
+          this.trackUnresolvedOpen(commandId, connection, context, lastTimedOutRead);
+        }
+      }
       // 拒绝回执没有 state，重新订阅读取已结算的状态，避免下一条操作读到 draining。
       if (
         method === "browser.page.command" &&
@@ -521,7 +645,10 @@ export class HostBrowser {
       ack.state.revision < this.state.revision
     )
       throw Error("Stale browser receipt");
-    if (method === "browser.session.open") this.pages = [ack.state.fence.page];
+    if (method === "browser.session.open") {
+      if (this.pendingOpen?.commandId === commandId) this.pendingOpen = undefined;
+      this.pages = [ack.state.fence.page];
+    }
     if (tabChange) this.pages = result.pages as BrowserFence["page"][];
     if (ack.state.cleanupConfirmed) this.pages = [];
     if (!("op" in params && params.op === "input" && equal(ack.state, this.state)))
@@ -529,7 +656,11 @@ export class HostBrowser {
     if (this.connection !== connection) throw Error("Browser disconnected");
     return result as Result<M>;
   }
-  open(initialUrl?: string) {
+  async open(initialUrl?: string) {
+    if (this.pendingOpen) {
+      const adopted = await this.reconcileOpen();
+      if (adopted) return adopted;
+    }
     return this.call(
       "browser.session.open",
       {

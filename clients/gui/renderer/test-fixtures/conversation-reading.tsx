@@ -13,6 +13,7 @@ import { createRoot } from "react-dom/client";
 import { ThreadFindBar } from "@areal/ui/compositions";
 import { Messages } from "../src/Messages";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
+import { setApplicationPreferences } from "../src/settings/applicationPreferences";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import { PlatformReadProvider } from "../src/PlatformReadContext";
 import { createHostReadServices } from "../src/host-services";
@@ -322,6 +323,7 @@ function deriveResidentWindow(
 }
 
 let fixtureSetWidth: ((widthPx: number | null) => void) | undefined;
+let fixtureSetDark: ((dark: boolean) => void) | undefined;
 let fixtureSetFindState:
   | ((patch: { open?: boolean; query?: string; matchIndex?: number }) => void)
   | undefined;
@@ -353,6 +355,7 @@ function Fixture() {
 
   useEffect(() => {
     fixtureSetWidth = (widthPx) => flushSync(() => setCustomWidth(widthPx));
+    fixtureSetDark = (next) => flushSync(() => setDark(next));
     fixtureSetReadOnly = (next) => flushSync(() => setReadOnly(next));
     fixtureSetForkCapability = (patch) => {
       flushSync(() => {
@@ -369,6 +372,7 @@ function Fixture() {
     };
     return () => {
       fixtureSetWidth = undefined;
+      fixtureSetDark = undefined;
       fixtureSetReadOnly = undefined;
       fixtureSetForkCapability = undefined;
       fixtureSetFindState = undefined;
@@ -710,6 +714,8 @@ Object.assign(window, {
     },
     getTranscriptHandle: () => latestProxyHandle,
     setContainerWidth: (widthPx: number | null) => fixtureSetWidth?.(widthPx),
+    setDark: (next: boolean) => fixtureSetDark?.(next),
+    setLocale: (locale: "en" | "zh-CN") => setApplicationPreferences({ locale }),
     setFindState: (patch: { open?: boolean; query?: string; matchIndex?: number }) =>
       fixtureSetFindState?.(patch),
     setReadOnly: (next: boolean) => fixtureSetReadOnly?.(next),

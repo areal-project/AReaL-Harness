@@ -51,10 +51,16 @@ const services = {
       await new Promise(() => {});
     }
     if(input.operation==="newPage" || input.operation==="openLink"){
+      if(window.openingInFlight) throw Error("Page already opening");
+      window.openingInFlight = true;
       window.opens.push(input);
-      await new Promise(resolve => {window.finish=resolve});
-      if(window.unknown) throw Error("UNKNOWN");
-      return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
+      try {
+        await new Promise(resolve => {window.finish=resolve});
+        if(window.unknown) throw Error("UNKNOWN");
+        return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
+      } finally {
+        window.openingInFlight = false;
+      }
     }
     if(input.operation==="state" && window.opens.length > 0 && window.stateWorkspaceAfterNewPage){
       return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
@@ -765,6 +771,98 @@ try {
   await page.waitForTimeout(30);
   await page.evaluate(() => window.finish());
   await label("页面操作未确认").waitFor();
+
+  // Bug 1 regression 4: clicking Retry during slow open joins the active in-flight open
+  // without issuing a second write, remounting, or triggering extra status calls, and selects
+  // the accepted browser panel when the slow open completes late.
+  await reset();
+  await page.evaluate(() => {
+    window.controls.setApplicationPreferences({ locale: "zh-CN" });
+    window.clearDiagnostics();
+    window.unknown = false;
+    window.slowDiagnosticMs = 40;
+    window.slowOpenMs = 100;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.link("https://fixture.invalid/slow-retry");
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.getByRole("button", { name: "重试打开" }).waitFor();
+  const beforeRetry = await page.evaluate(() => ({
+    calls: window.calls.length,
+    opens: window.opens.length,
+  }));
+  assert.equal(beforeRetry.opens, 1);
+  await page.getByRole("button", { name: "重试打开" }).click();
+  await page.waitForTimeout(40);
+  const duringRetry = await page.evaluate(() => ({
+    calls: window.calls.length,
+    opens: window.opens.length,
+    errors: window.errors.length,
+    failedCodes: window
+      .getDiagnostics()
+      .map((entry) => entry.errorCode)
+      .filter((code) => code === "BROWSER_OPEN_FAILED"),
+  }));
+  assert.equal(duringRetry.opens, 1, "Retry during slow open must not issue a second open write");
+  assert.equal(
+    duringRetry.calls,
+    beforeRetry.calls,
+    "Joining active open must not issue extra status calls",
+  );
+  assert.equal(duringRetry.errors, 0);
+  assert.deepEqual(duringRetry.failedCodes, []);
+  await page.evaluate(() => window.finish());
+  await label("等待首帧").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.opens), [
+    {
+      operation: "openLink",
+      url: "https://fixture.invalid/slow-retry",
+      projectId: "p",
+      threadId: "t",
+    },
+  ]);
+
+  // Bug 1 regression 5: after a settled failure, Retry preserves original link intent and issues 1 status trigger.
+  await reset();
+  await page.evaluate(() => {
+    window.controls.setApplicationPreferences({ locale: "zh-CN" });
+    window.unknown = true;
+    window.slowDiagnosticMs = 5000;
+    window.slowOpenMs = 5000;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.link("https://fixture.invalid/preserve-url");
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.evaluate(() => window.finish());
+  await label("页面操作未确认").waitFor();
+  const callsBeforeReopen = await page.evaluate(() => window.calls.length);
+  await page.evaluate(() => {
+    window.unknown = false;
+    window.finish = undefined;
+  });
+  await page.getByRole("button", { name: "打开浏览器" }).click();
+  await page.waitForFunction(() => window.finish);
+  assert.equal(
+    await page.evaluate(() => window.calls.length),
+    callsBeforeReopen + 1,
+    "Retry after settled failure must issue exactly 1 status trigger",
+  );
+  await page.evaluate(() => window.finish());
+  await label("等待首帧").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.opens), [
+    {
+      operation: "openLink",
+      url: "https://fixture.invalid/preserve-url",
+      projectId: "p",
+      threadId: "t",
+    },
+    {
+      operation: "openLink",
+      url: "https://fixture.invalid/preserve-url",
+      projectId: "p",
+      threadId: "t",
+    },
+  ]);
 
   assert.deepEqual(errors, []);
   console.log(

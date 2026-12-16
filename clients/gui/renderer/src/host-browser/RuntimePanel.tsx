@@ -183,17 +183,29 @@ export function RuntimePanel({
   const readOnly = (missing || status?.phase === "installing") && !status.canManage && !unavailable;
   const readyLabel = t("browserRuntime.ready", { version: status?.version ?? "" }).trim();
   const retryOpening = () => {
-    openingToken.current++;
-    activeOpens.current = 0;
-    pending.current = false;
-    setOpening(false);
     setSlowDiagnosticLogged(false);
     setOpeningSlow(false);
     setUnconfirmed(false);
-    const targetUrl = launch?.targetUrl;
-    launch?.clear();
-    launch?.queue(false, targetUrl);
+    setOpeningAttempt((value) => value + 1);
+    if (!launch) {
+      void run({ action: "status" });
+      return;
+    }
+    // 若当前归属的打开仍在途，直接汇合并继续等待其落定，绝不清空或发起第二次打开写入。
+    const mode = launch.retry();
+    if (mode === "joined") return;
+    pending.current = false;
     void run({ action: "status" });
+  };
+  const refreshStatus = async () => {
+    if (launch && unconfirmed) {
+      try {
+        if (await launch.reconcile()) return;
+      } catch {
+        /* 继续刷新运行时状态 */
+      }
+    }
+    await run({ action: "status" });
   };
   const cancelOpening = () => {
     openingToken.current++;
@@ -206,7 +218,14 @@ export function RuntimePanel({
     cancel?.();
   };
   const openButton = ready && launch && !opening && (
-    <Button variant="default" disabled={busy} onClick={() => launch.queue()}>
+    <Button
+      variant="default"
+      disabled={busy}
+      onClick={() => {
+        if (unconfirmed) retryOpening();
+        else launch.queue();
+      }}
+    >
       {t("browser.open")}
     </Button>
   );
@@ -396,7 +415,7 @@ export function RuntimePanel({
         )}
         {openButton}
         {(failed || !installing) && (
-          <Button variant="ghost" disabled={busy} onClick={() => void run({ action: "status" })}>
+          <Button variant="ghost" disabled={busy} onClick={() => void refreshStatus()}>
             {t("browserRuntime.refresh")}
           </Button>
         )}

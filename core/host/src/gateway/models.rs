@@ -263,15 +263,6 @@ impl Session {
         {
             value["defaultProfile"] = serde_json::to_value(default_profile)?;
         }
-        if let Some(fork_preview) = self
-            .host
-            .slots
-            .borrow()
-            .get(&id)
-            .and_then(|slot| slot.last_fork_preview)
-        {
-            value["features"] = json!({ "forkPreview": fork_preview });
-        }
         ensure!(
             serde_json::to_vec(&value)?.len() <= 128 * 1024,
             "LIMIT_EXCEEDED"
@@ -424,21 +415,7 @@ impl Session {
         self.authorize(Some(project), "observe")?;
         ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
         if let Some(caps) = caps.as_ref() {
-            let features = public_features(caps);
-            if let Some(fork_preview) = features["forkPreview"].as_bool()
-                && let Some(slot) = self.host.slots.borrow_mut().get_mut(&id)
-            {
-                slot.last_fork_preview = Some(fork_preview);
-            }
-            result["features"] = features;
-        } else if let Some(fork_preview) = self
-            .host
-            .slots
-            .borrow()
-            .get(&id)
-            .and_then(|slot| slot.last_fork_preview)
-        {
-            result["features"] = json!({ "forkPreview": fork_preview });
+            result["features"] = public_features(caps);
         }
         ensure!(
             serde_json::to_vec(&result)?.len() <= 128 * 1024,
@@ -937,6 +914,67 @@ mod tests {
         assert_eq!(
             fallback_persisted_catalog(Err(anyhow::anyhow!("corrupt config"))).unwrap(),
             json!({"models":[]})
+        );
+    }
+
+    #[test]
+    fn public_features_emits_complete_schema_and_omitted_features_deserializes() {
+        let caps = json!({
+            "methods": ["thread/start", "turn/start", "areal/thread/fork", "areal/conversation/history"],
+            "features": {
+                "conversationDerivationV1": {
+                    "workspaceModes": ["sharedCurrent"],
+                    "sideWorkspaceAccess": ["none", "readOnly"]
+                },
+                "permissionPresets": true
+            }
+        });
+        let features = public_features(&caps);
+        assert_eq!(features.as_object().unwrap().len(), 14);
+        let typed_features: areal_protocol::host::RemoteProjectModelsResultFieldFeatures =
+            serde_json::from_value(features.clone())
+                .expect("public_features must emit all 14 required booleans");
+        assert!(typed_features.fork_preview);
+        assert!(typed_features.conversation);
+        assert!(typed_features.permission_presets);
+        assert!(!typed_features.permission_full_access);
+
+        // 完整 features 与省略 features 均符合 RemoteProjectModelsResult 协议；部分 features（如仅 forkPreview）必须被协议类型拒绝。
+        let with_features = json!({
+            "projectId": "p1",
+            "gatewayGeneration": "gw-1",
+            "grantRevision": 1,
+            "serviceGeneration": "svc-1",
+            "models": [],
+            "features": features,
+        });
+        let parsed_live: areal_protocol::host::RemoteProjectModelsResult =
+            serde_json::from_value(with_features).expect("live catalog with full features");
+        assert!(parsed_live.features.unwrap().fork_preview);
+
+        let omitted_features = json!({
+            "projectId": "p1",
+            "gatewayGeneration": "gw-1",
+            "grantRevision": 1,
+            "models": [],
+        });
+        let parsed_cold: areal_protocol::host::RemoteProjectModelsResult =
+            serde_json::from_value(omitted_features).expect("cold catalog with omitted features");
+        assert!(parsed_cold.features.is_none());
+
+        let partial_features = json!({
+            "projectId": "p1",
+            "gatewayGeneration": "gw-1",
+            "grantRevision": 1,
+            "models": [],
+            "features": { "forkPreview": true },
+        });
+        assert!(
+            serde_json::from_value::<areal_protocol::host::RemoteProjectModelsResult>(
+                partial_features
+            )
+            .is_err(),
+            "partial features object must fail Host protocol schema deserialization"
         );
     }
 }

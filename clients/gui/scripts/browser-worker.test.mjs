@@ -368,3 +368,175 @@ test("serveModeB bounds hung worker startup and stop timeouts and cleans up chil
   assert.equal(reply.result.cleanupConfirmed, false);
   assert.ok(elapsedMs < 4000, `expected bounded startup+stop (<4000ms), took ${elapsedMs}ms`);
 });
+
+test("serveModeB waits for slow clean worker exit with detached descendant before admitting next thread on persistent workspace", async (t) => {
+  const root = await realpath(await mkdtemp("/tmp/ab-slow-clean-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const socket = join(root, "provider.sock");
+  const childPidFile = join(root, "detached-child.pid");
+  const script = join(root, "slow-clean-runtime.mjs");
+  await writeFile(
+    script,
+    `#!${process.execPath}
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const detached = spawn(${JSON.stringify(process.execPath)}, ["-e", "setTimeout(() => {}, 30000)"], {
+  detached: true,
+  stdio: "ignore",
+});
+writeFileSync(${JSON.stringify(childPidFile)}, String(detached.pid));
+process.stdout.write("READY\\n");
+
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const req = JSON.parse(line);
+  if (req.method === "browser.session.open") {
+    process.stdout.write(JSON.stringify({ id: req.id, result: { confirmed: true, next: req.fence } }) + "\\n");
+  }
+});
+process.stdin.on("end", () => {
+  // Exceeds legacy 2s broker stop timeout, stays inside the Rust supervisor 6.5s reap budget and broker 7.2s grace.
+  setTimeout(() => {
+    try {
+      process.kill(-detached.pid, "SIGTERM");
+    } catch {}
+    try {
+      process.kill(detached.pid, "SIGTERM");
+    } catch {}
+    setTimeout(() => {
+      process.stdout.write("CLEAN\\n");
+      process.exit(0);
+    }, 100);
+  }, 2300);
+});
+`,
+    { mode: 0o700 },
+  );
+  const generation = randomUUID();
+  const projectId = randomUUID();
+  const sendRpc = (payload) =>
+    new Promise((resolve, reject) => {
+      const client = connect(socket);
+      let data = "";
+      client.on("error", reject);
+      client.setEncoding("utf8").on("data", (chunk) => {
+        data += chunk;
+        if (data.endsWith("\n")) {
+          client.end();
+          resolve(JSON.parse(data));
+        }
+      });
+      client.write(JSON.stringify(payload) + "\n");
+    });
+
+  // Intentionally use default stopTimeoutMs (9000ms) with persistent workspace (ephemeral: false).
+  const stop = await serveModeB(socket, {
+    generation,
+    projectId,
+    workspace: root,
+    scratch: root,
+    principal: "local-desktop",
+    headed: false,
+    ephemeral: false,
+    hostGeneration: () => generation,
+    controlPorts: () => [1],
+    runtime: script,
+    node: { path: script, sha256: "0".repeat(64) },
+    worker: { path: script, sha256: "0".repeat(64) },
+    chromium: { path: script, sha256: "0".repeat(64) },
+    library: root,
+  });
+  let stopped = false;
+  t.after(async () => {
+    if (!stopped) await stop();
+  });
+
+  const makeFence = (threadId) => ({
+    page: {
+      target: { projectId, threadId, serviceGeneration: "g1" },
+      providerGeneration: generation,
+      sessionId: randomUUID(),
+      pageId: randomUUID(),
+    },
+    pageGeneration: 1,
+    documentGeneration: 1,
+    controlEpoch: 1,
+  });
+
+  const fenceA = makeFence("thread-a");
+  const openA = await sendRpc({
+    id: "open-a",
+    generation,
+    method: "browser.session.open",
+    fence: fenceA,
+    params: { viewport: { width: 800, height: 600, scale: 1 } },
+  });
+  assert.equal(openA.result.confirmed, true);
+  const detachedPid = Number((await readFile(childPidFile, "utf8")).trim());
+  assert.ok(Number.isInteger(detachedPid) && detachedPid > 0);
+  // Detached descendant is alive while session A is open.
+  process.kill(detachedPid, 0);
+
+  const closeStarted = Date.now();
+  const closeA = await sendRpc({
+    id: "close-a",
+    generation,
+    method: "browser.close",
+    fence: fenceA,
+    params: {},
+  });
+  const closeElapsed = Date.now() - closeStarted;
+  assert.equal(closeA.result.confirmed, true);
+  assert.equal(closeA.result.cleanupConfirmed, true);
+  assert.ok(closeElapsed >= 2200, `expected slow clean exit >=2200ms, got ${closeElapsed}ms`);
+  // Detached descendant must be dead once CLEAN is reported.
+  let descendantAlive = true;
+  for (let i = 0; i < 20; i++) {
+    try {
+      process.kill(detachedPid, 0);
+      await new Promise((r) => setTimeout(r, 50));
+    } catch (err) {
+      if (err && err.code === "ESRCH") {
+        descendantAlive = false;
+        break;
+      }
+    }
+  }
+  assert.equal(descendantAlive, false, `detached descendant pid=${detachedPid} must be reaped`);
+
+  // A fresh thread on the SAME persistent workspace is admitted immediately after CLEAN.
+  const fenceB = makeFence("thread-b");
+  const openB = await sendRpc({
+    id: "open-b",
+    generation,
+    method: "browser.session.open",
+    fence: fenceB,
+    params: { viewport: { width: 800, height: 600, scale: 1 } },
+  });
+  assert.equal(openB.result.confirmed, true);
+  const detachedPidB = Number((await readFile(childPidFile, "utf8")).trim());
+  assert.notEqual(detachedPidB, detachedPid);
+
+  stopped = true;
+  const brokerCleaned = await stop();
+  assert.equal(brokerCleaned, true);
+  let descendantBAlive = true;
+  for (let i = 0; i < 20; i++) {
+    try {
+      process.kill(detachedPidB, 0);
+      await new Promise((r) => setTimeout(r, 50));
+    } catch (err) {
+      if (err && err.code === "ESRCH") {
+        descendantBAlive = false;
+        break;
+      }
+    }
+  }
+  assert.equal(
+    descendantBAlive,
+    false,
+    `second detached descendant pid=${detachedPidB} must be reaped`,
+  );
+});

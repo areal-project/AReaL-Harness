@@ -464,7 +464,7 @@ export function createHostReadServices(
         "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
       const latestSession =
         "value" in latestReads.session ? latestReads.session.value : latestReads.session.previous;
-      const preferredProjectId = latestSession?.projectId ?? activeProjectId;
+      const preferredProjectId = activeProjectId ?? latestSession?.projectId;
       if (client.writable("project.models")) {
         markRendererStartup("aux_refresh_start");
         refreshModelCatalogs(

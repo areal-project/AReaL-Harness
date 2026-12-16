@@ -25,7 +25,10 @@ const object = (value: unknown): value is Record<string, unknown> =>
 // 目录读取是后台补全，不把暂时未就绪的项目变成可见的五秒空白。
 const RETRY_MS = 1000;
 const inspectionFlights = new WeakMap<HostClient, { connectionId: string; count: number }>();
-const catalogFlights = new WeakMap<HostClient, { connectionId: string; count: number }>();
+const catalogFlights = new WeakMap<
+  HostClient,
+  { connectionId: string; count: number; priorityActive: boolean }
+>();
 
 // 每个连接一份：模型服务设置变化后加一，同一代 Core 的目录重读，重读期间继续显示旧目录。
 const stalenessByClient = new WeakMap<
@@ -68,7 +71,7 @@ export function refreshModelCatalogs(
   if (connection.connection !== "ready") return;
   let owner = catalogFlights.get(client);
   if (!owner || owner.connectionId !== connection.identity.connectionId) {
-    owner = { connectionId: connection.identity.connectionId, count: 0 };
+    owner = { connectionId: connection.identity.connectionId, count: 0, priorityActive: false };
     catalogFlights.set(client, owner);
   }
   const flights = owner;
@@ -98,29 +101,31 @@ export function refreshModelCatalogs(
       previous.state !== "ready" &&
       project.state === "ready";
     if (previous?.identity === identity && !retryOnReady) continue;
-    // 后台目录逐批读取，让用户请求有连接容量；当前选中项目走优先通道，不被后台队列饿死。
-    if (!isActive && flights.count >= 2) break;
+    // 后台目录最多占 2 个槽位；当前选中项目在后台已满时额外拥有最多 1 个有界优先槽位，
+    // 快速扫过 16 个项目时排队等待最新选中项，不会并发打满 Host 查询容量。
+    const usesPrioritySlot = isActive && flights.count >= 2;
+    if (usesPrioritySlot) {
+      if (flights.priorityActive) continue;
+    } else if (flights.count >= 2) {
+      break;
+    }
     if (previous?.retryTimer !== undefined) {
       clearTimeout(previous.retryTimer);
       previous.retryTimer = undefined;
     }
-    flights.count++;
-    const carriedForkPreview =
-      object(previous?.value?.features) && typeof previous.value.features.forkPreview === "boolean"
-        ? { forkPreview: previous.value.features.forkPreview }
-        : undefined;
+    if (usesPrioritySlot) flights.priorityActive = true;
+    else flights.count++;
     const carriedValue =
       previous?.connectionId === connection.identity.connectionId && previous.value
         ? previous.scope === scope
           ? previous.value
           : {
-              // 同一连接上 Core 换代时，不把旧代的实时授权能力（如 fullAccess）或旧 Profile 列表带入新代；
-              // 仅保留非授权的 UI 入口提示（forkPreview），避免冷启动期间底部动作栏迟到抖动。
+              // 同一连接上 Core 换代时，不把旧代的实时能力（features）或旧 Profile 列表带入新代，
+              // 等当前 Core 返回完整的 14 项能力投影后再启用入口。
               models: previous.value.models,
               ...(previous.value.defaultProfile !== undefined
                 ? { defaultProfile: previous.value.defaultProfile }
                 : {}),
-              ...(carriedForkPreview ? { features: carriedForkPreview } : {}),
             }
         : undefined;
     const entry: CacheEntry = {
@@ -136,9 +141,12 @@ export function refreshModelCatalogs(
       .then((value) => {
         if (catalogs.get(project.projectId) !== entry) return;
         if (!object(value) || !Array.isArray(value.models)) throw new Error("INVALID_RESPONSE");
-        // 目录刷新若回退到持久化模型列表，不擦除已确认的能力或非授权 UI 提示。
+        // 同一 Core 代际下目录刷新若回退到持久化模型列表，不擦除本代已确认的完整能力。
         entry.value =
-          carriedValue && value.features === undefined && carriedValue.features !== undefined
+          carriedValue &&
+          previous?.scope === scope &&
+          value.features === undefined &&
+          carriedValue.features !== undefined
             ? { ...value, features: carriedValue.features }
             : value;
       })
@@ -153,7 +161,8 @@ export function refreshModelCatalogs(
         }, RETRY_MS);
       })
       .finally(() => {
-        flights.count--;
+        if (usesPrioritySlot) flights.priorityActive = false;
+        else flights.count--;
         if (catalogFlights.get(client) === flights) publish();
       });
   }
