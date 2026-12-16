@@ -1,0 +1,43 @@
+clients/gui/scripts/support/cockpit/test-fixtures/projection.mts
+  s_c8577fa70cd43d::t_72c602f8b6a869 267-274
+  s_c8577fa70cd43d::t_5eca7d7c8d5bbe 3,5,14-15,183-184,186,261-262,265,276-284,290-291,296-305,314-315,366,368-372,377,384
+  s_c8577fa70cd43d::t_7119a5dfa49cfd 266
+clients/gui/scripts/support/cockpit/report.mts
+  s_c8577fa70cd43d::t_a537d30d05bea3 12-20,205,211,249,268
+clients/gui/scripts/support/cockpit/test-fixtures/cli.mts
+  s_c8577fa70cd43d::t_0af8d0b560f0c3 9-10
+clients/gui/scripts/support/cockpit/cleanup.mts
+  s_c8577fa70cd43d::t_a537d30d05bea3 100-106,108
+clients/gui/scripts/test-manifest.json
+  s_c8577fa70cd43d::t_a537d30d05bea3 1244
+clients/gui/renderer/test-fixtures/cockpit.tsx
+  s_c8577fa70cd43d::t_a537d30d05bea3 207-215,230-235
+clients/gui/scripts/support/cockpit/contracts.test.mts
+  s_c8577fa70cd43d::t_586a248a73684a 8,10-11,52-89,95-98,100
+  s_c8577fa70cd43d::t_0af8d0b560f0c3 90-94
+clients/gui/scripts/support/cockpit/scorecard.mts
+  s_c8577fa70cd43d::t_a537d30d05bea3 14-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6607ed1e9be25018f8bcd27dc7488b17b6c3227e",
+  "prompts": {},
+  "sessions": {
+    "s_c8577fa70cd43d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ea8-2c5d-7340-b7bc-8c9589c62f2f",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0af8d0b560f0c3": 2,
+    "t_586a248a73684a": 2,
+    "t_5eca7d7c8d5bbe": 2,
+    "t_72c602f8b6a869": 2,
+    "t_a537d30d05bea3": 2
+  }
+}
