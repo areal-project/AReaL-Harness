@@ -1,0 +1,74 @@
+clients/gui/renderer/test-fixtures/conversation-reading.tsx
+  s_ad5d88e8d7266b::t_c77f6784e3cec0 14,122-132,136-138,201,207,397-400,583,658,683
+  s_ad5d88e8d7266b::t_72c111cbc25dff 387-390
+  s_ad5d88e8d7266b::t_3cfbfe283437b0 133-135,684-686
+clients/gui/scripts/support/reading-frame-probe.mjs
+  s_ad5d88e8d7266b::t_677574707d8cb5 24-25,32,38-39,50,93
+  s_ad5d88e8d7266b::t_3cfbfe283437b0 34-37,40-43,89-92,97-98,100-111
+  s_ad5d88e8d7266b::t_ad99679e7181d4 4-23,26-31,33,44-49,51-88,94-96,99,112-117
+  s_ad5d88e8d7266b::t_79a66b31e5b6f9 3
+clients/gui/scripts/journey-manifest.json
+  s_ad5d88e8d7266b::t_4a74368469e9a1 141-145
+  s_ad5d88e8d7266b::t_4af2301cdbbe8f 121-136,138-140,146,153-158,160-164
+  s_ad5d88e8d7266b::t_74227ddb2bce85 159
+  s_ad5d88e8d7266b::t_7e637f101988c2 137
+  s_ad5d88e8d7266b::t_dec47b569d3d68 120
+scripts/tests/test_architecture_journeys.py
+  s_ad5d88e8d7266b::t_74227ddb2bce85 749-750,778
+clients/gui/package.json
+  s_ad5d88e8d7266b::t_f6ea72eced994d 151
+  s_ad5d88e8d7266b::t_c77f6784e3cec0 193
+clients/gui/scripts/conversation-reading-fixture.mjs
+  s_ad5d88e8d7266b::t_3cfbfe283437b0 87-91
+  s_ad5d88e8d7266b::t_74227ddb2bce85 15,55-61,64,69,116,221
+scripts/tests/test_ci_scope.py
+  s_ad5d88e8d7266b::t_886188c33fc365 1-18,20-27,33,39-41,45-47
+  s_ad5d88e8d7266b::t_7e637f101988c2 19
+  s_ad5d88e8d7266b::t_62e891be618099 28-32,34-38,42-44,48-50
+clients/gui/scripts/host-cold-wake.test.mjs
+  s_ad5d88e8d7266b::t_695580b89cc475 27,143-151,156,159,167,170-171,183,192,218,226,232-233
+  s_ad5d88e8d7266b::t_7e637f101988c2 29
+  s_ad5d88e8d7266b::t_55a300c5ef3ef0 1-26,30-60,64-66,73-76,83-85,92-115,118-119,122-124,129-138,152-153,155,157-158,160-162,174-175,179,185,190,219-220,223,227-228,230-231,236,238,240-241,243-249,254-281
+  s_ad5d88e8d7266b::t_4a74368469e9a1 61-63,67-72,77-82,86-91,116-117,125-128,139-142,163-166,194-197,250-253
+  s_ad5d88e8d7266b::t_de9e05a0bb4878 120-121,154,172-173,176-178,180-182,184,191,210-216,221-222,224-225,229,235,237,239,242
+  s_ad5d88e8d7266b::t_f02b5c9dfb8c76 28,168-169,186-189,193,198-209,217,234
+clients/gui/scripts/reading-capability.test.mjs
+  s_ad5d88e8d7266b::t_859ebc18b79ca9 1-6,10-51
+  s_ad5d88e8d7266b::t_3cfbfe283437b0 7-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "da45d8213deda7721c62e56ba0b4851ca583c002",
+  "prompts": {},
+  "sessions": {
+    "s_ad5d88e8d7266b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d14-395f-7453-82b2-337889d832c0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3cfbfe283437b0": 1,
+    "t_4a74368469e9a1": 1,
+    "t_4af2301cdbbe8f": 1,
+    "t_55a300c5ef3ef0": 1,
+    "t_62e891be618099": 1,
+    "t_677574707d8cb5": 1,
+    "t_695580b89cc475": 1,
+    "t_72c111cbc25dff": 1,
+    "t_74227ddb2bce85": 1,
+    "t_7e637f101988c2": 1,
+    "t_80ccc96ffa8e97": 1,
+    "t_859ebc18b79ca9": 1,
+    "t_886188c33fc365": 1,
+    "t_ad99679e7181d4": 1,
+    "t_c77f6784e3cec0": 1,
+    "t_de9e05a0bb4878": 1,
+    "t_f02b5c9dfb8c76": 1,
+    "t_f6ea72eced994d": 1
+  }
+}
