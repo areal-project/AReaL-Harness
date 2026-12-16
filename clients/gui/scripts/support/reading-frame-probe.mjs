@@ -1,6 +1,126 @@
 import assert from "node:assert/strict";
 
 /**
+ * 在新页面导航前安装。逐帧保留首屏三秒和目录回包后至少五个稳定帧。
+ * 以字体、阅读位置和焦点就绪后的帧为比较起点，启动过程仍保存在 frames 中。
+ */
+export async function captureReadingCapability(page, url, { mode, split, turnId = "old-base" }) {
+  const target = new URL(url);
+  target.searchParams.set("catalog", mode);
+  if (split) target.searchParams.set("split", "1");
+  await page.addInitScript((id) => {
+    const frames = [];
+    const start = performance.now();
+    const selector = `[data-turn-id="${CSS.escape(id)}"]`;
+    let stable = 0;
+    let previous;
+    const probe = { frames, baseline: null, done: false };
+    window.capabilityProbe = probe;
+    function sample() {
+      const reader = document.querySelector(".messages");
+      const turn = reader?.querySelector(selector);
+      const time = turn?.querySelector(".message-branch-meta time");
+      const row = time?.closest(".message-actions");
+      const paragraphs = turn?.querySelectorAll(".conversation-markdown p");
+      const anchor = paragraphs?.[paragraphs.length - 1];
+      const at = performance.now() - start;
+      const capability = document.querySelector("main")?.dataset.forkPreview;
+      let geometry = null;
+      if (time && row && anchor) {
+        const { x, y } = time.getBoundingClientRect();
+        const { width, height } = row.getBoundingClientRect();
+        const anchorTop = anchor.getBoundingClientRect().top - reader.getBoundingClientRect().top;
+        geometry = {
+          x,
+          y,
+          width,
+          readerClientWidth: reader.clientWidth,
+          height,
+          anchor: anchorTop,
+          anchorVisible: anchorTop >= 0 && anchorTop < reader.clientHeight,
+          overflow: Math.max(
+            row.scrollWidth - row.clientWidth,
+            reader.scrollWidth - reader.clientWidth,
+          ),
+          focused: time.closest("button") === document.activeElement,
+          fork: !!row.querySelector("[data-fork-trigger]"),
+        };
+      }
+      frames.push({ at, capability, geometry });
+      if (probe.baseline !== null && capability !== undefined && geometry) {
+        const key = JSON.stringify([capability, geometry]);
+        stable = key === previous ? stable + 1 : 1;
+        previous = key;
+        if (at >= 3000 && stable >= 5) {
+          probe.done = true;
+          return;
+        }
+      }
+      requestAnimationFrame(sample);
+    }
+    sample();
+  }, turnId);
+  await page.goto(target.href);
+  const time = page.locator(`[data-turn-id="${turnId}"] .message-branch-meta time`);
+  await time.waitFor();
+  if (mode !== "no-fault") {
+    await page.waitForFunction(() => !!window.readingFixture.releaseCatalog, undefined, {
+      timeout: 8000,
+    });
+  }
+  await time.evaluate(async (node) => {
+    await document.fonts.ready;
+    node.closest("button").focus({ preventScroll: true });
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const probe = window.capabilityProbe;
+    probe.baseline = probe.frames.length - 1;
+    window.readingFixture.releaseCatalog?.();
+  });
+  await page.waitForFunction(() => window.capabilityProbe.done, undefined, { timeout: 8000 });
+  const { frames, baseline, calls, container } = await page.evaluate(() => ({
+    ...window.capabilityProbe,
+    calls: window.readingFixture.catalogCalls,
+    container: document.querySelector("main").getBoundingClientRect().width,
+  }));
+  const measured = frames.slice(baseline);
+  const first = measured[0];
+  const last = measured.at(-1);
+  assert.equal(calls.length, mode === "no-fault" ? 1 : 2, "project.models attempts");
+  assert.equal(first.capability, mode === "no-fault" ? "true" : undefined);
+  assert.equal(last.capability, String(mode !== "always-false"), "forkPreview projection");
+  assert.equal(first.geometry?.fork, mode === "no-fault", "initial fork control");
+  assert.equal(last.geometry?.fork, mode !== "always-false", "settled fork control");
+  assert.ok(
+    measured.every((frame) => frame.geometry),
+    `lost timestamp or anchor for ${turnId}`,
+  );
+  assert.ok(first.geometry.anchorVisible, `reading anchor outside viewport for ${turnId}`);
+  const peak = (key) =>
+    Math.max(...measured.map(({ geometry }) => Math.abs(geometry[key] - first.geometry[key])));
+  return {
+    frames,
+    baseline,
+    summary: {
+      mode,
+      turnId,
+      container,
+      calls,
+      samples: frames.length,
+      settledAt: last.at,
+      before: first.geometry,
+      after: last.geometry,
+      dx: peak("x"),
+      dy: peak("y"),
+      rowHeightChange: peak("height"),
+      anchorDrift: peak("anchor"),
+      overflow: Math.max(...measured.map(({ geometry }) => geometry.overflow)),
+      focusHeld: measured.every(({ geometry }) => geometry.focused),
+    },
+  };
+}
+
+/**
  * 共享阅读视口逐帧探针：
  * 1. 拦截 scrollTop setter、scrollTo、scrollBy 与 Element.prototype.scrollIntoView；
  * 2. 单独统计 DOM 节点断连（不静默跳过），并在每帧按逻辑锚点（turn/item/block 或声明的 fallbackTarget）重新解析；
