@@ -1,0 +1,33 @@
+//! ACP v1（Agent Client Protocol）stdio JSON-RPC 2.0 服务端入口。
+mod backend;
+pub mod protocol;
+mod server;
+mod session_ops;
+#[cfg(test)]
+mod tests;
+
+use anyhow::Result;
+use std::path::PathBuf;
+
+#[derive(clap::Args, Clone, Default)]
+pub struct Options {
+    /// 每次启动附加到会话的系统指令文件（不污染工作区文件）。
+    #[arg(long)]
+    pub append_system_prompt_file: Option<PathBuf>,
+    /// 隔离会话与状态目录，避免在默认 ~/.areal 中留下历史记录。
+    #[arg(long)]
+    pub data_dir: Option<PathBuf>,
+    /// 指定配置文件路径，默认读取 AREAL_HARNESS_HOME/config.toml。
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    /// 覆盖默认权限模式（例如 ASK_PERMISSIONS 或 YOLO）。
+    #[arg(long)]
+    pub permissions: Option<String>,
+    /// 关闭自动会话命名请求，保留历史与恢复能力。
+    #[arg(long)]
+    pub no_session_name: bool,
+}
+
+pub async fn run(options: Options) -> Result<()> {
+    server::serve_stdio(options).await
+}
