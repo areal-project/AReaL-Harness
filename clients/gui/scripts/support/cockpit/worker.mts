@@ -12,7 +12,7 @@ import { cleanupStack, contextCloser, settle } from "./cleanup.mts";
 import { negativeLaunch } from "./release.mts";
 import { startProvider } from "./provider.mts";
 import { router } from "./router.mts";
-import { validatePlan, OracleFailure, type Observation } from "./plan.mts";
+import { validatePlan, OracleFailure, isFault, faults, type Observation } from "./plan.mts";
 import { scenario } from "./scenario.mts";
 import type { Result } from "./live.mts";
 
@@ -44,7 +44,10 @@ async function run() {
   const options = { scratch: process.cwd(), baseEnv: process.env };
   const scene = await createScene("ck-", options);
   result.stage = "provider";
-  const provider = await startProvider(Number(process.argv[3]));
+  const provider = await startProvider(
+    Number(process.argv[3]),
+    isFault(plan?.case) ? faults[plan.case].script : undefined,
+  );
   result.requests = provider.records;
   stack.defer("provider", () => provider.close());
   const env: NodeJS.ProcessEnv = await scene.environment("web", provider.port);
@@ -52,12 +55,14 @@ async function run() {
   result.stage = "host";
   let original: Awaited<ReturnType<typeof readFixtureHost>>;
   stack.defer("host", () => settle(env, stack.evidence, original));
-  const host = await startWebWorkbenchHost({
-    env,
-    defaultProfile: undefined,
-    desktopConfig: undefined,
-    legacyServiceHome: undefined,
-  });
+  const launch = () =>
+    startWebWorkbenchHost({
+      env,
+      defaultProfile: undefined,
+      desktopConfig: undefined,
+      legacyServiceHome: undefined,
+    });
+  let host = await launch();
   stack.defer("source", () => host.close());
   original = await readFixtureHost(env);
   assert(
@@ -132,6 +137,19 @@ async function run() {
     await scenario(plan, {
       page,
       host,
+      async relaunch() {
+        original = undefined;
+        host = await launch();
+        original = await readFixtureHost(env);
+        assert(
+          original &&
+            host.sourceId &&
+            host.hostId === original.hostId &&
+            host.generation === original.generation,
+        );
+        assert.equal(host.origin, "http://127.0.0.1:" + host.port);
+        return host;
+      },
       workspace: scene.project,
       wire,
       provider,

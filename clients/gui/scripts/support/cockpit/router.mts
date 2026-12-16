@@ -37,6 +37,23 @@ export function router(observe: (name: string) => void = () => {}) {
   let arm: { pair: Pair; target: Target; effect: "hold" | "drop"; withhold: boolean } | undefined;
   let selected: { pair: Pair; id: string; commandId: string } | undefined;
   let held: (() => void) | undefined;
+  let retiring = false;
+  let history:
+    | {
+        pair: Pair;
+        target: Target;
+        mutate: boolean;
+        id?: string;
+        error?: {
+          code: string;
+          retryable: boolean;
+          coreError?: {
+            code: number;
+            data?: { reason: string; threadId: string; retryable: boolean };
+          };
+        };
+      }
+    | undefined;
   const stats = {
     hits: 0,
     dispatches: 0,
@@ -45,7 +62,9 @@ export function router(observe: (name: string) => void = () => {}) {
     redispatches: 0,
     invalid: false,
   };
-  let receipt: { accepted: boolean; turnId?: string; connectionId: string } | undefined;
+  let receipt:
+    | { accepted: boolean; turnId?: string; connectionId: string; serviceGeneration?: string }
+    | undefined;
 
   function close(pair: Pair) {
     if (pair.closed) return;
@@ -69,13 +88,32 @@ export function router(observe: (name: string) => void = () => {}) {
       if (pair.closed) return;
       const frame = parse(data);
       const method = frame?.method;
+      if (
+        history &&
+        pair === history.pair &&
+        method === "session.history" &&
+        frame.context?.projectId === history.target.projectId &&
+        frame.context.serviceGeneration === history.target.serviceGeneration &&
+        frame.params?.threadId === history.target.threadId &&
+        frame.params.view === "own" &&
+        frame.params.subscriptionId &&
+        frame.params.cursor &&
+        !history.id
+      ) {
+        if (typeof frame.id !== "string" || !frame.id) return invalid();
+        history.id = frame.id;
+        observe("staleCursor");
+        frame.params.cursor = "stale";
+        server.send(JSON.stringify(frame));
+        return;
+      }
 
       if (arm && method === "session.send") {
         const sameTarget =
           frame.params?.threadId === arm.target.threadId &&
           frame.context?.projectId === arm.target.projectId &&
           frame.context.serviceGeneration === arm.target.serviceGeneration;
-        if (sameTarget || (selected && frame.commandId === selected.commandId)) {
+        if (retiring || sameTarget || (selected && frame.commandId === selected.commandId)) {
           stats.dispatches++;
           if (
             selected &&
@@ -124,6 +162,19 @@ export function router(observe: (name: string) => void = () => {}) {
     server.onMessage((data) => {
       if (pair.closed) return;
       const frame = parse(data);
+      if (history && pair === history.pair && history.id && history.id === frame?.id) {
+        if (stats.hits) return invalid();
+        stats.hits++;
+        if (history.mutate && frame.error?.code === "HISTORY_CURSOR_STALE") {
+          frame.error.code = "CORE_UNAVAILABLE";
+          observe("collapsedRead");
+          data = JSON.stringify(frame);
+        }
+        history.error = frame.error;
+        observe("historyReply");
+        socket.send(data);
+        return;
+      }
       const request = pending.get(frame?.id);
       if (!request) {
         if (selected?.pair === pair && frame?.id === selected.id && stats.hits) return invalid();
@@ -157,7 +208,7 @@ export function router(observe: (name: string) => void = () => {}) {
         request.commandId === selected.commandId
       ) {
         if (
-          stats.hits ||
+          stats.hits >= (retiring ? 2 : 1) ||
           (value?.commandId !== undefined && value.commandId !== selected.commandId)
         )
           return invalid();
@@ -185,9 +236,12 @@ export function router(observe: (name: string) => void = () => {}) {
           pair === selected.pair ||
           pair.identity.connectionId === selected.pair.identity?.connectionId ||
           pair.identity.hostId !== selected.pair.identity?.hostId ||
-          pair.identity.generation !== selected.pair.identity?.generation ||
+          (retiring
+            ? !selected.pair.closed ||
+              pair.identity.generation === selected.pair.identity?.generation
+            : pair.identity.generation !== selected.pair.identity?.generation) ||
           request.context?.projectId !== arm.target.projectId ||
-          request.context.serviceGeneration !== arm.target.serviceGeneration ||
+          (!retiring && request.context.serviceGeneration !== arm.target.serviceGeneration) ||
           request.context.gatewayGeneration !== pair.identity.gatewayGeneration
         )
           return invalid();
@@ -207,6 +261,7 @@ export function router(observe: (name: string) => void = () => {}) {
             accepted,
             turnId: accepted ? value.turnId : undefined,
             connectionId: pair.identity.connectionId,
+            ...(retiring ? { serviceGeneration: request.context.serviceGeneration } : {}),
           };
         if (!accepted) observe(frame.error ? "receiptError" : "receiptUnavailable");
         else if (arm.withhold) {
@@ -240,10 +295,25 @@ export function router(observe: (name: string) => void = () => {}) {
     route(socket: WebSocketRoute) {
       attach(socket, socket.connectToServer());
     },
-    arm(target: Target, effect: "hold" | "drop", withhold = false) {
+    armHistory(target: Target, mutate: boolean) {
       const pair = current();
-      assert(!arm && pair);
-      arm = { pair, target, effect, withhold };
+      assert(!history && !arm && pair);
+      history = { pair, target, mutate };
+    },
+    get historyError() {
+      return history?.error;
+    },
+    arm(target: Target, effect: "hold" | "drop", withhold = false, restart = false) {
+      const pair = current();
+      assert(
+        pair &&
+          !history &&
+          (!arm || (retiring && restart && selected?.pair.closed && receipt?.accepted)),
+      );
+      selected = undefined;
+      receipt = undefined;
+      retiring = restart;
+      arm = { pair, target: { ...target }, effect, withhold };
       observe("arm");
     },
     release() {
@@ -266,6 +336,7 @@ export function router(observe: (name: string) => void = () => {}) {
       for (const pair of pairs) close(pair);
       held = undefined;
       selected = undefined;
+      history = undefined;
     },
   };
 }

@@ -54,7 +54,7 @@ const isolation = mac
     ]
   : linuxIsolation;
 
-export async function preflight() {
+export async function preflight(name?: string) {
   assert(process.getuid?.() !== 0, "unprivileged-user-required");
   const directory = dirname(coreBin);
   const files = [
@@ -100,6 +100,13 @@ export async function preflight() {
   await access(join(gui, "renderer/dist/index.html")).catch(() => {
     throw Error("missing-gui-build");
   });
+  if (name === "loopback-dead-page") {
+    for (const module of ["modeBPages", "modeBPolicy"]) {
+      await access(join(gui, "packages/browser-automation/dist", module + ".cjs")).catch(() => {
+        throw Error("missing-browser-pages");
+      });
+    }
+  }
 }
 
 export function environment(root: string, negative = false) {
@@ -152,7 +159,7 @@ export type Result = {
   port?: number;
 };
 
-function alive(pid: number) {
+export function alive(pid: number) {
   try {
     process.kill(pid, 0);
     return true;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
 import { readFileSync, fstatSync } from "node:fs";
-import { planFor, validatePlan } from "./plan.mts";
+import { isFault, planFor, validatePlan } from "./plan.mts";
 import { execute } from "./report.mts";
 
 const controller = new AbortController();
@@ -37,18 +37,20 @@ try {
       process.exitCode = await execute([plan], controller.signal);
     } else {
       assert(
-        values.case === "lost-send-stream" &&
+        (values.case === "lost-send-stream" || isFault(values.case)) &&
           values.seed &&
           /^(0|[1-9][0-9]{0,9})$/.test(values.seed),
       );
       const seed = Number(values.seed);
-      const plans = [planFor(seed), planFor(seed, values.mutation ? "mutation" : "withheld")];
+      const plans = [planFor(seed, "control", "live", values.case)];
+      if (values.mutation) plans.push(planFor(seed, "mutation", "live", values.case));
+      else if (values.case === "lost-send-stream") plans.push(planFor(seed, "withheld"));
       process.exitCode = await execute(plans, controller.signal, values.mutation);
     }
   }
 } catch {
   console.error(
-    "Cockpit input or evidence error. Use --mode live --case lost-send-stream --seed <uint32> [--mutation] or --mode live --replay < plan.json in a fresh report directory.",
+    "Cockpit input or evidence error. Use --mode live --case <name> --seed <uint32> [--mutation] or --mode live --replay < plan.json in a fresh report directory.",
   );
   process.exitCode = 2;
 }

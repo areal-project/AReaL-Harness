@@ -5,7 +5,15 @@ import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { coreBin, gui } from "../journey-fixture.mjs";
 import { attempt, preflight, environment, type Result } from "./live.mts";
-import { hash, validatePlan, type Plan, type Failure } from "./plan.mts";
+import {
+  hash,
+  faults,
+  isFault,
+  validatePlan,
+  type Plan,
+  type Fault,
+  type Failure,
+} from "./plan.mts";
 import { duplicateDetected, minimizePlan, reproduces } from "./minimize.mts";
 import { cleanScenario } from "./cleanup.mts";
 import { checkRelease } from "./release.mts";
@@ -31,8 +39,8 @@ export function identity() {
   return data;
 }
 
-async function builds() {
-  await preflight();
+async function builds(name: string) {
+  await preflight(name);
   const root = await mkdtemp("/tmp/ck-check-");
   try {
     const receipt = join(root, "build.json");
@@ -69,10 +77,11 @@ async function builds() {
   }
 }
 
-export function verdict(result: Result): Failure | null {
+export function verdict(result: Result, name = "lost-send-stream"): Failure | null {
   const stats = result.stats;
   const clean = cleanScenario(result.cleanup);
-  if (!clean || !stats || stats.invalid || stats.hits !== 1)
+  const hits = name === "host-restart-retirement" ? 2 : name === "empty-stream-retry" ? 3 : 1;
+  if (!clean || !stats || stats.invalid || stats.hits !== hits)
     return {
       kind: "infrastructure",
       assertionId: !clean ? "cleanup" : "fault",
@@ -81,9 +90,25 @@ export function verdict(result: Result): Failure | null {
   if (result.failure) return result.failure;
   if (!result.passed || result.stage !== "done")
     return { kind: "infrastructure", action: result.stage, assertionId: "incomplete" };
-  if (stats.dispatches !== 1)
+  if (name === "lost-send-stream" && stats.dispatches !== 1)
     return { kind: "business", action: result.step ?? "V", assertionId: "singleDispatch" };
+  if (name === "host-restart-retirement" && stats.dispatches !== 2)
+    return { kind: "business", action: "V", assertionId: "singleDispatch" };
+  if (name === "empty-stream-retry" && result.requests?.length !== 5)
+    return { kind: "business", action: "V", assertionId: "retryCeiling" };
   return null;
+}
+
+export function detected(name: Fault, result: Result) {
+  const failure = verdict(result, name);
+  const fault = faults[name];
+  return (
+    !result.passed &&
+    failure?.kind === "business" &&
+    failure.action === "V" &&
+    failure.assertionId === fault.oracle &&
+    result.events?.filter((event) => event.event === fault.mutation).length === 1
+  );
 }
 
 export async function execute(plans: Plan[], signal: AbortSignal, shrink = false) {
@@ -114,7 +139,7 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
     schemaVersion: 1,
     locale: "zh-CN",
     viewport: { width: 1440, height: 900 },
-    journeyId: "lost-send-stream",
+    journeyId: inputs[0].case,
     mode: "live",
     runId,
     identity: identity(),
@@ -141,7 +166,7 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
     cleanups.push(result.cleanup);
     assert(!roots.has(result.root));
     roots.add(result.root);
-    const failure = verdict(result);
+    const failure = verdict(result, plan.case);
     report.attempts.push({
       browserVersion: result.browserVersion,
       ordinal,
@@ -157,10 +182,12 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
     const counters = new Map<string, number>();
     let connection = 0;
     let active = false;
+    let generation = 1;
     for (const event of result.events ?? []) {
       const sourceSequence = (counters.get(event.source) ?? 0) + 1;
       counters.set(event.source, sourceSequence);
       if (event.event === "hello") connection++;
+      if (event.event === "relaunch") generation++;
       if (event.event === "active") active = true;
       assert(sequence < 1024);
       await appendFile(
@@ -171,9 +198,9 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
           sequence: ++sequence,
           sourceSequence,
           connection,
-          hostGeneration: "H1",
+          hostGeneration: "H" + generation,
           ...(active ? { turn: "U" } : {}),
-          ...(event.step !== plan.steps[0].ref
+          ...(plan.case === "lost-send-stream" && event.step !== plan.steps[0].ref
             ? { operation: "S", project: "P", serviceGeneration: "G1", workspace: "W", thread: "T" }
             : {}),
           ...event,
@@ -185,7 +212,7 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
   try {
     await write("plan.json", inputs[0]);
     await writeFile(events, "", { flag: "wx", mode: 0o600 });
-    report.build = await builds();
+    report.build = await builds(report.journeyId);
     for (const [index, plan] of inputs.entries()) {
       stage = plan.variant;
       const name = index === 0 ? "plan.json" : stage + "-plan.json";
@@ -196,8 +223,24 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
       fact.evidence = [name, "events.ndjson"];
       fact.status = "failed";
       const result = await run(plan);
-      const expectedDuplicate = shrink && plan.variant === "mutation";
+      const expectedMutation = shrink && plan.variant === "mutation";
       const failure = result.failure;
+      if (isFault(plan.case)) {
+        if (expectedMutation && detected(plan.case, result)) {
+          fact.status = "passed";
+          continue;
+        }
+        if (failure || expectedMutation) {
+          report.firstFailure = failure ?? {
+            kind: "infrastructure",
+            action: stage,
+            assertionId: "missing-mutation",
+          };
+          break;
+        }
+        fact.status = "passed";
+        continue;
+      }
       if (failure?.kind === "business") {
         stage = "minimize";
         const minimum = await minimizePlan(plan, result, run);
@@ -211,7 +254,7 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
           if (reproduces(confirmed, failure)) {
             await write("smallest-plan.json", minimum);
             fact.evidence.push("smallest-plan.json");
-            if (expectedDuplicate && duplicateDetected(result) && duplicateDetected(confirmed)) {
+            if (expectedMutation && duplicateDetected(result) && duplicateDetected(confirmed)) {
               fact.status = "passed";
               continue;
             }
@@ -222,7 +265,7 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
         report.firstFailure = failure;
         break;
       }
-      assert(!expectedDuplicate, "missing-duplicate");
+      assert(!expectedMutation, "missing-duplicate");
       fact.status = "passed";
     }
     signal.throwIfAborted();

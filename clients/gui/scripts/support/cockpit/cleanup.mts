@@ -58,9 +58,12 @@ export async function settle(
   );
   evidence.receipt = receipt.state;
   evidence.processesExited = true;
+  evidence.locksReleased = releasedLocks(env);
+}
+export function releasedLocks(env: NodeJS.ProcessEnv, hostOnly = false) {
   const lock = join(env.AREAL_HARNESS_SERVICE_HOME!, "host.lock");
   // Rust 的独占锁退出后文件仍在。用非阻塞 flock 验证本代所有锁。
-  evidence.locksReleased = Number(
+  return Number(
     execFileSync(
       "python3",
       [
@@ -69,7 +72,7 @@ export async function settle(
         `
 import fcntl, os, sys
 paths = {sys.argv[1]}
-for root, dirs, files in os.walk(sys.argv[2]):
+for root, dirs, files in os.walk(sys.argv[2]) if len(sys.argv)>2 else []:
     paths.update(os.path.join(root, name) for name in files if name in ("service.lock","owner.lock"))
 for path in paths:
     fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -77,7 +80,7 @@ for path in paths:
     os.close(fd)
 print(len(paths))`,
         lock,
-        join(env.HOME!, "../.."),
+        ...(hostOnly ? [] : [join(env.HOME!, "../..")]),
       ],
       { env, timeout: 5000, encoding: "utf8" },
     ),

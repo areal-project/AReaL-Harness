@@ -13,13 +13,14 @@ import { readHostSnapshot, readProjectService } from "../host-observation.mts";
 import { readCoreThread } from "../core-observation.mjs";
 import { setupAnswer, answer, firstDelta, script, type startProvider } from "./provider.mts";
 import type { router } from "./router.mts";
-import { oracle, type Plan, type Observation } from "./plan.mts";
+import { isFault, oracle, type Plan, type Observation } from "./plan.mts";
 import type { Result } from "./live.mts";
 import type { Page } from "../../../app/node_modules/playwright-core/index.js";
 
-type Live = {
+export type Live = {
   page: Page;
   host: Awaited<ReturnType<typeof startWebWorkbenchHost>>;
+  relaunch: () => ReturnType<typeof startWebWorkbenchHost>;
   workspace: string;
   wire: ReturnType<typeof router>;
   provider: Awaited<ReturnType<typeof startProvider>>;
@@ -163,7 +164,13 @@ export async function scenario(plan: Plan, live: Live) {
     await client.call("areal/turn/start", {
       requestId: randomUUID(),
       threadId,
-      input: [{ type: "text", text: "setup-" + plan.seed }],
+      input: [
+        {
+          type: "text",
+          text:
+            "setup-" + plan.seed + (plan.case === "error-propagation" ? "x".repeat(150000) : ""),
+        },
+      ],
     });
   } finally {
     client.socket.close();
@@ -171,6 +178,7 @@ export async function scenario(plan: Plan, live: Live) {
   type Turn = {
     id: string;
     status: string;
+    error?: { code?: string; outcome?: { code?: string } };
     items: (
       | { type: "userMessage"; content: { text?: string }[] }
       | { type: "agentMessage"; text?: string }
@@ -180,7 +188,7 @@ export async function scenario(plan: Plan, live: Live) {
     readCoreThread({ binary: coreBin, env, gui, threadId, project, workspace });
   const previous = await wait("existing-thread", async () => {
     const { turns } = await read();
-    return turns.length === 1 && turns[0].status === "completed" && turns[0].id;
+    if (turns.length === 1 && turns[0].status === "completed") return turns[0].id;
   });
   result.stage = "select-thread";
   await page.locator('.navigation-task-row[data-thread-id="' + threadId + '"]').click();
@@ -197,6 +205,21 @@ export async function scenario(plan: Plan, live: Live) {
   );
   const initial = wire.current()?.identity;
   assert(initial && initial.hostId === host.hostId && initial.generation === host.generation);
+  if (isFault(plan.case)) {
+    result.step = plan.steps[1].ref;
+    result.stage = plan.case;
+    const { liveFault } = await import("./live-faults.mts");
+    return liveFault(plan.case, plan.variant === "mutation", {
+      ...live,
+      target: { ...target, threadId },
+      previous,
+      read,
+      wait,
+      send,
+      stream,
+      project,
+    });
+  }
   let turnId: string | undefined;
   for (const step of plan.steps.slice(1)) {
     result.step = step.ref;

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planFor, validatePlan, OracleFailure } from "./plan.mts";
-import { cancelHeld, startProvider, firstDelta, answer } from "./provider.mts";
+import { planFor, validatePlan, OracleFailure, faults, isFault } from "./plan.mts";
+import { cancelHeld, startProvider, firstDelta, answer, retryScript } from "./provider.mts";
 import { router } from "./router.mts";
 import { scenarioHandles } from "./cleanup.mts";
 import { originalReceipt, resendOnRecovery, timedOut } from "./scenario.mts";
-import { identity, verdict } from "./report.mts";
+import { detected, identity, verdict } from "./report.mts";
 import { duplicateDetected, minimizePlan } from "./minimize.mts";
 import type { Result } from "./live.mts";
 
@@ -36,6 +36,71 @@ test("bounded data-only plans reject drift, projection, injections and missing d
 });
 
 type Bytes = string | Buffer;
+
+test("live faults accept only the named script and matching mutation evidence", () => {
+  for (const name of Object.keys(faults)) {
+    assert(isFault(name));
+    const plan = planFor(17, "mutation", "live", name);
+    assert.deepEqual(validatePlan(plan), plan);
+    assert.throws(() => validatePlan({ ...plan, steps: plan.steps.toReversed() }));
+    assert.throws(() =>
+      validatePlan({ ...plan, fixture: { ...plan.fixture, digest: "0".repeat(64) } }),
+    );
+    assert.throws(() => validatePlan({ ...plan, variant: "withheld" }));
+    assert.throws(() =>
+      validatePlan({
+        ...plan,
+        steps: [plan.steps[0], { ...plan.steps[1], url: "http://localhost" }],
+      }),
+    );
+    const stats = {
+      ...original.stats!,
+      hits: name === "host-restart-retirement" ? 2 : name === "empty-stream-retry" ? 3 : 1,
+    };
+    const result: Result = {
+      ...original,
+      stats,
+      failure: { ...original.failure!, assertionId: faults[name].oracle },
+      events: [{ source: "driver", step: "V", event: faults[name].mutation }],
+    };
+    assert(detected(name, result));
+    assert(!detected(name, { ...result, events: [] }));
+    assert(!detected(name, { ...result, failure: { ...result.failure!, assertionId: "other" } }));
+    assert(!detected(name, { ...result, stats: { ...stats, hits: 0 } }));
+    assert(!detected(name, { ...result, cleanup: { ...result.cleanup, receipt: undefined } }));
+    assert(
+      !detected(name, {
+        ...result,
+        cleanup: { ...result.cleanup, completed: scenarioHandles.toReversed() },
+      }),
+    );
+  }
+  assert(!isFault("__proto__"));
+});
+
+test("three empty HTTP 200 streams precede a healthy completion", async () => {
+  const provider = await startProvider(3, retryScript);
+  try {
+    for (const action of retryScript) {
+      const response = await fetch("http://127.0.0.1:" + provider.port + "/v1/chat/completions", {
+        method: "POST",
+        body: "{}",
+        signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "text/event-stream");
+      const body = await response.text();
+      if (action === "empty") assert.equal(body, "");
+      else assert(body.includes("[DONE]"));
+    }
+    assert.deepEqual(
+      provider.records.map((r) => r.action),
+      retryScript,
+    );
+  } finally {
+    await provider.close();
+  }
+});
 function peer() {
   const sent: Bytes[] = [];
   let receive: (data: Bytes) => void = () => {};
@@ -82,6 +147,40 @@ function connection(wire: ReturnType<typeof router>, connectionId: string) {
   server.emit(JSON.stringify({ id: "2", result: { ...result, snapshot: {} } }));
   return { socket, server };
 }
+
+test("stale cursor and classification mutation bind to one connection, request and thread", () => {
+  const wire = router();
+  const other = connection(wire, "other");
+  const { socket, server } = connection(wire, "one");
+  wire.armHistory(target, true);
+  const frame = {
+    id: "H",
+    method: "session.history",
+    context: target,
+    params: { threadId: "T", subscriptionId: "sub", cursor: "valid", view: "own" },
+  };
+  other.socket.emit(JSON.stringify(frame));
+  assert.equal(other.server.sent.at(-1), JSON.stringify(frame));
+  const unrelated = JSON.stringify({ ...frame, params: { ...frame.params, threadId: "other" } });
+  socket.emit(unrelated);
+  assert.equal(server.sent.at(-1), unrelated);
+  socket.emit(JSON.stringify(frame));
+  assert.equal(JSON.parse(String(server.sent.at(-1))).params.cursor, "stale");
+  const reply = JSON.stringify({
+    id: "H",
+    error: { code: "HISTORY_CURSOR_STALE", coreError: { code: -32012 } },
+  });
+  other.server.emit(reply);
+  assert.equal(other.socket.sent.at(-1), reply);
+  assert.equal(wire.stats.hits, 0);
+  server.emit(reply);
+  assert.equal(wire.stats.hits, 1);
+  assert.equal(wire.historyError?.code, "CORE_UNAVAILABLE");
+  assert.equal(wire.historyError?.coreError?.code, -32012);
+  server.emit(reply);
+  assert(wire.stats.invalid);
+  wire.close();
+});
 
 test("frame correlation is local to a connection and passes opaque bytes in both directions", () => {
   const wire = router();

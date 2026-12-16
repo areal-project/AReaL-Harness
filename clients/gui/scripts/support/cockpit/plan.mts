@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { script, setupAnswer, firstDelta, answer } from "./provider.mts";
+import {
+  script,
+  setupAnswer,
+  firstDelta,
+  answer,
+  retryScript,
+  restartScript,
+} from "./provider.mts";
 
 export const hash = (data: string) => createHash("sha256").update(data).digest("hex");
 const fixture = {
@@ -19,7 +26,38 @@ const fixture = {
 };
 export type Mode = "projection" | "live";
 export type Variant = "control" | "withheld" | "mutation";
+export const faults = {
+  "host-restart-retirement": {
+    script: restartScript,
+    mutation: "redispatch",
+    oracle: "singleDispatch",
+    checks: ["retirement", "originalReceipt", "unknown"],
+  },
+  "error-propagation": {
+    script: ["finish"],
+    mutation: "collapsedRead",
+    oracle: "typedRead",
+    checks: ["nativeRead", "visibleReadFailure"],
+  },
+  "empty-stream-retry": {
+    script: retryScript,
+    mutation: "extraRequest",
+    oracle: "retryCeiling",
+    checks: ["failedTurn", "visibleFailure", "healthyTurn"],
+  },
+  "loopback-dead-page": {
+    script: ["finish"],
+    mutation: "wrongPage",
+    oracle: "deadPage",
+    checks: ["healthyPage"],
+  },
+} as const;
+export type Fault = keyof typeof faults;
+export function isFault(name: unknown): name is Fault {
+  return typeof name === "string" && Object.hasOwn(faults, name);
+}
 type Step =
+  | { op: Fault; ref: string }
   | { op: "prepare"; ref: string }
   | { op: "edit"; ref: string; textKey: "short" }
   | { op: "arm"; ref: string; target: string; edge: "sendReply"; effect: "drop" }
@@ -42,14 +80,44 @@ const steps: Step[] = [
   { op: "await", ref: "V", target: "S", fact: "settled" },
 ];
 
-export function planFor(seed: number, variant: Variant = "control", mode: Mode = "live") {
+export function planFor(
+  seed: number,
+  variant: Variant = "control",
+  mode: Mode = "live",
+  name: Fault | "lost-send-stream" = "lost-send-stream",
+) {
   assert(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
   assert(["control", "withheld", "mutation"].includes(variant));
   assert(mode === "live", "live-capabilities-required");
+  assert(name === "lost-send-stream" || isFault(name));
+  if (isFault(name)) {
+    assert(variant !== "withheld");
+    const fault = faults[name];
+    const actions: Step[] = [
+      { op: "prepare", ref: "T" },
+      { op: name, ref: "V" },
+    ];
+    return {
+      version: 1,
+      mode,
+      case: name,
+      variant,
+      seed,
+      fixture: { id: name, digest: hash(JSON.stringify([fixture.digest, name, fault, 1])) },
+      capabilities: [
+        "hostSocket",
+        "coreObservation",
+        "localSSE",
+        ...(name === "loopback-dead-page" ? ["browserPages"] : []),
+      ],
+      oracles: [fault.oracle, ...fault.checks],
+      steps: actions,
+    };
+  }
   return {
     version: 1,
     mode,
-    case: "lost-send-stream",
+    case: name,
     variant,
     seed,
     fixture: { ...fixture },
@@ -72,6 +140,11 @@ export type Plan = ReturnType<typeof planFor>;
 export function validatePlan(input: unknown): Plan {
   assert(input && typeof input === "object");
   const { steps: actions, ...metadata } = input as Plan;
+  if (isFault(metadata.case)) {
+    const expected = planFor(metadata.seed, metadata.variant, metadata.mode, metadata.case);
+    assert.deepEqual(input, expected);
+    return expected;
+  }
   assert(Array.isArray(actions) && actions.length >= 9 && actions.length <= 12);
   const expected = planFor(metadata.seed, metadata.variant, metadata.mode);
   assert.deepEqual({ ...metadata, steps: [] }, { ...expected, steps: [] });
