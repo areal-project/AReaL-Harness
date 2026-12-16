@@ -1,0 +1,40 @@
+docs/development/testing.en.md
+  s_b24b1171d05bfa::t_89e9dbfc2c3207 125-126
+scripts/ci-scope.py
+  s_b24b1171d05bfa::t_9a0c491c81a225 39,1718-1733
+docs/development/testing.md
+  s_b24b1171d05bfa::t_89e9dbfc2c3207 123-124
+scripts/tests/test_ci_contracts.py
+  s_b24b1171d05bfa::t_7a25ab7720bbee 1980,1984,1986
+  s_b24b1171d05bfa::t_d0e6ea0dacd689 2094-2103
+  s_b24b1171d05bfa::t_478a4195ebea69 1933-1970,1978-1979,1985,1987-1994,2007-2009,2014-2033,2040-2047,2052-2056,2060-2063,2072-2073,2078-2083,2087-2088
+  s_b24b1171d05bfa::t_078fb4f97fd81c 1971-1977,1981-1983,1995-2006,2010-2013,2034-2039,2048-2051,2057-2059,2064-2071,2074-2077,2084-2086
+docs/development/guardrails.md
+  s_b24b1171d05bfa::t_89e9dbfc2c3207 12
+docs/development/guardrails.en.md
+  s_b24b1171d05bfa::t_89e9dbfc2c3207 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8b10e3e3e2fcec160075d3ac80e393d2ce70165f",
+  "prompts": {},
+  "sessions": {
+    "s_b24b1171d05bfa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d80-d058-7fa1-8656-7a351269e6b5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_078fb4f97fd81c": 1,
+    "t_478a4195ebea69": 1,
+    "t_7a25ab7720bbee": 1,
+    "t_89e9dbfc2c3207": 1,
+    "t_9a0c491c81a225": 1,
+    "t_d0e6ea0dacd689": 1
+  }
+}
