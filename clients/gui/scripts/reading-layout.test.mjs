@@ -437,8 +437,9 @@ test("delayed forkPreview capability arrival causes 0px footer height delta, 0px
       for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
     });
 
-    // Wait for UserFeedback buttons to mount while forkPreview is still undefined.
+    // Wait for UserFeedback buttons and lazy Markdown chunks to settle while forkPreview is still undefined.
     await page.locator('[aria-label="点赞"]').first().waitFor();
+    await page.waitForFunction(() => !document.querySelector("[data-reading-pending]"));
     await page.evaluate(async () => {
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     });
@@ -680,6 +681,7 @@ test("unresolved-history footer keeps 0 overflow, reachable actions, and 0px anc
       })
       .nth(1)
       .waitFor();
+    await page.waitForFunction(() => !document.querySelector("[data-reading-pending]"));
     await page.evaluate(async () => {
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     });

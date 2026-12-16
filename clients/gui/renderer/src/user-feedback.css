@@ -19,6 +19,10 @@
 .message-actions.message-actions-row > :not(.turn-usage-slot) {
   flex: none;
 }
+.message-actions.message-actions-row > .message-branch-meta button,
+.message-actions.message-actions-row > .turn-usage-slot > button {
+  padding-inline: calc(var(--spacing-inline) / 2);
+}
 .message-actions.message-actions-row > .turn-usage-slot {
   display: inline-flex;
   min-width: 0;
