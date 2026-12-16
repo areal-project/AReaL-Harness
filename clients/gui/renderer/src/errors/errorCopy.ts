@@ -14,7 +14,7 @@ type Entry = {
 // scripts/ui-honesty-lint.mjs 会对照 core/host/src 检查。
 export const ERROR_CODES = {
   FORBIDDEN: { action: "openSettings", retryable: false },
-  CAPTURE_BLOCKED: { message: "errors.FORBIDDEN", action: "none", retryable: false },
+  CAPTURE_BLOCKED: { action: "none", retryable: false },
   CONTROL_BUSY: { action: "refresh", retryable: false },
   ID_CONFLICT: { message: "errors.INVALID_PARAMS", action: "refresh", retryable: false },
   PROVIDER_LOST: { action: "refresh", retryable: false },

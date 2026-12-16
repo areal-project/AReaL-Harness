@@ -4,6 +4,8 @@
 
 交互桌面在同一连接上协商 `browserInteractiveV1` 后，通过 `browser.page.command` 的 `op=input` 发送单个 `mouse`、`wheel`、`key`、`insertText` 或 `resize` 事件。坐标为 CSS 像素，输入法只提交已确认文本。首次人工操作自动请求 `browser.control.take`，等待在途动作排空并以原命令 ID 查询回执，再用新 fence 操作。布局调整不抢占控制权。事件不能携带脚本或任意 CDP 方法。
 
+本机交互桌面的 `hybrid` 帧订阅通过 `browser.updated.navigation` 接收当前文档的 HTTP(S) 地址或 `about:blank`、标题、前后退能力和开发者工具状态。地址为 blob、data 或超过 8192 字节时隐藏地址和标题，保留历史能力。Host 按订阅流和页面代次核对并去重，只在本机发送，普通订阅和命令回执不含此字段。开发者工具打开期间暂停画面，关闭工具后恢复。
+
 **本机人工发现。** 协商 `browserTransferV1` 后，`browser.transfer.command` 的两个封闭操作均要求当前人工独占的 fence、`userIntent: true`、本机工作台授权和新的命令 ID。`discoverFrames` 最多返回 64 个跨源直属子帧，每行只有 `frameId`、精确的 HTTP(S) 来源、`revision` 和 `documentGeneration`。授权、重载、撤销都绑定选中的行。`registerDocument` 接受工作区内 HTML 文件的相对路径和明确的 `exactHtml` 或 `workspaceDirectory` 范围，仅返回绑定项目、线程与当前代际的 `documentRef`。拒绝绝对路径、目录穿越、符号链接、已变化的文件和超过 20 MiB 的入口。`openDocument` 继续执行 MIME 白名单与 CSP。Agent 工具和配对设备均无权调用这两个操作。
 
 **BrowserService。** 协商 `browserServiceV1` 后用 `browser.session.open` 新建，用 `browser.session.subscribe` 取得原子快照。按 sequence 消费 `browser.updated`，断序或收到 `browser.invalidated` 时重订。用 `subscription.close` 解除本连接的订阅。显式用户授权的 `browser.control.take` 排空后才进入 human。此时 `browser.capture` 返回线程 PNG 媒体引用，`browser.select` 按捕获选取或取消，`browser.check` 只核对同文档几何。用最新 fence 调用 `browser.control.release` 或 `browser.close`。未确认的清理保留 UNKNOWN。

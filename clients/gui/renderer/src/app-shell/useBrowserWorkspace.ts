@@ -133,7 +133,10 @@ export function useBrowserWorkspace(
       if (current.current.owner === owner) {
         if (
           result.workspace?.workspaceId &&
-          (result.browser === null || result.browser?.pageId === current.current.activePageId)
+          (request.operation === "newPage" ||
+            request.operation === "openLink" ||
+            result.browser === null ||
+            result.browser?.pageId === current.current.activePageId)
         )
           publish(result);
         await refreshRef.current();

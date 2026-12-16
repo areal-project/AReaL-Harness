@@ -49,12 +49,17 @@ test("sealed browser worker confines Playwright artifacts to one session", async
   await stageBrowser(resources, "debug");
   await signBrowserTools({ directory: bundle, identity: "-", run: execFileSync, timestamp: false });
   const original = await verifyBrowserPins(bundle);
+  const longTitle = "x".repeat(511) + "🌍";
   const hits = new Map();
   const site = createServer((req, res) => {
     hits.set(req.url, req.headers["user-agent"]);
+    if (req.url === "/article") {
+      res.setHeader("content-type", "text/html;charset=utf-8");
+      return res.end("<title>" + longTitle + "end</title>");
+    }
     if (req.url === "/desktop") {
       res.setHeader("content-type", "text/html;charset=utf-8");
-      return res.end(`<body style="margin:0;height:4000px"><input style="height:40px" type=password>
+      return res.end(`<title>Article A</title><body style="margin:0;height:4000px"><a style="position:fixed;right:0;top:0;padding:30px" href="/article">Next</a><input style="height:40px" type=password>
       <script>document.querySelector("input").oninput=e=>fetch("/typed/"+e.target.value.length+"/"+devicePixelRatio+"/"+innerWidth);onscroll=()=>{fetch("/scroll");document.body.animate([{backgroundColor:"red"},{backgroundColor:"blue"}],600)};</script>`);
     }
     res.end("ready");
@@ -188,6 +193,45 @@ test("sealed browser worker confines Playwright artifacts to one session", async
         `motion ${motion.length} JPEGs, ${Math.round(((motion.length - 1) * 1000) / (motion.at(-1) - motion[0]))} fps, PNG after ${Math.round(performance.now() - motion.at(-1))} ms`,
       );
       assert.equal((await frame()).idle, true);
+      for (const action of ["mousePressed", "mouseReleased"]) {
+        await send({
+          kind: "mouse",
+          action,
+          x: 435,
+          y: 25,
+          button: "left",
+          buttons: action === "mousePressed" ? 1 : 0,
+          clickCount: 1,
+          modifiers: 0,
+        });
+      }
+      const changed = await until(async () => {
+        const result = await frame();
+        return result.changed && result;
+      });
+      navigation.next = {
+        ...navigation.next,
+        documentGeneration: changed.documentGeneration,
+        controlEpoch: navigation.next.controlEpoch + 1,
+      };
+      await call("sync", {}, navigation.next);
+      for (const op of [null, "back", "forward", "back"]) {
+        if (op)
+          navigation.next = (await call("browser.page.command", { op }, navigation.next)).next;
+        const article = op !== "back";
+        const metadata = await until(async () => {
+          const nav = (await frame()).navigation;
+          return nav?.title && nav;
+        });
+        assert.equal(new URL(metadata.url).pathname, article ? "/article" : "/desktop");
+        assert.equal(metadata.title, article ? longTitle : "Article A");
+        if (!standalone && article) {
+          await new Promise((resolve) => setTimeout(resolve, 320));
+          assert.equal((await frame()).navigation, undefined);
+        }
+        assert.equal(metadata.canGoBack, true);
+        assert.equal(metadata.canGoForward, !article);
+      }
       if (standalone) {
         const opened = await call("browser.profile.command", { op: "standalone" }, navigation.next);
         assert.equal(opened.standalone, true);
@@ -206,8 +250,16 @@ test("sealed browser worker confines Playwright artifacts to one session", async
         );
         assert.equal(inspector.devtools, true);
         assert.equal(inspector.next.pageGeneration, navigation.next.pageGeneration + 1);
-        assert.equal((await call("frame", stream, inspector.next)).blocked, true);
-        navigation.next = inspector.next;
+        const blocked = await call("frame", stream, inspector.next);
+        assert.equal(blocked.blocked, true);
+        assert.equal(blocked.navigation.inspecting, true);
+        navigation.next = { ...inspector.next, controlEpoch: inspector.next.controlEpoch + 1 };
+        await call("browser.control.release", {}, navigation.next);
+        navigation.next = { ...navigation.next, controlEpoch: navigation.next.controlEpoch + 1 };
+        await call("browser.control.take", {}, navigation.next);
+        const resumed = await frame();
+        assert.equal(resumed.navigation.inspecting, false);
+        assert.ok(resumed.bytes || (await until(async () => (await frame()).bytes)));
       }
     }
     const close = await call("browser.close", {}, navigation.next);

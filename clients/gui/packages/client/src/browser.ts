@@ -187,7 +187,7 @@ export class HostBrowser {
   supports(method: Method) {
     return this.negotiated?.has(method) ?? false;
   }
-  onState?: (state?: BrowserState) => void;
+  onState?: (state?: BrowserState, navigation?: BrowserUpdated["navigation"]) => void;
   onFrame?: (image?: ImageBitmap, viewport?: Size) => void;
   constructor(readonly config: BrowserCandidate) {}
   get ready() {
@@ -209,7 +209,7 @@ export class HostBrowser {
     this.onFrame?.();
     this.onState?.();
   }
-  private publish(state: BrowserState) {
+  private publish(state: BrowserState, navigation?: BrowserUpdated["navigation"]) {
     if (
       this.state &&
       sameSession(state.fence.page, this.state.fence.page) &&
@@ -220,10 +220,15 @@ export class HostBrowser {
       this.subscription = undefined;
       this.revision++;
     }
-    if (!equal(this.state?.fence, state.fence) || state.phase !== "ready") this.onFrame?.();
+    // 同代排空可能直接被拒绝，静止画面不会重发。换代、失效和断连仍立即清空。
+    if (
+      !equal(this.state?.fence, state.fence) ||
+      (state.phase !== "ready" && !(this.interactive && state.phase === "draining"))
+    )
+      this.onFrame?.();
     this.state = state;
     if (this.subscription) this.subscription.state = state;
-    this.onState?.(state);
+    this.onState?.(state, navigation);
   }
   event(event: BrowserUpdated | BrowserInvalidated) {
     const sub = this.subscription;
@@ -253,7 +258,7 @@ export class HostBrowser {
     }
     for (const f of features) if (this.supports((f.prefix + "command") as Method)) f.event(event);
     sub.sequence = event.sequence;
-    this.publish(event.state);
+    this.publish(event.state, sub.stream?.codec === "hybrid" ? event.navigation : undefined);
   }
   async frame(bytes: ArrayBuffer) {
     const sub = this.subscription;

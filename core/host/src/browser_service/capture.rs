@@ -236,6 +236,7 @@ impl Streams {
             *seq += 1;
             let seq = *seq;
             let host = host.clone();
+            let navigation = subscriptions.navigation(subscription);
             let subscription = subscription.to_string();
             let stream = stream.clone();
             self.pending.spawn_local(async move{
@@ -248,6 +249,11 @@ impl Streams {
                     anyhow::bail!("STALE_GENERATION")
                 }
                 if reply["crashed"]==true{page.fail();anyhow::bail!("PROVIDER_LOST")}
+                if stream["codec"]=="hybrid" && let Some(nav)=reply.get("navigation") {
+                    page.validate(&fence)?;
+                    page.current(&host,true)?;
+                    navigation.publish(&page.updates,json!({"state":page.snapshot(),"cause":"navigation","streamId":stream["streamId"],"navigation":nav}));
+                }
                 let data=STANDARD.decode(id_bytes(&reply)?)?;
                 let mut header=json!({"v":1,"streamId":stream["streamId"],"subscriptionId":subscription,"fence":fence,"seq":seq,"ptsMs":chrono::Utc::now().timestamp_millis(),"width":reply["width"],"height":reply["height"],"codec":"jpeg","payloadBytes":data.len()});
                 if stream["codec"]=="hybrid"{

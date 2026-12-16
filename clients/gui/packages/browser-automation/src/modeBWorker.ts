@@ -1,5 +1,8 @@
 import { DesktopCast, sendInput } from "./modeBDesktop.js";
-import type { BrowserDesktopInput } from "../../remote-client/generated/host-protocol.js";
+import type {
+  BrowserDesktopInput,
+  BrowserNavigation,
+} from "../../remote-client/generated/host-protocol.js";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { randomUUID, createHash } from "node:crypto";
@@ -203,6 +206,7 @@ async function run() {
   await network.install(context);
   const pages = new Pages(context, network);
   const cast = new DesktopCast();
+  const historySamples = new Map<string, { key: string; next: number; value: BrowserNavigation }>();
   const tools = new WeakMap<ModeBSidecar, BrowserTools>();
   const lifecycle = new Map<string, string>();
   const created = new Set<string>();
@@ -451,22 +455,49 @@ async function run() {
     }
     if (!same(current, fence)) throw Error();
     if (method === "frame" || method === "browser.capture") {
-      if (
-        tools.get(page)?.commands.pending ||
-        (!visible && method === "frame") ||
-        (await controls.devtoolsActive())
-      )
-        return { blocked: true };
       const frame = method === "frame";
+      if (tools.get(page)?.commands.pending || (!visible && frame)) return { blocked: true };
+      const inspecting = await controls.devtoolsActive();
       if (frame && p.codec === "hybrid" && p.streamId) {
-        const result = await cast.pull(
-          page.input,
-          pages.tabs.get(id)!.viewport,
-          fence.controlEpoch,
-          p.streamId,
-        );
-        return valid() && !(await controls.devtoolsActive()) ? result : { blocked: true };
+        // 静止帧也要同步标题。新文档、切页和检查器切换立即采样，其他时刻限制 CDP 调用。
+        const stream = p.streamId;
+        const key = JSON.stringify([fence, inspecting]);
+        const previous = historySamples.get(stream);
+        let navigation: BrowserNavigation | undefined;
+        if (previous?.key !== key || Date.now() >= previous.next) {
+          const { entries, currentIndex } = await page.input.send("Page.getNavigationHistory");
+          const entry = entries[currentIndex];
+          if (entry && entry.url === page.page.url() && valid()) {
+            // 按 Unicode 码点截断，替换孤立代理项，避免整个帧无法由 Host 解码。
+            const title = Array.from(entry.title.slice(0, 1024))
+              .slice(0, 512)
+              .join("")
+              .replace(/[\uD800-\uDFFF]/gu, "�");
+            const value = {
+              url: entry.url,
+              title,
+              canGoBack: currentIndex > 0,
+              canGoForward: currentIndex + 1 < entries.length,
+              inspecting,
+            };
+            if (previous?.key !== key || !same(previous.value, value)) navigation = value;
+            else previous.next = Date.now() + 300;
+          }
+        }
+        const result = inspecting
+          ? { blocked: true }
+          : await cast.pull(page.input, pages.tabs.get(id)!.viewport, fence.controlEpoch, stream);
+        if (!valid() || (!inspecting && (await controls.devtoolsActive())))
+          return { blocked: true };
+        if (navigation) {
+          // 切换订阅时淘汰已关闭的流，避免保留历史网址。
+          if (!previous && historySamples.size >= 2)
+            historySamples.delete(historySamples.keys().next().value!);
+          historySamples.set(stream, { key, next: Date.now() + 300, value: navigation });
+        }
+        return { ...result, navigation };
       }
+      if (inspecting) return { blocked: true };
       const snapshot =
         !frame && p.mode === "viewport"
           ? await freeze(page, pages.tabs.get(id)!.viewport)

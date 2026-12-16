@@ -1,5 +1,5 @@
 import { SidePaneFrame } from "@areal/ui/compositions";
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -78,6 +78,17 @@ export function BrowserToolbar({
   const page = snapshot?.browser;
   const url = snapshot?.url === "about:blank" ? "" : (snapshot?.url ?? "");
   const disabled = busy || !page || snapshot?.phase !== "ready";
+  useEffect(() => {
+    if (!snapshot?.focusAddress || address.current?.disabled) return;
+    if (
+      document.activeElement?.closest(
+        'input, textarea, select, [contenteditable], [role="textbox"], [role="dialog"], dialog',
+      ) ||
+      document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+    )
+      return;
+    address.current?.focus();
+  }, [address, snapshot?.focusAddress]);
   const label = (name: Exclude<BrowserAction, "navigate"> | "more" | "address") =>
     t(`browser.chrome.${name}` as const);
   const icon = (action: Exclude<BrowserAction, "navigate">, blocked = false) => ({
@@ -96,7 +107,7 @@ export function BrowserToolbar({
       <SidePaneFrame.BrowserButton {...icon("forward", !page?.canGoForward)}>
         <ChevronRight />
       </SidePaneFrame.BrowserButton>
-      <SidePaneFrame.BrowserButton {...icon("reload", !url)}>
+      <SidePaneFrame.BrowserButton {...icon("reload", !(page?.canReload ?? url))}>
         <RotateCw />
       </SidePaneFrame.BrowserButton>
       <span className="browser-separator" />

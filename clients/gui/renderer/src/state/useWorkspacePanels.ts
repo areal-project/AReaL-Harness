@@ -168,6 +168,9 @@ export function useWorkspacePanels() {
           return;
         const workspace = browserWorkspace.workspace;
         const ids = browserWorkspace.pages.map((page) => browserTabId(page.pageId));
+        // 选中事件可能先于包含完整标签列表的回执。不能用旧列表撤销新选择。
+        if (workspace?.selectedPageId && !ids.includes(browserTabId(workspace.selectedPageId)))
+          return;
         setPanelTabs((tabs) => {
           const next = [
             ...tabs.filter(

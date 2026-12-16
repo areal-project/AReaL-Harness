@@ -20,6 +20,14 @@ export const browserMessages = {
     "zh-CN": "在独立窗口中打开（兜底登录）",
     en: "Open in standalone window",
   },
+  "browser.chrome.inspecting": {
+    "zh-CN": "开发者工具已打开。关闭开发者工具即可恢复预览。",
+    en: "Developer Tools is open. Close it to resume the preview.",
+  },
+  "browser.chrome.singleTab": {
+    "zh-CN": "浏览器正忙。若仍无法打开，请先保存内容，关闭其他浏览器标签页后重试。",
+    en: "Browser busy. If this continues, save your work, close the other browser tabs and try again.",
+  },
   "browser.chrome.devtools": { "zh-CN": "开发者工具", en: "Developer Tools" },
   "browser.chrome.cache": { "zh-CN": "清理此项目缓存", en: "Clear project browser cache" },
   "browser.chrome.cacheImpact": {
