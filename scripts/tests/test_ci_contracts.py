@@ -1067,6 +1067,8 @@ class CiContracts(unittest.TestCase):
             head = scope.git(root, "rev-parse", "HEAD").decode().strip()
             event = Path(directory) / "event.json"
 
+            merge = self.merge_checkout(root, base, head)
+
             def plan(name, payload):
                 event.write_text(json.dumps(payload))
                 with patch.dict(
@@ -1074,20 +1076,22 @@ class CiContracts(unittest.TestCase):
                     GITHUB_EVENT_NAME=name,
                     GITHUB_EVENT_PATH=str(event),
                     GITHUB_REPOSITORY="owner/repo",
-                    GITHUB_SHA=head,
+                    GITHUB_SHA=merge,
+                    GITHUB_REF="refs/pull/42/merge",
                 ):
                     return scope.repository_plan(root)
 
             pr = {
                 "pull_request": {
+                    "number": 42,
                     "base": {"sha": base, "ref": "main", "repo": {"full_name": "owner/repo"}},
                     "head": {"sha": head},
                 }
             }
-            push = plan("push", {"before": base, "after": head})
+            push = plan("push", {"before": base, "after": merge})
             for full in (
                 push,
-                plan("merge_group", {"merge_group": {"base_sha": base, "head_sha": head}}),
+                plan("merge_group", {"merge_group": {"base_sha": base, "head_sha": merge}}),
                 plan("workflow_dispatch", {"inputs": {"comparison_base": base}}),
                 plan("pull_request", {}),
             ):
@@ -2020,6 +2024,16 @@ class CiContracts(unittest.TestCase):
             plan = scope.build_plan([cli], {"baseRevision": "base"}, manifest, selection_mode=mode)
             self.assertTrue(scope.browser_matrix(plan)["include"])
 
+    def test_cli_scope_preserves_gui_checks_from_stale_event_base(self):
+        owned = ["clients/cli/src/main.rs"]
+        selection = [*owned, "scripts/ci-scope.py"]
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        source = {"baseRevision": "base"}
+        plan = scope.build_plan(owned, source, manifest, safety_paths=selection)
+        expected = scope.build_plan(selection, source, manifest)
+        self.assertIn("gui-manifest-fast", {item["id"] for item in plan["items"]})
+        self.assertEqual(plan["items"], expected["items"])
+
     def test_cli_event_scope_and_gui_gate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self._init_temp_repo(Path(directory) / "repo")
@@ -2030,30 +2044,36 @@ class CiContracts(unittest.TestCase):
             scope.git(root, "add", ".")
             scope.git(root, "commit", "-qm", "cli")
             head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            merge = self.merge_checkout(root, base, head)
             event = Path(directory) / "event.json"
             pr = {
                 "pull_request": {
+                    "number": 42,
                     "base": {"sha": base, "ref": "main", "repo": {"full_name": "owner/repo"}},
                     "head": {"sha": head},
                 }
             }
-            for name, payload, proof in (
-                ("pull_request", pr, True),
-                ("pull_request", pr, False),
-                ("merge_group", {"merge_group": {"head_sha": head, "base_sha": base}}, True),
-                ("push", {"before": base, "after": head}, True),
+            for name, payload, enabled, proof in (
+                ("pull_request", pr, True, True),
+                ("pull_request", pr, True, False),
+                ("pull_request", pr, False, False),
+                ("merge_group", {"merge_group": {"head_sha": merge, "base_sha": base}}, True, True),
+                ("push", {"before": base, "after": merge}, True, True),
             ):
                 event.write_text(json.dumps(payload))
-                env = {
-                    "GITHUB_EVENT_NAME": name,
-                    "GITHUB_EVENT_PATH": str(event),
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GITHUB_SHA": head,
-                    "MERGE_QUEUE_RULES": json.dumps(self.queue_rules() if proof else []),
-                }
-                with self.subTest(event=name, proof=proof), patch.dict(os.environ, env):
-                    plan = scope.repository_plan(root, merge_queue_all_macos=True)
-                    deferred = proof and name == "pull_request"
+                env = {**self.pr_environment(event, merge), "GITHUB_EVENT_NAME": name}
+                if not proof:
+                    env["MERGE_QUEUE_RULESET"] = ""
+                with (
+                    self.subTest(event=name, enabled=enabled, proof=proof),
+                    patch.dict(os.environ, env),
+                ):
+                    plan = scope.repository_plan(root, merge_queue_all_macos=enabled)
+                    if name == "pull_request":
+                        comparison = plan["source"]["prComparison"]
+                        self.assertEqual(comparison["parents"], [base, head])
+                        self.assertFalse(comparison["fallbackReason"])
+                    deferred = enabled and proof and name == "pull_request"
                     self.assertEqual(
                         plan["tiering"]["tier"], "pr-all-macos" if deferred else "full-native"
                     )
@@ -3348,6 +3368,178 @@ class CiContracts(unittest.TestCase):
             for rule in rules
         ]
 
+    def queue_detail(self):
+        return {
+            "id": 123,
+            "source_type": "Repository",
+            "source": "owner/repo",
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+            "bypass_actors": [],
+            "rules": [
+                {k: v for k, v in rule.items() if k in ("type", "parameters")}
+                for rule in self.queue_rules()
+            ],
+        }
+
+    def merge_checkout(self, root, *parents):
+        args = [arg for parent in parents for arg in ("-p", parent)]
+        merge = scope.git(root, "commit-tree", "HEAD^{tree}", *args, "-m", "merge").decode().strip()
+        scope.git(root, "checkout", "--quiet", "--detach", merge)
+        return merge
+
+    def pr_environment(self, event, merge):
+        return {
+            "GITHUB_EVENT_PATH": str(event),
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REF": "refs/pull/42/merge",
+            "GITHUB_SHA": merge,
+            "MERGE_QUEUE_RULES": json.dumps(self.queue_rules()),
+            "MERGE_QUEUE_RULESET": json.dumps(self.queue_detail()),
+        }
+
+    def test_stale_pr_base_requires_trusted_first_parent_and_preserves_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            event = Path(directory) / "event.json"
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            scope.git(root, "checkout", "-qb", "topic")
+            scope.git(root, "mv", "core/engine/src/lib.rs", "core/engine/src/renamed.rs")
+            scope.git(root, "commit", "-qm", "rename")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            scope.git(root, "checkout", "-q", "main")
+            (root / "clients/gui/pnpm-lock.yaml").write_text("lockfileVersion: 9\n")
+            scope.git(root, "add", ".")
+            scope.git(root, "commit", "-qm", "main lock update")
+            first = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            scope.git(root, "remote", "add", "origin", "https://github.com/owner/repo.git")
+            scope.git(root, "update-ref", "refs/remotes/origin/main", first)
+            scope.git(root, "merge", "--no-ff", "-qm", "test merge", head)
+            merge = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            env = self.pr_environment(event, merge)
+
+            def plan(event_base=base, **overrides):
+                pr = {
+                    "number": 42,
+                    "base": {"sha": event_base, "ref": "main", "repo": {"full_name": "owner/repo"}},
+                    "head": {"sha": head},
+                }
+                event.write_text(json.dumps({"pull_request": pr}))
+                with patch.dict(os.environ, {**env, **overrides}):
+                    return scope.repository_plan(root, merge_queue_all_macos=True)
+
+            actual = plan()
+            self.assertEqual(actual["comparisonBase"], first)
+            self.assertEqual(actual["source"]["baseRevision"], first)
+            self.assertEqual(actual["source"]["prComparison"]["eventBase"], base)
+            self.assertEqual(actual["source"]["prComparison"]["parents"], [first, head])
+            self.assertEqual(
+                actual["paths"], ["core/engine/src/lib.rs", "core/engine/src/renamed.rs"]
+            )
+            self.assertEqual(actual["tiering"]["tier"], "pr-all-macos")
+            self.assertIn("dependency-audit", {i["id"] for i in actual["items"]})
+            self.assertEqual(actual["tiering"]["reason"], "pr-all-macos")
+            self.assertIn("clients/gui/pnpm-lock.yaml", actual["safetyPaths"])
+            self.assertTrue(gate.tiering_permitted(actual, event_name="pull_request"))
+            hidden = self.queue_detail()
+            del hidden["bypass_actors"]
+            full = plan(MERGE_QUEUE_RULESET=json.dumps(hidden))
+            self.assertEqual(full["tiering"]["fallbackReason"], "bypass-not-visible")
+            self.assertEqual(full["tiering"]["tier"], "full-native")
+            self.assertEqual(full["paths"], actual["paths"])
+            self.assertNotEqual(full["planHash"], actual["planHash"])
+            self.assertIn("dependency-audit", {i["id"] for i in full["items"]})
+            # 全量回退的 gate 不带分层参数，也必须重建同一计划。
+            with patch.dict(os.environ, {**env, "MERGE_QUEUE_RULESET": json.dumps(hidden)}):
+                self.assertEqual(scope.repository_plan(root), full)
+            # main 可继续前进，比较基点与旧 head 的证据不能因此漂移。
+            later = (
+                scope.git(root, "commit-tree", f"{first}^{{tree}}", "-p", first, "-m", "next")
+                .decode()
+                .strip()
+            )
+            scope.git(root, "update-ref", "refs/remotes/origin/main", later)
+            self.assertEqual(plan(), actual)
+            normal = plan(first)
+            self.assertEqual(normal["tiering"]["tier"], "pr-all-macos")
+            self.assertNotEqual(actual["source"]["inputHash"], normal["source"]["inputHash"])
+            self.assertNotEqual(actual["planHash"], normal["planHash"])
+            self.assertEqual(actual["planHash"], scope.canonical_plan_hash(actual))
+
+            def denied(value, reason):
+                self.assertEqual(value["tiering"]["tier"], "full-native")
+                self.assertEqual(value["tiering"]["fallbackReason"], reason)
+                self.assertTrue(all(i["executionTier"] == "pr-push" for i in value["items"]))
+                self.assertIn("native", {i["group"] for i in value["items"]})
+                self.assertTrue(scope.plan_requires_full_container(value, "pull_request"))
+
+            denied(plan(GITHUB_REF="refs/pull/99/merge"), "pr-ref-mismatch")
+            denied(plan(GITHUB_SHA=head), "checkout-mismatch")
+            denied(plan("f" * 40), "comparison-unavailable")
+            denied(plan(head), "event-base-not-ancestor")
+            (root / "dirty").touch()
+            denied(plan(), "dirty-checkout")
+            (root / "dirty").unlink()
+            scope.git(root, "remote", "set-url", "origin", "https://github.com/fork/repo")
+            denied(plan(), "untrusted-main")
+            scope.git(root, "remote", "set-url", "origin", "https://github.com/owner/repo")
+            scope.git(root, "update-ref", "refs/remotes/origin/main", base)
+            denied(plan(), "untrusted-main")
+            scope.git(root, "update-ref", "-d", "refs/remotes/origin/main")
+            scope.git(root, "tag", "origin/main", first)
+            denied(plan(), "untrusted-main")
+            scope.git(root, "update-ref", "refs/remotes/origin/main", first)
+            for name, payload in (
+                ("push", {"before": first, "after": merge}),
+                ("merge_group", {"merge_group": {"base_sha": first, "head_sha": merge}}),
+            ):
+                event.write_text(json.dumps(payload))
+                with patch.dict(os.environ, {**env, "GITHUB_EVENT_NAME": name}):
+                    native = scope.repository_plan(
+                        root, merge_queue_all_macos=True, merge_queue_tiering=True
+                    )
+                self.assertEqual(native["tiering"]["tier"], "full-native")
+                self.assertTrue(all(i["executionTier"] == "pr-push" for i in native["items"]))
+                self.assertIn("native", {i["group"] for i in native["items"]})
+                self.assertIn("smoke:test:browser-navigation", {i["id"] for i in native["items"]})
+            for parents in ((head, first), (first, base, head), (first,)):
+                revision = self.merge_checkout(root, *parents)
+                denied(plan(GITHUB_SHA=revision), "pr-parents-mismatch")
+
+    def test_queue_detail_must_explicitly_prove_no_bypass_for_exact_main(self):
+        raw = json.dumps(self.queue_rules())
+        self.assertIsNone(scope.queue_ruleset("owner/repo", raw))
+        for update, reason in (
+            ({"bypass_actors": None}, "bypass-not-visible"),
+            ({"bypass_actors": [{"actor_type": "RepositoryRole"}]}, "bypass-actors-present"),
+            (
+                {"conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}},
+                "not-exact-main",
+            ),
+            (
+                {"conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": ["x"]}}},
+                "not-exact-main",
+            ),
+            ({"id": 321}, "ruleset-mismatch"),
+            ({"source": "fork/repo"}, "ruleset-mismatch"),
+            ({"enforcement": "disabled"}, "ruleset-mismatch"),
+            ({"rules": []}, "ruleset-mismatch"),
+        ):
+            with self.subTest(update=update):
+                detail = json.dumps({**self.queue_detail(), **update})
+                self.assertIsNone(scope.queue_ruleset("owner/repo", raw, detail))
+                self.assertEqual(scope.queue_proof("owner/repo", raw, detail)["reason"], reason)
+        detail = self.queue_detail()
+        del detail["bypass_actors"]
+        hidden = scope.queue_proof("owner/repo", raw, json.dumps(detail))
+        self.assertEqual(hidden["bypassVisibility"], "unknown")
+        self.assertIsNone(hidden["bypassActorsPresent"])
+        self.assertTrue(hidden["exactMainRef"])
+        self.assertEqual(hidden["reason"], "bypass-not-visible")
+
     def test_verify_and_gui_use_identical_eligibility_and_recheck_live_rules_before_checkout(self):
         for name, producer, summary in (("ci", "plan", "linux"), ("gui", "scope", "gate")):
             workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
@@ -3374,6 +3566,17 @@ class CiContracts(unittest.TestCase):
                 "selected_tier: ${{ steps." + producer + ".outputs.selected_tier }}", workflow
             )
             self.assertIn('if [ "$SELECTED_TIER" = "pr-all-macos" ]', gate_job)
+            self.assertIn("repos/${GITHUB_REPOSITORY}/rulesets/", rules)
+            self.assertIn('has("bypass_actors")', rules)
+            self.assertEqual(
+                workflow.count("MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}"), 2
+            )
+            for job in (workflow.split(f"  {producer}:\n", 1)[1], gate_job):
+                checkout = job.split("actions/checkout@", 1)[1].split("      - ", 1)[0]
+                self.assertIn("fetch-depth: 0", checkout)
+                self.assertIn("persist-credentials: false", checkout)
+                self.assertNotIn("repository:", checkout)
+                self.assertNotIn("ref:", checkout)
 
     def test_all_macos_keeps_gates_unknown_paths_and_fallback_plans_native(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
@@ -3383,7 +3586,9 @@ class CiContracts(unittest.TestCase):
             "sourceRevision": "merge",
             "inputHash": "input",
         }
-        proof = {"repository": "owner/repo", "baseRef": "main", "rulesetId": 123}
+        proof = scope.queue_proof(
+            "owner/repo", json.dumps(self.queue_rules()), json.dumps(self.queue_detail())
+        )
         renderer = "clients/gui/renderer/src/Messages.tsx"
 
         def classify(paths, mode="diff"):
@@ -3484,13 +3689,14 @@ class CiContracts(unittest.TestCase):
 
     def test_all_macos_requires_live_queue_and_required_actions_from_same_ruleset(self):
         rules = self.queue_rules()
-        self.assertEqual(scope.queue_ruleset("owner/repo", json.dumps(rules)), 123)
+        detail = json.dumps(self.queue_detail())
+        self.assertEqual(scope.queue_ruleset("owner/repo", json.dumps(rules), detail), 123)
         for raw in ("", "null", "{}", "[null]", "bad", "[]"):
-            self.assertIsNone(scope.queue_ruleset("owner/repo", raw))
-        self.assertIsNone(scope.queue_ruleset("different/repo", json.dumps(rules)))
+            self.assertIsNone(scope.queue_ruleset("owner/repo", raw, detail))
+        self.assertIsNone(scope.queue_ruleset("different/repo", json.dumps(rules), detail))
         for i in range(len(rules)):
             self.assertIsNone(
-                scope.queue_ruleset("owner/repo", json.dumps(rules[:i] + rules[i + 1 :]))
+                scope.queue_ruleset("owner/repo", json.dumps(rules[:i] + rules[i + 1 :]), detail)
             )
         for change in (
             lambda r: r[3].update(enforcement="disabled"),
@@ -3505,7 +3711,7 @@ class CiContracts(unittest.TestCase):
         ):
             invalid = copy.deepcopy(rules)
             change(invalid)
-            self.assertIsNone(scope.queue_ruleset("owner/repo", json.dumps(invalid)))
+            self.assertIsNone(scope.queue_ruleset("owner/repo", json.dumps(invalid), detail))
 
     def test_all_macos_pr_prioritizes_full_coverage_over_untrusted_diff_or_missing_proof(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3517,17 +3723,13 @@ class CiContracts(unittest.TestCase):
             head = scope.git(root, "rev-parse", "HEAD").decode().strip()
             event = Path(directory) / "event.json"
             pr = {
+                "number": 42,
                 "base": {"sha": base, "ref": "main", "repo": {"full_name": "owner/repo"}},
                 "head": {"sha": head},
             }
             event.write_text(json.dumps({"pull_request": pr}))
-            env = {
-                "GITHUB_EVENT_NAME": "pull_request",
-                "GITHUB_EVENT_PATH": str(event),
-                "GITHUB_REPOSITORY": "owner/repo",
-                "GITHUB_SHA": head,
-                "MERGE_QUEUE_RULES": json.dumps(self.queue_rules()),
-            }
+            merge = self.merge_checkout(root, base, head)
+            env = self.pr_environment(event, merge)
 
             def plan(**overrides):
                 with patch.dict(os.environ, {**env, **overrides}):
@@ -3582,10 +3784,11 @@ class CiContracts(unittest.TestCase):
                 }
                 summary = reports_dir / "summary.md"
 
-                def execute(rules):
+                def execute(rules, detail=env["MERGE_QUEUE_RULESET"]):
                     environment = {
                         **env,
                         "MERGE_QUEUE_RULES": rules,
+                        "MERGE_QUEUE_RULESET": detail,
                         "GITHUB_RUN_ID": "run",
                         "GITHUB_RUN_ATTEMPT": "2",
                         "NEEDS_JSON": json.dumps(needs),
@@ -3625,6 +3828,11 @@ class CiContracts(unittest.TestCase):
                 for item_id in ids:
                     self.assertIn(f"`{item_id}`", summary.read_text())
                 self.assertEqual(summary.read_text().count("`deferred-to-merge-queue`"), len(ids))
+                self.assertIn("bypassVisibility", summary.read_text())
+                self.assertIn("exactMainRef", summary.read_text())
+                code, payload = execute(env["MERGE_QUEUE_RULES"], "{}")
+                self.assertEqual(code, 1)
+                self.assertTrue(any("live queue proof" in error for error in payload["failures"]))
                 code, payload = execute("[]")
                 self.assertEqual(code, 1)
                 self.assertTrue(any("live queue proof" in error for error in payload["failures"]))
@@ -3655,6 +3863,8 @@ class CiContracts(unittest.TestCase):
                         )
             for changes in (
                 {"MERGE_QUEUE_RULES": ""},
+                {"MERGE_QUEUE_RULESET": ""},
+                {"MERGE_QUEUE_RULESET": json.dumps({**self.queue_detail(), "bypass_actors": [{}]})},
                 {"GITHUB_REPOSITORY": "other/repo"},
                 {"GITHUB_SHA": "b" * 40},
                 {"GITHUB_EVENT_NAME": "push"},
@@ -3673,22 +3883,6 @@ class CiContracts(unittest.TestCase):
             scope.git(root, "restore", "core/engine/src/lib.rs")
             with patch.dict(os.environ, env):
                 self.assertEqual(scope.repository_plan(root), original)
-            merge = (
-                scope.git(
-                    root,
-                    "commit-tree",
-                    f"{head}^{{tree}}",
-                    "-p",
-                    base,
-                    "-p",
-                    head,
-                    "-m",
-                    "test merge",
-                )
-                .decode()
-                .strip()
-            )
-            scope.git(root, "checkout", "--quiet", "--detach", merge)
             self.assertEqual(plan(GITHUB_SHA=merge)["tiering"]["tier"], "pr-all-macos")
             pr["head"]["sha"] = "a" * 40
             event.write_text(json.dumps({"pull_request": pr}))
@@ -3868,6 +4062,7 @@ class CiContracts(unittest.TestCase):
             subprocess.run(["git", "commit", "-qm", "pr renderer"], cwd=full_repo, check=True)
             head_sha = scope.git(full_repo, "rev-parse", "HEAD").decode().strip()
 
+            merge = self.merge_checkout(full_repo, base_sha, head_sha)
             shallow_repo = root_dir / "shallow"
             subprocess.run(
                 [
@@ -3888,7 +4083,12 @@ class CiContracts(unittest.TestCase):
                 json.dumps(
                     {
                         "pull_request": {
-                            "base": {"sha": base_sha},
+                            "number": 42,
+                            "base": {
+                                "sha": base_sha,
+                                "ref": "main",
+                                "repo": {"full_name": "owner/repo"},
+                            },
                             "head": {"sha": head_sha},
                         }
                     }
@@ -3896,10 +4096,15 @@ class CiContracts(unittest.TestCase):
             )
             with patch.dict(
                 os.environ,
-                {"GITHUB_EVENT_PATH": str(event_file), "GITHUB_EVENT_NAME": "pull_request"},
+                self.pr_environment(event_file, merge),
             ):
                 tiered_plan = scope.repository_plan(full_repo, merge_queue_tiering=True)
                 untiered_plan = scope.repository_plan(full_repo, merge_queue_tiering=False)
+            with patch.dict(
+                os.environ, {**self.pr_environment(event_file, merge), "MERGE_QUEUE_RULESET": ""}
+            ):
+                hidden_plan = scope.repository_plan(full_repo, merge_queue_tiering=True)
+            self.assertEqual(hidden_plan["tiering"]["tier"], "full-native")
             self.assertEqual(tiered_plan["tiering"]["tier"], "pr-fast-renderer")
             self.assertNotEqual(tiered_plan["planHash"], untiered_plan["planHash"])
 
@@ -4005,8 +4210,7 @@ class CiContracts(unittest.TestCase):
             # 即使运行中途仓库变量已被翻回 false（ENABLE_MERGE_QUEUE_TIERING=false），
             # gate 仍按 scope 记录的 --merge-queue-tiering 独立重算并保持三方一致。
             gate_env = {
-                "GITHUB_EVENT_PATH": str(event_file),
-                "GITHUB_EVENT_NAME": "pull_request",
+                **self.pr_environment(event_file, merge),
                 "GITHUB_RUN_ID": "run-pr4",
                 "GITHUB_RUN_ATTEMPT": "2",
                 "NEEDS_JSON": json.dumps(needs),

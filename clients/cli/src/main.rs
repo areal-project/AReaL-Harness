@@ -1,10 +1,12 @@
 //! 统一产品命令；子命令只装配已有入口，历史、工具循环和队列仍属于 Core。
+mod acp;
 mod browser;
 mod cloud;
 mod doctor;
 mod history_snapshot;
 mod host;
 mod local;
+mod models;
 mod plugins;
 mod rpc;
 mod run;
@@ -36,6 +38,10 @@ struct MultitoolCli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 启动 ACP v1（Agent Client Protocol）stdio JSON-RPC 2.0 服务端。
+    Acp(acp::Options),
+    /// 只读列出已配置的模型目录，不启动服务或修改配置。
+    Models(models::Options),
     /// 按需安装或检查本机浏览器。
     Browser(browser::Options),
     /// 创建或选择隔离空间，不导入旧任务或凭据。
@@ -240,6 +246,8 @@ async fn main() {
             println!("{}", areal_server::build_info());
             return;
         }
+        Some(Command::Acp(options)) => acp::run(options).await,
+        Some(Command::Models(options)) => models::run(options),
         Some(Command::Space(options)) => space::run(options).await,
         Some(Command::Cloud(options)) => cloud::run(options).await,
         Some(Command::Upgrade { check }) => upgrade::run(check).await,

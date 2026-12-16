@@ -70,21 +70,17 @@ def tiering_permitted(plan, event_name=None):
         or plan.get("selectionFallback")
         or plan.get("selectionMode") != "diff"
         or plan.get("fallbackPaths")
-        or event_name not in (None, "pull_request")
     ):
         return False
     paths = plan["paths"]
     affected = scope.impact(paths)
+    if (
+        event_name != "pull_request"
+        or not scope.verified_queue(tiering.get("governanceProof"))
+        or not scope.eligible_for_all_macos(paths, affected)
+    ):
+        return False
     if tiering.get("tier") == "pr-all-macos":
-        proof = tiering.get("governance") or {}
-        if (
-            event_name != "pull_request"
-            or proof.get("baseRef") != "main"
-            or not proof.get("rulesetId")
-            or not proof.get("repository")
-            or not scope.eligible_for_all_macos(paths, affected)
-        ):
-            return False
         allowed = scope.ALL_MACOS_GROUPS
     elif tiering.get("tier") == "pr-fast-renderer":
         if not affected["code"] or not all(
@@ -253,9 +249,16 @@ def write_step_summary(workflow, payload):
         f"- **Plan hash**: `{payload['planHash']}`",
         f"- **Tier**: `{tiering.get('tier', 'full-native')}` (`enabled={str(bool(tiering.get('enabled'))).lower()}`)",
         "",
-        "### deferredToMergeQueue",
-        "",
     ]
+    if "governanceProof" in tiering:
+        lines.extend(
+            [
+                f"- **Tier reason**: `{tiering['reason']}`",
+                f"- **PR comparison**: `{json.dumps(payload['prComparison'], sort_keys=True)}`",
+                f"- **Governance**: `{json.dumps(tiering['governanceProof'], sort_keys=True)}`",
+            ]
+        )
+    lines.extend(["", "### deferredToMergeQueue", ""])
     if deferred:
         lines.append("These macOS checks remain mandatory on `merge_group`.")
         lines.append("")
@@ -321,6 +324,8 @@ def main():
     )
     if args.merge_queue_all_macos and plan["tiering"]["tier"] != "pr-all-macos":
         extra_failures.append("all-macOS deferral lost its eligibility or live queue proof")
+    if args.merge_queue_tiering and not plan["tiering"]["enabled"]:
+        extra_failures.append("renderer deferral lost its eligibility or live queue proof")
     identity = evidence.current_identity(plan)
     ci_run = (identity["ciRunId"], identity["ciAttempt"])
     reports, failures = load_reports(args.reports, ci_run)
@@ -381,6 +386,7 @@ def main():
         "planHash": plan["planHash"],
         "tiering": plan.get("tiering")
         or {"enabled": False, "tier": "full-native", "deferredGroups": []},
+        "prComparison": plan["source"].get("prComparison"),
         "deferredToMergeQueue": deferred_items,
         "failures": failures,
         "passed": not failures,
